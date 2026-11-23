@@ -51,6 +51,21 @@ async function ownerKey(workspaceRoot: string): Promise<string> {
   return createDebugHistoryOwnerKey(workspaceRoot, { sourceKind: "asset", mode: "request", locator });
 }
 
+it('lists only one validated owner partition, including after reopening the history store', async () => {
+  const root = await privateRoot();
+  const first = await ownerKey('/first-owner');
+  const second = await ownerKey('/second-owner');
+  const store = createDebugHistoryStore({ root });
+  const a = await store.append(completedResult(), { ownerKey: first });
+  const b = await store.append(completedResult(), { ownerKey: second });
+  const reopened = createDebugHistoryStore({ root });
+  const page = await reopened.listOwned(first, { limit: 1 });
+  expect(page.items.map(item => item.historyId)).toEqual([a!.historyId]);
+  expect(page.items.some(item => item.historyId === b!.historyId)).toBe(false);
+  expect(page.nextOffset).toBeUndefined();
+  await expect(reopened.listOwned('../other', {})).rejects.toThrow();
+});
+
 function completedResult(): DebugResult {
   const requestTemplate = {
     protocol: "http" as const,

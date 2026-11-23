@@ -1,6 +1,7 @@
 import { suiteCaseChoices } from "../../../shared/testing.js";
-import { watch } from "vue";
-import { ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema } from "@apicc/core/schema";
+import { shallowReactive, watch } from "vue";
+import { ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apicc/core/schema";
+import { createProjectAssetContext } from "@apicc/core/assets/context";
 import type { ContractWorkspace, ContractProject, ContractCollection, ContractFolder, ApiAsset, Workflow } from "@apicc/core";
 import { findProjectSaveApi, sameProjectSaveValue, type ProjectApiTarget } from "@apicc/core/collaboration/project-save";
 import type { ApiccApi, ApiDetail } from "../../../shared/types.js";
@@ -16,11 +17,14 @@ import { useWorkflowDesignStore } from "./workflowDesign.js";
 import { useWfListStore } from "./wfList.js";
 import { useEditorStore } from "./editor.js";
 import { useCasesStore } from "./cases.js";
+import { useAssetsStore } from "./assets.js";
+import { createProjectAssetDrafts, discardProjectAssetDrafts, hasProjectAssetDrafts, type ProjectAssetDrafts } from "./assetDrafts.js";
 import { CredentialMutationResultSchema, CredentialStatusResultSchema } from "../../../shared/credentials.js";
 import type { OnlineExecutionStore } from "./onlineExecution.js";
 import { OnlineDatasetContentSchema } from "../../../shared/online/execution.js";
 import { z } from "zod";
 import { apiSessionKey, projectSessionKey } from "./localIdentity.js";
+import { acceptOnlineApiBaseline, extendOnlineAssetBaseline, rebaseOnlineApiDraft } from './onlineAssetBaseline.js';
 
 /** Reuses the existing business editors. Every mutation is captured against the explicit
  * online scope/version and saved with the atomic assets API. The renderer-only root key
@@ -58,6 +62,13 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     return entries;
   }
   const apiTarget = (where: ApiLocator): ProjectApiTarget => ({ collectionId: where.collectionId, folderIds: [...where.folderIds], apiId: where.apiId });
+  function assertProjectScope(where: ProjectLocator) {
+    if (!sameProjectSaveValue(where, locator())) throw new Error("online-session-changed");
+  }
+  function assetReferences(id: string) {
+    return createProjectAssetContext({ projectId: project().id, assets: apiEntries().map(entry => entry.asset),
+      models: project().models, components: project().components, datasets: project().datasets, suites: project().suites, project: project() }).referencesTo(id);
+  }
   const assertApiScope = (where: ApiLocator) => {
     const current = locator();
     if (where.workspaceId !== current.workspaceId || where.groupId !== current.groupId || where.projectId !== current.projectId) throw new Error("online-session-changed");
@@ -75,10 +86,10 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     const root = editorRoot(), key = apiSessionKey(root, where);
     const session = editor.sessions[key];
     const target = apiTarget(where);
-    const baseline = session ? JSON.parse(session.snapshot) as ApiAsset : findProjectSaveApi(confirmed(), target);
+    const baseline = session ? JSON.parse(session.snapshot) as ApiAsset : findProjectSaveApi(apiBaselines.get(key)?.project ?? confirmed(), target);
     if (!baseline || session && expected && expected !== session.sourceApiRevision) throw new Error("version_conflict");
     return { key, session, target, baseline, version: apiBaselines.get(key)?.version ?? execution.view!.assets.version,
-      project: apiBaselines.get(key)?.project ?? confirmed() };
+      project: extendOnlineAssetBaseline(apiBaselines.get(key)?.project ?? confirmed(),confirmed()) };
   }
   const workflowReceipts = new Map<string, { signature: string; workflow: Workflow }>();
   const credentialAction = async (action: "put" | "remove" | "status", ref: import("@apicc/core").SecretRef, value?: string) => {
@@ -102,6 +113,46 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   }
   const operations: Partial<ApiccApi> = {
     onlineExecution: input => api.onlineExecution(input),
+    debugPickFile: () => api.debugPickFile(),
+    modelList: async where => { assertProjectScope(where); return clone(project().models); },
+    componentList: async where => { assertProjectScope(where); return clone(project().components); },
+    assetReferences: async (where, id) => { assertProjectScope(where); return clone(assetReferences(id)); },
+    modelCreate: async (where, input) => {
+      assertProjectScope(where);
+      const asset = ModelAssetSchema.parse({ ...clone(input), formatVersion: 1, id: crypto.randomUUID() });
+      await change(draft => { draft.models.push(asset); });
+      return clone(asset);
+    },
+    modelSave: async (where, input) => {
+      const { modelId, ...owner } = where;
+      assertProjectScope(owner);
+      const asset = ModelAssetSchema.parse(input);
+      if (asset.id !== modelId) throw new Error("online-session-changed");
+      await change(draft => {
+        const index = draft.models.findIndex(item => item.id === modelId);
+        if (index < 0) throw new Error("model-not-found");
+        draft.models[index] = clone(asset);
+      });
+      return clone(asset);
+    },
+    componentCreate: async (where, input) => {
+      assertProjectScope(where);
+      const asset = ComponentAssetSchema.parse({ ...clone(input), formatVersion: 1, id: crypto.randomUUID() });
+      await change(draft => { draft.components.push(asset); });
+      return clone(asset);
+    },
+    componentSave: async (where, input) => {
+      const { componentId, componentKind, ...owner } = where;
+      assertProjectScope(owner);
+      const asset = ComponentAssetSchema.parse(input);
+      if (asset.id !== componentId || asset.kind !== componentKind) throw new Error("online-session-changed");
+      await change(draft => {
+        const index = draft.components.findIndex(item => item.id === componentId && item.kind === componentKind);
+        if (index < 0) throw new Error("component-not-found");
+        draft.components[index] = clone(asset);
+      });
+      return clone(asset);
+    },
     importDataset: async input => {
       assertDatasetContext(input.context);
       if (!execution.context) throw new Error("online-session-changed");
@@ -125,7 +176,23 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     envCreate: async input => { const env = { id: crypto.randomUUID(), name: input.name, variables: {}, baseUrls: {}, ...(input.extends ? { extends: input.extends } : {}) }; await change(draft => { draft.environments.push(env); }); return env; },
     envVarsSave: async (where, variables) => { await change(draft => { const env = draft.environments.find(env => env.id === where.environmentId); if (!env) throw new Error("environment-not-found"); env.variables = clone(variables); }); return clone(project().environments.find(env => env.id === where.environmentId)!); },
     envBaseUrlsSave: async (where, baseUrls) => { await change(draft => { const env = draft.environments.find(env => env.id === where.environmentId); if (!env) throw new Error("environment-not-found"); env.baseUrls = clone(baseUrls); }); return clone(project().environments.find(env => env.id === where.environmentId)!); },
-    nodeDelete: async input => { if (input.kind !== "environment") throw new Error("online-editor-operation-unavailable"); await change(draft => { draft.environments = draft.environments.filter(env => env.id !== input.locator.environmentId); }); },
+    nodeDelete: async input => {
+      if (input.kind !== "environment" && input.kind !== "model" && input.kind !== "component") throw new Error("online-editor-operation-unavailable");
+      const { workspaceId, groupId, projectId } = input.locator;
+      assertProjectScope({ workspaceId, groupId, projectId });
+      if (input.kind === "environment") { await change(draft => { draft.environments = draft.environments.filter(env => env.id !== input.locator.environmentId); }); return; }
+      if (input.kind === "model") {
+        const id = input.locator.modelId;
+        if (assetReferences(id).length) throw new Error("asset-referenced");
+        await change(draft => { draft.models = draft.models.filter(item => item.id !== id); }); return;
+      }
+      if (input.kind === "component") {
+        const id = input.locator.componentId;
+        if (assetReferences(id).length) throw new Error("asset-referenced");
+        await change(draft => { draft.components = draft.components.filter(item => item.id !== id || item.kind !== input.locator.componentKind); }); return;
+      }
+      throw new Error("online-editor-operation-unavailable");
+    },
     listTestingAssets: async () => testingView(), assertionOperators: () => api.assertionOperators(),
     saveDataset: async input => { assertDatasetContext(input.context); const asset = DatasetAssetSchema.parse(input.asset); await change(draft => { draft.datasets = [...(draft.datasets ?? []).filter(item => item.id !== asset.id), asset]; }); return testingView(); },
     saveSuite: async input => { assertDatasetContext(input.context); const asset = SuiteAssetSchema.parse(input.asset); await change(draft => { draft.suites = [...(draft.suites ?? []).filter(item => item.id !== asset.id), asset]; }); return testingView(); },
@@ -170,16 +237,21 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       const submitted = clone(asset);
       const saved = await execution.saveAssetEdit({ kind: "api", target: fixed.target, baseline: fixed.baseline, submitted },
         fixed.project, JSON.stringify(["api", fixed.target]), fixed.baseline.contract.metadata.name, receipt => {
+          const actual=receipt.project&&findProjectSaveApi(receipt.project,fixed.target);
+          if(!actual||!receipt.project)throw new Error('online-project-unavailable');
+          apiBaselines.set(fixed.key, { project: acceptOnlineApiBaseline(fixed.project,fixed.target,actual), version: receipt.assets.version });
           const original = editor.sessions[fixed.key];
           if (original && original === fixed.session) {
-            original.snapshot = JSON.stringify({ ...submitted, cases: (JSON.parse(original.snapshot) as ApiAsset).cases });
+            original.api=rebaseOnlineApiDraft(receipt.project,fixed.target,submitted,original.api);
+            original.snapshot = JSON.stringify(actual);
             original.sourceApiRevision = receipt.assets.manifestHash;
             original.sourceProjectRevision = receipt.assets.manifestHash;
-            apiBaselines.set(fixed.key, { project: fixed.project, version: receipt.assets.version });
           }
         }, fixed.version);
       if (!saved) throw new Error("online-save-feedback");
-      return { api: submitted, sourceApiRevision: saved.assets.manifestHash, sourceProjectRevision: saved.assets.manifestHash };
+      const actual=saved.project&&findProjectSaveApi(saved.project,fixed.target);
+      if(!actual)throw new Error('online-project-unavailable');
+      return { api: clone(actual), sourceApiRevision: saved.assets.manifestHash, sourceProjectRevision: saved.assets.manifestHash };
     },
     caseDraftSave: async (where, value, expected, deletes) => {
       const fixed = captureApi(where, expected);
@@ -223,6 +295,16 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   });
   const workspace = useWorkspaceStore(bridge);
   const getContext = () => ({ root: editorRoot(), readOnly: readOnly() });
+  const assets = useAssetsStore(bridge, getContext);
+  const projectAssetDrafts = shallowReactive(new Map<string, ProjectAssetDrafts>());
+  const inactiveAssetDrafts = createProjectAssetDrafts();
+  function activeAssetDrafts() {
+    const root = editorRoot();
+    if (!root || !execution.project) return inactiveAssetDrafts;
+    let drafts = projectAssetDrafts.get(root);
+    if (!drafts) { drafts = createProjectAssetDrafts(); projectAssetDrafts.set(root, drafts); }
+    return drafts;
+  }
   const envs = useEnvsStore(bridge, getContext);
   const testing = createTestingStore(bridge, { confirmDiscard, getActive: () => execution.project ? { ...getContext(), project: locator() } : null });
   const workflowDesign = useWorkflowDesignStore(bridge, getContext); const wfList = useWfListStore(bridge, getContext);
@@ -234,12 +316,16 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       && context.ownerId === tab.ownerId && context.scope.workspaceId === tab.workspaceId && context.scope.projectId === tab.projectId);
   }
   function hasDrafts(tab: TabOwner) {
-    return tabScopes(tab).some(([root, { project }]) => testing.hasDraft(root, project) || hasEnvironmentDrafts(envs, root, project)
+    return tabScopes(tab).some(([root, { project }]) => hasProjectAssetDrafts(projectAssetDrafts.get(root)) || testing.hasDraft(root, project) || hasEnvironmentDrafts(envs, root, project)
       || workflowDesign.hasParkedDraft(root, project) || workflowDesign.root === root && workflowDesign.dirty
       || Object.entries(editor.sessions).some(([key, s]) => s.root === root && (JSON.stringify(s.api) !== s.snapshot || cases.diskDraftUnits(key, s.generation).length > 0)));
   }
   async function evictTab(tab: TabOwner) {
     for (const [root, { project }] of tabScopes(tab)) {
+      const drafts = projectAssetDrafts.get(root);
+      if (drafts) discardProjectAssetDrafts(drafts);
+      projectAssetDrafts.delete(root);
+      if (assets.root === root) assets.deactivate();
       editor.evictProject(project, root); workflowDesign.evictPosition(root, project); evictEnvironmentDrafts(envs, root, project);
       scopes.delete(root); await testing.evict(root, project);
     }
@@ -287,6 +373,9 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       apiBaselines.set(key, { project: baseline, version: view.assets.version });
     }
   });
-  return { bridge, workspace, envs, testing, workflowDesign, wfList, editor, cases, locator, editorRoot, apiEntries, readBindingApi, hasDrafts, evictTab, validatePosition,
-    stop: () => { stop(); stopRebase(); } };
+  return { bridge, workspace, envs, testing, workflowDesign, wfList, editor, cases, assets,
+    get assetDrafts() { return activeAssetDrafts(); },
+    discardAssetDrafts: () => discardProjectAssetDrafts(activeAssetDrafts()),
+    locator, editorRoot, apiEntries, readBindingApi, hasDrafts, evictTab, validatePosition,
+    stop: () => { stop(); stopRebase(); projectAssetDrafts.clear(); } };
 }

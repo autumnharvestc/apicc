@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { Select } from "ant-design-vue";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createMemoryApi, ONLINE_SEED_PROJECT_ID } from "../../../src/renderer/src/api/memory.js";
@@ -526,6 +527,13 @@ describe('online execution readable projection', () => {
       await response.get('button[aria-expanded="true"]').trigger('click');
       expect(response.get('[data-testid="response-compact-status"]').text()).toContain('Safe failure: missing declared material');
       expect(online.editorDirty).toBe(true);
+      await response.get('[data-testid="online-debug-history"]').trigger('click');
+      await flushPromises();
+      expect(document.body.textContent).toContain(i18n.global.t('debugLoop.historyTitle'));
+      expect(wrapper.emitted('update:view')).toBeUndefined();
+      const historyRows = document.querySelectorAll('.debug-history-list li button');
+      expect(historyRows).toHaveLength(1);
+      expect(historyRows[0]!.textContent).not.toContain('Second API');
       expect(read).not.toHaveBeenCalled();
     } finally { wrapper.unmount(); adapter.stop(); execution.setVisible(false); }
   });
@@ -567,10 +575,10 @@ describe('online execution readable projection', () => {
       const path = `${projectId}/${filePath}`;
       await online.selectNode('api', path); await flushPromises();
       await wrapper.get('[data-testid="online-tab-auth"]').trigger('click');
-      const auth = wrapper.get('.auth');
-      await auth.get('select').setValue('bearer');
-      await auth.get('label input').setValue('qa-token');
-      await auth.findAll('button').find(button => button.text() === i18n.global.t('onlineExecution.saveAuth'))!.trigger('click');
+      wrapper.findAllComponents(Select).find(select => select.attributes('data-testid') === 'auth-type')!.vm.$emit('update:value', 'bearer');
+      await flushPromises();
+      await wrapper.get('[data-testid="auth-reference-id"]').setValue('qa-token');
+      await wrapper.get('[data-testid="online-save-btn"]').trigger('click');
       await vi.waitFor(() => expect(writes[0]).toMatchObject({ operation: 'saveAssetEdit', change: { submitted: { contract: { request: { auth: { token: { id: 'qa-token' } } } } } } }));
       await online.selectNode('api', path, { force: true }); await flushPromises();
       expect(online.editorApi?.contract.request.auth).toMatchObject({ kind: 'bearer', token: { id: 'qa-token' } });

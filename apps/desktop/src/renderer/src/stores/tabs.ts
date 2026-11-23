@@ -9,6 +9,7 @@ import type { RequestTabsStore } from "./requestTabs.js";
 import { ProjectLocatorSchema } from "../../../shared/locations.js";
 import { OnlineBaseUrlSchema } from "../../../shared/online/contract.js";
 import { normalizeOnlineBaseUrl } from "../onlineWorkspaceActions.js";
+import { hasAssetControlDrafts } from './assetDrafts.js';
 
 /**
  * 工作区引用（计划 C 任务 3）：签归属的工作区身份——本地目录或在线工作区。
@@ -532,7 +533,7 @@ export function createTabsStore(deps: TabsStoreDeps) {
           for (const path of Object.keys(session.buffers)) {
             if (!path.startsWith(prefix)) continue;
             const buffer = session.buffers[path]!;
-            if (buffer.api !== null && JSON.stringify(buffer.api) !== buffer.snapshot) return true;
+            if ((buffer.api !== null && JSON.stringify(buffer.api) !== buffer.snapshot) || hasAssetControlDrafts(buffer)) return true;
           }
           return false;
         }

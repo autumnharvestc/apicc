@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, provide, reactive, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, provide, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useWorkbenchPosition, workbenchPositionKey } from "../../stores/workbenchPosition.js";
 import type { createOnlineStore } from "../../stores/online.js";
 import type { createOnlineProjectAdapter } from "../../stores/onlineProjectAdapter.js";
-import type { ContractProject, JsonValue, Workflow, StressTarget } from "@apicc/core";
+import type { ContractProject, JsonValue, Workflow, StressTarget, DebugHistoryPage, DebugHistoryRecord, DebugHistorySummary, DebugResult } from "@apicc/core";
+import { DebugHistoryPageSchema, DebugHistoryReadResultSchema } from "@apicc/core/schema";
 import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
 import { ProjectRelativePathSchema } from "@apicc/execution/contract";
 import { buildBindIndex, type WfBindIndex } from "../../wf/wfBindings.js";
@@ -19,9 +20,10 @@ import { apiSessionKey } from "../../stores/localIdentity.js";
 import WfDesigner from "../WfDesigner.vue";
 import CredentialEditor from "../CredentialEditor.vue";
 import OnlineApiEditor from "../OnlineApiEditor.vue";
+import ProjectAssetsPanel from "../ProjectAssetsPanel.vue";
 import ActionMenu from "../ActionMenu.vue";
 import ResponseViewer from "../ResponseViewer.vue";
-import { Modal as AModal, Button as AButton } from "ant-design-vue";
+import { Modal as AModal, Button as AButton, Drawer as ADrawer, message } from "ant-design-vue";
 import OnlineRunRecordsHost from "./OnlineRunRecordsHost.vue";
 import OnlineStressPanel from "./OnlineStressPanel.vue";
 import { onlineExecutionLocationIssue } from "../../onlineExecutionLocation.js";
@@ -30,11 +32,13 @@ import { previewOnlineSuite, runOnlineCase, runOnlineSuite, runOnlineWorkflow } 
 import type { SwitchView } from "../../viewSwitch.js";
 import { isFullOnlineJob, OnlineReportSchema, type OnlineReport } from "../../../../shared/online/execution.js";
 import { locateOnlineApi } from "../../stores/online.js";
+import { collaborationTime } from "./collaborationPresentation.js";
+import { hasProjectAssetDrafts } from "../../stores/assetDrafts.js";
 const props = defineProps<{ online: ReturnType<typeof createOnlineStore>; adapter: ReturnType<typeof createOnlineProjectAdapter>; localProjects: Array<{ label: string; project: ContractProject }>; ai?: import('../../stores/ai.js').AiStore;
-  view?: SwitchView; materialsOpen?: boolean; titlePath?: string;
+  view?: SwitchView; materialsOpen?: boolean; assetsOpen?: boolean; titlePath?: string;
   openProject?: (workspaceId: string, projectId: string) => Promise<boolean>;
   blank?: boolean; directoryWritable?: boolean; directoryDraft?: boolean }>();
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
 const moduleView = computed(() => props.view ?? "api");
 const position = useWorkbenchPosition(() => JSON.stringify(props.online.execution.context));
 provide(workbenchPositionKey, position);
@@ -55,7 +59,13 @@ const selectedApi = computed({ get: () => position.value.onlineCaseApi, set: val
 const stressVisited = ref(false);
 const stressShortcut = ref<StressTarget>();
 const stressPanel = ref<InstanceType<typeof OnlineStressPanel>>();
+const assetsPanel = ref<InstanceType<typeof ProjectAssetsPanel>>();
 defineExpose({ confirmLeave: () => stressPanel.value?.confirmLeave() ?? true });
+function closeAssets() {
+  if (hasProjectAssetDrafts(props.adapter.assetDrafts) && !window.confirm(t('testing.discardConfirm'))) return;
+  if (assetsPanel.value) assetsPanel.value.discardDrafts(); else props.adapter.discardAssetDrafts();
+  emit('close-assets');
+}
 watch(pane, tab => { if (tab === "stress") stressVisited.value = true; });
 const attachmentRef = ref(''); const attachmentPath = ref(''); const attachmentId = ref(''); const attachmentKind = ref<'file' | 'network-public'>('file');
 async function upload(event: Event) {
@@ -97,6 +107,9 @@ watch(() => [execution.value.context, execution.value.project], async (_, __, on
   if (active) bindIndex.value = index;
 }, { immediate: true });
 const contextKey = computed(() => JSON.stringify(execution.value.context));
+watch(() => [props.assetsOpen, contextKey.value], async () => {
+  if (props.assetsOpen && execution.value.project) await action(() => props.adapter.assets.load(props.adapter.locator()));
+}, { immediate: true });
 const businessRunIssue = computed(() => {
   if (readOnly.value) return t("projectWorkbench.readOnlyRun");
   const env = execution.value.environmentId;
@@ -205,17 +218,117 @@ watch([moduleView, contextKey], async (_, __, cleanup) => {
   } finally { if (current) checkingPosition.value = false; }
 }, { immediate: true });
 const debugPathKey = computed(() => JSON.stringify([contextKey.value, props.online.editorPath]));
-const debugSubmission = computed(() => {
+const debugHistoryOpen = ref(false);
+const debugHistorySelection = reactive(new Map<string, string>());
+const historyPages = shallowReactive(new Map<string, DebugHistoryPage>());
+const historyRecords = shallowReactive(new Map<string, DebugHistoryRecord>());
+const historyListLoading = ref(false), historyReadLoading = ref(false);
+const historyListError = ref(""), historyReadError = ref(""), historyRetryId = ref("");
+const historyReadDiagnostics = ref<DebugHistoryPage["diagnostics"]>([]);
+let historyListIntent = 0, historyReadIntent = 0, historyMounted = true;
+const historyRecordKey = (runId: string, path = debugPathKey.value) => JSON.stringify([path, runId]);
+const historyPage = computed(() => historyPages.get(debugPathKey.value));
+const historyDiagnostics = computed(() => [...new Map([...(historyPage.value?.diagnostics ?? []), ...historyReadDiagnostics.value]
+  .map(item => [`${item.code}:${item.historyId ?? ""}`, item])).values()]);
+function historyFailure(error: unknown) {
+  const text = error instanceof Error ? error.message : String(error);
+  const session = onlineSessionErrorKey(text);
+  if (session) return t(session);
+  const key = /^[a-z][a-z-]+$/.test(text) ? `onlineExecution.reasons.${text}` : "";
+  return key && te(key) ? t(key) : t("onlineDebugHistory.loadFailed");
+}
+watch([debugPathKey, moduleView], () => {
+  historyListIntent++; historyReadIntent++;
+  historyListLoading.value = false; historyReadLoading.value = false;
+  historyListError.value = ""; historyReadError.value = ""; historyRetryId.value = ""; historyReadDiagnostics.value = [];
+  debugHistoryOpen.value = false;
+}, { flush: "sync" });
+watch(debugHistoryOpen, open => {
+  if (open) { historyReadError.value = ""; historyRetryId.value = ""; historyReadDiagnostics.value = []; void loadDebugHistory(); }
+  else { historyListIntent++; historyReadIntent++; historyListLoading.value = false; historyReadLoading.value = false; }
+}, { flush: "sync" });
+onBeforeUnmount(() => { historyMounted = false; historyListIntent++; historyReadIntent++; });
+async function loadDebugHistory(append = false) {
+  const context = execution.value.context, locator = selectedEntry.value, path = debugPathKey.value;
+  const offset = append ? historyPage.value?.nextOffset : 0;
+  if (!context || !locator || offset === undefined || historyListLoading.value) return;
+  const intent = ++historyListIntent;
+  const current = () => historyMounted && intent === historyListIntent && path === debugPathKey.value && moduleView.value === "api" && debugHistoryOpen.value;
+  historyListLoading.value = true; historyListError.value = "";
+  try {
+    const page = DebugHistoryPageSchema.parse(await props.adapter.bridge.onlineExecution({ operation: "debugHistoryList", context, locator, offset }));
+    if (!current()) return;
+    const items = [...new Map([...(append ? historyPages.get(path)?.items ?? [] : []), ...page.items].map(item => [item.runId, item])).values()];
+    historyPages.set(path, { ...page, items, ...(page.nextOffset !== undefined && page.nextOffset <= offset ? { nextOffset: undefined } : {}) });
+  } catch (error) { if (current()) historyListError.value = historyFailure(error); }
+  finally { if (current()) historyListLoading.value = false; }
+}
+const sessionDebugHistory = computed(() => {
   const where = selectedEntry.value;
-  if (!where) return;
-  return execution.value.submissions.find(item => {
+  if (!where) return [];
+  return execution.value.submissions.filter(item => {
     const saved = item.target.debugRequestLocator;
     return saved && saved.workspaceId === where.workspaceId && saved.groupId === where.groupId
       && saved.projectId === where.projectId && saved.collectionId === where.collectionId && saved.apiId === where.apiId
       && saved.folderIds.length === where.folderIds.length && saved.folderIds.every((id, index) => id === where.folderIds[index]);
   });
 });
-const debugSelection = computed(() => debugSubmission.value?.runId);
+const debugHistory = computed(() => {
+  const sessions = sessionDebugHistory.value.map(item => ({ runId: item.runId, targetName: item.targetName, submittedAt: item.submittedAt,
+    locationName: item.locationName || t(item.location.kind === "local" ? "onlineExecution.local" : "onlineExecution.agent"), error: item.error, pending: item.pending, result: undefined as DebugHistorySummary["result"] | undefined, historyId: undefined as string | undefined }));
+  const seen = new Set(sessions.map(item => item.runId));
+  const saved = (historyPage.value?.items ?? []).filter(item => !seen.has(item.runId)).map(item => ({ runId: item.runId, targetName: item.apiName,
+    submittedAt: item.createdAt, locationName: t("onlineDebugHistory.saved"), error: "", pending: false, result: item.result, historyId: item.historyId }));
+  return [...sessions, ...saved].sort((left, right) => Date.parse(right.submittedAt) - Date.parse(left.submittedAt));
+});
+const debugSubmission = computed(() => {
+  const selected = debugHistorySelection.get(debugPathKey.value);
+  return selected ? sessionDebugHistory.value.find(item => item.runId === selected) : sessionDebugHistory.value[0];
+});
+const selectedHistoryRecord = computed(() => {
+  const selected = debugHistorySelection.get(debugPathKey.value);
+  return selected && !debugSubmission.value ? historyRecords.get(historyRecordKey(selected)) : undefined;
+});
+function finishHistorySelection(runId: string) {
+  debugHistorySelection.set(debugPathKey.value, runId);
+  responseOpen.value = true;
+  debugHistoryOpen.value = false;
+}
+async function selectDebugHistory(runId: string) {
+  const row = debugHistory.value.find(item => item.runId === runId);
+  if (!row) return;
+  if (sessionDebugHistory.value.some(item => item.runId === runId) || historyRecords.has(historyRecordKey(runId))) { finishHistorySelection(runId); return; }
+  const context = execution.value.context, locator = selectedEntry.value, path = debugPathKey.value;
+  if (!context || !locator || !row.historyId) return;
+  const intent = ++historyReadIntent;
+  const current = () => historyMounted && intent === historyReadIntent && path === debugPathKey.value && moduleView.value === "api" && debugHistoryOpen.value;
+  historyReadLoading.value = true; historyReadError.value = ""; historyRetryId.value = runId; historyReadDiagnostics.value = [];
+  try {
+    const read = DebugHistoryReadResultSchema.parse(await props.adapter.bridge.onlineExecution({ operation: "debugHistoryGet", context, locator, historyId: row.historyId }));
+    if (!current()) return;
+    historyReadDiagnostics.value = read.diagnostics;
+    if (!read.record) { historyReadError.value = t("onlineDebugHistory.unavailable"); return; }
+    if (read.record.historyId !== row.historyId || read.record.result.runId !== runId) throw new Error("fixed-input-mismatch");
+    historyRecords.set(historyRecordKey(runId, path), read.record);
+    finishHistorySelection(runId);
+  } catch (error) { if (current()) historyReadError.value = historyFailure(error); }
+  finally { if (current()) historyReadLoading.value = false; }
+}
+function historicalResult(record: DebugHistoryRecord): DebugResult {
+  if (record.formatVersion === 2) return record.result;
+  // The viewer uses the common safe exchange shape. Supply v1 source fields only
+  // for this read-only projection; keep the original record and replay untouched.
+  const { locator, sourceApiRevision, ...result } = record.result;
+  return { ...result, source: locator ? { sourceKind: "asset", locator, sourceApiRevision } : { sourceKind: "unavailable" },
+    exchanges: result.exchanges.map(({ case: identity, ...exchange }) => ({ ...exchange, source: identity ? { sourceKind: "asset", case: identity } : { sourceKind: "unavailable" } })),
+    replay: { ...result.replay, sourceKind: "asset" },
+  };
+}
+function newDebugSession() {
+  execution.value.newDebugSession();
+  message.success(t('onlineExecution.newSessionReady'));
+}
+const debugSelection = computed(() => debugSubmission.value?.runId ?? selectedHistoryRecord.value?.result.runId);
 const debugJob = computed(() => {
   const original = debugSubmission.value?.job;
   if (!original) return;
@@ -234,7 +347,7 @@ const debugError = computed(() => {
 });
 const debugOutput = computed(() => {
   const output = debugSubmission.value?.result?.output ?? agentReport.value?.output;
-  return output?.kind === "debug" ? output.result : null;
+  return output?.kind === "debug" ? output.result : selectedHistoryRecord.value ? historicalResult(selectedHistoryRecord.value) : null;
 });
 watch([moduleView, debugPathKey, debugSelection, () => debugJob.value?.executionId,
   () => debugJob.value && isFullOnlineJob(debugJob.value) ? debugJob.value.reportState : null], async (_, __, cleanup) => {
@@ -256,7 +369,7 @@ watch([moduleView, debugPathKey, debugSelection, () => debugJob.value?.execution
 }, { immediate: true, flush: "sync" });
 const canCancelDebug = computed(() => {
   const job = debugJob.value;
-  return !!debugSelection.value && (execution.value.activeLocalRunId === debugSelection.value ||
+  return !!debugSubmission.value && !!debugSelection.value && (execution.value.activeLocalRunId === debugSelection.value ||
     !!job?.canCancel && job.state !== "ended" && job.cancelState !== "requested");
 });
 async function cancelDebug() {
@@ -274,6 +387,7 @@ async function debugRequest() {
   const locator = selectedEntry.value, request = props.online.editorApi?.contract.request;
   if (!locator || !request || businessRunIssue.value || !props.online.canEdit(props.online.editorPath)) return;
   const address = debugPathKey.value, before = execution.value.resultSelection;
+  debugHistorySelection.delete(address);
   responseError.value = "";
   const pending = execution.value.run({ kind: "debug", invocation: {
     mode: "request", locator, request: JSON.parse(JSON.stringify(request)), parameters: {}, fields: [],
@@ -352,11 +466,15 @@ function openRecords() {
   runPane.value = "records";
   emit("update:view", "run");
 }
-const auth = computed(() => props.online.editorApi?.contract.request.auth);
-function authKind(value: string) { const request = props.online.editorApi?.contract.request; if (!request || readOnly.value) return; request.auth = value === "bearer" ? { kind: "bearer", token: { id: "project-token", policy: "test-auto" } } : value === "basic" ? { kind: "basic", username: "", password: { id: "project-password", policy: "test-auto" } } : value === "apikey" ? { kind: "apikey", name: "X-API-Key", placement: "header", value: { id: "project-api-key", policy: "test-auto" } } : { kind: "none" }; }
+const auth = computed(() => {
+  const binding = props.online.editorApi?.contract.request.auth;
+  if (binding?.kind !== "componentRef") return binding;
+  const component = execution.value.project?.components.find(item => item.kind === "auth" && item.id === binding.componentId);
+  return component?.kind === "auth" ? component.definition : undefined;
+});
 const credentialRef = computed(() => auth.value?.kind === "bearer" ? auth.value.token : auth.value?.kind === "basic" ? auth.value.password : auth.value?.kind === "apikey" ? auth.value.value : null);
 function localOnly(checked: boolean) { const id = credentialRef.value?.id; if (!id) return; execution.value.localOnlyRefIds = checked ? [...new Set([...execution.value.localOnlyRefIds, id])] : execution.value.localOnlyRefIds.filter(ref => ref !== id); }
-const emit = defineEmits<{ published: [projectId: string]; 'update:view': [view: SwitchView]; 'close-materials': []; 'create-api': []; 'collaboration-result': [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationLocalSource }] }>();
+const emit = defineEmits<{ published: [projectId: string]; 'update:view': [view: SwitchView]; 'close-materials': []; 'close-assets': []; 'create-api': []; 'collaboration-result': [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationLocalSource }] }>();
 async function publish() { const item = props.localProjects.find(item => item.project.id === publishSource.value); const context = execution.value.context; if (!item || !context) return; const captured = JSON.stringify(context); const result = await props.adapter.bridge.onlineExecution({ operation: "publishNew", context, name: item.project.name, project: item.project }); if (captured !== JSON.stringify(execution.value.context)) return; if (typeof result === 'object' && result !== null && 'scope' in result && 'view' in result) { await props.online.refreshTreeView(); if (captured === contextKey.value) emit('published', result.scope.projectId); } }
 
 </script>
@@ -382,32 +500,66 @@ async function publish() { const item = props.localProjects.find(item => item.pr
         <div v-if="online.editorKind !== 'api' || !online.editorPath" class="guide" data-testid="online-project-api-empty">
           <p>{{ t("projectWorkbench.pickApi") }}</p>
           <a-button v-if="directoryWritable" @click="emit('create-api')">{{ t('tree.newApi') }}</a-button>
+          <ul class="api-picker" v-if="entries.length"><li v-for="entry in entries" :key="JSON.stringify(entry.locator)">
+            <button type="button" @click="action(() => online.selectNode('api', `${execution.context!.scope.projectId}/collections/${entry.locator.collectionId}${entry.locator.folderIds.map(id => '/folders/' + id).join('')}/apis/${entry.locator.apiId}/api.yaml`))">
+              <span>{{ entry.asset.contract.request.protocol === 'websocket' ? 'WS' : entry.asset.contract.request.method }}</span> {{ entry.asset.contract.metadata.name }}
+            </button>
+          </li></ul>
         </div>
         <template v-else>
-          <OnlineApiEditor :online="online" :title-path="titlePath" class="api-editor">
+          <OnlineApiEditor :online="online" :api="adapter.bridge" :title-path="titlePath" class="api-editor">
             <template #send>
               <button type="button" class="debug-send" :disabled="!!businessRunIssue || !selectedEntry" data-testid="online-debug-run" @click="action(debugRequest)">{{ t('editor.send') }}</button>
             </template>
             <template #more>
               <ActionMenu :label="t('requestWorkbench.more')" test-id="online-debug-more" :disabled="!selectedEntry || readOnly || execution.running"
-                :items="[{ key: 'session', label: t('onlineExecution.newSession') }]" @select="execution.newDebugSession()">⋯</ActionMenu>
+                :items="[{ key: 'session', label: t('onlineExecution.newSession') }]" @select="newDebugSession">⋯</ActionMenu>
             </template>
             <template #feedback><p v-if="online.editorApi && (businessRunIssue || !selectedEntry)" class="feedback" role="status">{{ businessRunIssue || t('projectWorkbench.savedTargetRequired') }}</p></template>
-            <template #auth><section class="auth"><p>{{ t('onlineExecution.authInProject') }}</p><p v-if="!auth">{{ t('onlineExecution.pickApi') }}</p><template v-else><select :value="auth.kind" :disabled="readOnly" @change="authKind(($event.target as HTMLSelectElement).value)"><option value="none">{{ t('online.authNone') }}</option><option value="bearer">Bearer</option><option value="basic">Basic</option><option value="apikey">API Key</option><option v-if="auth.kind === 'componentRef'" value="componentRef">{{ t('online.authComponent') }}</option></select><label v-if="credentialRef">{{ t('onlineExecution.refId') }}<input v-model="credentialRef.id" :disabled="readOnly" /></label><label v-if="auth.kind === 'basic'">{{ t('onlineExecution.username') }}<input v-model="auth.username" :disabled="readOnly" /></label><template v-if="auth.kind === 'apikey'"><label>{{ t('onlineExecution.keyName') }}<input v-model="auth.name" :disabled="readOnly" /></label><select v-model="auth.placement" :disabled="readOnly"><option value="header">Header</option><option value="query">Query</option></select></template><button :disabled="readOnly" @click="action(() => online.saveApi())">{{ t('onlineExecution.saveAuth') }}</button><label v-if="credentialRef"><input type="checkbox" :checked="execution.localOnlyRefIds.includes(credentialRef.id)" :disabled="readOnly" @change="localOnly(($event.target as HTMLInputElement).checked)" />{{ t('onlineExecution.localOnly') }}</label><CredentialEditor v-if="credentialRef" :api="adapter.bridge" :locator="adapter.locator()" :auth="auth" :context-key="JSON.stringify([execution.context, execution.localOnlyRefIds])" managed-state="unmanaged" :read-only="readOnly" /></template></section></template>
+            <template #auth>
+              <section v-if="credentialRef && auth" class="auth">
+                <label><input type="checkbox" :checked="execution.localOnlyRefIds.includes(credentialRef.id)" :disabled="readOnly" @change="localOnly(($event.target as HTMLInputElement).checked)" />{{ t('onlineExecution.localOnly') }}</label>
+                <CredentialEditor :api="adapter.bridge" :locator="adapter.locator()" :auth="auth" :context-key="JSON.stringify([execution.context, execution.localOnlyRefIds])" managed-state="unmanaged" :read-only="readOnly" />
+              </section>
+            </template>
           </OnlineApiEditor>
           <section v-if="selectedEntry" class="api-response" :class="{ expanded: responseOpen }" data-testid="online-debug-response">
             <ResponseViewer :expanded="responseOpen" :sending="debugPending" :result="debugOutput" :error="debugError ? issueText(debugError) : null">
               <template #actions>
+                <button data-testid="online-debug-history" @click="debugHistoryOpen = true">{{ t('debugLoop.historyTitle') }}</button>
                 <button v-if="canCancelDebug" @click="action(cancelDebug)">{{ t("onlineExecution.cancel") }}</button>
-                <button v-if="debugSelection" @click="action(showDebugRecord)">{{ t("projectWorkbench.viewRun") }}</button>
+                <button v-if="debugSubmission" @click="action(showDebugRecord)">{{ t("projectWorkbench.viewRun") }}</button>
                 <button :aria-expanded="responseOpen" @click="responseOpen = !responseOpen">{{ t(responseOpen ? "responseWorkbench.collapse" : "responseWorkbench.expand") }}</button>
               </template>
             </ResponseViewer>
             <p v-if="debugJob" class="job-state" role="status">{{ t('onlineExecution.state') }} · {{ t('onlineExecution.states.' + debugJob.state) }}</p>
           </section>
+          <a-drawer :open="debugHistoryOpen" :title="t('debugLoop.historyTitle')" :width="480" @close="debugHistoryOpen = false">
+            <button data-testid="online-debug-history-refresh" :disabled="historyListLoading" @click="loadDebugHistory()">{{ t('debugLoop.refresh') }}</button>
+            <p v-if="historyListLoading || historyReadLoading" role="status">{{ t('onlineDebugHistory.loading') }}</p>
+            <div v-if="historyListError" role="alert" data-testid="online-debug-history-error"><p>{{ historyListError }}</p><button data-testid="online-debug-history-retry" :disabled="historyListLoading" @click="loadDebugHistory()">{{ t('projectTools.retry') }}</button></div>
+            <div v-if="historyReadError" role="alert" data-testid="online-debug-history-read-error"><p>{{ historyReadError }}</p><button data-testid="online-debug-history-read-retry" :disabled="historyReadLoading" @click="selectDebugHistory(historyRetryId)">{{ t('projectTools.retry') }}</button></div>
+            <ul v-if="historyDiagnostics.length" class="history-diagnostics" role="status"><li v-for="(diagnostic, index) in historyDiagnostics" :key="index">{{ t(`onlineDebugHistory.diagnostics.${diagnostic.code}`) }}</li></ul>
+            <ul v-if="debugHistory.length" class="debug-history-list">
+              <li v-for="record in debugHistory" :key="record.runId"><button type="button" :data-run-id="record.runId" :aria-current="debugSelection === record.runId ? 'true' : undefined" @click="selectDebugHistory(record.runId)">
+                <strong>{{ record.targetName || online.editorApi?.contract.metadata.name }}</strong>
+                <span>{{ collaborationTime(record.submittedAt, locale) }}</span>
+                <span>{{ record.locationName }}</span>
+                <span v-if="record.pending">{{ t('editor.sending') }}</span>
+                <span v-if="record.result">{{ t(`debugLoop.${record.result}`) }}</span>
+                <span v-if="record.error">{{ issueText(record.error) }}</span>
+              </button></li>
+            </ul>
+            <p v-else-if="!historyListLoading && !historyListError">{{ t('debugLoop.noHistory') }}</p>
+            <button v-if="historyPage?.nextOffset !== undefined" data-testid="online-debug-history-more" :disabled="historyListLoading" @click="loadDebugHistory(true)">{{ t('debugLoop.loadMore') }}</button>
+          </a-drawer>
         </template>
       </section>
       <template v-if="execution.project && !blank">
+        <a-modal :open="!!assetsOpen" :footer="null" :width="920" :title="t('contract.projectAssets')"
+          @cancel="closeAssets">
+          <ProjectAssetsPanel :key="contextKey" ref="assetsPanel" direct :assets="adapter.assets" :drafts="adapter.assetDrafts" :api="adapter.bridge" :read-only="readOnly" :credential-context-key="contextKey" />
+        </a-modal>
         <EnvPanel v-if="moduleView === 'envs'" class="asset-scroll" :envs="adapter.envs" :workspace="adapter.workspace" :project-locator="adapter.locator()" :report-error="reportError" />
         <WfDesigner v-if="moduleView === 'wf'" class="asset-scroll" :ai="ai" :workflow-design="adapter.workflowDesign" :wf-list="adapter.wfList" :workspace="adapter.workspace" :project-locator="adapter.locator()" :bind-index="bindIndex" :report-error="reportError" :external-run="workflowRun" :external-run-issue="businessRunIssue" @stress-workflow="loc => openStress({ kind: 'workflow', workflowId: loc.workflowId })" />
         <TestWorkbench v-if="moduleView === 'test' || stressVisited" v-show="moduleView === 'test'" :pane="testPage" online :read-only="readOnly" @update:pane="page => action(() => changeTestPage(page))">
@@ -470,6 +622,12 @@ async function publish() { const item = props.localProjects.find(item => item.pr
 .debug-send { min-width: 6em; border-color: transparent; background: #1557d8; color: #fff; font-weight: 600; }
 .debug-send:hover:not(:disabled) { background: #164bb2; border-color: transparent; color: #fff; }
 .api-editor .feedback { padding: 0; }
+.debug-history-list, .api-picker { list-style: none; margin: 12px 0; padding: 0; }
+.debug-history-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 100%; margin-bottom: 8px; padding: 12px; text-align: left; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
+.debug-history-list button[aria-current], .debug-history-list button:hover { background: var(--active-weak); border-color: var(--accent); }
+.debug-history-list span { color: var(--text-muted); font-size: 12px; }
+.api-picker button { padding: 8px 12px; margin-bottom: 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--text); }
+.api-picker button span { color: var(--accent); margin-right: 8px; }
 .guide, .legacy, .toolbar, .tabs, .feedback { padding:8px 12px; }
 .toolbar,.tabs { display:flex;gap:8px;align-items:center;flex-wrap:wrap; }
 .tabs { border-bottom:1px solid var(--border); }

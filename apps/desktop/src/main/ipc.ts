@@ -122,6 +122,7 @@ export interface IpcDepsOptions {
   credentials?: DesktopCredentialHostOptions;
   /** Lazy factory prevents unrelated IPC/debug tests from reading or creating app-data history. */
   debugHistory?: () => ReturnType<typeof createDesktopDebugHistoryStore>;
+  onlineDebugHistory?: () => ReturnType<typeof createDesktopDebugHistoryStore>;
   synchronization?: Pick<SyncProviderOptions, 'privateRoot' | 'confirmDestination' | 'pickTool'>;
 }
 
@@ -216,6 +217,8 @@ export function createIpcDeps(options: IpcDepsOptions) {
     ? createOnlineSession({ createClient: options.online.createClient, tokenStore: options.online.tokenStore })
     : null;
   const onlineExecution = online ? createOnlineExecutionHost({ session: online, plugins: pluginsRuntime, fetch: options.online?.fetch,
+    debugHistory: options.onlineDebugHistory,
+    debugHistoryPreferences: options.debugHistory ? () => options.debugHistory!().getPreferences() : undefined,
     localStore: () => options.credentials?.secretStore ?? createSystemSecretStore({ privateRoot: options.credentials?.credentialPrivateRoot ?? defaultCredentialPrivateRoot() }),
   }) : null;
   const collaborationReports = new WeakMap<object, { context: ReturnType<Session['captureDraftWriteContext']>; project: ProjectLocator; report: RunResult; digest: string }>();

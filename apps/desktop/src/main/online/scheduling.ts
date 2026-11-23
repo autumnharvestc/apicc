@@ -1,6 +1,6 @@
 import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
-import {collectCredentialRefsForRequests,selectCredentialRequests,collectNetworkDependencies,compileWorkflowPlan,type CompiledWorkflowPlan} from '@apicc/core';
+import {collectCredentialRefsForRequests,selectCredentialRequests,collectNetworkDependencies,compileWorkflowPlan,validateWorkflowRunOptions,type CompiledWorkflowPlan} from '@apicc/core';
 import {prepareProjectFiles,type PreparedProjectFiles} from '@apicc/execution/host';
 import {readBuildIdentity} from '@apicc/execution/buildIdentity';
 import {ConfigVersionSchema,EntityIdSchema,TaskTargetSchema,RunConfigSchema,AttachmentSelectionSchema,AttachmentPathsSchema,ScheduleCredentialBindingSchema,ScheduleExecutionSchema,ScheduleMaterialOptionsSchema,ExecutionSnapshotSchema,ProjectExecutionAgentsSchema,FixedNetworkInputSchema,resolveEffectiveConfig,logicalNetworkPath,type ScheduleExecution} from '@apicc/execution/contract';
@@ -97,6 +97,10 @@ export async function prepareOnlineSchedule(deps:{session:OnlineSession;fetch?:t
   const identity=await readBuildIdentity();binding.assertCurrent();
   const prepareInput={target:input.target,environmentId:input.environmentId,requestSettings:input.runConfig.requestSettings,scriptTimeoutMs:effective.policy.scriptTimeoutMs,maxScriptTimeoutMs:agent.policy.maxScriptTimeoutMs,evidenceLimits:{bodyBytes:agent.policy.bodyPreviewBytes,valueBytes:agent.policy.valuePreviewBytes,caseBytes:agent.policy.caseEvidenceBytes,reportBytes:agent.policy.reportBytes,workflowMetadataBytes:agent.policy.workflowMetadataBytes}};
   let prepared=await prepareProjectFiles(snapshot.assets,{...prepareInput,profile:'trusted-core-script'});
+  if(input.target.kind==='workflow'&&prepared.prepared.workflowPlan){
+    const root=prepared.prepared.workflowPlan.workflows.find(workflow=>workflow.id===prepared.prepared.workflowPlan!.rootWorkflowId)!;
+    validateWorkflowRunOptions(root,input.target.inputs===undefined?{}:{inputs:input.target.inputs});
+  }
   const hasScripts=prepared.scriptRequirements.length>0;
   if(!hasScripts)prepared=await prepareProjectFiles(snapshot.assets,{...prepareInput,profile:'no-script'});
   if(identity.coreBuildId!==agent.runtime.coreBuildId||identity.scriptApiId!==agent.runtime.scriptApiId||prepared.prepared.requiredCapabilities.some(c=>!agent.runtime!.capabilities.includes(c)))throw new Error('runtime-mismatch');

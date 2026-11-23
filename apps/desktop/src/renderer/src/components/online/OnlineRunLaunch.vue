@@ -94,7 +94,7 @@ const blocked = computed(() => {
   if (e.hasProjectUpdates) return label("preview-changed");
   if (!choices.value.some(item => item.id === selected.value)) return label("target-unavailable");
   if (props.readOnly) return label("read-only");
-  if (e.environmentId && !project.value.environments.some(item => item.id === e.environmentId) || environmentId.value && !environment.value) return label("environment-unavailable");
+  if (environmentId.value && !environment.value) return label("environment-unavailable");
   if (e.location.kind === "agent") {
     const issue = onlineExecutionLocationIssue(e);
     if (issue) return te(issue) ? t(issue) : issue.split(".").at(-1)!;
@@ -115,13 +115,12 @@ const blocked = computed(() => {
   if (plan.value) {
     if (selected.value === props.dirtyStressPlanId) return label("save-before-running");
     if (!StressPlanSchema.safeParse(plan.value).success) return label("invalid-stress");
-    if (plan.value.environmentId && e.environmentId && plan.value.environmentId !== e.environmentId) return t("onlineStress.environmentMismatch");
   }
   return "";
 });
 const reason = computed(() => blocked.value || (plan.value && !props.execution.isStressConfirmed(plan.value) ? t("onlineStress.confirmationRequired") : ""));
 watch(scopeKey, () => { launched.value = ""; busy.value = false; notice.value = ""; }, { flush: "sync" });
-watch([kind, selected], () => { inputs.value = undefined; validInputs.value = false; allowDraft.value = false; origins.value = ""; }, { flush: "sync" });
+watch([scopeKey, kind, selected], () => { props.execution.invalidateStressConfirmation(); inputs.value = undefined; validInputs.value = false; allowDraft.value = false; origins.value = ""; }, { immediate: true, flush: "sync" });
 watch([scopeKey, kind, selected, () => props.execution.environmentId, environmentId, () => props.execution.location.kind,
   () => props.execution.location.kind === "agent" ? props.execution.location.agentId : undefined], () => {
   selectionEpoch++; launched.value = ""; notice.value = "";
@@ -129,12 +128,13 @@ watch([scopeKey, kind, selected, () => props.execution.environmentId, environmen
 watch(version, (next, previous) => {
   if (selected.value && previous && next !== previous) notice.value = label("preview-changed");
 });
-watch(origins, () => { if (plan.value) props.execution.invalidateStressConfirmation(); }, { flush: "sync" });
+watch(origins, () => { props.execution.invalidateStressConfirmation(); }, { flush: "sync" });
 let mounted = true;
-onBeforeUnmount(() => { mounted = false; });
+onBeforeUnmount(() => { mounted = false; props.execution.invalidateStressConfirmation(); });
 
 function failure(error: unknown) {
   const text = launchError(error, label);
+  if (text === 'stress-confirmation-required') return t('onlineStress.originsRequired');
   const session = onlineSessionErrorKey(text);
   const code = text.match(/(?:^|Error: )([a-z][a-z-]+)(?:$|:)/)?.[1];
   const key = code && `onlineExecution.reasons.${code}`;
@@ -201,7 +201,7 @@ async function cancel() {
     <fieldset v-if="plan" class="stress-launch">
       <legend>{{ t("onlineStress.confirm") }}</legend>
       <label>{{ t("onlineStress.workers") }} <input v-model.number="execution.stressWorkerCount" type="number" min="1" :max="plan.maxVus" :disabled="busy || execution.running" /></label>
-      <label>{{ t("onlineStress.origins") }} <input v-model="origins" :disabled="busy || execution.running" /></label>
+      <label>{{ t("testAssets.origins") }} <input v-model="origins" :title="t('onlineStress.originsHelp')" aria-required="true" :disabled="busy || execution.running" /></label>
       <button :disabled="!!blocked || busy || execution.running || !origins.trim()" @click="confirm">{{ t("onlineStress.confirm") }}</button>
     </fieldset>
     <template #actions>

@@ -75,11 +75,15 @@ const workerLimit=computed(()=>{
   if(!agent.value)return Math.min(props.execution.agents?.policy.maxStressWorkers??1000,plan.value.maxVus);
   try{return resolveStressExecutionConfig(plan.value,{workerCount:1},{...agent.value.stressConfiguration,policy:agent.value.policy}).effectiveWorkerLimit;}catch{return 0;}
 });
-const environmentMismatch = computed(() => !!plan.value?.environmentId && !!props.execution.environmentId && plan.value.environmentId !== props.execution.environmentId);
-const canRun = computed(() => !!plan.value && targetAvailable.value && valid.value && (workerLimit.value === undefined || props.execution.stressWorkerCount <= workerLimit.value) && !props.readOnly && !dirty.value && !props.execution.dirty && !props.execution.running && !unavailable.value && !environmentMismatch.value && !(props.execution.location.kind === 'agent' && props.execution.localOnlyRefIds.length) && props.execution.isStressConfirmed(plan.value));
+const effectiveEnvironmentId = computed(() => plan.value?.environmentId ?? props.execution.environmentId);
+const effectiveEnvironment = computed(() => props.execution.project?.environments.find(env => env.id === effectiveEnvironmentId.value));
+const environmentUnavailable = computed(() => !!effectiveEnvironmentId.value && !effectiveEnvironment.value);
+const confirmed = computed(() => !!plan.value && props.execution.isStressConfirmed(plan.value));
+const canRun = computed(() => !!plan.value && targetAvailable.value && valid.value && (workerLimit.value === undefined || props.execution.stressWorkerCount <= workerLimit.value) && !props.readOnly && !dirty.value && !props.execution.dirty && !props.execution.running && !unavailable.value && !environmentUnavailable.value && !(props.execution.location.kind === 'agent' && props.execution.localOnlyRefIds.length) && confirmed.value);
 const errorText = computed(() => {
   const key = onlineSessionErrorKey(error.value);
   if (key) return t(key);
+  if (error.value === 'stress-confirmation-required') return t('onlineStress.originsRequired');
   if (error.value === 'version_conflict') return t('onlineStress.conflict');
   return ['stress-local-budget-exceeded','stress-worker-policy-exceeded','stress-capacity-exceeded'].includes(error.value) ? t(`stressFinal.codes.${error.value}`) : error.value;
 });
@@ -138,11 +142,12 @@ async function run() {
           <label>{{ t('onlineStressDraft.target') }}<select :value="targetKey(plan.target)" :disabled="readOnly || execution.running" data-testid="online-stress-target" @change="target(($event.target as HTMLSelectElement).value)"><option v-for="item in targets" :key="targetKey(item.target)" :value="targetKey(item.target)" :title="item.label">{{ item.label }}</option></select></label>
           <p v-if="!targetAvailable" role="alert">{{ t('testAssets.targetMissing') }}</p>
           <label>{{ t('projectWorkbench.planEnvironment') }}<select :value="plan.environmentId ?? ''" :disabled="execution.running || readOnly" data-testid="online-stress-environment" @change="environment(($event.target as HTMLSelectElement).value)"><option value="">{{ t('testAssets.followEnvironment', {name:execution.project?.environments.find(env => env.id === execution.environmentId)?.name ?? t('onlineExecution.baseEnvironment')}) }}</option><option v-for="env in execution.project?.environments" :key="env.id" :value="env.id">{{ env.name }}</option></select></label>
-          <p v-if="environmentMismatch" role="alert">{{ t('onlineStress.environmentMismatch') }}</p>
+          <p v-if="environmentUnavailable" role="alert">{{ t('environmentShortcut.unavailable') }}</p>
           <StressLoadEditor compact :expanded="showLoadSettings" :plan="plan" :disabled="!!readOnly || execution.running" :workflows="execution.project?.workflows ?? []" :envs="execution.project?.environments ?? []" @valid="valid = $event" />
         </section>
         <section class="plan-fields"><h3>{{ t('testAssets.thisRun') }}</h3>
           <div class="location-row"><span>{{ t('onlineExecution.location') }}</span><strong>{{ execution.location.kind === 'local' ? t('onlineExecution.local') : agent?.name ?? execution.location.agentId }}</strong></div>
+          <div class="location-row" data-testid="online-stress-effective-environment"><span>{{ t('onlineExecution.environment') }}</span><strong>{{ effectiveEnvironment?.name ?? (effectiveEnvironmentId ? t('environmentShortcut.unavailable') : t('onlineExecution.baseEnvironment')) }}</strong></div>
           <p v-if="unavailable" role="alert">{{ t('onlineStress.agentUnavailable') }}</p>
           <p v-if="execution.location.kind === 'agent' && execution.localOnlyRefIds.length" role="alert">{{ t('onlineStress.localMaterials') }}</p>
     <details v-if="agent?.stressConfiguration" class="admission" data-testid="online-stress-admission">
@@ -155,10 +160,11 @@ async function run() {
     </details>
     <label>{{ t('testAssets.processes') }}<input v-model.number="execution.stressWorkerCount" type="number" min="1" :max="workerLimit" :disabled="execution.running" data-testid="online-stress-workers" /></label>
     <p v-if="workerLimit!==undefined && execution.stressWorkerCount > workerLimit" role="alert">{{t('stressCapacity.workerIntersection',{count:workerLimit})}}</p>
-    <label>{{ t('testAssets.origins') }}<input v-model="origins" :title="t('onlineStress.origins')" placeholder="https://orders.example.test" data-testid="online-stress-origins" :disabled="execution.running" /></label>
+    <label>{{ t('testAssets.origins') }}<input v-model="origins" :title="t('onlineStress.originsHelp')" aria-required="true" data-testid="online-stress-origins" :disabled="execution.running" /></label>
     <p v-if="errorText" role="alert">{{ errorText }}</p>
     <div class="run-actions"><button :disabled="readOnly || dirty || !valid || !targetAvailable || execution.running" data-testid="online-stress-confirm" @click="action(confirm)">{{ t('testAssets.confirmTarget') }}</button>
     <button :disabled="!canRun" data-testid="online-stress-run" @click="action(run)">{{ t('testAssets.startStress') }}</button></div>
+    <small v-if="confirmed" role="status">{{ t('onlineStress.confirmed') }}</small>
       </section>
     <button v-if="submittedId" @click="emit('record', submittedId)">{{ t('projectWorkbench.viewRun') }}</button>
     <button v-if="canStop" data-testid="online-stress-stop" @click="action(stop)">{{ t('stress.stop') }}</button>

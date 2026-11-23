@@ -416,15 +416,36 @@ describe("online execution renderer state", () => {
     expect(captured).toMatchObject({ target: { kind: 'stress', plan }, environmentId: '00000000-0000-4000-8000-000000000019', expectedVersion: '1', runConfig: { stress: { workerCount: 2, confirmedTargetOrigins: ['http://127.0.0.1:8123'] } } });
     store.setVisible(false);
   });
-  // Two explicit, conflicting environments cannot be reconciled by confirming only origins.
-  it('refuses two explicit conflicting stress environments even after confirming origins', async () => {
-    const store = createOnlineExecutionStore({ onlineExecution: async () => { throw new Error('unexpected-submission'); } });
+  it('binds stress consent and submission to the saved plan environment when the project selection differs', async () => {
+    const calls: OnlineExecutionInput[] = [];
+    const store = createOnlineExecutionStore({ onlineExecution: async input => { calls.push(input); if (input.operation !== 'run') throw new Error('unexpected-operation'); return { ...localResult(input.runId), output: { kind: 'stress-failure', error: 'worker-failed', started: false, requests: { started: 0, completed: 0 } } }; } });
     activateRun(store); const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const plan = StressPlanSchema.parse({ formatVersion: 1, target: { kind: 'workflow', workflowId }, environmentId: '00000000-0000-4000-8000-000000000019', load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 1 } });
     project.environments.push({ id: '00000000-0000-4000-8000-000000000029', name: 'Another project environment', variables: {}, baseUrls: {} });
     project.stressPlans = [{ formatVersion: 1, id: 'saved', name: 'Saved scenario', updatedAt: 0, plan }]; store.project = project; store.saved = JSON.stringify(project);
     store.environmentId = '00000000-0000-4000-8000-000000000029'; store.confirmStressOrigins(plan, ['http://127.0.0.1:8123']);
-    await expect(store.run({ kind: 'stress', plan })).rejects.toThrow('stress-environment-mismatch'); store.setVisible(false);
+    try {
+      store.environmentId = undefined;
+      expect(store.isStressConfirmed(plan)).toBe(true);
+      await store.run({ kind: 'stress', plan });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({ environmentId: plan.environmentId, target: { kind: 'stress', plan } });
+      expect(store.submissions[0]).toMatchObject({ environmentId: plan.environmentId });
+      expect(store.isStressConfirmed(plan)).toBe(false);
+      expect(store.isStressConfirmed({ ...plan, environmentId: '00000000-0000-4000-8000-000000000029' })).toBe(false);
+    } finally { store.setVisible(false); }
+  });
+  it('requires fresh stress consent when the effective inherited environment changes', async () => {
+    const store = createOnlineExecutionStore({ onlineExecution: async () => { throw new Error('unexpected-submission'); } });
+    activateRun(store); const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const plan = StressPlanSchema.parse({ formatVersion: 1, target: { kind: 'workflow', workflowId }, load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 1 } });
+    project.stressPlans = [{ formatVersion: 1, id: 'saved', name: 'Saved', updatedAt: 0, plan }]; store.project = project; store.saved = JSON.stringify(project);
+    try {
+      store.confirmStressOrigins(plan, ['http://127.0.0.1:8123']);
+      store.environmentId = '00000000-0000-4000-8000-000000000019';
+      expect(store.isStressConfirmed(plan)).toBe(false);
+      await expect(store.run({ kind: 'stress', plan })).rejects.toThrow('stress-confirmation-required');
+    } finally { store.setVisible(false); }
   });
   // A consent for the old asset version cannot authorize newly saved scripts or a changed worker topology.
   it.each(['version', 'workerCount'])('requires fresh stress confirmation after changing %s', async change => {

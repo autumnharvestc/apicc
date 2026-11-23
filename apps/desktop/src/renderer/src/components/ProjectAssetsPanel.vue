@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowReactive, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowReactive, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ComponentAssetSchema, ModelAssetSchema } from "@apicc/core/schema";
 import type { ComponentAsset, ModelAsset } from "@apicc/core";
@@ -12,6 +12,7 @@ import CredentialEditor from "./CredentialEditor.vue";
 import type { ProjectAssetTarget } from "../projectAssetTarget.js";
 import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
 import { diskErrorMessage } from "../diskRefreshPresentation.js";
+import { assetDraftText, createProjectAssetDrafts, discardProjectAssetDrafts, hasProjectAssetDrafts, hasAssetControlDrafts, setAssetControlDraft, clearAssetControlDrafts, moveAssetControlDrafts, type ProjectAssetDrafts } from "../stores/assetDrafts.js";
 
 const props = defineProps<{
   assets: {
@@ -30,14 +31,16 @@ const props = defineProps<{
   direct?: boolean;
   target?: ProjectAssetTarget | null;
   refreshFromDisk?: () => Promise<void>;
+  drafts?: ProjectAssetDrafts;
 }>();
 const emit = defineEmits<{ "credential-changed": [owner: string | undefined] }>();
 const { t } = useI18n();
-const selectedModelId = ref("");
-const selectedComponentKey = ref("");
-type ModelDraft = { baseline: string; value: ModelAsset };
-const modelDrafts = shallowReactive(new Map<string, ModelDraft>());
-const componentDrafts = reactive(new Map<string, { baseline: string; text: string }>());
+const localDrafts = createProjectAssetDrafts();
+const drafts = computed(() => props.drafts ?? localDrafts);
+const selectedModelId = computed({ get: () => drafts.value.selectedModelId, set: value => { drafts.value.selectedModelId = value; } });
+const selectedComponentKey = computed({ get: () => drafts.value.selectedComponentKey, set: value => { drafts.value.selectedComponentKey = value; } });
+const modelDrafts = computed(() => drafts.value.models);
+const componentDrafts = computed(() => drafts.value.components);
 const savingModel = ref(false);
 const savingComponent = ref(false);
 const newComponentKind = ref<CreateComponentInput["kind"]>("parameter");
@@ -51,44 +54,50 @@ onBeforeUnmount(() => { mounted = false; });
 const model = computed(() => props.assets.models.find((item) => item.id === selectedModelId.value) ?? null);
 const component = computed(() => props.assets.components.find((item) => `${item.kind}:${item.id}` === selectedComponentKey.value) ?? null);
 const authComponent = computed(() => component.value?.kind === "auth" ? component.value : null);
-const selectedModelDraft = computed(() => modelDrafts.get(selectedModelId.value));
-const selectedComponentDraft = computed(() => componentDrafts.get(selectedComponentKey.value));
-const assetText = (asset: ModelAsset | ComponentAsset) => JSON.stringify(asset, null, 2);
+const selectedModelDraft = computed(() => modelDrafts.value.get(selectedModelId.value));
+const selectedComponentDraft = computed(() => componentDrafts.value.get(selectedComponentKey.value));
+const assetText = assetDraftText;
+const schemaScope = (modelId: string) => `model.${modelId}.schema`;
+const modelSchemaScope = computed(() => schemaScope(selectedModelId.value));
+const invalidModelSchema = computed(() => hasAssetControlDrafts(drafts.value, modelSchemaScope.value, true));
 const modelConflict = computed(() => !!model.value && !!selectedModelDraft.value
   && assetText(model.value) !== selectedModelDraft.value.baseline
-  && assetText(selectedModelDraft.value.value) !== selectedModelDraft.value.baseline);
+  && (assetText(selectedModelDraft.value.value) !== selectedModelDraft.value.baseline || hasAssetControlDrafts(drafts.value, modelSchemaScope.value)));
 const componentConflict = computed(() => !!component.value && !!selectedComponentDraft.value
   && assetText(component.value) !== selectedComponentDraft.value.baseline
   && selectedComponentDraft.value.text !== selectedComponentDraft.value.baseline);
-defineExpose({ hasDrafts: () => [...modelDrafts.values()].some(draft => assetText(draft.value) !== draft.baseline)
-  || [...componentDrafts.values()].some(draft => draft.text !== draft.baseline) });
+defineExpose({ hasDrafts: () => hasProjectAssetDrafts(drafts.value), discardDrafts: () => {
+  discardProjectAssetDrafts(drafts.value);
+  resetModelDraft(); resetComponentDraft();
+} });
 
 function resetModelDraft() {
   const current = model.value;
   if (current) {
+    clearAssetControlDrafts(drafts.value, schemaScope(current.id));
     const baseline = assetText(current);
-    modelDrafts.set(current.id, shallowReactive({ baseline, value: shallowReactive(JSON.parse(baseline) as ModelAsset) }));
+    modelDrafts.value.set(current.id, shallowReactive({ baseline, value: shallowReactive(JSON.parse(baseline) as ModelAsset) }));
   }
 }
 function resetComponentDraft() {
   const current = component.value;
   if (current) {
     const baseline = assetText(current);
-    componentDrafts.set(`${current.kind}:${current.id}`, { baseline, text: baseline });
+    componentDrafts.value.set(`${current.kind}:${current.id}`, { baseline, text: baseline });
   }
 }
 
-watch(model, () => {
+watch([model, () => props.drafts], () => {
   const draft = selectedModelDraft.value;
-  if (!draft || assetText(draft.value) === draft.baseline) resetModelDraft();
+  if (!draft || assetText(draft.value) === draft.baseline && !hasAssetControlDrafts(drafts.value, modelSchemaScope.value)) resetModelDraft();
 }, { immediate: true });
-watch(component, () => {
+watch([component, () => props.drafts], () => {
   const draft = selectedComponentDraft.value;
   if (!draft || draft.text === draft.baseline) resetComponentDraft();
 }, { immediate: true });
 watch(() => JSON.stringify([props.assets.projectLocator, props.credentialContextKey]), () => {
-  modelDrafts.clear();
-  componentDrafts.clear();
+  if (props.drafts) return;
+  discardProjectAssetDrafts(localDrafts);
   resetModelDraft();
   resetComponentDraft();
 });
@@ -160,7 +169,7 @@ async function addModel() {
 
 async function saveModel() {
   const draft = selectedModelDraft.value;
-  if (!model.value || !draft || props.readOnly || modelConflict.value || savingModel.value) return;
+  if (!model.value || !draft || props.readOnly || modelConflict.value || invalidModelSchema.value || savingModel.value) return;
   savingModel.value = true;
   diskFailure.value = false;
   error.value = "";
@@ -169,7 +178,7 @@ async function saveModel() {
     const submitted = assetText(draft.value);
     const parsed = ModelAssetSchema.parse(JSON.parse(submitted));
     const saved = await props.assets.saveModel({ ...projectLocator(), modelId: parsed.id }, parsed);
-    if (modelDrafts.get(parsed.id) === draft) {
+    if (modelDrafts.value.get(parsed.id) === draft) {
       const baseline = assetText(saved);
       if (assetText(draft.value) === submitted) draft.value = shallowReactive(saved);
       draft.baseline = baseline;
@@ -229,9 +238,9 @@ async function saveComponent() {
     }
     const saved = await props.assets.saveComponent({ ...projectLocator(), componentKind: parsed.kind, componentId: parsed.id }, parsed);
     const key = `${saved.kind}:${saved.id}`;
-    if (componentDrafts.get(key) === draft) {
+    if (componentDrafts.value.get(key) === draft) {
       const baseline = assetText(saved);
-      if (draft.text === submitted) componentDrafts.set(key, { baseline, text: baseline });
+      if (draft.text === submitted) componentDrafts.value.set(key, { baseline, text: baseline });
       else draft.baseline = baseline;
     }
     feedback.value = t("contract.assetSaved");
@@ -249,7 +258,8 @@ async function deleteModel() {
     const result = await props.assets.deleteAsset({ kind: "model", locator: { ...projectLocator(), modelId: model.value.id } });
     if (!mounted) return;
     if (!result.deleted) { error.value = referenceMessage(result.references); return; }
-    modelDrafts.delete(id);
+    clearAssetControlDrafts(drafts.value, schemaScope(id));
+    modelDrafts.value.delete(id);
     selectedModelId.value = props.assets.models[0]?.id ?? "";
     feedback.value = t("contract.assetDeleted");
   } catch (cause) { showError(cause); }
@@ -265,11 +275,17 @@ async function deleteComponent() {
     const result = await props.assets.deleteAsset({ kind: "component", locator: { ...projectLocator(), componentKind: current.kind, componentId: current.id } });
     if (!mounted) return;
     if (!result.deleted) { error.value = referenceMessage(result.references); return; }
-    componentDrafts.delete(`${current.kind}:${current.id}`);
+    componentDrafts.value.delete(`${current.kind}:${current.id}`);
     selectedComponentKey.value = "";
     feedback.value = t("contract.assetDeleted");
   } catch (cause) { showError(cause); }
 }
+
+function updateControlDraft(path: string, value: string, error: string | null) {
+  if (!props.readOnly) setAssetControlDraft(drafts.value, path, value, error);
+}
+function clearControlDrafts(prefix: string) { clearAssetControlDrafts(drafts.value, prefix); }
+function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(drafts.value, from, to); }
 </script>
 
 <template>
@@ -284,10 +300,12 @@ async function deleteComponent() {
         <div v-if="model && selectedModelDraft" class="asset-detail">
           <input v-model="selectedModelDraft.value.name" data-testid="asset-model-name" :disabled="readOnly" :placeholder="t('contract.metadataName')" />
           <input v-model="selectedModelDraft.value.description" :disabled="readOnly" :placeholder="t('contract.metadataDescription')" />
-          <SchemaEditor v-model="selectedModelDraft.value.schema" :models="assets.models" :read-only="readOnly" />
+          <SchemaEditor :key="model.id" v-model="selectedModelDraft.value.schema" :models="assets.models" :read-only="readOnly"
+            :draft-scope="modelSchemaScope" :drafts="drafts.controlDrafts" @update:control-draft="updateControlDraft"
+            @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
           <p v-if="modelConflict" role="alert">{{ t('projectTools.assetChanged') }}</p>
           <button v-if="modelConflict" type="button" data-testid="asset-model-use-saved" @click="resetModelDraft">{{ t('projectTools.useSavedAsset') }}</button>
-          <button type="button" data-testid="asset-model-save" :disabled="readOnly || modelConflict || savingModel" @click="saveModel">{{ t('contract.assetSave') }}</button>
+          <button type="button" data-testid="asset-model-save" :disabled="readOnly || modelConflict || invalidModelSchema || savingModel" @click="saveModel">{{ t('contract.assetSave') }}</button>
           <button type="button" data-testid="asset-model-delete" :disabled="readOnly || modelConflict || savingModel" @click="deleteModel">{{ t('contract.assetDelete') }}</button>
         </div>
       </section>

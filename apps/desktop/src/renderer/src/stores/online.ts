@@ -18,6 +18,8 @@ import { createOnlineSchedulesStore } from './onlineSchedules.js';
 import { OnlineDirectoryResultSchema, OnlineExecutionContextSchema, type OnlineDirectoryWrite, type OnlineExecutionContext } from "../../../shared/online/execution.js";
 import { onlineTreeToDto } from "../../../shared/online/tree.js";
 import { onlineProjectTree } from "../onlineDirectory.js";
+import { acceptOnlineApiBaseline, extendOnlineAssetBaseline, rebaseOnlineApiDraft } from './onlineAssetBaseline.js';
+import { clearAssetControlDrafts, hasAssetControlDrafts, invalidApiControlDrafts, type AssetControlDraft } from './assetDrafts.js';
 
 /**
  * 服务器档案存储键（任务 2 裁定 C）：与既有偏好存储同一先例（renderer localStorage——
@@ -72,6 +74,7 @@ export interface OnlineEditorBuffer {
   version: number;
   snapshot: string;
   loading: boolean;
+  controlDrafts?: Record<string, AssetControlDraft>;
 }
 
 function emptyBuffer(): OnlineEditorBuffer {
@@ -286,7 +289,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
        */
       editorDirty(state): boolean {
         const buffer = activeBufferOf(state);
-        return buffer !== null && buffer.api !== null && JSON.stringify(buffer.api) !== buffer.snapshot;
+        return buffer !== null && buffer.api !== null && (JSON.stringify(buffer.api) !== buffer.snapshot || hasAssetControlDrafts(buffer));
       },
 
       /**
@@ -338,7 +341,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         if (!session || !context || !project || !view || !this.executionContext(context.scope.projectId)) return;
         const prefix = `${context.scope.projectId}/`;
         for (const [path, buffer] of Object.entries(session.buffers)) {
-          if (!path.startsWith(prefix) || buffer.loading || buffer.kind === "api" && JSON.stringify(buffer.api) !== buffer.snapshot) continue;
+          if (!path.startsWith(prefix) || buffer.loading || buffer.kind === "api" && (JSON.stringify(buffer.api) !== buffer.snapshot || hasAssetControlDrafts(buffer))) continue;
           const relative = path.slice(prefix.length), file = view.assets.files.find(row => row.path === relative);
           const destination = locateOnlineApi(project, relative);
           if (!file || buffer.kind === "api" && !destination) {
@@ -770,6 +773,8 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         const ownsSlot = () => this.sessions[wsId] === session && session.buffers[id] === slot
           && (!session.ownerId || session.ownerId === this.user?.id) && (!session.baseUrl || session.baseUrl === this.activeBaseUrl);
         session.activeEditorPath = id;
+        clearAssetControlDrafts(slot, "request");
+        clearAssetControlDrafts(slot, "responses");
         slot.loading = true;
         this.error = null;
         try {
@@ -870,6 +875,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         const apiDef = buffer.api;
         const path = buffer.path;
         if (!apiDef || !path || buffer.loading || buffer.problems.length > 0 || !this.canEdit(path)) return;
+        if (invalidApiControlDrafts(buffer, apiDef.contract.request.protocol)) { this.error = "design-invalid-json"; return; }
         const submitted = JSON.stringify(apiDef);
         const capture = captureMigration(this);
         const isCurrent = () => capture?.isCurrent() && session.buffers[path] === buffer;
@@ -892,15 +898,19 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           if (scopeMatches && (!execution.view || execution.projectAccessLost)) return;
           if (captured || scopeMatches && execution.view?.assets.format === "contract-files-v1") {
             if (!scopeMatches || !context || !storedProject || !this.canWriteDirectory(context) || captured && !sameProjectSaveValue(captured.context, context)) return;
-            const project = captured?.project ?? storedProject;
+            const project = extendOnlineAssetBaseline(captured?.project ?? storedProject, storedProject);
             const destination = locateOnlineApi(project, path.slice(context.scope.projectId.length + 1));
             if (!destination || destination.asset.contract.id !== parsed.data.contract.id) throw new Error("online-project-unavailable");
             const baseline = JSON.parse(buffer.snapshot) as ApiAsset;
             await execution.saveAssetEdit({ kind: "api", target: destination.target, baseline, submitted: parsed.data },
               project, JSON.stringify(["api", destination.target]), baseline.contract.metadata.name, receipt => {
                 if (session.buffers[path] !== buffer || this.user?.id !== context.ownerId || session.baseUrl && this.activeBaseUrl !== session.baseUrl) return;
-                accept(parsed.data);
-                formalBaselines.set(buffer, { context, project, version: receipt.assets.version });
+                const actual=receipt.project&&locateOnlineApi(receipt.project,path.slice(context.scope.projectId.length+1))?.asset;
+                if(!actual||!receipt.project)throw new Error('online-project-unavailable');
+                const draft=buffer.api;
+                if(draft)buffer.api=rebaseOnlineApiDraft(receipt.project,destination.target,parsed.data,draft);
+                buffer.snapshot=JSON.stringify(actual);
+                formalBaselines.set(buffer, { context, project:acceptOnlineApiBaseline(project,destination.target,actual), version: receipt.assets.version });
               }, captured?.version);
             return;
           }

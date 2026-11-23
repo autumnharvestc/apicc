@@ -1,0 +1,68 @@
+import { reactive, shallowReactive } from "vue";
+import type { ApiRequest, ComponentAsset, ModelAsset } from "@apicc/core";
+
+export interface ModelDraft { baseline: string; value: ModelAsset }
+export interface ComponentDraft { baseline: string; text: string }
+export interface AssetControlDraft { value: string; error: string }
+export interface AssetControlDraftOwner { controlDrafts?: Record<string, AssetControlDraft> }
+export interface ProjectAssetDrafts {
+  models: Map<string, ModelDraft>;
+  components: Map<string, ComponentDraft>;
+  controlDrafts: Record<string, AssetControlDraft>;
+  selectedModelId: string;
+  selectedComponentKey: string;
+}
+
+export const assetDraftText = (asset: ModelAsset | ComponentAsset) => JSON.stringify(asset, null, 2);
+
+export function createProjectAssetDrafts(): ProjectAssetDrafts {
+  // Model roots and SchemaEditor replacements already carry shallow reactivity.
+  // Keep that boundary so rendering a large schema does not recursively proxy it.
+  return shallowReactive({
+    models: shallowReactive(new Map<string, ModelDraft>()),
+    components: reactive(new Map<string, ComponentDraft>()),
+    controlDrafts: reactive({} as Record<string, AssetControlDraft>),
+    selectedModelId: "", selectedComponentKey: "",
+  });
+}
+
+export function hasProjectAssetDrafts(drafts: ProjectAssetDrafts | undefined): boolean {
+  return !!drafts && ([...drafts.models.values()].some(draft => assetDraftText(draft.value) !== draft.baseline)
+    || [...drafts.components.values()].some(draft => draft.text !== draft.baseline)
+    || hasAssetControlDrafts(drafts));
+}
+
+const within = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}.`);
+
+export function hasAssetControlDrafts(drafts: AssetControlDraftOwner, prefix?: string, invalidOnly = false): boolean {
+  return Object.entries(drafts.controlDrafts ?? {}).some(([path, draft]) => (!prefix || within(path, prefix)) && (!invalidOnly || !!draft.error));
+}
+
+export function invalidApiControlDrafts(drafts: AssetControlDraftOwner, protocol: ApiRequest["protocol"]): boolean {
+  return hasAssetControlDrafts(drafts, `request.${protocol}`, true) || hasAssetControlDrafts(drafts, "responses", true);
+}
+
+export function setAssetControlDraft(drafts: AssetControlDraftOwner, path: string, value: string, error: string | null): void {
+  if (!path) return;
+  if (!drafts.controlDrafts) drafts.controlDrafts = reactive({} as Record<string, AssetControlDraft>);
+  if (value === "" && error === null) delete drafts.controlDrafts[path];
+  else drafts.controlDrafts[path] = { value, error: error ?? "" };
+}
+
+export function clearAssetControlDrafts(drafts: AssetControlDraftOwner, prefix: string): void {
+  if (!prefix || !drafts.controlDrafts) return;
+  for (const path of Object.keys(drafts.controlDrafts)) if (within(path, prefix)) delete drafts.controlDrafts[path];
+}
+
+export function moveAssetControlDrafts(drafts: AssetControlDraftOwner, fromPrefix: string, toPrefix: string): void {
+  if (!fromPrefix || !toPrefix || fromPrefix === toPrefix || !drafts.controlDrafts) return;
+  const moved = Object.entries(drafts.controlDrafts).filter(([path]) => within(path, fromPrefix));
+  for (const [path] of moved) delete drafts.controlDrafts[path];
+  for (const [path, draft] of moved) drafts.controlDrafts[`${toPrefix}${path.slice(fromPrefix.length)}`] = draft;
+}
+
+export function discardProjectAssetDrafts(drafts: ProjectAssetDrafts): void {
+  drafts.models.clear();
+  drafts.components.clear();
+  for (const path of Object.keys(drafts.controlDrafts)) delete drafts.controlDrafts[path];
+}

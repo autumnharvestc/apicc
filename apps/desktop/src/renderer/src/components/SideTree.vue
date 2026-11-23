@@ -222,10 +222,18 @@ const filterNoMatch = computed(
 );
 const createTarget = computed(() => isReadOnly.value || (props.scopeKey !== undefined && !activeProjectNode.value)
   ? null : activeProjectNode.value ?? rootNode.value);
+const onlineCreateContainer = computed(() => {
+  function find(node: OnlineTreeNodeDTO): OnlineTreeNodeDTO | undefined {
+    if (node.key === props.onlineSelectedKey && (node.kind === "collection" || node.kind === "folder")) return node;
+    for (const child of node.children ?? []) { const match = find(child); if (match) return match; }
+  }
+  return props.onlineProject ? find(props.onlineProject) : undefined;
+});
 const createItems = computed(() => [
   ...(props.onlineProject && props.onlineWritable ? [
     { key: "collection", label: t("tree.newCollection"), testId: "new-collection" },
     { key: "api", label: t("tree.newApi"), testId: "new-api" },
+    ...(onlineCreateContainer.value ? [{ key: "folder", label: t("tree.newFolder"), testId: "new-folder" }] : []),
   ] : []),
   ...(createTarget.value ? nodeCreateItems(createTarget.value) : []),
   ...(activeProjectNode.value ? [{ key: "api", label: t("tree.newApi"), testId: "new-api" }] : []),
@@ -290,6 +298,7 @@ function selectDirectoryAction(action: string) {
   if (props.hidden) return;
   if (props.onlineProject) {
     if (props.onlineWritable && (action === "api" || action === "collection")) emit("online-directory-action", action, props.onlineProject);
+    else if (props.onlineWritable && action === "folder" && onlineCreateContainer.value) emit("online-directory-action", action, onlineCreateContainer.value);
     return;
   }
   if (!createTarget.value) return;
@@ -323,9 +332,15 @@ function nodeCreateItems(node: TreeNodeDTO) {
 
 function rowMenuItems(node: TreeNodeDTO) {
   if (node.source === "online") {
-    if (!props.onlineWritable || (node.kind !== "collection" && node.kind !== "folder")) return [];
-    return [{ key: "api", label: t("tree.newApi"), testId: "new-api" },
-      ...(node.isDefault ? [{ key: "rename", label: t("tree.renameTooltip"), testId: "node-rename" }] : [])];
+    if (!props.onlineWritable || !["collection", "folder", "api"].includes(node.kind)) return [];
+    return [
+      ...(node.kind !== "api" ? [
+        { key: "api", label: t("tree.newApi"), testId: "new-api" },
+        { key: "folder", label: t("tree.newFolder"), testId: "new-folder" },
+      ] : []),
+      { key: "rename", label: t("tree.renameTooltip"), testId: "node-rename" },
+      { key: "delete", label: t("tree.deleteTooltip"), testId: "node-delete", danger: true },
+    ];
   }
   const container = node.kind === "collection" || node.kind === "folder";
   return [

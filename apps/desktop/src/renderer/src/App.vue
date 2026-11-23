@@ -69,6 +69,8 @@ import MockPanel from "./components/MockPanel.vue";
 import type { ProjectAssetTarget } from "./projectAssetTarget.js";
 import ResponseViewer from "./components/ResponseViewer.vue";
 import RequestTabs from "./components/RequestTabs.vue";
+import OnlineRequestTabs from "./components/OnlineRequestTabs.vue";
+import { hasAssetControlDrafts } from './stores/assetDrafts.js';
 import DebugHistory from "./components/DebugHistory.vue";
 import CasePanel from "./components/CasePanel.vue";
 import EnvPanel from "./components/EnvPanel.vue";
@@ -538,6 +540,7 @@ const workbenchHeight = ref(window.innerHeight - 46);
 const directoryOpen = ref(false);
 const apiDirectory = computed(() => !isHome.value && view.value === "api");
 const onlineMaterialsOpen = ref(false);
+const onlineAssetsOpen = ref(false);
 const onlineExecutionDetailsOpen = ref(false);
 const compactDirectory = computed(() => workbenchWidth.value < 1024);
 const directoryOverlay = computed(() => apiDirectory.value && (workbenchWidth.value < 900
@@ -802,6 +805,11 @@ const onlineDirectory = useOnlineDirectory(online, onlineDirectoryContext, onlin
 const onlineDirectoryTargets = computed(() => onlineSaveTargets(online.execution.view?.project ?? null, t("projectDirectory.defaultCollectionName"),
   name => t("projectDirectory.defaultTarget", { name })));
 const onlineSavedApiPath = computed(() => onlineApiTitlePath(onlineDirectoryRoot.value, online.editorPath));
+async function activateOnlineRequest(path: string) {
+  onlineDirectory.hideDraft();
+  await online.selectNode('api', path);
+  if (online.editorPath === path) showOnlineDirectoryPath(path);
+}
 let onlineDirectoryOrigin: HTMLElement | null = null;
 let onlineDirectoryOriginScope = '';
 function startOnlineDirectoryAction(action: string, node: OnlineTreeNodeDTO) {
@@ -862,7 +870,7 @@ watch(() => JSON.stringify([isHome.value, onlineMode.value, homeActiveOnlineProj
     const available = !!visible && (!latest?.project || !!locateOnlineApi(latest.project, path.slice(context.scope.projectId.length + 1)));
     if (available && !online.execution.projectAccessLost) {
       const buffer = online.sessions[context.scope.workspaceId]?.buffers[path];
-      const dirty = !!buffer?.api && JSON.stringify(buffer.api) !== buffer.snapshot;
+      const dirty = (!!buffer?.api && JSON.stringify(buffer.api) !== buffer.snapshot) || hasAssetControlDrafts(buffer);
       await online.selectNode("api", path, { force: !dirty });
     } else {
       if (online.editorPath) await online.selectNode("project", context.scope.projectId);
@@ -1172,6 +1180,7 @@ async function onSelect(node: TreeNodeDTO | NodeCreatedDTO) {
     if (node.kind === "file") return;
     if (node.kind === "project") openProjectTabFor(node);
     else {
+      if (node.kind === "api") onlineDirectory.hideDraft();
       position.value.apiPath = node.kind === "api" ? node.id : "";
       onlineDirectory.updateTree({ selected: node.key });
       try { await online.selectNode(node.kind, node.id); }
@@ -1307,7 +1316,7 @@ function aggregateHasDrafts(): boolean {
   if (workflowDesign.dirty) return true;
   for (const session of Object.values(online.sessions)) {
     for (const buffer of Object.values(session.buffers)) {
-      if (buffer.api !== null && JSON.stringify(buffer.api) !== buffer.snapshot) return true;
+      if ((buffer.api !== null && JSON.stringify(buffer.api) !== buffer.snapshot) || hasAssetControlDrafts(buffer)) return true;
     }
   }
   return false;
@@ -1528,18 +1537,9 @@ const projectToolItems = computed(() => [
   ] : []),
   ...(syncScope.value ? [{ key: "sync", label: t("sync.title"), testId: "sync-entry" }] : []),
   ...(syncScope.value?.kind === "online" && !online.execution.projectAccessLost ? [
+    ...(online.execution.project ? [{ key: "assets", label: t("contract.projectAssets"), testId: "project-assets-entry" }] : []),
     ...(online.execution.project ? [{ key: "materials", label: t("onlineExecution.panes.materials"), testId: "project-materials-entry" }] : []),
     { key: "collaboration", label: t("collaboration.title"), testId: "collaboration-entry" },
-  ] : []),
-  ...(projectOnlineTarget.value ? [
-    ...(online.profiles.some((profile) => profile.baseUrl === projectOnlineTarget.value?.baseUrl) ? [
-      { key: "account", label: t("home.connectionAccount"), testId: "project-connection-account" },
-    ] : []),
-    ...(activeOnlineWorkspaceTarget.value?.baseUrl === projectOnlineTarget.value.baseUrl
-      && activeOnlineWorkspaceTarget.value?.workspaceId === projectOnlineTarget.value.workspaceId ? [
-      { key: "migrate", label: t("online.migrate"), disabled: online.migrating, testId: "project-online-migrate" },
-    ] : []),
-    { key: "exit", label: t("online.exitOnline"), disabled: online.migrating, testId: "project-online-exit" },
   ] : []),
 ]);
 function openSyncPanel() {
@@ -1552,6 +1552,7 @@ const openedProjectToolsKey = ref<string | null>(null);
 function selectProjectTool(action: string) {
   if (openedProjectToolsKey.value !== projectToolsKey.value || !projectToolItems.value.some((item) => item.key === action)) return;
   if (action === "assets" || action === "mock") {
+    if (action === "assets" && onlineMode.value) { onlineAssetsOpen.value = true; return; }
     void openLocalTool(action, null, projectToolFocus() ?? undefined);
     return;
   }
@@ -1576,6 +1577,7 @@ function closeSyncPanel(restoreToProject = false) {
 watch(syncScopeKey, () => {
   closeSyncPanel(true);
   onlineMaterialsOpen.value = false;
+  onlineAssetsOpen.value = false;
   onlineExecutionDetailsOpen.value = false;
   synchronization.activate(syncScope.value);
 }, { immediate: true, flush: "sync" });
@@ -2415,6 +2417,7 @@ function focusDebugSection(section: HTMLElement | undefined) {
           <div v-if="assetsPanelMounted" v-show="lastLocalTool === 'assets'">
             <ProjectAssetsPanel v-if="assetReadyKey === localProjectToolsKey" :key="localProjectToolsKey" direct :target="assetTarget"
               :assets="assets" :api="apicc" :read-only="workspace.readOnly" :credential-context-key="localProjectToolsKey"
+              :refresh-from-disk="async () => { const where = assets.projectLocator; await loadLocalWorkspaceFromDisk(); if (where && assets.projectLocator && JSON.stringify(where) === JSON.stringify(assets.projectLocator)) await assets.load(where); }"
               @credential-changed="refreshSharedCredentialStatus" />
             <div v-else-if="assetLoadError" role="alert">
               <p>{{ assetLoadError }}</p>
@@ -2515,6 +2518,11 @@ function focusDebugSection(section: HTMLElement | undefined) {
             @new-free="openFreeRequestTab"
             @activate="(tabId) => { void activateRequestTab(tabId).catch(reportError); }"
           />
+          <OnlineRequestTabs v-if="!isHome && onlineMode && view === 'api' && onlineProjectContextAvailable"
+            :online="online" :draft="onlineDirectory.draft.value" :showing-draft="onlineDirectory.showingDraft.value" :writable="onlineDirectory.writable.value"
+            :drafts="onlineDirectory.draftsForScope.value" :draft-scope="onlineDirectory.key.value"
+            @select="path => activateOnlineRequest(path).catch(reportError)" @show-draft="(id, scope) => onlineDirectory.activateDraft(id, scope)"
+            @close-draft="(id, scope) => onlineDirectory.closeDraft(id, scope)" @new-request="onlineDirectoryRoot && startOnlineDirectoryAction('api', onlineDirectoryRoot)" />
         <div class="right-col" data-testid="main-split">
           <div v-if="(!onlineMode || isHome) && workspace.hasPendingDiskRefresh()" class="disk-refresh-notice" role="status">{{ t("diskRefresh.reading", { name: workspace.name }) }}</div>
           <div v-else-if="isHome && diskNotice && diskNotice === workspace.root" class="disk-refresh-notice" role="status" data-testid="disk-refresh-success">{{ t("diskRefresh.success", { name: workspace.name }) }}</div>
@@ -2562,14 +2570,14 @@ function focusDebugSection(section: HTMLElement | undefined) {
             <a-button data-testid="return-to-project-list" @click="returnToProjectList">{{ t("workbenchPosition.projectList") }}</a-button>
           </div>
           <OnlineProjectAssets ref="onlineAssetsView" v-else-if="onlineMode && onlineProjectContextAvailable && online.execution.context" class="panel-view" :ai="ai" :online="online" :adapter="onlineProjectAdapter" :local-projects="onlinePublishProjects"
-            :view="view" :materials-open="onlineMaterialsOpen" :open-project="openRelatedOnlineProject"
-            @close-materials="onlineMaterialsOpen = false" @update:view="view = $event"
+            :view="view" :materials-open="onlineMaterialsOpen" :assets-open="onlineAssetsOpen" :open-project="openRelatedOnlineProject"
+            @close-materials="onlineMaterialsOpen = false" @close-assets="onlineAssetsOpen = false" @update:view="view = $event"
             @create-api="onlineDirectoryRoot && startOnlineDirectoryAction('api', onlineDirectoryRoot)"
             :title-path="onlineSavedApiPath"
-            :blank="isOnlineDirectoryBlank(online.execution.view)" :directory-writable="onlineDirectory.writable.value" :directory-draft="!!onlineDirectory.draft.value"
+            :blank="isOnlineDirectoryBlank(online.execution.view)" :directory-writable="onlineDirectory.writable.value" :directory-draft="onlineDirectory.showingDraft.value"
             @collaboration-result="value => shareOnlineLocal(value).catch(reportError)" @published="openOnlineProjectFromHome">
             <template #draft>
-              <OnlineApiEditor :online="online" :draft="onlineDirectory.draft.value" :targets="onlineDirectoryTargets" :draft-writable="onlineDirectory.writable.value"
+              <OnlineApiEditor :online="online" :api="onlineProjectAdapter.bridge" :draft="onlineDirectory.draft.value" :targets="onlineDirectoryTargets" :draft-writable="onlineDirectory.writable.value"
                 @save-draft="onlineDirectory.save()" @verify-draft="onlineDirectory.save(true)" @cancel-draft="cancelOnlineDirectoryDraft" />
             </template>
           </OnlineProjectAssets>
@@ -2847,11 +2855,14 @@ function focusDebugSection(section: HTMLElement | undefined) {
     <AiConfigDialog :ai="ai" :for-suggestion="aiSettingsForSuggestion" />
     <AiSuggestionsDrawer :ai="ai" :open-case-settings="openSuggestionSettings" />
     <DebugHistory :ai="ai" :open="historyOpen" :api="apicc" :history="debugHistory" :debug="debug" :editor="editor" :project-locator="selectedProjectLocator" :restore-free="restoreFreeHistory" :replay-free="replayFreeHistory" @collaboration="chooseCollaborationTarget" @close="closeDebugHistory" @after-close="restoreHistoryFocus" />
-    <ConfirmDialog :open="!!onlineDirectory.dialog.value" :title="t(onlineDirectory.dialog.value?.action === 'rename' ? 'tree.rename' : 'tree.newCollection')"
-      :input-placeholder="t('tree.namePlaceholder')" :initial-value="onlineDirectory.dialog.value?.action === 'rename' ? onlineDirectory.dialog.value.node.label : undefined"
-      @confirm="confirmOnlineDirectoryDialog" @cancel="cancelOnlineDirectoryDialog" />
+    <ConfirmDialog :open="!!onlineDirectory.dialog.value" :title="t(onlineDirectory.dialog.value?.action === 'delete' ? 'tree.delete' : onlineDirectory.dialog.value?.action === 'rename' ? 'tree.rename' : onlineDirectory.dialog.value?.action === 'folder' ? 'tree.newFolder' : 'tree.newCollection')"
+      :input-placeholder="onlineDirectory.dialog.value?.action === 'delete' ? undefined : t('tree.namePlaceholder')" :initial-value="onlineDirectory.dialog.value?.action === 'rename' ? onlineDirectory.dialog.value.node.label : undefined"
+      @confirm="confirmOnlineDirectoryDialog" @cancel="cancelOnlineDirectoryDialog">
+      <template v-if="onlineDirectory.dialog.value?.action === 'delete'"><p>{{ t('tree.deleteConfirm', { name: onlineDirectory.dialog.value.node.label }) }}</p><p>{{ t('onlineDirectory.deleteImpact') }}</p></template>
+    </ConfirmDialog>
     <div v-if="onlineDirectory.error.value" role="alert" class="online-directory-feedback">
       {{ t(`onlineDirectory.errors.${onlineDirectory.error.value}`) }}
+      <ul v-if="onlineDirectory.references.value.length"><li v-for="reference in onlineDirectory.references.value" :key="reference.kind + reference.id">{{ t('onlineDirectory.referenceKinds.' + reference.kind) }} · {{ reference.name }}</li></ul>
       <a-button v-if="onlineDirectory.error.value === 'refresh-failed'" size="small" @click="onlineDirectory.refreshSaved()">{{ t('onlineDirectory.refresh') }}</a-button>
       <a-button v-if="onlineDirectory.structurePending.value" size="small" @click="onlineDirectory.reconcileStructure()">{{ t('onlineDirectory.verify') }}</a-button>
       <a-button v-if="onlineDirectory.structureReadyToRetry.value" size="small" @click="onlineDirectory.reconcileStructure(true)">{{ t('onlineDirectory.retry') }}</a-button>

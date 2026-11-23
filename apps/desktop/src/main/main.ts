@@ -253,6 +253,9 @@ async function startDesktop() {
     debugHistory: () => isolatedRoot
       ? createDesktopDebugHistoryStore({ privateRoot: join(isolatedRoot, "history") })
       : createDesktopDebugHistoryStore({ appDataDirectory: app.getPath("appData") }),
+    onlineDebugHistory: () => isolatedRoot
+      ? createDesktopDebugHistoryStore({ privateRoot: join(isolatedRoot, 'history'), partition: 'online' })
+      : createDesktopDebugHistoryStore({ appDataDirectory: app.getPath('appData'), partition: 'online' }),
   });
   stopDesktopMocks = async () => { await Promise.allSettled([deps.stopMocks(), deps.stopOnlineExecutions(), deps.stopSynchronization()]); };
   for (const channel of Object.values(IpcChannel)) {

@@ -18,7 +18,7 @@
     "build": "pnpm typecheck && pnpm typecheck:vue && pnpm build:renderer && pnpm build:electron && pnpm build:preload",
     "dev": "pnpm build && electron .",
     "gen:icon": "node scripts/gen-icon.mjs",
-    "dist:dir": "pnpm build && electron-builder --dir",
+    "dist:dir": "pnpm -C ../share-viewer build && pnpm build && electron-builder --dir",
     "smoke:dir": "node scripts/smoke-dir.mjs",
     "test": "vitest run"
   },

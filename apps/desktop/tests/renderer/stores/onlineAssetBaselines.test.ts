@@ -1,0 +1,243 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { ContractWorkspaceSchema, decodeContractProjectFiles, encodeContractProjectFiles, type ApiAsset, type ContractProject, type JsonValue, type SchemaNode } from '@apicc/core';
+import { projectAssetsManifestHash } from '@apicc/execution/host';
+import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
+import { createMemoryApi } from '../../../src/renderer/src/api/memory.js';
+import { createOnlineStore } from '../../../src/renderer/src/stores/online.js';
+import { createOnlineProjectAdapter } from '../../../src/renderer/src/stores/onlineProjectAdapter.js';
+import { createOnlineSession } from '../../../src/main/online/session.js';
+import { createOnlineClient } from '../../../src/main/online/client.js';
+import { createOnlineExecutionHost } from '../../../src/main/online/execution.js';
+import { readOnlineProject } from '../../../src/main/online/projectAssets.js';
+import type { ApiccApi } from '../../../src/shared/types.js';
+import { rebaseOnlineApiDraft } from '../../../src/renderer/src/stores/onlineAssetBaseline.js';
+
+const context={serverId:'https://control.test/api/v1',ownerId:'7',scope:{workspaceId:'11',groupId:'22',projectId:'33'}};
+const clone=<T,>(value:T):T=>JSON.parse(JSON.stringify(value));
+async function fixture(route:'directory'|'adapter',configure?:(project:ContractProject)=>void){
+  let project=ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+  configure?.(project); let revision=1;
+  const calls:Array<{method:string;body?:unknown}>=[];
+  let hold: { entered:()=>void; wait:Promise<void> }|undefined;
+  const assets=()=>{
+    const files=[...encodeContractProjectFiles(project).files].map(([path,content])=>({path,content,version:String(revision),hash:createHash('sha256').update(content).digest('hex'),size:Buffer.byteLength(content)}));
+    return {...context.scope,format:'contract-files-v1' as const,contractProjectId:project.id,version:String(revision),manifestHash:projectAssetsManifestHash(files),files};
+  };
+  const fetcher:typeof fetch=async(url,init)=>{
+    if(String(url).endsWith('/auth/login'))return Response.json({token:'synthetic-session',expiresAt:'2030-01-01T00:00:00Z',user:{id:'7',username:'member',displayName:'Member',role:'USER',disabled:false}});
+    if(!String(url).endsWith('/assets'))throw Error('unexpected-owned-request');
+    const method=init?.method??'GET';
+    const delta=init?.body?JSON.parse(String(init.body)):undefined; calls.push({method,body:delta});
+    if(method==='PUT'){
+      if(delta.expectedVersion!==String(revision))return Response.json({code:'version_conflict'},{status:409});
+      const gate=hold; hold=undefined; if(gate){gate.entered();await gate.wait;}
+      const files=new Map(assets().files.map(file=>[file.path,file.content]));
+      for(const file of delta.changes)files.set(file.path,file.content);
+      for(const path of delta.deletes)files.delete(path);
+      const decoded=await decodeContractProjectFiles(files);
+      if(!decoded.project||decoded.problems.length||decoded.readOnly)throw Error('invalid-owned-asset-delta');
+      project=decoded.project; revision++;
+    }
+    return Response.json(assets());
+  };
+  const session=createOnlineSession({createClient:(baseUrl,hooks)=>createOnlineClient({baseUrl,fetch:fetcher,onUnauthorized:hooks.onUnauthorized}),tokenStore:{save(){},load(){return null;},clear(){}}});
+  await session.login({baseUrl:'https://control.test',username:'member',password:'password'});
+  session.openWorkspace({workspaceId:'11',name:'Workspace',myRole:'EDITOR'});
+  const host=createOnlineExecutionHost({session,fetch:fetcher});
+  const api=createMemoryApi(); api.onlineExecution=input=>host.handle(input) as ReturnType<ApiccApi['onlineExecution']>;
+  const online=createOnlineStore({api,storage:localStorage});
+  online.activeBaseUrl='https://control.test'; online.user={id:'7',username:'member',displayName:'Member'}; online.loggedIn=true;
+  online.activeWorkspaceId='11';
+  online.sessions['11']={workspace:{id:'11',name:'Workspace',myRole:'EDITOR'},baseUrl:'https://control.test',projects:[{id:'33',groupId:'22',name:project.name,myRole:'EDITOR'}],tree:null,buffers:{},activeEditorPath:null};
+  online.execution.activate(context); online.execution.setVisible(true); online.execution.acceptDirectoryView(context,await readOnlineProject(assets(),context));
+  const adapter=createOnlineProjectAdapter(online.execution,api,()=>false,()=>true);
+  const locator={...adapter.locator(),collectionId:project.collections[0]!.id,folderIds:[],apiId:project.collections[0]!.apis[0]!.contract.id};
+  const path=`33/collections/${locator.collectionId}/apis/${locator.apiId}/api.yaml`;
+  if(route==='directory')await online.selectNode('api',path); else await adapter.editor.load(locator);
+  return {
+    online,adapter,calls,locator,
+    draft:()=>route==='directory'?online.editorApi!:adapter.editor.api!,
+    current:()=>project.collections[0]!.apis[0]!,
+    save:()=>route==='directory'?online.saveApi():adapter.editor.save(),
+    async remote(change:(project:ContractProject)=>void,accept=false){change(project);revision++;if(accept)online.execution.acceptDirectoryView(context,await readOnlineProject(assets(),context));},
+    holdNextPut(){let release!:()=>void,entered!:()=>void;const wait=new Promise<void>(resolve=>{release=resolve;});const started=new Promise<void>(resolve=>{entered=resolve;});hold={wait,entered};return {started,release};},
+    async close(){adapter.stop();online.execution.setVisible(false);await host.close();},
+  };
+}
+
+describe.each(['directory','adapter'] as const)('online %s API baseline',route=>{
+  it.each(['model','component'] as const)('uses a newly saved %s without discarding the open API draft',async kind=>{
+    const f=await fixture(route);
+    try{
+      f.draft().documentation='Unsaved API documentation';
+      if(kind==='model'){
+        const model=await f.adapter.bridge.modelCreate(f.adapter.locator(),{name:'New model',description:'',schema:{kind:'scalar',type:'string'}});
+        const request=f.draft().contract.request;if(request.protocol!=='http')throw Error('HTTP fixture required');
+        request.body={kind:'json',content:'"value"',schema:{kind:'modelRef',modelId:model.id}};
+      }else{
+        const component=await f.adapter.bridge.componentCreate(f.adapter.locator(),{kind:'parameter',name:'New header',description:'',definition:{location:'header',name:'X-New',schema:{kind:'scalar',type:'string'},required:false,description:''}});
+        f.draft().contract.request.headers.push({kind:'componentRef',id:crypto.randomUUID(),componentId:component.id,expectedKind:'parameter',enabled:true,value:'value'});
+      }
+      expect(f.draft().documentation).toBe('Unsaved API documentation');
+      await f.save();
+      expect(f.online.execution.saveFeedback,f.online.error??'').toMatchObject({status:'saved'});
+      expect(f.current().contract.request).toEqual(f.draft().contract.request);
+      expect(f.current().documentation).toBe('Unsaved API documentation');
+    }finally{await f.close();}
+  });
+  it.each([false,true])('adopts the actual merged API and preserves edits typed during submission (pending=%s)',async pending=>{
+    const f=await fixture(route);
+    try{
+      f.draft().contract.metadata.name='Submitted name';
+      await f.remote(project=>{project.collections[0]!.apis[0]!.contract.metadata.description='Remote description';});
+      const gate=pending?f.holdNextPut():undefined;
+      const saving=f.save();
+      if(gate){await gate.started;f.draft().contract.metadata.name='Typed while saving';gate.release();}
+      await saving;
+      expect(f.draft().contract.metadata.description).toBe('Remote description');
+      expect(f.draft().contract.metadata.name).toBe(pending?'Typed while saving':'Submitted name');
+      await f.save();
+      expect(f.current().contract.metadata.description).toBe('Remote description');
+      expect(f.current().contract.metadata.name).toBe(pending?'Typed while saving':'Submitted name');
+      expect(f.online.execution.saveFeedback).toMatchObject({status:'saved'});
+    }finally{await f.close();}
+  });
+  it('retains same-field conflicts after adding an unrelated asset',async()=>{
+    const f=await fixture(route);
+    try{
+      f.draft().contract.metadata.name='Local draft';
+      await f.remote(project=>{project.collections[0]!.apis[0]!.contract.metadata.name='Remote name';},true);
+      await f.adapter.bridge.modelCreate(f.adapter.locator(),{name:'Unrelated model',description:'',schema:{kind:'scalar',type:'string'}});
+      await f.save().catch(()=>{});
+      expect(f.online.execution.saveFeedback).toMatchObject({status:'conflict',conflict:{reason:'same-field'}});
+      expect(f.draft().contract.metadata.name).toBe('Local draft');
+      expect(f.current().contract.metadata.name).toBe('Remote name');
+    }finally{await f.close();}
+  });
+  it('replays only changed physical cases while retaining other scopes and remote additions',async()=>{
+    const f=await fixture(route,project=>{
+      const asset=project.collections[0]!.apis[0]!,base=asset.cases[0]!;
+      asset.cases.push({...clone(base),scope:project.environments[0]!.id,name:'Original peer case'},
+        {...clone(base),id:'case-to-delete',name:'Locally deleted case'});
+    });
+    try{
+      f.draft().contract.metadata.name='Submitted API name';
+      await f.remote(project=>{
+        const cases=project.collections[0]!.apis[0]!.cases;
+        cases[1]!.name='Remote peer case';
+        cases.push({...clone(cases[0]!),id:'remote-new-case',name:'Remote new case'});
+      });
+      const gate=f.holdNextPut(),saving=f.save();await gate.started;
+      f.draft().cases[0]!.name='Typed case while saving';
+      f.draft().cases=f.draft().cases.filter(testCase=>testCase.id!=='case-to-delete');
+      f.draft().cases.push({...clone(f.draft().cases[0]!),id:'local-new-case',name:'Local new case'});
+      gate.release();await saving;
+      expect(f.draft().cases.map(testCase=>testCase.name)).toEqual(expect.arrayContaining(['Typed case while saving','Remote peer case','Remote new case','Local new case']));
+      expect(f.draft().cases.some(testCase=>testCase.id==='case-to-delete')).toBe(false);
+      expect(f.current().cases[1]!.name).toBe('Remote peer case');
+      expect(f.current().cases.some(testCase=>testCase.name==='Typed case while saving')).toBe(false);
+    }finally{await f.close();}
+  });
+  it('keeps remote parameter changes and additions when a different parameter is edited during save',async()=>{
+    const f=await fixture(route,project=>{
+      project.collections[0]!.apis[0]!.contract.request.query=['a','b'].map(name=>({kind:'inline',id:crypto.randomUUID(),name,schema:{kind:'scalar',type:'string'},required:false,enabled:true,description:'',value:'original'}));
+    });
+    try{
+      f.draft().contract.metadata.name='Submitted API name';
+      await f.remote(project=>{
+        const query=project.collections[0]!.apis[0]!.contract.request.query;
+        const first=query[0]!;if(first.kind!=='inline')throw Error('inline fixture required');
+        query[1]!.value='remote change';query.push({...clone(first),id:crypto.randomUUID(),name:'remote-new'});
+      });
+      const gate=f.holdNextPut(),saving=f.save();await gate.started;
+      const query=f.draft().contract.request.query;query[0]!.value='typed while saving';
+      const first=query[0]!;if(first.kind!=='inline')throw Error('inline fixture required');
+      query.push({...clone(first),id:crypto.randomUUID(),name:'local-new'});
+      gate.release();await saving;
+      expect(f.draft().contract.request.query).toEqual(expect.arrayContaining([
+        expect.objectContaining({name:'a',value:'typed while saving'}),expect.objectContaining({name:'b',value:'remote change'}),
+        expect.objectContaining({name:'remote-new'}),expect.objectContaining({name:'local-new'}),
+      ]));
+      await f.save();
+      expect(f.current().contract.request.query).toEqual(f.draft().contract.request.query);
+    }finally{await f.close();}
+  });
+  it('accepts a successful receipt while an in-flight response status is temporarily incomplete',async()=>{
+    const f=await fixture(route,project=>{project.collections[0]!.apis[0]!.contract.responses=[{kind:'inline',id:crypto.randomUUID(),status:'200',description:'',headers:{},content:{}}];});
+    try{
+      f.draft().contract.metadata.name='Submitted API name';
+      const gate=f.holdNextPut(),saving=f.save();await gate.started;
+      const response=f.draft().contract.responses[0]!;if(response.kind!=='inline')throw Error('inline fixture required');response.status='';
+      gate.release();await expect(saving).resolves.not.toThrow();
+      expect(f.online.execution.saveFeedback).toMatchObject({status:'saved'});
+      expect(f.draft().contract.responses[0]).toMatchObject({status:''});
+      expect(f.current().contract.metadata.name).toBe('Submitted API name');
+      expect(f.current().contract.responses[0]).toMatchObject({status:'200'});
+      const pending=f.draft().contract.responses[0]!;if(pending.kind!=='inline')throw Error('inline fixture required');pending.status='201';
+      await f.save();expect(f.current().contract.responses[0]).toMatchObject({status:'201'});
+    }finally{await f.close();}
+  });
+  it('retains changed existing dependency protection after adding an unrelated asset',async()=>{
+    const modelId='00000000-0000-4000-8000-000000000077';
+    const f=await fixture(route,project=>{
+      project.models.push({formatVersion:1,id:modelId,name:'Existing model',description:'',schema:{kind:'scalar',type:'string'}});
+      const request=project.collections[0]!.apis[0]!.contract.request;if(request.protocol!=='http')throw Error('HTTP fixture required');
+      request.body={kind:'json',content:'"value"',schema:{kind:'modelRef',modelId}};
+    });
+    try{
+      const request=f.draft().contract.request;if(request.protocol!=='http')throw Error('HTTP fixture required');request.method='PUT';
+      await f.remote(project=>{project.models.find(model=>model.id===modelId)!.schema={kind:'scalar',type:'integer'};},true);
+      await f.adapter.bridge.modelCreate(f.adapter.locator(),{name:'Unrelated model',description:'',schema:{kind:'scalar',type:'string'}});
+      await f.save().catch(()=>{});
+      expect(f.online.execution.saveFeedback).toMatchObject({status:'conflict',conflict:{reason:'dependency-changed'}});
+      expect(f.draft().contract.request).toMatchObject({method:'PUT'});
+      expect(f.current().contract.request).toMatchObject({method:'POST'});
+    }finally{await f.close();}
+  });
+});
+
+it('advances a direct bridge consumer to its actual merged receipt without requiring a mounted editor session',async()=>{
+  const f=await fixture('adapter');
+  try{
+    const detail=await f.adapter.bridge.apiGet(f.locator);
+    for(const key of Object.keys(f.adapter.editor.sessions))delete f.adapter.editor.sessions[key];
+    f.adapter.editor.activeKey=null;
+    const submitted=clone(detail.api);submitted.contract.metadata.name='Direct bridge name';
+    await f.remote(project=>{project.collections[0]!.apis[0]!.contract.metadata.description='Remote merged description';});
+    const saved=await f.adapter.bridge.apiSave(f.locator,submitted,detail.sourceApiRevision);
+    expect(saved.api.contract.metadata.description).toBe('Remote merged description');
+    saved.api.contract.metadata.description='Explicit edit after receipt';
+    await f.adapter.bridge.apiSave(f.locator,saved.api,saved.sourceApiRevision);
+    expect(f.current().contract.metadata.description).toBe('Explicit edit after receipt');
+  }finally{await f.close();}
+});
+
+it.each(['default','enum','examples','response-example'] as const)('preserves the exact business JSON value of %s while rebasing structural fields',field=>{
+  const project=ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!,asset=project.collections[0]!.apis[0]!;
+  const target={collectionId:project.collections[0]!.id,folderIds:[],apiId:asset.contract.id};
+  const original={id:'business-id',left:'before',right:'before'},remote={...original,right:'remote'},mine={...original,left:'mine'};
+  const exampleId=crypto.randomUUID(),responseId=crypto.randomUUID();
+  function set(api:ApiAsset,value:JsonValue){
+    if(field==='response-example')api.contract.responses=[{kind:'inline',id:responseId,status:'200',description:'',headers:{},content:{'application/json':{examples:[{kind:'inline',id:exampleId,name:'Business JSON',value}]}}}];
+    else{
+      const schema:SchemaNode={kind:'scalar',type:'string'};
+      if(field==='default')schema.default=value;else schema[field]=[value];
+      const request=api.contract.request;if(request.protocol!=='http')throw Error('HTTP fixture required');request.body={kind:'json',content:'',schema};
+    }
+  }
+  function get(api:ApiAsset){
+    if(field==='response-example'){
+      const response=api.contract.responses[0]!;if(response.kind!=='inline')throw Error('inline fixture required');
+      const example=response.content['application/json']!.examples[0]!;if(example.kind!=='inline')throw Error('inline fixture required');return example.value;
+    }
+    const request=api.contract.request;if(request.protocol!=='http'||request.body.kind!=='json'||!request.body.schema)throw Error('JSON schema fixture required');return request.body.schema[field];
+  }
+  set(asset,original);const submitted=clone(asset),draft=clone(asset);set(draft,mine);draft.contract.metadata.name='Pending local name';
+  set(asset,remote);asset.contract.metadata.description='Merged remote description';
+  const rebased=rebaseOnlineApiDraft(project,target,submitted,draft);
+  expect(get(rebased)).toEqual(field==='enum'||field==='examples'?[mine]:mine);
+  expect(rebased.contract.metadata).toMatchObject({name:'Pending local name',description:'Merged remote description'});
+  expect(get(asset)).toEqual(field==='enum'||field==='examples'?[remote]:remote);
+});

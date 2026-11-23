@@ -18,7 +18,7 @@ import { projectAssetsManifestHash } from "@apicc/execution/host";
 import { createHash, randomUUID } from "node:crypto";
 import { defaultAgentConfig, defaultPolicyConfig, runtimeCompatibilityIdForRuntime } from "@apicc/execution/contract";
 import { readBuildIdentity } from "@apicc/execution/buildIdentity";
-import type { ContractProject } from "@apicc/core";
+import type { ContractProject, ResponseBinding } from "@apicc/core";
 import { createServer } from "node:http";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -224,6 +224,40 @@ describe("online execution main boundary", () => {
       expect(submitted).toBe(1);
     } finally { await instance.host.close(); }
   });
+  it("directory creation persists response schemas and reconciles their lost write receipt", async () => {
+    const empty = { ...context.scope, format: null, contractProjectId: null, version: "0", manifestHash: projectAssetsManifestHash([]), files: [] };
+    let remote: unknown = empty;
+    let puts = 0;
+    const instance = await fixture((url, init) => {
+      if (!url.endsWith("/assets")) return;
+      if (init?.method !== "PUT") return Response.json(remote);
+      puts++;
+      const delta = JSON.parse(String(init.body));
+      const files = (delta.changes as Array<{ path: string; content: string }>).map(file => ({ ...file, version: "1",
+        hash: createHash("sha256").update(file.content).digest("hex"), size: Buffer.byteLength(file.content) }));
+      remote = { ...empty, format: delta.format, contractProjectId: delta.contractProjectId, version: "1", files, manifestHash: projectAssetsManifestHash(files) };
+      throw new TypeError("lost response contract write receipt");
+    });
+    const responses: ResponseBinding[] = [{ kind: "inline", id: randomUUID(), status: "201", description: "已创建", headers: { "X-Trace": "string" },
+      content: { "application/json": { schema: { kind: "object", properties: { id: { kind: "scalar", type: "integer" } }, required: ["id"], additionalProperties: false }, examples: [] } } }];
+    const command: OnlineDirectoryWrite = { context, operation: "directoryWrite", expectedVersion: "0", expectedContractProjectId: null,
+      initialProjectId: randomUUID(), projectName: "New project", change: { kind: "create-api", apiId: randomUUID(), caseId: randomUUID(), defaultNonce: randomUUID(),
+        target: { kind: "project-default", expectedCollectionId: null }, name: "Create request", responses,
+        request: { protocol: "http", method: "GET", baseUrl: "https://api.test", path: "/", pathParams: [], query: [], headers: [], cookies: [], auth: { kind: "none" }, body: { kind: "none" } } } };
+    try {
+      const result = await instance.host.handle(command);
+      expect(result).toMatchObject({ status: "saved", recovered: true, view: { project: { collections: [{ apis: [{ contract: { responses } }] }] } } });
+      expect(await instance.host.handle({ ...command, verifyOnly: true })).toEqual(result);
+      expect(puts).toBe(1);
+      const changed = structuredClone(command);
+      if (changed.change.kind !== "create-api" || !changed.change.responses) throw new Error("Missing response contract");
+      const changedResponse = changed.change.responses[0];
+      if (changedResponse?.kind !== "inline") throw new Error("Missing inline response contract");
+      changedResponse.description = "Different submitted response";
+      expect(await instance.host.handle({ ...changed, verifyOnly: true })).toMatchObject({ status: "unknown" });
+      expect(puts).toBe(1);
+    } finally { await instance.host.close(); }
+  });
   it("directory add to an initialized project leaves unrelated YAML bytes and file versions alone", async () => {
     const { project, assets } = assetsFixture();
     const collection = project.collections[0]!;
@@ -258,6 +292,40 @@ describe("online execution main boundary", () => {
       expect(changes.filter(path => !path.startsWith(`${directory}/apis/${apiId}/`))).toEqual([`${directory}/collection.yaml`]);
       expect(deletes).toEqual([]);
       expect(remote.files.find(file => file.path === existingPath)).toEqual(original);
+    } finally { await instance.host.close(); }
+  });
+  it("directory folder creation, API rename and deletion use versioned atomic deltas and reconcile a lost deletion receipt without replay", async () => {
+    const { project, assets } = assetsFixture();
+    const collection = project.collections[0]!;
+    let remote = assets;
+    const deltas: Array<{ expectedVersion: string; changes: Array<{ path: string; content: string }>; deletes: string[] }> = [];
+    const instance = await fixture((url, init) => {
+      if (!url.endsWith("/assets")) return;
+      if (init?.method !== "PUT") return Response.json(remote);
+      const delta = JSON.parse(String(init.body)) as typeof deltas[number];
+      expect(delta.expectedVersion).toBe(remote.version);
+      deltas.push(delta);
+      const version = String(BigInt(remote.version) + 1n);
+      const files = new Map(remote.files.map(file => [file.path, file]));
+      for (const path of delta.deletes) files.delete(path);
+      for (const file of delta.changes) files.set(file.path, { ...file, version, hash: createHash("sha256").update(file.content).digest("hex"), size: Buffer.byteLength(file.content) });
+      remote = { ...remote, version, files: [...files.values()], manifestHash: projectAssetsManifestHash([...files.values()]) };
+      if (delta.deletes.length) throw new TypeError("lost deletion response");
+      return Response.json(remote);
+    });
+    const command = (change: OnlineDirectoryWrite["change"]): OnlineDirectoryWrite => ({ context, operation: "directoryWrite", expectedVersion: remote.version,
+      expectedContractProjectId: project.id, initialProjectId: randomUUID(), projectName: project.name, change });
+    try {
+      const folderId = randomUUID();
+      expect(await instance.host.handle(command({ kind: "create-folder", collectionId: collection.id, folderIds: [], folderId, name: "新文件夹" }))).toMatchObject({ status: "saved", view: { assets: { version: "2" } } });
+      expect(deltas[0]?.changes.map(file => file.path)).toEqual(expect.arrayContaining([`collections/${collection.id}/collection.yaml`, `collections/${collection.id}/folders/${folderId}/folder.yaml`]));
+      expect(await instance.host.handle(command({ kind: "rename-node", target: { kind: "api", collectionId: collection.id, folderIds: [], apiId: collection.apis[0]!.contract.id }, name: "已改名接口" }))).toMatchObject({ status: "saved", view: { assets: { version: "3" } } });
+      const deletion = command({ kind: "delete-node", target: { kind: "collection", collectionId: collection.id } });
+      const receipt = await instance.host.handle(deletion);
+      expect(receipt).toMatchObject({ status: "saved", recovered: true, view: { assets: { version: "4" }, project: { collections: [] } } });
+      expect(deltas[2]?.deletes.every(path => path.startsWith(`collections/${collection.id}/`))).toBe(true);
+      expect(await instance.host.handle({ ...deletion, verifyOnly: true })).toEqual(receipt);
+      expect(deltas).toHaveLength(3);
     } finally { await instance.host.close(); }
   });
   it('F7f desktop status consumes exact minimum DTO and server scope without inventing task',async()=>{

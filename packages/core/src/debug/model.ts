@@ -417,6 +417,7 @@ export const DebugHistorySummarySchema = z.object({
 }).strict();
 
 export const DebugHistoryListFilterSchema = z.object({
+  runId: IdentityStringSchema.optional(),
   sourceKind: z.enum(["asset", "free", "unavailable"]).optional(),
   projectId: IdentityStringSchema.optional(),
   apiId: IdentityStringSchema.optional(),

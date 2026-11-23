@@ -1,6 +1,7 @@
 import { reactive, shallowReactive, ref } from "vue";
 import { ClientConfigSchema, ProjectExecutionAgentsSchema, StressRunConfigSchema, type ProjectExecutionAgents, type TaskTarget, type AssetDelta } from "@apicc/execution/contract";
 import type { ContractProject } from "@apicc/core";
+import { StressPlanSchema } from "@apicc/core/schema";
 import { debugTargetFacts } from "../execution/recordFacts.js";
 import type { ApiLocator } from "../../../shared/locations.js";
 import { applyProjectSave, projectSaveDependencies, sameProjectSaveValue, type ProjectSaveConflict, type ProjectSaveIntent } from "@apicc/core/collaboration/project-save";
@@ -38,7 +39,7 @@ export type OnlineAssetSaveFeedback = { status: "saving" | OnlineAssetEditResult
 type SaveRecord = { input: OnlineAssetEditWrite; feedback: OnlineAssetSaveFeedback;
   onSaved?: (view: OnlineProjectView) => void; result?: OnlineAssetEditResult };
 type DirectoryFiles = OnlineProjectView["assets"]["files"];
-type ProjectViewCache = { view: OnlineProjectView; latest: OnlineProjectView; project: ContractProject | null; saved: string; directoryFiles: DirectoryFiles };
+type ProjectViewCache = { view: OnlineProjectView; latest: OnlineProjectView; project: ContractProject | null; saved: string; directoryFiles: DirectoryFiles; directoryDeletes: string[] };
 export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsList?(): Promise<PluginsListResult> }, options: OnlineExecutionCacheOptions = {}) {
   let generation = 0; let timer: ReturnType<typeof setTimeout> | undefined;
   const stressConfirmation = ref('');
@@ -62,7 +63,8 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
     context.scope.workspaceId, context.scope.groupId, context.scope.projectId]) : "null";
   const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   const editableProject = (value: ContractProject | null): ContractProject | null => value ? reactive(plain(value) as object) as ContractProject : null;
-  const stressIntent = (plan: import('@apicc/core').StressPlan) => JSON.stringify([store.context, store.view?.assets.version, store.location, plan, store.environmentId, store.stressWorkerCount, store.stressConfirmedOrigins]);
+  const stressPlanKey = (plan: import('@apicc/core').StressPlan) => { const parsed = StressPlanSchema.safeParse(plan); return parsed.success ? JSON.stringify(parsed.data) : null; };
+  const stressIntent = (plan: import('@apicc/core').StressPlan) => { const planKey = stressPlanKey(plan); return planKey === null ? '' : JSON.stringify([store.context, store.view?.assets.version, store.location, planKey, plan.environmentId ?? store.environmentId, store.stressWorkerCount, store.stressConfirmedOrigins]); };
   const current = (token: number, context: OnlineExecutionContext) => generation === token && store.visible && key(context) === key(store.context);
   const sameScope = (view: OnlineProjectView, context: OnlineExecutionContext) => view.assets.workspaceId === context.scope.workspaceId
     && view.assets.groupId === context.scope.groupId && view.assets.projectId === context.scope.projectId;
@@ -77,6 +79,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
     store.projectAccessLost = true;
     store.view = null; store.latestView = null; store.project = null; store.saved = "";
     store.projectedDirectoryFiles = [];
+    store.projectedDirectoryDeletes = [];
     store.closeUpdatePreview(); store.saveFeedback = null;
   }
   function acceptProjectView(context: OnlineExecutionContext, view: OnlineProjectView, preserveDraft: boolean) {
@@ -91,6 +94,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
     const dirty = preserveDraft && store.dirty;
     store.view = view;
     store.projectedDirectoryFiles = [];
+    store.projectedDirectoryDeletes = [];
     store.projectAccessLost = false;
     if (!store.latestView || BigInt(view.assets.version) >= BigInt(store.latestView.assets.version)) store.latestView = view;
     store.directoryDraftConflict = dirty;
@@ -115,7 +119,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
     store.latestView = view;
     if (!store.view) return acceptProjectView(context, view, false);
     if (!preview && view.project && !view.problems.length && sameProjectSaveValue(savedProject(), view.project)) {
-      store.view = view; store.projectedDirectoryFiles = [];
+      store.view = view; store.projectedDirectoryFiles = []; store.projectedDirectoryDeletes = [];
     }
     return true;
   }
@@ -206,6 +210,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
     connection: "unknown" as "unknown" | "connected" | "disconnected", view: null as OnlineProjectView | null,
     latestView: null as OnlineProjectView | null, appliedUpdate: 0,
     projectedDirectoryFiles: [] as DirectoryFiles,
+    projectedDirectoryDeletes: [] as string[],
     projectAccessLost: false,
     projectReadIssue: "" as "" | "online-project-content-unavailable" | "online-project-access-lost" | "online-project-identity-changed",
     updatePreview: null as { version: string; changes: OnlineProjectChange[] } | null,
@@ -222,7 +227,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
     localOnlyRefIds: [] as string[], materials: { credentials: [] as Array<{ refId: string; version: string }>, attachments: [] as Array<{ refId: string; version: string; hash: string }>, attachmentPaths: {} as Record<string, { refId: string; version: string; hash: string }> },
     get dirty(): boolean { return !!store.project && JSON.stringify(store.project) !== store.saved; },
     get directoryFiles(): DirectoryFiles {
-      const projected = new Map(store.view?.assets.files.map(file => [file.path, file]));
+      const projected = new Map(store.view?.assets.files.filter(file => !store.projectedDirectoryDeletes.some(prefix => file.path.startsWith(prefix))).map(file => [file.path, file]));
       for (const file of store.projectedDirectoryFiles) projected.set(file.path, file);
       return [...projected.values()];
     },
@@ -244,18 +249,19 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
       prune();
       if (store.context) {
         if (store.view && store.latestView) projectViews.set(key(store.context), { view: store.view, latest: store.latestView,
-          project: store.project, saved: store.saved, directoryFiles: store.projectedDirectoryFiles });
+          project: store.project, saved: store.saved, directoryFiles: store.projectedDirectoryFiles, directoryDeletes: store.projectedDirectoryDeletes });
         selections.set(key(store.context), { location: plain(store.location), environmentId: store.environmentId, localOnlyRefIds: [...store.localOnlyRefIds] });
         const previous = retain(store.context); previous.lastUsed = now(); previous.payloadBytes = undefined;
       }
       generation++; stop(); store.context = context ? plain(context) : null; store.jobs = []; store.view = null; store.project = null; store.agents = null; store.saved = ""; store.directoryDraftConflict = false; store.error = ""; store.localResult = null; store.report = null; store.busy = false; store.running = false; store.connection = "unknown"; store.localOnlyRefIds = []; store.materials = { credentials: [], attachments: [], attachmentPaths: {} };
-      store.latestView = null; store.projectedDirectoryFiles = []; store.updatePreview = null; store.saveFeedback = null;
+      store.latestView = null; store.projectedDirectoryFiles = []; store.projectedDirectoryDeletes = []; store.updatePreview = null; store.saveFeedback = null;
       store.projectAccessLost = false; store.projectReadIssue = ""; preview = null;
       const cachedProject = projectViews.get(key(context));
       if (cachedProject) {
         projectViews.delete(key(context));
         store.view = cachedProject.view; store.latestView = cachedProject.latest; store.project = cachedProject.project; store.saved = cachedProject.saved;
         store.projectedDirectoryFiles = cachedProject.directoryFiles;
+        store.projectedDirectoryDeletes = cachedProject.directoryDeletes;
       }
       stressConfirmation.value = ''; store.stressConfirmedOrigins = []; store.stressWorkerCount = 1;
       store.materialMetadata = null; store.activeLocalRunId = ''; store.selectedJobId = ''; store.resultSelection = null;
@@ -270,6 +276,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
     invalidateStressConfirmation() { stressConfirmation.value = ''; store.stressConfirmedOrigins = []; },
     confirmStressOrigins(plan: import('@apicc/core').StressPlan, origins: string[]) {
       store.invalidateStressConfirmation();
+      StressPlanSchema.parse(plan);
       const run = StressRunConfigSchema.parse({ workerCount: store.stressWorkerCount, confirmedTargetOrigins: origins });
       if (!run.confirmedTargetOrigins.length) throw new Error('stress-confirmation-required');
       store.stressConfirmedOrigins = [...run.confirmedTargetOrigins]; stressConfirmation.value = stressIntent(plan);
@@ -461,9 +468,10 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
       if (!store.dirty) store.project = editableProject(projected.project);
       else store.directoryDraftConflict = true;
       store.saved = JSON.stringify(projected.project);
-      const files = new Map(store.projectedDirectoryFiles.map(file => [file.path, file]));
+      const files = new Map(store.projectedDirectoryFiles.filter(file => !projected.deletedPrefixes.some(prefix => file.path.startsWith(prefix))).map(file => [file.path, file]));
       for (const file of projected.files) files.set(file.path, file);
       store.projectedDirectoryFiles = [...files.values()];
+      store.projectedDirectoryDeletes = [...new Set([...store.projectedDirectoryDeletes, ...projected.deletedPrefixes])];
       observeProject(context, result.view);
       return true;
     },
@@ -474,10 +482,10 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
         if (!agent || agent.availability !== 'available' || agent.configuration.status !== 'applied' || !agent.runtime?.capabilities.includes('task:stress') || !agent.runtime.capabilities.includes('stress:local-workers-v1')) throw new Error('stress-agent-unavailable');
       }
       if (target.kind !== "debug" && store.dirty) throw new Error("save-before-running");
-      const savedPlan = target.kind === "stress" ? store.project?.stressPlans?.find(item =>
-        (savedPlanId === undefined || item.id === savedPlanId) && JSON.stringify(item.plan) === JSON.stringify(target.plan)) : undefined;
+      const planKey = target.kind === 'stress' ? stressPlanKey(target.plan) : null;
+      const savedPlan = target.kind === "stress" && planKey !== null ? store.project?.stressPlans?.find(item =>
+        (savedPlanId === undefined || item.id === savedPlanId) && stressPlanKey(item.plan) === planKey) : undefined;
       if (target.kind === 'stress' && !savedPlan) throw new Error('save-before-running');
-      if (target.kind === 'stress' && target.plan.environmentId && store.environmentId && target.plan.environmentId !== store.environmentId) throw new Error('stress-environment-mismatch');
       if (target.kind === 'stress' && !store.isStressConfirmed(target.plan)) throw new Error('stress-confirmation-required');
       if (store.location.kind === "agent" && store.localOnlyRefIds.length) throw new Error("local-material-required");
       if (runs.get(key(context))?.pending) throw new Error('online-run-in-progress');
@@ -507,7 +515,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
       histories.set(key(context), history); store.submissions = history;
       runs.set(key(context), run); chooseRun(run); store.error = ''; publishRun(run);
       try {
-        const raw = await api.onlineExecution({ operation: "run", context, runId, location, target: plain(target), expectedVersion: store.view.assets.version, environmentId: store.environmentId, ...(target.kind === 'debug' && debugSessions.has(sessionKey) ? { debugSessionId: debugSessions.get(sessionKey) } : {}), runConfig: stress ? { stress } : {}, materials: { projectId: context.scope.projectId, ...plain(store.materials) }, localOnlyRefIds: [...store.localOnlyRefIds] });
+        const raw = await api.onlineExecution({ operation: "run", context, runId, location, target: plain(target), expectedVersion: store.view.assets.version, environmentId: target.kind === 'stress' ? environmentId : store.environmentId, ...(target.kind === 'debug' && debugSessions.has(sessionKey) ? { debugSessionId: debugSessions.get(sessionKey) } : {}), runConfig: stress ? { stress } : {}, materials: { projectId: context.scope.projectId, ...plain(store.materials) }, localOnlyRefIds: [...store.localOnlyRefIds] });
         if (location.kind === 'local') { const result = OnlineLocalResultSchema.parse(raw); if (result.runId !== runId) throw new Error('fixed-input-mismatch'); run.result = result; if (result.debugSessionId) { debugSessions.set(sessionKey, result.debugSessionId); cached.debugKeys.add(sessionKey); } }
         else { run.job = OnlineJobSchema.parse(raw); run.agentRef = jobReference(run.job); observeJob(context, run.job); if (isFullOnlineJob(run.job) && run.job.task.debugSessionId) { debugSessions.set(sessionKey, run.job.task.debugSessionId); cached.debugKeys.add(sessionKey); } }
       } catch (error) { const failure = error instanceof z.ZodError && error.issues.some(issue => issue.path.includes('output')) ? new Error('invalid-core-output') : error; run.error = failure instanceof Error ? failure.message : String(failure);

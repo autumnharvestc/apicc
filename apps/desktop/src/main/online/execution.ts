@@ -17,9 +17,25 @@ import type { PluginsRuntime } from "../plugins/runtime.js";
 import { importDatasetContent, exportDatasetContent } from "../datasetExchange.js";
 import { runDesktopStress, type DesktopStressConfiguration } from './stressProcess.js';
 import { FullOnlineJobSchema, onlineJobScope } from '../../shared/online/execution.js';
+import { createOnlineDebugHistory } from './debugHistory.js';
+import type { createDesktopDebugHistoryStore } from '../debugHistory.js';
 
 type LocalRun = { context: string; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean };
-export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: PluginsRuntime }) {
+export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: PluginsRuntime; debugHistory?: () => ReturnType<typeof createDesktopDebugHistoryStore>; debugHistoryPreferences?: ReturnType<typeof createDesktopDebugHistoryStore>['getPreferences'] }) {
+  const history = deps.debugHistory && createOnlineDebugHistory(deps.debugHistory, deps.debugHistoryPreferences);
+  async function rememberDebug<T>(context: OnlineExecutionInput['context'], value: T): Promise<T> {
+    const local = OnlineLocalResultSchema.safeParse(value);
+    const report = local.success ? undefined : OnlineReportSchema.safeParse(value);
+    const output = local.success ? local.data.output : report?.success ? report.data.output : undefined;
+    if (history && output?.kind === 'debug') {
+      try { await history.remember(context, output.result); }
+      catch {
+        output.result.warnings.push('debug-history-save-failed');
+        return (local.success ? local.data : report?.success ? report.data : value) as T;
+      }
+    }
+    return value;
+  }
   const saveAssetEdit = createOnlineAssetEditor(deps.fetch);
   const localRuns = new Map<string, LocalRun>();
   let closed = false;
@@ -189,6 +205,17 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
         return job;
       };
       switch (input.operation) {
+        case 'debugHistoryList': case 'debugHistoryGet': {
+          if (!history) throw new Error('online-debug-history-unavailable');
+          const assets = await request('GET', `${path}/assets`, undefined, ProjectAssetsSchema);
+          assertAssetsScope(assets, input.context);
+          if (input.locator.projectId !== assets.contractProjectId || input.locator.workspaceId !== input.context.scope.workspaceId
+            || input.locator.groupId !== input.context.scope.groupId) throw new Error('online-project-scope-mismatch');
+          const value = input.operation === 'debugHistoryList' ? await history.list(input.context, input.locator, input.offset)
+            : await history.read(input.context, input.locator, input.historyId);
+          binding.assertCurrent();
+          return value;
+        }
         case "saveAssetEdit":
           return saveAssetEdit(input, binding, path);
         case "assets": {
@@ -340,7 +367,10 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           }
           if(input.operation==='cancel')return member.cancel(input.context,input.location,input.runId,signal);
           // Legacy local status waits for its original result; the member API exposes nonblocking status.
-          if(input.operation==='report'||input.location.kind==='local')return member.report(input.context,input.location,input.runId,signal);
+          if(input.operation==='report'||input.location.kind==='local') {
+            const value = await member.report(input.context,input.location,input.runId,signal);
+            return rememberDebug(input.context, value);
+          }
           return member.status(input.context,input.location,input.runId,signal);
         }
         case "run": {
@@ -353,7 +383,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           if(input.location.kind==='agent')return started.job!;
           const result = await member.report(input.context,input.location,input.runId,signal);
           if(!('output' in result))throw new Error(result.reasonCode??'local-execution-failed');
-          return result;
+          return rememberDebug(input.context, result);
           } catch (error) { throw adaptMemberExecutionError(error); }
         }
       }

@@ -167,14 +167,23 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
   }
 
   async function list(filterValue: DebugHistoryListFilter = {}): Promise<DebugHistoryPage> {
+    return listPartition(filterValue);
+  }
+
+  async function listOwned(ownerKeyValue: string, filterValue: DebugHistoryListFilter = {}): Promise<DebugHistoryPage> {
+    return listPartition(filterValue, parseOwnerKey(ownerKeyValue));
+  }
+
+  async function listPartition(filterValue: DebugHistoryListFilter, ownerKey?: string): Promise<DebugHistoryPage> {
     const filter = DebugHistoryListFilterSchema.parse(filterValue);
     const root = await canonicalRoot(false);
     if (root === null) return { items: [], diagnostics: [] };
 
     const diagnostics: DebugHistoryDiagnostic[] = [];
-    const entries = await enumerateRecordFiles(root, diagnostics, scanLimit);
+    const entries = await enumerateRecordFiles(root, diagnostics, scanLimit, ownerKey);
     const summaries: DebugHistorySummary[] = [];
     for (const entry of entries) {
+      if (ownerKey !== undefined && entry.ownerHash !== ownerKey) continue;
       const fileInfo = await safeFileInfo(root, entry.path);
       if (!fileInfo) continue;
       const summary = await readSummaryOrRebuild(root, entry, fileInfo, diagnostics);
@@ -294,7 +303,7 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
     return new DebugHistoryStoreError("Debug history preferences are invalid; append and retention are paused.", issue);
   }
 
-  return { append, list, get, getOwned, delete: remove, cleanup, getPreferences, updatePreferences };
+  return { append, list, listOwned, get, getOwned, delete: remove, cleanup, getPreferences, updatePreferences };
 
   async function canonicalRoot(create: boolean): Promise<string | null> {
     if (create) await mkdir(configuredRoot, { recursive: true });
@@ -399,7 +408,7 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
     }
   }
 
-  async function enumerateRecordFiles(root: string, diagnostics: DebugHistoryDiagnostic[], maxEntries: number): Promise<RecordFile[]> {
+  async function enumerateRecordFiles(root: string, diagnostics: DebugHistoryDiagnostic[], maxEntries: number, onlyOwner?: string): Promise<RecordFile[]> {
     const recordsRoot = safeChild(root, "records");
     let owners: import("node:fs").Dirent[];
     try {
@@ -414,6 +423,7 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
     const entries: RecordFile[] = [];
     let hitLimit = false;
     for (const owner of owners) {
+      if (onlyOwner !== undefined && owner.name !== onlyOwner) continue;
       if (!owner.isDirectory() || owner.isSymbolicLink() || !HASH_DIRECTORY_PATTERN.test(owner.name)) continue;
       const ownerDirectory = safeChild(recordsRoot, owner.name);
       try {
@@ -674,6 +684,7 @@ function createSummary(record: DebugHistoryRecord): DebugHistorySummary {
 }
 
 function matchesFilter(summary: DebugHistorySummary, filter: z.output<typeof DebugHistoryListFilterSchema>): boolean {
+  if (filter.runId !== undefined && summary.runId !== filter.runId) return false;
   if (filter.sourceKind !== undefined && summary.sourceKind !== filter.sourceKind) return false;
   if (filter.projectId !== undefined && summary.projectId !== filter.projectId) return false;
   if (filter.apiId !== undefined && summary.apiId !== filter.apiId) return false;

@@ -5,7 +5,8 @@ import { labelOnlineProjectTree } from "../../../src/renderer/src/onlineDirector
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";
 import { useOnlineDirectory } from "../../../src/renderer/src/stores/onlineDirectory.js";
-import { ContractProjectSchema } from "@apicc/core/schema";
+import { ContractProjectSchema, ContractWorkspaceSchema } from "@apicc/core/schema";
+import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import type { OnlineExecutionContext, OnlineProjectView } from "../../../src/shared/online/execution.js";
 import type { OnlineTreeNodeDTO } from "../../../src/shared/tree-dto.js";
 
@@ -34,6 +35,113 @@ function setup() {
 }
 
 describe("online project directory", () => {
+  it("keeps raw control drafts dirty, blocks invalid new submissions, and still permits pending receipt checks", async () => {
+    const { online, createDirectory } = setup();
+    const directory = createDirectory();
+    const write = vi.spyOn(online, "writeDirectory").mockResolvedValue({ result: { status: "unknown" }, refreshed: false, current: true });
+    try {
+      directory.start("api", root); const first = directory.draft.value!;
+      first.controlDrafts = { "request.http.body.schema.enum": { value: "[", error: "Invalid JSON" } };
+      expect(directory.tabHasDraft({ baseUrl: url, ownerId: "7", workspaceId: "11", projectId: "33" })).toBe(true);
+      first.name = "Invalid schema"; await directory.save();
+      expect(first.error).toBe("invalid"); expect(write).not.toHaveBeenCalled();
+      directory.start("api", root); const second = directory.draft.value!; second.name = "Other protocol draft";
+      second.controlDrafts = { "request.soap.headers.enum": { value: "[", error: "Invalid JSON" } };
+      await directory.save(); expect(write).toHaveBeenCalledOnce(); expect(second.pending).not.toBeNull();
+      second.controlDrafts["responses.inline.schema.default"] = { value: "{", error: "Invalid JSON" };
+      await directory.save(true);
+      expect(write).toHaveBeenCalledTimes(2); expect(write.mock.calls[1]?.[0]).toMatchObject({ verifyOnly: true });
+      expect(directory.draftsForScope.value).toHaveLength(2); expect(first.controlDrafts?.["request.http.body.schema.enum"]?.value).toBe("[");
+    } finally { online.execution.setVisible(false); }
+  });
+  it("creates and retains multiple drafts per project, activates exact drafts, and closes only the selected identity", () => {
+    const { online, active, createDirectory } = setup();
+    const directory = createDirectory();
+    try {
+      directory.start("api", root); const first = directory.draft.value!; first.name = "First draft";
+      first.request.path = "/first";
+      directory.start("api", root); const second = directory.draft.value!;
+      expect(second.id).not.toBe(first.id); expect(directory.draftsForScope.value).toHaveLength(2);
+      second.name = "Second draft"; second.request.path = "/second";
+      directory.activateDraft(first.id, directory.key.value);
+      expect(directory.draft.value).toBe(first); expect(directory.showingDraft.value).toBe(true);
+      expect(directory.tabHasDraft({ baseUrl: url, ownerId: "7", workspaceId: "11", projectId: "33" })).toBe(true);
+      active.value = { ...context, scope: { ...context.scope, projectId: "34" } };
+      expect(directory.draftsForScope.value).toEqual([]);
+      expect(directory.closeDraft(first.id, directory.key.value)).toBe(false);
+      active.value = context;
+      expect(directory.draft.value).toBe(first);
+      expect(directory.draftsForScope.value.map(draft => draft.request.path)).toEqual(["/first", "/second"]);
+      expect(directory.closeDraft(second.id, directory.key.value)).toBe(true);
+      expect(directory.draft.value).toBe(first);
+      directory.start("api", root); const third = directory.draft.value!;
+      directory.activateDraft(first.id); expect(directory.closeDraft(first.id)).toBe(true);
+      expect(directory.draft.value).toBe(third);
+      expect(directory.closeDraft(third.id)).toBe(true);
+      expect(directory.draft.value).toBeUndefined(); expect(directory.showingDraft.value).toBe(false);
+    } finally { online.execution.setVisible(false); }
+  });
+
+  it("keeps a pending draft protected and never steals a different draft when a background save is confirmed", async () => {
+    const { online, selected, createDirectory } = setup();
+    const directory = createDirectory();
+    let finish!: (value: Awaited<ReturnType<typeof online.writeDirectory>>) => void;
+    const write = vi.spyOn(online, "writeDirectory").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ result: { status: "unknown" }, refreshed: false, current: true });
+    try {
+      directory.start("api", root); const first = directory.draft.value!; first.name = "Saved in background";
+      const saving = directory.save();
+      expect(first.busy).toBe(true); expect(directory.closeDraft(first.id)).toBe(false);
+      directory.start("api", root); const second = directory.draft.value!; second.name = "Keep editing";
+      finish({ result: { status: "saved", view: blank, path: "collections/saved/apis/first/api.yaml", recovered: false }, refreshed: true, current: true });
+      await saving;
+      expect(directory.draftsForScope.value).toEqual([second]); expect(directory.draft.value).toBe(second);
+      expect(directory.showingDraft.value).toBe(true); expect(selected).not.toHaveBeenCalled();
+      await directory.save();
+      expect(second.pending?.change).toMatchObject({ kind: "create-api", apiId: second.id });
+      expect(directory.closeDraft(second.id)).toBe(false);
+      directory.start("api", root); const third = directory.draft.value!;
+      expect(directory.draftsForScope.value).toEqual([second, third]);
+      expect(directory.closeDraft(third.id)).toBe(true);
+      expect(directory.draft.value).toBe(second); expect(second.pending).not.toBeNull();
+      expect(write).toHaveBeenCalledTimes(2);
+    } finally { online.execution.setVisible(false); }
+  });
+  it("counts every parked draft and discards all drafts only for the confirmed project tab", () => {
+    const { online, active, createDirectory } = setup();
+    const directory = createDirectory();
+    const owner = { baseUrl: url, ownerId: "7", workspaceId: "11", projectId: "33" };
+    const other = { ...context, scope: { ...context.scope, projectId: "34" } };
+    try {
+      directory.start("api", root); directory.draft.value!.request.path = "/parked-edit";
+      directory.start("api", root);
+      expect(directory.tabHasDraft(owner)).toBe(true);
+      active.value = other;
+      online.sessions["11"]!.projects.push({ id: "34", groupId: "22", name: "Other", myRole: "EDITOR" });
+      online.execution.activate(other); online.execution.acceptDirectoryView(other, { ...blank, assets: { ...blank.assets, projectId: "34" } });
+      directory.start("api", { ...root, id: "34" }); const retained = directory.draft.value!; retained.name = "Keep other project";
+      directory.discardTab(owner);
+      expect(directory.draftsForScope.value).toEqual([retained]);
+      expect(directory.tabHasDraft({ ...owner, projectId: "34" })).toBe(true);
+      active.value = context;
+      expect(directory.draftsForScope.value).toEqual([]); expect(directory.tabHasDraft(owner)).toBe(false);
+    } finally { online.execution.setVisible(false); }
+  });
+  it("returns to a saved request when the last visible draft closes after its former background request was closed", () => {
+    const { online, selected, createDirectory } = setup();
+    const directory = createDirectory();
+    const asset = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!.collections[0]!.apis[0]!;
+    const path = `33/collections/${crypto.randomUUID()}/apis/${asset.contract.id}/api.yaml`;
+    const session = online.sessions["11"]!;
+    session.buffers[path] = { path, kind: "api", api: asset, raw: "", problems: [], version: 1, snapshot: JSON.stringify(asset), loading: false };
+    session.activeEditorPath = null;
+    try {
+      directory.start("api", root); const draft = directory.draft.value!;
+      expect(directory.closeDraft(draft.id)).toBe(true);
+      expect(directory.showingDraft.value).toBe(false);
+      expect(session.activeEditorPath).toBe(path); expect(selected).toHaveBeenCalledWith(path);
+    } finally { online.execution.setVisible(false); }
+  });
   it("filters file identities while preserving empty containers and an API named project.yaml", () => {
     const node = (kind: OnlineTreeNodeDTO["kind"], id: string, label: string, children: OnlineTreeNodeDTO[] = []): OnlineTreeNodeDTO =>
       ({ source: "online", kind, id, label, children, key: id });
@@ -123,6 +231,42 @@ describe("online project directory", () => {
       online.execution.project!.name = "Same-version local edit";
       expect(online.execution.acceptDirectoryView(context, accepted)).toBe(true);
       expect(online.execution.project?.name).toBe("Same-version local edit");
+    } finally { online.execution.setVisible(false); }
+  });
+
+  it("captures the exact container for folder creation and requires a fresh deletion confirmation after a version conflict", async () => {
+    const { online, createDirectory } = setup();
+    const directory = createDirectory();
+    const collectionId = crypto.randomUUID(), folderId = crypto.randomUUID();
+    const project = ContractProjectSchema.parse({ id: crypto.randomUUID(), name: "Project", globals: {}, collections: [{ id: collectionId, name: "模块" }] });
+    const loaded: OnlineProjectView = { ...blank, project, assets: { ...blank.assets, format: "contract-files-v1", contractProjectId: project.id, version: "1" } };
+    online.execution.acceptDirectoryView(context, loaded);
+    const folder: OnlineTreeNodeDTO = { source: "online", kind: "folder", id: `33/collections/${collectionId}/folders/${folderId}`, key: "folder", label: "文件夹" };
+    const write = vi.spyOn(online, "writeDirectory").mockResolvedValueOnce({ result: { status: "unknown" }, refreshed: false, current: true })
+      .mockResolvedValueOnce({ result: { status: "unknown", view: loaded }, refreshed: false, current: true });
+    try {
+      directory.start("folder", folder);
+      expect(write).not.toHaveBeenCalled();
+      await directory.confirmName("子目录");
+      expect(write.mock.calls[0]?.[0].change).toMatchObject({ kind: "create-folder", collectionId, folderIds: [folderId], name: "子目录" });
+      await directory.reconcileStructure();
+      expect(write.mock.calls[1]?.[0]).toMatchObject({ verifyOnly: true });
+      // Resolve the non-destructive intent before starting an unrelated action.
+      write.mockResolvedValueOnce({ result: { status: "saved", view: loaded, path: `collections/${collectionId}`, recovered: true }, refreshed: true, current: true });
+      await directory.reconcileStructure(true);
+      write.mockResolvedValueOnce({ result: { status: "version-conflict", view: loaded }, refreshed: false, current: true });
+      directory.start("delete", folder);
+      expect(directory.dialog.value?.action).toBe("delete");
+      await directory.confirmName(null);
+      expect(write.mock.calls.at(-1)?.[0].change).toEqual({ kind: "delete-node", target: { kind: "folder", collectionId, folderIds: [folderId] } });
+      expect(directory.structurePending.value).toBe(false);
+      expect(directory.structureReadyToRetry.value).toBe(false);
+      const attempts = write.mock.calls.length;
+      await directory.reconcileStructure(true);
+      expect(write).toHaveBeenCalledTimes(attempts);
+      online.sessions["11"]!.projects[0]!.myRole = "VIEWER";
+      directory.start("delete", folder);
+      expect(directory.dialog.value).toBeUndefined();
     } finally { online.execution.setVisible(false); }
   });
 });

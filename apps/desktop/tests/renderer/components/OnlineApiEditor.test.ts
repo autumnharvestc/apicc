@@ -1,0 +1,282 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
+import { Select } from "ant-design-vue";
+import { reactive } from "vue";
+import { parse, stringify } from "yaml";
+import type { ApiAsset, ApiRequest, ResponseBinding } from "@apicc/core";
+import { ApiAssetSchema, ContractWorkspaceSchema } from "@apicc/core/schema";
+import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
+import OnlineApiEditor from "../../../src/renderer/src/components/OnlineApiEditor.vue";
+import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
+import { createMemoryApi, ONLINE_SEED_PROJECT_ID } from "../../../src/renderer/src/api/memory.js";
+import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";
+
+const PATH = `${ONLINE_SEED_PROJECT_ID}/collections/示例集合/apis/示例接口/api.yaml`;
+function asset(): ApiAsset {
+  return { contract: { formatVersion: 1, id: crypto.randomUUID(), metadata: { name: "编辑器验证", description: "", tags: [], version: "1.0.0", status: "draft" },
+    request: { protocol: "http", method: "GET", baseUrl: "", path: "/pets/{id}", pathParams: [], query: [], headers: [], cookies: [], auth: { kind: "none" }, body: { kind: "none" } }, responses: [] }, cases: [], documentation: "" };
+}
+beforeAll(() => {
+  Object.defineProperty(window, "matchMedia", { configurable: true, value: (media: string) => ({ media, matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }) });
+  localStorage.setItem("apicc.locale", "zh-CN");
+});
+enableAutoUnmount(afterEach);
+async function fixture() {
+  const api = createMemoryApi();
+  const online = createOnlineStore({ api, storage: sessionStorage });
+  sessionStorage.clear();
+  online.addProfile("http://127.0.0.1:8080", "测试");
+  await online.login("alice", "password8"); await online.refreshWorkspaces(); await online.openWorkspace(online.workspaces[0]!);
+  await api.onlineFilePut({ workspaceId: online.activeWorkspaceId!, path: PATH, content: stringify(asset()), baseVersion: 1 });
+  await online.selectNode("api", PATH);
+  const { i18n } = createI18nInstance();
+  const wrapper = mount(OnlineApiEditor, { props: { online }, global: { plugins: [i18n] } });
+  async function tab(key: string) { await wrapper.get(`[data-testid="online-tab-${key}"]`).trigger("click"); await flushPromises(); }
+  async function choose(id: string, value: string) {
+    const select = wrapper.findAllComponents(Select).find(item => item.attributes("data-testid") === id);
+    if (!select) throw new Error(`missing select ${id}`);
+    select.vm.$emit("update:value", value); await flushPromises();
+  }
+  async function protocol(kind: ApiRequest["protocol"]) {
+    await wrapper.get('[data-testid="online-editor-protocol"]').trigger("click"); await flushPromises();
+    await new DOMWrapper(document.body.querySelector(`[data-testid="request-protocol-${kind}"]`)!).trigger("click"); await flushPromises();
+  }
+  async function saved(): Promise<ApiAsset> {
+    await wrapper.get('[data-testid="online-save-btn"]').trigger("click"); await flushPromises();
+    expect(online.error).toBeNull(); expect(online.conflict).toBeNull(); expect(online.editorDirty).toBe(false);
+    return ApiAssetSchema.parse(parse((await api.onlineFilesGet({ workspaceId: online.activeWorkspaceId!, paths: [PATH] })).files[0]!.content));
+  }
+  return { api, online, wrapper, i18n, tab, choose, protocol, saved };
+}
+
+describe("在线接口真实契约编辑", () => {
+  it.each(["parameter", "body", "response"] as const)("%s 契约无效原始输入纳入dirty并拒绝保存旧对象，切页保留后可修正", async section => {
+    const f = await fixture();
+    if (section === "parameter") { await f.tab("path"); await f.wrapper.get('[data-testid="add-path"]').trigger("click"); await f.wrapper.get('[data-testid="parameter-details-path-0"]').trigger("click"); }
+    if (section === "body") { await f.tab("body"); await f.choose("body-kind", "json"); await f.wrapper.get('[data-testid="online-body-schema"] [data-testid="schema-add"]').trigger("click"); }
+    if (section === "response") { await f.wrapper.get('[data-testid="response-add"]').trigger("click"); await f.wrapper.get('[data-testid^="response-example-add-"]').trigger("click"); }
+    await f.saved();
+    const selector = section === "response" ? '[data-testid="response-example-0-0"]' : '[data-testid="schema-enum"]';
+    await f.wrapper.get(selector).setValue('["unfinished');
+    expect(f.online.editorDirty).toBe(true); expect(f.wrapper.get('[data-testid="online-save-btn"]').attributes("disabled")).toBeDefined();
+    const put = vi.spyOn(f.api, "onlineFilePut"); await f.online.saveApi(); expect(put).not.toHaveBeenCalled();
+    await f.online.selectNode("project", ""); await flushPromises(); await f.online.selectNode("api", PATH); await flushPromises();
+    if (section === "parameter") { await f.tab("path"); await f.wrapper.get('[data-testid="parameter-details-path-0"]').trigger("click"); }
+    if (section === "body") await f.tab("body");
+    expect((f.wrapper.get(selector).element as HTMLTextAreaElement).value).toBe('["unfinished');
+    await f.wrapper.get(selector).setValue('["fixed"]');
+    expect(f.wrapper.get('[data-testid="online-save-btn"]').attributes("disabled")).toBeUndefined();
+    const saved = await f.saved(); expect(put).toHaveBeenCalledOnce();
+    if (section === "parameter") expect(saved.contract.request.pathParams[0]).toMatchObject({ schema: { enum: ["fixed"] } });
+    if (section === "body") expect(saved.contract.request).toMatchObject({ body: { schema: { enum: ["fixed"] } } });
+    if (section === "response") expect(saved.contract.responses[0]).toMatchObject({ content: { "application/json": { examples: [{ value: ["fixed"] }] } } });
+  });
+
+  it("业务JSON正文允许保存原文，Schema错误仅阻断契约控件", async () => {
+    const f = await fixture(); await f.tab("body"); await f.choose("body-kind", "json");
+    await f.wrapper.get('[data-testid="body-content"]').setValue('{"template":"{{runtime-value}}", unfinished');
+    expect((await f.saved()).contract.request).toMatchObject({ body: { content: '{"template":"{{runtime-value}}", unfinished' } });
+  });
+
+  it("未保存新草稿按对象保留Schema原始输入，只读和无效输入不发出保存", async () => {
+    const f = await fixture();
+    const createDraft = () => reactive({ name: "新接口", request: asset().contract.request, responses: [] as ResponseBinding[], target: { kind: "container" as const, collectionId: crypto.randomUUID(), folderIds: [] }, busy: false, error: "", pending: null, needsTarget: false });
+    const first = createDraft(), second = createDraft();
+    await f.wrapper.setProps({ draft: first, draftWritable: true, targets: [{ target: first.target, label: "模块" }] });
+    await f.tab("body"); await f.choose("body-kind", "json"); await f.wrapper.get('[data-testid="online-body-schema"] [data-testid="schema-add"]').trigger("click");
+    await f.wrapper.get('[data-testid="schema-default"]').setValue('{"unfinished');
+    await f.wrapper.get('[data-testid="online-save-btn"]').trigger("click"); expect(f.wrapper.emitted("save-draft")).toBeUndefined();
+    await f.wrapper.setProps({ draft: second, targets: [{ target: second.target, label: "模块" }] });
+    expect(f.wrapper.find('[data-testid="online-invalid-contract"]').exists()).toBe(false);
+    await f.wrapper.setProps({ draft: first, targets: [{ target: first.target, label: "模块" }], draftWritable: false });
+    expect((f.wrapper.get('[data-testid="schema-default"]').element as HTMLTextAreaElement).value).toBe('{"unfinished');
+    expect(f.wrapper.get('[data-testid="online-body-schema"] [data-testid="schema-editor"]').attributes("disabled")).toBeDefined();
+    await f.wrapper.setProps({ draftWritable: true });
+    await f.wrapper.get('[data-testid="schema-default"]').setValue('{"fixed":true}');
+    await f.wrapper.get('[data-testid="online-save-btn"]').trigger("click");
+    expect(f.wrapper.emitted("save-draft")).toHaveLength(1);
+    expect(first.request).toMatchObject({ body: { schema: { default: { fixed: true } } } });
+  });
+
+  it("显式重载丢弃无效Schema原文；删除参数或更换正文不留下保存阻断", async () => {
+    const f = await fixture(); await f.tab("body"); await f.choose("body-kind", "json");
+    await f.wrapper.get('[data-testid="online-body-schema"] [data-testid="schema-add"]').trigger("click"); await f.saved();
+    await f.wrapper.get('[data-testid="schema-examples"]').setValue('["unfinished');
+    await f.online.selectNode("api", PATH, { force: true }); await flushPromises();
+    expect((f.wrapper.get('[data-testid="schema-examples"]').element as HTMLTextAreaElement).value).toBe(""); expect(f.online.editorDirty).toBe(false);
+    await f.wrapper.get('[data-testid="schema-examples"]').setValue('["unfinished'); await f.choose("body-kind", "none");
+    expect(f.wrapper.find('[data-testid="online-invalid-contract"]').exists()).toBe(false);
+    await f.tab("path"); await f.wrapper.get('[data-testid="add-path"]').trigger("click"); await f.wrapper.get('[data-testid="parameter-details-path-0"]').trigger("click");
+    await f.wrapper.get('[data-testid="schema-enum"]').setValue('["unfinished'); await f.wrapper.get('[data-testid="kv-remove"]').trigger("click");
+    expect(f.wrapper.find('[data-testid="online-invalid-contract"]').exists()).toBe(false); await f.saved();
+  });
+
+  it("四类参数编辑名称、值、描述、必填和 Schema 后经 saveApi 保存", async () => {
+    const f = await fixture();
+    for (const [location, key] of [["path", "pathParams"], ["query", "query"], ["header", "headers"], ["cookie", "cookies"]] as const) {
+      await f.tab(location);
+      await f.wrapper.get(`[data-testid="add-${location}"]`).trigger("click");
+      const panel = f.wrapper.get(`[data-testid="online-parameters-${location}"]`);
+      await panel.get('[data-testid="kv-key"]').setValue(location === "path" ? "id" : location);
+      await panel.get('[data-testid="kv-value"]').setValue("42");
+      await panel.get('[data-testid="parameter-description"]').setValue("业务说明");
+      await panel.get(`[data-testid="parameter-details-${location}-0"]`).trigger("click");
+      await panel.get(`[data-testid="parameter-required-${location}-0"]`).setValue(true);
+      await panel.get('[data-testid="schema-scalar-type"]').setValue("integer");
+      expect(f.online.editorApi!.contract.request[key][0]).toMatchObject({ name: location === "path" ? "id" : location, value: "42", description: "业务说明", required: true, schema: { type: "integer" } });
+    }
+    const saved = await f.saved();
+    for (const key of ["pathParams", "query", "headers", "cookies"] as const) expect(saved.contract.request[key][0]).toMatchObject({ value: "42", required: true, schema: { type: "integer" } });
+  });
+
+  it("编辑认证、JSON Schema 和响应契约并保留协议草稿", async () => {
+    const f = await fixture();
+    await f.tab("auth"); await f.choose("auth-type", "basic");
+    await f.wrapper.get('[data-testid="auth-basic-username"]').setValue("alice");
+    await f.wrapper.get('[data-testid="auth-reference-id"]').setValue("team-password");
+    await f.tab("body"); await f.choose("body-kind", "json");
+    await f.wrapper.get('[data-testid="body-content"]').setValue('{"id":42}');
+    await f.wrapper.get('[data-testid="online-body-schema"] [data-testid="schema-add"]').trigger("click");
+    await f.wrapper.get('[data-testid="online-response-contract"] summary').trigger("click");
+    await f.wrapper.get('[data-testid="response-add"]').trigger("click");
+    await f.wrapper.get('[data-testid="response-status-0"]').setValue("201");
+    await f.wrapper.get('[data-testid="response-description-0"]').setValue("已创建");
+    const before = await f.saved();
+    expect(before.contract.request).toMatchObject({ auth: { kind: "basic", username: "alice", password: { id: "team-password" } }, body: { kind: "json", content: '{"id":42}', schema: { kind: "object" } } });
+    expect(before.contract.responses[0]).toMatchObject({ status: "201", description: "已创建" });
+    for (const protocol of ["soap", "websocket", "http"]) {
+      await f.wrapper.get('[data-testid="online-editor-protocol"]').trigger("click"); await flushPromises();
+      await new DOMWrapper(document.body.querySelector(`[data-testid="request-protocol-${protocol}"]`)!).trigger("click"); await flushPromises();
+      if (protocol === "soap") { await f.tab("body"); await f.wrapper.get('[data-testid="body-content"]').setValue("<soap/>"); await f.wrapper.get('[data-testid="editor-soap-action"]').setValue("create"); }
+      if (protocol === "websocket") { await f.tab("body"); await f.wrapper.get('[data-testid="body-content"]').setValue("hello"); }
+    }
+    expect(f.online.editorApi!.contract.request).toEqual(before.contract.request);
+    await f.wrapper.get('[data-testid="online-editor-protocol"]').trigger("click"); await flushPromises();
+    await new DOMWrapper(document.body.querySelector('[data-testid="request-protocol-soap"]')!).trigger("click"); await flushPromises();
+    const soap = await f.saved(); expect(soap.contract.request).toMatchObject({ protocol: "soap", method: "POST", envelope: "<soap/>", soapAction: "create" });
+  });
+
+  it("只读禁用编辑与保存；新草稿编辑原对象并发出父级保存事件", async () => {
+    const f = await fixture();
+    f.online.sessions[f.online.activeWorkspaceId!]!.projects.forEach(project => { project.myRole = "VIEWER"; });
+    f.online.sessions[f.online.activeWorkspaceId!]!.workspace.myRole = "VIEWER"; await flushPromises();
+    expect(f.wrapper.find('[data-testid="online-save-btn"]').exists()).toBe(false);
+    await f.tab("path"); expect(f.wrapper.get('[data-testid="add-path"]').attributes("disabled")).toBeDefined();
+    await f.tab("auth"); expect(f.wrapper.get('[data-testid="auth-type"]').classes()).toContain("ant-select-disabled");
+    const draft = reactive({ name: "新接口", request: asset().contract.request as ApiRequest, responses: [] as ResponseBinding[], target: { kind: "container" as const, collectionId: crypto.randomUUID(), folderIds: [] }, busy: false, error: "", pending: null, needsTarget: false });
+    await f.wrapper.setProps({ draft, draftWritable: true, targets: [{ target: draft.target, label: "模块" }] });
+    await f.tab("cookie"); await f.wrapper.get('[data-testid="add-cookie"]').trigger("click");
+    await f.wrapper.get('[data-testid="online-parameters-cookie"] [data-testid="kv-key"]').setValue("session");
+    await f.wrapper.get('[data-testid="online-response-contract"] summary').trigger("click"); await f.wrapper.get('[data-testid="response-add"]').trigger("click");
+    await f.wrapper.get('[data-testid="online-save-btn"]').trigger("click");
+    expect(draft.request.cookies[0]).toMatchObject({ name: "session" }); expect(draft.responses).toHaveLength(1);
+    expect(f.wrapper.emitted("save-draft")).toHaveLength(1);
+  });
+
+  it("GraphQL、表单、multipart 文件和二进制编辑实际保存完整正文", async () => {
+    const f = await fixture(); await f.tab("body");
+    await f.choose("body-kind", "graphql");
+    await f.wrapper.get('[data-testid="body-query"]').setValue("query Pet($id: ID!) { pet(id: $id) { id } }");
+    await f.wrapper.get('[data-testid="body-variables"]').setValue('{"id":42}');
+    await f.wrapper.get('[data-testid="body-graphql-operation"]').setValue("Pet");
+    expect((await f.saved()).contract.request).toMatchObject({ protocol: "http", body: { kind: "graphql", query: "query Pet($id: ID!) { pet(id: $id) { id } }", variables: '{"id":42}', operationName: "Pet" } });
+    await f.choose("body-kind", "urlencoded"); await f.wrapper.get('[data-testid="add-form-row"]').trigger("click");
+    const form = f.wrapper.get('[role="tabpanel"].ant-tabs-tabpane-active');
+    await form.get('[data-testid="kv-key"]').setValue("pet"); await form.get('[data-testid="kv-value"]').setValue("小白");
+    expect((await f.saved()).contract.request).toMatchObject({ body: { kind: "urlencoded", fields: [{ name: "pet", value: "小白", enabled: true }] } });
+    await f.choose("body-kind", "multipart"); await f.wrapper.get('[data-testid="add-form-row"]').trigger("click");
+    await f.choose("body-field-kind-0", "file");
+    await f.wrapper.get('[role="tabpanel"].ant-tabs-tabpane-active [data-testid="kv-key"]').setValue("upload");
+    await f.wrapper.get('[data-testid="body-file-path-0"]').setValue("D:/files/pet.txt");
+    await f.wrapper.get('[data-testid="body-filename-0"]').setValue("宠物.txt");
+    await f.wrapper.get('[data-testid="body-file-content-type-0"]').setValue("text/plain");
+    expect((await f.saved()).contract.request).toMatchObject({ body: { kind: "multipart", entries: [{ kind: "file", name: "upload", file: { path: "D:/files/pet.txt" }, filename: "宠物.txt", contentType: "text/plain", enabled: true }] } });
+    await f.choose("body-kind", "binary");
+    const pick = vi.fn(async () => ({ path: "D:/files/contract.pdf", name: "contract.pdf", size: 1234 })); await f.wrapper.setProps({ api: { debugPickFile: pick } });
+    await f.wrapper.get('[data-testid="body-binary-pick"]').trigger("click"); await flushPromises(); expect(pick).toHaveBeenCalledOnce();
+    await f.wrapper.get('[data-testid="body-binary-content-type"]').setValue("application/pdf");
+    expect((await f.saved()).contract.request).toMatchObject({ body: { kind: "binary", file: { path: "D:/files/contract.pdf" }, contentType: "application/pdf" } });
+  });
+
+  it.each(["xml", "text"] as const)("%s 正文与 Schema 由同一保存入口持久化", async kind => {
+    const f = await fixture(); await f.tab("body"); await f.choose("body-kind", kind);
+    await f.wrapper.get('[data-testid="body-content"]').setValue(kind === "xml" ? "<pet/>" : "宠物");
+    await f.wrapper.get('[data-testid="online-body-schema"] [data-testid="schema-add"]').trigger("click");
+    const saved = await f.saved(); expect(saved.contract.request).toMatchObject({ body: { kind, content: kind === "xml" ? "<pet/>" : "宠物", schema: { kind: "object" } } });
+  });
+
+  it("共享参数、认证与响应按业务名称解析，可绑定、解除和保存", async () => {
+    const f = await fixture();
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    f.online.execution.project = project; await f.tab("path");
+    const parameter = project.components.find(item => item.kind === "parameter")!;
+    const auth = project.components.find(item => item.kind === "auth")!;
+    const response = project.components.find(item => item.kind === "response")!;
+    await f.wrapper.get('[data-testid="add-path"]').trigger("click");
+    await f.wrapper.get('[data-testid="parameter-details-path-0"]').trigger("click"); await f.choose("parameter-component-path-0", parameter.id);
+    const panel = f.wrapper.get('[data-testid="online-parameters-path"]'); expect(panel.text()).toContain(parameter.name);
+    await panel.get('[data-testid="kv-value"]').setValue("7");
+    await f.tab("auth"); await f.choose("auth-type", `component:${auth.id}`); expect(f.wrapper.text()).toContain(auth.name);
+    await f.wrapper.get('[data-testid="online-response-contract"] summary').trigger("click"); await f.wrapper.get('[data-testid="response-add"]').trigger("click");
+    await f.wrapper.get('[data-testid="response-component-0"]').setValue(response.id);
+    expect(f.wrapper.get('[data-testid="response-editor"]').text()).toContain("201");
+    const saved = await f.saved();
+    expect(saved.contract.request.pathParams[0]).toMatchObject({ kind: "componentRef", componentId: parameter.id, value: "7" });
+    expect(saved.contract.request.auth).toMatchObject({ kind: "componentRef", componentId: auth.id });
+    expect(saved.contract.responses[0]).toMatchObject({ kind: "componentRef", componentId: response.id });
+    await f.tab("path"); await f.choose("parameter-component-path-0", "");
+    expect(f.online.editorApi!.contract.request.pathParams[0]).toMatchObject({ kind: "inline", name: "userId", value: "7", required: true, schema: { type: "integer" } });
+  });
+
+  it("文件选择完成时已切正文或草稿，不写入新编辑目标", async () => {
+    const f = await fixture(); await f.tab("body"); await f.choose("body-kind", "binary");
+    let finish!: (value: { path: string; name: string; size: number }) => void;
+    await f.wrapper.setProps({ api: { debugPickFile: () => new Promise(resolve => { finish = resolve; }) } });
+    await f.wrapper.get('[data-testid="body-binary-pick"]').trigger("click");
+    await f.choose("body-kind", "json"); finish({ path: "D:/late.txt", name: "late.txt", size: 1 }); await flushPromises();
+    expect(f.online.editorApi!.contract.request).toMatchObject({ body: { kind: "json", content: "" } });
+  });
+
+  it("实际展开方法下拉并选择 PATCH，URL 输入原值保存", async () => {
+    const f = await fixture();
+    await f.wrapper.get('[data-testid="online-editor-method"] .ant-select-selector').trigger("mousedown"); await flushPromises();
+    const option = document.body.querySelector('.ant-select-item-option[title="PATCH"]'); expect(option).not.toBeNull();
+    await new DOMWrapper(option!).trigger("click"); await flushPromises();
+    await f.wrapper.get('[data-testid="online-editor-base-url"]').setValue("https://pets.example.test");
+    await f.wrapper.get('[data-testid="online-editor-url"]').setValue("/v2/pets/{id}");
+    expect((await f.saved()).contract.request).toMatchObject({ method: "PATCH", baseUrl: "https://pets.example.test", path: "/v2/pets/{id}" });
+  });
+
+  it("项目组件不再可用时直接显示本地化缺失提示，并保留只读查看", async () => {
+    const f = await fixture(); const missing = crypto.randomUUID();
+    f.online.editorApi!.contract.request.pathParams.push({ kind: "componentRef", id: crypto.randomUUID(), componentId: missing, expectedKind: "parameter", value: "7" });
+    f.online.editorApi!.contract.request.auth = { kind: "componentRef", componentId: missing, expectedKind: "auth" };
+    f.online.editorApi!.contract.responses.push({ kind: "componentRef", id: crypto.randomUUID(), componentId: missing, expectedKind: "response" });
+    await f.tab("path"); expect(f.wrapper.get('[data-testid="online-parameters-path"]').text()).toContain("组件不存在");
+    expect((f.wrapper.get('[data-testid="online-parameters-path"] [data-testid="kv-enabled"]').element as HTMLInputElement).checked).toBe(true);
+    await f.tab("auth"); expect(f.wrapper.get('[data-testid="auth-type"]').text()).toBe("组件不存在");
+    await f.wrapper.get('[data-testid="online-response-contract"] summary').trigger("click"); expect(f.wrapper.get('[data-testid="response-editor"]').text()).toContain("组件不存在");
+    expect(f.wrapper.find('pre').exists()).toBe(false); expect(f.wrapper.text()).not.toContain(missing);
+    f.online.sessions[f.online.activeWorkspaceId!]!.workspace.myRole = "VIEWER"; f.online.sessions[f.online.activeWorkspaceId!]!.projects.forEach(project => { project.myRole = "VIEWER"; }); await flushPromises();
+    expect(f.wrapper.get('[data-testid="response-add"]').attributes("disabled")).toBeDefined();
+  });
+
+  it.each(["force-reload", "close-reopen"] as const)("%s 后不会恢复已放弃的其他协议草稿", async operation => {
+    const f = await fixture();
+    await f.protocol("soap"); await f.tab("body");
+    await f.wrapper.get('[data-testid="body-content"]').setValue("<discarded-soap/>");
+    await f.protocol("http");
+    if (operation === "close-reopen") delete f.online.sessions[f.online.activeWorkspaceId!]!.buffers[PATH];
+    await f.online.selectNode("api", PATH, { force: true }); await flushPromises();
+    await f.protocol("soap");
+    expect(f.online.editorApi!.contract.request).toMatchObject({ protocol: "soap", envelope: "" });
+  });
+
+  it("同一缓冲的协议草稿在保存当前协议后仍可切回", async () => {
+    const f = await fixture(); await f.protocol("soap"); await f.tab("body");
+    await f.wrapper.get('[data-testid="body-content"]').setValue("<keep-this-session/>");
+    await f.protocol("http"); await f.saved(); await f.protocol("soap");
+    expect(f.online.editorApi!.contract.request).toMatchObject({ protocol: "soap", envelope: "<keep-this-session/>" });
+  });
+});

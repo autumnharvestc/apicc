@@ -20,7 +20,7 @@ function projectFixture(saved = false, updateFailure: boolean | string = false, 
   const executionCalls: Array<Record<string, any>> = [];
   let statusGate: Promise<void> | undefined; let mismatchJob = false;
   let listNext: string | null = null;
-  let historyPaging = false; let options = scheduleOptions();
+  let historyPaging = false; let options = scheduleOptions(); let savedRow = scheduleView();
   let detailGate: Promise<void> | undefined;
   let previewGate: Promise<void> | undefined; let prepareGate: Promise<void> | undefined;
   let previewNotices = ['schedule-min-interval']; let dstGapHistory = false;
@@ -35,11 +35,11 @@ function projectFixture(saved = false, updateFailure: boolean | string = false, 
     calls.push(input);
     if (input.operation === 'originalJob') { await reportIO?.('originalJob', input.jobId); return { jobId: input.jobId, executionId: input.executionId, agentId: '5' }; }
     if (input.operation === 'options') return options;
-    if (input.operation === 'list') return { items: saved && !input.beforeId ? [scheduleView()] : [], nextBeforeId: input.beforeId ? null : listNext };
+    if (input.operation === 'list') return { items: saved && !input.beforeId ? [savedRow] : [], nextBeforeId: input.beforeId ? null : listNext };
     if (input.operation === 'remove') return null;
     if (input.operation === 'notifications') return { items: [], nextBeforeId: null };
     if (input.operation === 'materialOptions') return { credentialValidation: 'metadata-only', credentials: [{ refId: 'api-token', version: '2', status: 'registered' }], attachments: [] };
-    if (input.operation === 'detail') { if (detailGate) await detailGate; return scheduleView(); }
+    if (input.operation === 'detail') { if (detailGate) await detailGate; return savedRow; }
     if (input.operation === 'history') {
       const page = JSON.parse(readFileSync(resolve('../../server/src/test/resources/scheduling/' + historyCapture + '.json'), 'utf8'));
       if (dstGapHistory) page.missedWindows[0].reasonCode = 'dst-gap-skipped';
@@ -54,9 +54,9 @@ function projectFixture(saved = false, updateFailure: boolean | string = false, 
       if (notificationCapture === 'not-ready' || notificationCapture === 'not-observed') { page.items = []; page.sources = [{ sourceId: 'occurrence/3', sourceVersion: '1', observationState: notificationCapture, eventId: null, inApp: null }]; }
       return page;
     }
-    if (input.operation === 'prepare') { if (prepareGate) await prepareGate; return schedulePreparation(); }
-    if (input.operation === 'save') return { ...scheduleView(), ...input.input };
-    if (input.operation === 'update') { if (updateFailure) throw Error(typeof updateFailure === 'string' ? updateFailure : 'version_conflict'); const patch = input.input; const row = scheduleView(); return { ...row, name: patch.name ?? row.name, rule: patch.rule ?? row.rule, policies: patch.policies ?? row.policies, notifications: patch.notifications ?? row.notifications, execution: patch.execution ?? row.execution, enabled: patch.enabled ?? row.enabled, version: '9007199254740996' }; }
+    if (input.operation === 'prepare') { if (prepareGate) await prepareGate; const prepared = schedulePreparation(); return { ...prepared, execution: { ...prepared.execution, target: input.input.target } }; }
+    if (input.operation === 'save') { saved = true; return savedRow = { ...scheduleView(), ...input.input }; }
+    if (input.operation === 'update') { if (updateFailure) throw Error(typeof updateFailure === 'string' ? updateFailure : 'version_conflict'); const patch = input.input; const row = savedRow; return savedRow = { ...row, name: patch.name ?? row.name, rule: patch.rule ?? row.rule, policies: patch.policies ?? row.policies, notifications: patch.notifications ?? row.notifications, execution: patch.execution ?? row.execution, enabled: patch.enabled ?? row.enabled, version: '9007199254740996' }; }
     if (input.operation === 'preview') { if (previewGate) await previewGate; return { candidates: [{ plannedAtUtc: '2035-01-01T00:00:00.123456789Z', localTime: '2035-01-01T08:00:00.123456789', offset: '+08:00' }], notices: previewNotices, limits: { minIntervalMs: 60000 } }; }
     throw Error('unexpected scheduling operation');
   } } as unknown as ApiccApi;
@@ -71,7 +71,9 @@ function projectFixture(saved = false, updateFailure: boolean | string = false, 
   const adapter = createOnlineProjectAdapter(execution, api, () => false, () => true);
   const { i18n } = createI18nInstance(); i18n.global.locale.value = 'zh-CN';
   const view = mount(OnlineProjectAssets, { props: { online, adapter, localProjects: [], view: 'run' }, global: { plugins: [i18n] } });
-  return { online, execution, context, project, i18n, view, calls, executionCalls, twoReports() { twoReports = true; }, reportIO(handler: NonNullable<typeof reportIO>) { reportIO = handler; }, notices(values: string[]) { previewNotices = values; }, dstGapHistory() { dstGapHistory = true; }, delayStatus(promise: Promise<void>) { statusGate = promise; }, delayDetail(promise: Promise<void>) { detailGate = promise; }, delayPreview(promise: Promise<void>) { previewGate = promise; }, delayPrepare(promise: Promise<void>) { prepareGate = promise; }, mismatchJob() { mismatchJob = true; }, listNext(id: string) { listNext = id; }, historyPaging() { historyPaging = true; }, customPolicy() { options = { ...scheduleOptions(), policy: { ...scheduleOptions().policy, queueTimeoutMs: 12345, maxQueueTimeoutMs: 20000, minIntervalMs: 65000 }, sources: { queueTimeoutMs: 'project', minIntervalMs: 'workspace', maxQueueTimeoutMs: 'workspace' } }; } };
+  function managePermission(value: boolean) { options = { ...options, canManageSchedules: value }; }
+  function savedInputs(inputs: Record<string, string>) { savedRow = { ...savedRow, execution: { ...savedRow.execution, target: { kind: 'workflow', workflowId, inputs } } }; }
+  return { online, execution, context, project, i18n, view, calls, executionCalls, managePermission, savedInputs, twoReports() { twoReports = true; }, reportIO(handler: NonNullable<typeof reportIO>) { reportIO = handler; }, notices(values: string[]) { previewNotices = values; }, dstGapHistory() { dstGapHistory = true; }, delayStatus(promise: Promise<void>) { statusGate = promise; }, delayDetail(promise: Promise<void>) { detailGate = promise; }, delayPreview(promise: Promise<void>) { previewGate = promise; }, delayPrepare(promise: Promise<void>) { prepareGate = promise; }, mismatchJob() { mismatchJob = true; }, listNext(id: string) { listNext = id; }, historyPaging() { historyPaging = true; }, customPolicy() { options = { ...scheduleOptions(), policy: { ...scheduleOptions().policy, queueTimeoutMs: 12345, maxQueueTimeoutMs: 20000, minIntervalMs: 65000 }, sources: { queueTimeoutMs: 'project', minIntervalMs: 'workspace', maxQueueTimeoutMs: 'workspace' } }; } };
 }
 async function openSchedules(f: ReturnType<typeof projectFixture>) { await f.view.findAll('nav.run-tabs button').find(b => b.text() === '定时任务')!.trigger('click'); await flushPromises(); }
 async function inspectSaved(f: ReturnType<typeof projectFixture>) { await openSchedules(f); await f.view.get('[data-testid="schedule-open"]').trigger('click'); await flushPromises(); }
@@ -241,6 +243,117 @@ it('opens a saved schedule with its fixed identity and readable snapshot summary
     expect(f.view.get('[data-testid="schedule-fingerprint"]').text().length).toBeLessThan(30);
     expect(f.calls.filter(c => c.operation === 'prepare' || c.operation === 'save')).toEqual([]);
     expect(f.view.find('pre').exists()).toBe(false);
+  } finally { f.execution.setVisible(false); }
+});
+
+it('offers a permission empty state and rechecks server options before exposing an editable schedule form', async () => {
+  const f=projectFixture(); f.managePermission(false);
+  try {
+    await openSchedules(f);
+    expect(f.view.get('[data-testid="schedule-permission-empty"]').text()).toContain('需要项目执行权限');
+    expect(f.view.find('.plan-form').exists()).toBe(false);
+    f.managePermission(true);
+    await f.view.get('[data-testid="schedule-permission-recheck"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(call=>call.operation==='options')).toHaveLength(2);
+    expect(f.view.find('[data-testid="schedule-permission-empty"]').exists()).toBe(false);
+    expect(f.view.get('.plan-form').attributes('disabled')).toBeUndefined();
+    await f.view.get('[data-testid="schedule-name"]').setValue('After grant');
+    await f.view.get('[data-testid="schedule-target"]').setValue('workflow:'+workflowId);
+    await f.view.get('[data-testid="schedule-agent"]').setValue('5');
+    await f.view.get('[data-testid="schedule-save"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(call=>call.operation==='save')).toHaveLength(1);
+  } finally { f.execution.setVisible(false); }
+});
+it('keeps existing schedule details and original history readable without management permission', async () => {
+  const f=projectFixture(true); f.managePermission(false);
+  try {
+    await openSchedules(f);
+    expect(f.view.find('.plan-form').exists()).toBe(false);
+    await f.view.get('[data-testid="schedule-open"]').trigger('click'); await flushPromises();
+    expect(f.view.find('[data-testid="schedule-permission-empty"]').exists()).toBe(false);
+    expect(f.view.get('.plan-form').attributes('disabled')).toBeDefined();
+    await f.view.get('[data-testid="schedule-history-open"]').trigger('click'); await flushPromises();
+    expect(f.view.find('[data-testid="schedule-history"]').exists()).toBe(true);
+    expect(f.calls.some(call=>['save','update','prepare'].includes(call.operation))).toBe(false);
+  } finally { f.execution.setVisible(false); }
+});
+it('keeps an unchanged fixed schedule editable and enabled when its current workflow adds a required input', async () => {
+  const f=projectFixture(true);
+  f.project.workflows=[{id:workflowId,name:'New definition',status:'enabled',executionVersion:2,inputs:{tenant:{required:true}},outputs:{},limits:{maxConcurrency:4,timeoutMs:300000},nodes:[{id:'noop',kind:'noop'}],edges:[]}];
+  f.execution.saved=JSON.stringify(f.project);
+  try {
+    await inspectSaved(f);
+    expect(f.view.get('[data-testid="schedule-update"]').attributes('disabled')).toBeUndefined();
+    await f.view.get('[data-testid="schedule-name"]').setValue('Old fixed definition');
+    await f.view.get('[data-testid="schedule-update"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(call=>call.operation==='update').at(-1)!.input).not.toHaveProperty('execution');
+    await f.view.get('[data-testid="schedule-risk-confirm"]').setValue(true);
+    expect(f.view.get('[data-testid="schedule-enable"]').attributes('disabled')).toBeUndefined();
+    await f.view.get('[data-testid="schedule-enable"]').trigger('click'); await flushPromises();
+    expect(f.online.schedules.selected!.execution.target).toEqual({kind:'workflow',workflowId});
+    await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(call=>call.operation==='prepare')).toHaveLength(0);
+    const input=f.view.get('.run-inputs input');
+    expect(f.view.get('.run-inputs').text()).toContain('请输入 tenant');
+    await input.setValue('"new-snapshot-tenant"');
+    await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(call=>call.operation==='prepare').at(-1)!.input.target).toEqual({kind:'workflow',workflowId,inputs:{tenant:'new-snapshot-tenant'}});
+  } finally {f.execution.setVisible(false);}
+});
+it('preserves removed input values in a fixed schedule and identifies exactly what to clear before refreshing', async () => {
+  const f=projectFixture(true); f.savedInputs({oldName:'old-value'});
+  f.project.workflows=[{id:workflowId,name:'Changed definition',status:'enabled',executionVersion:2,inputs:{},outputs:{},limits:{maxConcurrency:4,timeoutMs:300000},nodes:[{id:'noop',kind:'noop'}],edges:[]}];
+  f.execution.saved=JSON.stringify(f.project);
+  try {
+    await inspectSaved(f);
+    const input=f.view.get<HTMLInputElement>('.run-inputs input');
+    expect(input.element.value).toBe('"old-value"');
+    expect(f.view.get('[data-testid="schedule-update"]').attributes('disabled')).toBeUndefined();
+    await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click'); await flushPromises();
+    expect(f.view.get('.run-inputs').text()).toContain('请清空');
+    expect(input.attributes('aria-invalid')).toBe('true');
+    expect(f.calls.filter(call=>call.operation==='prepare')).toHaveLength(0);
+    expect(f.online.schedules.selected!.execution.target).toMatchObject({inputs:{oldName:'old-value'}});
+    await input.setValue('');
+    await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(call=>call.operation==='prepare').at(-1)!.input.target).toEqual({kind:'workflow',workflowId});
+  } finally {f.execution.setVisible(false);}
+});
+it('requires workflow inputs before saving and preserves exact JSON values across reopen and snapshot refresh', async () => {
+  const f = projectFixture();
+  f.project.workflows = [{ id: workflowId, name: 'Required-input workflow', status: 'enabled', executionVersion: 2, inputs: { tenant: { required: true }, options: { required: false } }, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
+  f.execution.saved = JSON.stringify(f.project);
+  const inputs = { tenant: 'tenant-a', options: { retries: 0, enabled: false, note: null } };
+  try {
+    await openSchedules(f);
+    await f.view.get('[data-testid="schedule-name"]').setValue('Parameterized');
+    await f.view.get('[data-testid="schedule-target"]').setValue('workflow:' + workflowId);
+    await f.view.get('[data-testid="schedule-agent"]').setValue('5');
+    expect(f.view.get('[data-testid="schedule-save"]').attributes('disabled')).toBeDefined();
+    const fields = f.view.findAll('.run-inputs input'); expect(fields).toHaveLength(2);
+    await fields[0]!.setValue(JSON.stringify(inputs.tenant)); await fields[1]!.setValue(JSON.stringify(inputs.options));
+    await f.view.get('[data-testid="schedule-save"]').trigger('click'); await flushPromises();
+    expect(f.calls.find(call => call.operation === 'prepare')!.input.target).toEqual({ kind: 'workflow', workflowId, inputs });
+    await f.view.get('[data-testid="schedule-open"]').trigger('click'); await flushPromises();
+    expect(f.view.findAll<HTMLInputElement>('.run-inputs input').map(field => JSON.parse(field.element.value))).toEqual([inputs.tenant, inputs.options]);
+    await f.view.get('[data-testid="schedule-name"]').setValue('Renamed only');
+    await f.view.get('[data-testid="schedule-update"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(call => call.operation === 'update').at(-1)!.input).not.toHaveProperty('execution');
+    expect(f.online.schedules.selected!.execution.target).toEqual({ kind: 'workflow', workflowId, inputs });
+    await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(call => call.operation === 'prepare').at(-1)!.input.target).toEqual({ kind: 'workflow', workflowId, inputs });
+    await f.view.get('[data-testid="schedule-confirm-refresh"]').trigger('click'); await flushPromises();
+    expect(f.online.schedules.selected!.execution.target).toEqual({ kind: 'workflow', workflowId, inputs });
+    await f.view.findAll('.run-inputs input')[1]!.setValue('{invalid-json');
+    expect(f.view.get('[data-testid="schedule-update"]').attributes('disabled')).toBeDefined();
+    expect(f.view.get('[data-testid="schedule-refresh-snapshot"]').attributes('disabled')).toBeDefined();
+    await f.view.findAll('.run-inputs input')[1]!.setValue(JSON.stringify(inputs.options));
+    await f.view.get('[data-testid="schedule-risk-confirm"]').setValue(true);
+    await f.view.findAll('.run-inputs input')[0]!.setValue('"tenant-b"');
+    expect(f.view.get('[data-testid="schedule-update"]').attributes('disabled')).toBeDefined();
+    expect((f.view.get('[data-testid="schedule-risk-confirm"]').element as HTMLInputElement).checked).toBe(false);
+    await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(call => call.operation === 'prepare').at(-1)!.input.target.inputs).toEqual({ ...inputs, tenant: 'tenant-b' });
   } finally { f.execution.setVisible(false); }
 });
 

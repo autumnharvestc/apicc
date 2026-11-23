@@ -107,7 +107,7 @@ const projectionNotes = computed(() => {
       if (field.needsInput) notes.push(`${t("debugLoop.fieldNeedsInput")} (${field.status}): ${field.path}`);
     }
   }
-  if (debugResult.value?.warnings.length) notes.push(...debugResult.value.warnings);
+  if (debugResult.value?.warnings.length) notes.push(...debugResult.value.warnings.map((warning) => warning === 'debug-history-save-failed' ? t('onlineDebugHistory.saveFailed') : warning));
   return [...new Set(notes)];
 });
 const projectedBodyText = computed(() => projectionNotes.value.length

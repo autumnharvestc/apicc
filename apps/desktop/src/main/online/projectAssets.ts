@@ -26,12 +26,13 @@ export function initialOnlineProjectDelta(project: ContractProject): AssetDelta 
     changes: [...encodeContractProjectFiles(project).files].map(([path, content]) => ({ path, content })), deletes: [] };
 }
 
-/** Directory operations add files or change a container manifest. Preserve the bytes of other assets. */
+/** Compare definitions while retaining the original bytes of unaffected assets. */
 export function onlineDirectoryDelta(project: ContractProject, before: OnlineProjectView): AssetDelta {
   if (isBlankOnlineProject(before.assets)) return initialOnlineProjectDelta(project);
   if (!before.project || before.assets.contractProjectId !== project.id || before.project.id !== project.id) throw new Error("legacy-format-read-only");
   const baseline = encodeContractProjectFiles(before.project).files;
   const next = encodeContractProjectFiles(project).files;
   return { format: "contract-files-v1", contractProjectId: project.id, expectedVersion: before.assets.version,
-    changes: [...next].filter(([path, content]) => baseline.get(path) !== content).map(([path, content]) => ({ path, content })), deletes: [] };
+    changes: [...next].filter(([path, content]) => baseline.get(path) !== content).map(([path, content]) => ({ path, content })),
+    deletes: [...baseline.keys()].filter(path => !next.has(path)) };
 }

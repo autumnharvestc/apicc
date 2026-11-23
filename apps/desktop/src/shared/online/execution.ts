@@ -2,7 +2,7 @@ import { OnlineExecutionContextSchema, ExecutionLocationSchema, OnlineProjectVie
 export { OnlineExecutionContextSchema, ExecutionLocationSchema, OnlineProjectViewSchema, OnlineJobSchema, InvocationOutputSchema, OnlineReportSchema, OnlineLocalStressSchema, OnlineLocalResultSchema, type OnlineExecutionContext, type ExecutionLocation, type OnlineProjectView, type OnlineJob, type OnlineReport, type OnlineLocalResult } from "@apicc/execution/client/memberTypes";
 export { FullOnlineJobSchema, MinimalOnlineJobSchema, isFullOnlineJob, onlineJobScope, type FullOnlineJob } from '@apicc/execution/client/memberTypes';
 import { z } from "zod";
-import { ApiRequestSchema, ContractProjectSchema, JsonValueSchema, SecretRefSchema } from "@apicc/core/schema";
+import { ApiRequestSchema, ContractProjectSchema, JsonValueSchema, SecretRefSchema, ResponseBindingSchema, DebugIdentitySchema, DebugHistoryPageSchema, DebugHistoryReadResultSchema } from "@apicc/core/schema";
 import { ProjectSaveConflictSchema, ProjectSaveOperationSchema } from "@apicc/core/collaboration/project-save";
 import { CredentialMutationResultSchema, CredentialStatusResultSchema } from "../credentials.js";
 import { EntityIdSchema, ServerProjectScopeSchema, TaskTargetSchema, RunConfigSchema, FixedMaterialSelectionSchema, AssetDeltaSchema, FixedNetworkInputSchema, ProjectExecutionAgentsSchema, ConfigVersionSchema, CredentialMetadataSchema, AttachmentMetadataSchema, AttachmentWriteSchema } from "@apicc/execution/contract";
@@ -15,11 +15,20 @@ export const OnlineDirectoryTargetSchema = z.union([
   z.object({ kind: z.literal("container"), collectionId: uuid, folderIds: z.array(uuid) }).strict(),
 ]);
 export type OnlineDirectoryTarget = z.infer<typeof OnlineDirectoryTargetSchema>;
+export const OnlineDirectoryNodeTargetSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("collection"), collectionId: uuid }).strict(),
+  z.object({ kind: z.literal("folder"), collectionId: uuid, folderIds: z.array(uuid).min(1) }).strict(),
+  z.object({ kind: z.literal("api"), collectionId: uuid, folderIds: z.array(uuid), apiId: uuid }).strict(),
+]);
+export type OnlineDirectoryNodeTarget = z.infer<typeof OnlineDirectoryNodeTargetSchema>;
 export const OnlineDirectoryChangeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create-module"), collectionId: uuid, name: onlineAssetName }).strict(),
   z.object({ kind: z.literal("rename-default"), collectionId: uuid, name: onlineAssetName }).strict(),
+  z.object({ kind: z.literal("create-folder"), collectionId: uuid, folderIds: z.array(uuid), folderId: uuid, name: onlineAssetName }).strict(),
+  z.object({ kind: z.literal("rename-node"), target: OnlineDirectoryNodeTargetSchema, name: onlineAssetName }).strict(),
+  z.object({ kind: z.literal("delete-node"), target: OnlineDirectoryNodeTargetSchema }).strict(),
   z.object({ kind: z.literal("create-api"), apiId: uuid, caseId: uuid, defaultNonce: uuid,
-    target: OnlineDirectoryTargetSchema, name: onlineAssetName, request: ApiRequestSchema }).strict(),
+    target: OnlineDirectoryTargetSchema, name: onlineAssetName, request: ApiRequestSchema, responses: z.array(ResponseBindingSchema).optional() }).strict(),
 ]);
 export type OnlineDirectoryChange = z.infer<typeof OnlineDirectoryChangeSchema>;
 export const OnlineDirectoryWriteSchema = z.object({ ...base, operation: z.literal("directoryWrite"), expectedVersion: ConfigVersionSchema,
@@ -29,6 +38,8 @@ export const OnlineAssetEditWriteSchema = z.object({ ...base, operation: z.liter
   baseVersion: ConfigVersionSchema, contractProjectId: uuid, change: ProjectSaveOperationSchema, verifyOnly: z.literal(true).optional() }).strict();
 export type OnlineAssetEditWrite = z.infer<typeof OnlineAssetEditWriteSchema>;
 export const OnlineExecutionInputSchema = z.discriminatedUnion("operation", [
+  z.object({ ...base, operation: z.literal("debugHistoryList"), locator: DebugIdentitySchema, offset: z.number().int().min(0).max(10000).default(0) }).strict(),
+  z.object({ ...base, operation: z.literal("debugHistoryGet"), locator: DebugIdentitySchema, historyId: uuid }).strict(),
   z.object({ ...base, operation: z.literal("assets") }).strict(),
   z.object({ ...base, operation: z.literal("save"), delta: AssetDeltaSchema }).strict(),
   z.object({ ...base, operation: z.literal("saveProject"), project: ContractProjectSchema, expectedVersion: ConfigVersionSchema }).strict(),
@@ -55,6 +66,8 @@ export const OnlineDirectoryResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("saved"), view: OnlineProjectViewSchema, path: z.string(), recovered: z.boolean() }).strict(),
   z.object({ status: z.enum(["version-conflict", "target-missing", "ambiguous-default", "legacy-layout", "unknown", "identity-conflict"]),
     view: OnlineProjectViewSchema.optional() }).strict(),
+  z.object({ status: z.literal("referenced"), view: OnlineProjectViewSchema,
+    references: z.array(z.object({ kind: z.enum(["workflow", "suite", "stress-plan"]), id: z.string(), name: z.string() }).strict()) }).strict(),
 ]);
 export type OnlineDirectoryResult = z.infer<typeof OnlineDirectoryResultSchema>;
 export const OnlineAssetSaveRejectionSchema = z.enum(["authorization", "removed", "scope", "identity", "quota", "invalid", "unsupported", "unavailable", "intent"]);
@@ -67,6 +80,6 @@ export const OnlineAssetEditResultSchema = z.discriminatedUnion("status", [
 ]);
 export type OnlineAssetSaveRejection = z.infer<typeof OnlineAssetSaveRejectionSchema>;
 export type OnlineAssetEditResult = z.infer<typeof OnlineAssetEditResultSchema>;
-export const OnlineExecutionResultSchema = z.union([OnlineProjectViewSchema, ProjectExecutionAgentsSchema, OnlineJobSchema, z.array(OnlineJobSchema), OnlineLocalResultSchema, OnlineReportSchema, OnlineMaterialsMetadataSchema, AttachmentMetadataSchema, CredentialMutationResultSchema, CredentialStatusResultSchema, OnlinePublishResultSchema, OnlineDirectoryResultSchema, OnlineAssetEditResultSchema, OnlineDatasetContentSchema, z.string()]);
+export const OnlineExecutionResultSchema = z.union([DebugHistoryPageSchema, DebugHistoryReadResultSchema, OnlineProjectViewSchema, ProjectExecutionAgentsSchema, OnlineJobSchema, z.array(OnlineJobSchema), OnlineLocalResultSchema, OnlineReportSchema, OnlineMaterialsMetadataSchema, AttachmentMetadataSchema, CredentialMutationResultSchema, CredentialStatusResultSchema, OnlinePublishResultSchema, OnlineDirectoryResultSchema, OnlineAssetEditResultSchema, OnlineDatasetContentSchema, z.string()]);
 export type OnlineExecutionResult = z.infer<typeof OnlineExecutionResultSchema>;
 export interface OnlineExecutionPort { onlineExecution(input: OnlineExecutionInput): Promise<unknown> }

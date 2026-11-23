@@ -15,6 +15,23 @@ let wrapper: VueWrapper | undefined;
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); });
 
 describe("project asset disk recovery", () => {
+  it("protects invalid model annotations in the local panel without an external draft owner", async () => {
+    const model = { formatVersion: 1 as const, id: IDS.model, name: "本地模型", description: "", schema: { kind: "scalar" as const, type: "string" as const } };
+    const save = vi.fn(async (_where, value) => value);
+    const assets = useAssetsStore({ modelList: async () => [model], componentList: async () => [], modelSave: save } as unknown as ApiccApi, () => ({ root: "C:/local-asset-drafts", readOnly: false }));
+    await assets.load(project); const { i18n } = createI18nInstance();
+    wrapper = mount(ProjectAssetsPanel, { props: { direct: true, assets }, global: { plugins: [i18n] } });
+    await flushPromises();
+    await wrapper.get('[data-testid="schema-default"]').setValue('{"unfinished"');
+    expect((wrapper.vm as unknown as { hasDrafts(): boolean }).hasDrafts()).toBe(true);
+    expect(wrapper.get('[data-testid="asset-model-save"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="asset-model-save"]').trigger("click"); await flushPromises(); expect(save).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="schema-default"]').setValue("0");
+    expect(wrapper.get('[data-testid="asset-model-save"]').attributes("disabled")).toBeUndefined();
+    await wrapper.get('[data-testid="asset-model-save"]').trigger("click"); await flushPromises();
+    expect(save).toHaveBeenCalledOnce(); expect((wrapper.vm as unknown as { hasDrafts(): boolean }).hasDrafts()).toBe(false);
+  });
+
   it("blocks asset submissions during refresh reconciliation, then permits an explicit successful create", async () => {
     let pending = true;
     const created = { formatVersion: 1 as const, id: IDS.model, name: "新模型", description: "", schema: { kind: "scalar" as const, type: "string" as const } };

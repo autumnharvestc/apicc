@@ -20,6 +20,13 @@ describe('admin scheduling updates',()=>{
   });
 });
 describe('project administrator grant options client',()=>{
+  it('reads a server editor who lacks task execution permission without losing the grant directory',async()=>{
+    const metadata={items:[{userId:'7',username:'editor',displayName:'Editor',effectiveRole:'EDITOR',eligible:false,reasonCode:'task-execute-required'}]};
+    const client=createSchedulingClient({baseUrl:'https://control.test/api/v1',token:()=> 'synthetic-session',fetch:async()=>Response.json(metadata)});
+    await expect(client.grantOptions({workspaceId:'1',projectId:'2'},new AbortController().signal)).resolves.toEqual(metadata);
+    expect(ScheduleGrantOptionsSchema.safeParse({items:[{...metadata.items[0],effectiveRole:'VIEWER'}]}).success).toBe(false);
+    expect(ScheduleGrantOptionsSchema.safeParse({items:[{...metadata.items[0],eligible:true}]}).success).toBe(false);
+  });
   it('reads the actual project-authorized metadata with the authenticated project route',async()=>{
     const metadata=JSON.parse(readFileSync(new URL('../../../server/src/test/resources/scheduling/t7-grant-options.json',import.meta.url),'utf8'));
     const calls:{url:string;init?:RequestInit}[]=[];

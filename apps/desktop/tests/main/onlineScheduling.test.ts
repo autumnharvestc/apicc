@@ -49,6 +49,14 @@ async function fixture(origin='http://127.0.0.1:1'){
   const input:OnlineSchedulePreparationInput={context,expectedVersion:'1',agentId:'5',target:{kind:'workflow',workflowId},runConfig:{jobTimeoutMs:60000},materials:{projectId:'33',attachments:[attachment],attachmentPaths:{'rows.csv':attachment}},credentialBindings:[],localOnlyRefIds:[],network:{revision:'network-1',configuration:{formatVersion:1,profiles:[{id:'proxy',name:'Proxy',kind:'proxy',proxyUrl:'https://proxy.test',username:'user',passwordRef:{id:'proxy-password',policy:'test-auto'},targetTlsBindings:[]}],projectSelection:{kind:'profile',profileId:'proxy'},environmentSelections:[]}}};
   return {session,fetcher,calls,input,identity,project,attachment,revise(change:(project:ContractProject)=>void){version=String(Number(version)+1);change(project);},advance(){version='2';credentialVersion='2';project.collections[0]!.postOperations[0]!.content='throw new Error("CHANGED-MUST-NOT-EXECUTE");';},advanceData(){version='3';project.collections[0]!.apis[0]!.cases[0]!.parameters={row:'changed'};}};
 }
+it('rejects missing workflow inputs during schedule preparation and fixes supplied inputs in the snapshot',async()=>{
+  const f=await fixture(); const original=f.project.workflows[0]!;
+  f.project.workflows=[{...original,executionVersion:2,inputs:{tenant:{required:true}},outputs:{},limits:{maxConcurrency:4,timeoutMs:300000}}];
+  await expect(prepareOnlineSchedule({session:f.session,fetch:f.fetcher},f.input)).rejects.toThrow('Missing workflow input tenant');
+  const target={kind:'workflow' as const,workflowId,inputs:{tenant:'scheduled-tenant'}};
+  const prepared=await prepareOnlineSchedule({session:f.session,fetch:f.fetcher},{...f.input,target});
+  expect(prepared.execution.target).toEqual(target);
+});
 it('uses actual saved scripts, request and network credential closure with zero target requests or secret loads',async()=>{
   let targetRequests=0;const target=createServer((_req,res)=>{targetRequests++;res.end('unexpected');});await new Promise<void>(r=>target.listen(0,'127.0.0.1',r));const a=target.address();if(!a||typeof a==='string')throw new Error('missing owned target');
   try{const f=await fixture(`http://127.0.0.1:${a.port}`);const result=await prepareOnlineSchedule({session:f.session,fetch:f.fetcher},f.input);

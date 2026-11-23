@@ -25,6 +25,38 @@ function panelFixture(port: Parameters<typeof createOnlineExecutionStore>[0]) {
   return { store, i18n, view: mount(OnlineStressPanel, { props: { execution: store }, global: { plugins: [i18n] } }) };
 }
 describe('online stress plan entry', () => {
+  it.each(['zh-CN','en'] as const)('explains an empty target authorization and never treats the example as an authorized target in %s', async locale => {
+    const f=panelFixture({onlineExecution:async()=>[]}); f.i18n.global.locale.value=locale;
+    try {
+      await f.view.get('[data-plan-id="saved"]').trigger('click');
+      const origins=f.view.get<HTMLInputElement>('[data-testid="online-stress-origins"]');
+      expect(origins.element.value).toBe('');
+      expect.soft(origins.attributes('placeholder')).toBeUndefined();
+      await f.view.get('[data-testid="online-stress-confirm"]').trigger('click'); await flushPromises();
+      expect(f.view.get('[role="alert"]').text()).toContain(locale==='en'?'Enter the actual HTTP(S) target origins':'实际 HTTP(S) 目标');
+      expect(origins.attributes('title')).toContain(locale==='en'?'without paths':'不含路径');
+      expect(f.view.get('[data-testid="online-stress-run"]').attributes('disabled')).toBeDefined();
+      expect(f.store.stressConfirmedOrigins).toEqual([]);
+    } finally { f.store.setVisible(false); }
+  });
+  it('runs a bound plan in its displayed environment independently of the project environment', async () => {
+    const calls: OnlineExecutionInput[]=[];
+    const f=panelFixture({onlineExecution:async input=>{calls.push(input); if(input.operation!=='run')throw Error('unexpected-operation'); return {location:{kind:'local'},runId:input.runId,snapshotId:'66',manifestHash:'a'.repeat(64),runtimeCompatibilityId:'compatible',scriptTimeoutMs:3000,output:{kind:'stress-failure',error:'worker-failed',started:false,requests:{started:0,completed:0}}};}});
+    const environmentId='00000000-0000-4000-8000-000000000019', otherId='00000000-0000-4000-8000-000000000029';
+    f.store.project!.environments=[{id:environmentId,name:'Plan environment',variables:{},baseUrls:{}},{id:otherId,name:'Project environment',variables:{},baseUrls:{}}];
+    f.store.project!.stressPlans![0]!.plan.environmentId=environmentId;
+    f.store.saved=JSON.stringify(f.store.project); f.store.environmentId=otherId;
+    try {
+      await f.view.get('[data-plan-id="saved"]').trigger('click');
+      await f.view.get('[data-testid="online-stress-origins"]').setValue('http://127.0.0.1:8123');
+      await f.view.get('[data-testid="online-stress-confirm"]').trigger('click');
+      expect(f.view.get('[data-testid="online-stress-run"]').attributes('disabled')).toBeUndefined();
+      expect(f.view.get('[data-testid="online-stress-effective-environment"]').text()).toContain('Plan environment');
+      await f.view.get('[data-testid="online-stress-run"]').trigger('click'); await flushPromises();
+      expect(calls).toHaveLength(1); expect(calls[0]).toMatchObject({environmentId,target:{kind:'stress',plan:{environmentId}}});
+      expect(f.store.environmentId).toBe(otherId);
+    } finally { f.store.setVisible(false); }
+  });
   it('shows agent script approval only for the selected agent in both execution views', async () => {
     const f = panelFixture({ onlineExecution: async () => [] });
     const global = { plugins: [f.i18n], stubs: { AModal: { template: '<div><slot /></div>' } } };

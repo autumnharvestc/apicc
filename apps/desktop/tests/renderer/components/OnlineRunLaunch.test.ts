@@ -12,6 +12,46 @@ import OnlineExecutionPanel from "../../../src/renderer/src/components/online/On
 import type { OnlineExecutionInput } from "../../../src/shared/online/execution.js";
 
 enableAutoUnmount(afterEach);
+it.each(['selection','remount'] as const)('launches the saved stress environment and revokes hidden origin consent after %s', async change => {
+  const requests: OnlineExecutionInput[]=[];
+  const execution=createOnlineExecutionStore({onlineExecution:async input=>{requests.push(input); if(input.operation!=='run')throw Error('unexpected-operation'); return {location:{kind:'local'},runId:input.runId,snapshotId:'66',manifestHash:'a'.repeat(64),runtimeCompatibilityId:'compatible',scriptTimeoutMs:3000,output:{kind:'stress-failure',error:'worker-failed',started:false,requests:{started:0,completed:0}}};}});
+  const scope={workspaceId:'11',groupId:'22',projectId:'33'};
+  execution.activate({scope,ownerId:'7',serverId:'https://control.test/api/v1'}); execution.setVisible(true);
+  const project=ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+  const planEnvironment='00000000-0000-4000-8000-000000000019', projectEnvironment='00000000-0000-4000-8000-000000000029';
+  project.environments=[{id:planEnvironment,name:'Bound plan environment',variables:{},baseUrls:{}},{id:projectEnvironment,name:'Other project environment',variables:{},baseUrls:{}}];
+  project.stressPlans=[{formatVersion:1,id:'bound-stress-environment',name:'Bound plan',updatedAt:0,plan:StressPlanSchema.parse({formatVersion:1,target:{kind:'workflow',workflowId:'00000000-0000-4000-8000-000000000091'},environmentId:planEnvironment,load:{kind:'constant-vus',vus:1},termination:{maxIterations:1}})}];
+  execution.project=project; execution.saved=JSON.stringify(project); execution.environmentId=projectEnvironment;
+  execution.view={project,problems:[],assets:{...scope,format:'contract-files-v1',contractProjectId:project.id,version:'1',manifestHash:'a'.repeat(64),files:[]}};
+  const adapter=createOnlineProjectAdapter(execution,createMemoryApi(),()=>false,()=>false);
+  const {i18n}=createI18nInstance(); i18n.global.locale.value='zh-CN';
+  const options={props:{execution,adapter,reportError:vi.fn()},global:{plugins:[i18n]}};
+  let view=mount(OnlineRunLaunch,options);
+  try {
+    await view.get('[data-testid="launch-kind"]').setValue('stress'); await view.get('[data-testid="launch-target"]').setValue(true); await flushPromises();
+    expect(view.get('.launch-preview').text()).toContain('Bound plan environment');
+    await view.get('.stress-launch input:not([type=number])').setValue('http://127.0.0.1:8123');
+    await view.get('.stress-launch button').trigger('click'); await flushPromises();
+    expect(view.get('[data-testid="run-btn"]').attributes('disabled')).toBeUndefined();
+    if(change==='selection'){
+      await view.get('[data-testid="launch-kind"]').setValue('workflow');
+      await view.get('[data-testid="launch-kind"]').setValue('stress');
+      await view.get('[data-testid="launch-target"]').setValue(true); await flushPromises();
+    } else {
+      view.unmount(); view=mount(OnlineRunLaunch,options); await flushPromises();
+      await view.get('[data-testid="launch-kind"]').setValue('stress');
+      await view.get('[data-testid="launch-target"]').setValue(true); await flushPromises();
+    }
+    expect(view.get<HTMLInputElement>('.stress-launch input:not([type=number])').element.value).toBe('');
+    expect(view.get('[data-testid="run-btn"]').attributes('disabled')).toBeDefined();
+    expect(requests).toHaveLength(0);
+    await view.get('.stress-launch input:not([type=number])').setValue('http://127.0.0.1:8123');
+    await view.get('.stress-launch button').trigger('click'); await flushPromises();
+    await view.get('[data-testid="run-btn"]').trigger('click'); await flushPromises();
+    expect(requests).toHaveLength(1); expect(requests[0]).toMatchObject({environmentId:planEnvironment,target:{kind:'stress',plan:{environmentId:planEnvironment}}});
+    expect(execution.environmentId).toBe(projectEnvironment);
+  } finally {execution.setVisible(false); adapter.stop();}
+});
 it("shows the recovered local report verdict, request fact and reason only for its exact run ID", async () => {
   const execution = createOnlineExecutionStore({onlineExecution:async () => []});
   const runId = crypto.randomUUID();

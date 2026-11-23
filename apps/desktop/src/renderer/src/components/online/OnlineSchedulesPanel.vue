@@ -8,11 +8,22 @@ import type { OnlineSchedulesStore } from '../../stores/onlineSchedules.js';
 import type { OnlineSchedulePreparationInput } from '../../../../shared/online/scheduling.js';
 import OnlineDeliveryList from './OnlineDeliveryList.vue';
 import type { ScheduleOccurrence } from '@apicc/execution/contract';
+import type { JsonValue } from '@apicc/core';
+import { sameProjectSaveValue } from '@apicc/core/collaboration/project-save';
+import RunWorkflowInputs from '../RunWorkflowInputs.vue';
 const emit = defineEmits<{ report: [row: ScheduleOccurrence] }>();
 const props = defineProps<{ execution: OnlineExecutionStore; schedules: OnlineSchedulesStore; draftDirty?: boolean }>();
 const { t, te, locale } = useI18n();
 const position = useWorkbenchPosition(() => JSON.stringify(props.execution.context));
 const name = ref(''); const target = ref(''); const agentId = ref(''); const environmentId = ref('');
+const workflowInputs = ref<Record<string, JsonValue>>(), workflowInputsValid = ref(false);
+const editingWorkflowInputs = ref(false);
+const workflow = computed(() => props.execution.project?.workflows.find(item => target.value === 'workflow:' + item.id));
+const fixedWorkflowInputs = computed(() => !!props.schedules.selected && !editingWorkflowInputs.value && props.schedules.selected.execution.target.kind === 'workflow' && target.value === 'workflow:' + props.schedules.selected.execution.target.workflowId);
+const initialWorkflowInputs = computed(() => {
+  const saved = props.schedules.selected?.execution.target;
+  return saved?.kind === 'workflow' && target.value === 'workflow:' + saved.workflowId ? saved.inputs : undefined;
+});
 const jobSeconds = ref<number | string>(''); const scriptSeconds = ref<number | string>('');
 const credentialModes = ref<Record<string, string>>({}); const fixedVersions = ref<Record<string, string>>({}); const deleteConfirmed = ref(false);
 const ruleMode = ref('daily'); const zone = ref('Asia/Shanghai'); const hour = ref(9); const minute = ref(0); const weekday = ref('MON'); const cron = ref('0 0 9 * * *'); const atUtc = ref(''); const dstOverlap = ref<'first' | 'both'>('first');
@@ -55,11 +66,21 @@ const snapshotChanged = computed(() => {
   const originals = saved.materials.credentials.filter(item => item.mode === "fixed-version").map(item => [item.refId,item.version]).sort();
   const fixed = Object.entries(credentialModes.value).filter(([,mode]) => mode === "fixed-version").map(([id]) => [id,fixedVersions.value[id] ?? props.schedules.materialOptions?.credentials.find(item => item.refId === id)?.version]).sort();
   return target.value !== originalTarget || agentId.value !== saved.agentId || environmentId.value !== (saved.environmentId ?? "")
+    || !!workflow.value && !workflowInputsValid.value
+    || saved.target.kind === 'workflow' && !sameProjectSaveValue(workflowInputs.value ?? {}, saved.target.inputs ?? {})
     || (jobSeconds.value === "" ? undefined : Math.round(Number(jobSeconds.value)*1000)) !== saved.runConfig.jobTimeoutMs
     || (scriptSeconds.value === "" ? undefined : Math.round(Number(scriptSeconds.value)*1000)) !== saved.runConfig.scriptTimeoutMs
     || JSON.stringify(originals) !== JSON.stringify(fixed);
 });
 const canManage = computed(() => !!props.schedules.options?.canManageSchedules);
+const permissionChecking = ref(false);
+async function reloadPermissions() {
+  const context = props.execution.context;
+  if (!context || permissionChecking.value) return;
+  permissionChecking.value = true;
+  try { await props.schedules.load(context); }
+  finally { permissionChecking.value = false; }
+}
 watch(() => props.schedules.options, options => { if (options && !props.schedules.selected) { late.value = options.policy.lateToleranceMs / 1000; catchup.value = options.policy.catchupWindowMs / 1000; queue.value = options.policy.queueTimeoutMs / 1000; misfire.value = options.policy.misfire; overlap.value = options.policy.overlap; } }, { immediate: true });
 const items = computed(() => props.schedules.items.filter(item => (!search.value || item.name.toLowerCase().includes(search.value.toLowerCase())) && (filter.value === 'all' || item.enabled === (filter.value === 'enabled'))));
 watch(() => [props.execution.context, props.execution.visible] as const, async ([context, visible], _, cleanup) => {
@@ -83,10 +104,12 @@ watch(() => [props.execution.context, props.execution.visible] as const, async (
 }, { immediate: true });
 watch(() => props.schedules.selected, row => {
   riskConfirmed.value = false; subjectConfirmed.value = false; ruleTouched.value = false;
+  editingWorkflowInputs.value = false;
   deleteConfirmed.value = false;
   if (!row) { resetForm(); return; }
   position.value.scheduleId = row.id;
   name.value = row.name; const e = row.execution; target.value = e.target.kind === 'suite' ? 'suite:' + e.target.suiteId : e.target.kind === 'workflow' ? 'workflow:' + e.target.workflowId : ''; agentId.value = e.agentId; environmentId.value = e.environmentId ?? '';
+  workflowInputs.value = e.target.kind === 'workflow' && e.target.inputs ? JSON.parse(JSON.stringify(e.target.inputs)) : undefined;
   jobSeconds.value = e.runConfig.jobTimeoutMs === undefined ? '' : e.runConfig.jobTimeoutMs / 1000; scriptSeconds.value = e.runConfig.scriptTimeoutMs === undefined ? '' : e.runConfig.scriptTimeoutMs / 1000;
   credentialModes.value = Object.fromEntries(e.materials.credentials.map(binding => [binding.refId, binding.mode])); fixedVersions.value = Object.fromEntries(e.materials.credentials.filter(binding => binding.mode === 'fixed-version').map(binding => [binding.refId, binding.mode === 'fixed-version' ? binding.version : '']));
   zone.value = row.rule.timeZone;
@@ -99,7 +122,7 @@ watch(() => props.schedules.selected, row => {
   late.value = row.policies.lateToleranceMs / 1000; catchup.value = row.policies.catchupWindowMs / 1000; queue.value = row.policies.queueTimeoutMs / 1000; misfire.value = row.policies.misfire; overlap.value = row.policies.overlap;
   inApp.value = row.notifications.inApp; eventKinds.value = [...row.notifications.eventKinds]; channelIds.value = [...row.notifications.channelIds];
 }, { immediate: true });
-watch(() => [target.value, agentId.value, environmentId.value, jobSeconds.value, scriptSeconds.value, credentialModes.value, fixedVersions.value], () => { riskConfirmed.value = false; props.schedules.invalidateRefresh(); }, { deep: true });
+watch(() => [target.value, agentId.value, environmentId.value, workflowInputs.value, jobSeconds.value, scriptSeconds.value, credentialModes.value, fixedVersions.value], () => { riskConfirmed.value = false; props.schedules.invalidateRefresh(); }, { deep: true });
 const clockTime = computed({get: () => [hour.value,minute.value].map(value => String(value).padStart(2,"0")).join(":"),
   set: (value: string) => { const [h,m] = value.split(":").map(Number); hour.value = h!; minute.value = m!; }});
 function ruleChanged() { ruleTouched.value = true; props.schedules.invalidatePreview(); }
@@ -116,11 +139,17 @@ function preparation(): OnlineSchedulePreparationInput {
   const { jobTimeoutMs: _job, scriptTimeoutMs: _script, ...previousSettings } = props.schedules.selected?.execution.runConfig ?? {};
   const runConfig = RunConfigSchema.parse({ ...previousSettings, ...(jobSeconds.value === '' ? {} : { jobTimeoutMs: Math.round(Number(jobSeconds.value) * 1000) }), ...(scriptSeconds.value === '' ? {} : { scriptTimeoutMs: Math.round(Number(scriptSeconds.value) * 1000) }) });
   const credentials = Object.entries(credentialModes.value).filter(([, mode]) => mode === 'fixed-version').map(([refId]) => ({ refId, mode: 'fixed-version' as const, version: fixedVersions.value[refId] ?? props.schedules.materialOptions?.credentials.find(ref => ref.refId === refId)?.version ?? '' }));
-  return { context: e.context, expectedVersion: e.view.assets.version, agentId: agentId.value, target: kind === 'suite' ? { kind: 'suite', suiteId: id!, allowDraft: false } : { kind: 'workflow', workflowId: id! }, ...(environmentId.value ? { environmentId: environmentId.value } : {}), runConfig, materials: { projectId: e.context.scope.projectId, attachments: e.materials.attachments, attachmentPaths: e.materials.attachmentPaths }, credentialBindings: credentials, localOnlyRefIds: e.localOnlyRefIds, ...(props.schedules.selected?.execution.network ? { network: props.schedules.selected.execution.network } : {}) };
+  return { context: e.context, expectedVersion: e.view.assets.version, agentId: agentId.value, target: kind === 'suite' ? { kind: 'suite', suiteId: id!, allowDraft: false } : { kind: 'workflow', workflowId: id!, ...(workflowInputs.value && Object.keys(workflowInputs.value).length ? { inputs: JSON.parse(JSON.stringify(workflowInputs.value)) } : {}) }, ...(environmentId.value ? { environmentId: environmentId.value } : {}), runConfig, materials: { projectId: e.context.scope.projectId, attachments: e.materials.attachments, attachmentPaths: e.materials.attachmentPaths }, credentialBindings: credentials, localOnlyRefIds: e.localOnlyRefIds, ...(props.schedules.selected?.execution.network ? { network: props.schedules.selected.execution.network } : {}) };
 }
 async function action(operation: () => Promise<unknown>) { try { await operation(); } catch (e) { props.schedules.error = e instanceof Error ? e.message : String(e); } }
+async function refreshSnapshot() {
+  editingWorkflowInputs.value = true;
+  await nextTick();
+  if (workflow.value && !workflowInputsValid.value) return;
+  await action(() => props.schedules.prepareRefresh(preparation()));
+}
 async function save() {
-  if (reasons.value.length || !name.value || !target.value || !canManage.value) return;
+  if (reasons.value.length || !name.value || !target.value || !canManage.value || workflow.value && !workflowInputsValid.value) return;
   await action(() => props.schedules.create({ name: name.value, rule: rule(), policies: policies(), notifications: notifications() }, preparation()));
 }
 async function update() {
@@ -134,6 +163,8 @@ async function update() {
 }
 function resetForm() {
   name.value = ''; target.value = ''; agentId.value = ''; environmentId.value = ''; jobSeconds.value = ''; scriptSeconds.value = ''; credentialModes.value = {}; fixedVersions.value = {};
+  workflowInputs.value = undefined; workflowInputsValid.value = false;
+  editingWorkflowInputs.value = false;
   ruleMode.value = 'daily'; zone.value = 'Asia/Shanghai'; hour.value = 9; minute.value = 0; weekday.value = 'MON'; cron.value = '0 0 9 * * *'; atUtc.value = ''; dstOverlap.value = 'first'; ruleTouched.value = false;
   const policy = props.schedules.options?.policy; late.value = (policy?.lateToleranceMs ?? 10000) / 1000; catchup.value = (policy?.catchupWindowMs ?? 300000) / 1000; queue.value = (policy?.queueTimeoutMs ?? 300000) / 1000; misfire.value = policy?.misfire ?? 'skip'; overlap.value = policy?.overlap ?? 'skip';
   inApp.value = true; eventKinds.value = ['failed', 'abnormal', 'expired', 'paused']; channelIds.value = []; riskConfirmed.value = false; subjectConfirmed.value = false; deleteConfirmed.value = false;
@@ -151,7 +182,15 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
   <div class="schedule-columns">
     <nav ref="planList" class="schedule-list" @scroll="position.scheduleListScroll = ($event.currentTarget as HTMLElement).scrollTop" :aria-label="t('scheduling.title')"><header class="schedule-toolbar"><input ref="searchInput" v-model="search" data-testid="schedule-search" :aria-label="t('scheduleEditor.search')" :placeholder="t('scheduleEditor.search')" /><button v-if="search" data-testid="schedule-clear-search" @click="clearSearch">{{ t('scheduleEditor.clearSearch') }}</button><select v-model="filter" data-testid="schedule-filter" :aria-label="t('scheduleEditor.filter')"><option value="all">{{ t('scheduleEditor.all') }}</option><option value="enabled">{{ t('scheduling.enabled') }}</option><option value="paused">{{ t('scheduling.paused') }}</option></select><button class="primary" :disabled="!canManage || schedules.busy" @click="newSchedule">{{ t('scheduleEditor.new') }}</button></header><p v-if="!items.length" class="empty-state">{{ t(search || filter !== 'all' ? 'scheduleEditor.noMatches' : 'scheduleEditor.empty') }}</p><ul><li v-for="item in items" :key="item.id"><button class="plan-row" data-testid="schedule-open" :aria-current="schedules.selected?.id === item.id ? 'true' : undefined" @click="inspectSchedule(item.id)"><strong :title="item.name">{{ item.name }}</strong><span>{{ t(item.enabled ? 'scheduling.enabled' : 'scheduling.paused') }}</span></button></li></ul><button v-if="schedules.nextBeforeId" data-testid="schedule-list-more" @click="schedules.loadMore()">{{ t('scheduleRun.more') }}</button></nav>
     <main class="schedule-detail">
-      <header class="plan-heading"><h2>{{ schedules.selected?.name || t('scheduleEditor.new') }}</h2><span v-if="schedules.selected" class="plan-state">{{ t(schedules.selected.enabled ? 'scheduling.enabled' : 'scheduling.paused') }}</span><button v-if="schedules.selected" data-testid="schedule-history-open" @click="openHistory">{{ t('runRecords.planHistory') }}</button></header>
+      <header class="plan-heading"><h2>{{ schedules.selected?.name || t(canManage ? 'scheduleEditor.new' : 'scheduling.title') }}</h2><span v-if="schedules.selected" class="plan-state">{{ t(schedules.selected.enabled ? 'scheduling.enabled' : 'scheduling.paused') }}</span><button v-if="schedules.selected" data-testid="schedule-history-open" @click="openHistory">{{ t('runRecords.planHistory') }}</button></header>
+
+      <section v-if="!canManage && !schedules.selected" class="permission-empty" data-testid="schedule-permission-empty">
+        <p v-if="schedules.options">{{ t('scheduleEditor.permission') }}</p>
+        <p v-else-if="!schedules.error" role="status">{{ t('scheduleEditor.loading') }}</p>
+        <p v-if="schedules.error" role="alert">{{ code(schedules.error) }}</p>
+        <button data-testid="schedule-permission-recheck" :disabled="permissionChecking" @click="reloadPermissions">{{ t('scheduleEditor.recheckPermission') }}</button>
+      </section>
+      <template v-else>
 
       <div ref="planBody" class="plan-body" @scroll="position.scheduleDetailScroll = ($event.currentTarget as HTMLElement).scrollTop">
       <p v-if="!schedules.selected">{{ t('scheduling.initialPaused') }}</p><p v-if="!canManage">{{ t('scheduleEditor.permission') }}</p><p v-if="schedules.options && !schedules.options.schedulerAvailable">{{ t('scheduleEditor.unavailable') }}</p>
@@ -161,11 +200,12 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
         <h3>{{ t('runRecords.scheduleConfig') }}</h3>
         <label v-if="!schedules.selected">{{ t('scheduling.name') }}<input v-model="name" maxlength="128" data-testid="schedule-name" /></label>
         <label>{{ t('scheduling.target') }}<select v-model="target" data-testid="schedule-target"><option value="">{{ t('scheduling.target') }}</option><option v-for="item in execution.project?.suites ?? []" :key="item.id" :value="'suite:' + item.id">{{ item.name }}</option><option v-for="item in execution.project?.workflows ?? []" :key="item.id" :value="'workflow:' + item.id">{{ item.name }}</option></select></label>
+        <RunWorkflowInputs v-if="workflow" :key="target" :workflow="workflow" :initial-inputs="initialWorkflowInputs" :fixed-inputs="fixedWorkflowInputs" @edit="editingWorkflowInputs = true" @change="(values, valid) => { workflowInputs = values; workflowInputsValid = valid; }" />
 
         <label>{{ t('scheduleEditor.environment') }}<select v-model="environmentId"><option value="">{{ t('onlineExecution.baseEnvironment') }}</option><option v-for="env in execution.project?.environments ?? []" :key="env.id" :value="env.id">{{ env.name }}</option></select></label>
         <label>{{ t('scheduling.agent') }}<select v-model="agentId" data-testid="schedule-agent"><option value="">{{ t('scheduling.blocked.agent') }}</option><option v-for="agent in execution.agents?.agents ?? []" :key="agent.id" :value="agent.id" :disabled="agent.availability !== 'available' || agent.configuration.status !== 'applied'">{{ agent.name }} · {{ t('onlineExecution.states.' + agent.availability) }}<template v-if="agent.configuration.status !== 'applied'"> · {{ t('scheduleAgentConfig.' + agent.configuration.status) }}</template></option></select></label>
         <details v-if="schedules.selected" :open="snapshotChanged || !!schedules.refreshCandidate" class="plan-options snapshot-options"><summary>{{ t('scheduleEditor.refresh') }}</summary><p>{{ t('scheduleRun.refreshHint') }}</p>
-          <button data-testid="schedule-refresh-snapshot" :disabled="reasons.length > 0 || !target" @click="action(() => schedules.prepareRefresh(preparation()))">{{ t('scheduleEditor.refresh') }}</button>
+          <button data-testid="schedule-refresh-snapshot" :disabled="reasons.length > 0 || !target || !!workflow && !workflowInputsValid" @click="refreshSnapshot">{{ t('scheduleEditor.refresh') }}</button>
           <section v-if="schedules.refreshCandidate" data-testid="schedule-snapshot-diff"><h3>{{ t('scheduleEditor.diff') }}</h3><div class="table-scroll"><table><thead><tr><th>{{ t('scheduleEditor.area') }}</th><th>{{ t('scheduleEditor.before') }}</th><th>{{ t('scheduleEditor.after') }}</th></tr></thead><tbody><tr v-for="area in schedules.refreshCandidate.preparation.snapshotDiff.areas" :key="area.area"><th>{{ t('scheduleEditor.areas.' + area.area) }} · {{ t(area.changed ? 'scheduleEditor.changed' : 'scheduleEditor.unchanged') }}</th><td v-for="(value, side) in [area.before, area.after]" :key="side"><template v-if="value"><span v-if="value.name">{{ value.name }}</span><ul v-if="value.ids"><li v-for="id in value.ids" :key="id" :title="id">{{ short(id) }}</li></ul><span v-if="value.count !== undefined">{{ t('scheduleEditor.count') }}: {{ value.count }}</span><span v-if="value.version">{{ t('scheduleDetails.version') }}: {{ value.version }}</span><span v-if="value.fingerprint" :title="value.fingerprint">{{ short(value.fingerprint) }}</span><details v-if="value.fingerprint || value.ids?.some(id => id.length > 24)"><summary>{{ t('scheduleOriginal.comparison') }}</summary><ul><li v-for="id in value.ids ?? []" :key="id"><code>{{ id }}</code></li></ul><code v-if="value.fingerprint">{{ value.fingerprint }}</code></details></template><span v-else>{{ t('scheduleEditor.noPrevious') }}</span></td></tr></tbody></table></div><button data-testid="schedule-confirm-refresh" @click="schedules.confirmRefresh()">{{ t('scheduleEditor.confirmRefresh') }}</button></section>
         </details>
         <fieldset class="trigger-rule" @input="ruleChanged" @change="ruleChanged"><legend>{{ t('scheduleEditor.rule') }}</legend>
@@ -220,10 +260,11 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
       </section>
       </div>
       <footer class="plan-actions">
-        <button v-if="!schedules.selected" class="primary" data-testid="schedule-save" :disabled="!canManage || schedules.busy || reasons.length > 0 || !name || !target" @click="save">{{ t('scheduling.savePaused') }}</button>
+        <button v-if="!schedules.selected" class="primary" data-testid="schedule-save" :disabled="!canManage || schedules.busy || reasons.length > 0 || !name || !target || !!workflow && !workflowInputsValid" @click="save">{{ t('scheduling.savePaused') }}</button>
         <template v-else><button data-testid="schedule-update" :disabled="!canManage || schedules.busy || snapshotChanged" @click="action(update)">{{ t('runRecords.saveSettings') }}</button>
           <button class="primary" :disabled="!canManage || schedules.busy || snapshotChanged" @click="showEnable">{{ schedules.selected.enabled ? t('scheduleEditor.pause') : t('runRecords.enablePlan') }}</button></template>
       </footer>
+      </template>
     </main>
   </div>
 </section>
@@ -254,6 +295,7 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
 dl { display:grid; grid-template-columns:minmax(90px,28%) minmax(0,1fr); gap:5px 12px; } dd { margin:0; overflow-wrap:anywhere; }
 @container(max-width:650px){.schedule-columns{grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(100px,30%) minmax(0,1fr);} }
 .schedule-detail { display:flex; flex-direction:column; overflow:hidden; }
+.permission-empty { margin:auto; max-width:480px; text-align:center; overflow-wrap:anywhere; }
 .plan-body { flex:1; min-height:0; overflow:auto; }
 .plan-heading,.plan-actions { flex:none; }
 .plan-preview ol { display:flex; flex-wrap:wrap; gap:7px 12px; padding-left:0; list-style:none; margin:4px 0; }

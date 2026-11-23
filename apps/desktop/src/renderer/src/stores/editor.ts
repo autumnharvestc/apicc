@@ -352,7 +352,8 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         const saved = await api.apiSave(fixedLocator, submitted, expectedSourceApiRevision);
         const original = this.sessions[key];
         if (original?.generation === generation && original.diskEpoch === diskEpoch) {
-          original.snapshot = submittedSnapshot;
+          original.snapshot = JSON.stringify(saved.api);
+          if (JSON.stringify(original.api) === submittedSnapshot) original.api = copy(saved.api);
           original.sourceApiRevision = saved.sourceApiRevision;
           original.sourceProjectRevision = saved.sourceProjectRevision;
         }
