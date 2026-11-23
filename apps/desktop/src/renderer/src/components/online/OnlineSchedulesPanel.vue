@@ -218,6 +218,7 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
         </fieldset>
         <button data-testid="schedule-preview" @click="previewRule">{{ t('scheduleEditor.preview') }}</button>
         <section v-if="schedules.previewResult" ref="previewPanel" class="plan-preview" data-testid="schedule-preview-results">
+          <p v-if="!schedules.previewResult.candidates.length" role="status">{{ t('scheduleEditor.previewEmpty') }}</p>
           <ol><li v-for="candidate in schedules.previewResult.candidates.slice(0,2)" :key="candidate.plannedAtUtc"><time :title="candidate.plannedAtUtc">{{ candidate.localTime }} {{ candidate.offset }}</time></li></ol>
           <details v-if="schedules.previewResult.candidates.length > 2"><summary>{{ t('scheduleEditor.preview') }} ({{ schedules.previewResult.candidates.length }})</summary><ol><li v-for="candidate in schedules.previewResult.candidates.slice(2)" :key="candidate.plannedAtUtc"><time :title="candidate.plannedAtUtc">{{ candidate.localTime }} {{ candidate.offset }}</time></li></ol></details>
           <p v-for="notice in schedules.previewResult.notices" :key="notice">{{ code(notice) }}</p></section>

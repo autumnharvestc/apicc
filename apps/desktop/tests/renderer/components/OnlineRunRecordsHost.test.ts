@@ -64,3 +64,28 @@ it('ignores a previous project response and shows local and agent record sources
     expect(f.calls).toHaveLength(2);
   }finally{f.stop();}
 });
+it('shows the real completed-message timestamp without fetching each archived report or calling it a start time',async()=>{
+  const finishedAt='2026-11-23T19:04:10.913Z';
+  const remote={...job('40'),summary:{messageId:'completed-41',jobId:'40',executionId:'41',kind:'completed',verdict:'passed',finishedAt,executionReleased:true,evidenceComplete:true}};
+  const f=fixture(async()=>[remote]);
+  try{
+    await f.view.setProps({pane:'records'});await flushPromises();
+    const row=f.view.get('[data-record="5/40/41"]');
+    expect(row.get('time').attributes('datetime')).toBe(finishedAt);
+    expect(row.get('time').attributes('title')).toContain('19:04:10.913');
+    expect(row.get('time').attributes('title')).toContain('UTC');
+    expect(row.get('.record-time-kind').text()).toBe('结束时间');
+    f.i18n.global.locale.value='en';await flushPromises();
+    expect(row.get('.record-time-kind').text()).toBe('Finished at');
+    expect(f.calls.map(row=>row.operation)).toEqual(['list']);
+  }finally{f.stop();}
+});
+it.each(['not-a-time',null,123,'2026-11-23T19:04:10.913'])('keeps an unavailable job timestamp honest for %s',async finishedAt=>{
+  const remote={...job('40'),summary:{jobId:'40',executionId:'41',kind:'completed',finishedAt}};
+  const f=fixture(async()=>[remote]);
+  try{
+    await f.view.setProps({pane:'records'});await flushPromises();
+    const row=f.view.get('[data-record="5/40/41"]');
+    expect(row.find('time').exists()).toBe(false);expect(row.text()).toContain('未记录');
+  }finally{f.stop();}
+});

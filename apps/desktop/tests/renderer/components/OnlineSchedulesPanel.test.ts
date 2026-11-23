@@ -78,6 +78,20 @@ function projectFixture(saved = false, updateFailure: boolean | string = false, 
 async function openSchedules(f: ReturnType<typeof projectFixture>) { await f.view.findAll('nav.run-tabs button').find(b => b.text() === '定时任务')!.trigger('click'); await flushPromises(); }
 async function inspectSaved(f: ReturnType<typeof projectFixture>) { await openSchedules(f); await f.view.get('[data-testid="schedule-open"]').trigger('click'); await flushPromises(); }
 
+it('shows an explicit empty result when server preview has no future trigger', async () => {
+  const f = projectFixture(true);
+  try {
+    await inspectSaved(f);
+    await f.view.get('[data-testid="schedule-preview"]').trigger('click'); await flushPromises();
+    f.online.schedules.previewResult = { ...f.online.schedules.previewResult!, candidates: [], notices: [] };
+    await flushPromises();
+    expect(f.view.get('[data-testid="schedule-preview-results"]').text()).toContain('没有后续触发时间');
+    f.i18n.global.locale.value = 'en'; await flushPromises();
+    expect(f.view.get('[data-testid="schedule-preview-results"]').text()).toContain('No future trigger times');
+    expect(f.view.get('[data-testid="schedule-update"]').text()).toBe('Save');
+  } finally { f.execution.setVisible(false); }
+});
+
 it.each([['passed','通过','Passed'],['failed','失败','Failed']] as const)('shows actual original-job %s in the history verdict cell in both languages',async(verdict,zh,en)=>{
   const f=projectFixture(true,false,'history','job-history');
   try{
@@ -686,7 +700,9 @@ it('shows the original workflow, environment and start time only from its author
     f.execution.jobs=[OnlineJobSchema.parse({...minimal,jobId:'9007199254740993000'})]; await flushPromises();
     const longId=f.view.get('[data-record="5/9007199254740993000/79"] .record-link');
     expect(longId.text()).toBe('#900719…3000'); expect(longId.attributes('title')).toContain('9007199254740993000');
-    expect(f.executionCalls.map(call=>call.operation)).toEqual(['status','report']);
+    // Entering records refreshes its bounded list once; rows do not fetch reports individually.
+    expect(f.executionCalls.map(call=>call.operation)).toEqual(['status','report','list']);
+    expect(f.executionCalls.find(call=>call.operation==='list')).toMatchObject({context:f.context,limit:20});
   } finally { f.execution.setVisible(false); vi.unstubAllGlobals(); }
 });
 

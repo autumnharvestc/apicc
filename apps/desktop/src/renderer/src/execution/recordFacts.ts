@@ -1,9 +1,11 @@
 import type { ContractCollection, ContractFolder, ContractProject, DebugInvocation, DebugResult } from "@apicc/core";
+import { z } from "zod";
 import type { FullOnlineJob, OnlineLocalResult, OnlineProjectView, OnlineReport } from "../../../shared/online/execution.js";
 import { apiLocatorKey, sameProjectLocator } from "../wf/wfBindings.js";
 
 type Output = OnlineLocalResult["output"];
 type Target = FullOnlineJob["task"]["target"];
+const recordedTimestamp = z.iso.datetime();
 
 export function workflowFailure(row: { error?: string; label?: string; nodeKind?: string; failureKind?: string } | undefined, assertionLabel: string) {
   if (!row?.error) return undefined;
@@ -89,7 +91,11 @@ export function jobRecordFacts(job: FullOnlineJob, view: OnlineProjectView | nul
   const target = targetFacts(task, project, output);
   const environment = outputEnvironment(output);
   const environmentId = environment.id ?? (task.target.kind === "stress" ? task.target.plan.environmentId : undefined) ?? task.environmentId;
+  const summary = job.summary;
+  const finished = job.state === "ended" && (summary?.jobId === undefined || summary.jobId === job.jobId)
+    && (summary?.executionId === undefined || summary.executionId === job.executionId) ? recordedTimestamp.safeParse(summary?.finishedAt) : undefined;
   return { targetId: target.id, targetName: target.name, environmentId, environmentName: environment.name || project?.environments.find(e => e.id === environmentId)?.name,
     agentName: job.stressMetadata?.executor.id === job.agentId ? job.stressMetadata.executor.name : undefined,
-    startedAt: output && output.kind !== "stress-failure" ? output.result.startedAt : undefined };
+    startedAt: output && output.kind !== "stress-failure" ? output.result.startedAt : undefined,
+    finishedAt: finished?.success ? finished.data : undefined };
 }
