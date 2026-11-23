@@ -239,7 +239,7 @@ function resolveStaticStressTarget(url: string, protocol?: string): { url: strin
 
 /** 从起始目录向上查找 apicc.workspace.yaml。 */
 export function findWorkspaceRoot(start: string): string | null {
-  let dir = start;
+  let dir = resolve(start);
   for (;;) {
     if (existsSync(join(dir, "apicc.workspace.yaml"))) return dir;
     const parent = join(dir, "..");
@@ -721,7 +721,7 @@ export async function runCli(
     .action(async (root: string) => {
       const storage = registry.getStorage();
       if (!storage) throw new Error("未注册存储适配器");
-      const { problems } = await storage.load(root);
+      const { problems } = await storage.load(resolve(root));
       if (problems.length === 0) {
         log("工作区校验通过，未发现问题文件");
       } else {
@@ -1555,8 +1555,9 @@ export async function runCli(
           ...(opts.maxRps !== undefined ? { maxRps: opts.maxRps } : {}),
         });
         const workerDurationMs = durationMs;
-        if (!existsSync(join(opts.workspace, "apicc.workspace.yaml"))) {
-          throw new Error(`未找到 apicc.workspace.yaml: ${opts.workspace}`);
+        const workspaceRoot = resolve(opts.workspace);
+        if (!existsSync(join(workspaceRoot, "apicc.workspace.yaml"))) {
+          throw new Error(`未找到 apicc.workspace.yaml: ${workspaceRoot}`);
         }
         const confirmedTargetOrigins = [...new Set((opts.allowTarget ?? []).map(validateStressOriginOption))];
         const credentialVersions = parseExpectedCredentialVersions(opts.credentialVersions);
@@ -1575,7 +1576,7 @@ export async function runCli(
         }
         const targetInfo = await resolveStressTarget(
           registry,
-          opts.workspace,
+          workspaceRoot,
           apiPath,
           opts.case,
           opts.env,
