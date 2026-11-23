@@ -581,7 +581,7 @@ function updateFullUrl(value: string) {
       description: "",
       value: itemValue,
     }));
-    session.urlDraft = requestUrl(current);
+    session.urlDraft = value;
     session.urlDraftInvalid = false;
   } catch {
     session.urlDraftInvalid = true;

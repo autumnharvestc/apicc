@@ -1698,6 +1698,10 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(profileReads.at(-1)).toEqual({ locator: projectLocator, environmentId: freeEnvironment.id });
 
       const input = wrapper.get('[data-testid="editor-full-url"]');
+      for (const typed of ["h", "ht", "http", "http:", "http:/", "http://", "http://a", "http://api", "http://api.test"]) {
+        await input.setValue(typed);
+        expect(editor.activeFreeSession!.urlDraft).toBe(typed);
+      }
       await input.setValue("https://example.test/a%20b?x=1&x=two+words&encoded=%2F");
       await flushPromises();
       expect(wrapper.find('[data-testid="editor-base-url"]').exists()).toBe(false);
@@ -1707,7 +1711,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(session.request.query.filter((item) => item.kind === "inline").map((item) => [item.name, item.value])).toEqual([
         ["x", "1"], ["x", "two words"], ["encoded", "/"],
       ]);
-      expect(session.urlDraft).toBe("https://example.test/a%20b?x=1&x=two%20words&encoded=%2F");
+      expect(session.urlDraft).toBe("https://example.test/a%20b?x=1&x=two+words&encoded=%2F");
 
       await wrapper.get(`[data-testid="request-tab-close-${currentTab.tabId}"]`).trigger("click");
       await flushPromises();
