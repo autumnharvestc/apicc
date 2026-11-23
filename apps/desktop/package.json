@@ -18,7 +18,8 @@
     "build": "pnpm typecheck && pnpm typecheck:vue && pnpm build:renderer && pnpm build:electron && pnpm build:preload",
     "dev": "pnpm build && electron .",
     "gen:icon": "node scripts/gen-icon.mjs",
-    "dist:dir": "pnpm -C ../share-viewer build && pnpm build && electron-builder --dir",
+    "build:dependencies": "pnpm -C ../../packages/plugin-sdk build && pnpm -C ../../packages/core build && pnpm -C ../../packages/execution build && pnpm -C ../share-viewer build",
+    "dist:dir": "pnpm build:dependencies && pnpm build && electron-builder --dir",
     "smoke:dir": "node scripts/smoke-dir.mjs",
     "test": "vitest run"
   },

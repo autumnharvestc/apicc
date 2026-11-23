@@ -474,7 +474,7 @@ const auth = computed(() => {
 });
 const credentialRef = computed(() => auth.value?.kind === "bearer" ? auth.value.token : auth.value?.kind === "basic" ? auth.value.password : auth.value?.kind === "apikey" ? auth.value.value : null);
 function localOnly(checked: boolean) { const id = credentialRef.value?.id; if (!id) return; execution.value.localOnlyRefIds = checked ? [...new Set([...execution.value.localOnlyRefIds, id])] : execution.value.localOnlyRefIds.filter(ref => ref !== id); }
-const emit = defineEmits<{ published: [projectId: string]; 'update:view': [view: SwitchView]; 'close-materials': []; 'close-assets': []; 'create-api': []; 'collaboration-result': [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationLocalSource }] }>();
+const emit = defineEmits<{ published: [projectId: string]; 'update:view': [view: SwitchView]; 'close-materials': []; 'close-assets': []; 'create-api': []; 'select-api': [path: string]; 'collaboration-result': [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationLocalSource }] }>();
 async function publish() { const item = props.localProjects.find(item => item.project.id === publishSource.value); const context = execution.value.context; if (!item || !context) return; const captured = JSON.stringify(context); const result = await props.adapter.bridge.onlineExecution({ operation: "publishNew", context, name: item.project.name, project: item.project }); if (captured !== JSON.stringify(execution.value.context)) return; if (typeof result === 'object' && result !== null && 'scope' in result && 'view' in result) { await props.online.refreshTreeView(); if (captured === contextKey.value) emit('published', result.scope.projectId); } }
 
 </script>
@@ -501,7 +501,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <p>{{ t("projectWorkbench.pickApi") }}</p>
           <a-button v-if="directoryWritable" @click="emit('create-api')">{{ t('tree.newApi') }}</a-button>
           <ul class="api-picker" v-if="entries.length"><li v-for="entry in entries" :key="JSON.stringify(entry.locator)">
-            <button type="button" @click="action(() => online.selectNode('api', `${execution.context!.scope.projectId}/collections/${entry.locator.collectionId}${entry.locator.folderIds.map(id => '/folders/' + id).join('')}/apis/${entry.locator.apiId}/api.yaml`))">
+            <button type="button" @click="emit('select-api', `${execution.context!.scope.projectId}/collections/${entry.locator.collectionId}${entry.locator.folderIds.map(id => '/folders/' + id).join('')}/apis/${entry.locator.apiId}/api.yaml`)">
               <span>{{ entry.asset.contract.request.protocol === 'websocket' ? 'WS' : entry.asset.contract.request.method }}</span> {{ entry.asset.contract.metadata.name }}
             </button>
           </li></ul>

@@ -66,7 +66,7 @@ import type { ApiParentLocator, ProjectLocator } from "../../src/shared/location
 import type { ApiccApi, ImportPreviewResult } from "../../src/shared/types.js";
 import type { LocalProjectTreeNodeDTO, LocalTreeNodeDTO } from "../../src/shared/tree-dto.js";
 import { localTreeNodeKey } from "../../src/shared/tree-dto.js";
-import { fileStorage, type DebugInvocation, type StressReport } from "@apicc/core";
+import { encodeContractProjectFiles, fileStorage, type DebugInvocation, type StressReport } from "@apicc/core";
 
 const failingApi = createMemoryApi();
 failingApi.seedWorkspace();
@@ -155,6 +155,59 @@ async function mountApp(attachTo?: HTMLElement, stubs?: Record<string, boolean>)
   const wrapper = mount(App, { attachTo, global: { plugins: [initI18n().i18n], components: { AButton }, stubs } });
   await flushPromises();
   return wrapper;
+}
+
+/** Real contract-file inventory so App activation and the empty-state picker share the actual online editor path. */
+async function mountOnlineRequestApp() {
+  const names = ['onlineLogin', 'onlineWorkspaceList', 'onlineWorkspaceOpen', 'onlineWorkspaceActivate', 'onlineTreeView', 'onlineExecution'] as const;
+  const originals = new Map(names.map(name => [name, failingApi[name]]));
+  const rememberedDirectory = localStorage.getItem('apicc.onlineDirectory');
+  localStorage.removeItem('apicc.onlineDirectory');
+  const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+  const collection = project.collections[0]!;
+  const first = collection.apis[0]!;
+  first.contract.metadata.name = 'First request';
+  first.contract.request = { protocol: 'http', method: 'GET', baseUrl: '', path: '/first', pathParams: [], query: [], headers: [], cookies: [], auth: { kind: 'none' }, body: { kind: 'none' } };
+  first.contract.responses = []; first.cases = [];
+  const second = structuredClone(first);
+  second.contract.id = '00000000-0000-4000-8000-000000000030';
+  second.contract.metadata.name = 'Second request';
+  collection.apis = [first, second]; collection.folders = [];
+  project.models = []; project.components = []; project.workflows = [];
+  const scope = { workspaceId: '11', groupId: '22', projectId: '33' };
+  const files = [...encodeContractProjectFiles(project).files].map(([path, content]) => ({ path, content, version: '1', hash: 'a'.repeat(64), size: Buffer.byteLength(content) }));
+  const projects = [{ id: scope.projectId, groupId: scope.groupId, name: project.name, myRole: 'EDITOR' as const }];
+  const view = { workspaceId: scope.workspaceId, name: 'Online request fixture', myRole: 'OWNER' as const, projects,
+    tree: onlineTreeToDto({ workspaceId: scope.workspaceId, rootVersion: 1, files: files.map(file => ({ ...file, path: `${scope.projectId}/${file.path}`, version: 1 })), projects }, 'Online request fixture') };
+  failingApi.onlineLogin = async () => ({ expiresAt: '2099-01-01T00:00:00Z', user: { id: '7', username: 'alice', displayName: 'Member' } });
+  failingApi.onlineWorkspaceList = async () => [{ id: scope.workspaceId, name: view.name, myRole: 'OWNER', createdAt: '2026-11-01T00:00:00Z' }];
+  failingApi.onlineWorkspaceOpen = async () => view;
+  failingApi.onlineWorkspaceActivate = async () => {};
+  failingApi.onlineTreeView = async () => view;
+  failingApi.onlineExecution = async input => {
+    if (input.operation === 'assets') return { project, problems: [], assets: { ...scope, format: 'contract-files-v1', contractProjectId: project.id, version: '1', manifestHash: 'a'.repeat(64), files } };
+    if (input.operation === 'agents') return { defaultAgentId: null, canManageScripts: false, policy: structuredClone(defaultPolicyConfig), policyVersion: '1', agents: [] };
+    if (input.operation === 'materials') return { credentials: [], attachments: [] };
+    if (input.operation === 'list') return [];
+    throw new Error('Unexpected online request fixture write');
+  };
+  const restore = () => {
+    for (const name of names) Object.assign(failingApi, { [name]: originals.get(name) });
+    if (rememberedDirectory === null) localStorage.removeItem('apicc.onlineDirectory');
+    else localStorage.setItem('apicc.onlineDirectory', rememberedDirectory);
+  };
+  const wrapper = await mountApp();
+  try {
+    const online = wrapper.findComponent(OnlineLoginDialog).props('online');
+    online.addProfile('http://127.0.0.1:8080', view.name);
+    await online.login('alice', 'password8'); await online.refreshWorkspaces(); await online.openWorkspace(online.workspaces[0]!);
+    const tabs = wrapper.findComponent(ProjectTabs).props('tabs');
+    await tabs.openProjectTab({ kind: 'online', workspaceId: scope.workspaceId, name: view.name }, projects[0]!);
+    const path = (id: string) => `${scope.projectId}/collections/${collection.id}/apis/${id}/api.yaml`;
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="online-api-editor"]').exists()).toBe(true));
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="tree-api"]')).toHaveLength(2));
+    return { wrapper, online, tabs, firstPath: path(first.contract.id), secondPath: path(second.contract.id), dispose: () => { wrapper.unmount(); restore(); } };
+  } catch (error) { wrapper.unmount(); restore(); throw error; }
 }
 
 /** 打开本地目录（M11：主页入口 → topbar-home → Open Directory → 成签 → 切接口模块）。
@@ -1055,6 +1108,62 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(fixture.prepared[0]?.selection.business).toMatchObject({ purpose: 'case-suggestion', target: { apiId: entry.locator.apiId } });
     } finally { wrapper.unmount(); for (const name of names) Object.assign(failingApi, { [name]: originals.get(name) }); }
   });
+  it('online request activation selects the first API once, highlights its directory row and wires the empty-state picker', async () => {
+    const fixture = await mountOnlineRequestApp();
+    const { wrapper, online, firstPath, secondPath } = fixture;
+    const selectedPath = () => wrapper.find('.node.selected [data-testid="tree-api"]').attributes('data-node-id');
+    try {
+      expect(online.editorPath).toBe(firstPath);
+      await vi.waitFor(() => expect(selectedPath()).toBe(firstPath));
+      expect(wrapper.findAll('[data-testid="online-api-editor"]')).toHaveLength(1);
+      expect(wrapper.find('.api-picker').exists()).toBe(false);
+
+      await wrapper.get('[data-testid="online-request-tabs"] .request-tab-close').trigger('click');
+      await flushPromises();
+      expect(online.editorPath).toBeNull();
+      expect(wrapper.find('[data-testid="online-project-api-empty"]').exists()).toBe(true);
+      expect(wrapper.findAll('[data-testid="online-request-tabs"] [role="tab"]')).toHaveLength(0);
+      // Closing the last saved tab changes buffers, but must not retrigger initial activation.
+      await flushPromises();
+      expect(online.editorPath).toBeNull();
+      const picker = wrapper.findAll('.api-picker button').find(button => button.text().includes('Second request'))!;
+      await picker.trigger('click');
+      await vi.waitFor(() => expect(online.editorPath).toBe(secondPath));
+      await vi.waitFor(() => expect(selectedPath()).toBe(secondPath));
+      expect(wrapper.find('.api-picker').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="online-editor-name"]').element).toHaveProperty('value', 'Second request');
+    } finally { fixture.dispose(); }
+  });
+
+  it('online request activation preserves the remembered API and visible new-request draft on project reentry', async () => {
+    const fixture = await mountOnlineRequestApp();
+    const { wrapper, online, tabs, secondPath } = fixture;
+    try {
+      const tabId = tabs.activeTabId!;
+      const secondRow = wrapper.findAll('[data-testid="tree-api"]').find(row => row.attributes('data-node-id') === secondPath)!;
+      await secondRow.trigger('click');
+      await vi.waitFor(() => expect(online.editorPath).toBe(secondPath));
+      tabs.activateHome(); await flushPromises();
+      await tabs.activateTab(tabId);
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="online-api-editor"]').exists()).toBe(true));
+      // A cached API renders before project reentry finishes refreshing its write baseline.
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="online-request-tabs"] .request-tab-new').attributes('disabled')).toBeUndefined());
+      expect(online.editorPath).toBe(secondPath);
+      expect(wrapper.get('.node.selected [data-testid="tree-api"]').attributes('data-node-id')).toBe(secondPath);
+
+      await wrapper.get('[data-testid="online-request-tabs"] .request-tab-new').trigger('click');
+      await wrapper.get('[data-testid="online-draft"] [data-testid="online-editor-name"]').setValue('Unfinished request');
+      tabs.activateHome(); await flushPromises();
+      await tabs.activateTab(tabId);
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="online-draft"]').exists()).toBe(true));
+      await flushPromises();
+      expect(wrapper.get('[data-testid="online-draft"] [data-testid="online-editor-name"]').element).toHaveProperty('value', 'Unfinished request');
+      expect(wrapper.findAll('[data-testid="online-api-editor"]')).toHaveLength(1);
+      expect(wrapper.findAll('[data-testid="online-request-tabs"] [role="tab"][aria-selected="true"]')).toHaveLength(1);
+      expect(wrapper.get('[data-testid="online-request-tabs"] [role="tab"][aria-selected="true"]').text()).toContain('Unfinished request');
+    } finally { fixture.dispose(); }
+  });
+
   it('opens the online directory draft above the compact sidebar and restores its rail trigger', async () => {
     const names = ['onlineLogin', 'onlineWorkspaceList', 'onlineWorkspaceOpen', 'onlineWorkspaceActivate', 'onlineTreeView', 'onlineExecution'] as const;
     const originals = new Map(names.map(name => [name, failingApi[name]]));

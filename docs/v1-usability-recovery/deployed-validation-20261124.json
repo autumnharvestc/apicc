@@ -1,0 +1,738 @@
+{
+  "startedAt": "2026-11-23T18:09:22.428Z",
+  "control": "https://127.0.0.1:52230",
+  "scope": {
+    "workspaceId": "1",
+    "groupId": "1",
+    "projectId": "1"
+  },
+  "agentId": "1",
+  "checks": [
+    {
+      "name": "saved-case",
+      "status": "passed",
+      "jobId": "1",
+      "executionId": "2",
+      "snapshotId": "2",
+      "environmentId": "82000000-0000-4000-8000-000000000006",
+      "verdict": "passed",
+      "reportFile": "C:\\Users\\imini\\.codex\\worktrees\\v1-usability-recovery\\apicc\\local\\v1-usability\\deployed-saved-case-report.json",
+      "checkedAt": "2026-11-23T18:09:24.978Z"
+    },
+    {
+      "name": "dataset-suite",
+      "status": "passed",
+      "jobId": "4",
+      "executionId": "5",
+      "snapshotId": "3",
+      "environmentId": "82000000-0000-4000-8000-000000000006",
+      "verdict": "passed",
+      "reportFile": "C:\\Users\\imini\\.codex\\worktrees\\v1-usability-recovery\\apicc\\local\\v1-usability\\deployed-dataset-suite-report.json",
+      "checkedAt": "2026-11-23T18:09:43.391Z"
+    },
+    {
+      "name": "orders-workflow",
+      "status": "passed",
+      "jobId": "7",
+      "executionId": "8",
+      "snapshotId": "4",
+      "environmentId": "82000000-0000-4000-8000-000000000006",
+      "verdict": "passed",
+      "reportFile": "C:\\Users\\imini\\.codex\\worktrees\\v1-usability-recovery\\apicc\\local\\v1-usability\\deployed-orders-workflow-report.json",
+      "checkedAt": "2026-11-23T18:09:45.663Z"
+    },
+    {
+      "name": "response-extraction-and-dataset-requests",
+      "status": "passed",
+      "createdOrderId": "ORD-1001",
+      "queriedPath": "/orders/ORD-1001",
+      "datasetRequests": [
+        "/items/alpha",
+        "/items/beta"
+      ],
+      "checkedAt": "2026-11-23T18:09:45.669Z"
+    },
+    {
+      "name": "stress-plan-environment-override-two-iterations",
+      "status": "passed",
+      "jobId": "10",
+      "executionId": "11",
+      "selectedGlobalEnvironmentId": "82000000-0000-4000-8000-000000000004",
+      "planEnvironmentId": "82000000-0000-4000-8000-000000000006",
+      "submittedEnvironmentId": "82000000-0000-4000-8000-000000000006",
+      "authorizedOrigins": [
+        "http://workflow-mock:8789"
+      ],
+      "verdict": "passed",
+      "reportFile": "C:\\Users\\imini\\.codex\\worktrees\\v1-usability-recovery\\apicc\\local\\v1-usability\\deployed-stress-report.json",
+      "checkedAt": "2026-11-23T18:09:48.001Z"
+    },
+    {
+      "name": "schedule-preview-save-enable",
+      "status": "passed",
+      "scheduleId": "1",
+      "atUtc": "2026-11-23T18:10:53.092Z",
+      "checkedAt": "2026-11-23T18:09:48.179Z"
+    },
+    {
+      "name": "schedule-real-trigger-job-notification",
+      "status": "passed",
+      "scheduleId": "1",
+      "jobId": "13",
+      "executionId": "14",
+      "notificationId": "1",
+      "plannedAtUtc": "2026-11-23T18:10:53.092Z",
+      "verdict": "passed",
+      "checkedAt": "2026-11-23T18:10:55.595Z"
+    }
+  ],
+  "errors": [],
+  "catalog": {
+    "version": "1",
+    "projectId": "82000000-0000-4000-8000-000000000003",
+    "environments": [
+      {
+        "id": "82000000-0000-4000-8000-000000000004",
+        "name": "在线项目 · 桌面本机",
+        "baseUrls": {}
+      },
+      {
+        "id": "82000000-0000-4000-8000-000000000006",
+        "name": "在线项目 · Linux 代理",
+        "baseUrls": {}
+      }
+    ],
+    "apis": [
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000011"
+        },
+        "name": "创建订单",
+        "protocol": "http",
+        "cases": [
+          {
+            "id": "base",
+            "name": "正常响应",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000012"
+        },
+        "name": "查询订单",
+        "protocol": "http",
+        "cases": [
+          {
+            "id": "base",
+            "name": "正常响应",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000013"
+        },
+        "name": "健康检查",
+        "protocol": "http",
+        "cases": [
+          {
+            "id": "base",
+            "name": "正常响应",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000014"
+        },
+        "name": "模拟退款",
+        "protocol": "http",
+        "cases": [
+          {
+            "id": "base",
+            "name": "正常响应",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000031"
+        },
+        "name": "调试回显",
+        "protocol": "http",
+        "cases": [
+          {
+            "id": "base",
+            "name": "回显 200",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000032"
+        },
+        "name": "慢请求与取消",
+        "protocol": "http",
+        "cases": [
+          {
+            "id": "base",
+            "name": "慢请求",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000033"
+        },
+        "name": "HTTP 503 失败",
+        "protocol": "http",
+        "cases": [
+          {
+            "id": "base",
+            "name": "预期通过的 200 断言",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000034"
+        },
+        "name": "数据驱动查询",
+        "protocol": "http",
+        "cases": [
+          {
+            "id": "row-ok",
+            "name": "按当前数据行断言",
+            "scope": "base"
+          },
+          {
+            "id": "row-bad",
+            "name": "故意失败的字段断言",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000035"
+        },
+        "name": "上传文件接收",
+        "protocol": "http",
+        "cases": [
+          {
+            "id": "base",
+            "name": "上传",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000036"
+        },
+        "name": "声明式 Mock 样例",
+        "protocol": "http",
+        "cases": [
+          {
+            "id": "base",
+            "name": "Mock 200",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000061"
+        },
+        "name": "GraphQL 查询",
+        "protocol": "http",
+        "cases": [
+          {
+            "id": "base",
+            "name": "GraphQL 200",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000062"
+        },
+        "name": "SOAP 回显",
+        "protocol": "soap",
+        "cases": [
+          {
+            "id": "base",
+            "name": "SOAP 200",
+            "scope": "base"
+          }
+        ]
+      },
+      {
+        "locator": {
+          "workspaceId": "1",
+          "groupId": "1",
+          "projectId": "82000000-0000-4000-8000-000000000003",
+          "collectionId": "82000000-0000-4000-8000-000000000005",
+          "folderIds": [],
+          "apiId": "82000000-0000-4000-8000-000000000063"
+        },
+        "name": "WebSocket 文本回显",
+        "protocol": "websocket",
+        "cases": [
+          {
+            "id": "base",
+            "name": "WebSocket 101",
+            "scope": "base"
+          }
+        ]
+      }
+    ],
+    "workflows": [
+      {
+        "id": "82000000-0000-4000-8000-000000000021",
+        "name": "01 V1 占位与原绑定",
+        "status": "enabled"
+      },
+      {
+        "id": "82000000-0000-4000-8000-000000000022",
+        "name": "02 V2 创建订单后查询",
+        "status": "enabled"
+      },
+      {
+        "id": "82000000-0000-4000-8000-000000000023",
+        "name": "03 V2 子流程、循环与并行",
+        "status": "enabled"
+      },
+      {
+        "id": "82000000-0000-4000-8000-000000000024",
+        "name": "04 子流程 健康检查 A",
+        "status": "enabled"
+      },
+      {
+        "id": "82000000-0000-4000-8000-000000000025",
+        "name": "05 子流程 健康检查 B",
+        "status": "enabled"
+      },
+      {
+        "id": "82000000-0000-4000-8000-000000000026",
+        "name": "06 V2 预期失败与报告",
+        "status": "enabled"
+      }
+    ],
+    "suites": [
+      {
+        "formatVersion": 1,
+        "id": "82000000-0000-4000-8000-000000000042",
+        "name": "回归通过 · 两个数据行",
+        "tags": [],
+        "selection": {
+          "kind": "explicit",
+          "entries": [
+            {
+              "id": "82000000-0000-4000-8000-000000000044",
+              "kind": "case",
+              "collectionId": "82000000-0000-4000-8000-000000000005",
+              "folderIds": [],
+              "apiId": "82000000-0000-4000-8000-000000000034",
+              "caseId": "row-ok"
+            }
+          ]
+        },
+        "datasetId": "82000000-0000-4000-8000-000000000041",
+        "failFast": false,
+        "reporters": [
+          "html",
+          "json",
+          "junit"
+        ]
+      },
+      {
+        "formatVersion": 1,
+        "id": "82000000-0000-4000-8000-000000000043",
+        "name": "证据与重跑 · 预期失败",
+        "tags": [],
+        "selection": {
+          "kind": "explicit",
+          "entries": [
+            {
+              "id": "82000000-0000-4000-8000-000000000045",
+              "kind": "case",
+              "collectionId": "82000000-0000-4000-8000-000000000005",
+              "folderIds": [],
+              "apiId": "82000000-0000-4000-8000-000000000034",
+              "caseId": "row-bad"
+            }
+          ]
+        },
+        "datasetId": "82000000-0000-4000-8000-000000000041",
+        "failFast": false,
+        "reporters": [
+          "html",
+          "json",
+          "junit"
+        ]
+      }
+    ],
+    "datasets": [
+      {
+        "id": "82000000-0000-4000-8000-000000000041",
+        "name": "两个数据行"
+      }
+    ],
+    "stressPlans": [
+      {
+        "formatVersion": 1,
+        "id": "workflow-tiny-smoke",
+        "name": "两轮订单链路",
+        "updatedAt": 0,
+        "plan": {
+          "formatVersion": 1,
+          "target": {
+            "kind": "workflow",
+            "workflowId": "82000000-0000-4000-8000-000000000022"
+          },
+          "load": {
+            "kind": "constant-vus",
+            "vus": 1
+          },
+          "maxVus": 1,
+          "termination": {
+            "maxIterations": 2
+          },
+          "warmupMs": 0,
+          "thinkTimeMs": 0,
+          "pacingMs": 0,
+          "gracefulStopMs": 500,
+          "maxRequestConcurrency": 1,
+          "maxRps": 5,
+          "environmentId": "82000000-0000-4000-8000-000000000006",
+          "connectionMode": "pooled"
+        }
+      }
+    ]
+  },
+  "requestEvidence": [
+    {
+      "at": "2026-11-23T18:09:23.716Z",
+      "where": "Linux 代理",
+      "method": "GET",
+      "path": "/health",
+      "status": "200",
+      "orderId": ""
+    },
+    {
+      "at": "2026-11-23T18:09:42.703Z",
+      "where": "Linux 代理",
+      "method": "GET",
+      "path": "/items/alpha",
+      "status": "200",
+      "orderId": ""
+    },
+    {
+      "at": "2026-11-23T18:09:42.713Z",
+      "where": "Linux 代理",
+      "method": "GET",
+      "path": "/items/beta",
+      "status": "200",
+      "orderId": ""
+    },
+    {
+      "at": "2026-11-23T18:09:44.293Z",
+      "where": "Linux 代理",
+      "method": "POST",
+      "path": "/orders",
+      "status": "201",
+      "orderId": "ORD-1001"
+    },
+    {
+      "at": "2026-11-23T18:09:44.306Z",
+      "where": "Linux 代理",
+      "method": "GET",
+      "path": "/orders/ORD-1001",
+      "status": "200",
+      "orderId": "ORD-1001"
+    }
+  ],
+  "schedule": {
+    "id": "1",
+    "atUtc": "2026-11-23T18:10:53.092Z",
+    "preview": {
+      "candidates": [
+        {
+          "plannedAtUtc": "2026-11-23T18:10:53.092Z",
+          "localTime": "2026-11-24T02:10:53.092",
+          "offset": "+08:00"
+        }
+      ],
+      "notices": [],
+      "limits": {
+        "maxCandidates": 5000,
+        "minIntervalMs": 60000
+      }
+    },
+    "snapshotVersion": "1",
+    "manifestHash": "3a82d97aa05b382cbb8cf41e85d406579111c69d0243fdea96cecdd1d4c690d7",
+    "history": {
+      "workspaceId": "1",
+      "projectId": "1",
+      "scheduleId": "1",
+      "evaluationStatus": "finished",
+      "pausedReasonCode": null,
+      "evaluatedThroughUtc": "2026-11-23T18:10:53.092Z",
+      "lastAdmittedPlannedAtUtc": "2026-11-23T18:10:53.092Z",
+      "items": [
+        {
+          "id": "1",
+          "workspaceId": "1",
+          "projectId": "1",
+          "scheduleId": "1",
+          "revision": "1",
+          "cancellationVersion": "0",
+          "subjectUserId": "1",
+          "plannedAtUtc": "2026-11-23T18:10:53.092Z",
+          "observedAtUtc": "2026-11-23T18:10:53.993Z",
+          "delayMs": 901,
+          "queueDeadlineUtc": "2026-11-23T18:15:53.092Z",
+          "state": "submitted",
+          "reasonCode": null,
+          "materials": {
+            "status": "sealed",
+            "projectId": "1",
+            "credentials": [],
+            "attachments": []
+          },
+          "jobId": "13",
+          "executionId": "14",
+          "execution": {
+            "availability": "available",
+            "state": "ended",
+            "released": true,
+            "reportState": "archived",
+            "verdict": "passed"
+          }
+        }
+      ],
+      "nextBeforeId": null,
+      "missedWindows": [],
+      "nextMissedBeforeId": null
+    },
+    "reportFile": "C:\\Users\\imini\\.codex\\worktrees\\v1-usability-recovery\\apicc\\local\\v1-usability\\deployed-scheduled-workflow-report.json",
+    "notificationHistory": {
+      "workspaceId": "1",
+      "projectId": "1",
+      "scheduleId": "1",
+      "items": [
+        {
+          "eventId": "1",
+          "sourceId": "occurrence/1",
+          "sourceVersion": "1",
+          "eventKind": "succeeded",
+          "createdAtUtc": "2026-11-23T18:10:54.995Z",
+          "detailState": "available",
+          "inApp": true,
+          "notificationState": "in-app",
+          "reasonCodes": [
+            "execution-passed"
+          ],
+          "deliveries": []
+        }
+      ],
+      "nextBeforeId": null,
+      "sources": [
+        {
+          "sourceId": "occurrence/1",
+          "sourceVersion": "1",
+          "observationState": "recorded",
+          "eventId": "1",
+          "inApp": true
+        }
+      ],
+      "nextSourceBeforeId": null,
+      "pauseSource": null
+    },
+    "notification": {
+      "id": "1",
+      "workspaceId": "1",
+      "projectId": "1",
+      "scheduleId": "1",
+      "scheduleName": "实际联验 订单一次 2026-11-23T18:09:48.092Z",
+      "projectName": "在线发布验收项目",
+      "sourceId": "occurrence/1",
+      "sourceVersion": "1",
+      "eventKind": "succeeded",
+      "reasonCode": "execution-passed",
+      "link": "/workspaces/1/projects/1/schedules/1",
+      "plannedAtUtc": "2026-11-23T18:10:53.092Z",
+      "revision": "1",
+      "snapshotVersion": "1",
+      "jobId": "13",
+      "executionId": "14",
+      "verdict": "passed",
+      "evidenceState": "complete",
+      "reportState": "pending",
+      "createdAtUtc": "2026-11-23T18:10:54.995Z",
+      "notificationState": "in-app",
+      "read": false,
+      "deliveries": [],
+      "snapshotId": "6",
+      "observedAtUtc": "2026-11-23T18:10:53.993Z",
+      "startedAtUtc": null,
+      "finishedAtUtc": "2026-11-23T18:10:54.884Z"
+    }
+  },
+  "finishedAt": "2026-11-23T18:10:55.596Z",
+  "protocolCoverage": {
+    "ordinaryRuns": "createMemberExecutionClient prepare/start/status/report",
+    "stress": "createOnlineExecutionHost run/status/report with explicit exact-origin authorization",
+    "scheduling": "prepareOnlineSchedule plus createSchedulingClient preview/save/update/history/notifications",
+    "uiInteraction": false
+  },
+  "verifiedFacts": {
+    "savedCase": {
+      "jobId": "1",
+      "passed": true
+    },
+    "dataset": {
+      "jobId": "4",
+      "rows": 2,
+      "passed": 2
+    },
+    "workflow": {
+      "jobId": "7",
+      "orderId": "ORD-1001",
+      "published": true,
+      "queriedUrl": "http://workflow-mock:8789/orders/ORD-1001"
+    },
+    "stress": {
+      "jobId": "10",
+      "iterations": {
+        "planned": 2,
+        "started": 2,
+        "completed": 2,
+        "passed": 2,
+        "failed": 0,
+        "aborted": 0,
+        "dropped": 0,
+        "latency": {
+          "availability": "available",
+          "value": {
+            "min": 13.343612998723984,
+            "avg": 27.350914999842644,
+            "max": 41.358217000961304,
+            "p50": 13.343612998723984,
+            "p90": 41.358217000961304,
+            "p95": 41.358217000961304,
+            "p99": 41.358217000961304
+          }
+        },
+        "startDelay": {
+          "availability": "available",
+          "value": {
+            "min": 0.006783001124858856,
+            "avg": 0.04759350046515465,
+            "max": 0.08840399980545044,
+            "p50": 0.006783001124858856,
+            "p90": 0.08840399980545044,
+            "p95": 0.08840399980545044,
+            "p99": 0.08840399980545044
+          }
+        }
+      },
+      "requests": 4,
+      "environmentId": "82000000-0000-4000-8000-000000000006"
+    },
+    "schedule": {
+      "id": "1",
+      "jobId": "13",
+      "executionId": "14",
+      "plannedAtUtc": "2026-11-23T18:10:53.092Z",
+      "observedAtUtc": "2026-11-23T18:10:53.993Z",
+      "delayMs": 901,
+      "evaluationStatus": "finished",
+      "notificationId": "1",
+      "notificationLink": "/workspaces/1/projects/1/schedules/1"
+    }
+  },
+  "resolvedHarnessErrors": [
+    {
+      "name": "TypeError",
+      "message": "Cannot read properties of undefined (reading 'passed')",
+      "stack": "TypeError: Cannot read properties of undefined (reading 'passed')\n    at file:///C:/Users/imini/.codex/worktrees/v1-usability-recovery/apicc/local/v1-usability/deployed-validation.mjs:67:98\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)"
+    }
+  ],
+  "environmentRecovery": {
+    "initialMismatch": "workspace and packaged execution identity f474c8ff vs newly built agent b64676ae",
+    "resolution": "parent rebuilt packages/execution from frozen source, no identity edits",
+    "finalBuildIdentity": "b64676aeb1e6688c3d3487b466313bd1559a6f4a5165f3f03f19e9173c3af47d"
+  },
+  "proofCheckedAt": "2026-11-23T18:11:48.721Z"
+}

@@ -863,15 +863,17 @@ watch(() => JSON.stringify([isHome.value, onlineMode.value, homeActiveOnlineProj
     await activeOnlineLoad;
     if (activation !== onlineActivation || JSON.stringify(onlineDirectoryContext.value) !== JSON.stringify(context)) return;
     const selected = findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.key === onlineDirectory.tree.value.selected);
-    const path = position.value.apiPath || (selected?.kind === "api" ? selected.id : "");
+    const path = position.value.apiPath || (selected?.kind === "api" ? selected.id : "")
+      || (!selected && !onlineDirectory.showingDraft.value ? findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.kind === 'api')?.id ?? '' : '');
     const visible = path && findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.kind === "api" && node.id === path);
     const latest = online.execution.latestView;
     if (latest?.project) onlineProjectAdapter.validatePosition(latest.project);
     const available = !!visible && (!latest?.project || !!locateOnlineApi(latest.project, path.slice(context.scope.projectId.length + 1)));
     if (available && !online.execution.projectAccessLost) {
       const buffer = online.sessions[context.scope.workspaceId]?.buffers[path];
-      const dirty = (!!buffer?.api && JSON.stringify(buffer.api) !== buffer.snapshot) || hasAssetControlDrafts(buffer);
+      const dirty = !!buffer && ((!!buffer.api && JSON.stringify(buffer.api) !== buffer.snapshot) || hasAssetControlDrafts(buffer));
       await online.selectNode("api", path, { force: !dirty });
+      if (activation === onlineActivation && online.editorPath === path) showOnlineDirectoryPath(path);
     } else {
       if (online.editorPath) await online.selectNode("project", context.scope.projectId);
       if (!selected || selected.kind === "api" && !available) onlineDirectory.updateTree({ selected: "" });
@@ -2573,6 +2575,7 @@ function focusDebugSection(section: HTMLElement | undefined) {
             :view="view" :materials-open="onlineMaterialsOpen" :assets-open="onlineAssetsOpen" :open-project="openRelatedOnlineProject"
             @close-materials="onlineMaterialsOpen = false" @close-assets="onlineAssetsOpen = false" @update:view="view = $event"
             @create-api="onlineDirectoryRoot && startOnlineDirectoryAction('api', onlineDirectoryRoot)"
+            @select-api="path => activateOnlineRequest(path).catch(reportError)"
             :title-path="onlineSavedApiPath"
             :blank="isOnlineDirectoryBlank(online.execution.view)" :directory-writable="onlineDirectory.writable.value" :directory-draft="onlineDirectory.showingDraft.value"
             @collaboration-result="value => shareOnlineLocal(value).catch(reportError)" @published="openOnlineProjectFromHome">

@@ -1,0 +1,257 @@
+{
+  "startedAt": "2026-11-23T18:46:27.165Z",
+  "control": "https://127.0.0.1:52230",
+  "scope": {
+    "workspaceId": "1",
+    "groupId": "1",
+    "projectId": "1"
+  },
+  "agentId": "1",
+  "checks": [
+    {
+      "name": "explicit-cancel-real-transport-convergence",
+      "status": "passed",
+      "jobId": "16",
+      "executionId": "17",
+      "acknowledgedState": "requested",
+      "elapsedAfterCancelMs": 974,
+      "trace": [
+        {
+          "at": "2026-11-23T18:46:29.213Z",
+          "state": "running",
+          "cancelState": "requested",
+          "executionReleased": false,
+          "reportState": "pending"
+        },
+        {
+          "at": "2026-11-23T18:46:29.527Z",
+          "state": "ended",
+          "cancelState": "confirmed",
+          "executionReleased": true,
+          "reportState": "pending"
+        },
+        {
+          "at": "2026-11-23T18:46:30.147Z",
+          "state": "ended",
+          "cancelState": "confirmed",
+          "executionReleased": true,
+          "reportState": "archived"
+        }
+      ],
+      "reportFile": "local/v1-usability/deployed-negative-cancelled-report.json",
+      "at": "2026-11-23T18:46:30.166Z"
+    },
+    {
+      "name": "capacity-reusable-after-cancel",
+      "status": "passed",
+      "jobId": "19",
+      "executionReleased": true,
+      "reportFile": "local/v1-usability/deployed-negative-capacity-reuse-report.json",
+      "at": "2026-11-23T18:46:31.230Z"
+    },
+    {
+      "name": "http503-failure-located",
+      "status": "passed",
+      "jobId": "22",
+      "verdict": "failed",
+      "failureKind": "http",
+      "exchanges": [
+        {
+          "status": 503,
+          "url": "http://workflow-mock:8789/fail"
+        }
+      ],
+      "failedAssertions": [
+        {
+          "message": "断言失败"
+        }
+      ],
+      "at": "2026-11-23T18:46:32.284Z"
+    },
+    {
+      "name": "workflow-assertion-failure-located",
+      "status": "passed",
+      "jobId": "25",
+      "nodeId": "fail",
+      "label": "故意失败的断言",
+      "error": "Workflow assertion failed",
+      "primaryError": {
+        "code": "node-failed",
+        "cause": "failure",
+        "failureKind": "assertion",
+        "message": "Workflow assertion failed"
+      },
+      "verdict": "failed",
+      "at": "2026-11-23T18:46:34.277Z"
+    },
+    {
+      "name": "viewer-history-readable-execution-denied",
+      "status": "passed",
+      "viewedJobId": "22",
+      "viewedExecutionId": "23",
+      "historyCount": 9,
+      "denial": {
+        "name": "ExecutionHttpError",
+        "status": 403,
+        "code": "forbidden",
+        "message": "execution control request failed: HTTP 403"
+      },
+      "at": "2026-11-23T18:46:34.411Z"
+    },
+    {
+      "name": "arrival-resource-saturation-honestly-incomplete",
+      "status": "passed",
+      "jobId": "28",
+      "iterations": {
+        "planned": 5,
+        "started": 1,
+        "completed": 1,
+        "passed": 1,
+        "failed": 0,
+        "aborted": 0,
+        "dropped": 4,
+        "latency": {
+          "availability": "available",
+          "value": {
+            "min": 8027.903644999999,
+            "avg": 8027.903644999999,
+            "max": 8027.903644999999,
+            "p50": 8027.903644999999,
+            "p90": 8027.903644999999,
+            "p95": 8027.903644999999,
+            "p99": 8027.903644999999
+          }
+        },
+        "startDelay": {
+          "availability": "available",
+          "value": {
+            "min": 1.4270279929041862,
+            "avg": 1.4270279929041862,
+            "max": 1.4270279929041862,
+            "p50": 1.4270279929041862,
+            "p90": 1.4270279929041862,
+            "p95": 1.4270279929041862,
+            "p99": 1.4270279929041862
+          }
+        }
+      },
+      "completeness": {
+        "execution": {
+          "complete": true,
+          "reasons": []
+        },
+        "metrics": {
+          "complete": true,
+          "reasons": []
+        },
+        "load": {
+          "complete": false,
+          "reasons": [
+            "dropped",
+            "resource-saturated"
+          ]
+        }
+      },
+      "verdict": {
+        "passed": false,
+        "violations": [],
+        "status": "incomplete"
+      },
+      "at": "2026-11-23T18:47:52.324Z"
+    },
+    {
+      "name": "arrival-policy-normal-completion",
+      "status": "passed",
+      "jobId": "31",
+      "iterations": {
+        "planned": 4,
+        "started": 4,
+        "completed": 4,
+        "passed": 4,
+        "failed": 0,
+        "aborted": 0,
+        "dropped": 0,
+        "latency": {
+          "availability": "available",
+          "value": {
+            "min": 3.95260600000006,
+            "avg": 9.788576000000035,
+            "max": 25.935336000000007,
+            "p50": 4.1579209999999875,
+            "p90": 25.935336000000007,
+            "p95": 25.935336000000007,
+            "p99": 25.935336000000007
+          }
+        },
+        "startDelay": {
+          "availability": "available",
+          "value": {
+            "min": 0.6430609971284866,
+            "avg": 1.2833342477679253,
+            "max": 2.0751599967479706,
+            "p50": 0.9610249996185303,
+            "p90": 2.0751599967479706,
+            "p95": 2.0751599967479706,
+            "p99": 2.0751599967479706
+          }
+        }
+      },
+      "requests": {
+        "started": 4,
+        "completed": 4,
+        "eligibleCompleted": 4,
+        "failed": 0
+      },
+      "load": {
+        "plannedDurationMs": 2000,
+        "measurementDurationMs": 2000,
+        "drainDurationMs": 0.8836349993944168,
+        "policyLimitedMs": 0,
+        "saturated": false,
+        "maxVus": 1,
+        "maxRequestConcurrency": 1,
+        "targetArrivalRate": {
+          "availability": "available",
+          "value": 2
+        },
+        "actualStartRate": {
+          "availability": "available",
+          "value": 2
+        },
+        "requestedMaxRequestConcurrency": 1,
+        "requestedMaxRps": 5,
+        "effectiveMaxRps": 5
+      },
+      "completeness": {
+        "execution": {
+          "complete": true,
+          "reasons": []
+        },
+        "metrics": {
+          "complete": true,
+          "reasons": []
+        },
+        "load": {
+          "complete": true,
+          "reasons": []
+        }
+      },
+      "verdict": {
+        "passed": true,
+        "violations": [],
+        "status": "passed"
+      },
+      "at": "2026-11-23T18:47:56.211Z"
+    }
+  ],
+  "errors": [],
+  "resolvedHarnessExpectations": [
+    {
+      "name": "AssertionError",
+      "message": "Expected values to be strictly equal:\n\n'failed' !== 'passed'\n",
+      "code": "ERR_ASSERTION",
+      "stack": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n'failed' !== 'passed'\n\n    at file:///C:/Users/imini/.codex/worktrees/v1-usability-recovery/apicc/local/v1-usability/deployed-counterexamples.mjs:67:154\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)"
+    }
+  ],
+  "finishedAt": "2026-11-23T18:47:56.211Z"
+}
