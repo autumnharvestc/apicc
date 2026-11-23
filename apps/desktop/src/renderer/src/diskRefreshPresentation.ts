@@ -3,6 +3,7 @@ import { LocalWorkspaceError, localWorkspaceError } from "../../shared/workspace
 
 const writes = new Set<string>([
   "apiSave", "apiRequestDraftSave", "apiCreateFromRequestDraft", "caseSave", "caseDraftSave", "caseDelete",
+  "modelCreate", "modelSave", "componentCreate", "componentSave",
   "globalsSave", "envVarsSave", "envBaseUrlsSave", "envCreate", "wfSave", "wfSetStatus", "wfCreate", "wfDelete",
   "saveDataset", "saveSuite", "deleteTestingAsset", "nodeCreate", "nodeDelete", "nodeRename", "importApply", "importUndo",
 ]);

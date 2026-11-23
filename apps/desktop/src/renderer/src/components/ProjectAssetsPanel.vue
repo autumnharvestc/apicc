@@ -10,6 +10,8 @@ import type { ComponentLocator, ModelLocator, ProjectLocator } from "../../../sh
 import SchemaEditor from "./SchemaEditor.vue";
 import CredentialEditor from "./CredentialEditor.vue";
 import type { ProjectAssetTarget } from "../projectAssetTarget.js";
+import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
+import { diskErrorMessage } from "../diskRefreshPresentation.js";
 
 const props = defineProps<{
   assets: {
@@ -27,6 +29,7 @@ const props = defineProps<{
   readOnly?: boolean;
   direct?: boolean;
   target?: ProjectAssetTarget | null;
+  refreshFromDisk?: () => Promise<void>;
 }>();
 const emit = defineEmits<{ "credential-changed": [owner: string | undefined] }>();
 const { t } = useI18n();
@@ -39,6 +42,8 @@ const savingModel = ref(false);
 const savingComponent = ref(false);
 const newComponentKind = ref<CreateComponentInput["kind"]>("parameter");
 const error = ref("");
+const diskFailure = ref(false);
+const refreshingDisk = ref(false);
 const feedback = ref("");
 const targetMissing = ref(false);
 let mounted = true;
@@ -55,6 +60,8 @@ const modelConflict = computed(() => !!model.value && !!selectedModelDraft.value
 const componentConflict = computed(() => !!component.value && !!selectedComponentDraft.value
   && assetText(component.value) !== selectedComponentDraft.value.baseline
   && selectedComponentDraft.value.text !== selectedComponentDraft.value.baseline);
+defineExpose({ hasDrafts: () => [...modelDrafts.values()].some(draft => assetText(draft.value) !== draft.baseline)
+  || [...componentDrafts.values()].some(draft => draft.text !== draft.baseline) });
 
 function resetModelDraft() {
   const current = model.value;
@@ -119,8 +126,25 @@ function referenceMessage(references: Array<{ ownerId: string; path: string }>):
   return t("contract.assetInUse", { count: references.length, callers });
 }
 
+function showError(cause: unknown) {
+  diskFailure.value = cause instanceof LocalWorkspaceError;
+  error.value = diskErrorMessage(cause, t);
+}
+
+async function refreshAfterFailure() {
+  if (!props.refreshFromDisk || refreshingDisk.value) return;
+  refreshingDisk.value = true;
+  try {
+    await props.refreshFromDisk();
+    error.value = "";
+    diskFailure.value = false;
+  } catch (cause) { showError(cause); }
+  finally { refreshingDisk.value = false; }
+}
+
 async function addModel() {
   if (props.readOnly) return;
+  diskFailure.value = false;
   error.value = "";
   feedback.value = "";
   try {
@@ -131,13 +155,14 @@ async function addModel() {
     if (!mounted) return;
     selectedModelId.value = created.id;
     feedback.value = t("contract.assetCreated");
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
+  } catch (cause) { showError(cause); }
 }
 
 async function saveModel() {
   const draft = selectedModelDraft.value;
   if (!model.value || !draft || props.readOnly || modelConflict.value || savingModel.value) return;
   savingModel.value = true;
+  diskFailure.value = false;
   error.value = "";
   feedback.value = "";
   try {
@@ -150,7 +175,7 @@ async function saveModel() {
       draft.baseline = baseline;
     }
     feedback.value = t("contract.assetSaved");
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
+  } catch (cause) { showError(cause); }
   finally { savingModel.value = false; }
 }
 
@@ -176,6 +201,7 @@ function selectComponent(asset: ComponentAsset) {
 
 async function addComponent() {
   if (props.readOnly) return;
+  diskFailure.value = false;
   error.value = "";
   feedback.value = "";
   try {
@@ -184,13 +210,14 @@ async function addComponent() {
     if (!mounted) return;
     selectComponent(created);
     feedback.value = t("contract.assetCreated");
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
+  } catch (cause) { showError(cause); }
 }
 
 async function saveComponent() {
   const draft = selectedComponentDraft.value;
   if (!draft || props.readOnly || componentConflict.value || savingComponent.value) return;
   savingComponent.value = true;
+  diskFailure.value = false;
   error.value = "";
   feedback.value = "";
   try {
@@ -208,13 +235,14 @@ async function saveComponent() {
       else draft.baseline = baseline;
     }
     feedback.value = t("contract.assetSaved");
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
+  } catch (cause) { showError(cause); }
   finally { savingComponent.value = false; }
 }
 
 async function deleteModel() {
   if (!model.value || props.readOnly || modelConflict.value) return;
   const id = model.value.id;
+  diskFailure.value = false;
   error.value = "";
   feedback.value = "";
   try {
@@ -224,11 +252,12 @@ async function deleteModel() {
     modelDrafts.delete(id);
     selectedModelId.value = props.assets.models[0]?.id ?? "";
     feedback.value = t("contract.assetDeleted");
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
+  } catch (cause) { showError(cause); }
 }
 
 async function deleteComponent() {
   if (!component.value || props.readOnly || componentConflict.value) return;
+  diskFailure.value = false;
   error.value = "";
   feedback.value = "";
   try {
@@ -239,7 +268,7 @@ async function deleteComponent() {
     componentDrafts.delete(`${current.kind}:${current.id}`);
     selectedComponentKey.value = "";
     feedback.value = t("contract.assetDeleted");
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
+  } catch (cause) { showError(cause); }
 }
 </script>
 
@@ -287,7 +316,10 @@ async function deleteComponent() {
       </section>
     </div>
     <p v-if="feedback" data-testid="asset-feedback">{{ feedback }}</p>
-    <p v-if="error" data-testid="asset-error">{{ error }}</p>
+    <div v-if="error" role="alert" data-testid="asset-error">
+      <p>{{ error }}</p>
+      <button v-if="diskFailure && refreshFromDisk" type="button" data-testid="asset-refresh-disk" :disabled="refreshingDisk" @click="refreshAfterFailure">{{ t('diskRefresh.action') }}</button>
+    </div>
   </component>
 </template>
 
