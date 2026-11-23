@@ -1108,9 +1108,9 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(fixture.prepared[0]?.selection.business).toMatchObject({ purpose: 'case-suggestion', target: { apiId: entry.locator.apiId } });
     } finally { wrapper.unmount(); for (const name of names) Object.assign(failingApi, { [name]: originals.get(name) }); }
   });
-  it('online request activation selects the first API once, highlights its directory row and wires the empty-state picker', async () => {
+  it('online request activation selects the first API once, preserves the closed-tab empty state and wires the directory picker', async () => {
     const fixture = await mountOnlineRequestApp();
-    const { wrapper, online, firstPath, secondPath } = fixture;
+    const { wrapper, online, tabs, firstPath, secondPath } = fixture;
     const selectedPath = () => wrapper.find('.node.selected [data-testid="tree-api"]').attributes('data-node-id');
     try {
       expect(online.editorPath).toBe(firstPath);
@@ -1126,12 +1126,62 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       // Closing the last saved tab changes buffers, but must not retrigger initial activation.
       await flushPromises();
       expect(online.editorPath).toBeNull();
+      const tabId = tabs.activeTabId!;
+      tabs.activateHome(); await flushPromises();
+      await tabs.activateTab(tabId);
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="online-request-tabs"] .request-tab-new').attributes('disabled')).toBeUndefined());
+      await flushPromises();
+      expect(online.editorPath).toBeNull();
+      expect(wrapper.find('[data-testid="online-project-api-empty"]').exists()).toBe(true);
+      expect(wrapper.findAll('[data-testid="online-request-tabs"] [role="tab"]')).toHaveLength(0);
       const picker = wrapper.findAll('.api-picker button').find(button => button.text().includes('Second request'))!;
       await picker.trigger('click');
       await vi.waitFor(() => expect(online.editorPath).toBe(secondPath));
       await vi.waitFor(() => expect(selectedPath()).toBe(secondPath));
       expect(wrapper.find('.api-picker').exists()).toBe(false);
       expect(wrapper.get('[data-testid="online-editor-name"]').element).toHaveProperty('value', 'Second request');
+    } finally { fixture.dispose(); }
+  });
+
+  it.each(['close', 'cancel'] as const)('online request activation keeps saved tabs when a draft is %s and preserves empty reentry after the final draft', async action => {
+    const fixture = await mountOnlineRequestApp();
+    const { wrapper, online, tabs, firstPath } = fixture;
+    const openDraft = async () => {
+      await wrapper.get('[data-testid="online-request-tabs"] .request-tab-new').trigger('click');
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="online-draft"]').exists()).toBe(true));
+    };
+    const closeDraft = async () => {
+      if (action === 'cancel') await wrapper.get('[data-testid="online-draft-cancel"]').trigger('click');
+      else {
+        const entry = wrapper.findAll('[data-testid="online-request-tabs"] .request-tab-entry').find(row => row.find('[data-testid^="online-request-draft-"]').exists())!;
+        await entry.get('.request-tab-close').trigger('click');
+        await expectBody('dialog-confirm').trigger('click');
+      }
+      await flushPromises();
+    };
+    try {
+      await openDraft(); await closeDraft();
+      expect(online.editorPath).toBe(firstPath);
+      expect(wrapper.find('[data-testid="online-draft"]').exists()).toBe(false);
+      expect(wrapper.findAll('[data-testid="online-request-tabs"] [role="tab"]')).toHaveLength(1);
+      expect(wrapper.find('[data-testid="online-project-api-empty"]').exists()).toBe(false);
+
+      await openDraft();
+      await wrapper.get('[data-testid="online-request-tabs"] [aria-label="关闭 First request"]').trigger('click');
+      expect(online.editorPath).toBeNull();
+      expect(wrapper.find('[data-testid="online-draft"]').exists()).toBe(true);
+      await closeDraft();
+      expect(wrapper.find('[data-testid="online-project-api-empty"]').exists()).toBe(true);
+      expect(wrapper.findAll('[data-testid="online-request-tabs"] [role="tab"]')).toHaveLength(0);
+      const tabId = tabs.activeTabId!;
+      tabs.activateHome(); await flushPromises();
+      await tabs.activateTab(tabId);
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="online-request-tabs"] .request-tab-new').attributes('disabled')).toBeUndefined());
+      await flushPromises();
+      expect(online.editorPath).toBeNull();
+      expect(wrapper.find('[data-testid="online-draft"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="online-project-api-empty"]').exists()).toBe(true);
+      expect(wrapper.findAll('[data-testid="online-request-tabs"] [role="tab"]')).toHaveLength(0);
     } finally { fixture.dispose(); }
   });
 

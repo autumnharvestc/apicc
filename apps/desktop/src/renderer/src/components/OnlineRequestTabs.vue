@@ -15,7 +15,7 @@ const props = defineProps<{
   showingDraft: boolean;
   writable: boolean;
 }>();
-const emit = defineEmits<{ select: [path: string]; 'new-request': []; 'show-draft': [id: string, scope: string]; 'close-draft': [id: string, scope: string] }>();
+const emit = defineEmits<{ select: [path: string]; 'new-request': []; 'show-draft': [id: string, scope: string]; 'close-draft': [id: string, scope: string]; empty: [scope: string] }>();
 const { t } = useI18n();
 const session = computed(() => props.online.activeWorkspaceId ? props.online.sessions[props.online.activeWorkspaceId] : undefined);
 const entries = computed(() => {
@@ -49,6 +49,7 @@ function close(path: string, force = false) {
   else {
     const target = props.draft ?? displayedDrafts.value[0];
     if (target) emit('show-draft', target.id, scope.value);
+    else emit('empty', scope.value);
   }
 }
 function confirmClose() {

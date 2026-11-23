@@ -29,6 +29,7 @@ export function newWorkbenchPosition() {
     pendingLocalLaunch: null as { kind: LaunchKind; id: string; token: string } | null,
     launchTarget: null as { kind: LaunchKind; id: string } | null,
     apiPath: "",
+    apiExplicitlyEmpty: false,
     responseByApi: {} as Record<string, boolean>,
     apiRequestId: "",
   });

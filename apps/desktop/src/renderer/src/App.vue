@@ -798,6 +798,7 @@ function showOnlineDirectoryPath(path: string) {
   const node = findOnlineDirectoryNode(onlineDirectoryRoot.value, item => item.id === path);
   if (!node) return;
   position.value.apiPath = node.kind === "api" ? node.id : "";
+  if (node.kind === 'api') position.value.apiExplicitlyEmpty = false;
   onlineDirectory.updateTree({ selected: node.key });
   void nextTick(() => sideTree.value?.revealOnline(path));
 }
@@ -809,6 +810,16 @@ async function activateOnlineRequest(path: string) {
   onlineDirectory.hideDraft();
   await online.selectNode('api', path);
   if (online.editorPath === path) showOnlineDirectoryPath(path);
+}
+function clearOnlineRequests(scope: string) {
+  if (scope !== onlineDirectory.key.value) return;
+  position.value.apiPath = '';
+  position.value.apiExplicitlyEmpty = true;
+  onlineDirectory.updateTree({ selected: '' });
+}
+function closeOnlineRequestDraft(id: string, scope: string) {
+  onlineDirectory.closeDraft(id, scope);
+  if (scope === onlineDirectory.key.value && !onlineDirectory.draftsForScope.value.length && !online.editorPath) clearOnlineRequests(scope);
 }
 let onlineDirectoryOrigin: HTMLElement | null = null;
 let onlineDirectoryOriginScope = '';
@@ -849,6 +860,7 @@ function confirmOnlineDirectoryDialog(name: string | null) {
 }
 function cancelOnlineDirectoryDraft() {
   onlineDirectory.discard(onlineDirectoryContext.value);
+  if (!onlineDirectory.draftsForScope.value.length && !online.editorPath) clearOnlineRequests(onlineDirectory.key.value);
   restoreOnlineDirectoryFocus();
 }
 let onlineActivation = 0;
@@ -864,7 +876,7 @@ watch(() => JSON.stringify([isHome.value, onlineMode.value, homeActiveOnlineProj
     if (activation !== onlineActivation || JSON.stringify(onlineDirectoryContext.value) !== JSON.stringify(context)) return;
     const selected = findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.key === onlineDirectory.tree.value.selected);
     const path = position.value.apiPath || (selected?.kind === "api" ? selected.id : "")
-      || (!selected && !onlineDirectory.showingDraft.value ? findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.kind === 'api')?.id ?? '' : '');
+      || (!selected && !position.value.apiExplicitlyEmpty && !onlineDirectory.showingDraft.value ? findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.kind === 'api')?.id ?? '' : '');
     const visible = path && findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.kind === "api" && node.id === path);
     const latest = online.execution.latestView;
     if (latest?.project) onlineProjectAdapter.validatePosition(latest.project);
@@ -2524,7 +2536,7 @@ function focusDebugSection(section: HTMLElement | undefined) {
             :online="online" :draft="onlineDirectory.draft.value" :showing-draft="onlineDirectory.showingDraft.value" :writable="onlineDirectory.writable.value"
             :drafts="onlineDirectory.draftsForScope.value" :draft-scope="onlineDirectory.key.value"
             @select="path => activateOnlineRequest(path).catch(reportError)" @show-draft="(id, scope) => onlineDirectory.activateDraft(id, scope)"
-            @close-draft="(id, scope) => onlineDirectory.closeDraft(id, scope)" @new-request="onlineDirectoryRoot && startOnlineDirectoryAction('api', onlineDirectoryRoot)" />
+            @close-draft="closeOnlineRequestDraft" @empty="clearOnlineRequests" @new-request="onlineDirectoryRoot && startOnlineDirectoryAction('api', onlineDirectoryRoot)" />
         <div class="right-col" data-testid="main-split">
           <div v-if="(!onlineMode || isHome) && workspace.hasPendingDiskRefresh()" class="disk-refresh-notice" role="status">{{ t("diskRefresh.reading", { name: workspace.name }) }}</div>
           <div v-else-if="isHome && diskNotice && diskNotice === workspace.root" class="disk-refresh-notice" role="status" data-testid="disk-refresh-success">{{ t("diskRefresh.success", { name: workspace.name }) }}</div>
