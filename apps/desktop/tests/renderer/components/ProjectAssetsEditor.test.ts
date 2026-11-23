@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import { reactive } from "vue";
+import { shallowReactive } from "vue";
 import type { ComponentAsset, ModelAsset } from "@apicc/core";
 import ProjectAssetsPanel from "../../../src/renderer/src/components/ProjectAssetsPanel.vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
@@ -17,9 +17,11 @@ function component(kind: ComponentAsset["kind"]): ComponentAsset {
   return { ...common, kind, definition: { name: "初始示例", value: { id: 1 } } };
 }
 function fixture() {
-  const models: ModelAsset[] = [{ formatVersion: 1, id: crypto.randomUUID(), name: "模型一", description: "模型说明", schema: { kind: "scalar", type: "string" } }];
-  const components = (["parameter", "auth", "response", "example"] as const).map(component);
-  const assets = reactive({ projectLocator, models, components,
+  // List replacement is reactive; saved contract trees stay plain, as in the
+  // real asset store, without expanding Vue's recursive SchemaNode unwrap type.
+  const models = shallowReactive<ModelAsset[]>([{ formatVersion: 1, id: crypto.randomUUID(), name: "模型一", description: "模型说明", schema: { kind: "scalar", type: "string" } }]);
+  const components = shallowReactive((["parameter", "auth", "response", "example"] as const).map(component));
+  const assets = shallowReactive({ projectLocator, models, components,
     createModel: vi.fn(), createComponent: vi.fn(),
     saveModel: vi.fn(async (_locator, value: ModelAsset) => { const saved = structuredClone(value); assets.models.splice(0, 1, saved); return saved; }),
     saveComponent: vi.fn(async (_locator, value: ComponentAsset) => { const saved = structuredClone(value); assets.components.splice(assets.components.findIndex(item => item.id === value.id), 1, saved); return saved; }),
