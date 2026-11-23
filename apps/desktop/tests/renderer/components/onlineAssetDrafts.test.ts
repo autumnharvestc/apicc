@@ -53,6 +53,27 @@ async function fixture() {
 }
 
 describe("online project asset draft lifetime", () => {
+  it("retains component form and invalid Schema drafts across project remounts under the existing owner", async () => {
+    const f = await fixture();
+    try {
+      const panel = await f.show(), parameter = f.projects.get("33")!.components.find(item => item.kind === "parameter")!;
+      await panel.get('[data-testid="asset-tab-components"]').trigger("click");
+      await panel.get(`[data-testid="asset-component-select-parameter-${parameter.id}"]`).trigger("click");
+      await panel.get('[data-testid="asset-component-name"]').setValue("A component form draft");
+      await panel.get('[data-testid="component-definition-editor"] [data-testid="schema-enum"]').setValue('["unfinished component');
+      expect(f.adapter.hasDrafts(owner(A))).toBe(true);
+      await f.show(B); expect(f.adapter.hasDrafts(owner(B))).toBe(false);
+      const restored = await f.show(A);
+      expect(restored.get('[data-testid="asset-tab-components"]').attributes("aria-selected")).toBe("true");
+      expect((restored.get('[data-testid="asset-component-name"]').element as HTMLInputElement).value).toBe("A component form draft");
+      expect((restored.get('[data-testid="component-definition-editor"] [data-testid="schema-enum"]').element as HTMLTextAreaElement).value).toBe('["unfinished component');
+      expect(restored.get('[data-testid="asset-component-save"]').attributes("disabled")).toBeDefined();
+      (restored.vm as unknown as { discardDrafts(): void }).discardDrafts(); await flushPromises();
+      expect(f.adapter.hasDrafts(owner(A))).toBe(false);
+      expect((restored.get('[data-testid="component-definition-editor"] [data-testid="schema-enum"]').element as HTMLTextAreaElement).value).toBe("");
+    } finally { f.clean(); }
+  });
+
   it.each(["enum", "default", "examples"] as const)("retains invalid Schema %s text across project switches and blocks saving the stale parsed model", async field => {
     const f = await fixture();
     try {

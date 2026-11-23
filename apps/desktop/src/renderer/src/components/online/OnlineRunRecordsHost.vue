@@ -53,7 +53,7 @@ watch(() => schedules.value.paneRequest, request => {
   if (request && props.active && scopesMatch(e.value.context, request.context)) { hideDetail.value = false; emit("update:pane", request.pane); }
 }, { immediate: true, flush: "post" });
 onBeforeUnmount(() => { intent++; });
-type Row = { key: string; job?: OnlineJob; run?: RunRecord; name: string; targetId?: string; agentName?: string; kind?: string; time?: string | number; started?: boolean; state: string; verdict?: string };
+type Row = { key: string; job?: OnlineJob; run?: RunRecord; name: string; targetId?: string; position: string; kind?: string; time?: string | number; started?: boolean; state: string; verdict?: string };
 const rows = computed(() => {
   const result: Row[] = [], seen = new Set<string>();
   function addJob(job: OnlineJob, receipt?: RunRecord) {
@@ -63,8 +63,11 @@ const rows = computed(() => {
     const report = selectedKey.value === key && full?.reportState === "archived" && e.value.report?.executionId === job.executionId ? e.value.report : undefined;
     const facts = full && jobRecordFacts(full, e.value.view, report);
     const number = "#" + shortRecordId(job.jobId);
+    const recordedAgent = facts?.agentName || receipt?.locationName;
+    const currentAgent = e.value.agents?.agents.find(agent => agent.id === job.agentId);
+    const agentName = recordedAgent || (currentAgent ? t("runRecords.currentName", { name: currentAgent.name }) : "#" + shortRecordId(job.agentId));
     result.push({ key, job, run: receipt, name: full ? facts?.targetName || receipt?.targetName || code(full.task.target.kind) + " " + number : number,
-      targetId: facts?.targetId, agentName: full ? facts?.agentName || receipt?.locationName : undefined, kind: target?.kind,
+      targetId: facts?.targetId, position: t("onlineExecution.agent") + " · " + agentName, kind: target?.kind,
       time: facts?.startedAt ?? (full ? receipt?.submittedAt : undefined), started: facts?.startedAt !== undefined,
       state: code(job.state), verdict: report?.verdict ?? (full && typeof full.summary?.verdict === "string" ? full.summary.verdict : undefined) });
   }
@@ -72,7 +75,8 @@ const rows = computed(() => {
     if (receipt.agentRef && !receipt.job) continue;
     if (receipt.job) { const job = e.value.jobs.find(j => jobKey(j) === jobKey(receipt.job!)); if (job) addJob(job, receipt); continue; }
     const local = receipt.result?.output;
-    result.push({key:receipt.runId,run:receipt,name:receipt.targetName || code(receipt.target.kind) + " #" + shortRecordId(receipt.runId),kind:receipt.target.kind,time:receipt.submittedAt,
+    const position = receipt.location.kind === "local" ? t("onlineExecution.local") : t("onlineExecution.agent") + " · " + (receipt.locationName || "#" + shortRecordId(receipt.location.agentId));
+    result.push({key:receipt.runId,run:receipt,name:receipt.targetName || code(receipt.target.kind) + " #" + shortRecordId(receipt.runId),position,kind:receipt.target.kind,time:receipt.submittedAt,
       state:local || receipt.localReport ? code("ended") : receipt.pending ? msg("awaiting") : msg("uncertain"),
       verdict:local?.kind === "failure" || local?.kind === "stress-failure" ? "failed" : local?.kind === "stress" ? local.result.verdict.status :
         local?.kind === "debug" ? (local.result.error || local.result.failureKind || local.result.run.failed ? "failed" : "passed") :
@@ -101,6 +105,10 @@ async function refreshRecords() {
   await e.value.refresh();
   if (run && selectedLocal.value === run) await recoverLocal(run);
 }
+watch(() => [props.active && props.pane === "records" && e.value.visible && e.value.context ? JSON.stringify(e.value.context) : "", hideDetail.value] as const,
+  ([owner, listOnly], previous) => {
+    if (owner && (owner !== previous?.[0] || listOnly && !previous?.[1])) void e.value.refresh();
+  }, { immediate: true, flush: "post" });
 async function cancelRow(row: Row) {
   const context = e.value.context;
   try {
@@ -237,7 +245,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
       <p v-if="!rows.length">{{ msg("noRecords") }}</p><button v-if="!rows.length" @click="changePane('launch')">{{ msg("launch") }}</button>
       <table v-else class="record-table"><thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('runRecords.time') }} · UTC</th><th>{{ t('runRecords.status') }}</th><th>{{ t('runRecords.conclusion') }}</th><th>{{ t('onlineExecution.actions') }}</th></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.key" class="record-row" :aria-current="row.key===selectedKey" :data-record="row.key" @click="choose(row)">
-          <th scope="row"><button class="record-link" :title="[row.name,row.job?.jobId ?? row.run?.runId,row.targetId].filter(Boolean).join(' · ')" @click.stop="choose(row)">{{ row.name }}</button></th>
+          <th scope="row"><button class="record-link" :title="[row.name,row.job?.jobId ?? row.run?.runId,row.targetId].filter(Boolean).join(' · ')" @click.stop="choose(row)">{{ row.name }}</button><span class="record-location" :title="row.position">{{ row.position }}</span></th>
           <td><time v-if="row.time !== undefined" :title="recordTime(row.time,locale)" :datetime="String(row.time)">{{ recordTime(row.time,locale,true) }}</time><template v-else>{{ msg('notRecorded') }}</template></td><td>{{ row.state }}</td>
           <td><span v-if="row.verdict" class="verdict" :data-verdict="row.verdict">{{ code(row.verdict) }}</span><template v-else>—</template></td>
           <td><button v-if="row.job?.canCancel && row.job.state !== 'ended'" :disabled="row.job.cancelState === 'requested'" @click.stop="cancelRow(row)">{{ t('onlineExecution.cancel') }}</button>
@@ -258,4 +266,5 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
 <style scoped src="../../styles/run-records.css"></style>
 <style scoped>
 .return{border:0;background:transparent;padding:7px 10px;cursor:pointer;font:inherit}.return{align-self:flex-start;color:var(--accent)}input[type=number]{max-width:92px}.record-detail :deep(.execution){border:0;padding:8px 2px}.record-actions{align-items:baseline}
+.record-location{display:block;margin-top:3px;color:var(--text-muted);font-size:12px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>

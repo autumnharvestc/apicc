@@ -9,6 +9,8 @@ const props = defineProps<{
   responses: ResponseBinding[];
   assets: { components: ComponentAsset[]; models: ModelAsset[] };
   readOnly?: boolean;
+  /** Component definitions edit exactly one inline response. */
+  singleDefinition?: boolean;
   contextKey?: string;
   viewModel?: (modelId: string, trigger: HTMLElement) => void;
   /** Optional identity-scoped JSON value drafts used by the formal Design view. */
@@ -299,9 +301,9 @@ function exampleAddTestId(index: number, media: string): string {
 
 <template>
   <section class="responses" data-testid="response-editor">
-    <header><h3>{{ t('contract.responses') }}</h3><button type="button" data-testid="response-add" :disabled="readOnly" @click="addResponse">{{ t('contract.responseAdd') }}</button></header>
+    <header v-if="!singleDefinition"><h3>{{ t('contract.responses') }}</h3><button type="button" data-testid="response-add" :disabled="readOnly" @click="addResponse">{{ t('contract.responseAdd') }}</button></header>
     <article v-for="(response, index) in responses" :key="response.id" class="response">
-      <header>
+      <header v-if="!singleDefinition">
         <strong>{{ responseLabel(response, index) }}</strong>
         <select v-if="responseComponents().length" :value="response.kind === 'componentRef' ? response.componentId : ''" :data-testid="`response-component-${index}`" :disabled="readOnly" :aria-label="t('contract.responseReference')" @change="useResponseComponent(index, ($event.target as HTMLSelectElement).value)">
           <option value="">{{ t('contract.inlineResponse') }}</option>
@@ -312,7 +314,8 @@ function exampleAddTestId(index: number, media: string): string {
       </header>
       <template v-if="definition(response)">
         <div class="row">
-          <input v-if="response.kind === 'inline'" v-model="response.status" :data-testid="`response-status-${index}`" :disabled="readOnly" aria-label="status" />
+          <label v-if="singleDefinition" :for="`response-definition-status-${response.id}`">{{ t('assetEditor.responseStatus') }}</label>
+          <input v-if="response.kind === 'inline'" :id="singleDefinition ? `response-definition-status-${response.id}` : undefined" v-model="response.status" :data-testid="`response-status-${index}`" :disabled="readOnly" :aria-label="t('assetEditor.responseStatus')" />
           <span v-else>{{ definition(response)!.status }}</span>
           <input v-if="response.kind === 'inline'" v-model="response.description" :data-testid="`response-description-${index}`" :disabled="readOnly" :placeholder="t('contract.description')" />
           <span v-else>{{ definition(response)!.description }}</span>

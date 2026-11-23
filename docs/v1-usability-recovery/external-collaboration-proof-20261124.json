@@ -1,0 +1,218 @@
+{
+  "startedAt": "2026-11-23T18:47:11.427Z",
+  "type": "real-service-protocol-integration",
+  "control": "https://127.0.0.1:52230",
+  "scope": {
+    "workspaceId": "1",
+    "groupId": "1",
+    "projectId": "1"
+  },
+  "checks": [
+    {
+      "name": "url-check-candidate",
+      "status": "passed",
+      "sourceId": "a0592ce6-f03b-4960-9bb5-26d93604cd33",
+      "moduleId": "82000000-0000-4000-8000-000000000051",
+      "checkId": "62181a79-9a1a-459e-b250-2db02f2af178",
+      "candidateId": "fd3611ec-fce8-831c-a499-062dbfbab773",
+      "candidateDigest": "fd3611ecfce8d31cd499062dbfbab773fa20e103429a739d2a335658aa818397",
+      "summary": {
+        "added": 2,
+        "updated": 0,
+        "removed": 0,
+        "conflicts": 0
+      },
+      "changeCount": 2,
+      "conflicts": 0,
+      "checkedAt": "2026-11-23T18:47:12.049Z"
+    },
+    {
+      "name": "url-fixed-preview-detail",
+      "status": "passed",
+      "candidateId": "fd3611ec-fce8-831c-a499-062dbfbab773",
+      "changeId": "0f3d32ea18eda48efbcc62cca7684d2d5d9ae788adf966f313f88c80663ac27f",
+      "side": "source",
+      "detailKeys": [
+        "formatVersion",
+        "candidateId",
+        "candidateDigest",
+        "changeId",
+        "side",
+        "entityKind",
+        "entityId",
+        "assetPath",
+        "fieldPath",
+        "kind",
+        "contentType",
+        "text",
+        "bytes",
+        "sha256"
+      ],
+      "checkedAt": "2026-11-23T18:47:12.073Z"
+    },
+    {
+      "name": "url-apply",
+      "status": "passed",
+      "operationId": "e6d49111-8dbb-46a5-bd37-5baab0abfe4e",
+      "historyId": "b5babd30-1fa8-48b1-83b6-8696e2847f9f",
+      "sourceId": "a0592ce6-f03b-4960-9bb5-26d93604cd33",
+      "assetVersionBefore": "1",
+      "assetVersionAfter": "2",
+      "integritySha256": "51a7576220e0034c8c459b62e228ffb46a9d626e8a6e97ddda0da5bc4b95cb4e",
+      "checkedAt": "2026-11-23T18:47:12.386Z"
+    },
+    {
+      "name": "git-https-check-candidate",
+      "status": "passed",
+      "sourceId": "ee0060df-af08-47ad-a818-0d475c6427a5",
+      "moduleId": "82000000-0000-4000-8000-000000000052",
+      "checkId": "82d1fe51-381c-4f15-96f3-bf128ca2fdca",
+      "candidateId": "12a86872-443a-82de-ae5c-f85a97942b53",
+      "candidateDigest": "12a86872443a12deae5cf85a97942b53e810ac732469487453e7cf2f969df85b",
+      "summary": {
+        "added": 2,
+        "updated": 0,
+        "removed": 0,
+        "conflicts": 0
+      },
+      "changeCount": 2,
+      "conflicts": 0,
+      "checkedAt": "2026-11-23T18:47:12.925Z"
+    },
+    {
+      "name": "git-ssh-check-candidate",
+      "status": "passed",
+      "sourceId": "ded1ab8c-a23d-4fdb-b035-4d4b895742e2",
+      "moduleId": "82000000-0000-4000-8000-000000000053",
+      "checkId": "9e04dcdd-da1b-4632-b681-061f558529e1",
+      "candidateId": "366b54e8-3e16-8001-a03e-f7a55b2f8e7e",
+      "candidateDigest": "366b54e83e160001103ef7a55b2f8e7e742ef2df8a95bf6dfb6e32f56b940e35",
+      "summary": {
+        "added": 2,
+        "updated": 0,
+        "removed": 0,
+        "conflicts": 0
+      },
+      "changeCount": 2,
+      "conflicts": 0,
+      "checkedAt": "2026-11-23T18:47:13.982Z"
+    },
+    {
+      "name": "url-applied-project-reopen",
+      "status": "passed",
+      "assetVersion": "2",
+      "moduleId": "82000000-0000-4000-8000-000000000051",
+      "apiNames": [
+        "releaseSpecItems"
+      ],
+      "loadProblems": 0,
+      "checkedAt": "2026-11-23T18:49:36.952Z"
+    },
+    {
+      "name": "archived-report-preview-publish",
+      "status": "passed",
+      "jobId": "1",
+      "previewId": "1",
+      "publicationId": "1",
+      "publicationVersion": 1,
+      "digest": "0f54dc51731d94e771f5257865d5776243d2004f083dabbf9e424bc01a3a3d23",
+      "kind": "report",
+      "trust": "server-archive",
+      "checkedAt": "2026-11-23T18:49:37.221Z"
+    },
+    {
+      "name": "url-applied-project-reopen",
+      "status": "passed",
+      "assetVersion": "2",
+      "moduleId": "82000000-0000-4000-8000-000000000051",
+      "apiNames": [
+        "releaseSpecItems"
+      ],
+      "loadProblems": 0,
+      "checkedAt": "2026-11-23T18:51:10.788Z"
+    },
+    {
+      "name": "external-sharing-policy-denied-unconfigured-grant",
+      "status": "passed",
+      "httpStatus": 403,
+      "code": "grant_policy_disabled",
+      "checkedAt": "2026-11-23T18:51:10.802Z"
+    },
+    {
+      "name": "synthetic-scope-sharing-opt-in",
+      "status": "passed",
+      "scope": "workspace",
+      "revisionBefore": 0,
+      "revisionAfter": 1,
+      "checkedAt": "2026-11-23T18:51:10.837Z"
+    },
+    {
+      "name": "synthetic-scope-sharing-opt-in",
+      "status": "passed",
+      "scope": "project",
+      "revisionBefore": 0,
+      "revisionAfter": 1,
+      "checkedAt": "2026-11-23T18:51:10.851Z"
+    },
+    {
+      "name": "share-grant-read-rotate-revoke",
+      "status": "passed",
+      "publicationId": "1",
+      "grantId": "1",
+      "readStatus": 200,
+      "oldKeyStatusAfterRotate": 404,
+      "rotatedReadStatus": 200,
+      "revokedStatus": 410,
+      "checkedAt": "2026-11-23T18:51:10.993Z"
+    },
+    {
+      "name": "active-report-share",
+      "status": "passed",
+      "publicationId": "1",
+      "grantId": "2",
+      "publicUrl": "http://127.0.0.1:52209/s/qw6LfCEjIY1GWiS9D6HmOg",
+      "viewerStatus": 200,
+      "dataStatus": 200,
+      "expiresAt": 1795463471009,
+      "privateShareFile": "C:\\Users\\imini\\.codex\\worktrees\\v1-usability-recovery\\apicc\\local\\v1-usability\\sessions\\session-yqV4ge\\proof-report-share.txt",
+      "checkedAt": "2026-11-23T18:51:11.040Z"
+    },
+    {
+      "name": "real-409-retains-losing-renderer-draft",
+      "status": "passed",
+      "apiId": "11e68b7d-652c-8b38-ad7b-fbaa7823f0bf",
+      "moduleId": "82000000-0000-4000-8000-000000000051",
+      "assetVersionBefore": "2",
+      "assetVersionAfter": "3",
+      "loserPutStatuses": [
+        409
+      ],
+      "conflict": {
+        "status": "conflict",
+        "target": "releaseSpecItems",
+        "conflict": {
+          "reason": "same-field",
+          "area": "documentation",
+          "field": "documentation"
+        },
+        "details": {
+          "baseline": "外部定义版本 1\n\n外部规范列表",
+          "submitted": "Synthetic retained local draft 2026-11-23T18:53:26.273Z",
+          "current": "Synthetic remote documentation 2026-11-23T18:53:26.273Z"
+        }
+      },
+      "draftRetained": true,
+      "draftDirty": true,
+      "winningServerFieldPreserved": true,
+      "checkedAt": "2026-11-23T18:53:26.841Z"
+    }
+  ],
+  "errors": [],
+  "completedAt": "2026-11-23T18:53:26.841Z",
+  "probeCorrections": [
+    {
+      "message": "The URL specification contains one API; candidate added=2 counts other entities too. The reopen assertion now checks the actual source route.",
+      "original": "both imported URL APIs must persist\n\n1 !== 2\n"
+    }
+  ]
+}

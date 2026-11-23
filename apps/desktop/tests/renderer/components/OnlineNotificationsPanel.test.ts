@@ -14,6 +14,7 @@ import { scheduleContext as context, scheduleOptions, scheduleView } from '../..
 import { NotificationPageSchema } from '@apicc/execution/contract';
 import { NotificationDeliverySchema } from '@apicc/execution/contract';
 import OnlineDeliveryList from '../../../src/renderer/src/components/online/OnlineDeliveryList.vue';
+import type { OnlineJob } from '../../../src/shared/online/execution.js';
 enableAutoUnmount(afterEach);
 it.each([
   ['network-error','通知网络连接失败','Notification network connection failed'],['timeout','通知请求总时限已过','Notification request deadline exceeded'],
@@ -42,9 +43,11 @@ function fixture(crossProject = false, runInput?: (input: Record<string, any>) =
   const delivery = JSON.parse(readFileSync(resolve('../../server/src/test/resources/notifications/history.json'), 'utf8')).items[0].deliveries[0];
   const response = NotificationPageSchema.parse({ ...page, items: page.items.map((item: any) => ({ ...item, workspaceId: '11', projectId: '33', link: '/workspaces/11/projects/33/schedules/' + item.scheduleId, notificationState: 'failed', deliveries: [delivery] })) });
   const calls: Array<Record<string, any>> = [];
+  let remoteJobs: OnlineJob[] = [];
   let listGate: Promise<void> | undefined;
   const api = { assertionOperators: async () => [], onlineExecution: async (input: Record<string, any>) => {
     calls.push(input);
+    if (input.operation === 'list') return remoteJobs;
     if (runInput && (input.operation === 'run' || input.operation === 'report')) return runInput(input);
     if (input.operation === 'status') return {jobId:'701',executionId:'702',agentId:'5',state:'running',cancelState:'none',executionReleased:false,canCancel:false,view:'active-status',scope:input.context.scope};
     return [];
@@ -61,7 +64,7 @@ function fixture(crossProject = false, runInput?: (input: Record<string, any>) =
   execution.view = { project, problems: [], assets: { ...context.scope, format: 'contract-files-v1', contractProjectId: project.id, version: '1', manifestHash: 'a'.repeat(64), files: [] } };
   const adapter = createOnlineProjectAdapter(execution, api, () => true, () => true);
   const { i18n } = createI18nInstance(); i18n.global.locale.value = 'zh-CN';
-  return { online, execution, i18n, calls, delayList(promise: Promise<void>) { listGate = promise; }, view: mount(OnlineProjectAssets, { props: { online, adapter, localProjects: [], view: 'run', openProject: async (ws:string,id:string) => {
+  return { online, execution, i18n, calls, setRemoteJobs(jobs: OnlineJob[]) { remoteJobs = jobs; }, delayList(promise: Promise<void>) { listGate = promise; }, view: mount(OnlineProjectAssets, { props: { online, adapter, localProjects: [], view: 'run', openProject: async (ws:string,id:string) => {
     calls.push({operation:'switch-tab',workspaceId:ws,projectId:id});
     if (!crossProject || ws !== context.scope.workspaceId || !['33','44'].includes(id)) return false;
     execution.activate({...context,scope:{...context.scope,projectId:id}});
@@ -93,8 +96,8 @@ it("preserves the explicit record list when leaving and returning to Run", async
   try {
     const job = { jobId: '701', executionId: '702', agentId: '5', state: 'running', cancelState: 'none', executionReleased: false,
       canCancel: false, view: 'active-status', scope: f.execution.context!.scope } as const;
-    f.execution.jobs = [job];
-    await f.view.get('[data-testid="run-pane-records"]').trigger("click");
+    f.setRemoteJobs([job]);
+    await f.view.get('[data-testid="run-pane-records"]').trigger("click"); await flushPromises();
     await f.view.get('[data-record="5/701/702"]').trigger("click");
     const back = () => f.view.findAll(".record-detail button").find(button => button.text() === "返回列表");
     expect(back()).toBeDefined();

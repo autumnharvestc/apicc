@@ -2,7 +2,7 @@ import { reactive, shallowReactive } from "vue";
 import type { ApiRequest, ComponentAsset, ModelAsset } from "@apicc/core";
 
 export interface ModelDraft { baseline: string; value: ModelAsset }
-export interface ComponentDraft { baseline: string; text: string }
+export interface ComponentDraft { baseline: string; text: string; value?: ComponentAsset }
 export interface AssetControlDraft { value: string; error: string }
 export interface AssetControlDraftOwner { controlDrafts?: Record<string, AssetControlDraft> }
 export interface ProjectAssetDrafts {
@@ -11,6 +11,7 @@ export interface ProjectAssetDrafts {
   controlDrafts: Record<string, AssetControlDraft>;
   selectedModelId: string;
   selectedComponentKey: string;
+  activeSection?: "models" | "components";
 }
 
 export const assetDraftText = (asset: ModelAsset | ComponentAsset) => JSON.stringify(asset, null, 2);
@@ -20,7 +21,9 @@ export function createProjectAssetDrafts(): ProjectAssetDrafts {
   // Keep that boundary so rendering a large schema does not recursively proxy it.
   return shallowReactive({
     models: shallowReactive(new Map<string, ModelDraft>()),
-    components: reactive(new Map<string, ComponentDraft>()),
+    // Vue's recursive UnwrapRef type cannot expand recursive SchemaNode unions.
+    // The runtime Map still proxies both the draft text and its working copy.
+    components: reactive(new Map<string, unknown>()) as Map<string, ComponentDraft>,
     controlDrafts: reactive({} as Record<string, AssetControlDraft>),
     selectedModelId: "", selectedComponentKey: "",
   });

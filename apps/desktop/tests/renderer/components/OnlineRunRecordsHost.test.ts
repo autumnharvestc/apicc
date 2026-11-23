@@ -1,0 +1,66 @@
+// @vitest-environment jsdom
+import {afterEach,expect,it,vi} from 'vitest';
+import {enableAutoUnmount,flushPromises,mount} from '@vue/test-utils';
+import {ContractWorkspaceSchema} from '@apicc/core/schema';
+import {workspaceFixture} from '../../../../../packages/core/tests/helpers/contractFixtures.js';
+import {createMemoryApi} from '../../../src/renderer/src/api/memory.js';
+import {createOnlineStore} from '../../../src/renderer/src/stores/online.js';
+import {createOnlineProjectAdapter} from '../../../src/renderer/src/stores/onlineProjectAdapter.js';
+import {createI18nInstance} from '../../../src/renderer/src/i18n/index.js';
+import OnlineRunRecordsHost from '../../../src/renderer/src/components/online/OnlineRunRecordsHost.vue';
+import type {FullOnlineJob,OnlineExecutionContext,OnlineExecutionInput} from '../../../src/shared/online/execution.js';
+enableAutoUnmount(afterEach);
+const context:OnlineExecutionContext={serverId:'https://control.test/api/v1',ownerId:'7',scope:{workspaceId:'11',groupId:'22',projectId:'33'}};
+function job(id:string,owner=context):FullOnlineJob{return {jobId:id,executionId:String(Number(id)+1),agentId:'5',state:'ended',cancelState:'none',executionReleased:true,reportState:'archived',task:{protocolVersion:1,jobId:id,executionId:String(Number(id)+1),scope:owner.scope,submittedByUserId:owner.ownerId,contractProjectId:'00000000-0000-4000-8000-000000000018',snapshotId:'66',manifestHash:'a'.repeat(64),target:{kind:'workflow',workflowId:'00000000-0000-4000-8000-000000000091'},policyVersion:'0',requiredCoreBuildId:'b'.repeat(64),scriptPlanDigest:'c'.repeat(64),executionProfile:'no-script',runtimeCompatibilityId:'recorded-agent-runtime',dispatchKind:'dedicated-task',requiredCapabilities:['task:workflow']}};}
+function fixture(list:(input:Extract<OnlineExecutionInput,{operation:'list'}>)=>Promise<FullOnlineJob[]>){
+  const api=createMemoryApi(),calls:OnlineExecutionInput[]=[];
+  api.onlineExecution=async input=>{calls.push(input);if(input.operation==='list')return list(input);throw Error(`unexpected ${input.operation}`);};
+  const online=createOnlineStore({api,storage:sessionStorage}),execution=online.execution;
+  execution.activate(context);execution.setVisible(true);
+  const project=ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+  execution.project=project;execution.saved=JSON.stringify(project);
+  execution.view={project,problems:[],assets:{...context.scope,format:'contract-files-v1',contractProjectId:project.id,version:'1',manifestHash:'a'.repeat(64),files:[]}};
+  const adapter=createOnlineProjectAdapter(execution,api,()=>false,()=>false);
+  const {i18n}=createI18nInstance();i18n.global.locale.value='zh-CN';
+  const view=mount(OnlineRunRecordsHost,{props:{online,adapter,pane:'launch',reportError:vi.fn()},global:{plugins:[i18n],stubs:{OnlineRunLaunch:true,OnlineExecutionPanel:true,OnlineSchedulesPanel:true,OnlineNotificationsPanel:true}}});
+  return {view,online,execution,adapter,calls,i18n,stop(){execution.setVisible(false);adapter.stop();}};
+}
+it('discovers new server tasks once when entering or returning to records even while the launch location is local',async()=>{
+  let remote:FullOnlineJob[]=[];
+  const f=fixture(async()=>remote);
+  try{
+    await f.execution.refresh();expect(f.execution.jobs).toHaveLength(0);
+    remote=[job('101')];
+    await f.view.setProps({pane:'records'});await flushPromises();
+    expect(f.execution.location.kind).toBe('local');
+    expect(f.view.find('[data-record="5/101/102"]').exists()).toBe(true);
+    expect(f.calls.filter(row=>row.operation==='list')).toHaveLength(2);
+    await f.view.setProps({pane:'launch'});remote=[job('201')];await f.view.setProps({pane:'records'});await flushPromises();
+    expect(f.view.find('[data-record="5/201/202"]').exists()).toBe(true);
+    await f.view.setProps({active:false});remote=[job('301')];await f.view.setProps({active:true});await flushPromises();
+    expect(f.view.find('[data-record="5/301/302"]').exists()).toBe(true);
+    expect(f.calls.filter(row=>row.operation==='list')).toHaveLength(4);
+    expect(f.calls.every(row=>row.operation==='list'&&row.limit===20)).toBe(true);
+  }finally{f.stop();}
+});
+it('ignores a previous project response and shows local and agent record sources without inferring an old agent name',async()=>{
+  let release!:(jobs:FullOnlineJob[])=>void;
+  const next={...context,scope:{...context.scope,projectId:'44'}};
+  const f=fixture(async input=>input.context.scope.projectId==='33'?new Promise(resolve=>{release=resolve;}):[job('201',next)]);
+  try{
+    await f.view.setProps({pane:'records'});await flushPromises();
+    f.execution.activate(next);await flushPromises();
+    release([job('101')]);await flushPromises();
+    expect(f.execution.jobs.map(row=>row.jobId)).toEqual(['201']);
+    expect(f.view.find('[data-record="5/101/102"]').exists()).toBe(false);
+    f.execution.submissions=[{context:next,runId:'local-run',submittedAt:'2030-01-01T00:00:00.000Z',target:{kind:'workflow'},targetName:'Local workflow',location:{kind:'local'},pending:false,error:''}];
+    await flushPromises();
+    expect(f.view.get('[data-record="5/201/202"] .record-location').text()).toContain('代理');
+    expect(f.view.get('[data-record="5/201/202"] .record-location').text()).toContain('5');
+    expect(f.view.get('[data-record="local-run"] .record-location').text()).toBe('本机');
+    f.execution.agents={agents:[{id:'5',name:'Current Linux agent'}]} as never;await flushPromises();
+    expect(f.view.get('[data-record="5/201/202"] .record-location').text()).toContain('Current Linux agent（当前名称）');
+    expect(f.view.get('[data-record="5/201/202"] .record-location').attributes('title')).toBe(f.view.get('[data-record="5/201/202"] .record-location').text());
+    expect(f.calls).toHaveLength(2);
+  }finally{f.stop();}
+});
