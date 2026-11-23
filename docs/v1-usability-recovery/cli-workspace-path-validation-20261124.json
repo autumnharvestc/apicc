@@ -1,0 +1,78 @@
+{
+  "checkedAt": "2026-11-23T19:58:10.889Z",
+  "sourceChanges": [
+    "packages/cli/src/main.ts",
+    "packages/cli/tests/workspace-paths.test.ts"
+  ],
+  "initialRealFailure": {
+    "entry": "D:/workspace/project-sub/resource/V1-usability-20261124/apicc-cli.cmd",
+    "cwd": "D:/workspace/project-sub/resource/V1-usability-20261124",
+    "argv": [
+      "validate",
+      "workspace-template"
+    ],
+    "exitCode": 1,
+    "error": "Workspace root must be an absolute path",
+    "origin": "Core storage/writeJournal assertAbsoluteRoot"
+  },
+  "fix": {
+    "boundary": "CLI filesystem workspace input resolve",
+    "sites": [
+      "validate root argument",
+      "findWorkspaceRoot starting directory",
+      "legacy stress-worker --workspace argument"
+    ],
+    "coreChanged": false,
+    "unchangedNeighborPaths": [
+      "debug --root already resolves and canonicalizes",
+      "MCP localSource already canonicalizes via realpathSync"
+    ]
+  },
+  "verification": {
+    "targetedTestFile": "packages/cli/tests/workspace-paths.test.ts",
+    "failedBefore": 4,
+    "passedAfter": 6,
+    "checks": [
+      "validate relative workspace path with spaces",
+      "validate absolute workspace path",
+      "validate current workspace dot",
+      "discover absolute workspace from relative nested start",
+      "legacy worker relative root with actual HTTP saved case",
+      "existing relative debug HTTP and MCP scoped project read"
+    ],
+    "cliBuild": "passed",
+    "cliIncludingTestsTypecheck": "passed",
+    "diffCheck": "passed",
+    "freshProductionEntry": [
+      {
+        "node": "D:/workspace/project-sub/resource/V1-usability-20261124/cli-portable/node.exe",
+        "entry": "packages/cli/dist/bin.js",
+        "cwd": "D:/workspace/project-sub/resource/V1-usability-20261124",
+        "argv": [
+          "--no-plugins",
+          "validate",
+          "workspace-template"
+        ],
+        "exitCode": 0
+      },
+      {
+        "node": "D:/workspace/project-sub/resource/V1-usability-20261124/cli-portable/node.exe",
+        "entry": "packages/cli/dist/bin.js",
+        "cwd": "D:/workspace/project-sub/resource/V1-usability-20261124/workspace-template",
+        "argv": [
+          "--no-plugins",
+          "validate",
+          "."
+        ],
+        "exitCode": 0
+      }
+    ]
+  },
+  "artifacts": {
+    "freshCliMainSha256": "0df11e35b160ecb9047b11f085954a052f3fe4944508a5aa74dbb8ede16b213a",
+    "resourceCliMainSha256": "9cfbf55929bf7ab7b32da4cd84c4ca38d5381cce1405cc05656f200e44fd049b",
+    "resourceReplaced": false
+  },
+  "fullSuiteRun": false,
+  "committed": false
+}

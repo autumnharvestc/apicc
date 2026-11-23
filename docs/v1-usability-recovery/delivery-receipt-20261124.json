@@ -1,0 +1,55 @@
+{
+  "formatVersion": 1,
+  "createdAt": "2026-11-23T20:01:51.111Z",
+  "kind": "usable-version-recovery-acceptance-candidate",
+  "desktopSourceCommit": "8f1ef5976d1dfc630e951ff3e8651ea9e5f74f6d",
+  "cliSourceCommit": "4fcfd9749b51a8fcbac757e632f0238471fd5b1d",
+  "coreBuildId": "b64676aeb1e6688c3d3487b466313bd1559a6f4a5165f3f03f19e9173c3af47d",
+  "platform": "Windows x64",
+  "cliNode": "22.19.0",
+  "desktopAsarSha256": "880d9c6702440dc7da11da8edd908f60df446473497b143a07b289a38a9c12e5",
+  "cliMainSha256": "0df11e35b160ecb9047b11f085954a052f3fe4944508a5aa74dbb8ede16b213a",
+  "images": [
+    {
+      "tag": "apicc-server:v1-recovery-20261124",
+      "id": "sha256:8237e272b10ab94ee6ccc84e4c396e9ae6a40b6a1c75d3d15189905ddc708afa"
+    },
+    {
+      "tag": "apicc-runner-agent:v1-recovery-20261124",
+      "id": "sha256:3b1a1d25af978e2ce961a0da9b3548a514aeffe4d42b09e5c005a8a256b3d954"
+    },
+    {
+      "tag": "apicc-collaboration:v1-recovery-20261124",
+      "id": "sha256:4041355eeab12ad68c375ea1372109c41f76dde1d1c4348ddc2794b610499970"
+    }
+  ],
+  "verification": {
+    "affectedTests": true,
+    "independentReview": true,
+    "realServiceAndAgent": true,
+    "localStressAndBaselineCli": true,
+    "deliveryPackageSmoke": true,
+    "deliveryServiceStartup": true,
+    "localAndOnlineReadOnlyMcp": true,
+    "fullLocalGate": false,
+    "remoteCi": false
+  },
+  "limitations": [
+    "debug history is read-only; no restore-to-edit or replay",
+    "single evidence-row rerun publication retains an existing limitation",
+    "no PostgreSQL/MySQL migration; current server database remains H2",
+    "not every existing page/protocol combination was manually clicked"
+  ],
+  "resourceDirectory": "D:\\workspace\\project-sub\\resource\\V1-usability-20261124",
+  "manifestFiles": 11151,
+  "screenshots": [
+    "final-local-component-form.png",
+    "final-local-test.png",
+    "final-online-persistent-response.png",
+    "final-online-records-time.png",
+    "final-online-schedule-dark-en.png",
+    "final-online-schedule-preview.png",
+    "final-online-stress-report.png",
+    "final-online-test.png"
+  ]
+}

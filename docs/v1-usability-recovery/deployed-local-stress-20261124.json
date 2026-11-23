@@ -1,0 +1,337 @@
+{
+  "startedAt": "2026-11-23T19:47:19.169Z",
+  "entry": "portable apicc-cli.cmd run-stress-plan; production CLI, not UI",
+  "workspace": "C:\\Users\\imini\\.codex\\worktrees\\v1-usability-recovery\\apicc\\local\\v1-usability\\sessions\\session-yqV4ge\\workspace",
+  "projectPath": "groups/82000000-0000-4000-8000-000000000002/projects/82000000-0000-4000-8000-000000000003",
+  "projectId": "82000000-0000-4000-8000-000000000003",
+  "savedPlanId": "workflow-tiny-smoke",
+  "savedPlanName": "两轮订单链路",
+  "definitionRevision": "2a35dc50132d03f23d9b4f96af811476ff9a834d97b433ba0bc3ee8494d14584",
+  "planDigest": "a720734d2aa4f4ec3be053f03e6473fec1c49dc2d63b1f387ddfff410bec91b3",
+  "projectYamlBeforeHash": "d3fd215ea541f1e11859935ec337e5933f5bd17a980384fdebdd3b07fb46fe16",
+  "environmentId": "82000000-0000-4000-8000-000000000004",
+  "confirmedTargetOrigin": "http://127.0.0.1:56617",
+  "planFile": "C:\\Users\\imini\\.codex\\worktrees\\v1-usability-recovery\\apicc\\local\\v1-usability\\deployed-local-plan.json",
+  "savedPlan": {
+    "formatVersion": 1,
+    "id": "workflow-tiny-smoke",
+    "name": "两轮订单链路",
+    "updatedAt": 0,
+    "plan": {
+      "formatVersion": 1,
+      "target": {
+        "kind": "workflow",
+        "workflowId": "82000000-0000-4000-8000-000000000022"
+      },
+      "load": {
+        "kind": "constant-vus",
+        "vus": 1
+      },
+      "maxVus": 1,
+      "termination": {
+        "maxIterations": 2
+      },
+      "warmupMs": 0,
+      "thinkTimeMs": 0,
+      "pacingMs": 0,
+      "gracefulStopMs": 500,
+      "maxRequestConcurrency": 1,
+      "maxRps": 5,
+      "environmentId": "82000000-0000-4000-8000-000000000004",
+      "connectionMode": "pooled"
+    }
+  },
+  "checks": [
+    {
+      "name": "baseline",
+      "status": "passed",
+      "runId": "a5391374-6ef9-4c2d-ae8f-f4f98aa27a3a",
+      "reportFile": "C:\\Users\\imini\\.codex\\worktrees\\v1-usability-recovery\\apicc\\local\\v1-usability\\local-stress-baseline\\stress-plan-a5391374-6ef9-4c2d-ae8f-f4f98aa27a3a.json",
+      "iterations": {
+        "planned": 2,
+        "started": 2,
+        "completed": 2,
+        "passed": 2,
+        "failed": 0,
+        "aborted": 0,
+        "dropped": 0,
+        "latency": {
+          "availability": "available",
+          "value": {
+            "min": 17.813400000333786,
+            "avg": 31.462899999693036,
+            "max": 45.112399999052286,
+            "p50": 17.813400000333786,
+            "p90": 45.112399999052286,
+            "p95": 45.112399999052286,
+            "p99": 45.112399999052286
+          }
+        },
+        "startDelay": {
+          "availability": "available",
+          "value": {
+            "min": 0.004300002008676529,
+            "avg": 0.057350000366568565,
+            "max": 0.1103999987244606,
+            "p50": 0.004300002008676529,
+            "p90": 0.1103999987244606,
+            "p95": 0.1103999987244606,
+            "p99": 0.1103999987244606
+          }
+        }
+      },
+      "requests": {
+        "started": 4,
+        "completed": 4,
+        "eligibleCompleted": 4,
+        "failed": 0
+      },
+      "safety": {
+        "targetOrigins": [
+          {
+            "origin": "http://127.0.0.1:56617",
+            "confirmation": "explicit",
+            "policy": "none",
+            "loopback": true,
+            "appliedPolicy": {
+              "trustedOrigins": [],
+              "deniedOrigins": []
+            }
+          }
+        ],
+        "availability": "available",
+        "run": {
+          "requestedConcurrency": 1,
+          "effectiveConcurrency": 1,
+          "requestedMaxRps": 5,
+          "effectiveMaxRps": 5,
+          "connectionMode": "pooled"
+        }
+      },
+      "completeness": {
+        "execution": {
+          "complete": true,
+          "reasons": []
+        },
+        "metrics": {
+          "complete": true,
+          "reasons": []
+        },
+        "load": {
+          "complete": true,
+          "reasons": []
+        }
+      },
+      "verdict": {
+        "passed": true,
+        "violations": [],
+        "status": "passed"
+      }
+    },
+    {
+      "name": "candidate",
+      "status": "passed",
+      "runId": "7f9b2332-b2f0-420f-a35a-ab616c982b04",
+      "reportFile": "C:\\Users\\imini\\.codex\\worktrees\\v1-usability-recovery\\apicc\\local\\v1-usability\\local-stress-candidate\\stress-plan-7f9b2332-b2f0-420f-a35a-ab616c982b04.json",
+      "iterations": {
+        "planned": 2,
+        "started": 2,
+        "completed": 2,
+        "passed": 2,
+        "failed": 0,
+        "aborted": 0,
+        "dropped": 0,
+        "latency": {
+          "availability": "available",
+          "value": {
+            "min": 14.723999999463558,
+            "avg": 37.372999999672174,
+            "max": 60.02199999988079,
+            "p50": 14.723999999463558,
+            "p90": 60.02199999988079,
+            "p95": 60.02199999988079,
+            "p99": 60.02199999988079
+          }
+        },
+        "startDelay": {
+          "availability": "available",
+          "value": {
+            "min": 0.007100000977516174,
+            "avg": 0.08324999921023846,
+            "max": 0.15939999744296074,
+            "p50": 0.007100000977516174,
+            "p90": 0.15939999744296074,
+            "p95": 0.15939999744296074,
+            "p99": 0.15939999744296074
+          }
+        }
+      },
+      "requests": {
+        "started": 4,
+        "completed": 4,
+        "eligibleCompleted": 4,
+        "failed": 0
+      },
+      "safety": {
+        "targetOrigins": [
+          {
+            "origin": "http://127.0.0.1:56617",
+            "confirmation": "explicit",
+            "policy": "none",
+            "loopback": true,
+            "appliedPolicy": {
+              "trustedOrigins": [],
+              "deniedOrigins": []
+            }
+          }
+        ],
+        "availability": "available",
+        "run": {
+          "requestedConcurrency": 1,
+          "effectiveConcurrency": 1,
+          "requestedMaxRps": 5,
+          "effectiveMaxRps": 5,
+          "connectionMode": "pooled"
+        }
+      },
+      "completeness": {
+        "execution": {
+          "complete": true,
+          "reasons": []
+        },
+        "metrics": {
+          "complete": true,
+          "reasons": []
+        },
+        "load": {
+          "complete": true,
+          "reasons": []
+        }
+      },
+      "verdict": {
+        "passed": true,
+        "violations": [],
+        "status": "passed"
+      }
+    }
+  ],
+  "errors": [],
+  "comparison": {
+    "directlyComparable": true,
+    "mismatches": [],
+    "notices": [
+      "environment-definition-not-compared"
+    ],
+    "metrics": {
+      "rps": {
+        "base": 62.36873330996322,
+        "candidate": 52.2905892626341,
+        "absolute": -10.078144047329118,
+        "relative": -0.16158968624939454
+      },
+      "p95Ms": {
+        "base": 15.290700000000015,
+        "candidate": 20.4862999999998,
+        "absolute": 5.195599999999786,
+        "relative": 0.3397882372945503
+      },
+      "errorRate": {
+        "base": 0,
+        "candidate": 0,
+        "absolute": 0,
+        "relative": null
+      },
+      "iterationsCompleted": {
+        "base": 2,
+        "candidate": 2,
+        "absolute": 0,
+        "relative": 0
+      },
+      "iterationP95Ms": {
+        "base": 45.112399999052286,
+        "candidate": 60.02199999988079,
+        "absolute": 14.909600000828505,
+        "relative": 0.3304989315829289
+      },
+      "dropped": {
+        "base": 0,
+        "candidate": 0,
+        "absolute": 0,
+        "relative": null
+      }
+    }
+  },
+  "html": {
+    "file": "C:\\Users\\imini\\.codex\\worktrees\\v1-usability-recovery\\apicc\\local\\v1-usability\\deployed-local-stress-comparison.html",
+    "bytes": 71988,
+    "selfContained": true
+  },
+  "transportObservations": [
+    {
+      "at": "2026-11-23T19:47:28.314Z",
+      "location": "桌面本机",
+      "method": "POST",
+      "path": "/orders",
+      "status": "201",
+      "orderId": "ORD-1005"
+    },
+    {
+      "at": "2026-11-23T19:47:28.328Z",
+      "location": "桌面本机",
+      "method": "GET",
+      "path": "/orders/ORD-1005",
+      "status": "200",
+      "orderId": "ORD-1005"
+    },
+    {
+      "at": "2026-11-23T19:47:28.338Z",
+      "location": "桌面本机",
+      "method": "POST",
+      "path": "/orders",
+      "status": "201",
+      "orderId": "ORD-1006"
+    },
+    {
+      "at": "2026-11-23T19:47:28.347Z",
+      "location": "桌面本机",
+      "method": "GET",
+      "path": "/orders/ORD-1006",
+      "status": "200",
+      "orderId": "ORD-1006"
+    },
+    {
+      "at": "2026-11-23T19:47:44.626Z",
+      "location": "桌面本机",
+      "method": "POST",
+      "path": "/orders",
+      "status": "201",
+      "orderId": "ORD-1007"
+    },
+    {
+      "at": "2026-11-23T19:47:44.643Z",
+      "location": "桌面本机",
+      "method": "GET",
+      "path": "/orders/ORD-1007",
+      "status": "200",
+      "orderId": "ORD-1007"
+    },
+    {
+      "at": "2026-11-23T19:47:44.654Z",
+      "location": "桌面本机",
+      "method": "POST",
+      "path": "/orders",
+      "status": "201",
+      "orderId": "ORD-1008"
+    },
+    {
+      "at": "2026-11-23T19:47:44.661Z",
+      "location": "桌面本机",
+      "method": "GET",
+      "path": "/orders/ORD-1008",
+      "status": "200",
+      "orderId": "ORD-1008"
+    }
+  ],
+  "projectYamlAfterHash": "d3fd215ea541f1e11859935ec337e5933f5bd17a980384fdebdd3b07fb46fe16",
+  "finishedAt": "2026-11-23T19:47:45.966Z"
+}

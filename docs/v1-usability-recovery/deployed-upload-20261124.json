@@ -1,0 +1,105 @@
+{
+  "startedAt": "2026-11-23T19:38:33.503Z",
+  "control": "https://127.0.0.1:52230",
+  "scope": {
+    "workspaceId": "1",
+    "groupId": "1",
+    "projectId": "1"
+  },
+  "agentId": "1",
+  "coverage": "production member material upload + formal API save + fixed material prepare/start/report; no UI claim",
+  "steps": [
+    {
+      "name": "member-upload-fixed-attachment",
+      "status": "passed",
+      "refId": "deployed-upload-file",
+      "version": "1",
+      "hash": "4997a199c5496385a2e52f8cdd68eddf429759df971498bb9abd3b145a45933d",
+      "size": 29,
+      "kind": "file",
+      "logicalPath": "fixtures/upload.txt",
+      "at": "2026-11-23T19:38:33.620Z"
+    },
+    {
+      "name": "formal-saved-multipart-reference",
+      "status": "passed",
+      "assetVersion": "4",
+      "manifestHash": "42321bb7e70790741642d60d2c05bb9d83ba1248bc994db8a4532ed0ece7f209",
+      "apiId": "82000000-0000-4000-8000-000000000035",
+      "logicalPath": "fixtures/upload.txt",
+      "fields": [
+        "note",
+        "file"
+      ],
+      "at": "2026-11-23T19:38:33.864Z"
+    },
+    {
+      "name": "fixed-material-member-preparation",
+      "status": "passed",
+      "snapshotId": "18",
+      "manifestHash": "42321bb7e70790741642d60d2c05bb9d83ba1248bc994db8a4532ed0ece7f209",
+      "environmentId": "82000000-0000-4000-8000-000000000006",
+      "attachments": [
+        {
+          "refId": "deployed-upload-file",
+          "version": "1",
+          "hash": "4997a199c5496385a2e52f8cdd68eddf429759df971498bb9abd3b145a45933d"
+        }
+      ],
+      "attachmentPaths": {
+        "fixtures/upload.txt": {
+          "refId": "deployed-upload-file",
+          "version": "1",
+          "hash": "4997a199c5496385a2e52f8cdd68eddf429759df971498bb9abd3b145a45933d"
+        }
+      },
+      "at": "2026-11-23T19:38:33.976Z"
+    },
+    {
+      "name": "real-agent-multipart-file-and-text-received",
+      "status": "passed",
+      "jobId": "43",
+      "executionId": "44",
+      "executionReleased": true,
+      "verdict": "passed",
+      "statusCode": 200,
+      "received": {
+        "fileSeen": true,
+        "textSeen": true
+      },
+      "requestFile": {
+        "kind": "file",
+        "name": "file",
+        "filename": "upload.txt",
+        "contentType": "text/plain",
+        "source": "local-file",
+        "metadataAvailable": true,
+        "capturedFilename": "upload.txt",
+        "capturedSizeBytes": 29,
+        "effectiveFilename": "upload.txt"
+      },
+      "requestText": {
+        "kind": "text",
+        "name": "note",
+        "value": "fixture-note",
+        "truncated": false
+      },
+      "bodyTransfer": {
+        "fileBytesRead": 29,
+        "transportEncodedBytesWritten": 340,
+        "complete": true
+      },
+      "transport": {
+        "at": "2026-11-23T19:38:34.875Z",
+        "location": "Linux 代理",
+        "method": "POST",
+        "path": "/upload",
+        "status": "200"
+      },
+      "reportFile": "local/v1-usability/deployed-upload-report.json",
+      "at": "2026-11-23T19:38:35.298Z"
+    }
+  ],
+  "errors": [],
+  "finishedAt": "2026-11-23T19:38:35.299Z"
+}

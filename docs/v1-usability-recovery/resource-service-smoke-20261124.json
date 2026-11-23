@@ -1,0 +1,16 @@
+{
+  "checkedAt": "2026-11-23T19:47:49.092Z",
+  "kind": "actual-delivery-resource-startup",
+  "server": "apicc-server:v1-recovery-20261124",
+  "agent": "apicc-runner-agent:v1-recovery-20261124",
+  "agentApplied": true,
+  "assetFormat": "contract-files-v1",
+  "assetFiles": 61,
+  "sourceKinds": [
+    "url",
+    "git-https",
+    "git-ssh"
+  ],
+  "coreBuildId": "b64676aeb1e6688c3d3487b466313bd1559a6f4a5165f3f03f19e9173c3af47d",
+  "credentialsIncludedInEvidence": false
+}

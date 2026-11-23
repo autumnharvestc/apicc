@@ -1,0 +1,109 @@
+{
+  "startedAt": "2026-11-23T19:03:21.403Z",
+  "control": "https://127.0.0.1:52230",
+  "scope": {
+    "workspaceId": "1",
+    "groupId": "1",
+    "projectId": "1"
+  },
+  "agentId": "1",
+  "kind": "member-client-real-protocol-not-ui",
+  "checks": [
+    {
+      "name": "GraphQL 查询",
+      "status": "passed",
+      "jobId": "34",
+      "executionId": "35",
+      "environmentId": "82000000-0000-4000-8000-000000000006",
+      "snapshotId": "15",
+      "savedAssetVersion": "3",
+      "reportFile": "local/v1-usability/deployed-protocol-graphql-report.json",
+      "protocol": "http-graphql",
+      "method": "POST",
+      "url": "http://workflow-mock:8789/graphql",
+      "statusCode": 200,
+      "sentOperation": "Validate",
+      "sentVariables": {
+        "item": "alpha"
+      },
+      "response": {
+        "data": {
+          "item": {
+            "id": "alpha"
+          }
+        }
+      }
+    },
+    {
+      "name": "SOAP 回显",
+      "status": "passed",
+      "jobId": "37",
+      "executionId": "38",
+      "environmentId": "82000000-0000-4000-8000-000000000006",
+      "snapshotId": "16",
+      "savedAssetVersion": null,
+      "reportFile": "local/v1-usability/deployed-protocol-soap-report.json",
+      "protocol": "soap",
+      "savedMethod": "POST",
+      "savedPath": "/soap",
+      "statusCode": 200,
+      "soapAction": "releaseFixture",
+      "response": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body><Verified>release-check</Verified></soap:Body></soap:Envelope>",
+      "observation": "legacy-text",
+      "outboundRequestEvidenceAvailable": false,
+      "verification": "The synthetic SOAP endpoint returns Verified only when the received envelope marker and SOAPAction both match."
+    },
+    {
+      "name": "WebSocket 文本回显",
+      "status": "passed",
+      "jobId": "40",
+      "executionId": "41",
+      "environmentId": "82000000-0000-4000-8000-000000000006",
+      "snapshotId": "17",
+      "savedAssetVersion": "3",
+      "reportFile": "local/v1-usability/deployed-protocol-websocket-report.json",
+      "protocol": "websocket",
+      "statusCode": 101,
+      "sentMessage": "release-check",
+      "receivedFrame": "echo: release-check"
+    }
+  ],
+  "errors": [],
+  "upload": {
+    "status": "not-run",
+    "reason": "Saved upload API has no file body or material reference; no new fixture was created.",
+    "existingAttachmentCount": 0,
+    "savedBodyKind": "none"
+  },
+  "resolvedHarnessErrors": [
+    {
+      "name": "TypeError",
+      "message": "Cannot read properties of undefined (reading 'body')",
+      "stack": "TypeError: Cannot read properties of undefined (reading 'body')\n    at file:///C:/Users/imini/.codex/worktrees/v1-usability-recovery/apicc/local/v1-usability/deployed-protocols.mjs:43:35\n    at run (file:///C:/Users/imini/.codex/worktrees/v1-usability-recovery/apicc/local/v1-usability/deployed-protocols.mjs:29:17)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async file:///C:/Users/imini/.codex/worktrees/v1-usability-recovery/apicc/local/v1-usability/deployed-protocols.mjs:39:3"
+    }
+  ],
+  "finishedAt": "2026-11-23T19:04:36.198Z",
+  "transportObservations": [
+    {
+      "at": "2026-11-23T19:03:22.434Z",
+      "location": "Linux 代理",
+      "method": "POST",
+      "path": "/graphql",
+      "status": "200"
+    },
+    {
+      "at": "2026-11-23T19:03:22.984Z",
+      "location": "Linux 代理",
+      "method": "POST",
+      "path": "/soap",
+      "status": "200"
+    },
+    {
+      "at": "2026-11-23T19:04:10.899Z",
+      "location": "Linux 代理",
+      "method": "WEBSOCKET",
+      "path": "/ws-echo",
+      "status": "101"
+    }
+  ]
+}
