@@ -1214,6 +1214,74 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     } finally { fixture.dispose(); }
   });
 
+  it.each([true, false])('does not flash the API picker during online reentry (retained editor: %s)', async retained => {
+    const fixture = await mountOnlineRequestApp();
+    const { wrapper, online, tabs, firstPath } = fixture;
+    const onlineTabId = tabs.activeTabId!;
+    const original = failingApi.onlineExecution;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let waiting = false;
+    try {
+      await openLocalDir(wrapper);
+      if (!retained) delete online.sessions['11']!.buffers[firstPath];
+      failingApi.onlineExecution = async input => {
+        if (input.operation === 'agents') { waiting = true; await gate; }
+        return original(input);
+      };
+      await tabs.activateTab(onlineTabId);
+      await vi.waitFor(() => expect(waiting).toBe(true));
+      await flushPromises();
+      expect(online.execution.busy).toBe(true);
+      expect(wrapper.find('.api-picker').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="online-project-api-empty"]').exists()).toBe(false);
+      if (retained) {
+        expect(online.editorPath).toBe(firstPath);
+        expect(wrapper.get('[data-testid="online-editor-name"]').element).toHaveProperty('value', 'First request');
+      } else {
+        expect(wrapper.find('[data-testid="online-project-api-loading"]').exists()).toBe(true);
+        expect(wrapper.find('[data-testid="online-api-editor"]').exists()).toBe(false);
+      }
+      expect(wrapper.get('[data-testid="online-project-assets"]').attributes('aria-busy')).toBe('true');
+      release(); await flushPromises();
+      await vi.waitFor(() => expect(online.execution.busy).toBe(false));
+      expect(online.editorPath).toBe(firstPath);
+      expect(wrapper.get('[data-testid="online-editor-name"]').element).toHaveProperty('value', 'First request');
+      expect(wrapper.get('[data-testid="online-project-assets"]').attributes('aria-busy')).toBe('false');
+    } finally { release(); failingApi.onlineExecution = original; fixture.dispose(); }
+  });
+
+  it('does not let an older online activation release a newer pending editor refresh', async () => {
+    const fixture = await mountOnlineRequestApp();
+    const { wrapper, online, tabs, firstPath } = fixture;
+    const onlineTabId = tabs.activeTabId!;
+    const original = failingApi.onlineExecution;
+    const releases: Array<() => void> = [];
+    const gates = Array.from({ length: 2 }, () => new Promise<void>(resolve => { releases.push(resolve); }));
+    let waits = 0;
+    try {
+      await openLocalDir(wrapper);
+      const localTabId = tabs.activeTabId!;
+      failingApi.onlineExecution = async input => {
+        if (input.operation === 'agents' && waits < gates.length) await gates[waits++];
+        return original(input);
+      };
+      await tabs.activateTab(onlineTabId);
+      await vi.waitFor(() => expect(waits).toBe(1));
+      await tabs.activateTab(localTabId); await flushPromises();
+      expect(wrapper.find('[data-testid="online-project-assets"]').exists()).toBe(false);
+      await tabs.activateTab(onlineTabId);
+      await vi.waitFor(() => expect(waits).toBe(2));
+      releases[0]!(); await flushPromises();
+      expect(wrapper.get('[data-testid="online-project-assets"]').attributes('aria-busy')).toBe('true');
+      expect(online.editorPath).toBe(firstPath);
+      expect(wrapper.find('.api-picker').exists()).toBe(false);
+      releases[1]!(); await flushPromises();
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="online-project-assets"]').attributes('aria-busy')).toBe('false'));
+      expect(online.editorPath).toBe(firstPath);
+    } finally { for (const release of releases) release(); failingApi.onlineExecution = original; fixture.dispose(); }
+  });
+
   it('opens the online directory draft above the compact sidebar and restores its rail trigger', async () => {
     const names = ['onlineLogin', 'onlineWorkspaceList', 'onlineWorkspaceOpen', 'onlineWorkspaceActivate', 'onlineTreeView', 'onlineExecution'] as const;
     const originals = new Map(names.map(name => [name, failingApi[name]]));

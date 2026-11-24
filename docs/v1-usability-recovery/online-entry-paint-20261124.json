@@ -1,0 +1,31 @@
+{
+  "kind": "actual-packaged-renderer-first-entry",
+  "startedAt": "2026-11-24T03:10:13.871Z",
+  "frames": 63378,
+  "samples": 63395,
+  "pickerVisible": false,
+  "states": [
+    {
+      "ms": 0,
+      "editor": false,
+      "loading": false,
+      "empty": false,
+      "picker": false
+    },
+    {
+      "ms": 858364,
+      "editor": false,
+      "loading": true,
+      "empty": false,
+      "picker": false
+    },
+    {
+      "ms": 858597,
+      "editor": true,
+      "loading": false,
+      "empty": false,
+      "picker": false
+    }
+  ],
+  "coverage": "Native UI first online project entry; cached/uncached reentry and late activation covered separately by App behavior tests"
+}

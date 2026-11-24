@@ -865,31 +865,44 @@ function cancelOnlineDirectoryDraft() {
 }
 let onlineActivation = 0;
 let activeOnlineLoad: Promise<void> = Promise.resolve();
+const onlineRequestActivating = ref(false);
 watch(() => JSON.stringify([isHome.value, onlineMode.value, homeActiveOnlineProjectId.value, online.activeBaseUrl, online.user?.id]), async () => {
   const activation = ++onlineActivation;
   const context = online.executionContext(homeActiveOnlineProjectId.value);
   online.execution.activate(context);
   online.execution.setVisible(!isHome.value && onlineMode.value && context !== null);
+  onlineRequestActivating.value = !!context && online.execution.visible;
   if (context && online.execution.visible) {
-    activeOnlineLoad = online.execution.load();
-    await activeOnlineLoad;
-    if (activation !== onlineActivation || JSON.stringify(onlineDirectoryContext.value) !== JSON.stringify(context)) return;
-    const selected = findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.key === onlineDirectory.tree.value.selected);
-    const path = position.value.apiPath || (selected?.kind === "api" ? selected.id : "")
-      || (!selected && !position.value.apiExplicitlyEmpty && !onlineDirectory.showingDraft.value ? findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.kind === 'api')?.id ?? '' : '');
-    const visible = path && findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.kind === "api" && node.id === path);
-    const latest = online.execution.latestView;
-    if (latest?.project) onlineProjectAdapter.validatePosition(latest.project);
-    const available = !!visible && (!latest?.project || !!locateOnlineApi(latest.project, path.slice(context.scope.projectId.length + 1)));
-    if (available && !online.execution.projectAccessLost) {
-      const buffer = online.sessions[context.scope.workspaceId]?.buffers[path];
-      const dirty = !!buffer && ((!!buffer.api && JSON.stringify(buffer.api) !== buffer.snapshot) || hasAssetControlDrafts(buffer));
-      await online.selectNode("api", path, { force: !dirty });
-      if (activation === onlineActivation && online.editorPath === path) showOnlineDirectoryPath(path);
-    } else {
-      if (online.editorPath) await online.selectNode("project", context.scope.projectId);
-      if (!selected || selected.kind === "api" && !available) onlineDirectory.updateTree({ selected: "" });
-      if (path && !available) { position.value.apiPath = ""; reportError(t("workbenchPosition.unavailable")); }
+    try {
+      // Restore only this project's retained visual pointer; activation remains inert until validated.
+      const retainedPath = position.value.apiPath;
+      const retained = retainedPath && online.sessions[context.scope.workspaceId]?.buffers[retainedPath];
+      if (retained && retained.path === retainedPath && retained.kind === 'api'
+          && findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.kind === 'api' && node.id === retainedPath)) {
+        void online.selectNode('api', retainedPath);
+      }
+      activeOnlineLoad = online.execution.load();
+      await activeOnlineLoad;
+      if (activation !== onlineActivation || JSON.stringify(onlineDirectoryContext.value) !== JSON.stringify(context)) return;
+      const selected = findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.key === onlineDirectory.tree.value.selected);
+      const path = position.value.apiPath || (selected?.kind === "api" ? selected.id : "")
+        || (!selected && !position.value.apiExplicitlyEmpty && !onlineDirectory.showingDraft.value ? findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.kind === 'api')?.id ?? '' : '');
+      const visible = path && findOnlineDirectoryNode(onlineDirectoryRoot.value, node => node.kind === "api" && node.id === path);
+      const latest = online.execution.latestView;
+      if (latest?.project) onlineProjectAdapter.validatePosition(latest.project);
+      const available = !!visible && (!latest?.project || !!locateOnlineApi(latest.project, path.slice(context.scope.projectId.length + 1)));
+      if (available && !online.execution.projectAccessLost) {
+        const buffer = online.sessions[context.scope.workspaceId]?.buffers[path];
+        const dirty = !!buffer && ((!!buffer.api && JSON.stringify(buffer.api) !== buffer.snapshot) || hasAssetControlDrafts(buffer));
+        await online.selectNode("api", path, { force: !dirty });
+        if (activation === onlineActivation && online.editorPath === path) showOnlineDirectoryPath(path);
+      } else {
+        if (online.editorPath) await online.selectNode("project", context.scope.projectId);
+        if (!selected || selected.kind === "api" && !available) onlineDirectory.updateTree({ selected: "" });
+        if (path && !available) { position.value.apiPath = ""; reportError(t("workbenchPosition.unavailable")); }
+      }
+    } finally {
+      if (activation === onlineActivation) onlineRequestActivating.value = false;
     }
   }
 }, { immediate: true });
@@ -2584,7 +2597,7 @@ function focusDebugSection(section: HTMLElement | undefined) {
             <a-button data-testid="return-to-project-list" @click="returnToProjectList">{{ t("workbenchPosition.projectList") }}</a-button>
           </div>
           <OnlineProjectAssets ref="onlineAssetsView" v-else-if="onlineMode && onlineProjectContextAvailable && online.execution.context" class="panel-view" :ai="ai" :online="online" :adapter="onlineProjectAdapter" :local-projects="onlinePublishProjects"
-            :view="view" :materials-open="onlineMaterialsOpen" :assets-open="onlineAssetsOpen" :open-project="openRelatedOnlineProject"
+            :view="view" :api-activating="onlineRequestActivating" :materials-open="onlineMaterialsOpen" :assets-open="onlineAssetsOpen" :open-project="openRelatedOnlineProject"
             @close-materials="onlineMaterialsOpen = false" @close-assets="onlineAssetsOpen = false" @update:view="view = $event"
             @create-api="onlineDirectoryRoot && startOnlineDirectoryAction('api', onlineDirectoryRoot)"
             @select-api="path => activateOnlineRequest(path).catch(reportError)"

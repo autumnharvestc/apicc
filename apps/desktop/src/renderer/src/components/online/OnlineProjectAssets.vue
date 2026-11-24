@@ -35,7 +35,7 @@ import { locateOnlineApi } from "../../stores/online.js";
 import { collaborationTime } from "./collaborationPresentation.js";
 import { hasProjectAssetDrafts } from "../../stores/assetDrafts.js";
 const props = defineProps<{ online: ReturnType<typeof createOnlineStore>; adapter: ReturnType<typeof createOnlineProjectAdapter>; localProjects: Array<{ label: string; project: ContractProject }>; ai?: import('../../stores/ai.js').AiStore;
-  view?: SwitchView; materialsOpen?: boolean; assetsOpen?: boolean; titlePath?: string;
+  view?: SwitchView; apiActivating?: boolean; materialsOpen?: boolean; assetsOpen?: boolean; titlePath?: string;
   openProject?: (workspaceId: string, projectId: string) => Promise<boolean>;
   blank?: boolean; directoryWritable?: boolean; directoryDraft?: boolean }>();
 const { t, te, locale } = useI18n();
@@ -479,7 +479,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
 
 </script>
 <template>
-  <section class="online-project" data-testid="online-project-assets" :aria-busy="checkingPosition" :inert="checkingPosition">
+  <section class="online-project" data-testid="online-project-assets" :aria-busy="checkingPosition || apiActivating" :inert="checkingPosition || apiActivating">
     <p v-if="execution.error === 'workbenchPosition.unavailable' && !['test','wf'].includes(moduleView)" role="status">{{ t(execution.error) }}</p>
     <p v-if="execution.busy && !execution.view" role="status">{{ t('onlineExecution.loading') }}</p>
     <template v-else>
@@ -497,7 +497,8 @@ async function publish() { const item = props.localProjects.find(item => item.pr
         </template>
       </section>
       <section v-else-if="moduleView === 'api'" class="api-workbench">
-        <div v-if="online.editorKind !== 'api' || !online.editorPath" class="guide" data-testid="online-project-api-empty">
+        <p v-if="(apiActivating || online.editorLoading) && (online.editorKind !== 'api' || !online.editorPath)" class="guide" role="status" data-testid="online-project-api-loading">{{ t('onlineExecution.loading') }}</p>
+        <div v-else-if="online.editorKind !== 'api' || !online.editorPath" class="guide" data-testid="online-project-api-empty">
           <p>{{ t("projectWorkbench.pickApi") }}</p>
           <a-button v-if="directoryWritable" @click="emit('create-api')">{{ t('tree.newApi') }}</a-button>
           <ul class="api-picker" v-if="entries.length"><li v-for="entry in entries" :key="JSON.stringify(entry.locator)">
