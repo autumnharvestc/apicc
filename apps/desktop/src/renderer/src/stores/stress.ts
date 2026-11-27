@@ -2,6 +2,7 @@ import { createPinia, defineStore } from "pinia";
 import type { StressThresholds } from "@apicc/core";
 import type { SavedStressPlan, StressPlan, StressTarget, StressComparison, StressReportV2 } from "@apicc/core";
 import { StressPlanSchema } from "@apicc/core/schema";
+import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import { stressTargetIdentity, type ApiccApi, type DesktopStressReport, type StressRunInput, type StressProgressDTO, type StressRunSummaryDTO } from "../../../shared/types.js";
 import { apiSessionKey, projectSessionKey } from "./localIdentity.js";
@@ -29,6 +30,13 @@ export interface StressContext {
   locator: ApiLocator | null;
   projectLocator?: ProjectLocator | null;
 }
+
+interface PlanValue { name: string; plan: StressPlan }
+interface PlanDraft extends PlanValue {
+  root: string; scope: ProjectLocator; savedId: string | null; baseline: PlanValue;
+  persisted: boolean; saving: boolean; remote?: PlanValue;
+}
+const samePlanValue = (left: PlanValue, right: PlanValue) => sameProjectSaveValue([left.name, left.plan], [right.name, right.plan]);
 
 /**
  * 压测表单状态：mode 决定 start 组装哪个终止条件；用例/环境由当前接口上下文驱动。
@@ -115,6 +123,11 @@ export function createStressStore(deps: {
       plans: [] as SavedStressPlan[],
       planName: "",
       savedPlanId: null as string | null,
+      planDraftKey: "",
+      planDrafts: {} as Record<string, PlanDraft>,
+      planTargetIndex: {} as Record<string, string>,
+      planDefaultTarget: null as StressTarget | null,
+      planRemovals: {} as Record<string, boolean>,
       planReport: null as DesktopStressReport | StressReportV2 | null,
       planFile: null as string | null,
       planState: "idle" as "idle" | "preparing" | "warmup" | "running" | "draining" | "stopping" | "finished",
@@ -131,7 +144,85 @@ export function createStressStore(deps: {
       planReadRequest: 0,
       planSaveRequest: 0,
     }),
+    getters: {
+      planDirty(): boolean {
+        const draft = this.planDrafts[this.planDraftKey];
+        return !!this.plan && !!draft && !samePlanValue({ name: this.planName, plan: this.plan }, draft.baseline);
+      },
+      planSaving(): boolean { return !!this.planDrafts[this.planDraftKey]?.saving; },
+      planConflict(): boolean { return !!this.planDrafts[this.planDraftKey]?.remote; },
+      planDeleting(): boolean { return !!this.planRemovals[this.planDraftKey]; },
+    },
     actions: {
+      rememberPlan(): PlanDraft | null {
+        const owner = this.planOwner; if (!owner || !this.plan) return null;
+        let key = this.planDraftKey, draft = this.planDrafts[key];
+        if (!draft || draft.root !== owner.root || ownerKey(draft.root, draft.scope) !== ownerKey(owner.root, owner.scope)
+          || draft.savedId !== this.savedPlanId || draft.plan !== this.plan) {
+          key = this.savedPlanId ? JSON.stringify([ownerKey(owner.root, owner.scope), "saved", this.savedPlanId])
+            : JSON.stringify([ownerKey(owner.root, owner.scope), "new", crypto.randomUUID()]);
+          draft = this.planDrafts[key];
+          if (!draft) {
+            const saved = this.plans.find(item => item.id === this.savedPlanId);
+            draft = { root: owner.root, scope: clone(owner.scope), name: this.planName, plan: this.plan,
+              savedId: this.savedPlanId, persisted: !!this.savedPlanId, saving: false,
+              baseline: saved ? clone({ name: saved.name, plan: saved.plan }) : clone({ name: this.planName, plan: this.plan }) };
+            this.planDrafts[key] = draft;
+          }
+          this.planDraftKey = key;
+        }
+        draft = this.planDrafts[key]!;
+        draft.name = this.planName; draft.plan = this.plan;
+        this.planTargetIndex[JSON.stringify([ownerKey(owner.root, owner.scope), stressTargetIdentity(this.plan.target)])] = key;
+        return this.planDrafts[key]!;
+      },
+      selectPlanDraft(key: string) {
+        const draft = this.planDrafts[key]; if (!draft) return;
+        this.planDraftKey = key; this.plan = draft.plan; this.planName = draft.name; this.savedPlanId = draft.savedId;
+        this.planTargetIndex[JSON.stringify([ownerKey(draft.root, draft.scope), stressTargetIdentity(draft.plan.target)])] = key;
+        this.denyPlanTarget();
+      },
+      newPlan(target?: StressTarget) {
+        if (this.running) return;
+        const selected = target ?? this.plan?.target ?? this.planDefaultTarget; if (!selected || !this.planOwner) return;
+        this.rememberPlan(); this.planReadRequest++;
+        this.plan = StressPlanSchema.parse({ formatVersion: 1, target: clone(selected), load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 10 } });
+        this.savedPlanId = null; this.planName = ""; this.planDraftKey = ""; this.rememberPlan();
+        this.planReport = null; this.planFile = null; this.comparison = null; this.comparisonError = null; this.denyPlanTarget();
+      },
+      discardPlan() {
+        if (this.running || this.planSaving || this.planDeleting) return;
+        const key = this.planDraftKey, draft = this.planDrafts[key]; if (!draft) return;
+        if (!draft.persisted) {
+          delete this.planDrafts[key]; this.planDraftKey = ""; this.plan = null; this.savedPlanId = null; this.planName = "";
+          for (const [target, selected] of Object.entries(this.planTargetIndex)) if (selected === key) delete this.planTargetIndex[target];
+        } else {
+          const value = draft.remote ?? draft.baseline; draft.baseline = clone(value); draft.plan = clone(value.plan); draft.name = value.name; delete draft.remote;
+          this.selectPlanDraft(key);
+        }
+        this.denyPlanTarget();
+      },
+      hasDraft(root: string, scope: ProjectLocator): boolean {
+        const wanted = ownerKey(root, scope);
+        return Object.entries(this.planDrafts).some(([key, draft]) => ownerKey(draft.root, draft.scope) === wanted &&
+          (draft.saving || !!draft.remote || !samePlanValue(key === this.planDraftKey && this.plan ? { name: this.planName, plan: this.plan } : draft, draft.baseline)));
+      },
+      evict(root: string, scope: ProjectLocator, discard = false): boolean {
+        const wanted = ownerKey(root, scope);
+        const prefix = JSON.stringify([wanted]).slice(0, -1) + ",";
+        if (activePlan && ownerKey(activePlan.root, activePlan.scope) === wanted) return false;
+        if (Object.keys(this.planRemovals).some(key => key.startsWith(prefix))) return false;
+        if (Object.values(this.planDrafts).some(draft => ownerKey(draft.root, draft.scope) === wanted && draft.saving)) return false;
+        if (!discard && this.hasDraft(root, scope)) return false;
+        const keys = new Set(Object.entries(this.planDrafts).filter(([, draft]) => ownerKey(draft.root, draft.scope) === wanted).map(([key]) => key));
+        for (const key of keys) delete this.planDrafts[key];
+        for (const [target, key] of Object.entries(this.planTargetIndex)) if (keys.has(key) || target.startsWith(prefix)) delete this.planTargetIndex[target];
+        if (this.planOwner && ownerKey(this.planOwner.root, this.planOwner.scope) === wanted) {
+          this.planReadRequest++; this.planOwner = null; this.plan = null; this.planName = ""; this.savedPlanId = null; this.planDraftKey = ""; this.planDefaultTarget = null; this.denyPlanTarget();
+          this.planReport = null; this.planFile = null; this.plans = []; this.history = []; this.baselineFile = null; this.comparison = null; this.comparisonError = null;
+        }
+        return true;
+      },
       planCurrent(owner?: { root: string; scope: ProjectLocator } | null, generation?: number): boolean {
         owner ??= this.planOwner; generation ??= this.generation;
         const scope = contextScope(), c = deps.getContext();
@@ -144,12 +235,17 @@ export function createStressStore(deps: {
         if (!root || !contextScope() || ownerKey(root, scope) !== ownerKey(root, contextScope()!)) return;
         const changed = !this.planOwner || ownerKey(root, scope) !== ownerKey(this.planOwner.root, this.planOwner.scope);
         if (changed) { this.clear(); this.planOwner = { root, scope: clone(scope) }; }
+        this.planDefaultTarget = clone(target);
         if (!this.plan || JSON.stringify(stressTargetIdentity(this.plan.target)) !== JSON.stringify(stressTargetIdentity(target))) {
           if (!changed && this.plan) { if (activePlan) void this.stopPlan(); this.generation++; }
-          this.plan = StressPlanSchema.parse({ formatVersion: 1, target: clone(target), load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 10 } });
-          this.savedPlanId = null; this.planName = "";
-          this.planReport = null; this.planFile = null; this.comparison = null; this.comparisonError = null;
-          this.denyPlanTarget();
+          this.rememberPlan();
+          const previous = this.planTargetIndex[JSON.stringify([ownerKey(root, scope), stressTargetIdentity(target)])];
+          if (previous && this.planDrafts[previous]) this.selectPlanDraft(previous);
+          else {
+            this.plan = StressPlanSchema.parse({ formatVersion: 1, target: clone(target), load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 10 } });
+            this.savedPlanId = null; this.planName = ""; this.planDraftKey = ""; this.rememberPlan();
+            this.planReport = null; this.planFile = null; this.comparison = null; this.comparisonError = null; this.denyPlanTarget();
+          }
         }
         await this.loadPlans();
       },
@@ -165,25 +261,51 @@ export function createStressStore(deps: {
         const request = ++this.planReadRequest, capturedPlan = this.plan;
         const saved = await api.stressPlansGet(clone(owner.scope), id);
         if (!saved || this.running || activePlan || request !== this.planReadRequest || this.plan !== capturedPlan || !this.planCurrent(owner, generation)) return;
-        this.plan = clone(saved.plan); this.planName = saved.name; this.savedPlanId = saved.id;
-        this.planPendingOrigin = null; this.planConfirmation = null; this.planConfirmedOrigins = [];
+        this.rememberPlan();
+        const key = JSON.stringify([ownerKey(owner.root, owner.scope), "saved", id]), old = this.planDrafts[key], value = clone({ name: saved.name, plan: saved.plan });
+        if (old && (old.saving || !samePlanValue(old, old.baseline))) { if (!samePlanValue(value, old.baseline)) old.remote = value; else delete old.remote; }
+        else this.planDrafts[key] = { root: owner.root, scope: clone(owner.scope), savedId: id, persisted: true, saving: false, ...value, baseline: clone(value) };
+        this.selectPlanDraft(key);
       },
       async savePlan() {
         const owner = this.planOwner, generation = this.generation;
-        if (this.running || !this.plan || !owner || !this.planCurrent(owner, generation)) return;
-        const draft = this.plan, savedId = this.savedPlanId, request = ++this.planSaveRequest, readRequest = this.planReadRequest;
-        const saved = await api.stressPlansSave(clone(owner.scope), { ...(this.savedPlanId ? { id: this.savedPlanId } : {}), name: this.planName, plan: StressPlanSchema.parse(clone(this.plan)) });
-        if (!this.planCurrent(owner, generation)) return;
-        if (this.plan === draft && this.savedPlanId === savedId && request === this.planSaveRequest && readRequest === this.planReadRequest) this.savedPlanId = saved.id;
-        await this.loadPlans();
+        if (this.running || !this.plan || !owner || !this.planCurrent(owner, generation) || this.planConflict || this.planDeleting) return;
+        const draft = this.rememberPlan(), key = this.planDraftKey; if (!draft || draft.saving) return;
+        const submitted = { name: this.planName, plan: StressPlanSchema.parse(clone(this.plan)) }; draft.saving = true;
+        try {
+          const saved = await api.stressPlansSave(clone(owner.scope), { ...(draft.savedId ? { id: draft.savedId } : {}), ...submitted });
+          if (this.planDrafts[key] !== draft) return;
+          const active = this.planDraftKey === key && this.plan === draft.plan;
+          const savedValue = clone({ name: saved.name, plan: saved.plan });
+          if (samePlanValue(active ? { name: this.planName, plan: this.plan! } : draft, submitted)) {
+            draft.name = savedValue.name; draft.plan = clone(savedValue.plan);
+            if (active) { this.planName = draft.name; this.plan = draft.plan; }
+          }
+          if (draft.remote && samePlanValue(draft.remote, savedValue)) delete draft.remote;
+          draft.baseline = savedValue; draft.persisted = true; draft.savedId = saved.id;
+          const nextKey = JSON.stringify([ownerKey(owner.root, owner.scope), "saved", saved.id]);
+          if (nextKey !== key) {
+            this.planDrafts[nextKey] = draft; delete this.planDrafts[key];
+            for (const [target, selected] of Object.entries(this.planTargetIndex)) if (selected === key) this.planTargetIndex[target] = nextKey;
+          }
+          if (active) { this.planDraftKey = nextKey; this.savedPlanId = saved.id; }
+          if (this.planCurrent(owner, generation)) await this.loadPlans();
+        } finally { draft.saving = false; }
       },
       async removePlan(id: string) {
         const owner = this.planOwner, generation = this.generation;
-        if (this.running || !owner || !this.planCurrent(owner, generation)) return;
-        await api.stressPlansRemove(clone(owner.scope), id);
-        if (!this.planCurrent(owner, generation)) return;
-        if (this.savedPlanId === id) { this.savedPlanId = null; this.planName = ""; }
+        if (this.running || !owner || !this.planCurrent(owner, generation) || Object.values(this.planDrafts).some(draft => draft.savedId === id && draft.saving && ownerKey(draft.root, draft.scope) === ownerKey(owner.root, owner.scope))) return;
+        const key = JSON.stringify([ownerKey(owner.root, owner.scope), "saved", id]); if (this.planRemovals[key]) return;
+        this.planRemovals[key] = true;
+        try { await api.stressPlansRemove(clone(owner.scope), id);
+        delete this.planDrafts[key];
+        for (const [target, selected] of Object.entries(this.planTargetIndex)) if (selected === key) delete this.planTargetIndex[target];
+        // Deletion is a persisted fact, including after leaving and returning to this owner.
+        if (!this.planCurrent(owner)) return;
+        this.planReadRequest++;
+        if (this.savedPlanId === id) { this.savedPlanId = null; this.planName = ""; this.plan = null; this.planDraftKey = ""; this.denyPlanTarget(); }
         await this.loadPlans();
+        } finally { delete this.planRemovals[key]; }
       },
       async loadStressHistory() {
         const owner = this.planOwner, generation = this.generation, request = ++this.historyRequest;
@@ -220,6 +342,8 @@ export function createStressStore(deps: {
       },
       async startPlan(retry = false, saved?: SavedStressLaunch) {
         if (this.running || activePlan) return;
+        if (!saved && (this.planSaving || this.planDeleting || this.planConflict)) return;
+        if (saved && this.planRemovals[JSON.stringify([ownerKey(saved.root, saved.scope), "saved", saved.id])]) return;
         if (saved) {
           const scope = contextScope(), root = deps.getContext().root;
           if (!scope || ownerKey(root, scope) !== ownerKey(saved.root, saved.scope)) throw new Error("run-launch-preview-changed");
@@ -437,13 +561,14 @@ export function createStressStore(deps: {
         }
       },
       clear() {
+        this.rememberPlan();
         if (activePlan) void this.stopPlan();
         this.invalidateAttempt();
         if (activePlan) this.running = true;
         this.report = null;
         this.file = null;
         this.error = null;
-        this.planOwner = null; this.plan = null; this.plans = []; this.savedPlanId = null; this.planName = "";
+        this.planOwner = null; this.plan = null; this.plans = []; this.savedPlanId = null; this.planName = ""; this.planDraftKey = ""; this.planDefaultTarget = null;
         this.planReport = null; this.planFile = null; this.progress = null; this.planState = activePlan ? "stopping" : "idle";
         this.history = []; this.baselineFile = null; this.comparison = null; this.comparisonError = null;
         this.planPendingOrigin = null; this.planConfirmation = null; this.planConfirmedOrigins = [];

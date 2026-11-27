@@ -436,6 +436,23 @@ describe("RunView", () => {
     expect((await api.stressPlansGet(project.locator,saved.id))?.plan).toEqual(saved.plan);
   });
 
+  it("uses an explicit saved stress environment over a different project default", async () => {
+    const { wrapper, api, workspace, project } = await mountRunView();
+    const workflow = await api.wfCreate({ locator: project.locator, name: "Saved stress target", executionVersion: 2 });
+    const where = { ...project.locator, workflowId: workflow.id };
+    await api.wfSave(where, { ...workflow, nodes: [{ id: "noop", kind: "noop" }] });
+    await api.wfSetStatus(where, "published"); await api.wfSetStatus(where, "enabled");
+    const planEnv = await api.envCreate({ locator: project.locator, name: "Plan environment" });
+    const projectEnv = await api.envCreate({ locator: project.locator, name: "Project environment" });
+    const plan = StressPlanSchema.parse({ formatVersion: 1, environmentId: planEnv.id, target: { kind: "workflow", workflowId: workflow.id }, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } });
+    const saved = await api.stressPlansSave(project.locator, { name: "Override plan", plan });
+    await workspace.refresh(); await wrapper.setProps({ environmentId: projectEnv.id }); await flushPromises();
+    await wrapper.get('[data-testid="launch-kind"]').setValue("stress"); await flushPromises(); await chooseModule(wrapper, saved.id); await flushPromises();
+    const submit = vi.spyOn(api, "stressRun").mockResolvedValue({ ok: false, error: { code: "target_confirmation_required", message: "confirm synthetic target", targetOrigin: "http://127.0.0.1:8123" } });
+    const button = wrapper.get('[data-testid="run-btn"]'); expect(button.attributes("disabled")).toBeUndefined();
+    await button.trigger("click"); await flushPromises(); expect(submit).toHaveBeenCalledTimes(1); expect(submit.mock.calls[0]![0]).toMatchObject({ kind: "plan", plan: { environmentId: planEnv.id } });
+  });
+
   it("运行链路拒绝时经 reportError 上报（宽审查 I1 同款收口）", async () => {
     const errors: unknown[] = [];
     const { wrapper, api, collectionNode } = await mountRunView({ reportError: (e: unknown) => { errors.push(e); } });

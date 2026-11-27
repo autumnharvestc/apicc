@@ -33,7 +33,7 @@ const projectLocator: ProjectLocator = {
 const report = { concurrency: 1, totalRequests: 1, ok: 1, failed: 0, durationMs: 1, rps: 1, latency: { min: 1, avg: 1, max: 1, p50: 1, p90: 1, p95: 1, p99: 1 }, statusDist: {}, errorKinds: {}, startedAt: 1, finishedAt: 2 };
 
 describe("project stress workbench", () => {
-  it("keeps late save receipts with their draft and latest save request after new or opened plans", async () => {
+  it("keeps late save receipts with their draft and blocks duplicate saves of one draft", async () => {
     const f = await contractAssetFixture();
     const s = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
     await s.openWorkbench(f.projectLocator, { kind: 'workflow', workflowId: 'A' });
@@ -51,9 +51,10 @@ describe("project stress workbench", () => {
     pending[1]!(saved('B')); await savingB;
     expect(s.savedPlanId).toBe('opened'); expect(s.plan!.target).toEqual({ kind: 'workflow', workflowId: 'opened' });
     s.savedPlanId = null;
-    const first = s.savePlan(), latest = s.savePlan();
-    pending[3]!(saved('latest')); await latest; pending[2]!(saved('first')); await first;
-    expect(s.savedPlanId).toBe('latest');
+    const first = s.savePlan(), duplicate = s.savePlan();
+    expect(pending).toHaveLength(3);
+    pending[2]!(saved('first')); await first; await duplicate;
+    expect(s.savedPlanId).toBe('first');
   });
   it("uses host-proven history instead of accepting same-ID other-group and unproved global records", async () => {
     const f = await contractAssetFixture();

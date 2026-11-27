@@ -398,6 +398,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
 
       /** 本地登录态清空（不动档案）。 */
       clearLoginState(): void {
+        schedules.clearEditorDrafts();
         this.user = null;
         this.expiresAt = "";
         this.loggedIn = false;

@@ -309,10 +309,12 @@ const tabs = createTabsStore({
   workflowDesign,
   requestTabs,
   evictProjectSessions: async (tab) => {
+    if (tab.workspaceRef.kind === 'local' && 'projectLocator' in tab && !stress.evict(tab.workspaceRef.dir, tab.projectLocator, true)) throw new Error(t('localStressDraft.closingBusy'));
     positions.delete(tab.tabId);
     if ('projectId' in tab) {
       const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
       onlineDirectory.discardTab(owner);
+      online.schedules.evictProjectDrafts(owner);
       await onlineProjectAdapter.evictTab(owner);
     }
     await evictSessions(tab);
@@ -329,11 +331,11 @@ const tabs = createTabsStore({
     projectTransitionCount.value += 1;
     return () => { projectTransitionCount.value -= 1; };
   },
-  testingHasDrafts: (root, project) => testing.hasDraft(root, project) || workflowDesign.hasParkedDraft(root, project),
+  testingHasDrafts: (root, project) => testing.hasDraft(root, project) || workflowDesign.hasParkedDraft(root, project) || stress.hasDraft(root, project),
   environmentHasDrafts: (root, project, deletedOnly) => hasEnvironmentDrafts(envs, root, project, deletedOnly),
   onlineDirectoryHasDraft: (tab) => {
     const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
-    return onlineDirectory.tabHasDraft(owner) || onlineProjectAdapter.hasDrafts(owner);
+    return onlineDirectory.tabHasDraft(owner) || onlineProjectAdapter.hasDrafts(owner) || online.schedules.hasProjectDrafts(owner);
   },
 });
 

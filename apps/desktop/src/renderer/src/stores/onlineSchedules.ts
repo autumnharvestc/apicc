@@ -10,17 +10,29 @@ import type { OnlineSchedulePreparation } from '../../../shared/online/schedulin
 import { OnlineOriginalJobIdentitySchema } from '../../../shared/online/scheduling.js';
 export type OnlineRunPane = 'launch' | 'records' | 'schedules' | 'notifications';
 export type NotificationPosition = { eventId: string; scrollTop: number; pages: number; unavailable?: boolean };
+export type ScheduleEditorDraft = { context: OnlineExecutionContext; id: string; version: string | null; baseline: string; baselineValues?: Record<string, unknown>; values: Record<string, unknown>; rebase?: boolean };
+type ProjectOwner = { baseUrl?: string; ownerId?: string; workspaceId: string; projectId: string };
 
 export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
   let generation = 0;
   let selectionGeneration = 0;
   let previewGeneration = 0; let refreshGeneration = 0;
   let notificationGeneration = 0;
+  let listSequence = 0;
+  let optionsSequence = 0;
+  const mutations = new Map<string, object>();
   const acknowledgedReads = new Set<string>();
+  const editorDrafts = shallowReactive(new Map<string, ScheduleEditorDraft>());
   const key = (context: OnlineExecutionContext | null) => JSON.stringify(context);
   const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   const current = (token: number, context: OnlineExecutionContext) => token === generation && store.visible && key(context) === key(store.context);
   const store = shallowReactive({
+    readEditorDraft(context: OnlineExecutionContext, id: string) { const value = editorDrafts.get(JSON.stringify([context, id])); return value ? plain(value) : null; },
+    writeEditorDraft(draft: ScheduleEditorDraft, dirty: boolean) { if (!store.visible || key(draft.context) !== key(store.context)) return; const id = JSON.stringify([draft.context, draft.id]); if (dirty) editorDrafts.set(id, plain(draft)); else editorDrafts.delete(id); },
+    discardEditorDraft(context: OnlineExecutionContext, id: string) { editorDrafts.delete(JSON.stringify([context, id])); },
+    hasProjectDrafts(owner: ProjectOwner) { return [...editorDrafts.values()].some(row => owns(row, owner)); },
+    evictProjectDrafts(owner: ProjectOwner) { for (const [id, row] of editorDrafts) if (owns(row, owner)) editorDrafts.delete(id); },
+    clearEditorDrafts() { editorDrafts.clear(); mutations.clear(); generation++; listSequence++; store.context = null; store.visible = false; store.selected = null; store.options = null; store.busy = false; },
     context: null as OnlineExecutionContext | null, visible: false, options: null as ScheduleOptions | null, items: [] as ScheduleView[], selected: null as ScheduleView | null, busy: false, error: '',
     previewResult: null as import('zod').z.infer<typeof SchedulePreviewSchema> | null,
     history: null as ScheduleHistoryPage | null,
@@ -44,22 +56,25 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
       }
       generation++; store.context = context ? plain(context) : null; store.visible = visible;
       notificationGeneration++; acknowledgedReads.clear();
-      store.options = null; store.items = []; store.selected = null; store.error = ''; store.busy = false;
+      store.options = null; store.items = []; store.selected = null; store.error = ''; store.busy = mutations.has(key(context));
       store.previewResult = null; store.refreshCandidate = null;
       store.history = null;
       store.notifications = null; store.notificationHistory = null; store.notificationPages = 0;
       store.nextBeforeId = null; store.materialOptions = null;
     },
     async load(context: OnlineExecutionContext) {
-      store.activate(context); const token = ++generation;
-      store.busy = false; store.error = '';
+      store.activate(context); const token = generation, request = ++listSequence, authority = ++optionsSequence;
+      const listCurrent = () => current(token, context) && request === listSequence;
+      store.busy = mutations.has(key(context)); store.error = '';
+      let authorityLoaded = false;
       try {
         const options = ScheduleOptionsSchema.parse(await api.onlineScheduling({ operation: 'options', context }));
-        if (!current(token, context)) return;
+        if (!current(token, context) || authority !== optionsSequence) return;
         store.options = options;
+        authorityLoaded = true;
         const page = SchedulePageSchema.parse(await api.onlineScheduling({ operation: 'list', context, limit: 25 }));
-        if (current(token, context)) { store.items = page.items; store.nextBeforeId = page.nextBeforeId; }
-      } catch (error) { if (current(token, context)) store.error = error instanceof Error ? error.message : String(error); }
+        if (listCurrent()) { store.items = page.items; store.nextBeforeId = page.nextBeforeId; }
+      } catch (error) { if (current(token, context) && (authorityLoaded ? request === listSequence : authority === optionsSequence)) store.error = error instanceof Error ? error.message : String(error); }
     },
     async loadMore() {
       const context = store.context && plain(store.context); const beforeId = store.nextBeforeId; if (!context || !beforeId) return; const token = generation;
@@ -144,16 +159,22 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
       try { const result = SchedulePreviewSchema.parse(await api.onlineScheduling({ operation: 'preview', context, input: { rule: plain(rule), afterUtc: new Date().toISOString() } })); if (current(token, context) && intent === previewGeneration) store.previewResult = result; }
       catch (error) { if (current(token, context) && intent === previewGeneration) store.error = error instanceof Error ? error.message : String(error); }
     },
-    async update(patch: Omit<ScheduleUpdate, 'expectedVersion'>) {
+    async update(patch: Omit<ScheduleUpdate, 'expectedVersion'>, commitForm = false) {
       const context = store.context && plain(store.context); const row = store.selected; if (!context || !row) return;
       const token = generation; if (!current(token, context)) return;
       if (!store.options?.canManageSchedules) { store.error = 'schedule-permission-denied'; return; }
-      store.busy = true; store.error = '';
+      const operation = beginMutation(context); if (!operation) return;
+      store.error = '';
       try {
         const result = ScheduleViewSchema.parse(await api.onlineScheduling({ operation: 'update', context, id: row.id, input: { ...plain(patch), expectedVersion: row.version } }));
-        if (current(token, context) && store.selected?.id === row.id && store.selected.version === row.version) { store.selected = result; store.items = store.items.map(item => item.id === result.id ? result : item); store.refreshCandidate = null; }
+        if (!mutationCurrent(context, operation)) return;
+        const draftKey = JSON.stringify([context, row.id]);
+        const draft = editorDrafts.get(draftKey);
+        if (commitForm) store.discardEditorDraft(context, row.id);
+        else if (draft && draft.version === row.version) editorDrafts.set(draftKey, { ...draft, version: result.version, rebase: true });
+        if (key(context) === key(store.context) && store.visible && store.selected?.id === row.id && store.selected.version === row.version) { listSequence++; store.selected = result; store.items = store.items.map(item => item.id === result.id ? result : item); store.refreshCandidate = null; }
       } catch (error) { if (current(token, context)) store.error = error instanceof Error ? error.message : String(error); }
-      finally { if (current(token, context)) store.busy = false; }
+      finally { finishMutation(context, operation); }
     },
     async prepareRefresh(input: OnlineSchedulePreparationInput) {
       const row = store.selected; const context = store.context && plain(store.context); if (!row || !context) return;
@@ -173,17 +194,27 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
       const context = plain(preparation.context); const token = generation;
       if (!current(token, context)) return;
       if (!store.options?.canManageSchedules) { store.error = 'schedule-permission-denied'; return; }
-      store.busy = true; store.error = '';
+      const operation = beginMutation(context); if (!operation) return;
+      store.error = '';
       try {
         const { context: _, ...prepareInput } = preparation;
         const prepared = OnlineSchedulePreparationSchema.parse(await api.onlineScheduling({ operation: 'prepare', context, input: prepareInput }));
-        if (!current(token, context)) return;
+        if (!current(token, context) || !mutationCurrent(context, operation)) return;
         const result = ScheduleViewSchema.parse(await api.onlineScheduling({ operation: 'save', context, input: { ...input, execution: prepared.execution } }));
-        if (current(token, context)) store.items = [result, ...store.items];
+        if (!mutationCurrent(context, operation)) return;
+        store.discardEditorDraft(context, '');
+        if (key(context) === key(store.context) && store.visible) { listSequence++; store.items = [result, ...store.items]; if (!store.selected) store.selected = result; }
       } catch (error) { if (current(token, context)) store.error = error instanceof Error ? error.message : String(error); }
-      finally { if (current(token, context)) store.busy = false; }
+      finally { finishMutation(context, operation); }
     },
   });
+  function beginMutation(context: OnlineExecutionContext) { const id = key(context); if (mutations.has(id)) return null; const operation = {}; mutations.set(id, operation); if (key(store.context) === id) store.busy = true; return operation; }
+  function mutationCurrent(context: OnlineExecutionContext, operation: object) { return mutations.get(key(context)) === operation; }
+  function finishMutation(context: OnlineExecutionContext, operation: object) { if (mutationCurrent(context, operation)) mutations.delete(key(context)); if (key(context) === key(store.context)) store.busy = mutations.has(key(context)); }
+  function owns(row: ScheduleEditorDraft, owner: ProjectOwner) {
+    return row.context.serverId === owner.baseUrl?.replace(/\/$/, '') + '/api/v1' && row.context.ownerId === owner.ownerId
+      && row.context.scope.workspaceId === owner.workspaceId && row.context.scope.projectId === owner.projectId;
+  }
   return store;
 }
 export type OnlineSchedulesStore = ReturnType<typeof createOnlineSchedulesStore>;

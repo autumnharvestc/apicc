@@ -9,6 +9,53 @@ import { resolve } from 'node:path';
 import { NotificationPageSchema } from '@apicc/execution/contract';
 const other = { ...context, ownerId: '8', scope: { ...context.scope, projectId: '44' } };
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
+it('audit review retains remount authority when create completes before the latest options read', async () => {
+  let reads = 0; const save = deferred<unknown>(), options = deferred<unknown>();
+  const store = createOnlineSchedulesStore({ onlineScheduling: async input => {
+    if (input.operation === 'options') return ++reads === 1 ? scheduleOptions() : options.promise;
+    if (input.operation === 'list') return { items: [], nextBeforeId: null };
+    if (input.operation === 'prepare') return schedulePreparation();
+    if (input.operation === 'save') return save.promise;
+    throw Error('unexpected');
+  } });
+  await store.load(context); const row = scheduleView();
+  const writing = store.create({ name: row.name, rule: row.rule, policies: row.policies, notifications: row.notifications }, { context, expectedVersion: '1', agentId: '5', target: row.execution.target, runConfig: {}, materials: { projectId: '33', attachments: [] } });
+  await Promise.resolve(); await Promise.resolve(); store.activate(null, false); const loading = store.load(context);
+  save.resolve(row); await writing; options.resolve(scheduleOptions()); await loading;
+  expect(store.selected?.id).toBe(row.id); expect(store.options?.canManageSchedules).toBe(true); expect(store.busy).toBe(false);
+});
+it('audit review exposes the latest authority failure even when a save superseded its list', async () => {
+  let reads = 0; const save = deferred<unknown>(), options = deferred<unknown>();
+  const store = createOnlineSchedulesStore({ onlineScheduling: async input => {
+    if (input.operation === 'options') return ++reads === 1 ? scheduleOptions() : options.promise;
+    if (input.operation === 'list') return { items: [], nextBeforeId: null };
+    if (input.operation === 'prepare') return schedulePreparation();
+    if (input.operation === 'save') return save.promise;
+    throw Error('unexpected');
+  } });
+  await store.load(context); const row = scheduleView();
+  const writing = store.create({ name: row.name, rule: row.rule, policies: row.policies, notifications: row.notifications }, { context, expectedVersion: '1', agentId: '5', target: row.execution.target, runConfig: {}, materials: { projectId: '33', attachments: [] } });
+  await Promise.resolve(); await Promise.resolve(); store.activate(null, false); const loading = store.load(context);
+  save.resolve(row); await writing; options.resolve({ malformed: true }); await loading;
+  expect(store.options).toBeNull(); expect(store.error).not.toBe('');
+});
+
+it('audit repair partitions schedule drafts by full project owner and clears them on logout', async () => {
+  const api = { onlineScheduling: async (input: any) => input.operation === 'options' ? scheduleOptions() : { items: [], nextBeforeId: null } } as unknown as ApiccApi;
+  const online = createOnlineStore({ api });
+  online.execution.activate(context); online.execution.setVisible(true); await online.schedules.load(context);
+  online.schedules.writeEditorDraft({ context, id: '', version: null, baseline: '{}', values: { name: 'My unsaved schedule' } }, true);
+  const owner = { baseUrl: 'https://control.test', ownerId: context.ownerId, workspaceId: context.scope.workspaceId, projectId: context.scope.projectId };
+  expect(online.schedules.hasProjectDrafts(owner)).toBe(true);
+  expect(online.schedules.hasProjectDrafts({ ...owner, ownerId: '99' })).toBe(false);
+  expect(online.schedules.hasProjectDrafts({ ...owner, baseUrl: 'https://another.test' })).toBe(false);
+  online.execution.activate(other); online.execution.setVisible(true); await online.schedules.load(other);
+  expect(online.schedules.readEditorDraft(other, '')).toBeNull();
+  expect(online.schedules.readEditorDraft(context, '')?.values.name).toBe('My unsaved schedule');
+  online.clearLoginState();
+  expect(online.schedules.readEditorDraft(context, '')).toBeNull();
+  online.execution.setVisible(false);
+});
 
 // Break caught: an older project response replaces the currently selected project's list.
 it('ignores late project list data after another context has loaded', async () => {
@@ -121,7 +168,6 @@ function notificationPage(name = 'Original notification', cursor: string | null 
 }
 // Break caught: a list collected before a successful read acknowledgement can revert it.
 it('round1 notification preserves a successful member read acknowledgement after an earlier list returns', async () => {
-  expect(process.versions.node).toBe('22.19.0');
   const late = deferred<unknown>();
   const store = createOnlineSchedulesStore({ onlineScheduling: async input => input.operation === 'markNotificationRead' ? { id: input.id, read: true } : late.promise });
   store.activate(context); store.notifications = notificationPage();

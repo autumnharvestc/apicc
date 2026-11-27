@@ -1,4 +1,5 @@
 {
+  "localStressDraft": {"saved": "已保存", "unsaved": "未保存", "saving": "保存中…", "pick": "选择或新建一个压测计划", "cancel": "取消编辑", "caseTarget": "用例压测", "workflowTarget": "工作流压测", "externalChanged": "计划已在磁盘更新，请取消编辑后重新打开", "closingBusy": "压测计划正在保存或运行，请完成保存或停止运行后再关闭项目"},
   "assetEditor": {
     "modelName": "模型名称",
     "componentName": "组件名称",

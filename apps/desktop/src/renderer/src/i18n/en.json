@@ -1,4 +1,5 @@
 {
+  "localStressDraft": {"saved": "Saved", "unsaved": "Unsaved", "saving": "Saving…", "pick": "Select or create a stress plan", "cancel": "Cancel editing", "caseTarget": "Case load test", "workflowTarget": "Workflow load test", "externalChanged": "The plan changed on disk; cancel editing and reopen it", "closingBusy": "The load-test plan is saving or running. Finish saving or stop the run before closing the project"},
   "assetEditor": {
     "modelName": "Model name",
     "componentName": "Component name",

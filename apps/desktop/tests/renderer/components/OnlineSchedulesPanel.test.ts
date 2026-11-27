@@ -28,6 +28,7 @@ function projectFixture(saved = false, updateFailure: boolean | string = false, 
   let reportIO: ((stage: 'originalJob' | 'status' | 'report', jobId: string) => Promise<void>) | undefined;
   const api = { assertionOperators: async () => [], onlineExecution: async (input: Record<string, any>) => {
     executionCalls.push(input);
+    if (input.operation === 'list') return [];
     if (input.operation === 'status') { if (statusGate) await statusGate; await reportIO?.('status', input.runId); if (input.location.agentId !== '5') throw Error('online-project-scope-mismatch'); return OnlineJobSchema.parse({ jobId: mismatchJob ? '999' : input.runId, executionId: input.runId === '88' ? '89' : '79', agentId: '5', state: 'ended', cancelState: 'none', executionReleased: true, reportState: 'archived', task: { protocolVersion: 1, jobId: mismatchJob ? '999' : input.runId, executionId: input.runId === '88' ? '89' : '79', scope: { workspaceId: '11', groupId: '22', projectId: '33' }, submittedByUserId: '7', contractProjectId: '00000000-0000-4000-8000-000000000018', snapshotId: '66', manifestHash: 'a'.repeat(64), target: { kind: 'workflow', workflowId }, policyVersion: '0', requiredCoreBuildId: 'b'.repeat(64), scriptPlanDigest: 'c'.repeat(64), executionProfile: 'no-script', runtimeCompatibilityId: 'compatible', dispatchKind: 'dedicated-task', requiredCapabilities: ['task:workflow'] } }); }
     if (input.operation === 'report') { await reportIO?.('report', input.runId); return { executionId: input.runId === '88' ? '89' : '79', verdict: input.runId === '88' ? 'passed' : 'failed', executionFact: 'started' }; }
     throw Error('unexpected-execution-operation');
@@ -77,6 +78,86 @@ function projectFixture(saved = false, updateFailure: boolean | string = false, 
 }
 async function openSchedules(f: ReturnType<typeof projectFixture>) { await f.view.findAll('nav.run-tabs button').find(b => b.text() === '定时任务')!.trigger('click'); await flushPromises(); }
 async function inspectSaved(f: ReturnType<typeof projectFixture>) { await openSchedules(f); await f.view.get('[data-testid="schedule-open"]').trigger('click'); await flushPromises(); }
+
+it('audit repair keeps a new schedule form across records navigation and cancels only that form draft', async () => {
+  const f=projectFixture();
+  try {
+    await openSchedules(f);
+    await f.view.get('[data-testid="schedule-name"]').setValue('Unfinished schedule');
+    await f.view.get('[data-testid="schedule-zone"]').setValue('Europe/London');
+    await f.view.findAll('nav.run-tabs button').find(button=>button.text()==='任务记录')!.trigger('click');await flushPromises();
+    await openSchedules(f);
+    expect((f.view.get('[data-testid="schedule-name"]').element as HTMLInputElement).value).toBe('Unfinished schedule');
+    expect((f.view.get('[data-testid="schedule-zone"]').element as HTMLInputElement).value).toBe('Europe/London');
+    await f.view.get('[data-testid="schedule-discard"]').trigger('click');await flushPromises();
+    expect((f.view.get('[data-testid="schedule-name"]').element as HTMLInputElement).value).toBe('');
+    expect(f.calls.some(call=>['save','update','remove'].includes(call.operation))).toBe(false);
+  } finally {f.execution.setVisible(false);}
+});
+
+it('audit repair restores unsaved saved-schedule settings across remount and allows explicit cancel', async () => {
+  const f=projectFixture(true);
+  try {
+    await inspectSaved(f);
+    await f.view.get('[data-testid="schedule-zone"]').setValue('Europe/London');
+    await f.view.findAll('nav.run-tabs button').find(button=>button.text()==='任务记录')!.trigger('click');await flushPromises();
+    await openSchedules(f);
+    expect((f.view.get('[data-testid="schedule-zone"]').element as HTMLInputElement).value).toBe('Europe/London');
+    await f.view.get('[data-testid="schedule-discard"]').trigger('click');await flushPromises();
+    expect((f.view.get('[data-testid="schedule-zone"]').element as HTMLInputElement).value).toBe(scheduleView().rule.timeZone);
+    expect(f.calls.some(call=>call.operation==='update')).toBe(false);
+  } finally {f.execution.setVisible(false);}
+});
+it('audit repair keeps an in-flight new schedule submission owned while its form is remounted', async () => {
+  const f=projectFixture();let finish!:()=>void;const pending=new Promise<void>(done=>{finish=done;});f.delayPrepare(pending);
+  try {
+    await openSchedules(f);
+    await f.view.get('[data-testid="schedule-name"]').setValue('Submitting schedule');
+    await f.view.get('[data-testid="schedule-target"]').setValue('workflow:'+workflowId);
+    await f.view.get('[data-testid="schedule-agent"]').setValue('5');
+    await f.view.get('[data-testid="schedule-save"]').trigger('click');await flushPromises();
+    expect(f.online.schedules.busy).toBe(true);
+    await f.view.findAll('nav.run-tabs button').find(button=>button.text()==='任务记录')!.trigger('click');await flushPromises();
+    await openSchedules(f);
+    expect(f.online.schedules.busy).toBe(true);
+    expect(f.view.get('[data-testid="schedule-save"]').attributes('disabled')).toBeDefined();
+    finish();await flushPromises();
+    expect(f.calls.filter(call=>call.operation==='save')).toHaveLength(1);
+    expect(f.online.schedules.selected?.name).toBe('Submitting schedule');
+  } finally {finish();f.execution.setVisible(false);}
+});
+
+it('audit repair preserves unfinished workflow JSON across schedule navigation without treating it as a value', async () => {
+  const f = projectFixture();
+  f.project.workflows = [{ id: workflowId, name: 'Inputs', status: 'enabled', executionVersion: 2, inputs: { tenant: { required: true } }, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
+  f.execution.saved = JSON.stringify(f.project);
+  try {
+    await openSchedules(f);
+    await f.view.get('[data-testid="schedule-target"]').setValue('workflow:' + workflowId);
+    await f.view.get('.run-inputs input').setValue('{unfinished');
+    await f.view.findAll('nav.run-tabs button').find(button => button.text() === '任务记录')!.trigger('click'); await flushPromises();
+    await openSchedules(f);
+    expect((f.view.get('.run-inputs input').element as HTMLInputElement).value).toBe('{unfinished');
+    expect(f.view.get('.run-inputs input').attributes('aria-invalid')).toBe('true');
+    expect(f.view.get('[data-testid="schedule-save"]').attributes('disabled')).toBeDefined();
+    expect(f.calls.some(call => ['save', 'prepare', 'update'].includes(call.operation))).toBe(false);
+  } finally { f.execution.setVisible(false); }
+});
+
+it.each(['pause', 'refresh'] as const)('audit review retains unrelated schedule settings after a %s receipt', async mode => {
+  const f = projectFixture(true);
+  try {
+    await inspectSaved(f);
+    await f.view.get('[data-testid="schedule-name"]').setValue('My unfinished name');
+    if (mode === 'pause') await f.online.schedules.update({ enabled: false });
+    else await f.online.schedules.update({ execution: f.online.schedules.selected!.execution, refreshExecution: true });
+    await flushPromises();
+    expect((f.view.get('[data-testid="schedule-name"]').element as HTMLInputElement).value).toBe('My unfinished name');
+    expect(f.online.schedules.readEditorDraft(f.context, f.online.schedules.selected!.id)?.values.name).toBe('My unfinished name');
+    await f.view.get('[data-testid="schedule-update"]').trigger('click'); await flushPromises();
+    expect(f.online.schedules.selected?.name).toBe('My unfinished name');
+  } finally { f.execution.setVisible(false); }
+});
 
 it('shows an explicit empty result when server preview has no future trigger', async () => {
   const f = projectFixture(true);
@@ -376,7 +457,7 @@ it('saves a paused schedule through the actual project form despite unrelated ed
   const f = projectFixture();
   try {
     await openSchedules(f);
-    expect(f.view.text()).toContain('保存暂停计划');
+    expect(f.view.get('[data-testid="schedule-save"]').text()).toBe(f.i18n.global.t('scheduling.savePaused'));
     await f.view.get('[data-testid="schedule-name"]').setValue('Daily');
     await f.view.get('[data-testid="schedule-target"]').setValue('workflow:' + workflowId);
     await f.view.get('[data-testid="schedule-agent"]').setValue('5');
@@ -406,7 +487,7 @@ it.each([['draft', '请先保存项目草稿'], ['local', '仅本机材料不能
 it('saves name and notifications only, preserving the untouched nanosecond rule and decimal version', async () => {
   const f = projectFixture(true);
   try {
-    await inspectSaved(f); expect(f.view.text()).toContain('保存更改');
+    await inspectSaved(f); expect(f.view.get('[data-testid="schedule-update"]').text()).toBe(f.i18n.global.t('runRecords.saveSettings'));
     await f.view.get('[data-testid="schedule-name"]').setValue('Renamed');
     await f.view.get('[data-testid="schedule-inapp"]').setValue(false);
     await f.view.get('[data-testid="schedule-update"]').trigger('click'); await flushPromises();
@@ -656,7 +737,9 @@ it('opens the same original job report from schedule history repeatedly without 
     expect(f.view.get('[data-testid="online-execution-report"]').text()).toContain('失败');
     await f.view.findAll('button').find(button => button.text() === '返回原计划')!.trigger('click'); await flushPromises();
     await f.view.get('[data-testid="schedule-original-report"]').trigger('click'); await flushPromises();
-    expect(f.executionCalls.map(input => [input.operation, input.runId])).toEqual([['status', '78'], ['report', '78'], ['status', '78'], ['report', '78']]);
+    expect(f.executionCalls.filter(input => input.operation !== 'list').map(input => [input.operation, input.runId])).toEqual([['status', '78'], ['report', '78'], ['status', '78'], ['report', '78']]);
+    expect(f.executionCalls.filter(input => input.operation === 'list')).toHaveLength(2);
+    for (const call of f.executionCalls.filter(input => input.operation === 'list')) expect(call).toMatchObject({context:f.context,limit:20});
     expect(f.calls.filter(input => input.operation === 'prepare' || input.operation === 'save')).toEqual([]);
   } finally { f.execution.setVisible(false); }
 });

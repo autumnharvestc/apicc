@@ -5,8 +5,8 @@ import type { JsonValue, Workflow } from "@apicc/core";
 import { JsonValueSchema } from "@apicc/core/schema";
 import { useLaunchMessages } from "../execution/launchMessages.js";
 
-const props = defineProps<{ workflow: Workflow; initialInputs?: Readonly<Record<string, JsonValue>>; fixedInputs?: boolean }>();
-const emit = defineEmits<{ change: [inputs: Record<string, JsonValue> | undefined, valid: boolean]; edit: [] }>();
+const props = defineProps<{ workflow: Workflow; initialInputs?: Readonly<Record<string, JsonValue>>; initialDraft?: Readonly<Record<string, string>>; fixedInputs?: boolean }>();
+const emit = defineEmits<{ change: [inputs: Record<string, JsonValue> | undefined, valid: boolean]; draftChange: [draft: Record<string, string>]; edit: [] }>();
 const { t } = useI18n();
 const label = useLaunchMessages();
 const entered = reactive<Record<string, string>>(Object.create(null));
@@ -14,12 +14,14 @@ const definitions = computed(() => {
   const declared: Array<[string, { required: boolean; default?: JsonValue; removed?: boolean }]> = !props.fixedInputs && props.workflow.executionVersion === 2 ? Object.entries(props.workflow.inputs) : [];
   const names = new Set(declared.map(([name]) => name));
   // Saved scheduling inputs remain visible when the current definition has removed a name.
-  return [...declared, ...Object.keys(props.initialInputs ?? {}).filter(name => !names.has(name)).map(name => [name, { required: false, removed: !props.fixedInputs }] as [string, { required: boolean; default?: JsonValue; removed?: boolean }])];
+  return [...declared, ...[...new Set([...Object.keys(props.initialInputs ?? {}), ...Object.keys(props.initialDraft ?? {})])].filter(name => !names.has(name)).map(name => [name, { required: false, removed: !props.fixedInputs }] as [string, { required: boolean; default?: JsonValue; removed?: boolean }])];
 });
-watch(() => [props.workflow.id, props.initialInputs] as const, () => {
+watch(() => [props.workflow.id, props.initialInputs, props.initialDraft] as const, () => {
   for (const name of Object.keys(entered)) delete entered[name];
   for (const [name, value] of Object.entries(props.initialInputs ?? {})) entered[name] = JSON.stringify(value);
+  for (const [name, value] of Object.entries(props.initialDraft ?? {})) entered[name] = value;
 }, { immediate: true });
+watch(entered, () => emit('draftChange', { ...entered }), { deep: true, immediate: true });
 const checked = computed(() => {
   const values: Array<[string, JsonValue]> = [];
   const errors = new Map<string, string>();

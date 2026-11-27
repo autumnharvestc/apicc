@@ -33,7 +33,8 @@
 | 问题 | 当前状态 | 验证 / 独审 / 提交 |
 | --- | --- | --- |
 | FE-03/06 | 定向验证与独审通过 | 保存/导入反例先红；两个受影响文件 61 项通过，独审补 parked 候选反例后仅重跑 5 项导入通过；原审核者 parked 单项复核通过，非一次 62 项全绿。Vue 类型检查通过（该初始候选）；后续生命周期另批。 |
-| FE-04/07/10 | 开发中 | 待补 |
+| FE-04/07 | 定向验证与独审通过 | 定时任务最终两个受影响文件143项；本地压测最终4文件51项。原点复核均通过（review-06/07）；具体独审追加缺陷及证据见下。 |
+| FE-10 | 开发和独审修正中 | 读取与保存的并发缺口待复核。 |
 | ADMIN-01/02/03、UI-04 | 定向验证与独审通过 | 会话/密码最终指定 8 文件 176 项通过；驻留退出补修指定 33 项通过（分次）。独审 review-02、review-05 及退出原点 2 项复核通过；管理台类型检查通过。 |
 | CORE-01/02/03 | 定向验证与独审通过 | 7 条新增真实网络回归（初始 6 条 + 独审计时回归）及相邻 HTTP/WS/SOAP 共 63 项通过；Core 类型检查通过；独审 `review-01-core.md`，仅单项复核计时 1 项通过。2026-11-28 提交本协议批次，认证另批。 |
 | BE-01/02（服务端） | 定向验证与独审通过 | 6 个指定 Java 类首轮 49 项通过，后补生命周期类 10 项复验通过，合计 51 个不同用例的分次证据；不是单次 51 项全绿。独审 `review-04-server-auth.md`；前端同口径校验另批接入。 |
@@ -74,3 +75,12 @@
 - 独审补齐 parked 场景：真正数据集草稿可驻留，导入候选不属于草稿，不驻留/不恢复。补正式先红后修，原审查者单项复核通过。
 - 证据：`desktop-submission-red.json`、`desktop-import-apply-red.json`、`desktop-import-late-error-red.json`、`desktop-submission-adjacent-green.json`（61项）；`desktop-import-park-red.json`、`desktop-import-park-green.json`（5项）；独审 `reviews/review-03-desktop-submission.md`、`review-desktop-park-fixed.json`（1项）。
 - 没有原生/浏览器视觉验收或全量；不把 DOM 交互及状态测试当成整批页面视觉通过。
+
+## 批次 A2：本地压测与定时任务草稿（2026-11-28）
+
+- 本地压测按工作区及完整项目/计划身份驻留草稿；明确取消恢复最新有效基线，保存期间继续编辑不丢值，外部冲突需明确恢复。删除固定对象、阻止重复，确认取消不删除；环境按计划优先而非不等即拒绝。
+- 独审修正删除回执的 ABA 幽灵计划、保存/删除/冲突（含 retry）时的新启动，以及外部恢复基线后残留旧 remote。已保存快照的明确执行路径保留，不能把另一份编辑草稿当执行输入。目标与历史主视图使用业务名和带毫秒/时区时间。
+- 定时任务按完整在线 owner/scope/计划驻留普通草稿，保留未完成 workflow JSON，取消恢复当前保存值；风险确认不驻留。原生关闭聚合草稿，注销清空；已保存计划可改名。
+- 独审修正慢 options 与创建回执竞跑（成功和失败都独立于列表代次），以及暂停/刷新快照回执误清非提交字段：局部回执逐字段推进基线，完整保存才确认本表单。
+- 证据：`local-stress-report.md`、`local-stress-review-final.json`（51项）；`schedule-review-red.json`、`schedule-authority-error-red.json`、`schedule-final-targeted.json`（143项）。独审 `reviews/review-06-local-stress.md`、`reviews/review-07-online-schedule.md`。旧6项夹具失败已在原HEAD重跑证明，原失败与合法修正保留；无关Node精确版本断言的移除经独审核准，业务断言不减少。
+- 桌面密码另外52项通过，独审 `review-09-desktop-password.md`；未执行本地全量或本批原生视觉验收。

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch, type Ref } from 'vue';
 import { useWorkbenchPosition } from "../../stores/workbenchPosition.js";
 import { useI18n } from 'vue-i18n';
 import { ScheduleRuleSchema, SchedulePoliciesSchema, RunConfigSchema, type ScheduleRule, type ScheduleUpdate } from '@apicc/execution/contract';
@@ -18,6 +18,7 @@ const position = useWorkbenchPosition(() => JSON.stringify(props.execution.conte
 const name = ref(''); const target = ref(''); const agentId = ref(''); const environmentId = ref('');
 const workflowInputs = ref<Record<string, JsonValue>>(), workflowInputsValid = ref(false);
 const editingWorkflowInputs = ref(false);
+const workflowInputText = ref<Record<string, string>>({}), workflowInputSeed = ref<Record<string, string>>();
 const workflow = computed(() => props.execution.project?.workflows.find(item => target.value === 'workflow:' + item.id));
 const fixedWorkflowInputs = computed(() => !!props.schedules.selected && !editingWorkflowInputs.value && props.schedules.selected.execution.target.kind === 'workflow' && target.value === 'workflow:' + props.schedules.selected.execution.target.workflowId);
 const initialWorkflowInputs = computed(() => {
@@ -30,6 +31,31 @@ const ruleMode = ref('daily'); const zone = ref('Asia/Shanghai'); const hour = r
 const late = ref(10); const catchup = ref(300); const queue = ref(300); const misfire = ref<'skip' | 'catch-up-one'>('skip'); const overlap = ref<'skip' | 'queue-one'>('skip');
 const inApp = ref(true); const eventKinds = ref<string[]>(['failed', 'abnormal', 'expired', 'paused']); const channelIds = ref<string[]>([]);
 const riskConfirmed = ref(false); const subjectConfirmed = ref(false); const ruleTouched = ref(false);
+const formFields = { name, target, agentId, environmentId, workflowInputs, workflowInputsValid, workflowInputText, editingWorkflowInputs,
+  jobSeconds, scriptSeconds, credentialModes, fixedVersions, ruleMode, zone, hour, minute, weekday, cron, atUtc, dstOverlap,
+  late, catchup, queue, misfire, overlap, inApp, eventKinds, channelIds, ruleTouched };
+const baseline = ref(''), draftConflict = ref(false);
+let baselineValues: Record<string, unknown> = {};
+let initializing = false;
+let formOwner: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; id: string; version: string | null } | null = null;
+let submittingOwner: string | null = null;
+const copy = <T,>(value: T): T => value === undefined ? value : JSON.parse(JSON.stringify(value));
+function values() { return Object.fromEntries(Object.entries(formFields).map(([key, value]) => [key, copy(value.value)])); }
+function formSnapshot() {
+  const { workflowInputsValid: _, editingWorkflowInputs: __, ruleTouched: ___, workflowInputText: text, ...value } = values();
+  const invalidText = Object.fromEntries(Object.entries(text as Record<string, string>).filter(([, raw]) => { if (!raw.trim()) return false; try { JSON.parse(raw); return false; } catch { return true; } }));
+  return JSON.stringify({ ...value, workflowInputs: value.workflowInputs ?? {}, invalidText });
+}
+const editorDirty = computed(() => !!baseline.value && formSnapshot() !== baseline.value);
+function rememberForm() { if (!initializing && formOwner) props.schedules.writeEditorDraft({ ...formOwner, baseline: baseline.value, baselineValues: copy(baselineValues), values: values() }, editorDirty.value); }
+watch(Object.values(formFields), rememberForm, { deep: true, flush: 'sync' });
+function restoreForm(value: Record<string, unknown>) { for (const [key, field] of Object.entries(formFields)) if (Object.hasOwn(value, key)) (field as Ref<unknown>).value = copy(value[key]); }
+function resetRisk() { riskConfirmed.value = false; subjectConfirmed.value = false; deleteConfirmed.value = false; props.schedules.invalidateRefresh(); props.schedules.invalidatePreview(); }
+function discardForm() {
+  if (!formOwner || props.schedules.busy) return;
+  props.schedules.discardEditorDraft(formOwner.context, formOwner.id);
+  loadForm(props.schedules.selected);
+}
 const search = computed({get: () => position.value.scheduleSearch, set: value => {position.value.scheduleSearch = value;}});
 const filter = computed({get: () => position.value.scheduleFilter, set: value => {position.value.scheduleFilter = value;}});
 const planList = ref<HTMLElement>(), planBody = ref<HTMLElement>(), previewPanel = ref<HTMLElement>();
@@ -81,7 +107,7 @@ async function reloadPermissions() {
   try { await props.schedules.load(context); }
   finally { permissionChecking.value = false; }
 }
-watch(() => props.schedules.options, options => { if (options && !props.schedules.selected) { late.value = options.policy.lateToleranceMs / 1000; catchup.value = options.policy.catchupWindowMs / 1000; queue.value = options.policy.queueTimeoutMs / 1000; misfire.value = options.policy.misfire; overlap.value = options.policy.overlap; } }, { immediate: true });
+watch(() => props.schedules.options, options => { if (options && !props.schedules.selected && !editorDirty.value) { initializing = true; late.value = options.policy.lateToleranceMs / 1000; catchup.value = options.policy.catchupWindowMs / 1000; queue.value = options.policy.queueTimeoutMs / 1000; misfire.value = options.policy.misfire; overlap.value = options.policy.overlap; baseline.value = formSnapshot(); initializing = false; } }, { immediate: true });
 const items = computed(() => props.schedules.items.filter(item => (!search.value || item.name.toLowerCase().includes(search.value.toLowerCase())) && (filter.value === 'all' || item.enabled === (filter.value === 'enabled'))));
 watch(() => [props.execution.context, props.execution.visible] as const, async ([context, visible], _, cleanup) => {
   if (!context || !visible) return;
@@ -102,10 +128,15 @@ watch(() => [props.execution.context, props.execution.visible] as const, async (
     if (planBody.value) planBody.value.scrollTop = detailTop;
   }
 }, { immediate: true });
-watch(() => props.schedules.selected, row => {
+function loadForm(row: OnlineSchedulesStore['selected']) {
+  initializing = true;
+  try {
+  const context = props.execution.context;
+  formOwner = context ? { context: copy(context), id: row?.id ?? '', version: row?.version ?? null } : null;
   riskConfirmed.value = false; subjectConfirmed.value = false; ruleTouched.value = false;
   editingWorkflowInputs.value = false;
   deleteConfirmed.value = false;
+  draftConflict.value = false;
   if (!row) { resetForm(); return; }
   position.value.scheduleId = row.id;
   name.value = row.name; const e = row.execution; target.value = e.target.kind === 'suite' ? 'suite:' + e.target.suiteId : e.target.kind === 'workflow' ? 'workflow:' + e.target.workflowId : ''; agentId.value = e.agentId; environmentId.value = e.environmentId ?? '';
@@ -121,7 +152,28 @@ watch(() => props.schedules.selected, row => {
   }
   late.value = row.policies.lateToleranceMs / 1000; catchup.value = row.policies.catchupWindowMs / 1000; queue.value = row.policies.queueTimeoutMs / 1000; misfire.value = row.policies.misfire; overlap.value = row.policies.overlap;
   inApp.value = row.notifications.inApp; eventKinds.value = [...row.notifications.eventKinds]; channelIds.value = [...row.notifications.channelIds];
-}, { immediate: true });
+  } finally {
+    workflowInputText.value = Object.fromEntries(Object.entries(workflowInputs.value ?? {}).map(([key, value]) => [key, JSON.stringify(value)]));
+    baseline.value = formSnapshot();
+    baselineValues = values();
+    if (formOwner) {
+      const ownerKey = JSON.stringify([formOwner.context, formOwner.id]);
+      const saved = submittingOwner === ownerKey ? null : props.schedules.readEditorDraft(formOwner.context, formOwner.id);
+      if (submittingOwner === ownerKey) props.schedules.discardEditorDraft(formOwner.context, formOwner.id);
+      if (saved) {
+        if (saved.rebase && saved.baselineValues && saved.version === formOwner.version) {
+          const retained = Object.fromEntries(Object.entries(saved.values).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(saved.baselineValues![key])));
+          restoreForm(retained);
+        } else { restoreForm(saved.values); baseline.value = saved.baseline; baselineValues = saved.baselineValues ?? baselineValues; draftConflict.value = saved.version !== formOwner.version; }
+      }
+    }
+    workflowInputSeed.value = copy(workflowInputText.value);
+    initializing = false;
+    rememberForm();
+    resetRisk();
+  }
+}
+watch(() => [props.schedules.selected, props.execution.context] as const, ([row]) => loadForm(row), { immediate: true, flush: 'sync' });
 watch(() => [target.value, agentId.value, environmentId.value, workflowInputs.value, jobSeconds.value, scriptSeconds.value, credentialModes.value, fixedVersions.value], () => { riskConfirmed.value = false; props.schedules.invalidateRefresh(); }, { deep: true });
 const clockTime = computed({get: () => [hour.value,minute.value].map(value => String(value).padStart(2,"0")).join(":"),
   set: (value: string) => { const [h,m] = value.split(":").map(Number); hour.value = h!; minute.value = m!; }});
@@ -150,20 +202,25 @@ async function refreshSnapshot() {
 }
 async function save() {
   if (reasons.value.length || !name.value || !target.value || !canManage.value || workflow.value && !workflowInputsValid.value) return;
-  await action(() => props.schedules.create({ name: name.value, rule: rule(), policies: policies(), notifications: notifications() }, preparation()));
+  const owner = formOwner && JSON.stringify([formOwner.context, formOwner.id]); submittingOwner = owner;
+  try { await action(() => props.schedules.create({ name: name.value, rule: rule(), policies: policies(), notifications: notifications() }, preparation())); }
+  finally { if (submittingOwner === owner) submittingOwner = null; }
 }
 async function update() {
-  const row = props.schedules.selected; if (!row || snapshotChanged.value) return;
+  const row = props.schedules.selected; if (!row || snapshotChanged.value || draftConflict.value) return;
   const patch: Omit<ScheduleUpdate, 'expectedVersion'> = {};
   if (name.value !== row.name) patch.name = name.value;
   if (ruleTouched.value) patch.rule = rule();
   const p = policies(); if (JSON.stringify(p) !== JSON.stringify(row.policies)) patch.policies = p;
   const n = notifications(); if (JSON.stringify(n) !== JSON.stringify(row.notifications)) patch.notifications = n;
-  await action(() => props.schedules.update(patch));
+  const owner = formOwner && JSON.stringify([formOwner.context, formOwner.id]); submittingOwner = owner;
+  try { await action(() => props.schedules.update(patch, true)); }
+  finally { if (submittingOwner === owner) submittingOwner = null; }
 }
 function resetForm() {
   name.value = ''; target.value = ''; agentId.value = ''; environmentId.value = ''; jobSeconds.value = ''; scriptSeconds.value = ''; credentialModes.value = {}; fixedVersions.value = {};
   workflowInputs.value = undefined; workflowInputsValid.value = false;
+  workflowInputText.value = {};
   editingWorkflowInputs.value = false;
   ruleMode.value = 'daily'; zone.value = 'Asia/Shanghai'; hour.value = 9; minute.value = 0; weekday.value = 'MON'; cron.value = '0 0 9 * * *'; atUtc.value = ''; dstOverlap.value = 'first'; ruleTouched.value = false;
   const policy = props.schedules.options?.policy; late.value = (policy?.lateToleranceMs ?? 10000) / 1000; catchup.value = (policy?.catchupWindowMs ?? 300000) / 1000; queue.value = (policy?.queueTimeoutMs ?? 300000) / 1000; misfire.value = policy?.misfire ?? 'skip'; overlap.value = policy?.overlap ?? 'skip';
@@ -173,7 +230,7 @@ async function inspectSchedule(id: string) {
   if (position.value.scheduleId !== id && planBody.value) { position.value.scheduleDetailScroll = 0; planBody.value.scrollTop = 0; }
   position.value.scheduleId = id; await action(() => props.schedules.inspect(id));
 }
-function newSchedule() { position.value.scheduleDetailScroll = 0; if (planBody.value) planBody.value.scrollTop = 0; position.value.scheduleId = ""; props.schedules.clearSelection(); resetForm(); }
+function newSchedule() { position.value.scheduleDetailScroll = 0; if (planBody.value) planBody.value.scrollTop = 0; position.value.scheduleId = ""; props.schedules.clearSelection(); if (!props.schedules.selected) loadForm(null); }
 function short(value: string) { return value.length > 24 ? value.slice(0, 12) + '…' : value; }
 function time(value: string | null) { if (!value) return t('onlineExecution.notCollected'); return new Intl.DateTimeFormat(locale.value, { timeZone: props.schedules.selected?.rule.timeZone ?? 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hourCycle: 'h23' }).format(new Date(value)) + ' ' + (props.schedules.selected?.rule.timeZone ?? 'Asia/Shanghai'); }
 </script>
@@ -198,9 +255,9 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
 
       <fieldset class="plan-form" :disabled="!canManage || schedules.busy">
         <h3>{{ t('runRecords.scheduleConfig') }}</h3>
-        <label v-if="!schedules.selected">{{ t('scheduling.name') }}<input v-model="name" maxlength="128" data-testid="schedule-name" /></label>
+        <label>{{ t('scheduling.name') }}<input v-model="name" maxlength="128" data-testid="schedule-name" /></label>
         <label>{{ t('scheduling.target') }}<select v-model="target" data-testid="schedule-target"><option value="">{{ t('scheduling.target') }}</option><option v-for="item in execution.project?.suites ?? []" :key="item.id" :value="'suite:' + item.id">{{ item.name }}</option><option v-for="item in execution.project?.workflows ?? []" :key="item.id" :value="'workflow:' + item.id">{{ item.name }}</option></select></label>
-        <RunWorkflowInputs v-if="workflow" :key="target" :workflow="workflow" :initial-inputs="initialWorkflowInputs" :fixed-inputs="fixedWorkflowInputs" @edit="editingWorkflowInputs = true" @change="(values, valid) => { workflowInputs = values; workflowInputsValid = valid; }" />
+        <RunWorkflowInputs v-if="workflow" :key="target" :workflow="workflow" :initial-inputs="initialWorkflowInputs" :initial-draft="workflowInputSeed" :fixed-inputs="fixedWorkflowInputs" @draft-change="workflowInputText = $event" @edit="editingWorkflowInputs = true" @change="(values, valid) => { workflowInputs = values; workflowInputsValid = valid; }" />
 
         <label>{{ t('scheduleEditor.environment') }}<select v-model="environmentId"><option value="">{{ t('onlineExecution.baseEnvironment') }}</option><option v-for="env in execution.project?.environments ?? []" :key="env.id" :value="env.id">{{ env.name }}</option></select></label>
         <label>{{ t('scheduling.agent') }}<select v-model="agentId" data-testid="schedule-agent"><option value="">{{ t('scheduling.blocked.agent') }}</option><option v-for="agent in execution.agents?.agents ?? []" :key="agent.id" :value="agent.id" :disabled="agent.availability !== 'available' || agent.configuration.status !== 'applied'">{{ agent.name }} · {{ t('onlineExecution.states.' + agent.availability) }}<template v-if="agent.configuration.status !== 'applied'"> · {{ t('scheduleAgentConfig.' + agent.configuration.status) }}</template></option></select></label>
@@ -261,8 +318,11 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
       </section>
       </div>
       <footer class="plan-actions">
+        <span v-if="editorDirty">{{ t('testing.unsaved') }}</span>
+        <span v-if="draftConflict" role="alert">{{ t('scheduleCodes.version_conflict') }}</span>
+        <button v-if="editorDirty" data-testid="schedule-discard" :disabled="schedules.busy" @click="discardForm">{{ t('common.cancel') }}</button>
         <button v-if="!schedules.selected" class="primary" data-testid="schedule-save" :disabled="!canManage || schedules.busy || reasons.length > 0 || !name || !target || !!workflow && !workflowInputsValid" @click="save">{{ t('scheduling.savePaused') }}</button>
-        <template v-else><button data-testid="schedule-update" :disabled="!canManage || schedules.busy || snapshotChanged" @click="action(update)">{{ t('runRecords.saveSettings') }}</button>
+        <template v-else><button data-testid="schedule-update" :disabled="!canManage || schedules.busy || snapshotChanged || draftConflict" @click="action(update)">{{ t('runRecords.saveSettings') }}</button>
           <button class="primary" :disabled="!canManage || schedules.busy || snapshotChanged" @click="showEnable">{{ schedules.selected.enabled ? t('scheduleEditor.pause') : t('runRecords.enablePlan') }}</button></template>
       </footer>
       </template>

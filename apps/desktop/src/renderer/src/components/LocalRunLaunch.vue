@@ -141,7 +141,7 @@ const reason = computed(() => {
   if (!scope.value || (props.readOnly && !props.workspace.readOnly)) return label("unavailable");
   if (!selected.value || loading.value || reading.value) return "";
   if (!choices.value.some(item => item.id === selected.value)) return label("target-unavailable");
-  if (props.environmentId && !catalog.value?.environments.some(item => item.id === props.environmentId) || actualEnvId.value && !actualEnv.value) return label("environment-unavailable");
+  if (actualEnvId.value && !actualEnv.value) return label("environment-unavailable");
   if ((kind.value === "module" || workflow.value) && actualEnv.value && catalog.value!.environments.some(env => env.id !== actualEnvId.value && env.name === actualEnv.value!.name)) return label("environment-ambiguous");
   if (kind.value === "module" && !collection.value?.cases.length) return label("no-cases");
   if (chosenCase.value) {
@@ -160,7 +160,6 @@ const reason = computed(() => {
   }
   if (savedPlan.value) {
     if (!StressPlanSchema.safeParse(savedPlan.value.plan).success) return label("invalid-stress");
-    if (savedPlan.value.plan.environmentId && props.environmentId && savedPlan.value.plan.environmentId !== props.environmentId) return t("onlineStress.environmentMismatch");
     if (props.stress.planCurrent() && props.stress.savedPlanId === selected.value && JSON.stringify(props.stress.plan) !== JSON.stringify(savedPlan.value.plan)) return label("save-before-running");
   }
   return "";

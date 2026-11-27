@@ -8,8 +8,7 @@ import {
   RadioGroup as ARadioGroup,
   Select as ASelect,
 } from "ant-design-vue";
-import type { StressTargetPolicy } from "@apicc/core";
-import { StressPlanSchema } from "@apicc/core/schema";
+import type { StressTarget, StressTargetPolicy, SavedStressPlan } from "@apicc/core";
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import { createStressFormDefaults, type createStressStore } from "../stores/stress.js";
 import StressReportView from "./StressReportView.vue";
@@ -47,9 +46,10 @@ const props = defineProps<{
 import type { LocalRunRecordTarget } from "../execution/localLaunch.js";
 import { useLaunchMessages } from "../execution/launchMessages.js";
 import { apiSessionKey, projectSessionKey } from "../stores/localIdentity.js";
+import { recordTime } from "../execution/recordMessages.js";
 const emit = defineEmits<{ "open-run-record": [target: LocalRunRecordTarget] }>();
 const launchLabel = useLaunchMessages();
-const { t,te } = useI18n();
+const { t,te,locale } = useI18n();
 const pane = ref<'configuration' | 'report'>('configuration');
 const filter = ref('');
 const valid = ref(false);
@@ -68,6 +68,14 @@ const record = computed<LocalRunRecordTarget | undefined>(() => {
   }
 });
 const history = computed(() => props.stress.history.filter(row => `${row.file} ${row.startedAt}`.toLowerCase().includes(filter.value.toLowerCase())));
+function targetName(target?: StressTarget): string {
+  if (!target) return t('stress.workbench.report');
+  if (target.kind === 'workflow') return props.workflows?.find(item => item.id === target.workflowId)?.name ?? t('localStressDraft.workflowTarget');
+  return props.cases.find(item => item.id === target.caseId)?.name ?? t('localStressDraft.caseTarget');
+}
+const targetTitle = computed(() => targetName(props.stress.plan?.target));
+const targetIdentity = computed(() => { const target = props.stress.plan?.target; return target?.kind === 'workflow' ? target.workflowId : target?.caseId; });
+const historyTime = (time: string) => recordTime(time, locale.value) ?? t('stress.workbench.notCollected');
 const comparisonRows = computed(() => Object.entries(props.stress.comparison?.metrics ?? {}).map(([key,value]) => ({ key, ...value })));
 const value = (n: number | null) => n === null ? t('stress.workbench.notComputable') : String(Math.round(n * 10000) / 10000);
 const comparisonCode=(code:string)=>code==='environment-definition-not-compared'?t('stressPresentation.environmentNotice'):te(`stressPresentation.coreReasons.${code}`)?t(`stressPresentation.coreReasons.${code}`):code;
@@ -75,9 +83,15 @@ const comparisonMetric=(key:string)=>`${t(`stressPresentation.metrics.${key}`)}$
 const comparisonValue=(key:string,n:number|null)=>value(key==='errorRate'&&n!==null?n*100:n);
 async function perform(action: () => Promise<unknown>) { try { await action(); } catch (e) { props.reportError(e); } }
 function newPlan() {
-  if (!props.stress.plan || props.stress.running) return;
-  props.stress.plan = StressPlanSchema.parse({ formatVersion: 1, target: JSON.parse(JSON.stringify(props.stress.plan.target)), load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 10 } });
-  props.stress.savedPlanId = null; props.stress.planName = ''; props.stress.denyPlanTarget(); pane.value = 'configuration';
+  props.stress.newPlan(); pane.value = 'configuration';
+}
+async function removePlan(saved: SavedStressPlan) {
+  const owner = props.stress.planOwner;
+  if (!owner || props.readOnly || props.stress.running || props.stress.planSaving) return;
+  const captured = { root: owner.root, scope: { ...owner.scope }, id: saved.id, name: saved.name };
+  if (!window.confirm(t('tree.deleteConfirm', { name: captured.name }))) return;
+  if (!props.stress.planCurrent(captured)) return;
+  await props.stress.removePlan(captured.id);
 }
 watch(() => props.stress.planOwner, owner => { if (owner) void perform(() => props.stress.loadStressHistory()); }, { immediate: true });
 watch(() => props.stress.planReport, report => { if (report) { pane.value = 'report'; void perform(() => props.stress.loadStressHistory()); } });
@@ -155,27 +169,31 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
 </script>
 
 <template>
-  <section v-if="workbench && stress.plan" class="stress-workbench" data-testid="stress-workbench">
-    <header class="workbench-head"><h3>{{ t('stress.workbench.title') }}</h3><span class="target-name" :title="stress.plan.target.kind === 'workflow' ? stress.plan.target.workflowId : stress.plan.target.caseId">{{ stress.plan.target.kind }} · {{ stress.plan.target.kind === 'workflow' ? stress.plan.target.workflowId : stress.plan.target.caseId }}</span><span data-testid="stress-plan-state">{{ t(`stress.workbench.state.${stress.planState}`) }}</span></header>
+  <section v-if="workbench" class="stress-workbench" data-testid="stress-workbench">
+    <header class="workbench-head"><h3>{{ t('stress.workbench.title') }}</h3><span class="target-name" :title="targetIdentity">{{ targetTitle }}</span><span data-testid="stress-plan-state">{{ t(`stress.workbench.state.${stress.planState}`) }}</span></header>
     <div class="workbench-body">
       <aside class="workbench-nav">
         <div class="nav-title">{{ t('stress.workbench.plans') }}<button class="icon-action" :title="t('stress.workbench.new')" :aria-label="t('stress.workbench.new')" :disabled="stress.running" @click="newPlan">＋</button></div>
-        <div v-for="saved in stress.plans" :key="saved.id" class="nav-row" :class="{selected:saved.id === stress.savedPlanId}"><button class="name-action" :title="saved.name" :disabled="stress.running" @click="perform(async () => { await stress.openPlan(saved.id); pane = 'configuration'; })">{{ saved.name }}</button><button class="icon-action" :title="t('stress.workbench.remove')" :aria-label="t('stress.workbench.remove')" :disabled="readOnly || stress.running" @click="perform(() => stress.removePlan(saved.id))">×</button></div>
+        <div v-for="saved in stress.plans" :key="saved.id" class="nav-row" :class="{selected:saved.id === stress.savedPlanId}"><button class="name-action" :title="saved.name" :disabled="stress.running" @click="perform(async () => { await stress.openPlan(saved.id); pane = 'configuration'; })">{{ saved.name }}</button><button class="icon-action" :data-testid="'stress-plan-delete-' + saved.id" :title="t('stress.workbench.remove')" :aria-label="t('stress.workbench.remove')" :disabled="readOnly || stress.running || stress.planSaving" @click="perform(() => removePlan(saved))">×</button></div>
         <div class="nav-title">{{ t('stress.workbench.results') }}<button class="icon-action" :title="t('stress.workbench.refresh')" :aria-label="t('stress.workbench.refresh')" @click="perform(() => stress.loadStressHistory())">↻</button></div>
         <p class="history-note">{{ t('stress.workbench.provenHistory') }}</p>
         <input v-model="filter" class="history-filter" :placeholder="t('stress.workbench.filter')" data-testid="stress-history-filter" />
-        <button v-for="row in history" :key="row.file" class="history-action" :class="{selected:row.file === stress.planFile}" :title="row.file" @click="perform(async () => { await stress.openStressReport(row.file); pane = 'report'; })"><span>{{ row.file }}</span><small>{{ row.startedAt }} · {{ row.verdict ?? 'legacy' }} · RPS {{ row.rps ?? '—' }}</small></button>
+        <button v-for="row in history" :key="row.file" class="history-action" :class="{selected:row.file === stress.planFile}" :title="row.file" @click="perform(async () => { await stress.openStressReport(row.file); pane = 'report'; })"><span>{{ targetName(row.target) }}</span><small>{{ historyTime(row.startedAt) }} · {{ row.verdict ? t('stress.workbench.verdict.' + row.verdict) : t('stress.workbench.notCollected') }} · RPS {{ row.rps === null ? '—' : Math.round(row.rps * 100) / 100 }}</small></button>
       </aside>
       <div class="workbench-main">
         <nav class="pane-tabs"><button :class="{selected:pane === 'configuration'}" @click="pane = 'configuration'">{{ t('stress.workbench.configuration') }}</button><button :class="{selected:pane === 'report'}" @click="pane = 'report'">{{ t('stress.workbench.report') }}</button></nav>
         <div class="workbench-scroll">
-          <div v-if="pane === 'configuration'" class="plan-config">
-            <label>{{ t('stress.workbench.name') }}<input v-model="stress.planName" :disabled="stress.running" maxlength="200" data-testid="stress-plan-name" /></label>
-            <button :disabled="readOnly || stress.running || !valid || !stress.planName.trim()" data-testid="stress-plan-save" @click="perform(() => stress.savePlan())">{{ t('stress.workbench.save') }}</button>
-            <StressLoadEditor :plan="stress.plan" :disabled="stress.running" :workflows="workflows ?? []" :envs="envs" @valid="valid = $event" />
+          <div v-if="pane === 'configuration' && stress.plan" class="plan-config">
+            <label>{{ t('stress.workbench.name') }}<input v-model="stress.planName" :disabled="stress.running || stress.planDeleting" maxlength="200" data-testid="stress-plan-name" /></label>
+            <span role="status">{{ t(stress.planSaving ? 'localStressDraft.saving' : stress.planDirty ? 'localStressDraft.unsaved' : stress.savedPlanId ? 'localStressDraft.saved' : 'localStressDraft.unsaved') }}</span>
+            <button :disabled="readOnly || stress.running || stress.planSaving || stress.planDeleting || stress.planConflict || !valid || !stress.planName.trim()" data-testid="stress-plan-save" @click="perform(() => stress.savePlan())">{{ t('stress.workbench.save') }}</button>
+            <button :disabled="stress.running || stress.planSaving || stress.planDeleting" data-testid="stress-plan-cancel" @click="stress.discardPlan()">{{ t('localStressDraft.cancel') }}</button>
+            <p v-if="stress.planConflict" role="alert">{{ t('localStressDraft.externalChanged') }}</p>
+            <StressLoadEditor :plan="stress.plan" :disabled="stress.running || stress.planDeleting" :workflows="workflows ?? []" :envs="envs" @valid="valid = $event" />
           </div>
+          <p v-else-if="pane === 'configuration'">{{ t('localStressDraft.pick') }}</p>
           <template v-else>
-            <div class="baseline-tools"><label>{{ t('stress.workbench.baseline') }}<select :value="stress.baselineFile ?? ''" data-testid="stress-baseline" @change="perform(() => stress.selectBaseline(($event.target as HTMLSelectElement).value || null))"><option value="">{{ t('stress.workbench.noBaseline') }}</option><option v-for="row in stress.history" :key="row.file" :value="row.file">{{ row.file }}</option></select></label><button :disabled="!stress.baselineFile" data-testid="stress-baseline-clear" @click="perform(() => stress.selectBaseline(null))">{{ t('stress.workbench.clearBaseline') }}</button></div>
+            <div class="baseline-tools"><label>{{ t('stress.workbench.baseline') }}<select :value="stress.baselineFile ?? ''" data-testid="stress-baseline" @change="perform(() => stress.selectBaseline(($event.target as HTMLSelectElement).value || null))"><option value="">{{ t('stress.workbench.noBaseline') }}</option><option v-for="row in stress.history" :key="row.file" :value="row.file">{{ targetName(row.target) }} · {{ historyTime(row.startedAt) }}</option></select></label><button :disabled="!stress.baselineFile" data-testid="stress-baseline-clear" @click="perform(() => stress.selectBaseline(null))">{{ t('stress.workbench.clearBaseline') }}</button></div>
             <div class="export-tools"><button :disabled="!stress.planFile" @click="perform(() => stress.exportReport('html'))">{{ t('stress.workbench.exportHtml') }}</button><button :disabled="!stress.planFile" @click="perform(() => stress.exportReport('json'))">{{ t('stress.workbench.exportJson') }}</button></div>
             <button v-if="record" type="button" data-testid="stress-open-record" @click="emit('open-run-record', record)">{{ launchLabel("inspect") }}</button>
             <p v-if="stress.comparisonError" class="error" data-testid="stress-comparison-error">{{ stress.comparisonError }}</p>
@@ -183,7 +201,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <StressReportView :ai="ai" :source="stress.planOwner ? { kind: 'local', project: stress.planOwner.scope } : undefined" :report-ref="stress.planFile ? { kind: 'stress', file: stress.planFile.split(/[\\/]/).at(-1)! } : undefined" :baseline-ref="stress.comparison?.directlyComparable && stress.baselineFile ? { kind: 'stress', file: stress.baselineFile.split(/[\\/]/).at(-1)! } : undefined" :report="stress.planReport" /><p v-if="!stress.planReport">{{ t('stress.workbench.noReport') }}</p><p v-if="stress.planFile" class="file-line" :title="stress.planFile">{{ stress.planFile }}</p>
           </template>
         </div>
-        <footer class="run-controls"><div class="actions"><button :disabled="stress.running || !valid" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t('stress.start') }}</button><button :disabled="!stress.running || stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button><span>{{ t(`stress.workbench.state.${stress.planState}`) }}</span></div>
+        <footer class="run-controls"><div class="actions"><button :disabled="stress.running || stress.planSaving || stress.planDeleting || stress.planConflict || !stress.plan || !valid" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t('stress.start') }}</button><button :disabled="!stress.running || stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button><span>{{ t(`stress.workbench.state.${stress.planState}`) }}</span></div>
           <p v-if="stress.running">{{ t('stress.workbench.progressOnly') }}</p><p v-if="stress.progress" data-testid="stress-plan-progress">{{ stress.progress.phase ?? 'preparing' }} / {{ stress.progress.stageId ?? '—' }} · VU {{ stress.progress.activeVus }} · {{ t('stress.workbench.iterations') }} {{ stress.progress.startedIterations }}/{{ stress.progress.completedIterations }} · dropped {{ stress.progress.droppedIterations }}</p>
           <div v-if="stress.planPendingOrigin && !stress.planConfirmation?.saved" class="target-confirmation"><p>{{ t('stress.targetConfirmation',{origin:stress.planPendingOrigin}) }}</p><p>{{ t('stress.targetConfirmationRisk') }}</p><button :disabled="stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(false))">{{ t('stress.confirmOnce') }}</button><button :disabled="readOnly || stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(true))">{{ t('stress.trustProject') }}</button><button @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button></div><p v-if="stress.error" class="error">{{ stress.error }}</p>
         </footer>
