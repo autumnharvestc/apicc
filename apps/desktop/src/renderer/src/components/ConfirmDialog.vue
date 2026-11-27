@@ -23,6 +23,8 @@ const props = defineProps<{
   initialValue?: string;
   /** 行内错误（M10）：创建/重命名重名等校验失败显示在输入框下方，对话框保持打开。 */
   error?: string;
+  busy?: boolean;
+  busyMessage?: string;
 }>();
 const emit = defineEmits<{ confirm: [value: string | null]; cancel: [] }>();
 const { t } = useI18n();
@@ -36,6 +38,7 @@ watch(
 );
 
 function confirm() {
+  if (props.busy) return;
   emit("confirm", props.inputPlaceholder !== undefined ? value.value : null);
 }
 
@@ -51,7 +54,8 @@ const cancelButtonProps: Record<string, any> = { "data-testid": "dialog-cancel" 
     :open="open"
     :title="title"
     :ok-text="t('common.confirm')"
-    :cancel-text="t('common.cancel')"
+    :cancel-text="t(busy ? 'common.close' : 'common.cancel')"
+    :confirm-loading="busy"
     :ok-button-props="okButtonProps"
     :cancel-button-props="cancelButtonProps"
     :width="360"
@@ -64,9 +68,11 @@ const cancelButtonProps: Record<string, any> = { "data-testid": "dialog-cancel" 
       v-model:value="value"
       data-testid="dialog-input"
       :placeholder="inputPlaceholder"
+      :disabled="busy"
       @press-enter="confirm"
     />
     <p v-if="error" class="dialog-error" data-testid="dialog-error">{{ error }}</p>
+    <p v-if="busy && busyMessage" role="status">{{ busyMessage }}</p>
     <!-- 默认插槽：调用方注入额外正文（任务 6 删除影响清单 impact-list 由此进入弹窗）。 -->
     <slot />
   </a-modal>

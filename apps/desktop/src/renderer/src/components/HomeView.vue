@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Button as AButton, Input as AInput, Modal as AModal, Select as ASelect, Tag as ATag, Tooltip as ATooltip } from "ant-design-vue";
 import { DownOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
@@ -60,16 +60,26 @@ const selection = ref<Selection>({ kind: "local" });
 const projectFilter = ref("");
 const projectSearch = ref<{ focus(): void }>();
 let dialogTrigger: HTMLElement | null = null;
+let mounted = true, contextEpoch = 0, focusEpoch = 0, pickerEpoch = 0;
+function captureContext() {
+  const epoch = contextEpoch, root = props.workspace.root, workspaceId = props.workspace.tree?.locator.workspaceId;
+  return () => mounted && contextEpoch === epoch && props.workspace.root === root && props.workspace.tree?.locator.workspaceId === workspaceId;
+}
+type DialogOperation = { busy: boolean; current: () => boolean };
+const operation = (): DialogOperation => ({ busy: false, current: captureContext() });
+onBeforeUnmount(() => { mounted = false; contextEpoch++; pickerEpoch++; focusEpoch++; });
 
 function rememberDialogTrigger(active = document.activeElement) {
+  focusEpoch++;
   dialogTrigger = active instanceof HTMLElement && active.matches(".home-view button") ? active : null;
 }
 
 function restoreDialogFocus() {
-  const trigger = dialogTrigger;
+  const trigger = dialogTrigger, epoch = focusEpoch;
   dialogTrigger = null;
   if (!trigger) return;
   void nextTick(() => {
+    if (!mounted || epoch !== focusEpoch || dialog.value.open || newProjectOpen.value || moveOpen.value || wsDialogOpen.value) return;
     if (trigger.isConnected) trigger.focus({ preventScroll: true });
     else projectSearch.value?.focus();
   });
@@ -125,9 +135,11 @@ const visibleProjects = computed(() => {
 const selectedBaseUrl = computed(() => (selection.value.kind === "server" ? selection.value.baseUrl : ""));
 
 watch([() => props.workspace.root, () => props.workspace.tree?.locator.workspaceId], () => {
+  contextEpoch++; pickerEpoch++; focusEpoch++;
   projectFilter.value = "";
   if (selection.value.kind === "group") selection.value = { kind: "local" };
-});
+  dialog.value.open = false; newProjectOpen.value = false; moveOpen.value = false; wsDialogOpen.value = false;
+}, { flush: "sync" });
 
 function selectLocal() {
   projectFilter.value = "";
@@ -152,25 +164,27 @@ type DialogKind =
   | "rename-project" | "delete-project";
 const dialog = ref<{
   open: boolean;
+  busy: boolean;
+  current: () => boolean;
   kind: DialogKind;
   groupLocator: GroupLocator | null;
   projectLocator: ProjectLocator | null;
   name: string;
   error: string;
-}>({ open: false, kind: "create-group", groupLocator: null, projectLocator: null, name: "", error: "" });
+}>({ open: false, busy: false, current: () => false, kind: "create-group", groupLocator: null, projectLocator: null, name: "", error: "" });
 
 function openCreateGroup() {
   rememberDialogTrigger();
-  dialog.value = { open: true, kind: "create-group", groupLocator: null, projectLocator: null, name: "", error: "" };
+  dialog.value = { open: true, ...operation(), kind: "create-group", groupLocator: null, projectLocator: null, name: "", error: "" };
 }
 function openCreateProject(groupLocator: GroupLocator) {
-  dialog.value = { open: true, kind: "create-project", groupLocator: { ...groupLocator }, projectLocator: null, name: "", error: "" };
+  dialog.value = { open: true, ...operation(), kind: "create-project", groupLocator: { ...groupLocator }, projectLocator: null, name: "", error: "" };
 }
 function openRenameGroup(g: GroupView) {
-  dialog.value = { open: true, kind: "rename-group", groupLocator: { ...g.locator }, projectLocator: null, name: g.name, error: "" };
+  dialog.value = { open: true, ...operation(), kind: "rename-group", groupLocator: { ...g.locator }, projectLocator: null, name: g.name, error: "" };
 }
 function openDeleteGroup(g: GroupView) {
-  dialog.value = { open: true, kind: "delete-group", groupLocator: { ...g.locator }, projectLocator: null, name: g.name, error: "" };
+  dialog.value = { open: true, ...operation(), kind: "delete-group", groupLocator: { ...g.locator }, projectLocator: null, name: g.name, error: "" };
 }
 
 function groupActions(group: GroupView) {
@@ -196,78 +210,55 @@ function onGroupAction(action: string, group: GroupView) {
 
 function openRenameProject(p: { name: string; locator: ProjectLocator }) {
   rememberDialogTrigger();
-  dialog.value = { open: true, kind: "rename-project", groupLocator: null, projectLocator: { ...p.locator }, name: p.name, error: "" };
+  dialog.value = { open: true, ...operation(), kind: "rename-project", groupLocator: null, projectLocator: { ...p.locator }, name: p.name, error: "" };
 }
 function openDeleteProject(p: { name: string; locator: ProjectLocator }) {
   rememberDialogTrigger();
-  dialog.value = { open: true, kind: "delete-project", groupLocator: null, projectLocator: { ...p.locator }, name: p.name, error: "" };
+  dialog.value = { open: true, ...operation(), kind: "delete-project", groupLocator: null, projectLocator: { ...p.locator }, name: p.name, error: "" };
 }
 function closeDialog() {
-  dialog.value = { ...dialog.value, open: false };
+  dialog.value.open = false;
   restoreDialogFocus();
 }
 
 async function onDialogConfirm(name: string | null) {
-  if (props.workspace.readOnly) {
-    dialog.value.error = t("workspace.readonlyBadge");
-    return;
-  }
-  const kind = dialog.value.kind;
+  const active = dialog.value;
+  if (!active.open || active.busy || !active.current()) return;
+  const current = () => dialog.value === active && active.open && active.current();
+  if (props.workspace.readOnly) { active.error = t("workspace.readonlyBadge"); return; }
+  const groupLocator = active.groupLocator ? { ...active.groupLocator } : null;
+  const projectLocator = active.projectLocator ? { ...active.projectLocator } : null;
+  const kind = active.kind, value = (name ?? "").trim();
+  active.busy = true; active.error = "";
   try {
     if (kind === "create-group") {
-      const root = props.workspace.tree;
-      if (!root) return;
-      await props.tree.createNode({ kind: "group", parent: { ...root.locator }, name: (name ?? "").trim() });
-      closeDialog();
-      return;
-    }
-    if (kind === "create-project") {
-      const groupLocator = dialog.value.groupLocator;
+      const root = props.workspace.tree; if (!root) return;
+      await props.tree.createNode({ kind: "group", parent: { ...root.locator }, name: value }, current);
+    } else if (kind === "create-project") {
       if (!groupLocator) return;
-      const node = await props.tree.createNode({ kind: "project", parent: { ...groupLocator }, name: (name ?? "").trim() });
+      const node = await props.tree.createNode({ kind: "project", parent: groupLocator, name: value }, current);
       if (node.kind !== "project") throw new Error("创建项目返回了非项目节点");
-      closeDialog();
-      props.openProject(node.locator); // 创建即打开（参考产品行为：建完进项目）
-      return;
-    }
-    if (kind === "rename-group") {
-      if (!dialog.value.groupLocator) return;
-      await props.api.nodeRename({ kind: "group", locator: dialog.value.groupLocator }, (name ?? "").trim());
-      await props.workspace.refresh();
-      closeDialog();
-      return;
-    }
-    if (kind === "rename-project") {
-      if (!dialog.value.projectLocator) return;
-      await props.api.nodeRename({ kind: "project", locator: dialog.value.projectLocator }, (name ?? "").trim());
-      await props.workspace.refresh();
-      closeDialog();
-      return;
-    }
-    if (kind === "delete-project") {
-      if (!dialog.value.projectLocator) return;
-      await props.api.nodeDelete({ kind: "project", locator: dialog.value.projectLocator });
-      await props.workspace.refresh();
-      closeDialog();
-      return;
-    }
-    if (kind === "delete-group") {
-      const groupLocator = dialog.value.groupLocator;
-      if (!groupLocator) return;
-      const g = groups.value.find((x) => sameGroup(x.locator, groupLocator));
-      if (g && g.projects.length > 0) {
-        dialog.value.error = t("home.groupNotEmpty");
-        return;
+      if (!current()) return;
+      closeDialog(); props.openProject(node.locator); return;
+    } else {
+      if (kind === "delete-group") {
+        if (!groupLocator) return;
+        const group = groups.value.find(item => sameGroup(item.locator, groupLocator));
+        if (group && group.projects.length > 0) { active.error = t("home.groupNotEmpty"); return; }
+        await props.api.nodeDelete({ kind: "group", locator: groupLocator });
+      } else if (kind === "rename-group") {
+        if (!groupLocator) return; await props.api.nodeRename({ kind: "group", locator: groupLocator }, value);
+      } else if (kind === "rename-project") {
+        if (!projectLocator) return; await props.api.nodeRename({ kind: "project", locator: projectLocator }, value);
+      } else if (kind === "delete-project") {
+        if (!projectLocator) return; await props.api.nodeDelete({ kind: "project", locator: projectLocator });
       }
-      await props.api.nodeDelete({ kind: "group", locator: groupLocator });
-      await props.workspace.refresh();
-      if (selection.value.kind === "group" && sameGroup(selection.value.locator, groupLocator)) selectLocal();
-      closeDialog();
+      if (active.current()) await props.workspace.refresh();
+      if (current() && kind === "delete-group" && groupLocator && selection.value.kind === "group" && sameGroup(selection.value.locator, groupLocator)) selectLocal();
     }
-  } catch (e) {
-    // 错误显示在对话框内（M10 澄清①），可改后重试
-    dialog.value.error = e instanceof Error ? e.message : String(e);
-  }
+    if (current()) closeDialog();
+  } catch (error) { if (current()) active.error = error instanceof Error ? error.message : String(error); }
+  finally { active.busy = false; }
 }
 
 const dialogTitle = computed(() => {
@@ -285,8 +276,10 @@ const newProjectOpen = ref(false);
 const newProjectName = ref("");
 const newProjectGroupId = ref<string | undefined>(undefined);
 const newProjectError = ref("");
+const newProjectOperation = ref<DialogOperation | null>(null);
 
 function openNewProject() {
+  rememberDialogTrigger(); newProjectOperation.value = operation();
   const locator = selectedGroup.value?.locator ?? defaultGroupLocator.value;
   newProjectGroupId.value = locator ? JSON.stringify(locator) : undefined;
   newProjectName.value = "";
@@ -294,25 +287,23 @@ function openNewProject() {
   newProjectOpen.value = true;
 }
 
+function closeNewProject() { newProjectOpen.value = false; restoreDialogFocus(); }
 async function createProjectConfirm() {
-  if (props.workspace.readOnly) {
-    newProjectError.value = t("workspace.readonlyBadge");
-    return;
-  }
-  const groupValue = newProjectGroupId.value;
-  if (!groupValue) {
-    newProjectError.value = t("home.targetGroup");
-    return;
-  }
+  const active = newProjectOperation.value;
+  if (!active || active.busy || !newProjectOpen.value || !active.current()) return;
+  const current = () => newProjectOperation.value === active && newProjectOpen.value && active.current();
+  if (props.workspace.readOnly) { newProjectError.value = t("workspace.readonlyBadge"); return; }
+  const groupValue = newProjectGroupId.value, name = newProjectName.value.trim();
+  if (!groupValue) { newProjectError.value = t("home.targetGroup"); return; }
+  active.busy = true; newProjectError.value = "";
   try {
     const groupLocator = JSON.parse(groupValue) as GroupLocator;
-    const node = await props.tree.createNode({ kind: "project", parent: groupLocator, name: newProjectName.value.trim() });
+    const node = await props.tree.createNode({ kind: "project", parent: groupLocator, name }, current);
     if (node.kind !== "project") throw new Error("创建项目返回了非项目节点");
-    newProjectOpen.value = false;
-    props.openProject(node.locator);
-  } catch (e) {
-    newProjectError.value = e instanceof Error ? e.message : String(e);
-  }
+    if (!current()) return;
+    closeNewProject(); props.openProject(node.locator);
+  } catch (error) { if (current()) newProjectError.value = error instanceof Error ? error.message : String(error); }
+  finally { active.busy = false; }
 }
 
 const newProjectGroupOptions = computed(() => groups.value.map((g) => ({ label: g.name, value: JSON.stringify(g.locator) })));
@@ -322,9 +313,10 @@ const moveOpen = ref(false);
 const moveProjectLocator = ref<ProjectLocator | null>(null);
 const moveProjectName = ref("");
 const moveTargetGroupValue = ref<string | undefined>(undefined);
+const moveOperation = ref<DialogOperation | null>(null), moveError = ref("");
 
 function openMoveProject(p: { name: string; locator: ProjectLocator }) {
-  rememberDialogTrigger();
+  rememberDialogTrigger(); moveOperation.value = operation(); moveError.value = "";
   moveProjectLocator.value = { ...p.locator };
   moveProjectName.value = p.name;
   const sourceGroup = groups.value.find((g) => sameGroup(g.locator, p.locator));
@@ -339,32 +331,35 @@ function closeMoveDialog() {
 }
 
 async function moveConfirm() {
-  if (props.workspace.readOnly) {
-    props.reportError(new Error(t("workspace.readonlyBadge")));
-    return;
-  }
+  const active = moveOperation.value;
+  if (!active || active.busy || !moveOpen.value || !active.current()) return;
+  const current = () => moveOperation.value === active && moveOpen.value && active.current();
+  if (props.workspace.readOnly) { moveError.value = t("workspace.readonlyBadge"); return; }
   if (!moveProjectLocator.value || !moveTargetGroupValue.value) return;
+  const locator = { ...moveProjectLocator.value }, target = JSON.parse(moveTargetGroupValue.value) as GroupLocator;
+  active.busy = true; moveError.value = "";
   try {
-    const target = JSON.parse(moveTargetGroupValue.value) as GroupLocator;
-    await props.api.projectMove(moveProjectLocator.value, target);
-    await props.workspace.refresh();
-    closeMoveDialog();
-  } catch (e) {
-    props.reportError(e);
-  }
+    await props.api.projectMove(locator, target);
+    if (active.current()) await props.workspace.refresh();
+    if (current()) closeMoveDialog();
+  } catch (error) { if (current()) moveError.value = error instanceof Error ? error.message : String(error); }
+  finally { active.busy = false; }
 }
 
+const pendingClones = new Set<string>();
 async function cloneProject(p: { locator: ProjectLocator }) {
   if (props.workspace.readOnly) {
     props.reportError(new Error(t("workspace.readonlyBadge")));
     return;
   }
+  const current = captureContext(), locator = { ...p.locator }, key = projectSessionKey(props.workspace.root, locator);
+  if (pendingClones.has(key)) return;
+  pendingClones.add(key);
   try {
-    await props.api.projectClone(p.locator);
-    await props.workspace.refresh();
-  } catch (e) {
-    props.reportError(e);
-  }
+    await props.api.projectClone(locator);
+    if (current()) await props.workspace.refresh();
+  } catch (error) { if (current()) props.reportError(error); }
+  finally { pendingClones.delete(key); }
 }
 
 const moveGroupOptions = computed(() => groups.value.map((g) => ({ label: g.name, value: JSON.stringify(g.locator) })));
@@ -426,6 +421,7 @@ function openRemote(ws: OnlineWorkspaceSummary) {
 // —— 本地目录 打开/新建（计划 C 任务 2：裁定 E 互斥退役——本地打开不退在线，并存驻留） ——
 const wsDialogOpen = ref(false);
 const pendingRoot = ref("");
+const wsOperation = ref<DialogOperation | null>(null), wsError = ref("");
 const localWorkspaceActions = computed(() => [
   { key: "open", label: t("home.openWorkspace"), testId: "home-open-dir" },
   ...(props.workspace.opened && props.refreshLocalWorkspace ? [{
@@ -441,43 +437,37 @@ function onLocalWorkspaceAction(action: string) {
 }
 
 async function openLocalDir() {
+  const current = captureContext(), request = ++pickerEpoch;
   try {
     const dir = await props.api.wsPickDirectory();
-    if (!dir) return;
+    if (!dir || !current() || request !== pickerEpoch) return;
     if (props.openLocalWorkspace) await props.openLocalWorkspace(dir);
     else await props.workspace.open(dir);
-  } catch (e) {
-    props.reportError(e);
-  }
+  } catch (error) { if (current() && request === pickerEpoch) props.reportError(error); }
 }
 
 async function startCreateLocal() {
+  const current = captureContext(), request = ++pickerEpoch, trigger = document.activeElement;
   try {
-    const trigger = document.activeElement;
     const dir = await props.api.wsPickDirectory();
-    if (!dir) return;
-    rememberDialogTrigger(trigger);
-    pendingRoot.value = dir;
-    wsDialogOpen.value = true;
-  } catch (e) {
-    props.reportError(e);
-  }
+    if (!dir || !current() || request !== pickerEpoch) return;
+    rememberDialogTrigger(trigger); pendingRoot.value = dir; wsOperation.value = operation(); wsError.value = ""; wsDialogOpen.value = true;
+  } catch (error) { if (current() && request === pickerEpoch) props.reportError(error); }
 }
 
-function closeCreateWorkspace() {
-  wsDialogOpen.value = false;
-  restoreDialogFocus();
-}
-
+function closeCreateWorkspace() { wsDialogOpen.value = false; restoreDialogFocus(); }
 async function onCreateWsConfirm(name: string | null) {
-  closeCreateWorkspace();
-  if (!name) return;
+  const active = wsOperation.value;
+  if (!name || !active || active.busy || !wsDialogOpen.value || !active.current()) return;
+  const current = () => wsOperation.value === active && wsDialogOpen.value && active.current();
+  const root = pendingRoot.value; active.busy = true; wsError.value = "";
   try {
-    await props.workspace.create(pendingRoot.value, name);
-  } catch (e) {
-    props.reportError(e);
-  }
+    await props.workspace.create(root, name);
+    if (current()) closeCreateWorkspace();
+  } catch (error) { if (current()) wsError.value = error instanceof Error ? error.message : String(error); }
+  finally { active.busy = false; }
 }
+
 </script>
 
 <template>
@@ -754,13 +744,14 @@ async function onCreateWsConfirm(name: string | null) {
       :title="t('home.newProject')"
       :width="420"
       data-testid="home-project-dialog"
-      @cancel="newProjectOpen = false"
+      @cancel="closeNewProject"
     >
       <div class="dialog-body">
         <label class="field">
           <span class="field-label">{{ t("home.targetGroup") }}</span>
           <a-select
             v-model:value="newProjectGroupId"
+            :disabled="newProjectOperation?.busy"
             class="control"
             :options="newProjectGroupOptions"
             data-testid="home-project-dialog-group"
@@ -768,13 +759,14 @@ async function onCreateWsConfirm(name: string | null) {
         </label>
         <label class="field">
           <span class="field-label">{{ t("home.projectName") }}</span>
-          <a-input v-model:value="newProjectName" data-testid="home-project-dialog-name" />
+          <a-input v-model:value="newProjectName" :disabled="newProjectOperation?.busy" data-testid="home-project-dialog-name" />
         </label>
+        <p v-if="newProjectOperation?.busy" role="status">{{ t("home.operationContinues") }}</p>
         <div v-if="newProjectError" class="error" data-testid="home-project-dialog-error">{{ newProjectError }}</div>
       </div>
       <template #footer>
-        <a-button data-testid="home-project-dialog-cancel" @click="newProjectOpen = false">{{ t("common.cancel") }}</a-button>
-        <a-button type="primary" data-testid="home-project-dialog-confirm" @click="createProjectConfirm">{{ t("common.confirm") }}</a-button>
+        <a-button data-testid="home-project-dialog-cancel" @click="closeNewProject">{{ t(newProjectOperation?.busy ? "common.close" : "common.cancel") }}</a-button>
+        <a-button type="primary" :loading="newProjectOperation?.busy" :disabled="newProjectOperation?.busy" data-testid="home-project-dialog-confirm" @click="createProjectConfirm">{{ t("common.confirm") }}</a-button>
       </template>
     </a-modal>
 
@@ -796,21 +788,25 @@ async function onCreateWsConfirm(name: string | null) {
           <span class="field-label">{{ t("home.targetGroup") }}</span>
           <a-select
             v-model:value="moveTargetGroupValue"
+            :disabled="moveOperation?.busy"
             class="control"
             :options="moveGroupOptions"
             data-testid="home-move-dialog-group"
           />
         </label>
       </div>
+      <p v-if="moveOperation?.busy" role="status">{{ t("home.operationContinues") }}</p><p v-if="moveError" class="error" data-testid="home-move-dialog-error">{{ moveError }}</p>
       <template #footer>
-        <a-button data-testid="home-move-dialog-cancel" @click="closeMoveDialog">{{ t("common.cancel") }}</a-button>
-        <a-button type="primary" data-testid="home-move-dialog-confirm" @click="moveConfirm">{{ t("common.confirm") }}</a-button>
+        <a-button data-testid="home-move-dialog-cancel" @click="closeMoveDialog">{{ t(moveOperation?.busy ? "common.close" : "common.cancel") }}</a-button>
+        <a-button type="primary" :loading="moveOperation?.busy" :disabled="moveOperation?.busy" data-testid="home-move-dialog-confirm" @click="moveConfirm">{{ t("common.confirm") }}</a-button>
       </template>
     </a-modal>
 
     <!-- 分组/项目命名与删除确认（M10：错误显示在对话框内） -->
     <ConfirmDialog
       :open="dialog.open"
+      :busy="dialog.busy"
+      :busy-message="t('home.operationContinues')"
       :title="dialogTitle"
       :input-placeholder="dialog.kind === 'delete-group' || dialog.kind === 'delete-project' ? undefined : t('tree.namePlaceholder')"
       :initial-value="dialog.kind === 'rename-group' || dialog.kind === 'rename-project' ? dialog.name : undefined"
@@ -826,6 +822,9 @@ async function onCreateWsConfirm(name: string | null) {
     <!-- 新建本地目录 -->
     <ConfirmDialog
       :open="wsDialogOpen"
+      :busy="wsOperation?.busy"
+      :busy-message="t('home.operationContinues')"
+      :error="wsError"
       :title="t('app.newWorkspace')"
       :input-placeholder="t('app.workspaceName')"
       @confirm="onCreateWsConfirm"

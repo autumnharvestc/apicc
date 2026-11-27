@@ -1693,6 +1693,7 @@
     "discardConfirm": "You have unsaved changes that will be discarded. Leave anyway?"
   },
   "home": {
+    "operationContinues": "The operation has been submitted; closing this dialog will not undo it.",
     "localServer": "Local Server",
     "openDir": "Open Directory",
     "newDir": "New Directory",

@@ -1693,6 +1693,7 @@
     "discardConfirm": "当前有未保存修改，离开将丢弃，确定离开？"
   },
   "home": {
+    "operationContinues": "操作已提交，关闭窗口不会撤回。",
     "localServer": "本地服务器",
     "openDir": "打开本地目录",
     "newDir": "新建本地目录",

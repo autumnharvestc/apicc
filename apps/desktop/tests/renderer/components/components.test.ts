@@ -222,7 +222,7 @@ async function mountWith(component: Parameters<typeof mount>[0], props: Record<s
   const api = createMemoryApi();
   api.seedWorkspace();
   const workspace = useWorkspaceStore(api);
-  await workspace.open("/tmp/ws");
+  await workspace.open(component === HomeView ? `/virtual-home-${randomUUID()}` : "/tmp/ws");
   const tree = useTreeStore(api, workspace);
   const localContext = () => ({ root: workspace.root, readOnly: workspace.readOnly });
   const editor = useEditorStore(api, localContext);
@@ -2140,6 +2140,111 @@ describe("ConfirmDialog", () => {
 });
 
 describe("HomeView", () => {
+  it.each(['success', 'failure'] as const)('audit keeps a replacement dialog and its focus when an older rename finishes with %s', async outcome => {
+    const { wrapper, api } = await mountWith(HomeView, { openProject: vi.fn(), openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn() });
+    const finish: Array<() => void> = [];
+    const rename = vi.spyOn(api, 'nodeRename').mockImplementation(async () => { await new Promise<void>(resolve => { finish.push(resolve); }); if (outcome === 'failure') throw Error('synthetic old failure'); });
+    await wrapper.get('[data-testid="home-group-more"]').trigger('click'); await expectBody('home-rename-group').trigger('click');
+    await expectBody('dialog-input').setValue('Submitted'); await expectBody('dialog-confirm').trigger('click'); await flushPromises();
+    const active = wrapper.findAllComponents(ConfirmDialog).find(component => component.props('open'))!;
+    active.vm.$emit('confirm', 'Duplicate'); await flushPromises(); expect.soft(rename).toHaveBeenCalledTimes(1);
+    await expectBody('dialog-cancel').trigger('click'); await wrapper.get('[data-testid="home-new-group"]').trigger('click');
+    await expectBody('dialog-input').setValue('New draft'); (expectBody('dialog-input').element as HTMLElement).focus(); const focus = document.activeElement;
+    for (const resolve of finish) resolve(); await flushPromises();
+    expect.soft(bodyHas('dialog-input')).toBe(true); expect.soft((bodyFind('dialog-input')?.element as HTMLInputElement | undefined)?.value).toBe('New draft');
+    expect.soft(document.body.textContent).not.toContain('synthetic old failure'); expect(document.activeElement).toBe(focus);
+  });
+
+  it.each(['context', 'unmount'] as const)('audit does not open a newly created project after %s invalidates the request owner', async change => {
+    const openProject = vi.fn(), { wrapper, api, workspace, tree } = await mountWith(HomeView, { openProject, openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn() });
+    const treeWrite = vi.spyOn(tree, 'createNode');
+    const original = api.nodeCreate; let finish!: () => void;
+    const create = vi.spyOn(api, 'nodeCreate').mockImplementation(async input => { await new Promise<void>(resolve => { finish = resolve; }); return original(input); });
+    await wrapper.get('[data-testid="home-new-project-top"]').trigger('click'); await expectBody('home-project-dialog-name').setValue('Created synthetic');
+    await expectBody('home-project-dialog-confirm').trigger('click'); await flushPromises();
+    expect(create).toHaveBeenCalledTimes(1);
+    if (change === 'context') { workspace.root = '/tmp/other-synthetic-root'; await flushPromises(); expect.soft(bodyHas('home-project-dialog-name')).toBe(false); }
+    else wrapper.unmount();
+    finish(); await treeWrite.mock.results[0]!.value; await flushPromises(); expect(openProject).not.toHaveBeenCalled();
+  });
+
+  it('audit new-project duplicate submission is refused and cancellation does not close a replacement project dialog', async () => {
+    const openProject = vi.fn(), { wrapper, api, tree } = await mountWith(HomeView, { openProject, openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn() });
+    const treeWrite = vi.spyOn(tree, 'createNode'); const original = api.nodeCreate, finish: Array<() => void> = [];
+    const create = vi.spyOn(api, 'nodeCreate').mockImplementation(async input => { await new Promise<void>(resolve => { finish.push(resolve); }); return original(input); });
+    await wrapper.get('[data-testid="home-new-project-top"]').trigger('click'); await expectBody('home-project-dialog-name').setValue('First');
+    await expectBody('home-project-dialog-confirm').trigger('click'); await expectBody('home-project-dialog-confirm').trigger('click'); await flushPromises();
+    expect.soft(create).toHaveBeenCalledTimes(1);
+    await expectBody('home-project-dialog-cancel').trigger('click'); await wrapper.get('[data-testid="home-new-project-top"]').trigger('click'); await expectBody('home-project-dialog-name').setValue('Replacement');
+    for (const resolve of finish) resolve(); await Promise.all(treeWrite.mock.results.map(result => result.value)); await flushPromises();
+    expect.soft(bodyHas('home-project-dialog-name')).toBe(true); expect.soft((bodyFind('home-project-dialog-name')?.element as HTMLInputElement | undefined)?.value).toBe('Replacement'); expect(openProject).not.toHaveBeenCalled();
+  });
+
+  it('audit discards a late directory picker receipt after the root changes', async () => {
+    const { wrapper, api, workspace } = await mountWith(HomeView, { openProject: vi.fn(), openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn() });
+    let finish!: (value: string) => void; vi.spyOn(api, 'wsPickDirectory').mockImplementation(async () => new Promise(resolve => { finish = resolve; }));
+    await wrapper.get('[data-testid="home-workspace-more"]').trigger('click'); await expectBody('home-new-dir').trigger('click');
+    workspace.root = '/tmp/other-synthetic-root'; await flushPromises(); finish('/tmp/new-directory'); await flushPromises();
+    expect(bodyHas('dialog-input')).toBe(false);
+  });
+
+  it('audit workspace creation stays cancellable, refuses duplicate work, and does not report its late error into a new dialog', async () => {
+    const errors: unknown[] = [], { wrapper, api } = await mountWith(HomeView, { openProject: vi.fn(), openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn(), reportError: (error: unknown) => errors.push(error) });
+    const finish: Array<() => void> = []; const create = vi.spyOn(api, 'wsCreate').mockImplementation(async () => { await new Promise<void>(resolve => { finish.push(resolve); }); throw Error('synthetic old workspace failure'); });
+    await wrapper.get('[data-testid="home-workspace-more"]').trigger('click'); await expectBody('home-new-dir').trigger('click'); await flushPromises();
+    await expectBody('dialog-input').setValue('New workspace'); await expectBody('dialog-confirm').trigger('click'); await flushPromises();
+    expect.soft(bodyHas('dialog-cancel')).toBe(true);
+    const active = wrapper.findAllComponents(ConfirmDialog).find(component => component.props('open'));
+    active?.vm.$emit('confirm', 'Duplicate'); await flushPromises(); expect.soft(create).toHaveBeenCalledTimes(1);
+    if (bodyHas('dialog-cancel')) await expectBody('dialog-cancel').trigger('click');
+    await wrapper.get('[data-testid="home-new-group"]').trigger('click'); await expectBody('dialog-input').setValue('Keep group draft');
+    for (const resolve of finish) resolve(); await flushPromises();
+    expect.soft(errors).toEqual([]); expect((expectBody('dialog-input').element as HTMLInputElement).value).toBe('Keep group draft');
+  });
+
+  it('audit context ABA does not let a cancelled rename affect a dialog opened after returning', async () => {
+    const { wrapper, api, workspace } = await mountWith(HomeView, { openProject: vi.fn(), openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn() });
+    let finish!: () => void; vi.spyOn(api, 'nodeRename').mockImplementation(async () => { await new Promise<void>(resolve => { finish = resolve; }); });
+    await wrapper.get('[data-testid="home-group-more"]').trigger('click'); await expectBody('home-rename-group').trigger('click'); await expectBody('dialog-confirm').trigger('click'); await flushPromises();
+    const root = workspace.root; workspace.root = '/tmp/another-synthetic-root'; await flushPromises(); workspace.root = root; await flushPromises();
+    await wrapper.get('[data-testid="home-new-group"]').trigger('click'); await expectBody('dialog-input').setValue('After return'); finish(); await flushPromises();
+    expect((expectBody('dialog-input').element as HTMLInputElement).value).toBe('After return');
+  });
+
+  it('audit a current project-create failure remains editable and retry opens exactly the successful project', async () => {
+    const openProject = vi.fn(), { wrapper, api } = await mountWith(HomeView, { openProject, openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn() });
+    const original = api.nodeCreate; vi.spyOn(api, 'nodeCreate').mockRejectedValueOnce(Error('synthetic create failure')).mockImplementation(original);
+    await wrapper.get('[data-testid="home-new-project-top"]').trigger('click'); await expectBody('home-project-dialog-name').setValue('Retry project'); await expectBody('home-project-dialog-confirm').trigger('click'); await flushPromises();
+    expect(expectBody('home-project-dialog-error').text()).toContain('synthetic create failure'); expect((expectBody('home-project-dialog-name').element as HTMLInputElement).disabled).toBe(false); expect(openProject).not.toHaveBeenCalled();
+    await expectBody('home-project-dialog-confirm').trigger('click'); await vi.waitFor(() => expect(openProject).toHaveBeenCalledTimes(1)); expect(bodyHas('home-project-dialog-name')).toBe(false);
+  });
+
+  it('audit workspace-create failure remains in its own dialog and allows retry without a global error', async () => {
+    const errors: unknown[] = [], { wrapper, api, workspace } = await mountWith(HomeView, { openProject: vi.fn(), openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn(), reportError: (error: unknown) => errors.push(error) });
+    const result = await api.wsOpen(workspace.root); const create = vi.spyOn(api, 'wsCreate').mockRejectedValueOnce(Error('synthetic workspace failure')).mockResolvedValue(result);
+    await wrapper.get('[data-testid="home-workspace-more"]').trigger('click'); await expectBody('home-new-dir').trigger('click'); await flushPromises();
+    await expectBody('dialog-input').setValue('Retry workspace'); await expectBody('dialog-confirm').trigger('click'); await flushPromises();
+    expect(expectBody('dialog-error').text()).toContain('synthetic workspace failure'); expect(errors).toEqual([]);
+    await expectBody('dialog-confirm').trigger('click'); await vi.waitFor(() => expect(bodyHas('dialog-input')).toBe(false)); expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  it('audit a cancelled move cannot duplicate work, close or pollute a later move dialog', async () => {
+    const errors: unknown[] = [], { wrapper, api } = await mountWith(HomeView, { openProject: vi.fn(), openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn(), reportError: (error: unknown) => errors.push(error) });
+    let finish!: () => void; const move = vi.spyOn(api, 'projectMove').mockImplementation(async () => { await new Promise<void>(resolve => { finish = resolve; }); throw Error('synthetic old move failure'); });
+    const card = wrapper.findComponent({ name: 'ProjectCard' }); card.vm.$emit('move'); await flushPromises();
+    await expectBody('home-move-dialog-confirm').trigger('click'); await expectBody('home-move-dialog-confirm').trigger('click'); await flushPromises(); expect(move).toHaveBeenCalledTimes(1);
+    await expectBody('home-move-dialog-cancel').trigger('click'); card.vm.$emit('move'); await flushPromises(); finish(); await flushPromises();
+    expect(bodyHas('home-move-dialog-confirm')).toBe(true); expect(bodyHas('home-move-dialog-error')).toBe(false); expect(errors).toEqual([]);
+  });
+
+  it('audit clone deduplicates the same project and suppresses a late failure after changing the root', async () => {
+    const errors: unknown[] = [], { wrapper, api, workspace } = await mountWith(HomeView, { openProject: vi.fn(), openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn(), reportError: (error: unknown) => errors.push(error) });
+    const finish: Array<() => void> = []; const clone = vi.spyOn(api, 'projectClone').mockImplementation(async () => { await new Promise<void>(resolve => { finish.push(resolve); }); throw Error('synthetic stale clone failure'); });
+    const card = wrapper.findComponent({ name: 'ProjectCard' }); card.vm.$emit('clone'); card.vm.$emit('clone'); await flushPromises();
+    expect.soft(clone).toHaveBeenCalledTimes(1); workspace.root = '/tmp/different-synthetic-root'; await flushPromises();
+    for (const resolve of finish) resolve(); await flushPromises(); expect(errors).toEqual([]);
+  });
+
   it("从工作区菜单打开另一目录后，回到全部项目并清除原分组搜索", async () => {
     const { wrapper, workspace, api } = await mountWith(HomeView, { openProject: () => {}, openOnlineWorkspace: () => {}, openOnlineProject: () => {} });
     const pick = vi.spyOn(api, "wsPickDirectory").mockResolvedValue("/tmp/another-workspace");
