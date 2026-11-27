@@ -83,6 +83,7 @@ export function createAiStore(deps: {
     readOnly: false,
   }));
   let suggestionGeneration = 0;
+  let settingsRead: Promise<void> | null = null;
   let suggestionTarget: SuggestionTarget | null = null;
   let preparedInput: AiPrepareInput | null = null;
   let choiceInput: AiPrepareInput | null = null;
@@ -266,18 +267,21 @@ export function createAiStore(deps: {
         finally { this.savingConfig = false; }
       },
       /** App initialization reads the main-owned personal settings and provider catalog. */
-      async init(): Promise<void> {
+      init(): Promise<void> {
+        if (settingsRead) return settingsRead;
         this.configLoading = true;
-        try {
-          this.error = null;
-          this.settingsIssue = null;
-          this.settings = await api.aiSettingsRead();
-          this.catalog = await api.aiCatalogReload();
-        } catch (e) {
-          this.settingsFailure(e);
-        } finally {
-          this.configLoading = false;
-        }
+        const task = (async () => {
+          try {
+            this.error = null;
+            this.settingsIssue = null;
+            this.settings = await api.aiSettingsRead();
+            this.catalog = await api.aiCatalogReload();
+          } catch (error) { this.settingsFailure(error); }
+          finally { this.configLoading = false; }
+        })();
+        settingsRead = task;
+        void task.finally(() => { if (settingsRead === task) settingsRead = null; });
+        return task;
       },
 
 

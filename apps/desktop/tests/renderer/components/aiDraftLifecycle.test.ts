@@ -168,3 +168,15 @@ it('freezes all config controls and refuses direct settings writes while a reloa
   const result = await c.ai.writeSettings({ operation: 'preferences', expectedRevision: c.read().revision, bindings: [] });
   expect.soft(result).toBe(false); expect.soft(write).not.toHaveBeenCalled(); finish(); await flushPromises(); expect(c.ai.settings?.revision).toBe(c.read().revision);
 });
+
+it('shares startup settings loading with opening the dialog and keeps writes blocked until that read completes', async () => {
+  const c = await setup(); c.ai.$patch({ settings: null });
+  const read = c.api.aiSettingsRead, finish: Array<() => void> = [];
+  const loading = vi.spyOn(c.api, 'aiSettingsRead').mockImplementation(async () => { const snapshot = await read(); await new Promise<void>(resolve => { finish.push(resolve); }); return snapshot; });
+  const pending = c.ai.init(); await flushPromises(); c.ai.configDialogOpen = true;
+  mount(AiConfigDialog, { props: { ai: c.ai }, global: { ...c.global, stubs: { AModal: { template: '<div><slot /><slot name="footer" /></div>' }, AButton: { template: '<button :disabled="$attrs.disabled"><slot /></button>' } } } });
+  await flushPromises(); expect.soft(loading).toHaveBeenCalledTimes(1); expect(c.ai.configLoading).toBe(true);
+  const first = finish.shift()!; first(); await pending; await flushPromises();
+  expect.soft(finish).toHaveLength(0);
+  for (const resolve of finish) resolve(); await flushPromises(); expect(c.ai.configLoading).toBe(false); expect(c.ai.settings?.revision).toBe(c.read().revision);
+});
