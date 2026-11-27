@@ -10,6 +10,7 @@
  * `{ code, message }`；时间戳 ISO-8601 UTC；不臆造规格未列字段。
  */
 import { z } from "zod";
+import { validNewPassword } from './password.js';
 
 // —— 错误与通用形状 ——
 /** §3 约定：错误响应统一 { code, message }。 */
@@ -45,7 +46,7 @@ export const AdminUserSchema = z.object({
 /** register 入参：username 3-32 字符 [a-zA-Z0-9_-]，password ≥8。 */
 export const AdminRegisterInputSchema = z.object({
   username: z.string().min(3).max(32).regex(/^[a-zA-Z0-9_-]+$/),
-  password: z.string().min(8),
+  password: z.string().refine(validNewPassword, '至少 8 个字符，UTF-8 编码不得超过 72 字节'),
   displayName: z.string(),
 });
 /** login 200：{ token, expiresAt, user }。Web 端 token 由会话 store（任务 2）持久化 localStorage。 */

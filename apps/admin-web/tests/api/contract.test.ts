@@ -19,6 +19,13 @@ import {
 const USER = { id: "u-1", username: "alice", displayName: "Alice" };
 
 describe("管理面契约 schema（M3 规格 §3 fixture 往返）", () => {
+  it('new passwords preserve their original bytes and reject UTF-8 values beyond bcrypt 72 bytes',()=>{
+    const input={username:'synthetic',displayName:'Synthetic'};
+    expect(AdminRegisterInputSchema.safeParse({...input,password:'界'.repeat(25)}).success).toBe(false);
+    expect(AdminRegisterInputSchema.safeParse({...input,password:'a'.repeat(73)}).success).toBe(false);
+    expect(AdminRegisterInputSchema.safeParse({...input,password:'界'.repeat(24)}).success).toBe(true);
+    const value=' '+ 'a'.repeat(70)+' ';expect(AdminRegisterInputSchema.parse({...input,password:value}).password).toBe(value);
+  });
   // —— §3.1 认证 ——
   it("register：入参（username 3-32 [a-zA-Z0-9_-] / password ≥8）与 201 成功载荷 { id, username, displayName }", () => {
     const input = { username: "alice", password: "password8", displayName: "Alice" };

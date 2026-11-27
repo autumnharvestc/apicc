@@ -13,6 +13,7 @@ import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, Modal as AModal, Table as ATable, Tag as ATag } from "ant-design-vue";
 import type { AdminAccount } from "../api/contract.js";
 import type { UsersStore } from "../stores/users.js";
+import { validNewPassword } from '../api/password.js';
 
 const props = defineProps<{ users: UsersStore }>();
 const { t, te } = useI18n();
@@ -63,6 +64,7 @@ async function onCreate(): Promise<void> {
     createError.value = t("login.passwordMin");
     return;
   }
+  if (!validNewPassword(createPassword.value)) { createError.value = t('login.passwordBytes'); return; }
   const display = createDisplayName.value.trim();
   if (display.length < 1 || display.length > 32) {
     createError.value = t("login.displayNameInvalid");
@@ -94,6 +96,7 @@ async function onReset(): Promise<void> {
     resetError.value = t("login.passwordMin");
     return;
   }
+  if (!validNewPassword(resetPassword.value)) { resetError.value = t('login.passwordBytes'); return; }
   const ok = await props.users.resetPassword(resetTarget.value.id, resetPassword.value);
   if (ok) cancelReset(); // 失败保留窗体便于重试/看到错误
 }

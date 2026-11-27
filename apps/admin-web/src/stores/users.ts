@@ -21,6 +21,7 @@ export interface UsersStoreDeps {
 
 export function createUsersStore(deps: UsersStoreDeps) {
   const client = deps.client;
+  let generation = 0, readSequence = 0;
   return defineStore("admin-users", {
     state: () => ({
       /** 账号清单（GET /admin/users）。 */
@@ -39,66 +40,76 @@ export function createUsersStore(deps: UsersStoreDeps) {
     actions: {
       /** 会话销毁后的状态重置（防换账号残留上一账号的清单/错误通道）。 */
       reset(): void {
+        generation++; readSequence++;
         this.$reset();
       },
       /** 清单拉取：失败 → error 上屏且不清旧清单（desktop 错误语义）。 */
       async refresh(): Promise<void> {
+        const owner = generation, request = ++readSequence;
+        const current = () => owner === generation && request === readSequence;
         this.loading = true;
         try {
-          this.items = await client.adminListUsers();
+          const items = await client.adminListUsers();
+          if (!current()) return;
+          this.items = items;
           this.error = null;
         } catch (e) {
-          this.error = errorMessage(e);
+          if (current()) this.error = errorMessage(e);
         } finally {
-          this.loading = false;
+          if (current()) this.loading = false;
         }
       },
       /** 创建账号：成功后自动刷新清单；错误走 actionError（弹窗内呈现，不抛出）。 */
       async create(input: { username: string; password: string; displayName: string }): Promise<boolean> {
+        const owner = generation;
         if (this.submitting) return false;
         this.submitting = true;
         this.actionError = null;
         try {
           await client.adminCreateUser(input);
+          if (owner !== generation) return false;
           await this.refresh();
-          return true;
+          return owner === generation;
         } catch (e) {
-          this.actionError = errorMessage(e);
+          if (owner === generation) this.actionError = errorMessage(e);
           return false;
         } finally {
-          this.submitting = false;
+          if (owner === generation) this.submitting = false;
         }
       },
       /** 重置密码：不改清单形状，成功不刷新；错误走 actionError（重置弹窗内呈现）。 */
       async resetPassword(userId: string, newPassword: string): Promise<boolean> {
+        const owner = generation;
         if (this.busyId !== null) return false;
         this.busyId = userId;
         this.actionError = null;
         try {
           await client.adminResetPassword(userId, newPassword);
-          return true;
+          return owner === generation;
         } catch (e) {
-          this.actionError = errorMessage(e);
+          if (owner === generation) this.actionError = errorMessage(e);
           return false;
         } finally {
-          this.busyId = null;
+          if (owner === generation) this.busyId = null;
         }
       },
       /** 停用/启用：disabled 状态随行呈现 → 成功后刷新清单；错误走 error（页顶通道）。 */
       async setDisabled(userId: string, disabled: boolean): Promise<boolean> {
+        const owner = generation;
         if (this.busyId !== null) return false;
         this.busyId = userId;
         this.error = null;
         try {
           const account=this.items.find(item=>item.id===userId)!;
           await client.adminSetDisabled(userId, disabled,account.revision);
+          if (owner !== generation) return false;
           await this.refresh();
-          return true;
+          return owner === generation;
         } catch (e) {
-          this.error = errorMessage(e);
+          if (owner === generation) this.error = errorMessage(e);
           return false;
         } finally {
-          this.busyId = null;
+          if (owner === generation) this.busyId = null;
         }
       },
     },

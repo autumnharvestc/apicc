@@ -24,6 +24,16 @@ const props = defineProps<{ session: SessionStore; workspaces: WorkspacesStore }
 const { t, locale } = useI18n({ useScope: "global" });
 const route = useRoute();
 const router = useRouter();
+const selectedKeys=computed(()=>{
+  const page=String(route.name??'');
+  const menu:Record<string,string>={
+    'workspace-members':'members','workspace-acl':'acl','workspace-org':'org',
+    'workspace-agents':'workspace-agents','workspace-schedule-policy':'schedule-policy','project-schedule-policy':'schedule-policy','project-schedule-grants':'org',
+    'workspace-sync-policy':'sync-policy','project-sync-policy':'sync-policy','workspace-sync-access':'sync-access','project-sync-access':'sync-access',
+    'workspace-notification-channels':'notification-channels','workspace-collaboration':'collaboration-workspace','project-collaboration':'collaboration-workspace','platform-collaboration':'collaboration-platform',
+  };
+  return [menu[page]??page];
+});
 
 /** 管理入口可见性：选中工作区详情已拉取且 myRole ∈ {OWNER, ADMIN}（裁定 A；D6 后端 403 为准）。 */
 const manageVisible = computed(() => {
@@ -81,7 +91,7 @@ function onLocaleChange(event: Event): void {
   <a-layout class="layout" data-testid="layout-view">
     <a-layout-sider theme="light" class="sider">
       <div class="brand" data-testid="layout-brand">{{ t("app.title") }}</div>
-      <a-menu mode="inline" data-testid="layout-menu">
+      <a-menu mode="inline" :selected-keys="selectedKeys" data-testid="layout-menu">
         <a-menu-item key="workspaces" data-testid="menu-workspaces" @click="goWorkspaces">
           {{ t("nav.workspaces") }}
         </a-menu-item>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { validNewPassword } from '../api/password.js';
 /**
  * 登录/注册视图（M4-A 任务 2，规格 D5①/D8）：a-card 居中 + 登录/注册 a-tabs。
  * 本地校验先行（裁定 D：登录=必填；注册=用户名 3-32 [a-zA-Z0-9_-]、密码 ≥8、显示名称
@@ -78,6 +79,7 @@ async function onRegister() {
     formError.value = t("login.passwordMin");
     return;
   }
+  if (!validNewPassword(password.value)) { formError.value = t('login.passwordBytes'); return; }
   const display = displayName.value.trim();
   if (display.length < 1 || display.length > 32) {
     formError.value = t("login.displayNameInvalid");

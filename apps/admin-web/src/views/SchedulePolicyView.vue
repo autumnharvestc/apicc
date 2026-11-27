@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { watch,onBeforeUnmount } from 'vue';
+import { computed,watch,onBeforeUnmount } from 'vue';
+import {useAdminFormNavigation} from '../composables/adminFormNavigation.js';
 import { useI18n } from 'vue-i18n';
 import type { SchedulingStore } from '../stores/scheduling.js';
 const props=withDefaults(defineProps<{scheduling:SchedulingStore;workspaceId?:string;projectId?:string;platform?:boolean}>(),{workspaceId:'',platform:false});
 const {t}=useI18n();
+const dirty=computed(()=>props.platform?!!props.scheduling.control&&props.scheduling.controlModeDraft!==props.scheduling.control.mode:Object.values(props.scheduling.policyDraft).some(value=>value.trim())||props.scheduling.resetKeys.length>0);
+const {blocked}=useAdminFormNavigation({dirty:()=>dirty.value,busy:()=>props.scheduling.busy,uncertain:()=>['network_error','protocol_error'].includes(props.scheduling.error),message:key=>t(key)});
+function discard(){if(props.scheduling.busy)return;if(props.platform&&props.scheduling.control)props.scheduling.controlModeDraft=props.scheduling.control.mode;else{props.scheduling.policyDraft={};props.scheduling.resetKeys=[];}}
 watch(()=>[props.workspaceId,props.projectId,props.platform],()=>void (props.platform?props.scheduling.loadControl():props.scheduling.loadPolicy(props.workspaceId,props.projectId)),{immediate:true});
 onBeforeUnmount(()=>props.scheduling.reset());
 const groups=[{name:'durations',keys:['minIntervalMs','lateToleranceMs','catchupWindowMs','queueTimeoutMs','maxQueueTimeoutMs']},{name:'counts',keys:['maxSchedules','maxPendingDeliveries']},{name:'retention',keys:['historyRetentionDays','notificationRetentionDays']},{name:'behavior',keys:['misfire','overlap']}] as const;
@@ -14,6 +18,8 @@ function edit(key:string,event:Event){props.scheduling.policyDraft[key]=(event.t
 <template>
   <section class="admin-page schedule-policy" data-testid="schedule-policy-view">
     <h2>{{t(platform?'scheduling.controlTitle':'scheduling.policyTitle')}}</h2>
+    <p v-if="blocked&&scheduling.busy" role="status">{{t('common.waitForSave')}}</p>
+    <button v-if="dirty" type="button" data-testid="policy-discard" :disabled="scheduling.busy" @click="discard">{{t('common.cancel')}}</button>
     <p v-if="scheduling.error" role="alert">{{t('scheduling.errors.'+(['forbidden','project_forbidden','version_conflict','validation_failed','unauthorized'].includes(scheduling.error)?scheduling.error:'other'))}} ({{scheduling.error}})<span v-for="field in scheduling.errorFields" :key="field"> · {{t(`scheduling.fields.${field}`)}}: {{t('scheduling.validationHelp')}}</span></p>
     <button v-if="scheduling.conflict&&!platform" type="button" data-testid="policy-reload" @click="scheduling.loadPolicy(workspaceId,projectId,true)">{{t('scheduling.reload')}}</button><button v-if="scheduling.conflict&&platform" type="button" data-testid="control-reload" @click="scheduling.loadControl(true)">{{t('scheduling.reload')}}</button>
     <template v-if="platform&&scheduling.control">

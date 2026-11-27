@@ -2,6 +2,7 @@ import {mount,flushPromises} from '@vue/test-utils';
 import {defaultSyncPolicyValues,SyncPolicySchema,SyncEffectivePolicySchema} from '@apicc/execution/contract';
 import {ProjectCollaborationAccessSchema} from '@apicc/execution/client/collaboration';
 import SyncPolicyView from '../../src/views/SyncPolicyView.vue';
+import {bindAdminPolicyOwner} from '../../src/stores/syncPolicy.js';
 import ProjectSyncAccessView from '../../src/views/ProjectSyncAccessView.vue';
 import {createAdminClient} from '../../src/api/client.js';
 import {createAdminI18n} from '../../src/i18n/index.js';
@@ -22,6 +23,7 @@ export async function mountSyncPolicyView(options:{invalid?:boolean;locale?:'zh-
 }
 export function harness(options:{invalid?:boolean;locale?:'zh-CN'|'en';access?:ReturnType<typeof currentAccess>;handler?:(c:Call)=>Response|Promise<Response>}={}){
   const calls:Call[]=[];const client=createAdminClient({token:'synthetic-admin',fetch:async(input,init)=>{const c={path:String(input),method:init?.method??'GET',body:init?.body?JSON.parse(String(init.body)):undefined};calls.push(c);if(options.handler)return options.handler(c);if(c.path.endsWith('/access'))return json(options.access??currentAccess());if(c.path.endsWith('/sync/policy'))return json(policyFixture(options.invalid));return json({code:'forbidden',message:'opaque'},403);}});
+  bindAdminPolicyOwner(client,()=>client.token?'synthetic-admin':undefined);
   localStorage.setItem('apicc.admin.locale',options.locale??'zh-CN');const {i18n}=createAdminI18n();return {client,calls,i18n};
 }
 export async function mountSyncAccessView(handler:(c:Call)=>Response|Promise<Response>,locale:'zh-CN'|'en'='zh-CN'){

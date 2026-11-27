@@ -483,7 +483,10 @@
     "title": "管理控制台"
   },
   "common": {
-    "cancel": "取消"
+    "cancel": "取消",
+    "leaveUnsaved": "有未保存的修改，是否放弃并离开？",
+    "leaveUnconfirmed": "保存结果尚未确认。离开后请先重新读取核对，避免重复创建。是否离开？",
+    "waitForSave": "保存中，请等待结果后再离开。"
   },
   "login": {
     "tabLogin": "登录",
@@ -495,6 +498,7 @@
     "passwordRequired": "请输入密码",
     "usernameInvalid": "用户名需为 3-32 位字母、数字、下划线或连字符",
     "passwordMin": "密码至少 8 位",
+    "passwordBytes": "密码至少 8 个字符，UTF-8 编码不得超过 72 字节",
     "displayNameInvalid": "显示名称需为 1-32 个非空白字符",
     "submitLogin": "登录",
     "submitRegister": "注册",

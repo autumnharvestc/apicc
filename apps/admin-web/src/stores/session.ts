@@ -37,6 +37,7 @@ function errorMessage(e: unknown): string {
 export function createSessionStore(deps: SessionStoreDeps) {
   const client = deps.client;
   const storage = deps.storage ?? localStorage;
+  let generation = 0;
   const store = defineStore("admin-session", {
     state: () => ({
       /** 当前会话 token（内存态；持久化在 storage）。 */
@@ -63,12 +64,14 @@ export function createSessionStore(deps: SessionStoreDeps) {
     actions: {
       /** 本地会话清空：client 内存 token、storage 存档、state 三处同步（role 复位非超管）。 */
       clearSession(): void {
+        generation++;
         client.clearToken();
         storage.removeItem(TOKEN_KEY);
         this.token = undefined;
         this.user = null;
         this.role = "USER";
         this.status = "idle";
+        this.submitting = false;
       },
 
       /** 会话失效（401 拦截钩子入口）：清会话 + 通知外层跳转（幂等）。 */
@@ -86,15 +89,19 @@ export function createSessionStore(deps: SessionStoreDeps) {
       async initialize(): Promise<void> {
         const saved = storage.getItem(TOKEN_KEY);
         if (saved === null) return;
+        const owner = ++generation;
         this.token = saved;
         client.setToken(saved);
         this.status = "authenticating";
         try {
-          this.user = await client.me();
+          const user = await client.me();
+          if (owner !== generation) return;
+          this.user = user;
           this.role = this.user.role ?? "USER"; // 任务 5：/me role 落 state（缺省非超管）
           this.status = "authenticated";
           this.error = null;
         } catch (e) {
+          if (owner !== generation) return;
           this.clearSession();
           if (!(e instanceof AdminApiError && e.status === 401)) deps.onSessionExpired?.();
         }
@@ -103,22 +110,25 @@ export function createSessionStore(deps: SessionStoreDeps) {
       /** 登录：成功 → token 入 localStorage + user 态；失败 → error 上屏且不清旧态。 */
       async login(input: { username: string; password: string }): Promise<void> {
         if (this.submitting) return; // 防重复提交（desktop 先例）
+        const owner = ++generation;
         const previousStatus = this.status === "authenticating" ? "idle" : this.status;
         this.status = "authenticating";
         this.submitting = true;
         this.error = null;
         try {
           const result = await client.login(input); // client 内部已持 token，后续请求自动带头
+          if (owner !== generation) return;
           this.token = result.token;
           storage.setItem(TOKEN_KEY, result.token);
           this.user = result.user;
           this.role = result.user.role ?? "USER"; // 任务 5：login 载荷 role 落 state（与 /me 同口径）
           this.status = "authenticated";
         } catch (e) {
+          if (owner !== generation) return;
           this.error = errorMessage(e);
           this.status = previousStatus; // 失败不清旧态：有旧会话回到 authenticated，否则 idle
         } finally {
-          this.submitting = false;
+          if (owner === generation) this.submitting = false;
         }
       },
 
@@ -128,16 +138,17 @@ export function createSessionStore(deps: SessionStoreDeps) {
        */
       async register(input: AdminRegisterInput): Promise<boolean> {
         if (this.submitting) return false;
+        const owner = ++generation;
         this.submitting = true;
         this.error = null;
         try {
           await client.register(input);
-          return true;
+          return owner === generation;
         } catch (e) {
-          this.error = errorMessage(e);
+          if (owner === generation) this.error = errorMessage(e);
           return false;
         } finally {
-          this.submitting = false;
+          if (owner === generation) this.submitting = false;
         }
       },
 
@@ -147,15 +158,18 @@ export function createSessionStore(deps: SessionStoreDeps) {
        * 并触发 onSignedOut（终审 Important 2：装配层重置工作区上下文）。
        */
       async logout(): Promise<void> {
-        if (this.token !== undefined) {
+        // Start revocation with the old token, then immediately retire this local
+        // session. Its eventual response cannot clear a later login.
+        const revocation = this.token !== undefined ? client.logout() : Promise.resolve();
+        this.clearSession();
+        deps.onSignedOut?.();
+        {
           try {
-            await client.logout();
+            await revocation;
           } catch (e) {
             console.warn(`管理端登出请求失败（本地登录态仍将清除）: ${errorMessage(e)}`);
           }
         }
-        this.clearSession();
-        deps.onSignedOut?.();
       },
     },
   })(createPinia());

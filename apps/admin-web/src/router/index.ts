@@ -31,6 +31,7 @@ import CollaborationView from '../views/CollaborationView.vue';
 import {createCollaborationApi} from '../api/collaboration.js';
 import SyncPolicyView from '../views/SyncPolicyView.vue';
 import ProjectSyncAccessView from '../views/ProjectSyncAccessView.vue';
+import {bindAdminPolicyOwner} from '../stores/syncPolicy.js';
 
 export interface AppRouterDeps {
   session: SessionStore;
@@ -52,6 +53,7 @@ export interface AppRouterDeps {
 }
 
 export function createAppRoutes(deps: AppRouterDeps): RouteRecordRaw[] {
+  bindAdminPolicyOwner(deps.client,()=>deps.session.user?.id);
   const agents=deps.agents??createAgentsStore({client:deps.client});
   const scheduling=deps.scheduling??createSchedulingStore({client:deps.client});
   const collaboration=createCollaborationApi(deps.client);

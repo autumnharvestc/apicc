@@ -2,13 +2,18 @@
 import {watch,onBeforeUnmount} from 'vue';
 import {useI18n} from 'vue-i18n';
 import type {SchedulingStore} from '../stores/scheduling.js';
+import {useAdminFormNavigation} from '../composables/adminFormNavigation.js';
 const props=defineProps<{scheduling:SchedulingStore;workspaceId:string;projectId:string}>();const {t}=useI18n();
+const dirty=()=>JSON.stringify([...props.scheduling.grantDraft].sort())!==JSON.stringify([...(props.scheduling.grants?.userIds??[])].sort());
+const {blocked}=useAdminFormNavigation({dirty,busy:()=>props.scheduling.busy,uncertain:()=>['network_error','protocol_error'].includes(props.scheduling.error),message:key=>t(key)});
 watch(()=>[props.workspaceId,props.projectId],()=>void props.scheduling.loadGrantOptions(props.workspaceId,props.projectId),{immediate:true});
 onBeforeUnmount(()=>props.scheduling.reset());
 </script>
 <template>
   <section class="admin-page schedule-grants" data-testid="project-schedule-grants-view">
     <h2>{{t('scheduling.grantsTitle')}}</h2><p>{{t('scheduling.grantsHelp')}}</p>
+    <p v-if="blocked&&scheduling.busy" role="status">{{t('common.waitForSave')}}</p>
+    <button v-if="dirty()" type="button" :disabled="scheduling.busy" @click="scheduling.grantDraft=[...(scheduling.grants?.userIds??[])]">{{t('common.cancel')}}</button>
     <p v-if="scheduling.error" role="alert">{{scheduling.error==='schedule-grant-ineligible'?t('scheduling.grantChanged'):t('scheduling.errors.'+(['forbidden','project_forbidden','version_conflict','unauthorized'].includes(scheduling.error)?scheduling.error:'other'))}} ({{scheduling.error}})</p>
     <button v-if="scheduling.conflict||scheduling.error==='schedule-grant-ineligible'" type="button" data-testid="grant-reload" @click="scheduling.loadGrantOptions(workspaceId,projectId,true)">{{t('scheduling.reload')}}</button>
     <p v-if="scheduling.grantOptions&&scheduling.invalidGrantIds().length" role="status">{{t('scheduling.invalidGrantDraft')}}<button type="button" data-testid="grant-clear-ineligible" @click="scheduling.clearInvalidGrants()">{{t('scheduling.clearInvalidGrants')}}</button></p>

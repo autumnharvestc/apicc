@@ -21,6 +21,8 @@ export interface OrgStoreDeps {
 
 export function createOrgStore(deps: OrgStoreDeps) {
   const client = deps.client;
+  let generation = 0, readSequence = 0;
+  let currentScope: string | null = null;
   return defineStore("admin-org", {
     state: () => ({
       /** 分组清单（GET /workspaces/{id}/groups）。 */
@@ -39,134 +41,165 @@ export function createOrgStore(deps: OrgStoreDeps) {
       actionError: null as string | null,
     }),
     actions: {
+      activateScope(workspaceId: string): void {
+        if (currentScope === workspaceId) return;
+        this.reset();
+        currentScope = workspaceId;
+      },
       /** 会话销毁后的状态重置（防换账号残留上一账号的清单/错误通道）。 */
       reset(): void {
+        generation++; readSequence++; currentScope = null;
         this.$reset();
       },
       /** 清单拉取（分组+项目并行）：失败 → error 上屏且不清旧清单（desktop 错误语义）。 */
       async refresh(workspaceId: string): Promise<void> {
+        this.activateScope(workspaceId);
+        const owner = generation, request = ++readSequence;
+        const current = () => owner === generation && request === readSequence;
         this.loading = true;
         try {
           const [groups, projects] = await Promise.all([client.orgListGroups(workspaceId), client.orgListProjects(workspaceId)]);
+          if (!current()) return;
           this.groups = groups;
           this.projects = projects;
           this.error = null;
         } catch (e) {
-          this.error = errorMessage(e);
+          if (current()) this.error = errorMessage(e);
         } finally {
-          this.loading = false;
+          if (current()) this.loading = false;
         }
       },
       /** 建分组：成功后自动刷新清单；错误走 actionError（弹窗内呈现，不抛出）。 */
       async createGroup(workspaceId: string, name: string): Promise<boolean> {
+        this.activateScope(workspaceId);
+        const owner = generation;
         if (this.submitting) return false;
         this.submitting = true;
         this.actionError = null;
         try {
           await client.orgCreateGroup(workspaceId, { name });
+          if (owner !== generation) return false;
           await this.refresh(workspaceId);
-          return true;
+          return owner === generation;
         } catch (e) {
-          this.actionError = errorMessage(e);
+          if (owner === generation) this.actionError = errorMessage(e);
           return false;
         } finally {
-          this.submitting = false;
+          if (owner === generation) this.submitting = false;
         }
       },
       /** 分组改名：成功后自动刷新；错误走 actionError（改名弹窗内呈现）。 */
       async renameGroup(workspaceId: string, groupId: string, name: string): Promise<boolean> {
+        this.activateScope(workspaceId);
+        const owner = generation;
         if (this.submitting) return false;
         this.submitting = true;
         this.actionError = null;
         try {
           await client.orgRenameGroup(workspaceId, groupId, name);
+          if (owner !== generation) return false;
           await this.refresh(workspaceId);
-          return true;
+          return owner === generation;
         } catch (e) {
-          this.actionError = errorMessage(e);
+          if (owner === generation) this.actionError = errorMessage(e);
           return false;
         } finally {
-          this.submitting = false;
+          if (owner === generation) this.submitting = false;
         }
       },
       /** 删分组（确认弹窗动作）：成功后自动刷新；错误走 actionError（确认窗内呈现）。 */
       async deleteGroup(workspaceId: string, groupId: string): Promise<boolean> {
+        this.activateScope(workspaceId);
+        const owner = generation;
         if (this.busyId !== null) return false;
         this.busyId = groupId;
         this.actionError = null;
         try {
           await client.orgDeleteGroup(workspaceId, groupId);
+          if (owner !== generation) return false;
           await this.refresh(workspaceId);
-          return true;
+          return owner === generation;
         } catch (e) {
-          this.actionError = errorMessage(e);
+          if (owner === generation) this.actionError = errorMessage(e);
           return false;
         } finally {
-          this.busyId = null;
+          if (owner === generation) this.busyId = null;
         }
       },
       /** 建项目：成功后自动刷新清单；错误走 actionError。 */
       async createProject(workspaceId: string, input: { groupId: string; name: string }): Promise<boolean> {
+        this.activateScope(workspaceId);
+        const owner = generation;
         if (this.submitting) return false;
         this.submitting = true;
         this.actionError = null;
         try {
           await client.orgCreateProject(workspaceId, input);
+          if (owner !== generation) return false;
           await this.refresh(workspaceId);
-          return true;
+          return owner === generation;
         } catch (e) {
-          this.actionError = errorMessage(e);
+          if (owner === generation) this.actionError = errorMessage(e);
           return false;
         } finally {
-          this.submitting = false;
+          if (owner === generation) this.submitting = false;
         }
       },
       /** 项目改名：成功后自动刷新；错误走 actionError。 */
       async renameProject(workspaceId: string, projectId: string, name: string): Promise<boolean> {
+        this.activateScope(workspaceId);
+        const owner = generation;
         if (this.submitting) return false;
         this.submitting = true;
         this.actionError = null;
         try {
           await client.orgRenameProject(workspaceId, projectId, name);
+          if (owner !== generation) return false;
           await this.refresh(workspaceId);
-          return true;
+          return owner === generation;
         } catch (e) {
-          this.actionError = errorMessage(e);
+          if (owner === generation) this.actionError = errorMessage(e);
           return false;
         } finally {
-          this.submitting = false;
+          if (owner === generation) this.submitting = false;
         }
       },
       /** 移动项目（POST move { groupId }）：成功后自动刷新；错误走 actionError。 */
       async moveProject(workspaceId: string, projectId: string, groupId: string): Promise<boolean> {
+        this.activateScope(workspaceId);
+        const owner = generation;
         if (this.submitting) return false;
         this.submitting = true;
         this.actionError = null;
         try {
           await client.orgMoveProject(workspaceId, projectId, groupId);
+          if (owner !== generation) return false;
           await this.refresh(workspaceId);
-          return true;
+          return owner === generation;
         } catch (e) {
-          this.actionError = errorMessage(e);
+          if (owner === generation) this.actionError = errorMessage(e);
           return false;
         } finally {
-          this.submitting = false;
+          if (owner === generation) this.submitting = false;
         }
       },
       /** 删项目（确认弹窗动作）：成功后自动刷新；错误走 actionError。 */
       async deleteProject(workspaceId: string, projectId: string): Promise<boolean> {
+        this.activateScope(workspaceId);
+        const owner = generation;
         if (this.busyId !== null) return false;
         this.busyId = projectId;
         this.actionError = null;
         try {
           await client.orgDeleteProject(workspaceId, projectId);
+          if (owner !== generation) return false;
           await this.refresh(workspaceId);
-          return true;
+          return owner === generation;
         } catch (e) {
-          this.actionError = errorMessage(e);
+          if (owner === generation) this.actionError = errorMessage(e);
           return false;
         } finally {
-          this.busyId = null;
+          if (owner === generation) this.busyId = null;
         }
       },
     },

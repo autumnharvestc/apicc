@@ -232,6 +232,9 @@ describe("UsersView 清单与行内动作（任务 5）", () => {
 });
 
 describe("UsersView 错误面（上屏不抛出）", () => {
+  it('create and password reset reject oversized UTF-8 secrets locally with a readable byte limit',async()=>{
+    const {wrapper,calls}=await mountUsers(usersHandler());await wrapper.get('[data-testid="users-create"]').trigger('click');await flushPromises();await expectBody('users-form-username').setValue('synthetic');await expectBody('users-form-password').setValue('界'.repeat(25));await expectBody('users-form-display').setValue('Synthetic');await expectBody('users-form-save').trigger('click');await flushPromises();expect(expectBody('users-form-error').text()).toContain('72');expect(calls.filter(c=>c.method==='POST'&&c.url.endsWith('/admin/users'))).toHaveLength(0);await expectBody('users-form-cancel').trigger('click');await wrapper.get('[data-testid="user-reset-u1"]').trigger('click');await flushPromises();await expectBody('users-reset-password').setValue('界'.repeat(25));await expectBody('users-reset-save').trigger('click');await flushPromises();expect(expectBody('users-reset-error').text()).toContain('72');expect(calls.filter(c=>c.url.endsWith('/password-reset'))).toHaveLength(0);
+  });
   it("创建 409 username_taken → modal 内就近上屏、不关窗；取消后可再开", async () => {
     const { wrapper } = await mountUsers(usersHandler({ onCreate: () => json(409, { code: "username_taken", message: "用户名已存在" }) }));
     await wrapper.find('[data-testid="users-create"]').trigger("click");

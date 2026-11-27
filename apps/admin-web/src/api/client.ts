@@ -153,6 +153,8 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
   const baseUrl = (deps.baseUrl ?? defaultApiBaseUrl()).replace(/\/+$/, "");
   const doFetch = deps.fetch ?? ((input: string, init?: RequestInit) => globalThis.fetch(input, init));
   let token: string | undefined = deps.token;
+  let authenticationEpoch = 0;
+  let loginSequence = 0;
   /** 会话失效钩子：deps.onUnauthorized 为初值，可经 setOnUnauthorized 运行期覆盖（组合根接线）。 */
   let onUnauthorized: (() => void) | undefined = deps.onUnauthorized;
 
@@ -170,14 +172,17 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     path: string;
     query?: Record<string, string>;
     body?: unknown;
+    anonymous?: boolean;
     /** 成功体 schema；省略 = 无内容端点（204）不做出口校验。 */
     schema?: z.ZodTypeAny;
   }): Promise<unknown> {
     const url = buildUrl(opts.path, opts.query);
     const headers: Record<string, string> = {};
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
-    const tokenAttached = token !== undefined;
-    if (tokenAttached) headers["Authorization"] = `Bearer ${token}`;
+    const epoch = authenticationEpoch;
+    const requestToken = token;
+    const tokenAttached = !opts.anonymous && requestToken !== undefined;
+    if (tokenAttached) headers["Authorization"] = `Bearer ${requestToken}`;
 
     let response: Response;
     try {
@@ -202,7 +207,7 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
       }
       const parsed = AdminErrorSchema.safeParse(body);
       if (!parsed.success) throw new AdminProtocolError(`错误响应缺少 { code, message }（HTTP ${response.status}）`, response.status);
-      if (response.status === 401 && tokenAttached) onUnauthorized?.();
+      if (response.status === 401 && tokenAttached && epoch === authenticationEpoch && requestToken === token) onUnauthorized?.();
       throw new AdminApiError(response.status, parsed.data.code, parsed.data.message);
     }
 
@@ -259,9 +264,12 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
       return token;
     },
     setToken(next: string) {
+      authenticationEpoch++;
       token = next;
     },
     clearToken() {
+      authenticationEpoch++;
+      loginSequence++;
       token = undefined;
     },
     setOnUnauthorized(fn: () => void) {
@@ -269,24 +277,29 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     },
 
     async authConfig() {
-      return (await request({ method: "GET", path: "/auth/config", schema: z.object({ allowRegistration: z.boolean() }) })) as { allowRegistration: boolean };
+      return (await request({ method: "GET", path: "/auth/config", anonymous: true, schema: z.object({ allowRegistration: z.boolean() }) })) as { allowRegistration: boolean };
     },
 
     async register(input) {
       AdminRegisterInputSchema.parse(input); // 入参护栏：非法形状不发请求（§3.1 校验前置）
-      return (await request({ method: "POST", path: "/auth/register", body: input, schema: AdminUserSchema })) as AdminUser;
+      return (await request({ method: "POST", path: "/auth/register", anonymous: true, body: input, schema: AdminUserSchema })) as AdminUser;
     },
 
     async login(credentials) {
-      const result = (await request({ method: "POST", path: "/auth/login", body: credentials, schema: AdminLoginResultSchema })) as AdminLoginResult;
-      token = result.token; // 登录成功即持 token（会话串联：后续请求自动带头）
+      const epoch = authenticationEpoch, sequence = ++loginSequence;
+      const result = (await request({ method: "POST", path: "/auth/login", anonymous: true, body: credentials, schema: AdminLoginResultSchema })) as AdminLoginResult;
+      if (epoch === authenticationEpoch && sequence === loginSequence) {
+        authenticationEpoch++;
+        token = result.token;
+      }
       return result;
     },
 
     async logout() {
       requireToken();
+      const epoch = authenticationEpoch;
       await request({ method: "POST", path: "/auth/logout" });
-      token = undefined; // 服务端已吊销，本地同步清除
+      if (epoch === authenticationEpoch) { authenticationEpoch++; token = undefined; }
     },
 
     async me() {
@@ -359,6 +372,7 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     },
 
     async adminResetPassword(userId, newPassword) {
+      AdminRegisterInputSchema.shape.password.parse(newPassword);
       await request({ method: "POST", path: adminUserPath(userId, "/password-reset"), body: { newPassword } });
     },
 

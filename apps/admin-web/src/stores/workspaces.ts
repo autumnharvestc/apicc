@@ -26,7 +26,11 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
   const client = deps.client;
   const collaboration=createCollaborationApi(client);
   let accessGeneration=0;
-  let directorySequence=0;
+  let directorySequence=0, listSequence=0, memberSequence=0;
+  let memberScope:string|null=null, aclScope:string|null=null;
+  let memberActivation=0,aclActivation=0;
+  const memberCurrent=(ws:string,g:number,activation:number)=>g===accessGeneration&&activation===memberActivation&&(memberScope===null||memberScope===ws);
+  const aclCurrent=(ws:string,project:string,g:number,activation:number)=>g===accessGeneration&&activation===aclActivation&&(aclScope===null||aclScope===`${ws}/${project}`);
   /** 选中请求序号：竞态防护（任务 3 审查次要 1 顺修）——仅最新请求可落地结果。 */
   let selectSeq = 0;
   /** 树请求序号（收口顺修）：工作区切换乱序完成时丢弃旧结果，与 aclSeq/selectSeq 同口径。 */
@@ -95,24 +99,28 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
     }),
     actions: {
       async changeCapabilities(scope:AccessScope,userId:string,capabilities:Record<string,CapabilityMode>):Promise<boolean>{
-        const generation=accessGeneration;
-        try{const subject=await this.readAccessMember(scope,userId);if(generation!==accessGeneration)return false;const value=await collaboration.putMember(scope,userId,{expectedRevision:subject.revision,capabilities});if(generation!==accessGeneration)return false;this.accessMembers[`${scope.workspaceId}/${scope.projectId??''}/${userId}`]=value;return true;}
-        catch(e){if(generation===accessGeneration){if(scope.projectId)this.aclError=errorMessage(e);else this.membersError=errorMessage(e);}return false;}
+        const generation=accessGeneration,activation=scope.projectId?aclActivation:memberActivation;
+        const current=()=>scope.projectId?aclCurrent(scope.workspaceId,scope.projectId,generation,activation):memberCurrent(scope.workspaceId,generation,activation);
+        try{const subject=await this.readAccessMember(scope,userId);if(!current())return false;const value=await collaboration.putMember(scope,userId,{expectedRevision:subject.revision,capabilities});if(!current())return false;this.accessMembers[`${scope.workspaceId}/${scope.projectId??''}/${userId}`]=value;return true;}
+        catch(e){if(current()){if(scope.projectId)this.aclError=errorMessage(e);else this.membersError=errorMessage(e);}return false;}
       },
       async refreshAccessMember(scope:AccessScope,userId:string):Promise<void>{
-        const generation=accessGeneration;
-        try{await this.readAccessMember(scope,userId,true);}catch(e){if(generation===accessGeneration){if(scope.projectId)this.aclError=errorMessage(e);else this.membersError=errorMessage(e);}}
+        const generation=accessGeneration,activation=scope.projectId?aclActivation:memberActivation;
+        const current=()=>scope.projectId?aclCurrent(scope.workspaceId,scope.projectId,generation,activation):memberCurrent(scope.workspaceId,generation,activation);
+        try{await this.readAccessMember(scope,userId,true);}catch(e){if(current()){if(scope.projectId)this.aclError=errorMessage(e);else this.membersError=errorMessage(e);}}
       },
       async confirmAccess(workspaceId:string,projectId:string,userId:string,action:'confirm-inheritance'|'confirm-override',role?:AdminAclRole):Promise<boolean>{
-        const generation=accessGeneration;
+        const generation=accessGeneration,activation=aclActivation;
+        const current=()=>aclCurrent(workspaceId,projectId,generation,activation);
+        if(!current()||this.aclBusyUserId!==null)return false;
         this.aclBusyUserId=userId;this.aclError=null;
         try{
           const subject=await this.readAccessMember({workspaceId,projectId},userId);
-          if(generation!==accessGeneration)return false;
+          if(!current())return false;
           const value=await collaboration.putMember({workspaceId,projectId},userId,{expectedRevision:subject.revision,action,...(role===undefined?{}:{role})});
-          if(generation!==accessGeneration)return false;this.accessMembers[`${workspaceId}/${projectId}/${userId}`]=value;
-          await this.loadAcl(workspaceId,projectId);return true;
-        }catch(e){if(generation===accessGeneration)this.aclError=errorMessage(e);return false;}finally{if(generation===accessGeneration)this.aclBusyUserId=null;}
+          if(!current())return false;this.accessMembers[`${workspaceId}/${projectId}/${userId}`]=value;
+          await this.loadAcl(workspaceId,projectId);return current();
+        }catch(e){if(current())this.aclError=errorMessage(e);return false;}finally{if(current())this.aclBusyUserId=null;}
       },
       async loadManagementProjects(workspaceId:string):Promise<void>{
         const generation=accessGeneration,sequence=++directorySequence;
@@ -131,18 +139,24 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
       /** 会话销毁后的状态重置（终审 Important 2）：装配层在登出/会话失效时调用，防换账号残留上一账号的选中/成员/树/ACL 上下文。 */
       reset(): void {
         accessGeneration+=1;
+        listSequence++;memberSequence++;candidateSeq++;selectSeq++;treeSeq++;aclSeq++;
+        memberScope=null;aclScope=null;
         this.$reset();
       },
       /** 清单拉取：失败 → error 上屏且不清旧清单（desktop 错误语义）。 */
       async refresh(): Promise<void> {
+        const generation=accessGeneration,sequence=++listSequence;
+        const current=()=>generation===accessGeneration&&sequence===listSequence;
         this.loading = true;
         try {
-          this.list = await client.listWorkspaces();
+          const list=await client.listWorkspaces();
+          if(!current())return;
+          this.list=list;
           this.error = null;
         } catch (e) {
-          this.error = errorMessage(e);
+          if(current())this.error = errorMessage(e);
         } finally {
-          this.loading = false;
+          if(current())this.loading = false;
         }
       },
 
@@ -153,6 +167,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
       async select(workspaceId: string): Promise<void> {
         const generation = accessGeneration;
         const seq = ++selectSeq;
+        if(this.current?.id!==workspaceId)this.current=null;
         this.currentLoading = true;
         try {
           const detail = await client.getWorkspace(workspaceId);
@@ -169,36 +184,41 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
 
       /** 创建：成功后自动刷新清单（裁定 B）；错误走 actionError（弹窗内呈现）。 */
       async create(input: { name: string }): Promise<boolean> {
+        const generation=accessGeneration;
         if (this.submitting) return false;
         this.submitting = true;
         this.actionError = null;
         try {
           await client.createWorkspace(input);
+          if(generation!==accessGeneration)return false;
           await this.refresh();
-          return true;
+          return generation===accessGeneration;
         } catch (e) {
-          this.actionError = errorMessage(e);
+          if(generation===accessGeneration)this.actionError = errorMessage(e);
           return false;
         } finally {
-          this.submitting = false;
+          if(generation===accessGeneration)this.submitting = false;
         }
       },
 
       /** 删除：成功后自动刷新清单；删除的是 current → 清选中。错误走 actionError。 */
       async remove(workspaceId: string): Promise<boolean> {
+        const generation=accessGeneration;
         if (this.submitting) return false;
         this.submitting = true;
         this.actionError = null;
         try {
           await client.deleteWorkspace(workspaceId);
+          if(generation!==accessGeneration)return false;
           if (this.current?.id === workspaceId) this.current = null;
+          if(generation!==accessGeneration)return false;
           await this.refresh();
-          return true;
+          return generation===accessGeneration;
         } catch (e) {
-          this.actionError = errorMessage(e);
+          if(generation===accessGeneration)this.actionError = errorMessage(e);
           return false;
         } finally {
-          this.submitting = false;
+          if(generation===accessGeneration)this.submitting = false;
         }
       },
 
@@ -208,85 +228,94 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
        * 避免与列表刷新清空 error 的时序耦合）。
        */
       async loadMembers(workspaceId: string): Promise<{ ok: boolean; forbidden: boolean }> {
-        const generation = accessGeneration;
+        if(memberScope!==null&&memberScope!==workspaceId)memberActivation++;
+        const activation=memberActivation;
+        const generation = accessGeneration, sequence=++memberSequence;
+        if(memberScope!==workspaceId){this.members=[];this.memberBusyId=null;this.memberSubmitting=false;this.clearCandidates();}
+        memberScope=workspaceId;
+        const current=()=>memberCurrent(workspaceId,generation,activation)&&sequence===memberSequence;
         this.membersLoading = true;
         this.membersError = null;
         try {
           const entries=await client.listMembers(workspaceId);
-          if (generation !== accessGeneration) return { ok: false, forbidden: false };
+          if (!current()) return { ok: false, forbidden: false };
           await Promise.all(entries.map(entry=>this.readAccessMember({workspaceId},entry.userId,true)));
-          if (generation !== accessGeneration) return { ok: false, forbidden: false };
+          if (!current()) return { ok: false, forbidden: false };
           this.members = entries;
           return { ok: true, forbidden: false };
         } catch (e) {
-          if (generation !== accessGeneration) return { ok: false, forbidden: false };
+          if (!current()) return { ok: false, forbidden: false };
           const forbidden = e instanceof AdminApiError && e.status === 403;
           this.membersError = errorMessage(e);
           return { ok: false, forbidden };
         } finally {
-          if (generation === accessGeneration) this.membersLoading = false;
+          if (current()) this.membersLoading = false;
         }
       },
 
       /** 成员变更成功后的统一收口：刷新清单 + 重选 current（myRole/memberCount 变化联动）。 */
       async refreshMembersAndCurrent(workspaceId: string): Promise<void> {
-        const generation = accessGeneration;
+        const generation = accessGeneration,activation=memberActivation;
+        if(!memberCurrent(workspaceId,generation,activation))return;
         await this.loadMembers(workspaceId);
-        if (generation !== accessGeneration) return;
+        if (!memberCurrent(workspaceId,generation,activation)) return;
         if (this.current?.id === workspaceId) await this.select(workspaceId);
       },
 
       /** 改角色（行级 busy 防重复提交）；OWNER 行由 UI 禁用（D6 体验层，后端 403 为准）。 */
       async changeRole(workspaceId: string, userId: string, role: AdminRole): Promise<boolean> {
-        const generation = accessGeneration;
+        const generation = accessGeneration,activation=memberActivation;
+        if(!memberCurrent(workspaceId,generation,activation))return false;
         if (this.memberBusyId !== null) return false;
         this.memberBusyId = userId;
         this.membersError = null;
         this.memberDrafts[`${workspaceId}//${userId}`]=role;
         try {
           const subject=await this.readAccessMember({workspaceId},userId);
-          if (generation !== accessGeneration) return false;
+          if (!memberCurrent(workspaceId,generation,activation)) return false;
           const actor=role==='OWNER'?await this.readAccessMember({workspaceId},this.members.find(m=>m.role==='OWNER')!.userId):undefined;
-          if (generation !== accessGeneration) return false;
+          if (!memberCurrent(workspaceId,generation,activation)) return false;
           await client.setMemberRole(workspaceId, userId, role,subject.revision,actor?.revision);
-          if (generation !== accessGeneration) return false;
+          if (!memberCurrent(workspaceId,generation,activation)) return false;
           delete this.accessMembers[`${workspaceId}//${userId}`];
           delete this.memberDrafts[`${workspaceId}//${userId}`];
           await this.refreshMembersAndCurrent(workspaceId);
-          return generation === accessGeneration;
+          return memberCurrent(workspaceId,generation,activation);
         } catch (e) {
-          if (generation === accessGeneration) this.membersError = errorMessage(e);
+          if (memberCurrent(workspaceId,generation,activation)) this.membersError = errorMessage(e);
           return false;
         } finally {
-          if (generation === accessGeneration) this.memberBusyId = null;
+          if (memberCurrent(workspaceId,generation,activation)) this.memberBusyId = null;
         }
       },
 
       /** 添加成员（§3.2 PUT 对非成员即创建行）。 */
       async addMember(workspaceId: string, userId: string, role: AdminRole,expectedRevision?:number): Promise<boolean> {
-        const generation = accessGeneration;
+        const generation = accessGeneration,activation=memberActivation;
+        if(!memberCurrent(workspaceId,generation,activation))return false;
         if (this.memberSubmitting) return false;
         this.memberSubmitting = true;
         this.membersError = null;
         try {
           const revision=expectedRevision??(await this.readAccessMember({workspaceId},userId)).revision;
-          if (generation !== accessGeneration) return false;
+          if (!memberCurrent(workspaceId,generation,activation)) return false;
           await client.setMemberRole(workspaceId, userId, role,revision);
-          if (generation !== accessGeneration) return false;
+          if (!memberCurrent(workspaceId,generation,activation)) return false;
           delete this.accessMembers[`${workspaceId}//${userId}`];
           await this.refreshMembersAndCurrent(workspaceId);
-          return generation === accessGeneration;
+          return memberCurrent(workspaceId,generation,activation);
         } catch (e) {
-          if (generation === accessGeneration) this.membersError = errorMessage(e);
+          if (memberCurrent(workspaceId,generation,activation)) this.membersError = errorMessage(e);
           return false;
         } finally {
-          if (generation === accessGeneration) this.memberSubmitting = false;
+          if (memberCurrent(workspaceId,generation,activation)) this.memberSubmitting = false;
         }
       },
 
       /** 候选搜索（规格 2026-09-09）：空关键字不发请求直接清空；limit 固定 10（服务端上限 50）。 */
       async searchCandidates(workspaceId: string, q: string): Promise<void> {
         const keyword = q.trim();
+        const generation=accessGeneration;
         const seq = ++candidateSeq;
         if (!keyword) {
           this.candidates = [];
@@ -297,17 +326,17 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
         this.candidatesLoading = true;
         try {
           const rows = await client.searchUserCandidates(workspaceId, keyword, 10);
-          if (seq === candidateSeq) {
+          if (generation===accessGeneration && seq === candidateSeq) {
             this.candidates = rows;
             this.candidatesError = null;
           }
         } catch (e) {
-          if (seq === candidateSeq) {
+          if (generation===accessGeneration && seq === candidateSeq) {
             this.candidates = [];
             this.candidatesError = errorMessage(e);
           }
         } finally {
-          if (seq === candidateSeq) this.candidatesLoading = false;
+          if (generation===accessGeneration && seq === candidateSeq) this.candidatesLoading = false;
         }
       },
 
@@ -321,23 +350,24 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
 
       /** 移除成员（行级 busy；OWNER 行由 UI 禁用）。 */
       async removeMember(workspaceId: string, userId: string): Promise<boolean> {
-        const generation = accessGeneration;
+        const generation = accessGeneration,activation=memberActivation;
+        if(!memberCurrent(workspaceId,generation,activation))return false;
         if (this.memberBusyId !== null) return false;
         this.memberBusyId = userId;
         this.membersError = null;
         try {
           const subject=await this.readAccessMember({workspaceId},userId);
-          if (generation !== accessGeneration) return false;
+          if (!memberCurrent(workspaceId,generation,activation)) return false;
           await client.removeMember(workspaceId, userId,subject.revision);
-          if (generation !== accessGeneration) return false;
+          if (!memberCurrent(workspaceId,generation,activation)) return false;
           delete this.accessMembers[`${workspaceId}//${userId}`];
           await this.refreshMembersAndCurrent(workspaceId);
-          return generation === accessGeneration;
+          return memberCurrent(workspaceId,generation,activation);
         } catch (e) {
-          if (generation === accessGeneration) this.membersError = errorMessage(e);
+          if (memberCurrent(workspaceId,generation,activation)) this.membersError = errorMessage(e);
           return false;
         } finally {
-          if (generation === accessGeneration) this.memberBusyId = null;
+          if (memberCurrent(workspaceId,generation,activation)) this.memberBusyId = null;
         }
       },
 
@@ -367,7 +397,10 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
        * （select 同款序号口径，任务 4 审查备案 4）。
        */
       async loadAcl(workspaceId: string, projectId: string): Promise<void> {
-        const generation = accessGeneration;
+        if(aclScope!==null&&aclScope!==`${workspaceId}/${projectId}`)aclActivation++;
+        const generation = accessGeneration,activation=aclActivation;
+        if(aclScope!==`${workspaceId}/${projectId}`){this.aclEntries=[];this.aclBusyUserId=null;this.aclSubmitting=false;}
+        aclScope=`${workspaceId}/${projectId}`;
         const seq = ++aclSeq;
         this.aclLoading = true;
         try {
@@ -388,11 +421,12 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
       /** ACL 变更成功后的统一收口：重载当前项目 ACL 行 + 重载树（myRole 变化联动，裁定 B/C）。
        * 树重载以 tree.workspaceId 归属判定（防跨工作区覆写），不依赖选中详情 current。 */
       async refreshAclAndTree(workspaceId: string, projectId: string): Promise<void> {
-        const generation = accessGeneration;
+        const generation = accessGeneration,activation=aclActivation;
+        if(!aclCurrent(workspaceId,projectId,generation,activation))return;
         await this.loadAcl(workspaceId, projectId);
-        if (generation !== accessGeneration) return;
+        if (!aclCurrent(workspaceId,projectId,generation,activation)) return;
         await this.loadManagementProjects(workspaceId);
-        if (generation !== accessGeneration) return;
+        if (!aclCurrent(workspaceId,projectId,generation,activation)) return;
         if (this.tree?.workspaceId === workspaceId) await this.loadTree(workspaceId);
       },
 
@@ -400,25 +434,26 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
        * 设置 ACL 行（PUT；NONE=拒之门外，任务 5 裁定 B——行仍在显示 NONE）。行级 busy 防重复提交。
        */
       async setAclEntry(workspaceId: string, projectId: string, input: { userId: string; role: AdminAclRole }): Promise<boolean> {
-        const generation = accessGeneration;
+        const generation = accessGeneration,activation=aclActivation;
+        if(!aclCurrent(workspaceId,projectId,generation,activation))return false;
         if (this.aclBusyUserId !== null) return false;
         this.aclBusyUserId = input.userId;
         this.aclError = null;
         this.aclDrafts[`${workspaceId}/${projectId}/${input.userId}`]=input.role;
         try {
           const subject=await this.readAccessMember({workspaceId,projectId},input.userId);
-          if (generation !== accessGeneration) return false;
+          if (!aclCurrent(workspaceId,projectId,generation,activation)) return false;
           await client.setAclEntry(workspaceId, projectId, {...input,expectedRevision:subject.revision});
-          if (generation !== accessGeneration) return false;
+          if (!aclCurrent(workspaceId,projectId,generation,activation)) return false;
           delete this.accessMembers[`${workspaceId}/${projectId}/${input.userId}`];
           delete this.aclDrafts[`${workspaceId}/${projectId}/${input.userId}`];
           await this.refreshAclAndTree(workspaceId, projectId);
-          return generation === accessGeneration;
+          return aclCurrent(workspaceId,projectId,generation,activation);
         } catch (e) {
-          if (generation === accessGeneration) this.aclError = errorMessage(e);
+          if (aclCurrent(workspaceId,projectId,generation,activation)) this.aclError = errorMessage(e);
           return false;
         } finally {
-          if (generation === accessGeneration) this.aclBusyUserId = null;
+          if (aclCurrent(workspaceId,projectId,generation,activation)) this.aclBusyUserId = null;
         }
       },
 
@@ -427,23 +462,24 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
        * 添加按钮 loading 生效；与行级 aclBusyUserId 通道分离）。
        */
       async addAclEntry(workspaceId: string, projectId: string, input: { userId: string; role: AdminAclRole;expectedRevision?:number }): Promise<boolean> {
-        const generation = accessGeneration;
+        const generation = accessGeneration,activation=aclActivation;
+        if(!aclCurrent(workspaceId,projectId,generation,activation))return false;
         if (this.aclSubmitting) return false;
         this.aclSubmitting = true;
         this.aclError = null;
         try {
           const revision=input.expectedRevision??(await this.readAccessMember({workspaceId,projectId},input.userId)).revision;
-          if (generation !== accessGeneration) return false;
+          if (!aclCurrent(workspaceId,projectId,generation,activation)) return false;
           await client.setAclEntry(workspaceId, projectId, {...input,expectedRevision:revision});
-          if (generation !== accessGeneration) return false;
+          if (!aclCurrent(workspaceId,projectId,generation,activation)) return false;
           delete this.accessMembers[`${workspaceId}/${projectId}/${input.userId}`];
           await this.refreshAclAndTree(workspaceId, projectId);
-          return generation === accessGeneration;
+          return aclCurrent(workspaceId,projectId,generation,activation);
         } catch (e) {
-          if (generation === accessGeneration) this.aclError = errorMessage(e);
+          if (aclCurrent(workspaceId,projectId,generation,activation)) this.aclError = errorMessage(e);
           return false;
         } finally {
-          if (generation === accessGeneration) this.aclSubmitting = false;
+          if (aclCurrent(workspaceId,projectId,generation,activation)) this.aclSubmitting = false;
         }
       },
 
@@ -451,23 +487,24 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
        * 删除 ACL 行（DELETE ?userId=，契约修订 2026-09-04：删行=恢复工作区角色继承——行消失）。
        */
       async removeAclEntry(workspaceId: string, projectId: string, userId: string): Promise<boolean> {
-        const generation = accessGeneration;
+        const generation = accessGeneration,activation=aclActivation;
+        if(!aclCurrent(workspaceId,projectId,generation,activation))return false;
         if (this.aclBusyUserId !== null) return false;
         this.aclBusyUserId = userId;
         this.aclError = null;
         try {
           const subject=await this.readAccessMember({workspaceId,projectId},userId);
-          if (generation !== accessGeneration) return false;
+          if (!aclCurrent(workspaceId,projectId,generation,activation)) return false;
           await client.deleteAclEntry(workspaceId, projectId, userId,subject.revision);
-          if (generation !== accessGeneration) return false;
+          if (!aclCurrent(workspaceId,projectId,generation,activation)) return false;
           delete this.accessMembers[`${workspaceId}/${projectId}/${userId}`];
           await this.refreshAclAndTree(workspaceId, projectId);
-          return generation === accessGeneration;
+          return aclCurrent(workspaceId,projectId,generation,activation);
         } catch (e) {
-          if (generation === accessGeneration) this.aclError = errorMessage(e);
+          if (aclCurrent(workspaceId,projectId,generation,activation)) this.aclError = errorMessage(e);
           return false;
         } finally {
-          if (generation === accessGeneration) this.aclBusyUserId = null;
+          if (aclCurrent(workspaceId,projectId,generation,activation)) this.aclBusyUserId = null;
         }
       },
     },

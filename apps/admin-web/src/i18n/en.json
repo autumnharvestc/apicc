@@ -483,7 +483,10 @@
     "title": "Admin Console"
   },
   "common": {
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "leaveUnsaved": "Discard unsaved changes and leave?",
+    "leaveUnconfirmed": "The save result is unconfirmed. Read and verify the current state before creating again. Leave this page?",
+    "waitForSave": "Saving. Wait for the result before leaving."
   },
   "login": {
     "tabLogin": "Sign in",
@@ -495,6 +498,7 @@
     "passwordRequired": "Password is required",
     "usernameInvalid": "Username must be 3-32 characters of letters, digits, underscore or hyphen",
     "passwordMin": "Password must be at least 8 characters",
+    "passwordBytes": "Password must be at least 8 characters and no more than 72 UTF-8 bytes",
     "displayNameInvalid": "Display name must be 1-32 non-blank characters",
     "submitLogin": "Sign in",
     "submitRegister": "Create account",

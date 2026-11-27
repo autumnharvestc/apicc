@@ -8,6 +8,7 @@ import { createUsersStore } from "./stores/users.js";
 import { createOrgStore } from "./stores/org.js";
 import { createAgentsStore } from "./stores/agents.js";
 import { createSchedulingStore } from './stores/scheduling.js';
+import {installAdminPolicyUnloadGuard,suspendAdminPolicyEditors} from "./stores/syncPolicy.js";
 import { createAppRouter } from "./router/index.js";
 
 const { i18n } = createAdminI18n();
@@ -25,6 +26,7 @@ const scheduling=createSchedulingStore({client});
 // 登出与会话失效（401/验活失败）两路均清，防换账号后残留上一账号的选中工作区/成员/树/ACL/
 // 账号清单/组织清单呈现错位。
 const resetStoresContext = () => {
+  suspendAdminPolicyEditors(client);
   workspaces.reset();
   users.reset();
   org.reset();
@@ -48,4 +50,6 @@ const session = createSessionStore({
 // onSessionExpired 闭包引用的 router 在同一同步块内随后赋值，回调只会微任务后触发，无 TDZ。
 const router = createAppRouter({ session, workspaces, users, org, agents, scheduling, client, sessionReady: session.initialize() });
 // 组件内零工厂调用：store 实例经路由 props 下传视图（desktop App.vue 装配先例）。
-createApp(App).use(i18n).use(router).mount("#app");
+const app=createApp(App).use(i18n).use(router);
+app.onUnmount(installAdminPolicyUnloadGuard(client));
+app.mount("#app");
