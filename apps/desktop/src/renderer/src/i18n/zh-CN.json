@@ -1527,7 +1527,7 @@
     "loggedInAs": "已登录：{name}（{server}）",
     "usernameRequired": "请输入用户名",
     "passwordRequired": "请输入密码",
-    "passwordMin": "密码至少 8 位",
+    "passwordMin": "密码至少 8 个字符，UTF-8 最多 72 字节，不能全为空白",
     "displayNameRequired": "请输入显示名称",
     "modeLocal": "本地",
     "modeOnline": "在线",

@@ -1527,7 +1527,7 @@
     "loggedInAs": "Signed in: {name} ({server})",
     "usernameRequired": "Enter your username",
     "passwordRequired": "Enter your password",
-    "passwordMin": "Password must be at least 8 characters",
+    "passwordMin": "Use at least 8 characters and at most 72 UTF-8 bytes; the password cannot be blank",
     "displayNameRequired": "Enter a display name",
     "modeLocal": "Local",
     "modeOnline": "Online",

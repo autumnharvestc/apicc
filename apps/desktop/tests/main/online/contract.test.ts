@@ -23,6 +23,14 @@ import {
 const USER = { id: "u-1", username: "alice", displayName: "Alice" };
 
 describe("在线契约 schema（规格 §3 fixture 往返）", () => {
+  it.each(['界'.repeat(25), 'x'.repeat(73), ' '.repeat(8)])('audit repair rejects a new password outside the shared character/UTF8 policy', password => {
+    expect(OnlineRegisterInputSchema.safeParse({username:'synthetic',password,displayName:'Synthetic'}).success).toBe(false);
+  });
+  it('audit repair preserves an exact 72-byte password without trimming', () => {
+    const password=' 界'.repeat(18);
+    expect(new TextEncoder().encode(password).byteLength).toBe(72);
+    expect(OnlineRegisterInputSchema.parse({username:'synthetic',password,displayName:'Synthetic'}).password).toBe(password);
+  });
   it("register：入参（username 3-32 [a-zA-Z0-9_-] / password ≥8）与 201 成功载荷", () => {
     const input = { username: "alice", password: "password8", displayName: "Alice" };
     expect(OnlineRegisterInputSchema.parse(input)).toEqual(input);

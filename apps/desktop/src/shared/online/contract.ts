@@ -47,10 +47,12 @@ export const OnlineUserSchema = z.object({ id: z.string(), username: z.string(),
 /** 认证面公开配置（无认证端点 /api/v1/auth/config）：登录对话框按此隐藏注册入口。 */
 export const OnlineAuthConfigSchema = z.object({ allowRegistration: z.boolean() });
 export type OnlineAuthConfig = z.infer<typeof OnlineAuthConfigSchema>;
-/** register 入参：username 3-32 字符 [a-zA-Z0-9_-]，password ≥8。 */
+/** Same new-password policy as Java/BCrypt: preserve text, at least 8 UTF-16 units, at most 72 UTF-8 bytes. */
+export const OnlineNewPasswordSchema = z.string().min(8).refine(value => value.trim().length > 0 && new TextEncoder().encode(value).byteLength <= 72);
+/** register 入参：username 3-32 字符 [a-zA-Z0-9_-]。 */
 export const OnlineRegisterInputSchema = z.object({
   username: z.string().min(3).max(32).regex(/^[a-zA-Z0-9_-]+$/),
-  password: z.string().min(8),
+  password: OnlineNewPasswordSchema,
   displayName: z.string(),
 });
 /** login 200：{ token, expiresAt, user }（token 只留在 main 进程，不出 IPC 出口）。 */

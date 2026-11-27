@@ -35,6 +35,17 @@ beforeAll(() => {
 });
 
 enableAutoUnmount(afterEach);
+it('audit repair explains the UTF8 password bound and refuses registration locally', async () => {
+  const {api}=await mountDialog();let writes=0;
+  api.onlineRegister=async()=>{writes++;throw Error('must-not-submit');};
+  await expectBody('online-tab-register').trigger('click');await flushPromises();
+  await expectBody('online-reg-username').setValue('synthetic');
+  await expectBody('online-reg-password').setValue('界'.repeat(25));
+  await expectBody('online-display-name').setValue('Synthetic');
+  await expectBody('online-register-submit').trigger('click');await flushPromises();
+  expect(writes).toBe(0);
+  expect(expectBody('online-form-error').text()).toContain('72');
+});
 
 function bodyFind(testid: string): DOMWrapper<Element> | null {
   const el = document.body.querySelector(`[data-testid="${testid}"]`);

@@ -10,7 +10,7 @@ import {
   Tabs as ATabs,
   Typography as ATypography,
 } from "ant-design-vue";
-import { OnlineBaseUrlSchema } from "../../../shared/online/contract.js";
+import { OnlineBaseUrlSchema, OnlineNewPasswordSchema } from "../../../shared/online/contract.js";
 import type { createOnlineStore } from "../stores/online.js";
 import { onlineSessionErrorKey } from '../i18n/index.js';
 import type { createTabsStore, ProjectTab, WorkspaceRef } from "../stores/tabs.js";
@@ -146,7 +146,7 @@ async function onRegister() {
     formError.value = t("online.usernameRequired");
     return;
   }
-  if (password.value.length < 8) {
+  if (!OnlineNewPasswordSchema.safeParse(password.value).success) {
     formError.value = t("online.passwordMin");
     return;
   }
