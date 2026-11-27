@@ -1,12 +1,62 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
-import { mountSyncPanel, candidateView, onlineScope, policyView, deferred, source, id } from './fixtures.js';
+import { mountSyncPanel, candidateView, localScope, onlineScope, policyView, deferred, source, id } from './fixtures.js';
 import { SyncNetworkCredentialSchema, SyncCheckStatusSchema } from '@apicc/execution/contract';
 import type { ApiccApi } from '../../../../src/shared/types.js';
 import { withLocalSync } from '../../../main/sync/fixtures.js';
 import { onlineDetailFailure } from '../../../main/sync/detail-error-fixture.js';
 
 describe('readable synchronization panel', () => {
+  it('audit review owns one source save, freezes its form and exits only after its receipt', async () => {
+    const pending = deferred<unknown>(), writes: any[] = [];
+    const f = await mountSyncPanel('en', { transport: input => { if (input.operation === 'saveSource') { writes.push(input); return pending.promise; } } });
+    try {
+      f.store.activate(localScope()); await f.store.load(); await f.flush();
+      await f.wrapper.findAll('button').find(button => button.text() === 'Add source')!.trigger('click');
+      await f.wrapper.get('.sync-source-form input[type="url"]').setValue('https://synthetic.test/spec');
+      await f.wrapper.get('.sync-source-form form').trigger('submit'); await f.wrapper.get('.sync-source-form form').trigger('submit');
+      expect(writes).toHaveLength(1);
+      expect(f.wrapper.get('[data-testid="sync-source-cancel"]').attributes('disabled')).toBeDefined();
+      expect(f.wrapper.get('.sync-source-form fieldset').attributes('disabled')).toBeDefined();
+      pending.resolve(writes[0].source); await f.flush();
+      expect(f.wrapper.find('.sync-source-form').exists()).toBe(false);
+    } finally { pending.resolve(writes[0]?.source); f.unmount(); }
+  });
+  it('audit review retains source input and identity after a failed save and does not leak an old failure into another project', async () => {
+    const writes: any[] = [], old = deferred<unknown>(); let fail = true;
+    const f = await mountSyncPanel('en', { transport: input => {
+      if (input.operation === 'saveSource') { writes.push(input); return fail ? Promise.reject(Error('synthetic-save-failed')) : old.promise; }
+    } });
+    try {
+      f.store.activate(localScope()); await f.store.load(); await f.flush();
+      await f.wrapper.findAll('button').find(button => button.text() === 'Add source')!.trigger('click');
+      await f.wrapper.get('.sync-source-form input[type="url"]').setValue('https://synthetic.test/spec');
+      await f.wrapper.get('.sync-source-form form').trigger('submit'); await f.flush();
+      expect(f.wrapper.text()).toContain('synthetic-save-failed');
+      expect((f.wrapper.get('.sync-source-form input[type="url"]').element as HTMLInputElement).value).toBe('https://synthetic.test/spec');
+      expect(f.wrapper.get('[data-testid="sync-source-cancel"]').attributes('disabled')).toBeUndefined();
+      fail = false; await f.wrapper.get('.sync-source-form form').trigger('submit');
+      expect(writes[1].source.id).toBe(writes[0].source.id);
+      f.store.activate(localScope(id(99))); await f.store.load(); await f.flush();
+      await f.wrapper.findAll('button').find(button => button.text() === 'Add source')!.trigger('click');
+      old.reject(Error('old-project-failure')); await f.flush();
+      expect(f.wrapper.text()).not.toContain('old-project-failure');
+      expect((f.wrapper.get('.sync-source-form input[type="url"]').element as HTMLInputElement).value).toBe('');
+    } finally { old.resolve(writes[1]?.source); f.unmount(); }
+  });
+  it('audit repair cancels a new source without persisting and allows a clean restart', async () => {
+    const f = await mountSyncPanel('en');
+    try {
+      f.store.activate(localScope()); await f.store.load(); await f.flush();
+      await f.wrapper.findAll('button').find(button => button.text() === 'Add source')!.trigger('click');
+      await f.wrapper.get('.sync-source-form input[type="url"]').setValue('https://unfinished.test/spec');
+      await f.wrapper.get('[data-testid="sync-source-cancel"]').trigger('click'); await f.flush();
+      expect(f.wrapper.find('.sync-source-form').exists()).toBe(false);
+      expect(f.savedSources()).toEqual([]);
+      await f.wrapper.findAll('button').find(button => button.text() === 'Add source')!.trigger('click');
+      expect((f.wrapper.get('.sync-source-form input[type="url"]').element as HTMLInputElement).value).toBe('');
+    } finally { f.unmount(); }
+  });
   it('R7 an unmounted project panel cannot publish a delayed action failure into the next scope', async () => {
     const f = await mountSyncPanel('en');
     await f.showCandidate('project-a');

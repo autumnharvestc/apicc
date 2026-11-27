@@ -9,6 +9,7 @@ import { diskErrorMessage } from "../diskRefreshPresentation.js";
 import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
 const props = defineProps<{ testing: TestingStore; refreshingDisk?: boolean }>();
 const { t } = useI18n();
+const confirmDelete = (name: string) => window.confirm(t('editorActions.confirmDelete', { name }));
 const page = ref(0); const format = ref<"json" | "csv">("json"); const content = ref(""); const error = ref(""); const exported = ref<{ format: "json" | "csv"; text: string } | null>(null);
 const errorIsTyped = ref(false);
 let actionSequence = 0;
@@ -141,7 +142,7 @@ function download() {
         <ActionMenu test-id="dataset-more" :label="t('requestWorkbench.more')" :items="[
           {key:'columns',label:t('testAssets.columns'),disabled:testing.readOnly}, {key:'clear',label:t('testAssets.clear')},
           {key:'delete',label:t('testing.remove'),disabled:testing.readOnly || refreshingDisk || testing.creating || testing.busy || !!testing.diskConflict,danger:true}]"
-          @select="key => key === 'columns' ? manageColumns = !manageColumns : attempt(() => key === 'clear' ? testing.select('dataset', '') : testing.remove())"><EllipsisOutlined /></ActionMenu>
+          @select="key => key === 'columns' ? manageColumns = !manageColumns : attempt(() => key === 'clear' ? testing.select('dataset', '') : testing.remove(confirmDelete))"><EllipsisOutlined /></ActionMenu>
       </div>
     </header>
     <p v-if="error || testing.error" class="error" role="alert">{{ testing.saveFailure ? t(`diskRefresh.error.${testing.saveFailure.reason}`) : error || (testing.error === "workbenchPosition.unavailable" ? t(testing.error) : testing.error) }}</p>

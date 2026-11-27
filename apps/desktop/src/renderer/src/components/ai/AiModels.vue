@@ -56,8 +56,8 @@ async function save() {
       <label>{{ t('aiSettings.stableId') }}<input :value="draft.id" readonly></label>
       <label>{{ t('aiSettings.modelId') }}<input v-model="draft.modelId" data-testid="model-id"></label>
       <label>{{ t('aiSettings.connection') }}<select v-model="draft.connectionId" data-testid="model-connection"><option v-for="c in ai.settings?.connections" :key="c.id" :value="c.id">{{ c.name }}</option></select></label>
-      <label>{{ t('aiSettings.protocol') }}<select v-model="draft.protocol" data-testid="model-protocol"><option v-for="protocol in AiProtocolSchema.options" :key="protocol" :value="protocol">{{ protocol }}</option></select></label>
-      <label>{{ t('aiSettings.structuredOutput') }}<select v-model="draft.structuredOutput"><option v-for="format in AiModelProfileSchema.shape.structuredOutput.options" :key="format" :value="format">{{ format }}</option></select></label>
+      <label>{{ t('aiSettings.protocol') }}<select v-model="draft.protocol" data-testid="model-protocol"><option v-for="protocol in AiProtocolSchema.options" :key="protocol" :value="protocol" :title="protocol">{{ t(`aiOptions.protocol.${protocol}`) }}</option></select></label>
+      <label>{{ t('aiSettings.structuredOutput') }}<select v-model="draft.structuredOutput"><option v-for="format in AiModelProfileSchema.shape.structuredOutput.options" :key="format" :value="format" :title="format">{{ t(`aiOptions.output.${format}`) }}</option></select></label>
       <label>{{ t('aiSettings.streaming') }}<input v-model="draft.streaming" type="checkbox"></label>
       <label>{{ t('aiSettings.tokenParameter') }}<select v-model="draft.chatCompletionTokenParameter"><option :value="undefined">{{ t('aiSettings.inherit') }}</option><option value="max_completion_tokens">max_completion_tokens</option><option value="max_tokens">max_tokens</option></select></label>
       <label v-for="parameter in ['temperature', 'reasoning'] as const" :key="parameter">{{ t(`aiSettings.${parameter}`) }}<input v-model="draft.supportedParameters" type="checkbox" :value="parameter"></label>

@@ -30,6 +30,18 @@ function deferred<T>() {
   return { promise, resolve };
 }
 describe("current project testing center", () => {
+  it.each(['dataset', 'suite'] as const)('audit repair requires explicit deletion confirmation and preserves a cancelled %s draft', async kind => {
+    const { store, api } = await testingCenter();
+    if (kind === 'dataset') await store.newDataset('Delete candidate'); else await store.newSuite('Delete candidate');
+    await store.save(); store[kind]!.name = 'Unfinished changes';
+    const remove = vi.spyOn(api, 'deleteTestingAsset');
+    const refuse = vi.fn(() => false);
+    await store.remove(refuse);
+    expect(refuse).toHaveBeenCalledWith('Unfinished changes');
+    expect(remove).not.toHaveBeenCalled(); expect(store[kind]!.name).toBe('Unfinished changes'); expect(store.dirty).toBe(true);
+    await store.remove(() => true);
+    expect(remove).toHaveBeenCalledOnce(); expect(store[kind]).toBeNull();
+  });
   it('audit repair accepts only the newest import preview and invalidates a candidate after table edits', async () => {
     const {store, api} = await testingCenter();
     await store.newDataset('Import ownership');
@@ -128,10 +140,10 @@ describe("current project testing center", () => {
     expect(sidebar.find('[data-asset-id][aria-current]').exists()).toBe(false);
     expect(panel.find(`[data-testid="${kind}-save"]`).exists()).toBe(false);
     expect(store[kind]).toBeNull();
-    await store.save(); await store.remove();
+    await store.save(); await store.remove(() => true);
     if (kind === "suite") await expect(store.run()).rejects.toThrow();
     expect(save).toHaveBeenCalledTimes(1); expect(remove).not.toHaveBeenCalled(); expect(run).not.toHaveBeenCalled();
-    await store.select(kind, b); await store.remove();
+    await store.select(kind, b); await store.remove(() => true);
     expect(remove.mock.calls.map(([input]) => input.target.locator)).toEqual([expect.objectContaining({ [kind + "Id"]: b })]);
   });
   it("parks a dirty dataset in its own project and drops an inaccessible selection from the list", async () => {

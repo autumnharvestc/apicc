@@ -209,9 +209,11 @@ export function createTestingStore(api: ApiccApi, options: { confirmDiscard: () 
       }
       finally { if (token === generation) store.busy = false; }
     },
-    async remove() {
+    async remove(confirmDelete: (name: string) => boolean = () => false) {
       if (store.diskConflict) throw new Error("disk-draft-blocked");
-      writable(); if (!store.confirmLeave()) return;
+      writable();
+      const selected = store.dataset ?? store.suite;
+      if (!selected || !confirmDelete(selected.name)) return;
       return navigate(async () => {
         writable();
         const token = generation; const context = clone(store.view!.context);

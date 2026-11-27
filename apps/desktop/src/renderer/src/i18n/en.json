@@ -1,4 +1,6 @@
 {
+  "aiOptions": {"protocol": {"openai-chat-completions": "OpenAI Chat Completions", "openai-responses": "OpenAI Responses", "anthropic-messages": "Anthropic Messages"}, "output": {"json-schema": "JSON Schema (structured output)", "json-object": "JSON object", "prompt-json": "Prompted JSON"}},
+  "editorActions": {"confirmDelete": "Delete “{name}”? Unsaved changes to this item will also be discarded.", "help": "Help"},
   "aiDraft": {"confirmDiscard": "Discard unsaved changes?"},
   "localStressDraft": {"saved": "Saved", "unsaved": "Unsaved", "saving": "Saving…", "pick": "Select or create a stress plan", "cancel": "Cancel editing", "caseTarget": "Case load test", "workflowTarget": "Workflow load test", "externalChanged": "The plan changed on disk; cancel editing and reopen it", "closingBusy": "The load-test plan is saving or running. Finish saving or stop the run before closing the project"},
   "assetEditor": {

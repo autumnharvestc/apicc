@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { defaultSyncPolicyValues, type SyncSource, type SyncPolicyValues } from '@apicc/core/sync/shared';
 import type { ApiccApi } from '../../../../shared/types.js';
@@ -20,12 +20,17 @@ function navigateTo(id: 'sync-sources' | 'sync-diff' | 'sync-history' | 'sync-se
   area.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top - area.getBoundingClientRect().top + area.scrollTop - 10), behavior: 'smooth' });
 }
 const { t, te, locale } = useI18n(); const search = ref(''), searchInput = ref<HTMLInputElement>(), editing = ref('');
+const savingSource = ref(false);
+let sourceSaveOwner: object | null = null;
+let sourceTrigger: HTMLElement | null = null;
+function openSourceEditor(kind: 'new' | 'edit', event: MouseEvent) { sourceTrigger = event.currentTarget as HTMLElement; editing.value = kind; }
+async function closeSourceEditor() { editing.value = ''; await nextTick(); if (sourceTrigger?.isConnected) sourceTrigger.focus(); }
 const policyDraft = reactive<SyncPolicyValues>({ ...defaultSyncPolicyValues }), redirects = ref(5);
 const rule = reactive<SyncSource['schedule']['rule']>({ kind: 'cron', expression: '0 0 * * * *', timeZone: 'UTC', dstOverlap: 'first' });
 watch(() => props.store.settings, value => { if (value) { Object.assign(policyDraft, value.policy); redirects.value = value.maxRedirects; } }, { immediate: true });
 watch(() => props.store.schedule, value => { if (value) Object.assign(rule, value.rule); }, { immediate: true });
 watch(locale, value => { props.store.locale = value === 'en' ? 'en' : 'zh-CN'; }, { immediate: true });
-watch(() => props.store.scope, () => { actionEpoch++; editing.value = ''; search.value = ''; if (props.store.visible) void props.store.load(); }, { flush: 'sync' });
+watch(() => props.store.scope, () => { sourceSaveOwner = null; savingSource.value = false; actionEpoch++; editing.value = ''; search.value = ''; if (props.store.visible) void props.store.load(); }, { flush: 'sync' });
 watch(() => props.store.sourceId, () => { actionEpoch++; editing.value = ''; });
 watch(editing, () => { actionEpoch++; });
 onMounted(() => { props.store.setVisible(true); if (props.store.scope) void props.store.load(); });
@@ -35,21 +40,26 @@ const can = (capability: string) => props.store.scope?.kind === 'local' ? !props
 const reason = (code: string) => readableReason(code, t, te);
 function clear() { search.value = ''; searchInput.value?.focus(); }
 async function action(operation: () => Promise<unknown>): Promise<boolean> { const owner = actionEpoch; try { await operation(); return owner === actionEpoch; } catch (cause) { if (owner === actionEpoch) props.store.error = cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'string' ? cause.code : cause instanceof Error ? cause.message : 'SYNC_REQUEST_FAILED'; return false; } }
-async function saveSource(source: SyncSource, revision: string) { if (await action(() => props.store.saveSource(source, revision))) editing.value = ''; }
+async function saveSource(source: SyncSource, revision: string) {
+  if (savingSource.value) return;
+  const owner = {}; sourceSaveOwner = owner; savingSource.value = true;
+  try { if (await action(() => props.store.saveSource(source, revision))) editing.value = ''; }
+  finally { if (sourceSaveOwner === owner) { sourceSaveOwner = null; savingSource.value = false; } }
+}
 const fieldValue = (value: number | undefined, unit: string) => value === undefined ? t('sync.inherited') : `${value.toLocaleString(locale.value)} ${t('sync.' + unit)}${unit === 'bytes' ? ` (${Number((value / 1048576).toFixed(3))} MiB)` : ''}`;
 </script>
 <template>
   <section class="sync-panel" data-testid="sync-panel" role="region" tabindex="-1" :aria-label="t('sync.title')">
     <header class="sync-fixed"><div class="sync-heading"><h2>{{ t('sync.title') }}</h2><button @click="emit('close')">{{ t('sync.close') }}</button></div>
-      <div class="sync-context"><p><strong>{{ t('sync.location') }}: {{ t(store.scope?.kind === 'online' ? 'sync.online' : 'sync.local') }}</strong></p><p>{{ t(store.scope?.kind === 'online' ? 'sync.onlineNote' : 'sync.localNote') }}</p><p v-if="store.scope?.kind === 'local'">{{ t('sync.approvalScope') }}</p></div>
+      <div class="sync-context"><p><strong>{{ t('sync.location') }}: {{ t(store.scope?.kind === 'online' ? 'sync.online' : 'sync.local') }}</strong></p><details data-testid="sync-context-help"><summary>{{ t('editorActions.help') }}</summary><p>{{ t(store.scope?.kind === 'online' ? 'sync.onlineNote' : 'sync.localNote') }}</p><p v-if="store.scope?.kind === 'local'">{{ t('sync.approvalScope') }}</p></details></div>
       <div class="sync-toolbar"><input ref="searchInput" v-model="search" data-testid="sync-search" :aria-label="t('sync.search')" :placeholder="t('sync.search')" /><button data-testid="sync-clear" @click="clear">{{ t('sync.clear') }}</button><button data-testid="sync-refresh" :disabled="store.busy" @click="store.refresh()">{{ t('sync.refresh') }}</button></div>
       <nav :aria-label="t('sync.sectionNavigation')"><a href="#sync-sources" @click.prevent="navigateTo('sync-sources')">{{ t('sync.sources') }}</a><a href="#sync-diff" @click.prevent="navigateTo('sync-diff')">{{ t('sync.diff') }}</a><a href="#sync-history" @click.prevent="navigateTo('sync-history')">{{ t('sync.history') }}</a><a href="#sync-settings" @click.prevent="navigateTo('sync-settings')">{{ t('sync.settings') }}</a></nav>
       <p v-if="store.error" role="alert">{{ reason(store.error) }}</p><p v-if="store.persistenceError" role="alert">{{ reason(store.persistenceError) }}</p>
     </header>
     <div ref="scrollArea" class="sync-scroll" style="overflow-y:auto">
-      <section id="sync-sources" tabindex="-1"><h3>{{ t('sync.sources') }}</h3><button :disabled="!can('sync.manage')" @click="editing = 'new'">{{ t('sync.newSource') }}</button><p v-if="!store.sources.length" class="sync-empty">{{ t('sync.noSources') }}</p><p v-else-if="!sources.length" data-testid="sync-source-empty" class="sync-empty" role="status">{{ t('sync.noMatchingSources') }}</p><ul class="sync-source-list"><li v-for="source in sources" :key="source.id"><button :aria-pressed="store.sourceId === source.id" @click="store.selectSource(source.id)">{{ source.kind === 'url' ? source.url : source.repositoryUrl }} <span>{{ source.kind === 'url' ? 'URL' : source.kind === 'git-https' ? 'Git HTTPS' : 'Git SSH' }} · {{ t('sync.sourceRevision') }} {{ source.revision }}</span></button></li></ul>
-        <template v-if="store.selectedSource"><p>{{ t('sync.sourceId') }}: {{ store.selectedSource.id }}</p><button data-testid="sync-edit-source" :disabled="!can('sync.manage')" @click="editing = 'edit'">{{ t('sync.editSource') }}</button><button data-testid="sync-check" :disabled="store.busy || !can('sync.check') || store.policy?.status === 'invalid'" @click="store.check()">{{ t('sync.check') }}</button><button v-if="store.localCheckId || store.checkStatus && ['queued','running','waiting','cancelling'].includes(store.checkStatus.state)" @click="action(() => store.cancel())">{{ t('sync.cancel') }}</button><p v-if="!can('sync.check')">{{ t('sync.noAccess') }}</p></template>
-        <SyncSourceForm v-if="editing && store.scope" :key="editing + store.sourceId" :source="editing === 'new' ? null : store.selectedSource" :modules="modules ?? []" :scope="store.scope" :materials="store.materials" :api="api" :contract-project-id="contractProjectId" :disabled="!can('sync.manage')" :can-manage-materials="can('credential.manage')" @save="saveSource" @material-saved="store.load()" />
+      <section id="sync-sources" tabindex="-1"><h3>{{ t('sync.sources') }}</h3><button :disabled="!can('sync.manage') || savingSource" @click="openSourceEditor('new', $event)">{{ t('sync.newSource') }}</button><p v-if="!store.sources.length" class="sync-empty">{{ t('sync.noSources') }}</p><p v-else-if="!sources.length" data-testid="sync-source-empty" class="sync-empty" role="status">{{ t('sync.noMatchingSources') }}</p><ul class="sync-source-list"><li v-for="source in sources" :key="source.id"><button :aria-pressed="store.sourceId === source.id" :disabled="savingSource" @click="store.selectSource(source.id)">{{ source.kind === 'url' ? source.url : source.repositoryUrl }} <span>{{ source.kind === 'url' ? 'URL' : source.kind === 'git-https' ? 'Git HTTPS' : 'Git SSH' }} · {{ t('sync.sourceRevision') }} {{ source.revision }}</span></button></li></ul>
+        <template v-if="store.selectedSource"><p>{{ t('sync.sourceId') }}: {{ store.selectedSource.id }}</p><button data-testid="sync-edit-source" :disabled="!can('sync.manage') || savingSource" @click="openSourceEditor('edit', $event)">{{ t('sync.editSource') }}</button><button data-testid="sync-check" :disabled="store.busy || !can('sync.check') || store.policy?.status === 'invalid'" @click="store.check()">{{ t('sync.check') }}</button><button v-if="store.localCheckId || store.checkStatus && ['queued','running','waiting','cancelling'].includes(store.checkStatus.state)" @click="action(() => store.cancel())">{{ t('sync.cancel') }}</button><p v-if="!can('sync.check')">{{ t('sync.noAccess') }}</p></template>
+        <SyncSourceForm v-if="editing && store.scope" :key="editing + store.sourceId" :saving-source="savingSource" :source="editing === 'new' ? null : store.selectedSource" :modules="modules ?? []" :scope="store.scope" :materials="store.materials" :api="api" :contract-project-id="contractProjectId" :disabled="!can('sync.manage')" :can-manage-materials="can('credential.manage')" @cancel="closeSourceEditor" @save="saveSource" @material-saved="store.load()" />
         <section v-if="store.checkStatus"><h4>{{ t('sync.checkState') }}: {{ t('sync.' + store.checkStatus.state) }}</h4><p v-if="store.checkStatus.reasonCode">{{ reason(store.checkStatus.reasonCode) }}</p><p v-if="store.checkStatus.detailCode">{{ reason(store.checkStatus.detailCode) }}</p><dl><dt>{{ t('sync.created') }}</dt><dd><time :title="String(store.checkStatus.createdAtMs)">{{ utcTime(store.checkStatus.createdAtMs) }}</time></dd><dt>{{ t('sync.completed') }}</dt><dd><time :title="String(store.checkStatus.completedAtMs)">{{ utcTime(store.checkStatus.completedAtMs) ?? t('sync.pending') }}</time></dd></dl><button @click="store.readCheck()">{{ t('sync.refresh') }}</button></section>
         <dl v-if="store.lookup"><dt>{{ t('sync.latestAttempt') }}</dt><dd>{{ utcTime(store.lookup.latestAttempt?.createdAtMs) ?? t('sync.notCollected') }}</dd><dt>{{ t('sync.latestSuccess') }}</dt><dd>{{ utcTime(store.lookup.latestSuccess?.completedAtMs) ?? t('sync.notCollected') }}</dd></dl>
       </section>

@@ -678,7 +678,8 @@ describe("Contract asset editor", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("201 · ok");
     expect(await fixture.api.assetReferences(fixture.projectLocator, response.id)).toEqual(expect.arrayContaining([expect.objectContaining({ ownerId: fixture.apiLocator.apiId })]));
-    await wrapper.get('[data-testid="asset-component-delete"]').trigger("click");
+    const confirmDeletion = vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
+    await wrapper.get('[data-testid="asset-component-delete"]').trigger("click"); confirmDeletion.mockRestore();
     await flushPromises();
     await vi.waitFor(() => expect(wrapper.find('[data-testid="asset-error"]').exists()).toBe(true));
     expect(wrapper.get('[data-testid="asset-error"]').text()).toContain("资产仍被");

@@ -38,6 +38,29 @@ function fixture() {
 }
 
 describe("共享资产可读编辑", () => {
+  it('audit repair keeps a late delete refusal on its original asset rather than the newly selected model', async () => {
+    const f = fixture(); await flushPromises();
+    const second = { ...f.assets.models[0]!, id: crypto.randomUUID(), name: 'Second model' }; f.assets.models.push(second); await flushPromises();
+    let finish!: (result: { deleted: false; references: Array<{ code: 'asset-in-use'; ownerId: string; path: string }> }) => void;
+    f.assets.deleteAsset.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
+    try {
+      await f.wrapper.get('[data-testid="asset-model-delete"]').trigger('click');
+      await f.wrapper.get(`[data-testid="asset-model-select-${second.id}"]`).trigger('click');
+      finish({ deleted: false, references: [{ code: 'asset-in-use', ownerId: 'First model caller', path: '/schema' }] }); await flushPromises();
+      expect(f.wrapper.find('[data-testid="asset-error"]').exists()).toBe(false);
+      expect((f.wrapper.get('[data-testid="asset-model-name"]').element as HTMLInputElement).value).toBe(second.name);
+    } finally { confirm.mockRestore(); }
+  });
+  it.each(['model', 'component'] as const)('audit repair confirms %s deletion without losing a cancelled draft', async kind => {
+    const f = fixture(), confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      if (kind === 'component') await f.select('parameter');
+      else await flushPromises();
+      await f.wrapper.get(`[data-testid="asset-${kind}-delete"]`).trigger('click'); await flushPromises();
+      expect(confirm).toHaveBeenCalledOnce(); expect(f.assets.deleteAsset).not.toHaveBeenCalled();
+    } finally { confirm.mockRestore(); }
+  });
   it("模型与组件分开展示，保存位于编辑区顶栏且名称准确，原文默认折叠", async () => {
     const f = fixture(); await flushPromises();
     expect(f.wrapper.get('[data-testid="asset-tab-models"]').attributes("aria-selected")).toBe("true");
@@ -143,7 +166,8 @@ describe("共享资产可读编辑", () => {
   it("组件定义只读，删除仍经引用保护且不会清除草稿", async () => {
     const f = fixture(); await f.select("parameter");
     await f.wrapper.get('[data-testid="asset-component-name"]').setValue("保留的修改");
-    await f.wrapper.get('[data-testid="asset-component-delete"]').trigger("click"); await flushPromises();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
+    await f.wrapper.get('[data-testid="asset-component-delete"]').trigger("click"); confirm.mockRestore(); await flushPromises();
     expect(f.assets.deleteAsset).toHaveBeenCalledOnce(); expect(f.wrapper.get('[data-testid="asset-error"]').text()).toContain("仍被 1 处引用");
     expect((f.wrapper.get('[data-testid="asset-component-name"]').element as HTMLInputElement).value).toBe("保留的修改");
     await f.wrapper.setProps({ readOnly: true });

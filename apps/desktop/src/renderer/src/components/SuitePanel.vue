@@ -21,6 +21,7 @@ function runOverrides() {
 const emit = defineEmits<{ (event: "locate-evidence", identity: EvidenceIdentity): void; (event: "open-run-record", target: LocalRunRecordTarget): void }>();
 const props = defineProps<{ testing: TestingStore; projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection; externalPreview?: (allowDraft: boolean) => import("@apicc/core/testing/selection").ResolvedSuitePlan; environmentId?: string; externalRunIssue?: string; externalRun?: (allowDraft: boolean) => Promise<void>; ai?: import('../stores/ai.js').AiStore; refreshingDisk?: boolean }>();
 const { t, te } = useI18n(); const allowDraft = ref(false); const error = ref("");
+const confirmDelete = (name: string) => window.confirm(t('editorActions.confirmDelete', { name }));
 const launchLabel = useLaunchMessages();
 const onlinePreview = ref<ReturnType<NonNullable<typeof props.externalPreview>>>();
 async function preview() {
@@ -110,7 +111,7 @@ function analyzeReport() {
       <button class="primary" data-testid="suite-save" :disabled="testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict" @click="attempt(() => testing.save())">{{ t('testAssets.saveSuite') }}</button>
       <ActionMenu test-id="suite-more" :label="t('requestWorkbench.more')" :items="[{key:'clear',label:t('testAssets.clear')},
         {key:'delete',label:t('testing.remove'),disabled:testing.readOnly || refreshingDisk || testing.creating || testing.running || !!testing.diskConflict,danger:true}]"
-        @select="key => attempt(() => key === 'clear' ? testing.select('suite','') : testing.remove())"><EllipsisOutlined /></ActionMenu>
+        @select="key => attempt(() => key === 'clear' ? testing.select('suite','') : testing.remove(confirmDelete))"><EllipsisOutlined /></ActionMenu>
       </div></header>
     <p v-if="error || testing.error" role="alert" class="error">{{ testing.saveFailure ? t(`diskRefresh.error.${testing.saveFailure.reason}`) : error || (testing.error === "workbenchPosition.unavailable" ? t(testing.error) : testing.error) }}</p>
     <div v-if="!suite" class="empty-state"><FileOutlined /><h2>{{ t('testAssets.pickSuite') }}</h2><p>{{ t('testAssets.chooseSuite') }}</p></div>

@@ -292,37 +292,47 @@ async function saveComponent() {
 }
 
 async function deleteModel() {
-  if (!model.value || props.readOnly || modelConflict.value) return;
+  if (!model.value || props.readOnly || modelConflict.value || savingModel.value) return;
+  if (!window.confirm(t('editorActions.confirmDelete', { name: model.value.name }))) return;
   const id = model.value.id;
+  const owner = drafts.value, locator = projectLocator();
+  const current = () => mounted && drafts.value === owner && JSON.stringify(props.assets.projectLocator) === JSON.stringify(locator);
+  savingModel.value = true;
   diskFailure.value = false;
   error.value = "";
   feedback.value = "";
   try {
-    const result = await props.assets.deleteAsset({ kind: "model", locator: { ...projectLocator(), modelId: model.value.id } });
-    if (!mounted) return;
-    if (!result.deleted) { error.value = referenceMessage(result.references); return; }
+    const result = await props.assets.deleteAsset({ kind: "model", locator: { ...locator, modelId: id } });
+    if (!current()) return;
+    if (!result.deleted) { if (selectedModelId.value === id) error.value = referenceMessage(result.references); return; }
     clearAssetControlDrafts(drafts.value, schemaScope(id));
     modelDrafts.value.delete(id);
-    selectedModelId.value = props.assets.models[0]?.id ?? "";
-    feedback.value = t("contract.assetDeleted");
-  } catch (cause) { showError(cause); }
+    if (selectedModelId.value === id) selectedModelId.value = props.assets.models.find(row => row.id !== id)?.id ?? "";
+    if (!selectedModelId.value || selectedModelId.value === id) feedback.value = t("contract.assetDeleted");
+  } catch (cause) { if (current() && selectedModelId.value === id) showError(cause); }
+  finally { savingModel.value = false; }
 }
 
 async function deleteComponent() {
-  if (!component.value || props.readOnly || componentConflict.value) return;
+  if (!component.value || props.readOnly || componentConflict.value || savingComponent.value) return;
+  if (!window.confirm(t('editorActions.confirmDelete', { name: component.value.name }))) return;
+  const owner = drafts.value, locator = projectLocator(), selected = component.value;
+  const current = () => mounted && drafts.value === owner && JSON.stringify(props.assets.projectLocator) === JSON.stringify(locator);
+  savingComponent.value = true;
   diskFailure.value = false;
   error.value = "";
   feedback.value = "";
   try {
-    const current = component.value;
-    const result = await props.assets.deleteAsset({ kind: "component", locator: { ...projectLocator(), componentKind: current.kind, componentId: current.id } });
-    if (!mounted) return;
-    if (!result.deleted) { error.value = referenceMessage(result.references); return; }
-    clearAssetControlDrafts(drafts.value, componentScope(`${current.kind}:${current.id}`));
-    componentDrafts.value.delete(`${current.kind}:${current.id}`);
-    selectedComponentKey.value = "";
-    feedback.value = t("contract.assetDeleted");
-  } catch (cause) { showError(cause); }
+    const targetKey = `${selected.kind}:${selected.id}`;
+    const result = await props.assets.deleteAsset({ kind: "component", locator: { ...locator, componentKind: selected.kind, componentId: selected.id } });
+    if (!current()) return;
+    if (!result.deleted) { if (selectedComponentKey.value === targetKey) error.value = referenceMessage(result.references); return; }
+    clearAssetControlDrafts(drafts.value, componentScope(targetKey));
+    componentDrafts.value.delete(targetKey);
+    if (selectedComponentKey.value === targetKey) selectedComponentKey.value = "";
+    if (!selectedComponentKey.value || selectedComponentKey.value === targetKey) feedback.value = t("contract.assetDeleted");
+  } catch (cause) { if (current() && selectedComponentKey.value === `${selected.kind}:${selected.id}`) showError(cause); }
+  finally { savingComponent.value = false; }
 }
 
 function updateControlDraft(path: string, value: string, error: string | null) {
