@@ -12,6 +12,7 @@ import type { PreparedNetworkResolution, PreparedNetworkTLS } from "../network/p
 import { prepareHttpBody, type UploadBudget } from "./body.js";
 import { HttpDispatcherPool, type HttpDispatcherFactory, type HttpDispatcherLease } from "./dispatchers.js";
 import { legacyHeaders, rawHeaderPairs, readBoundedResponseBody } from "./response.js";
+import { executableUrl } from "./url.js";
 
 export type HttpErrorKind = "dns" | "refused" | "timeout" | "tls" | "unknown";
 
@@ -74,11 +75,7 @@ export interface ManagedProtocolClient extends ProtocolClient {
 type HttpRequest = Extract<ExecutableRequest, { protocol: "http" }>;
 
 function buildUrl(req: HttpRequest): string {
-  const qs = req.query
-    .filter((pair) => pair.enabled && pair.key !== "")
-    .map((pair) => `${encodeURIComponent(pair.key)}=${encodeURIComponent(pair.value)}`)
-    .join("&");
-  return qs ? `${req.url}${req.url.includes("?") ? "&" : "?"}${qs}` : req.url;
+  return executableUrl(req);
 }
 
 function headerKey(headers: Record<string, string>, name: string): string | undefined {

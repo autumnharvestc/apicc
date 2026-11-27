@@ -2,6 +2,7 @@ import { WebSocket, type RawData } from "ws";
 import { classifyNetworkError, type HttpErrorKind } from "../http/client.js";
 import type { ExecutableRequest, ExecutionResponse, HttpExecuteOptions, ProtocolClient } from "../plugin/types.js";
 import { canHandleProtocol } from "./index.js";
+import { executableUrl } from "../http/url.js";
 
 export type WebSocketErrorKind = HttpErrorKind | "handshake";
 
@@ -11,6 +12,12 @@ export class WebSocketExecutionError extends Error {
     super(`websocket 执行错误（${kind}）: ${detail}`, { cause });
     this.name = "WebSocketExecutionError";
   }
+}
+
+function cancellation(): WebSocketExecutionError {
+  return Object.assign(new WebSocketExecutionError("unknown", "请求已取消"), {
+    code: "REQUEST_ABORTED", caseFailureKind: "aborted" as const,
+  });
 }
 
 function handshakeHeaders(res: { headers: Record<string, string | string[] | undefined> }): Record<string, string> {
@@ -41,43 +48,53 @@ export const wsClient: ProtocolClient = {
     if (req.protocol !== "websocket") {
       throw Object.assign(new Error(`WebSocket 客户端不能执行 ${req.protocol} 请求`), { caseFailureKind: "config" as const, code: "CONFIG" });
     }
+    if (opts.signal?.aborted) throw cancellation();
     const started = performance.now();
     if (!/^wss?:\/\//i.test(req.url)) {
       throw new WebSocketExecutionError("unknown", `端点须为 ws:// 或 wss://，实际: ${req.url}`);
     }
 
     const handshake: { status: number; headers: Record<string, string> } = { status: 0, headers: {} };
-    const ws = new WebSocket(req.url, {
+    const ws = new WebSocket(executableUrl(req), {
       headers: req.headers,
       handshakeTimeout: opts.connectTimeoutMs,
     });
 
     return await new Promise<ExecutionResponse>((resolve, reject) => {
-      let settled = false;
+      let finishing = false;
+      let completed: (() => void) | undefined;
+      let closeGrace: ReturnType<typeof setTimeout> | undefined;
       const timer = setTimeout(() => {
         fail(new WebSocketExecutionError("timeout", `${opts.totalTimeoutMs}ms 内未完成连接/发送/收帧`));
       }, Math.max(0, opts.totalTimeoutMs - (performance.now() - started)));
 
-      // 成功路径优雅关闭（close 握手，不阻塞返回），失败路径立即断开；均不悬挂。
-      const finish = (fn: () => void): void => {
-        if (settled) return;
-        settled = true;
+      // The business result is latched once, but ownership lasts until the actual socket closes.
+      const collect = () => {
+        if (closeGrace !== undefined) clearTimeout(closeGrace);
+        const done = completed; completed = undefined; done?.();
+      };
+      const finish = (fn: () => void, failed = false): void => {
+        if (finishing) return;
+        finishing = true; completed = fn;
         clearTimeout(timer);
-        if (ws.readyState === WebSocket.CONNECTING) {
+        opts.signal?.removeEventListener("abort", abort);
+        if (ws.readyState === WebSocket.CLOSED) { collect(); return; }
+        if (failed || ws.readyState === WebSocket.CONNECTING) {
           // 不可 removeAllListeners：terminate 在 CONNECTING 态经 abortHandshake 异步补发 'error'
           // （"WebSocket was closed before the connection was established"），无人监听 → Node
           // 未处理错误 → 宿主进程退出。settled 守卫保证补发的 error/close 重入 fail 均为 no-op。
           ws.terminate();
-        } else if (ws.readyState === WebSocket.OPEN) {
-          const grace = setTimeout(() => ws.terminate(), 500);
-          ws.once("close", () => clearTimeout(grace));
-          ws.close(1000); // 正常关闭：显式 1000（无参 close 发空 close 帧，对端见 1005）
+        } else {
+          closeGrace = setTimeout(() => ws.terminate(), 500);
+          if (ws.readyState === WebSocket.OPEN) ws.close(1000);
         }
-        fn();
       };
-      const succeed = (bodyText: string) =>
-        finish(() => resolve({ status: handshake.status, headers: handshake.headers, bodyText, timeMs: performance.now() - started }));
-      const fail = (e: WebSocketExecutionError) => finish(() => reject(e));
+      const succeed = (bodyText: string) => {
+        const response = { status: handshake.status, headers: handshake.headers, bodyText, timeMs: performance.now() - started };
+        finish(() => resolve(response));
+      };
+      const fail = (e: WebSocketExecutionError) => finish(() => reject(e), true);
+      const abort = () => fail(cancellation());
 
       ws.on("upgrade", (res) => {
         handshake.status = res.statusCode ?? 0;
@@ -85,6 +102,7 @@ export const wsClient: ProtocolClient = {
       });
 
       ws.on("open", () => {
+        if (finishing) return;
         if (req.message === undefined) {
           succeed(""); // 缺省仅连接：正常关闭并立即返回空响应体
           return;
@@ -95,6 +113,7 @@ export const wsClient: ProtocolClient = {
       });
 
       ws.on("message", (data: RawData, isBinary: boolean) => {
+        if (finishing) return;
         if (req.message === undefined) return; // 未发送 message 不等待帧
         if (isBinary) return; // 裁定②：忽略二进制帧，继续等待首个文本帧
         succeed(data.toString());
@@ -109,8 +128,11 @@ export const wsClient: ProtocolClient = {
       });
 
       ws.on("close", (code) => {
-        if (!settled) fail(new WebSocketExecutionError("unknown", `连接在完成交换前被关闭（close code ${code}）`));
+        if (!finishing) fail(new WebSocketExecutionError("unknown", `连接在完成交换前被关闭（close code ${code}）`));
+        collect();
       });
+      opts.signal?.addEventListener("abort", abort, { once: true });
+      if (opts.signal?.aborted) abort();
     });
   },
 };
