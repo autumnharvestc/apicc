@@ -32,7 +32,8 @@
 
 | 问题 | 当前状态 | 验证 / 独审 / 提交 |
 | --- | --- | --- |
-| FE-03/04/06/07/10 | 开发中 | 待补 |
+| FE-03/06 | 定向验证与独审通过 | 保存/导入反例先红；两个受影响文件 61 项通过，独审补 parked 候选反例后仅重跑 5 项导入通过；原审核者 parked 单项复核通过，非一次 62 项全绿。Vue 类型检查通过（该初始候选）；后续生命周期另批。 |
+| FE-04/07/10 | 开发中 | 待补 |
 | ADMIN-01/02/03、UI-04 | 开发中 | 待补 |
 | CORE-01/02/03 | 定向验证与独审通过 | 7 条新增真实网络回归（初始 6 条 + 独审计时回归）及相邻 HTTP/WS/SOAP 共 63 项通过；Core 类型检查通过；独审 `review-01-core.md`，仅单项复核计时 1 项通过。2026-11-28 提交本协议批次，认证另批。 |
 | BE-01/02（服务端） | 定向验证与独审通过 | 6 个指定 Java 类首轮 49 项通过，后补生命周期类 10 项复验通过，合计 51 个不同用例的分次证据；不是单次 51 项全绿。独审 `review-04-server-auth.md`；前端同口径校验另批接入。 |
@@ -57,3 +58,11 @@
 - 真实 H2/Spring 事务验证旧快照改密/停用、token insert 与 reset 互锁、吊销失败两表回滚，以及真实 MockMvc 三写入口保护。
 - 开发/命令与分次结果见 `local/comprehensive-repair-20261127/execution-auth-report.md`、`auth-*.log`；独审见 `reviews/review-04-server-auth.md`。后端候选已通过独审，前端文案/校验不在该通过结论内。
 - 没有运行 Java 全套、全仓测试或完整门禁。
+
+## 批次 A1：提交回执与导入候选（2026-11-28）
+
+- 在线压测保存成功只推进提交基线；继续编辑的值保留且仍未保存，下一次可正常保存。旧作用域/选择/请求的成功、错误、finally 不覆盖新状态。
+- 数据集导入绑定请求序号和草稿快照（含未完成单元/列输入），新源内容/格式、表格变化和卸载使候选失效；迟到成功/失败均不覆盖当前候选或错误。
+- 独审补齐 parked 场景：真正数据集草稿可驻留，导入候选不属于草稿，不驻留/不恢复。补正式先红后修，原审查者单项复核通过。
+- 证据：`desktop-submission-red.json`、`desktop-import-apply-red.json`、`desktop-import-late-error-red.json`、`desktop-submission-adjacent-green.json`（61项）；`desktop-import-park-red.json`、`desktop-import-park-green.json`（5项）；独审 `reviews/review-03-desktop-submission.md`、`review-desktop-park-fixed.json`（1项）。
+- 没有原生/浏览器视觉验收或全量；不把 DOM 交互及状态测试当成整批页面视觉通过。

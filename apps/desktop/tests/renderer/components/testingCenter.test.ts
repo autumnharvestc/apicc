@@ -30,6 +30,72 @@ function deferred<T>() {
   return { promise, resolve };
 }
 describe("current project testing center", () => {
+  it('audit repair accepts only the newest import preview and invalidates a candidate after table edits', async () => {
+    const {store, api} = await testingCenter();
+    await store.newDataset('Import ownership');
+    const first = deferred<{columns:string[];rows:Array<Record<string,number>>}>();
+    const next = {columns:['value'],rows:[{value:2}]};
+    vi.spyOn(api,'importDataset').mockImplementationOnce(() => first.promise).mockResolvedValueOnce(next);
+    const old = store.previewImport('json','[{"value":1}]');
+    await store.previewImport('json','[{"value":2}]');
+    first.resolve({columns:['value'],rows:[{value:1}]}); await old;
+    expect(store.importPreview).toEqual(next);
+    store.dataset!.rows.push({value:9});
+    store.applyImport();
+    expect(store.dataset!.rows).toEqual([{value:9}]);
+    expect(store.importPreview).toBeNull();
+  });
+  it('audit repair invalidates import preview and its in-flight response when the source text changes', async () => {
+    const {store, api, mountDataset} = await testingCenter();
+    await store.newDataset('Import source');
+    const panel = mountDataset(); const input=panel.get('[data-testid="dataset-import-content"]');
+    await input.setValue('[{"value":1}]');
+    await panel.get('[data-testid="dataset-import-preview"]').trigger('click'); await flushPromises();
+    expect(panel.find('[data-testid="dataset-import-apply"]').exists()).toBe(true);
+    await input.setValue('[{"value":2}]');
+    expect(panel.find('[data-testid="dataset-import-apply"]').exists()).toBe(false);
+    const pending=deferred<{columns:string[];rows:Array<Record<string,number>>}>();
+    vi.spyOn(api,'importDataset').mockReturnValueOnce(pending.promise);
+    await panel.get('[data-testid="dataset-import-preview"]').trigger('click');
+    await input.setValue('[{"value":3}]');
+    pending.resolve({columns:['value'],rows:[{value:2}]}); await flushPromises();
+    expect(panel.find('[data-testid="dataset-import-apply"]').exists()).toBe(false);
+    expect(store.dataset!.rows).toEqual([]);
+  });
+  it('audit repair refuses applying an import after manual or unfinished cell edits', async () => {
+    const {store} = await testingCenter();
+    await store.newDataset('Edited import');
+    await store.previewImport('json','[{"value":1}]');
+    store.dataset!.rows.push({value:9}); store.applyImport();
+    expect(store.dataset!.rows).toEqual([{value:9}]);
+    expect(store.importPreview).toBeNull();
+    await store.previewImport('json','[{"value":2}]');
+    store.invalidCells['[0,"value"]']='unfinished'; store.applyImport();
+    expect(store.invalidCells).toEqual({'[0,"value"]':'unfinished'});
+    expect(store.dataset!.rows).toEqual([{value:9}]);
+  });
+  it('audit repair keeps the latest import error when an obsolete preview finishes', async () => {
+    const {store,api,mountDataset}=await testingCenter(); await store.newDataset('Import errors');
+    const panel=mountDataset(), pending=deferred<{columns:string[];rows:Array<Record<string,number>>}>();
+    vi.spyOn(api,'importDataset').mockReturnValueOnce(pending.promise).mockRejectedValueOnce(Error('latest-import-invalid'));
+    await panel.get('[data-testid="dataset-import-content"]').setValue('first');
+    await panel.get('[data-testid="dataset-import-preview"]').trigger('click');
+    await panel.get('[data-testid="dataset-import-content"]').setValue('second');
+    await panel.get('[data-testid="dataset-import-preview"]').trigger('click'); await flushPromises();
+    expect(panel.get('[role="alert"]').text()).toContain('latest-import-invalid');
+    pending.resolve({columns:['value'],rows:[{value:1}]});await flushPromises();
+    expect(panel.get('[role="alert"]').text()).toContain('latest-import-invalid');
+  });
+  it('audit repair parks editable dataset values but discards import authorization across project activation', async () => {
+    const {store,root,projectLocator}=await testingCenter();await store.newDataset('Parked import');
+    store.dataset!.rows=[{value:9}];
+    await store.previewImport('json','[{"value":1}]');expect(store.importPreview).not.toBeNull();
+    await store.activate('',null,false,true);
+    await store.activate(root,projectLocator,false,true);
+    expect(store.dataset!.rows).toEqual([{value:9}]);
+    expect(store.importPreview).toBeNull();
+    store.applyImport(); expect(store.dataset!.rows).toEqual([{value:9}]);
+  });
   it.each(["dataset", "suite"] as const)("keeps %s writes bound to the accepted selection, including an explicit clear", async kind => {
     const { store, confirmDiscard, api, root, projectLocator, i18n, mountDataset, mountSuite } = await testingCenter();
     const create = () => kind === "dataset" ? store.newDataset("订单") : store.newSuite("订单");

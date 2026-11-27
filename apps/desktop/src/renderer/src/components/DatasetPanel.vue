@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { FileOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import ActionMenu from "./ActionMenu.vue";
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { JsonValue } from "@apicc/core";
 import type { TestingStore } from "../stores/testing.js";
@@ -11,6 +11,7 @@ const props = defineProps<{ testing: TestingStore; refreshingDisk?: boolean }>()
 const { t } = useI18n();
 const page = ref(0); const format = ref<"json" | "csv">("json"); const content = ref(""); const error = ref(""); const exported = ref<{ format: "json" | "csv"; text: string } | null>(null);
 const errorIsTyped = ref(false);
+let actionSequence = 0;
 const manageColumns = ref(false);
 const dataset = computed(() => props.testing.dataset);
 const columns = computed({
@@ -23,10 +24,13 @@ const rows = computed(() => dataset.value?.rows.slice(page.value * 100, page.val
 watch(resourceKey, () => { page.value = 0; manageColumns.value = false; content.value = ""; error.value = ""; errorIsTyped.value = false; exported.value = null; }, { immediate: true });
 watch(() => dataset.value?.rows.length, () => { page.value = Math.min(page.value, pages.value - 1); });
 watch(() => props.testing.saveFailure, (failure) => { if (!failure && errorIsTyped.value) { error.value = ""; errorIsTyped.value = false; } });
+watch([format, content], () => props.testing.invalidateImport(), { flush: 'sync' });
+watch(() => [dataset.value, props.testing.invalidCells, props.testing.pendingDatasetColumns], () => props.testing.invalidateImport(), { deep: true, flush: 'sync' });
+onBeforeUnmount(() => props.testing.invalidateImport());
 async function attempt(operation: () => unknown | Promise<unknown>) {
-  const key = resourceKey.value;
-  try { await operation(); if (key === resourceKey.value) { error.value = ""; errorIsTyped.value = false; } }
-  catch (failure) { if (key === resourceKey.value) { error.value = diskErrorMessage(failure, t); errorIsTyped.value = failure instanceof LocalWorkspaceError; } }
+  const key = resourceKey.value, request = ++actionSequence;
+  try { await operation(); if (request === actionSequence && key === resourceKey.value) { error.value = ""; errorIsTyped.value = false; } }
+  catch (failure) { if (request === actionSequence && key === resourceKey.value) { error.value = diskErrorMessage(failure, t); errorIsTyped.value = failure instanceof LocalWorkspaceError; } }
 }
 function field(key: "name" | "description", value: string) { if (!props.testing.readOnly && dataset.value) dataset.value[key] = value; }
 function applyColumns() {

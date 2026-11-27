@@ -25,6 +25,31 @@ function panelFixture(port: Parameters<typeof createOnlineExecutionStore>[0]) {
   return { store, i18n, view: mount(OnlineStressPanel, { props: { execution: store }, global: { plugins: [i18n] } }) };
 }
 describe('online stress plan entry', () => {
+  it('audit repair keeps post-submit edits dirty after the save receipt and saves them on the next submission', async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>(done => { finish = done; });
+    let saves = 0;
+    const f = panelFixture({ onlineExecution: async input => {
+      if (input.operation !== 'saveProject') throw Error('unexpected-operation');
+      if (++saves === 1) await gate;
+      return { ...f.store.view!, project: input.project, assets: { ...f.store.view!.assets, version: String(saves + 1) } };
+    } });
+    try {
+      await f.view.get('[data-plan-id="saved"]').trigger('click');
+      await f.view.get('[data-testid="stress-plan-more"]').trigger('click'); await flushPromises();
+      await new DOMWrapper(document.body).findAll('[data-menu-owner="stress-plan-more"] [role="menuitem"]').find(item => item.text() === f.i18n.global.t('testAssets.editName'))!.trigger('click');
+      const name = f.view.get<HTMLInputElement>('[data-testid="online-stress-name"]');
+      await name.setValue('Submitted name');
+      await f.view.get('[data-testid="online-stress-save"]').trigger('click'); await flushPromises();
+      await name.setValue('Later edit'); finish(); await flushPromises();
+      expect(name.element.value).toBe('Later edit');
+      expect(f.store.project!.stressPlans![0]!.name).toBe('Submitted name');
+      expect(f.view.get('.saved-state').text()).toBe(f.i18n.global.t('testing.unsaved'));
+      await f.view.get('[data-testid="online-stress-save"]').trigger('click'); await flushPromises();
+      expect(f.store.project!.stressPlans![0]!.name).toBe('Later edit');
+      expect(f.view.get('.saved-state').text()).toBe(f.i18n.global.t('testAssets.saved'));
+    } finally { finish(); f.store.setVisible(false); }
+  });
   it.each(['zh-CN','en'] as const)('explains an empty target authorization and never treats the example as an authorized target in %s', async locale => {
     const f=panelFixture({onlineExecution:async()=>[]}); f.i18n.global.locale.value=locale;
     try {

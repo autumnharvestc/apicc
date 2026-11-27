@@ -19,6 +19,8 @@ const submitted = computed(() => props.execution.submissions.find(item => item.t
 const submittedId = computed(() => submitted.value?.runId);
 const { t } = useI18n();
 const selected = ref('');
+let contextVersion = 0, selectionVersion = 0, saveRequest = 0;
+watch(selected, () => { selectionVersion++; }, { flush: 'sync' });
 const plans = computed(() => props.execution.project?.stressPlans ?? []);
 const plan = ref<StressPlan | null>(null), name = ref(''), origins = ref(''), error = ref(''), valid = ref(false), saving = ref(false);
 watch(origins, () => props.execution.invalidateStressConfirmation(), { flush: 'sync' });
@@ -34,7 +36,7 @@ function pick(id: string) {
   plan.value = saved.value ? clone(saved.value.plan) : null; name.value = saved.value?.name ?? ''; origins.value = ''; error.value = '';
   props.execution.invalidateStressConfirmation();
 }
-watch(() => props.execution.context, () => { search.value = ''; selected.value = ''; plan.value = null; name.value = ''; origins.value = ''; error.value = ''; });
+watch(() => props.execution.context, () => { contextVersion++; saveRequest++; saving.value = false; search.value = ''; selected.value = ''; plan.value = null; name.value = ''; origins.value = ''; error.value = ''; }, { flush: 'sync' });
 const targetKey = (target: StressTarget) => target.kind === 'workflow' ? `workflow:${target.workflowId}` : `case:${target.collectionId}:${target.apiId}:${target.caseId}`;
 const targets = computed(() => {
   const project = props.execution.latestView?.project ?? props.execution.project;
@@ -97,15 +99,16 @@ const stopTarget = computed(() => {
   return job.canCancel && job.state !== 'ended' && job.cancelState !== 'requested' ? { kind: 'agent' as const, job } : null;
 });
 const canStop = computed(() => !!stopTarget.value);
-async function action(operation: () => Promise<unknown> | void) { const context = JSON.stringify(props.execution.context); try { await operation(); } catch (cause) { if (context === JSON.stringify(props.execution.context)) error.value = cause instanceof Error ? cause.message : String(cause); } }
+async function action(operation: () => Promise<unknown> | void) { const context = contextVersion, selection = selectionVersion; try { await operation(); } catch (cause) { if (context === contextVersion && selection === selectionVersion) error.value = cause instanceof Error ? cause.message : String(cause); } }
 async function save() {
-  if (!plan.value || !props.execution.project || props.readOnly || props.execution.running || !valid.value || !targetAvailable.value || !name.value.trim()) return;
+  if (saving.value || !plan.value || !props.execution.project || props.readOnly || props.execution.running || !valid.value || !targetAvailable.value || !name.value.trim()) return;
+  const draft = JSON.stringify({ name: name.value, plan: plan.value });
   const next = clone(props.execution.project), item = { formatVersion: 1 as const, id: selected.value, name: name.value, updatedAt: Date.now(), plan: StressPlanSchema.parse(clone(plan.value)) };
   next.stressPlans = [...(next.stressPlans ?? []).filter(row => row.id !== item.id), item];
-  const owner = JSON.stringify(props.execution.context), id = selected.value;
+  const owner = contextVersion, selection = selectionVersion, request = ++saveRequest;
   saving.value = true;
-  try { await props.execution.saveProject(next); if (owner !== JSON.stringify(props.execution.context) || id !== selected.value) return; if (saved.value) { plan.value = clone(saved.value.plan); name.value = saved.value.name; } error.value = ''; }
-  finally { saving.value = false; }
+  try { await props.execution.saveProject(next); if (owner !== contextVersion || selection !== selectionVersion || request !== saveRequest) return; if (saved.value && draft === JSON.stringify({ name: name.value, plan: plan.value })) { plan.value = clone(saved.value.plan); name.value = saved.value.name; } error.value = ''; }
+  finally { if (request === saveRequest) saving.value = false; }
 }
 function confirm() {
   if (!plan.value || !targetAvailable.value || props.readOnly || dirty.value || !valid.value || props.execution.running) return;
