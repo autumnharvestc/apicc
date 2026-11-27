@@ -5,6 +5,7 @@ import type { AiStore } from "../../stores/ai.js";
 import { AiPublicConnectionSchema } from "../../../../shared/ai/contract.js";
 import { AiProtocolSchema } from "@apicc/core/schema";
 import { createAiConnectionFromTemplate } from "@apicc/core/ai/catalog";
+import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 const props = defineProps<{ ai: AiStore }>();
 const { t } = useI18n();
 const selected = ref("");
@@ -15,23 +16,32 @@ const templateId = ref("");
 const confirmConflicts = ref(false);
 const headerRows = ref<{ name: string; value: string }[]>([]);
 const changedAudience = ref(false);
+const baseline = ref<unknown>(null);
+let initialized = false;
+const currentValue = () => ({ ...draft.value, headers: Object.fromEntries(headerRows.value.map(row => [row.name, row.value])) });
+const configDirty = computed(() => !sameProjectSaveValue(currentValue(), baseline.value));
+const hasDraft = () => configDirty.value || key.value.length > 0;
+function leave() { return !props.ai.savingConfig && (!hasDraft() || window.confirm(t('aiDraft.confirmDiscard'))); }
 const audienceDirty = computed(() => { const old = props.ai.settings?.connections.find(c => c.id === selected.value); return old && (draft.value.baseUrl !== old.baseUrl || JSON.stringify(draft.value.auth) !== JSON.stringify(old.auth)); });
 watch(audienceDirty, dirty => { props.ai.pendingConnectionAudienceId = dirty ? selected.value : null; }, { immediate: true });
 onBeforeUnmount(() => { props.ai.pendingConnectionAudienceId = null; });
 const updateTemplate = computed(() => props.ai.catalog?.catalog.find(template => template.id === draft.value.templateSource?.id && template.revision !== draft.value.templateSource.revision));
-function select(id: string) {
+function load(id: string) {
   selected.value = id; key.value = "";
   const connection = props.ai.settings?.connections.find(c => c.id === id);
-  if (connection) { const { credentialState: _state, ...safe } = connection; draft.value = JSON.parse(JSON.stringify(safe)); headerRows.value = Object.entries(connection.headers).map(([name, value]) => ({ name, value })); }
+  if (connection) { const { credentialState: _state, ...safe } = connection; draft.value = JSON.parse(JSON.stringify(safe)); headerRows.value = Object.entries(connection.headers).map(([name, value]) => ({ name, value })); baseline.value = JSON.parse(JSON.stringify(currentValue())); }
 }
-function newConnection() {
+function select(id: string) { if (id === selected.value || !leave()) return; load(id); }
+function resetNew() {
   selected.value = ""; key.value = ""; changedAudience.value = false; headerRows.value = [];
   draft.value = { id: crypto.randomUUID(), revision: 1, name: "", owner: { kind: "personal" }, baseUrl: "", auth: { kind: "bearer" }, protocols: ["openai-chat-completions"], headers: {} };
+  baseline.value = JSON.parse(JSON.stringify(currentValue()));
 }
+function newConnection() { if (leave()) resetNew(); }
 function fromTemplate() {
   const template = props.ai.catalog?.catalog.find(value => value.id === templateId.value);
-  if (!template) return;
-  newConnection();
+  if (!template || !leave()) return;
+  resetNew();
   const { credentialRef: _ref, ...connection } = createAiConnectionFromTemplate(template, { id: draft.value.id, name: template.name });
   draft.value = connection; headerRows.value = Object.entries(connection.headers).map(([name, value]) => ({ name, value }));
 }
@@ -40,7 +50,7 @@ function auth(event: Event) {
   draft.value.auth = kind === "api-key" ? { kind, header: "x-api-key" } : kind === "none" ? { kind } : { kind: "bearer" };
 }
 function adoptTemplate() {
-  const template = updateTemplate.value; if (!template) return;
+  const template = updateTemplate.value; if (!template || !leave()) return;
   const { credentialRef: _ref, ...connection } = createAiConnectionFromTemplate(template, { id: draft.value.id, name: draft.value.name });
   draft.value = { ...connection, revision: draft.value.revision, ...(draft.value.networkProfileId ? { networkProfileId: draft.value.networkProfileId } : {}) };
   headerRows.value = Object.entries(connection.headers).map(([name, value]) => ({ name, value }));
@@ -57,18 +67,33 @@ async function importFile(event: Event) {
     if (generation === props.ai.catalogImportGeneration) { props.ai.settingsFailure(error); if (props.ai.settingsIssue) props.ai.settingsIssue.file = file.name; }
   }
 }
-watch(() => props.ai.settings, () => { if (!selected.value && props.ai.settings?.connections[0]) select(props.ai.settings.connections[0].id); }, { immediate: true });
+watch(() => props.ai.settings, settings => {
+  if (!settings || initialized) return;
+  initialized = true;
+  if (settings.connections[0]) load(settings.connections[0].id); else resetNew();
+}, { immediate: true });
+function discard() { if (props.ai.savingConfig) return; if (selected.value) load(selected.value); else resetNew(); changedAudience.value = false; }
+defineExpose({ hasDraft, discard });
 async function save() {
-  if (!props.ai.settings) return;
+  if (!props.ai.settings || props.ai.savingConfig) return;
   const id = draft.value.id;
+  const submitted = JSON.parse(JSON.stringify(currentValue()));
   const rebind = audienceDirty.value;
-  if (await props.ai.writeSettings({ operation: "connection", expectedRevision: props.ai.settings.revision, connection: { ...draft.value, headers: Object.fromEntries(headerRows.value.map(row => [row.name, row.value])) } })) {
-    changedAudience.value = Boolean(rebind); select(id);
+  if (await props.ai.writeSettings({ operation: "connection", expectedRevision: props.ai.settings.revision, connection: submitted }) && draft.value.id === id) {
+    const saved = props.ai.settings?.connections.find(c => c.id === id);
+    if (!saved) return;
+    const { credentialState: _state, ...safe } = saved;
+    const unchanged = sameProjectSaveValue(currentValue(), submitted);
+    selected.value = id; baseline.value = JSON.parse(JSON.stringify(safe)); changedAudience.value = Boolean(rebind);
+    if (unchanged) { draft.value = JSON.parse(JSON.stringify(safe)); headerRows.value = Object.entries(safe.headers).map(([name, value]) => ({ name, value })); }
+    else draft.value.revision = safe.revision;
   }
 }
 async function bind() {
+  if (props.ai.savingConfig) return;
   if (!props.ai.settings || audienceDirty.value) { props.ai.settingsIssue = { code: "credential-audience-mismatch" }; return; }
-  if (await props.ai.writeSettings({ operation: "credential", expectedRevision: props.ai.settings.revision, connectionId: draft.value.id, value: key.value, mode: mode.value })) key.value = "";
+  const submitted = key.value, id = draft.value.id;
+  if (await props.ai.writeSettings({ operation: "credential", expectedRevision: props.ai.settings.revision, connectionId: id, value: submitted, mode: mode.value }) && draft.value.id === id && key.value === submitted) key.value = "";
 }
 </script>
 <template>
@@ -104,6 +129,7 @@ async function bind() {
     <p v-if="changedAudience || audienceDirty" role="alert">{{ t('aiSettings.rebind') }}</p>
     <button v-if="updateTemplate" data-testid="connection-template-update" @click="adoptTemplate">{{ t('aiSettings.templateUpdate') }}</button>
     <button data-testid="connection-save" :disabled="ai.savingConfig" @click="save">{{ t('aiSettings.saveConnection') }}</button>
+    <button data-testid="connection-cancel" :disabled="ai.savingConfig" @click="discard">{{ t('common.cancel') }}</button>
     <label>{{ t('ai.apiKey') }}<input v-model="key" type="password" autocomplete="new-password" data-testid="connection-key" :placeholder="t('ai.keySavedPlaceholder')"></label>
     <label>{{ t('aiSettings.credentialMode') }}<select v-model="mode" data-testid="credential-mode"><option value="persistent" :disabled="ai.settings?.backend === 'unavailable'">{{ t('aiSettings.persistent') }}</option><option value="session-only">{{ t('aiSettings.sessionOnly') }}</option></select></label>
     <p v-if="ai.settings?.backend === 'unavailable'" role="alert">{{ t('aiSettings.secureUnavailable') }}</p>

@@ -237,6 +237,7 @@ export function createAiStore(deps: {
         this.error = aiErrorCode(error); this.businessError = this.error;
       },
       async writeSettings(input: AiSettingsWriteInput): Promise<boolean> {
+        if (this.savingConfig || this.configLoading) return false;
         this.savingConfig = true; this.error = null; this.settingsIssue = null; this.savedNotice = false;
         try {
           const validated = AiSettingsWriteSchema.safeParse(input);

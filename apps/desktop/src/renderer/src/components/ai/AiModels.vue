@@ -5,6 +5,7 @@ import { AiModelCapabilitiesSchema, AiModelProfileSchema, AiProtocolSchema } fro
 import { createInitialAiModelBudgets } from "@apicc/core/ai/config";
 import type { AiModelProfile } from "@apicc/core";
 import type { AiStore } from "../../stores/ai.js";
+import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 const props = defineProps<{ ai: AiStore }>();
 const { t } = useI18n();
 const selected = ref("");
@@ -12,23 +13,37 @@ const draft = ref<AiModelProfile>(blank());
 const initializeReasoning = ref(false);
 const numericCaps = ["contextWindowTokens", "maxInputTokens", "maxOutputTokens"] as const;
 function blank(): AiModelProfile { return { id: crypto.randomUUID(), revision: 1, connectionId: props.ai.settings?.connections[0]?.id ?? "", modelId: "", protocol: "openai-chat-completions", structuredOutput: "json-schema", streaming: true, supportedParameters: [], capabilities: { status: "unconfirmed", source: "manual" }, budgets: {}, purposeBudgets: {} }; }
-function edit(id: string) { selected.value = id; initializeReasoning.value = false; draft.value = id ? JSON.parse(JSON.stringify(props.ai.settings?.models.find(m => m.id === id))) : blank(); }
-watch(() => props.ai.settings, () => { if (!selected.value && props.ai.settings?.models[0]) edit(props.ai.settings.models[0].id); }, { immediate: true });
+const editable = (model: AiModelProfile) => { const { revision: _revision, budgets: _budgets, purposeBudgets: _purposeBudgets, ...value } = model; return value; };
+const baseline = ref<unknown>(editable(draft.value));
+let initialized = false;
+const modelDirty = computed(() => !sameProjectSaveValue(editable(draft.value), baseline.value) || initializeReasoning.value);
+const hasDraft = () => modelDirty.value;
+function load(id: string) { selected.value = id; initializeReasoning.value = false; draft.value = id ? JSON.parse(JSON.stringify(props.ai.settings?.models.find(m => m.id === id))) : blank(); baseline.value = JSON.parse(JSON.stringify(editable(draft.value))); }
+function edit(id: string) { if (props.ai.savingConfig || (id && id === selected.value) || hasDraft() && !window.confirm(t('aiDraft.confirmDiscard'))) return; load(id); }
+function discard() { if (!props.ai.savingConfig) load(selected.value); }
+defineExpose({ hasDraft, discard });
+watch(() => props.ai.settings, settings => { if (!settings || initialized) return; initialized = true; load(settings.models[0]?.id ?? ''); }, { immediate: true });
 const connection = computed(() => props.ai.settings?.connections.find(c => c.id === draft.value.connectionId));
-const modelDirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(props.ai.settings?.models.find(model => model.id === selected.value)));
 const audienceDirty = computed(() => props.ai.pendingConnectionAudienceId === draft.value.connectionId);
 watch([selected, modelDirty, audienceDirty], () => { void props.ai.cancelAuxiliary(); props.ai.testResult = null; props.ai.discovery = null; });
 const route = (protocol: AiModelProfile['protocol']) => protocol === "openai-chat-completions" ? "chat/completions" : protocol === "openai-responses" ? "responses" : "messages";
 function cap(event: Event, key: typeof numericCaps[number]) { const raw = (event.target as HTMLInputElement).value; if (raw === "") delete draft.value.capabilities[key]; else draft.value.capabilities[key] = Number(raw); }
 async function save() {
-  if (!props.ai.settings) return;
+  if (!props.ai.settings || props.ai.savingConfig) return;
   const id = draft.value.id;
+  const submitted = JSON.parse(JSON.stringify(editable(draft.value))), submittedReasoning = initializeReasoning.value;
   const model = JSON.parse(JSON.stringify(draft.value)) as AiModelProfile;
   const current = props.ai.settings.models.find(value => value.id === id);
   if (current) { model.budgets = JSON.parse(JSON.stringify(current.budgets)); model.purposeBudgets = JSON.parse(JSON.stringify(current.purposeBudgets)); }
   if (!selected.value && initializeReasoning.value) model.budgets = createInitialAiModelBudgets({ ...model.capabilities, outputIncludesReasoning: true });
   const models = props.ai.settings.models.some(m => m.id === id) ? props.ai.settings.models.map(m => m.id === id ? model : m) : [...props.ai.settings.models, model];
-  if (await props.ai.writeSettings({ operation: "preferences", expectedRevision: props.ai.settings.revision, models })) edit(id);
+  if (await props.ai.writeSettings({ operation: "preferences", expectedRevision: props.ai.settings.revision, models }) && draft.value.id === id) {
+    const saved = props.ai.settings?.models.find(m => m.id === id); if (!saved) return;
+    const unchanged = sameProjectSaveValue(editable(draft.value), submitted) && initializeReasoning.value === submittedReasoning;
+    baseline.value = JSON.parse(JSON.stringify(editable(saved))); selected.value = id;
+    if (unchanged) { draft.value = JSON.parse(JSON.stringify(saved)); initializeReasoning.value = false; }
+    else draft.value.revision = saved.revision;
+  }
 }
 </script>
 <template>
@@ -55,6 +70,7 @@ async function save() {
     <p class="ai-long" data-testid="model-final-url">{{ t('aiSettings.finalUrl') }}: {{ connection?.baseUrl }}/{{ route(draft.protocol) }}</p>
     <p class="ai-long">{{ t('aiSettings.discoverUrl') }}: {{ connection?.baseUrl }}/models</p>
     <button data-testid="model-save" :disabled="ai.savingConfig" @click="save">{{ t('aiSettings.saveModel') }}</button>
+    <button data-testid="model-cancel" :disabled="ai.savingConfig" @click="discard">{{ t('common.cancel') }}</button>
     <p class="ai-hint">{{ t('aiSettings.networkWarning') }}</p>
     <button data-testid="model-probe" :disabled="ai.testing || !selected || modelDirty || audienceDirty" @click="ai.testConnection(selected)">{{ t('aiSettings.probe') }}</button>
     <button data-testid="model-discover" :disabled="ai.testing || !draft.connectionId || modelDirty || audienceDirty" @click="ai.runAuxiliary('discover', draft.connectionId)">{{ t('aiSettings.discover') }}</button>

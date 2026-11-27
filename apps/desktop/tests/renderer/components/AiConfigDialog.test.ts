@@ -184,7 +184,9 @@ describe("AiConfigDialog safe settings contract (migrated existing coverage)", (
     await expectBody("connection-name").setValue("重开回填");
     await expectBody("connection-save").trigger("click"); await flushPromises();
     await expectBody("connection-key").setValue("sk-residual");
+    const discard = vi.spyOn(window, "confirm").mockReturnValue(true);
     await expectBody("ai-config-close").trigger("click"); await flushPromises();
+    expect(discard).toHaveBeenCalledTimes(1); discard.mockRestore();
     ai.configDialogOpen = true; await flushPromises();
     expect((expectBody("connection-key").element as HTMLInputElement).value).toBe("");
     expect((expectBody("connection-name").element as HTMLInputElement).value).toBe("重开回填");
