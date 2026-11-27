@@ -17,6 +17,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import com.autumnharvestc.server.auth.PasswordPolicy;
 
 import java.time.Instant;
 import java.util.List;
@@ -65,6 +67,7 @@ public class AdminService {
      * id 待生成（null = insert 后由仓储回填，规格 2026-09-09 BIGINT 化全局不变量 6），返回带生成 id 的记录。 */
     public UserAccount create(UserAccount caller, AdminRequests.CreateUserRequest request) {
         requireSuperadmin(caller);
+        PasswordPolicy.requireValid(request.password(), "password");
         users.findByUsername(request.username()).ifPresent(existing -> {
             throw new ApiException(HttpStatus.CONFLICT, "username_taken", "用户名已存在");
         });
@@ -79,11 +82,14 @@ public class AdminService {
         }
     }
 
+    @Transactional
     public void resetPassword(UserAccount caller, String userId, String newPassword) {
         requireSuperadmin(caller);
+        PasswordPolicy.requireValid(newPassword, "newPassword");
+        String encoded = encoder.encode(newPassword);
         long targetId = EntityIds.parse(userId);
-        users.findById(targetId).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "user_not_found", "未找到账号"));
-        users.updatePassword(targetId, encoder.encode(newPassword));
+        users.lockById(targetId).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "user_not_found", "未找到账号"));
+        users.updatePassword(targetId, encoded);
         tokens.revokeAllByUser(targetId); // 重置即踢下线
     }
 

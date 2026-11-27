@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -55,6 +56,7 @@ public class AuthService {
         if (!allowRegistration) {
             throw new ApiException(HttpStatus.FORBIDDEN, "registration_disabled", "注册已关闭");
         }
+        PasswordPolicy.requireValid(request.password(), "password");
         users.findByUsername(request.username()).ifPresent(existing -> {
             throw new ApiException(HttpStatus.CONFLICT, "username_taken", "用户名已存在");
         });
@@ -81,12 +83,20 @@ public class AuthService {
      * 登录：密码不符一律 401 invalid_credentials（用户不存在与密码错误同响应，不泄露存在性，
      * 也不向无凭据者泄露停用态）；凭据正确但账号已停用 → 403 account_disabled（仅持正确凭据者可见）。
      */
+    @Transactional
     public LoginResponse login(LoginRequest request) {
         UserAccount account = users.findByUsername(request.username())
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", "用户名或密码错误"));
         if (!passwordEncoder.matches(request.password(), account.passwordHash())) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", "用户名或密码错误");
         }
+        // Hash verification is outside the row lock; issuance is fenced against reset/disable.
+        UserAccount current = users.lockById(account.id())
+                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", "用户名或密码错误"));
+        if (!current.passwordHash().equals(account.passwordHash())) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", "用户名或密码错误");
+        }
+        account = current;
         if (account.disabled()) {
             throw new ApiException(HttpStatus.FORBIDDEN, "account_disabled", "账号已停用");
         }

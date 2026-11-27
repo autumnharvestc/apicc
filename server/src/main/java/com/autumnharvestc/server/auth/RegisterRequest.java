@@ -14,9 +14,9 @@ public record RegisterRequest(
         @Pattern(regexp = "[a-zA-Z0-9_-]+", message = "仅允许字母、数字、下划线与连字符")
         String username,
 
-        /** 上限 72：bcrypt 仅处理前 72 字节，超出部分静默截断（规格只约定下限 ≥8）。 */
+        /** UTF-8 字节上限另由服务端 PasswordPolicy 在编码前校验，不截断密码。 */
         @NotBlank(message = "不能为空")
-        @Size(min = 8, max = 72, message = "长度须为 8-72 个字符")
+        @Size(min = 8, max = 72, message = "至少 8 个字符，UTF-8 编码不得超过 72 字节")
         String password,
 
         @NotBlank(message = "不能为空")
