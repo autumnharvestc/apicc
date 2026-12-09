@@ -819,7 +819,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     }
   });
 
-  it("R7 在线项目工具保留账户、迁移和退出，且不开放本地调试环境", async () => {
+  it("R7 旧格式在线项目从主页访问账户、迁移和退出，且不串用本地调试环境", async () => {
     await seedOnlineLogin();
     try {
       const wrapper = await mountApp();
@@ -827,25 +827,38 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await wrapper.get('[data-testid="home-ws-ws-online-1"]').trigger("click");
       await flushPromises();
       await wrapper.get('[data-testid="project-card-300"]').trigger("click");
-      await flushPromises();
+      const tabs = wrapper.getComponent(ProjectTabs).props("tabs") as ReturnType<typeof createTabsStore>;
+      await vi.waitFor(() => expect(tabs.activeTab).toMatchObject({ projectId: "300" }));
       expect(wrapper.get('[data-testid="rail-envs"]').attributes("disabled")).toBeDefined();
-      const tools = wrapper.get('[data-testid="project-tools"]');
-      await tools.trigger("click");
-      expect(bodyFind("project-online-migrate")).not.toBeNull();
-      expect(bodyFind("project-online-exit")).not.toBeNull();
-      await expectBody("project-connection-account").trigger("click");
-      await flushPromises();
-      expect(expectBody("online-user").text()).toContain("示例用户");
+      const retainedTabs = tabs.tabs.map((tab) => tab.tabId);
+
+      // 账户属于服务器，迁移/退出属于工作区；项目工具只放当前项目的业务入口。
+      await wrapper.get('[data-testid="topbar-home"]').trigger("click");
+      await gotoServerWorkspaces(wrapper);
+      await wrapper.get('[data-testid="home-server-account"]').trigger("click");
+      await vi.waitFor(() => expect(expectBody("online-user").text()).toContain("示例用户"));
       const online = wrapper.getComponent(OnlineLoginDialog).props("online");
       expect(online.activeBaseUrl).toBe(ONLINE_SERVER);
-      online.dialogOpen = false;
+      await expectBody("online-close").trigger("click");
       await flushPromises();
-      await tools.trigger("click");
-      await expectBody("project-online-exit").trigger("click");
+
+      await wrapper.get('[data-testid="workspace-actions"]').trigger("click");
+      expect(bodyFind("online-migrate")).not.toBeNull();
+      expect(bodyFind("online-exit")).not.toBeNull();
+      await expectBody("online-migrate").trigger("click");
+      await vi.waitFor(() => expect(bodyFind("migrate-body")).not.toBeNull());
+      expect(expectBody("migrate-pull-btn").exists()).toBe(true);
+      expect(expectBody("migrate-push-btn").exists()).toBe(true);
+      await new DOMWrapper(expectBody("migrate-body").element.closest('[role="dialog"]')!).get(".ant-modal-close").trigger("click");
+      await vi.waitFor(() => expect(bodyFind("migrate-body")).toBeNull());
+
+      await wrapper.get('[data-testid="workspace-actions"]').trigger("click");
+      await expectBody("online-exit").trigger("click");
       await flushPromises();
       expect(expectBody("online-exit-impact").text()).toContain(ONLINE_SERVER);
       await expectBody("dialog-cancel").trigger("click");
       expect(online.activeWorkspace?.id).toBe("ws-online-1");
+      expect(tabs.tabs.map((tab) => tab.tabId)).toEqual(retainedTabs);
     } finally {
       await cleanupOnlineLogin();
     }
