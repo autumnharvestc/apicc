@@ -61,6 +61,7 @@ import type { useWorkflowDesignStore } from "../../src/renderer/src/stores/workf
 import type { useWfListStore } from "../../src/renderer/src/stores/wfList.js";
 import type { useEnvsStore } from "../../src/renderer/src/stores/envs.js";
 import { useModuleMemoryStore } from "../../src/renderer/src/stores/moduleMemory.js";
+import type { createTestingStore } from "../../src/renderer/src/stores/testing.js";
 import type { WfBindIndex } from "../../src/renderer/src/wf/wfBindings.js";
 import type { ApiParentLocator, ProjectLocator } from "../../src/shared/locations.js";
 import type { ApiccApi, ImportPreviewResult } from "../../src/shared/types.js";
@@ -2528,7 +2529,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     const tabs = wrapper.getComponent(ProjectTabs).props("tabs");
     const original = tabs.activeTab!;
     if (!("projectLocator" in original)) throw new Error("Expected a local project tab");
-    const testing = wrapper.getComponent(TestView).props("testing")!;
+    const testing = wrapper.getComponent(TestView).props("testing") as ReturnType<typeof createTestingStore>;
     await vi.waitFor(() => expect(testing.current).toBe(true));
     await testing.newDataset("F8 switching fixture");
     await testing.save();
@@ -2564,7 +2565,9 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await nameInput().setValue("editable after failure");
       expect(testing.dirty).toBe(true);
       testing.discard();
-      await testing.remove();
+      await testing.remove(() => true);
+      expect(testing.dataset).toBeNull();
+      expect(testing.view?.datasets.some((item) => item.name === "F8 switching fixture")).toBe(false);
     } finally {
       release();
       await opening;

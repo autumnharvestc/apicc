@@ -20,3 +20,10 @@
 获得本次确认后，仍须先集中排清同类问题与环境前提，完成审核、收敛并冻结候选，再执行全量。全量失败时先诊断、集中修复和定向验证；再次运行全量须重新取得用户确认，不能每修一处就机械重跑。
 
 合并、推送按用户当次授权执行；推送 `main` 前完成相应的受影响验证、提交候选改动并确认工作区干净。如获准执行完整本地 CI 覆盖门禁，应对同一已提交 HEAD 运行 `pwsh -NoProfile -File scripts/pre-push-ci.ps1`。本地定向验证、本地全量与远端 CI 的结果应分别如实报告；未执行不能称为通过。只运行 `scripts/test-all.ps1` 不算覆盖完整 CI；完整入口还包含 Windows 打包冒烟、干净 Linux 候选测试及新镜像部署冒烟，缺 Docker、证据或任何阶段失败时不得按通过处理。
+
+## Core 改动的定向集成核对
+
+- 修改 Core 源码或测试后，运行 `pnpm -C packages/core typecheck`。Core 的 `build` 只编译 `src`，Vitest 只转译测试，两者都不能代替包含 `tests` 的类型检查。
+- 修改 Core 运行时代码后，从当前源码重建受影响依赖，再检查 execution 的 `check:java-input-schema`、`check:java-sync-schema` 和协作运行时的 `node apps/collaboration-runtime/scripts/generate-java-boundary.mjs --check`。协作边界绑定整个 Core 的实际 JS 字节；即使 Schema 没变，HTTP、WebSocket、历史等实现变化仍可能需要重新生成并提交指纹。不得放宽严格检查或只改哈希文字来消除漂移。
+- 修改确认、取消、保存等入口契约时，同查测试里的直接调用和清理调用；测试清理应明确完成并断言无残留，不能因默认拒绝而静默变成空操作。
+- 上述是受影响的类型、生成物及局部行为核对，不是本地全量授权；仍遵守前述全量确认约定。验证环境按实际执行进程记录，不由外层启动器版本推断子进程版本。

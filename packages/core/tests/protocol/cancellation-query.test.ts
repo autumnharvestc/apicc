@@ -12,13 +12,16 @@ import type { ExecutableRequest } from "../../src/plugin/types.js";
 const opts = { connectTimeoutMs: 1000, totalTimeoutMs: 2000 };
 const wsRequest = (url: string, query: ExecutableRequest["query"] = []): ExecutableRequest => ({ protocol: "websocket", url, headers: {}, query, auth: { kind: "none" }, message: "synthetic" });
 const port = (server: { address(): unknown }) => (server.address() as { port: number }).port;
+const closeWebSocketServer = (server: WebSocketServer) => new Promise<void>((resolve, reject) => {
+  server.close(error => error ? reject(error) : resolve());
+});
 
 it("pre-cancelled WS never establishes a connection or sends", async () => {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 }); await once(server, "listening");
   let connections = 0; server.on("connection", socket => { connections++; socket.on("message", () => socket.send("reply")); });
   const cancel = new AbortController(); cancel.abort();
   try { await expect(wsClient.execute(wsRequest(`ws://127.0.0.1:${port(server)}`), { ...opts, signal: cancel.signal })).rejects.toMatchObject({ code: "REQUEST_ABORTED", caseFailureKind: "aborted" }); expect(connections).toBe(0); }
-  finally { for (const s of server.clients) s.terminate(); await new Promise<void>(r => server.close(r)); }
+  finally { for (const s of server.clients) s.terminate(); await closeWebSocketServer(server); }
 });
 
 it("WS cancellation during handshake closes the actual connection before rejecting", async () => {
@@ -33,14 +36,14 @@ it("WS cancellation after send rejects rather than accepting a late success fram
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 }); await once(server, "listening"); const cancel = new AbortController();
   server.on("connection", socket => socket.on("message", () => { cancel.abort(); if (socket.readyState === 1) socket.send("too late"); }));
   try { await expect(wsClient.execute(wsRequest(`ws://127.0.0.1:${port(server)}`), { ...opts, signal: cancel.signal })).rejects.toMatchObject({ code: "REQUEST_ABORTED", caseFailureKind: "aborted" }); }
-  finally { for (const s of server.clients) s.terminate(); await new Promise<void>(r => server.close(r)); }
+  finally { for (const s of server.clients) s.terminate(); await closeWebSocketServer(server); }
 });
 
 it("WS forwards enabled ordered query values and preserves existing encoded search", async () => {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 }); await once(server, "listening"); let target = "";
   server.on("connection", (socket, req) => { target = req.url!; socket.on("message", () => socket.send("ok")); });
   try { await wsClient.execute(wsRequest(`ws://127.0.0.1:${port(server)}/echo?raw=a%20b`, [{ key: "q", value: "界 &", enabled: true }, { key: "q", value: "two", enabled: true }, { key: "disabled", value: "no", enabled: false }]), opts); expect(target).toBe("/echo?raw=a%20b&q=%E7%95%8C%20%26&q=two"); }
-  finally { for (const s of server.clients) s.terminate(); await new Promise<void>(r => server.close(r)); }
+  finally { for (const s of server.clients) s.terminate(); await closeWebSocketServer(server); }
 });
 
 it.each(["#fragment", "?raw=a%20b#fragment?not=query"])("HTTP appends query before URL fragment %s", async suffix => {
