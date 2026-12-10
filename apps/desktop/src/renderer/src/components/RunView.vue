@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, provide, ref, watch } from "vue";
+import { computed, nextTick, provide, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Button as AButton, Table as ATable, Tag as ATag } from "ant-design-vue";
+import { Button as AButton, Table as ATable } from "ant-design-vue";
 import type { CaseOutcome } from "@apicc/core";
 import type { CollectionLocator, ProjectLocator } from "../../../shared/locations.js";
 import type { LocalLaunchProps } from "../execution/localLaunch.js";
@@ -76,6 +76,17 @@ function rowKey(record: CaseOutcome): string {
 function formatMs(ms: number): string {
   return `${Math.round(ms)}ms`;
 }
+// 摘要里的失败项定位到结果行：滚动到该行并高亮（纯展示反馈，不改业务状态）。
+const locatedCase = ref(-1);
+function locateCase(index: number) {
+  locatedCase.value = index;
+  void nextTick(() => {
+    document.querySelectorAll<HTMLElement>('[data-testid="run-table"] tbody tr')[index]?.scrollIntoView?.({ block: "center" });
+  });
+}
+function rowClass(_record: unknown, index: number): string {
+  return index === locatedCase.value ? "row-located" : "";
+}
 function analyzeReport() {
   const displayed = props.run.result, locator = selectedCollectionLocator.value, root = props.workspace.root;
   if (!displayed || !locator || !props.ai) return;
@@ -111,17 +122,22 @@ async function selectObservation(record: Record<string, any>) {
       <LocalRunRecords v-if="pane === 'records' && props.projectLocator" :run="run" :workspace="workspace" :project="props.projectLocator"  :file="file" @opened="file = ''"
         :ai="ai" :report-error="reportError" @launch="pane = 'launch'" @locate-evidence="emit('locate-evidence', $event)" @collaboration="emit('collaboration', $event)" />
       <template v-if="pane === 'launch' && matchingResultEnvironment && selectedCollectionLocator && previewModule !== null && (!position.launchTarget || previewModule === selectedCollectionLocator.collectionId)">
-      <div v-if="run.result" class="summary" data-testid="run-summary">
-        <a-button v-if="ai && selectedCollectionLocator" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</a-button>
-        <a-button v-if="selectedCollectionLocator" data-testid="collaboration-publish-current" @click="shareReport">{{ t('collaboration.publishToProject') }}</a-button>
-        <RunSummaryView :result="run.result" />
+      <div v-if="run.result" class="run-result">
+      <div class="summary" data-testid="run-summary">
+        <div class="summary-actions">
+          <a-button v-if="ai && selectedCollectionLocator" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</a-button>
+          <a-button v-if="selectedCollectionLocator" data-testid="collaboration-publish-current" @click="shareReport">{{ t('collaboration.publishToProject') }}</a-button>
+        </div>
+        <RunSummaryView :result="run.result" @locate="locateCase" />
         <CaseEvidencePanel v-for="entry in reportingUnits(run.result).diagnostics" :key="JSON.stringify([entry.entryId,entry.suiteRow])" :evidence="reportEntryEvidence(run.result, entry)" :disabled="run.running" :inspect="run.inspectEvidence" :rerun="run.rerunEvidence" @locate="emit('locate-evidence', $event)" />
       </div>
+      <div class="result-table">
       <a-table
         v-if="run.result"
         :data-source="run.result.cases"
         :columns="columns"
         :row-key="rowKey"
+        :row-class-name="rowClass"
         :pagination="false"
         :scroll="{ x: 680 }"
         size="small"
@@ -130,8 +146,9 @@ async function selectObservation(record: Record<string, any>) {
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'row'">{{ record.row === undefined ? "—" : record.row + 1 }}</template>
           <template v-else-if="column.key === 'passed'">
-            <a-tag
-              :color="outcomeState(record) === 'passed' ? 'success' : outcomeState(record) === 'skipped' ? 'default' : 'error'"
+            <span
+              class="status-pill"
+              :class="outcomeState(record)"
               :data-passed="String(record.passed)"
               :data-state="outcomeState(record)"
               data-testid="run-outcome"
@@ -139,9 +156,9 @@ async function selectObservation(record: Record<string, any>) {
               {{ outcomeState(record) === "skipped" ? t("wf.nodeState.skipped") : record.passed ? t("response.passed") : t("response.failed") }}
               <span v-if="record.skipReason">（{{ record.skipReason }}）</span>
               <span v-else-if="record.failureKind">（{{ record.failureKind }}）</span>
-            </a-tag>
+            </span>
           </template>
-          <template v-else-if="column.key === 'durationMs'">{{ formatMs(record.durationMs) }}</template>
+          <template v-else-if="column.key === 'durationMs'"><span class="num">{{ formatMs(record.durationMs) }}</span></template>
           <template v-else-if="column.key === 'observation'">
             <button type="button" data-testid="ai-select-observation" :disabled="!observationLocator(record)" @click="selectObservation(record)">{{ t('ai.selectObservation') }}</button>
             <span v-if="!observationLocator(record)">{{ t('ai.observationLocatorMissing') }}</span>
@@ -164,6 +181,8 @@ async function selectObservation(record: Record<string, any>) {
           </div>
         </template>
       </a-table>
+      </div>
+      </div>
       </template>
     </RunWorkbench>
   </section>
@@ -171,18 +190,69 @@ async function selectObservation(record: Record<string, any>) {
 
 <style scoped>
 .run-view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.run-result { display: flex; flex-direction: column; gap: 12px; padding: 12px; min-width: 0; }
 .summary {
   color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+  padding: 12px 14px 14px;
 }
-.summary > .ant-btn { margin: 0 8px 12px 0; }
-.case-detail { min-width: 0; }
+.summary-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.result-table {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+.case-detail { min-width: 0; display: grid; gap: 6px; padding: 2px 0; }
+.run-view :deep(.ant-table) { background: transparent; }
+.run-view :deep(.ant-table-thead > tr > th) {
+  background: var(--workbench-form-table-head);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.run-view :deep(.ant-table-tbody > tr > td) { font-size: 12.5px; }
+.run-view :deep(.ant-table-tbody > tr:hover > td) { background: var(--hover); }
+.run-view :deep(.ant-table-tbody > tr.row-located > td) { background: var(--accent-weak); }
 .run-view :deep(.ant-table-cell) { overflow-wrap: anywhere; }
 .run-view :deep(th.ant-table-cell) { white-space: nowrap; }
+.num { font-variant-numeric: tabular-nums; }
+/* 状态徽标：胶囊 + 语义底色 */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full, 999px);
+  background: var(--subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.status-pill.passed { color: var(--pass); background: var(--pass-weak); border-color: var(--pass-border); }
+.status-pill.failed { color: var(--fail); background: var(--fail-weak); border-color: var(--fail-border); }
+.status-pill.skipped { color: var(--text-muted); }
 .detail-error {
   color: var(--fail);
-  margin-bottom: 4px;
+  background: var(--fail-weak);
+  border: 1px solid var(--fail-border);
+  border-radius: var(--radius-sm, 6px);
+  padding: 6px 9px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
+.detail-skip,
+.detail-failure-kind { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.detail-assert { font-size: 12.5px; overflow-wrap: anywhere; }
 .detail-assert.fail {
   color: var(--fail);
+  background: var(--fail-weak);
+  border-radius: var(--radius-xs, 4px);
+  padding: 2px 7px;
 }
 </style>

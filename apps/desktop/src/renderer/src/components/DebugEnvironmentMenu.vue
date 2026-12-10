@@ -65,7 +65,7 @@ function select(key: string) {
 </script>
 
 <template>
-  <div class="environment-control" :class="{ 'environment-rail-control': rail }">
+  <div class="environment-control" :class="{ 'environment-rail-control': rail, 'is-empty': !selection || selection.value === null }">
   <ActionMenu
     ref="actionMenu"
     class="debug-environment-menu"
@@ -85,8 +85,37 @@ function select(key: string) {
 </template>
 
 <style scoped>
+.environment-control { min-width: 0; }
 .debug-environment-menu { min-width: 0; }
-.environment-current { min-width: 0; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 默认形态（调试 URL 栏）：带描边的环境选择胶囊 */
+.environment-control:not(.environment-rail-control) :deep(.menu-trigger.debug-environment-menu) {
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-color: var(--border);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+.environment-control:not(.environment-rail-control) :deep(.menu-trigger.debug-environment-menu:hover),
+.environment-control:not(.environment-rail-control) :deep(.menu-trigger.debug-environment-menu[aria-expanded="true"]) {
+  border-color: var(--accent-border);
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+/* 未选环境：虚线描边 + 弱化文字，和已选环境一眼可分 */
+.environment-control.is-empty:not(.environment-rail-control) :deep(.menu-trigger.debug-environment-menu) {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+.environment-icon { font-size: 13px; }
+.environment-current { min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.environment-arrow { font-size: 8px; opacity: .7; }
+
+/* 窄导航栏形态：图标在上、名称在下 */
 .environment-rail-control :deep(.menu-trigger.environment-rail) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 10px;
@@ -100,8 +129,12 @@ function select(key: string) {
   min-height: 46px;
   width: 100%;
 }
+.environment-rail-control :deep(.menu-trigger.environment-rail:hover) {
+  border-color: var(--accent-border);
+  background: var(--accent-weak);
+  color: var(--accent);
+}
 .environment-rail-control .environment-icon { grid-area: 1 / 1; justify-self: center; font-size: 16px; }
 .environment-rail-control .environment-arrow { grid-area: 1 / 2; justify-self: center; }
 .environment-rail-control .environment-current { grid-area: 2 / 1 / 3 / 3; width: 100%; max-width: none; text-align: center; line-height: 1.35; }
-.environment-arrow { font-size: 8px; }
 </style>

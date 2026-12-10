@@ -57,6 +57,18 @@ function confirmClose() {
   pendingClose.value = undefined;
   if (captured && captured.session === session.value && captured.session.buffers[captured.path] === captured.slot) close(captured.path, true);
 }
+
+/** 方法色徽标：HTTP 方法 → 语义令牌（GET 绿 / POST 琥珀 / PUT 蓝 / PATCH 紫 / DELETE 红）。 */
+const METHOD_TONES: Record<string, string> = {
+  GET: 'tone-get', POST: 'tone-post', PUT: 'tone-put', PATCH: 'tone-patch', DELETE: 'tone-delete',
+};
+function methodOf(slot: OnlineEditorBuffer): string {
+  const request = slot.api?.contract.request;
+  return request && request.protocol === 'http' ? request.method : '';
+}
+function methodTone(slot: OnlineEditorBuffer): string {
+  return METHOD_TONES[methodOf(slot)] ?? 'tone-other';
+}
 </script>
 
 <template>
@@ -64,12 +76,12 @@ function confirmClose() {
     <div class="request-tab-list" role="tablist">
       <div v-for="[path, slot] in entries" :key="path" class="request-tab-entry" :class="{ active: !showingDraft && online.editorPath === path }">
         <button type="button" role="tab" class="request-tab" :aria-selected="!showingDraft && online.editorPath === path" :title="slot.api!.contract.metadata.name" @click="emit('select', path)">
-          <span class="request-tab-name">{{ slot.api!.contract.metadata.name }}</span><EditOutlined v-if="dirty(slot)" />
+          <span v-if="methodOf(slot)" class="request-tab-method" :class="methodTone(slot)">{{ methodOf(slot) }}</span><span class="request-tab-name">{{ slot.api!.contract.metadata.name }}</span><EditOutlined v-if="dirty(slot)" class="request-tab-dirty" />
         </button>
         <button type="button" class="request-tab-close" :aria-label="t('common.close') + ' ' + slot.api!.contract.metadata.name" :disabled="online.saving" @click="close(path)"><CloseOutlined /></button>
       </div>
       <div v-for="(item, index) in displayedDrafts" :key="item.id" class="request-tab-entry" :class="{ active: showingDraft && draft?.id === item.id }">
-        <button type="button" role="tab" class="request-tab" :aria-selected="showingDraft && draft?.id === item.id" :data-testid="`online-request-draft-${item.id}`" @click="emit('show-draft', item.id, scope)"><span class="request-tab-name">{{ draftTitle(item, index) }}</span><EditOutlined /></button>
+        <button type="button" role="tab" class="request-tab" :aria-selected="showingDraft && draft?.id === item.id" :data-testid="`online-request-draft-${item.id}`" @click="emit('show-draft', item.id, scope)"><span class="request-tab-name">{{ draftTitle(item, index) }}</span><EditOutlined class="request-tab-dirty" /></button>
         <button type="button" class="request-tab-close" :aria-label="t('common.close') + ' ' + draftTitle(item, index)" :disabled="item.busy || !!item.pending" @click="pendingDraftClose = { id: item.id, scope }"><CloseOutlined /></button>
       </div>
     </div>
@@ -80,15 +92,31 @@ function confirmClose() {
 </template>
 
 <style scoped>
-.request-tabs { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; flex: none; padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--workbench-topbar); }
-.request-tab-list { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; }
-.request-tab-entry { display: inline-flex; align-items: center; flex: none; min-width: 0; max-width: 220px; border: 1px solid transparent; border-radius: 5px; }
-.request-tab-entry.active { border-color: var(--border); background: var(--bg); box-shadow: inset 0 2px var(--accent); }
-.request-tab { display: flex; align-items: center; gap: 6px; min-width: 0; height: 29px; padding: 4px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text); cursor: pointer; font: inherit; font-size: 12px; }
+.request-tabs { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 38px; flex: none; padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--workbench-topbar); }
+.request-tab-list { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.request-tab-list::-webkit-scrollbar { display: none; }
+.request-tab-entry { display: inline-flex; align-items: center; flex: none; min-width: 0; max-width: 240px; border-radius: var(--radius-sm); transition: background var(--dur-fast) var(--ease-std), box-shadow var(--dur-fast) var(--ease-std); }
+.request-tab-entry:hover { background: var(--hover); }
+.request-tab-entry.active { background: var(--bg); box-shadow: var(--shadow-xs), inset 0 0 0 1px var(--border); }
+.request-tab { display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 4px 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; font: inherit; font-size: 12px; font-weight: 500; transition: color var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std); }
+.request-tab:hover:not(:disabled) { background: transparent; color: var(--text); }
+.request-tab-entry.active .request-tab { color: var(--text); font-weight: 600; }
 .request-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.request-tab-close { flex: none; width: 26px; height: 28px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; }
-.request-tab-close:hover, .request-tab-new:hover:not(:disabled) { background: var(--active-weak); }
+.request-tab-method { flex: none; display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border-radius: var(--radius-xs); font-family: var(--font-mono); font-size: 10px; font-weight: 600; line-height: 1; letter-spacing: .02em; }
+.tone-get { color: var(--workbench-method-get); background: color-mix(in srgb, var(--workbench-method-get) 14%, var(--bg)); }
+.tone-post { color: var(--workbench-method-post); background: color-mix(in srgb, var(--workbench-method-post) 16%, var(--bg)); }
+.tone-put { color: var(--workbench-method-put); background: color-mix(in srgb, var(--workbench-method-put) 14%, var(--bg)); }
+.tone-patch { color: var(--workbench-method-patch); background: color-mix(in srgb, var(--workbench-method-patch) 16%, var(--bg)); }
+.tone-delete { color: var(--workbench-method-delete); background: color-mix(in srgb, var(--workbench-method-delete) 14%, var(--bg)); }
+.tone-other { color: var(--text-muted); background: var(--subtle); }
+.request-tab-dirty { color: var(--accent); font-size: 11px; }
+.request-tab-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-inline-end: 4px; padding: 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-muted); cursor: pointer; font-size: 9px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std); }
+.request-tab-entry:hover .request-tab-close, .request-tab-entry:focus-within .request-tab-close, .request-tab-entry.active .request-tab-close { opacity: .7; }
+.request-tab-close:hover:not(:disabled) { opacity: 1; background: var(--active); color: var(--text); }
+.request-tab-close:disabled { opacity: .25; cursor: not-allowed; }
+@media (hover: none) { .request-tab-close { opacity: .7; } }
 .request-tab:focus-visible, .request-tab-close:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.request-tab-new { flex: none; border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; background: var(--bg); color: var(--text); cursor: pointer; font: inherit; font-size: 12px; }
-button:disabled { opacity: .5; cursor: not-allowed; }
+.request-tab-new { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 28px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); padding: 0 10px; background: transparent; color: var(--text-muted); cursor: pointer; font: inherit; font-size: 12px; transition: background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std); }
+.request-tab-new:hover:not(:disabled) { border-style: solid; border-color: var(--accent-border); background: var(--accent-weak); color: var(--accent); }
+.request-tab-new:disabled { opacity: .5; cursor: not-allowed; }
 </style>

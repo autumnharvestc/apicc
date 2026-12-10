@@ -2,20 +2,37 @@
 import { computed, reactive } from "vue";
 import { useI18n } from "vue-i18n";
 import { Input as AInput, Select as ASelect, Button as AButton } from "ant-design-vue";
-import { DeleteOutlined, EllipsisOutlined } from "@ant-design/icons-vue";
+import { DeleteOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import { builtinAssertDescriptors } from "@apicc/core/schema";
 import { compileRegex } from "@apicc/core/assert/regex";
 import type { Assertion } from "@apicc/core";
 import type { AssertionOperatorDTO } from "../../../shared/testing.js";
-const props = defineProps<{ assertions: Assertion[]; readOnly?: boolean; operators?: AssertionOperatorDTO[]; workbench?: boolean }>();
-const emit = defineEmits<{ validity: [message: string] }>();
+
+type AssertionResult = { id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string };
+
+const props = defineProps<{ assertions: Assertion[]; readOnly?: boolean; operators?: AssertionOperatorDTO[]; workbench?: boolean; results?: AssertionResult[]; canAdd?: boolean }>();
+const emit = defineEmits<{ (e: "validity", message: string): void; (e: "add"): void }>();
 const { t, te } = useI18n();
 const errors = reactive<Record<string, string>>({});
 const parseErrors = reactive<Record<string, string>>({});
+// 面板内的停用标记：只影响本面板呈现，不写入用例（是否参与执行由内核用例配置决定）。
+const stoppedIds = reactive(new Set<string>());
 const operators = computed(() => props.operators ?? Object.entries(builtinAssertDescriptors).map(([op, descriptor]) => ({ op, descriptor })));
 const targets = ["status", "responseTime", "header", "bodyText", "bodyJson", "bodyXml", "cookie"];
 const descriptor = (row: Assertion) => operators.value.find((item) => item.op === row.op)?.descriptor;
 const known = (row: Assertion) => operators.value.some((item) => item.op === row.op);
+const resultMap = computed(() => {
+  const map = new Map<string, AssertionResult>();
+  for (const item of props.results ?? []) map.set(item.id, item);
+  return map;
+});
+const resultOf = (row: Assertion) => resultMap.value.get(row.id);
+const isStopped = (row: Assertion) => stoppedIds.has(row.id);
+const canAdd = computed(() => props.canAdd !== false);
+const hasQualifier = (row: Assertion) => row.target === "header" || row.target === "cookie" || ["bodyJson", "bodyXml"].includes(row.target);
+function toggleStopped(row: Assertion, stopped: boolean) {
+  if (stopped) stoppedIds.add(row.id); else stoppedIds.delete(row.id);
+}
 function operatorLabel(op: string): string {
   const key = `testAssertionOperators.${op}`;
   return props.workbench && te(key) ? t(key) : op;
@@ -73,45 +90,113 @@ function remove(index: number) {
 </script>
 <template>
   <div class="assertion-editor" :class="{ 'workbench-assertions': workbench }" data-testid="assert-table">
-    <div v-for="(row, index) in assertions" :key="row.id" class="assertion-row">
-      <div class="fields">
-        <label><span class="field-label">{{ t('case.target') }}</span><a-select :value="row.target" :disabled="readOnly" :options="[...new Set([...(descriptor(row)?.targets ?? targets),row.target])].map(value => ({ label: targets.includes(value) ? t(`testPresentation.targets.${value}`) : value, value }))" data-testid="assert-target" @update:value="value => target(row, value as Assertion['target'])" /></label>
-        <label><span class="field-label">{{ t('case.op') }}</span><a-select :value="row.op" :disabled="readOnly" :options="[...operators, ...(!known(row) ? [{ op: row.op }] : [])].map(item => ({ label: operatorLabel(item.op), value: item.op }))" data-testid="assert-op" @update:value="value => set(row, 'op', value)" /></label>
-        <label v-if="descriptor(row)?.expectedFormat !== 'none'"><span class="field-label">{{ t('case.expected') }}</span><a-input :value="row.expected" :disabled="readOnly" :placeholder="descriptor(row)?.expectedFormat ?? 'text'" data-testid="assert-expected" @update:value="value => set(row, 'expected', value)" /></label>
+    <div class="assertion-head">
+      <span class="cell-enable"></span>
+      <span class="cell-op">{{ t('case.op') }}</span>
+      <span class="cell-target">{{ t('case.target') }}</span>
+      <span class="cell-expected">{{ t('case.expected') }}</span>
+      <span class="cell-result">{{ t('run.result') }}</span>
+      <span class="cell-actions"></span>
+    </div>
+    <div v-for="(row, index) in assertions" :key="row.id" class="assertion-row" :class="{ 'is-stopped': isStopped(row) }">
+      <div class="cell-enable">
+        <input type="checkbox" class="enable-toggle" :checked="!isStopped(row)" :disabled="readOnly"
+          :title="t('assertions.enabledHint')" :aria-label="t('desktopPresentation.enabled')"
+          :data-testid="`assert-enabled-${index}`" @change="toggleStopped(row, !($event.target as HTMLInputElement).checked)" />
+      </div>
+      <label class="cell-op">
+        <span class="field-label">{{ t('case.op') }}</span>
+        <a-select :value="row.op" :disabled="readOnly" :options="[...operators, ...(!known(row) ? [{ op: row.op }] : [])].map(item => ({ label: operatorLabel(item.op), value: item.op }))" data-testid="assert-op" @update:value="value => set(row, 'op', value)" />
+      </label>
+      <label class="cell-target">
+        <span class="field-label">{{ t('case.target') }}</span>
+        <a-select :value="row.target" :disabled="readOnly" :options="[...new Set([...(descriptor(row)?.targets ?? targets),row.target])].map(value => ({ label: targets.includes(value) ? t(`testPresentation.targets.${value}`) : value, value }))" data-testid="assert-target" @update:value="value => target(row, value as Assertion['target'])" />
+      </label>
+      <label v-if="descriptor(row)?.expectedFormat !== 'none'" class="cell-expected">
+        <span class="field-label">{{ t('case.expected') }}</span>
+        <a-input :value="row.expected" :disabled="readOnly" :placeholder="descriptor(row)?.expectedFormat ?? 'text'" data-testid="assert-expected" @update:value="value => set(row, 'expected', value)" />
+      </label>
+      <div class="cell-result">
+        <span v-if="resultOf(row)" class="result-badge" :class="resultOf(row)!.pass ? 'is-pass' : 'is-fail'">{{ t(resultOf(row)!.pass ? 'response.passed' : 'response.failed') }}</span>
+        <span v-else class="result-badge is-idle">—</span>
+      </div>
+      <div class="cell-actions">
+        <a-button class="delete-assertion" size="small" danger type="text" data-testid="assert-delete" :title="t('testPresentation.assertionDelete', { index: index + 1 })" :aria-label="t('testPresentation.assertionDelete', { index: index + 1 })" :disabled="readOnly" @click="remove(index)"><DeleteOutlined /></a-button>
+      </div>
+      <div v-if="hasQualifier(row) || isStopped(row)" class="assertion-extra">
         <label class="qualifier" v-if="row.target === 'header'">{{ t('case.headerName') }}<a-input :value="row.headerName" :disabled="readOnly" data-testid="assert-header-name" @update:value="value => set(row, 'headerName', value)" /></label>
         <label class="qualifier" v-if="row.target === 'cookie'">{{ t('testing.cookieName') }}<a-input :value="row.cookieName" :disabled="readOnly" @update:value="value => set(row, 'cookieName', value)" /></label>
         <label class="qualifier" v-if="['bodyJson','bodyXml'].includes(row.target)">{{ t('case.path') }}<a-input :value="row.path" :disabled="readOnly" data-testid="assert-path" @update:value="value => set(row, 'path', value)" /></label>
-
-        <a-button class="delete-assertion" size="small" danger type="text" data-testid="assert-delete" :title="t('testPresentation.assertionDelete', { index: index + 1 })" :aria-label="t('testPresentation.assertionDelete', { index: index + 1 })" :disabled="readOnly" @click="remove(index)"><DeleteOutlined /></a-button>
+        <span v-if="isStopped(row)" class="stopped-badge">{{ t('desktopPresentation.disabled') }}</span>
       </div>
-      <p v-if="!known(row)" role="alert" data-testid="assertion-unknown">{{ t('testing.unknownOperator', { op: row.op }) }}</p>
-      <p v-else-if="!descriptor(row)">{{ t('testing.manualOperator') }}</p>
-      <p v-if="descriptor(row)?.targets && !descriptor(row)!.targets!.includes(row.target)" role="alert">{{ t('testing.targetUnsupported') }}</p>
+      <p v-if="!known(row)" role="alert" class="row-error" data-testid="assertion-unknown">{{ t('testing.unknownOperator', { op: row.op }) }}</p>
+      <p v-else-if="!descriptor(row)" class="hint">{{ t('testing.manualOperator') }}</p>
+      <p v-if="descriptor(row)?.targets && !descriptor(row)!.targets!.includes(row.target)" role="alert" class="row-error">{{ t('testing.targetUnsupported') }}</p>
       <p v-if="row.op === 'regex'" class="hint">{{ t('testing.regexHint') }}</p>
+      <div v-if="resultOf(row) && !resultOf(row)!.pass" class="assertion-diff">
+        <div class="diff-cell"><span class="diff-label">{{ t('caseEvidence.actual') }}</span><code>{{ resultOf(row)!.actual ?? '—' }}</code></div>
+        <div class="diff-cell"><span class="diff-label">{{ t('caseEvidence.expected') }}</span><code>{{ resultOf(row)!.expected ?? '—' }}</code></div>
+        <div v-if="resultOf(row)!.differencePath" class="diff-cell"><span class="diff-label">{{ t('caseEvidence.differencePath') }}</span><code>{{ resultOf(row)!.differencePath }}</code></div>
+      </div>
       <details class="advanced-options"><summary :title="t('testPresentation.advanced')" :aria-label="t('testPresentation.advanced')"><EllipsisOutlined v-if="workbench" /><span v-else>{{ t('testPresentation.advanced') }}</span></summary>
       <label>{{ t('testing.match') }}<select :value="row.match ?? 'first'" :disabled="readOnly" @change="set(row, 'match', ($event.target as HTMLSelectElement).value)"><option value="first">{{ t('testPresentation.first') }}</option><option value="all">{{ t('testPresentation.all') }}</option></select></label>
       <label>{{ t('testing.options') }}<a-input :value="row.options ? JSON.stringify(row.options) : ''" :disabled="readOnly" data-testid="assert-options" @update:value="value => json(row, 'options', value ?? '')" /></label>
       <label class="qualifier" v-if="row.target === 'bodyXml'">{{ t('testing.namespaces') }}<a-input :value="JSON.stringify(row.namespaces ?? {})" :disabled="readOnly" @update:value="value => json(row, 'namespaces', value ?? '')" /></label>
       </details>
-      <p v-if="errors[row.id]" role="alert">{{ errors[row.id] }}</p>
-      <p v-if="parseErrors[`${row.id}:options`] || parseErrors[`${row.id}:namespaces`]" role="alert">{{ parseErrors[`${row.id}:options`] || parseErrors[`${row.id}:namespaces`] }}</p>
+      <p v-if="errors[row.id]" role="alert" class="row-error">{{ errors[row.id] }}</p>
+      <p v-if="parseErrors[`${row.id}:options`] || parseErrors[`${row.id}:namespaces`]" role="alert" class="row-error">{{ parseErrors[`${row.id}:options`] || parseErrors[`${row.id}:namespaces`] }}</p>
     </div>
+    <button type="button" class="add-assertion" data-testid="assert-add" :disabled="readOnly || !canAdd" @click="emit('add')"><PlusOutlined /> {{ t('case.addAssert') }}</button>
   </div>
 </template>
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.assertion-editor { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin-bottom: 12px; }.assertion-row { padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); }.fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }label { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 140px; }label :deep(.ant-select) { width: 100%; }.advanced-options { margin-top: 10px; }.advanced-options label { margin: 8px 0; }p { margin: 8px 0; font-size: 12px; line-height: 1.6; }p[role=alert] { color: var(--fail); }.hint { color: var(--text-muted); }
-.workbench-assertions { gap: 0; margin: 0; }
-.workbench-assertions .assertion-row { display:grid; grid-template-columns:minmax(0,1fr) 20px; align-items:start; gap:0 4px; padding:5px 0; border:0; border-top:1px solid var(--border); border-radius:0; background:transparent; }
-.workbench-assertions .fields { grid-column:1; grid-row:1; display:grid; align-items:center; grid-template-columns:minmax(70px,1fr) minmax(65px,.85fr) minmax(72px,1.35fr) 24px; gap:4px 8px; }
-.workbench-assertions .fields .field-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-.workbench-assertions .qualifier { grid-column:1/-1; display:flex; flex-direction:row; align-items:center; }
-.workbench-assertions .qualifier :deep(input) { width:auto; flex:1; }
-.workbench-assertions .delete-assertion { grid-column:4; grid-row:1; }
-.workbench-assertions .advanced-options { grid-column:2; grid-row:1; margin:0; }
-.workbench-assertions .advanced-options summary { list-style:none; margin:0; color:var(--text-muted); }
-.workbench-assertions .advanced-options[open] { grid-column:1/-1; grid-row:auto; }
-.workbench-assertions .advanced-options[open] summary { text-align:right; }
-.workbench-assertions p { grid-column:1/-1; }
-@container (max-width:440px) { .workbench-assertions .fields { grid-template-columns: minmax(48px,1fr) minmax(48px,1fr) minmax(48px,1fr) 20px; gap:4px; } }
+.assertion-editor { display: flex; flex-direction: column; min-width: 0; }
+.assertion-head, .assertion-row { display: grid; grid-template-columns: 22px minmax(78px,1fr) minmax(86px,1.05fr) minmax(96px,1.45fr) 66px 26px; gap: 6px 8px; align-items: center; }
+.assertion-head { display: none; padding: 0 0 5px; border-bottom: 1px solid var(--border); }
+.assertion-head > span { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.assertion-row { padding: 9px 0; border-bottom: 1px solid var(--divider); }
+.assertion-row:last-of-type { border-bottom: 0; }
+.assertion-row.is-stopped { opacity: .62; }
+.assertion-row.is-stopped .stopped-badge { opacity: 1; }
+.assertion-row > .cell-enable { grid-column: 1; justify-self: center; }
+.assertion-row > .cell-op { grid-column: 2; }
+.assertion-row > .cell-target { grid-column: 3; }
+.assertion-row > .cell-expected { grid-column: 4; }
+.assertion-row > .cell-result { grid-column: 5; }
+.assertion-row > .cell-actions { grid-column: 6; justify-self: end; }
+.assertion-row > .assertion-extra, .assertion-row > .assertion-diff, .assertion-row > p, .assertion-row > details { grid-column: 1 / -1; }
+label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+label :deep(.ant-select) { width: 100%; }
+.field-label { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.assertion-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.qualifier { flex-direction: row; align-items: center; font-size: 12px; color: var(--text-secondary); }
+.qualifier :deep(input) { width: auto; flex: 1; min-width: 90px; }
+.enable-toggle { margin: 0; }
+.result-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-full); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.result-badge.is-pass { color: var(--pass); background: var(--pass-weak); }
+.result-badge.is-fail { color: var(--fail); background: var(--fail-weak); }
+.result-badge.is-idle { color: var(--text-subtle); background: var(--subtle); }
+.stopped-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-full); font-size: 11px; color: var(--text-muted); background: var(--subtle); border: 1px solid var(--border); }
+.assertion-diff { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); gap: 8px 16px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--fail-weak); }
+.diff-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.diff-label { font-size: 11px; font-weight: 600; color: var(--fail); }
+.diff-cell code { font-family: var(--font-mono); font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+.advanced-options { margin-top: 6px; }
+.advanced-options summary { list-style: none; }
+.advanced-options label { margin: 6px 0; }
+p { margin: 6px 0; font-size: 12px; line-height: 1.6; }
+p[role=alert] { color: var(--fail); }
+.row-error { grid-column: 1 / -1; }
+.hint { color: var(--text-muted); }
+.add-assertion { margin-top: 10px; width: 100%; border-style: dashed; color: var(--accent); background: transparent; box-shadow: none; }
+.add-assertion:hover:not(:disabled) { border-style: dashed; }
+.assertion-editor:not(.workbench-assertions) .assertion-row { margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
+.workbench-assertions .assertion-head { display: grid; }
+.workbench-assertions .assertion-row { padding: 6px 0; }
+.workbench-assertions .field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.workbench-assertions .assertion-extra { gap: 6px 14px; }
+@container (max-width: 560px) {
+  .assertion-head, .assertion-row { grid-template-columns: 22px minmax(64px,1fr) minmax(64px,1fr) minmax(64px,1.2fr) 58px 24px; gap: 4px 6px; }
+}
 </style>

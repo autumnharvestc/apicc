@@ -8,7 +8,7 @@ import { diskErrorMessage } from "../diskRefreshPresentation.js";
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Button as AButton, Checkbox as ACheckbox, Input as AInput, Modal as AModal, Select as ASelect, Tooltip as ATooltip } from "ant-design-vue";
-import { DeleteOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
+import { DeleteOutlined, EllipsisOutlined, EyeInvisibleOutlined, EyeOutlined, InboxOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import type { EnvironmentLocator, ProjectLocator } from "../../../shared/locations.js";
 import type { EnvItem, useEnvsStore } from "../stores/envs.js";
 import { projectSessionKey } from "../stores/localIdentity.js";
@@ -57,6 +57,22 @@ const environmentDraft = computed(() => currentEnvironment.value ? scope.value?.
 const variableRows = computed(() => environmentDraft.value?.rows ?? scope.value?.variableRows ?? []);
 const variableTestPrefix = computed(() => environmentDraft.value ? "env-var" : "env-global-var");
 const loadError = ref("");
+
+/** 密钥类变量：默认掩码显示，可逐行显隐切换。 */
+const SECRET_KEY_PATTERN = /token|secret|password|passwd|apikey|api[-_]?key|access[-_]?key|private[-_]?key|auth[-_]?key|signing[-_]?key|credential|signature|authorization/i;
+const revealedSecrets = ref<Record<string, boolean>>({});
+
+function isSecretRow(row: { id: string; key: string }): boolean {
+  return SECRET_KEY_PATTERN.test(row.key ?? "");
+}
+
+function secretInputType(row: { id: string; key: string }): "text" | "password" {
+  return isSecretRow(row) && !revealedSecrets.value[row.id] ? "password" : "text";
+}
+
+function toggleSecret(id: string): void {
+  revealedSecrets.value = { ...revealedSecrets.value, [id]: !revealedSecrets.value[id] };
+}
 
 function contextIsCurrent(root: string, locator: ProjectLocator): boolean {
   return projectSessionKey(root, locator) === projectKey.value && props.envs.isCurrentProject(root, locator)
@@ -437,34 +453,43 @@ function rowActions(env: EnvItem) {
     <EmptyState v-if="!projectLocator" :text="t('env.empty')" />
     <div v-else class="layout">
       <aside ref="nav" class="side" :aria-label="t('env.navigation')">
-        <h2 class="side-heading">{{ t("env.globalSection") }}</h2>
-        <button type="button" class="side-item" :class="{ active: pane === 'gvars' }" :aria-current="pane === 'gvars' ? 'page' : undefined"
-          data-testid="env-tab-globals-vars" @click="selectGlobalPane('gvars')">
-          {{ t("env.globalVars") }}
-        </button>
-        <button type="button" class="side-item" :class="{ active: pane === 'gparams' }" :aria-current="pane === 'gparams' ? 'page' : undefined"
-          data-testid="env-tab-globals-params" @click="selectGlobalPane('gparams')">
-          {{ t("env.globalParams") }}
-        </button>
-        <div class="environment-heading">
-          <h2 class="side-heading">{{ t("env.envSection") }}</h2>
-          <ActionMenu test-id="env-create-menu" :label="t('env.createActions')" :items="createItems"
-            :disabled="environmentReadOnly || !contextReady" @select="openModal">
-            <PlusOutlined />
-          </ActionMenu>
-        </div>
-        <div v-if="contextReady && !environmentList.length" class="side-empty">{{ t("env.noEnvironments") }}</div>
-        <div v-for="env in environmentList" :key="env.id" class="environment-row" :class="{ active: pane === env.id }">
-          <a-tooltip :title="env.name" :trigger="['hover', 'focus']" placement="right">
-            <button type="button" class="side-item" :aria-current="pane === env.id ? 'page' : undefined"
-              :data-testid="`env-item-${env.id}`" @click="selectEnvironment(env)">{{ env.name }}</button>
-          </a-tooltip>
-          <ActionMenu class="environment-menu" :test-id="`env-more-${env.id}`" :data-environment-menu="env.id"
-            :label="t('env.rowActions', { name: env.name })" :items="rowActions(env)" :disabled="environmentReadOnly"
-            @select="openDelete(env)">
-            <EllipsisOutlined />
-          </ActionMenu>
-        </div>
+        <section class="side-group">
+          <h2 class="side-title">{{ t("env.globalSection") }}</h2>
+          <button type="button" class="side-item tab-item" :class="{ active: pane === 'gvars' }" :aria-current="pane === 'gvars' ? 'page' : undefined"
+            data-testid="env-tab-globals-vars" @click="selectGlobalPane('gvars')">
+            {{ t("env.globalVars") }}
+          </button>
+          <button type="button" class="side-item tab-item" :class="{ active: pane === 'gparams' }" :aria-current="pane === 'gparams' ? 'page' : undefined"
+            data-testid="env-tab-globals-params" @click="selectGlobalPane('gparams')">
+            {{ t("env.globalParams") }}
+          </button>
+        </section>
+        <section class="side-group">
+          <div class="side-head">
+            <h2 class="side-title">{{ t("env.envSection") }}</h2>
+            <ActionMenu test-id="env-create-menu" :label="t('env.createActions')" :items="createItems"
+              :disabled="environmentReadOnly || !contextReady" @select="openModal">
+              <PlusOutlined />
+            </ActionMenu>
+          </div>
+          <div v-if="contextReady && !environmentList.length" class="side-empty">
+            <InboxOutlined class="side-empty-icon" />
+            <p>{{ t("env.noEnvironments") }}</p>
+            <button type="button" class="side-empty-action" :disabled="environmentReadOnly || !contextReady"
+              data-testid="env-empty-create" @click="openModal('new')">{{ t("env.newEnvironment") }}</button>
+          </div>
+          <div v-for="env in environmentList" :key="env.id" class="environment-row" :class="{ active: pane === env.id }">
+            <a-tooltip :title="env.name" :trigger="['hover', 'focus']" placement="right">
+              <button type="button" class="side-item env-item" :aria-current="pane === env.id ? 'page' : undefined"
+                :data-testid="`env-item-${env.id}`" @click="selectEnvironment(env)">{{ env.name }}</button>
+            </a-tooltip>
+            <ActionMenu class="environment-menu" :test-id="`env-more-${env.id}`" :data-environment-menu="env.id"
+              :label="t('env.rowActions', { name: env.name })" :items="rowActions(env)" :disabled="environmentReadOnly"
+              @select="openDelete(env)">
+              <EllipsisOutlined />
+            </ActionMenu>
+          </div>
+        </section>
       </aside>
 
       <div ref="detail" class="detail">
@@ -501,29 +526,40 @@ function rowActions(env: EnvItem) {
               { id: 'header', label: t('env.headerParams'), rows: scope.headerRows }]" :key="section.id" class="table-section">
               <div class="section-head">
                 <h2 :id="`env-${section.id}-title`">{{ section.label }}</h2>
-                <a-button type="text" size="small" :disabled="environmentReadOnly" :data-testid="`env-global-${section.id}-add`" @click="addParameter(section.rows)">
-                  <PlusOutlined /> {{ t("env.addParam") }}
-                </a-button>
+                <span class="section-count">{{ section.rows.length }}</span>
               </div>
-              <div class="table-scroll" role="region" :aria-labelledby="`env-${section.id}-title`" tabindex="0">
+              <div v-if="section.rows.length" class="table-scroll" role="region" :aria-labelledby="`env-${section.id}-title`" tabindex="0">
                 <table class="config-table" :data-testid="`env-global-${section.id}-table`">
                   <thead>
                     <tr><th scope="col" class="enabled-cell">{{ t("env.enabled") }}</th><th scope="col" class="name-cell">{{ t("env.paramName") }}</th>
-                      <th scope="col">{{ t("env.varValue") }}</th><th scope="col" class="action-cell"><span class="visually-hidden">{{ t("env.actions") }}</span></th></tr>
+                      <th scope="col" class="value-cell">{{ t("env.varValue") }}</th><th scope="col" class="note-cell">{{ t("testing.description") }}</th>
+                      <th scope="col" class="action-cell"><span class="visually-hidden">{{ t("env.actions") }}</span></th></tr>
                   </thead>
                   <tbody>
-                    <tr v-if="!section.rows.length"><td colspan="4" class="table-empty">{{ t("env.noParams") }}</td></tr>
-                    <tr v-for="(row, index) in section.rows" :key="row.id">
+                    <tr v-for="(row, index) in section.rows" :key="row.id" :data-row-id="row.id">
                       <td class="enabled-cell">
                         <a-checkbox v-model:checked="row.enabled" :aria-label="t('env.enabled')" :disabled="environmentReadOnly" :data-testid="`env-global-${section.id}-enabled`" />
                       </td>
-                      <td>
+                      <td class="key-cell">
                         <a-input v-model:value="row.key" :disabled="environmentReadOnly" :aria-label="t('env.paramName')"
                           :data-testid="`env-global-${section.id}-key`" :placeholder="t('env.paramName')" />
                       </td>
-                      <td>
-                        <a-input v-model:value="row.value" :disabled="environmentReadOnly" :aria-label="t('env.varValue')"
-                          :data-testid="`env-global-${section.id}-value`" :placeholder="t('env.varValue')" />
+                      <td class="value-cell">
+                        <div class="value-box">
+                          <a-input v-model:value="row.value" :disabled="environmentReadOnly" :aria-label="t('env.varValue')"
+                            :type="secretInputType(row)" :data-testid="`env-global-${section.id}-value`" :placeholder="t('env.varValue')" />
+                          <button v-if="isSecretRow(row)" type="button" class="secret-toggle"
+                            :aria-label="revealedSecrets[row.id] ? t('env.concealSecret') : t('env.revealSecret')"
+                            :title="revealedSecrets[row.id] ? t('env.concealSecret') : t('env.revealSecret')"
+                            :data-testid="`env-global-${section.id}-secret-toggle`" @click="toggleSecret(row.id)">
+                            <EyeInvisibleOutlined v-if="revealedSecrets[row.id]" /><EyeOutlined v-else />
+                          </button>
+                        </div>
+                      </td>
+                      <td class="note-cell">
+                        <span v-if="!row.key.trim()" class="note-warn">{{ t("env.blankKeyHint") }}</span>
+                        <span v-else-if="row.enabled" class="note">{{ t("desktopPresentation.enabled") }}</span>
+                        <span v-else class="note-muted">{{ t("desktopPresentation.disabled") }}</span>
                       </td>
                       <td class="action-cell">
                         <a-button type="text" size="small" danger :disabled="environmentReadOnly" :data-testid="`env-global-${section.id}-delete`"
@@ -533,6 +569,14 @@ function rowActions(env: EnvItem) {
                   </tbody>
                 </table>
               </div>
+              <div v-else class="table-empty-state">
+                <InboxOutlined class="empty-icon" />
+                <p>{{ t("env.noParams") }}</p>
+              </div>
+              <button type="button" class="row-add" :disabled="environmentReadOnly" :data-testid="`env-global-${section.id}-add`"
+                @click="addParameter(section.rows)">
+                <PlusOutlined /> {{ t("env.addRow") }}
+              </button>
             </section>
           </div>
 
@@ -540,7 +584,7 @@ function rowActions(env: EnvItem) {
             <section v-if="environmentDraft" class="table-section">
               <div class="section-head"><h2 id="env-module-urls-title">{{ t("env.baseUrls") }}</h2></div>
               <div v-if="collections.length" class="table-scroll" role="region" aria-labelledby="env-module-urls-title" tabindex="0">
-                <table class="config-table" data-testid="env-baseurls-table">
+                <table class="config-table baseurl-table" data-testid="env-baseurls-table">
                   <thead><tr><th scope="col" class="name-cell">{{ t("env.module") }}</th><th scope="col">{{ t("env.baseUrl") }}</th></tr></thead>
                   <tbody>
                     <tr v-for="item in collections" :key="item.id">
@@ -558,29 +602,43 @@ function rowActions(env: EnvItem) {
                   </tbody>
                 </table>
               </div>
-              <p v-else class="empty-copy">{{ t("env.noCollections") }}</p>
+              <div v-else class="table-empty-state">
+                <InboxOutlined class="empty-icon" />
+                <p>{{ t("env.noCollections") }}</p>
+              </div>
             </section>
             <section class="table-section">
               <div class="section-head" v-if="environmentDraft || variableRows.length">
                 <h2 id="env-variable-title">{{ t(environmentDraft ? "env.envVars" : "env.globalVars") }}</h2>
-                <a-button
-                  size="small" type="text" :disabled="environmentReadOnly" :data-testid="`${variableTestPrefix}-add`"
-                  @click="addVariable(variableRows)"
-                ><PlusOutlined /> {{ t("env.addVar") }}</a-button>
+                <span class="section-count">{{ variableRows.length }}</span>
               </div>
               <div v-if="variableRows.length" class="table-scroll" role="region" aria-labelledby="env-variable-title" tabindex="0">
                 <table class="config-table" :data-testid="`${variableTestPrefix}-table`">
-                  <thead><tr><th scope="col" class="name-cell">{{ t("env.varName") }}</th><th scope="col">{{ t("env.varValue") }}</th>
+                  <thead><tr><th scope="col" class="name-cell">{{ t("env.varName") }}</th><th scope="col" class="value-cell">{{ t("env.varValue") }}</th>
+                    <th scope="col" class="note-cell">{{ t("testing.description") }}</th>
                     <th scope="col" class="action-cell"><span class="visually-hidden">{{ t("env.actions") }}</span></th></tr></thead>
                   <tbody>
                     <tr v-for="(row, index) in variableRows" :key="row.id" :data-row-id="row.id">
-                      <td>
+                      <td class="key-cell">
                         <a-input v-model:value="row.key" :aria-label="t('env.varName')" :disabled="environmentReadOnly"
                           :data-testid="`${variableTestPrefix}-key`" :placeholder="t('env.varName')" />
                       </td>
-                      <td>
-                        <a-input v-model:value="row.value" :aria-label="t('env.varValue')" :disabled="environmentReadOnly"
-                          :data-testid="`${variableTestPrefix}-value`" :placeholder="t('env.varValue')" />
+                      <td class="value-cell">
+                        <div class="value-box">
+                          <a-input v-model:value="row.value" :aria-label="t('env.varValue')" :disabled="environmentReadOnly"
+                            :type="secretInputType(row)" :data-testid="`${variableTestPrefix}-value`" :placeholder="t('env.varValue')" />
+                          <button v-if="isSecretRow(row)" type="button" class="secret-toggle"
+                            :aria-label="revealedSecrets[row.id] ? t('env.concealSecret') : t('env.revealSecret')"
+                            :title="revealedSecrets[row.id] ? t('env.concealSecret') : t('env.revealSecret')"
+                            :data-testid="`${variableTestPrefix}-secret-toggle`" @click="toggleSecret(row.id)">
+                            <EyeInvisibleOutlined v-if="revealedSecrets[row.id]" /><EyeOutlined v-else />
+                          </button>
+                        </div>
+                      </td>
+                      <td class="note-cell">
+                        <span v-if="!row.key.trim()" class="note-warn">{{ t("env.blankKeyHint") }}</span>
+                        <span v-else-if="isSecretRow(row)" class="secret-badge">{{ t("testing.sensitive") }}</span>
+                        <span v-else class="note-muted">—</span>
                       </td>
                       <td class="action-cell">
                         <a-button type="text" size="small" danger :disabled="environmentReadOnly" :data-testid="`${variableTestPrefix}-delete`"
@@ -590,12 +648,14 @@ function rowActions(env: EnvItem) {
                   </tbody>
                 </table>
               </div>
-              <div v-else class="variables-empty">
+              <div v-else class="table-empty-state">
+                <InboxOutlined class="empty-icon" />
                 <p>{{ t(environmentDraft ? "env.noVariables" : "env.noGlobalVariables") }}</p>
-                <a-button v-if="!environmentDraft" size="small" :disabled="environmentReadOnly" data-testid="env-global-var-add" @click="addVariable(variableRows)">
-                  <PlusOutlined /> {{ t("env.addVar") }}
-                </a-button>
               </div>
+              <button type="button" class="row-add" :disabled="environmentReadOnly" :data-testid="`${variableTestPrefix}-add`"
+                @click="addVariable(variableRows)">
+                <PlusOutlined /> {{ t("env.addRow") }}
+              </button>
             </section>
           </div>
         </template>
@@ -623,117 +683,274 @@ function rowActions(env: EnvItem) {
   min-width: 0;
   height: 100%;
   box-sizing: border-box;
-  font-size: 13px;
-  background: var(--panel);
+  font-size: var(--font-size-md);
+  background: var(--workbench-background);
   container-type: inline-size;
 }
 .layout { display: flex; gap: 12px; height: 100%; min-height: 0; }
 .side, .detail {
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
   overflow: auto;
 }
 .side {
   box-sizing: border-box;
-  flex: 0 0 205px;
-  padding: 10px;
-  background: var(--workbench-form-navigation);
+  flex: 0 0 216px;
+  padding: 10px 8px 12px;
 }
-.side-heading { margin: 0; padding: 4px 6px; font-size: 15px; }
-.environment-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  margin: 8px 0 3px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+.side-group + .side-group { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--divider); }
+.side-title {
+  margin: 0 0 6px;
+  padding: 0 6px;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: .02em;
 }
-.side-empty { padding: 4px 6px 4px 16px; color: var(--text-muted); }
+.side-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding-inline: 6px; }
+.side-head .side-title { margin: 0; }
 .side-item {
+  position: relative;
   display: block;
   width: 100%;
   min-width: 0;
-  min-height: 34px;
-  padding: 5px 5px 5px 16px;
+  min-height: 30px;
+  padding: 4px 8px 4px 14px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: inherit;
+  color: var(--text);
   font: inherit;
+  font-size: var(--font-size-md);
   text-align: start;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
 }
-.side-item:focus-visible { outline-offset: -2px; }
-.side-item:hover, .environment-row:hover { background: var(--hover); }
-.side-item.active, .environment-row.active {
-  background: var(--workbench-form-selected);
+.side-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tab-item:hover { background: var(--hover); }
+.tab-item.active {
+  background: var(--accent-weak);
   color: var(--accent);
   font-weight: 600;
 }
-.environment-row { display: flex; align-items: center; gap: 4px; border-radius: 6px; padding-inline-end: 3px; }
+.tab-item.active::before,
+.environment-row.active::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 16px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
+}
+.environment-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-sm);
+}
+.environment-row:hover { background: var(--hover); }
+.environment-row.active { background: var(--accent-weak); }
+.environment-row.active .env-item { color: var(--accent); font-weight: 600; }
+.env-item { flex: 1; }
 .environment-menu { opacity: 0; pointer-events: none; }
 .environment-row:hover .environment-menu, .environment-row:focus-within .environment-menu,
 .environment-menu[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .environment-menu { opacity: 1; pointer-events: auto; } }
+.side-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px 2px 0;
+  padding: 12px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.side-empty p { margin: 0; }
+.side-empty-icon { font-size: 18px; color: var(--text-subtle); }
+.side-empty-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std);
+}
+.side-empty-action:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-weak); }
+.side-empty-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.side-empty-action:disabled { opacity: .5; cursor: not-allowed; }
 
 .detail {
   flex: 1;
   min-height: 0;
   padding: 0 20px 20px;
-  background: var(--bg);
 }
 .pane-head {
   position: sticky;
   top: 0;
-  z-index: 1;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--border);
+  z-index: 2;
+  padding: 14px 0 12px;
+  border-bottom: 1px solid var(--divider);
   background: var(--bg);
 }
-.pane-context { margin: 0 0 6px; color: var(--text-muted); overflow-wrap: anywhere; }
+.pane-context { margin: 0 0 4px; color: var(--text-muted); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 .pane-summary, .pane-actions, .section-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.pane-summary, .section-head { justify-content: space-between; }
-.pane-title { margin: 0; font-size: 22px; line-height: 1.4; overflow-wrap: anywhere; }
+.pane-summary { justify-content: space-between; }
+.pane-title { margin: 0; font-size: var(--font-size-xl); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .pane-actions { margin-inline-start: auto; }
-.save-status { color: var(--text-muted); }
+.save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+.save-status.dirty { background: var(--warn-weak); color: var(--warn); }
 .save-status.dirty::before {
   content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-inline-end: 6px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--workbench-form-pending);
+  background: currentColor;
 }
-.save-status.saved { color: var(--pass); }
-.failure { margin: 8px 0 0; color: var(--fail); overflow-wrap: anywhere; }
-.pane-body { display: flex; flex-direction: column; gap: 22px; padding-top: 15px; }
+.save-status.saved { background: var(--pass-weak); color: var(--pass); }
+.failure { margin: 8px 0 0; color: var(--fail); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.pane-body { display: flex; flex-direction: column; gap: 20px; padding-top: 16px; }
+.table-section { display: flex; flex-direction: column; }
 .section-head { margin-bottom: 8px; }
-.section-head h2 { margin: 0; font-weight: 600; font-size: 16px; }
+.section-head h2 { margin: 0; font-weight: 600; font-size: var(--font-size-lg); }
+.section-count { color: var(--text-muted); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
 .table-scroll {
   overflow: auto;
-  scrollbar-color: var(--text-muted) var(--bg);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
 }
 .table-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.config-table { width: 100%; min-width: 380px; table-layout: fixed; border-collapse: collapse; }
-.config-table th, .config-table td { padding: 5px 10px; text-align: start; }
-.config-table thead th { background: var(--workbench-form-table-head); white-space: nowrap; }
-.config-table tbody tr { border-top: 1px solid var(--border); }
+.config-table { width: 100%; min-width: 520px; table-layout: fixed; border-collapse: collapse; }
+.config-table th, .config-table td { padding: 4px 10px; text-align: start; vertical-align: middle; }
+.config-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--workbench-form-table-head);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+.config-table tbody tr + tr { border-top: 1px solid var(--divider); }
+.config-table tbody tr:hover { background: var(--hover); }
 .config-table tbody th { font-weight: 400; }
-.config-table .name-cell { width: 32%; }
-.config-table .enabled-cell { width: 64px; text-align: center; }
-.config-table .action-cell { width: 48px; text-align: center; padding-inline: 4px; }
+.config-table .name-cell { width: 28%; }
+.config-table .enabled-cell { width: 56px; text-align: center; }
+.config-table .value-cell { width: 30%; }
+.config-table .note-cell { width: 22%; }
+.config-table .action-cell { width: 44px; text-align: center; padding-inline: 4px; }
+.baseurl-table { min-width: 360px; }
+.baseurl-table tbody tr { transition: background-color var(--dur-fast) var(--ease-std); }
+.baseurl-table tbody tr:focus-within { background: var(--accent-weak); }
+.baseurl-table tbody tr:focus-within > :first-child { box-shadow: inset 3px 0 var(--accent); }
 .module-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .config-table :deep(.ant-input) { min-width: 0; width: 100%; }
-.empty-copy, .config-table .table-empty { color: var(--text-muted); padding: 10px; }
-.variables-empty { text-align: center; padding: 24px 10px; color: var(--text-muted); }
+.key-cell :deep(.ant-input), .value-cell :deep(.ant-input) {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+.value-box { display: flex; align-items: center; gap: 4px; }
+.value-box :deep(.ant-input), .value-box :deep(.ant-input-affix-wrapper) { flex: 1 1 auto; min-width: 0; }
+.secret-toggle {
+  flex: none;
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
+}
+.secret-toggle:hover { background: var(--hover); color: var(--accent); }
+.secret-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.note-cell { color: var(--text-muted); font-size: var(--font-size-sm); }
+.note { color: var(--text-muted); }
+.note-muted { color: var(--text-subtle); }
+.note-warn { color: var(--warn); }
+.secret-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--warn-weak);
+  color: var(--warn);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+.table-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 22px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+  color: var(--text-muted);
+  text-align: center;
+}
+.table-empty-state p { margin: 0; }
+.empty-icon { font-size: 20px; color: var(--text-subtle); }
+.row-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  margin-top: 8px;
+  padding: 4px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std);
+}
+.row-add:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-weak); color: var(--accent); }
+.row-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row-add:disabled { opacity: .5; cursor: not-allowed; }
 .parent-select { margin-top: 8px; width: 100%; }
 .visually-hidden {
   position: absolute;
@@ -744,13 +961,13 @@ function rowActions(env: EnvItem) {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-@container (max-width: 620px) {
+@container (max-width: 720px) {
   .layout { flex-direction: column; gap: 8px; }
-  .side { flex: none; max-height: min(170px, 35vh); }
+  .side { flex: none; max-height: min(190px, 38vh); }
   .detail { padding-inline: 12px; }
 }
-@container (max-width: 400px) {
+@container (max-width: 460px) {
   .pane-actions { margin-inline-start: 0; }
-  .config-table { min-width: 340px; }
+  .config-table { min-width: 420px; }
 }
 </style>

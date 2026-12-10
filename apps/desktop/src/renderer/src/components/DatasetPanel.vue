@@ -136,7 +136,9 @@ function download() {
 <template>
   <section class="dataset-panel asset-detail" data-testid="dataset-panel">
     <header v-if="dataset" class="asset-heading">
-      <h2>{{ dataset.name }}</h2><span class="saved-state">{{ t(testing.dirty ? 'testing.unsaved' : 'testAssets.saved') }}</span>
+      <h2>{{ dataset.name }}</h2>
+      <span class="saved-state" :data-tone="testing.dirty ? 'dirty' : 'saved'">{{ t(testing.dirty ? 'testing.unsaved' : 'testAssets.saved') }}</span>
+      <span class="region-count">{{ t('testAssets.rowCount', { rows: dataset.rows.length, columns: dataset.columns.length }) }}</span>
       <div class="asset-actions"><button class="primary" data-testid="dataset-save" :disabled="testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0 || (!!error && !errorIsTyped)"
         @click="attempt(() => testing.save())">{{ t('testAssets.saveDataset') }}</button>
         <ActionMenu test-id="dataset-more" :label="t('requestWorkbench.more')" :items="[
@@ -146,12 +148,17 @@ function download() {
       </div>
     </header>
     <p v-if="error || testing.error" class="error" role="alert">{{ testing.saveFailure ? t(`diskRefresh.error.${testing.saveFailure.reason}`) : error || (testing.error === "workbenchPosition.unavailable" ? t(testing.error) : testing.error) }}</p>
-    <div v-if="!dataset" class="empty-state"><FileOutlined /><h2>{{ t('testAssets.pickDataset') }}</h2><p>{{ t('testAssets.chooseDataset') }}</p></div>
+    <div v-if="!dataset" class="empty-state">
+      <FileOutlined />
+      <h2>{{ t('testAssets.pickDataset') }}</h2>
+      <p>{{ t('testAssets.chooseDataset') }}</p>
+      <button v-if="!testing.readOnly" class="primary empty-action" data-testid="dataset-create" @click="attempt(() => testing.newDataset(t('testing.newDataset')))"><PlusOutlined /> {{ t('testing.newDataset') }}</button>
+    </div>
     <div v-else class="editor-scroll">
       <div class="form-card"><label>{{ t('testing.name') }}<input :value="dataset.name" :disabled="testing.readOnly" data-testid="dataset-name" @input="field('name', ($event.target as HTMLInputElement).value)" /></label>
       <label>{{ t('testing.description') }}<input :value="dataset.description" :disabled="testing.readOnly" @input="field('description', ($event.target as HTMLInputElement).value)" /></label>
       </div><div class="form-card data-table">
-      <div class="section-heading"><h3>{{ t('testingUi.dataTable') }}</h3><button :disabled="testing.readOnly || dataset.rows.length >= 10000" @click="addRow"><PlusOutlined /> {{ t('testing.addRow') }}</button></div>
+      <div class="section-heading"><div class="section-title"><h3>{{ t('testingUi.dataTable') }}</h3><span class="section-count">{{ dataset.rows.length }} {{ t('testing.rows') }}</span></div><button :disabled="testing.readOnly || dataset.rows.length >= 10000" @click="addRow"><PlusOutlined /> {{ t('testing.addRow') }}</button></div>
       <div v-if="manageColumns || !dataset.columns.length" class="column-editor"><label>{{ t('testing.columns') }}<textarea :aria-label="t('testing.columns')" v-model="columns" :disabled="testing.readOnly" rows="2" /></label><button :disabled="testing.readOnly" @click="applyColumns">{{ t('testing.applyColumns') }}</button></div>
       <div class="table-scroll"><table><thead><tr><th>{{ t('testAssets.row') }}</th><th v-for="column in dataset.columns" :key="column">{{ column }}<small>{{ t('testAssets.types.' + (columnKinds.get(column) ?? 'missing')) }}</small></th><th>{{ t('testingUi.actions') }}</th></tr></thead><tbody>
         <tr v-for="(row,index) in rows" :key="page * 100 + index" data-testid="dataset-row"><th>{{ page * 100 + index + 1 }}</th><td v-for="column in dataset.columns" :key="column"><div class="typed-cell">
@@ -179,23 +186,32 @@ function download() {
 <style scoped>
 
 .toolbar{display:flex;align-items:center;gap:10px;flex:none;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--border)}.toolbar strong{flex:1;font-size:17px;min-width:90px}.dirty-badge{color:var(--text-muted);background:var(--subtle);border:1px solid var(--border);border-radius:20px;padding:3px 9px;font-size:12px}
-.editor-scroll{flex:1;min-height:100px;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:2px}.form-card{flex:none;min-width:0;padding:16px;background:var(--bg);border:1px solid var(--border);border-radius:10px;box-shadow:var(--panel-shadow)}h3{font-size:14px;margin:0 0 14px;color:var(--text)}.form-card>label{margin:10px 0}label{display:flex;gap:10px;align-items:center;font-size:13px;min-width:0}label input:not([type=checkbox]){flex:1;min-width:0}input,textarea,select{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--control-radius);padding:7px 9px;box-sizing:border-box;font:inherit;max-width:100%}textarea{width:100%;font-family:ui-monospace,monospace;resize:vertical}select[multiple]{min-width:180px}input[type=checkbox]{accent-color:var(--accent);flex:none}button{color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:var(--control-radius);padding:7px 12px;min-height:32px;cursor:pointer;font:inherit;white-space:nowrap}button:hover:not(:disabled){border-color:var(--accent);background:var(--active-weak)}button.primary{color:var(--accent);background:var(--active-weak);border-color:var(--accent);font-weight:600}button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:default}summary{cursor:pointer;font-weight:600;padding:8px 0;overflow-wrap:anywhere}details[open]>summary{margin-bottom:10px}.hint{color:var(--text-muted);font-size:12px;line-height:1.6;margin:8px 0}.error{color:var(--fail);overflow-wrap:anywhere;margin:0}.empty-state{color:var(--text-muted);text-align:center;padding:40px 12px}.table-scroll{overflow:auto;max-width:100%;max-height:45vh;flex:none;border:1px solid var(--border);border-radius:8px;margin:10px 0}table{border-collapse:separate;border-spacing:0;min-width:100%;font-size:12px}th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--border);vertical-align:top}thead th{position:sticky;top:0;background:var(--subtle);z-index:1;white-space:nowrap;color:var(--text-muted);font-weight:600}tbody tr:last-child>*{border-bottom:0}tbody tr:hover{background:var(--hover)}tbody th{font-weight:500}td{overflow-wrap:anywhere}p{line-height:1.6}
-.dataset-panel{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:16px;box-sizing:border-box;gap:12px;background:var(--panel);color:var(--text)}.pagination,.exchange-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.pagination{font-size:12px;color:var(--text-muted)}.exchange-controls{margin:8px 0 12px}.exchange-controls input{min-width:0;flex:1}.exchange>button{margin:8px 8px 0 0}.icon-button{padding:4px 10px;font-size:18px}td input{min-width:160px;width:100%}.import-table code{display:block;min-width:110px;max-width:360px;max-height:160px;overflow:auto;white-space:pre;font:12px/1.6 ui-monospace,monospace}.exchange>p{font-size:12px}@media(max-width:650px){.dataset-panel{padding:10px}.form-card{padding:12px}.form-card>label{align-items:stretch;flex-direction:column}.exchange-controls{align-items:stretch;flex-direction:column}}
+.editor-scroll{flex:1;min-height:100px;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:2px}.form-card{flex:none;min-width:0;padding:16px;background:var(--bg);border:1px solid var(--border);border-radius:10px;box-shadow:var(--panel-shadow)}h3{font-size:14px;margin:0 0 14px;color:var(--text)}.form-card>label{margin:10px 0}label{display:flex;gap:10px;align-items:center;font-size:13px;min-width:0}label input:not([type=checkbox]){flex:1;min-width:0}input,textarea,select{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--control-radius);padding:7px 9px;box-sizing:border-box;font:inherit;max-width:100%}textarea{width:100%;font-family:var(--font-mono);resize:vertical}select[multiple]{min-width:180px}input[type=checkbox]{accent-color:var(--accent);flex:none}button{color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:var(--control-radius);padding:7px 12px;min-height:32px;cursor:pointer;font:inherit;white-space:nowrap}button:hover:not(:disabled){border-color:var(--accent);background:var(--active-weak)}button.primary{color:var(--accent);background:var(--active-weak);border-color:var(--accent);font-weight:600}button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:default}summary{cursor:pointer;font-weight:600;padding:8px 0;overflow-wrap:anywhere}details[open]>summary{margin-bottom:10px}.hint{color:var(--text-muted);font-size:12px;line-height:1.6;margin:8px 0}.error{color:var(--fail);overflow-wrap:anywhere;margin:0}.empty-state{color:var(--text-muted);text-align:center;padding:40px 12px}.table-scroll{overflow:auto;max-width:100%;max-height:45vh;flex:none;border:1px solid var(--border);border-radius:var(--radius-md);margin:10px 0}table{border-collapse:separate;border-spacing:0;min-width:100%;font-size:12px}th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--border);vertical-align:top}thead th{position:sticky;top:0;background:var(--subtle);z-index:1;white-space:nowrap;color:var(--text-muted);font-weight:600}tbody tr:last-child>*{border-bottom:0}tbody tr:hover{background:var(--hover)}tbody th{font-weight:500}td{overflow-wrap:anywhere}p{line-height:1.6}
+.dataset-panel{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:16px;box-sizing:border-box;gap:12px;background:var(--panel);color:var(--text)}.pagination,.exchange-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.pagination{font-size:12px;color:var(--text-muted)}.exchange-controls{margin:8px 0 12px}.exchange-controls input{min-width:0;flex:1}.exchange>button{margin:8px 8px 0 0}.icon-button{padding:4px 10px;font-size:18px}td input{min-width:160px;width:100%}.import-table code{display:block;min-width:110px;max-width:360px;max-height:160px;overflow:auto;white-space:pre;font:12px/1.6 var(--font-mono)}.exchange>p{font-size:12px}@media(max-width:650px){.dataset-panel{padding:10px}.form-card{padding:12px}.form-card>label{align-items:stretch;flex-direction:column}.exchange-controls{align-items:stretch;flex-direction:column}}
 </style>
 <style scoped src="../styles/testing-assets.css"></style>
 <style scoped>
 .dataset-panel { height:auto; min-height:100%; background:var(--bg); overflow:visible; }
 .editor-scroll { flex:none; min-height:0; overflow:visible; }
-.data-table { border-top:1px solid var(--border)!important; padding-top:9px!important; }
+.data-table { padding-top:12px; }
 th small { display:block; color:var(--text-muted); font-weight:400; }
 .typed-cell { display:flex; align-items:center; min-width:122px; position:relative; }
 .typed-cell input { width:100%; min-width:122px; }
 .typed-cell select { position:absolute; inset-inline-end:0; width:22px; opacity:0; padding-inline:0; }
 .typed-cell:hover select, .typed-cell:focus-within select { opacity:1; }
-.table-scroll table { width:100%; border-collapse:collapse; }
-.table-scroll th,.table-scroll td { border:1px solid var(--border); padding:3px 7px; }
-.typed-cell input { padding:3px 7px; height:25px; line-height:18px; }
-.data-table .icon-button { min-height:0; height:24px; padding:0 6px; }
-.table-scroll th { text-align:left; background:var(--subtle); }
+.table-scroll table { width:100%; }
+.typed-cell input { padding:2px 7px; height:24px; line-height:18px; }
+.data-table .icon-button { min-height:0; height:24px; padding:0 6px; color:var(--text-muted); background:transparent; border-color:transparent; box-shadow:none; }
+.data-table .icon-button:hover:not(:disabled) { background:var(--hover); border-color:var(--border); color:var(--fail); }
 .column-editor { margin:6px 0; }
+.column-editor label { display:grid; grid-template-columns:minmax(54px,auto) minmax(0,1fr); gap:12px; align-items:start; }
+/* 分区标题：小号分组标签 + 行数 + 批量动作 */
+.section-title { display:flex; align-items:center; gap:8px; min-width:0; }
+.section-count { font-size:var(--font-size-xs); font-weight:500; font-variant-numeric:tabular-nums; color:var(--text-muted); background:var(--subtle); border:1px solid var(--border); border-radius:var(--radius-full); padding:0 7px; line-height:1.7; }
+.asset-detail .section-heading button { display:inline-flex; align-items:center; gap:4px; }
+/* 单元格类型选择：悬停 / 聚焦才显形，保持表格可扫读 */
+.typed-cell select { transition:opacity var(--dur-fast) var(--ease-std); }
+/* 导入 / 导出为次级折叠区，原始内容保持原样可查 */
+.import-table code { font-family:var(--font-mono); font-size:var(--font-size-xs); color:var(--text-secondary); background:var(--subtle); border-radius:var(--radius-xs); padding:1px 4px; }
+.empty-action { display:inline-flex; align-items:center; gap:4px; margin-top:14px; }
 </style>

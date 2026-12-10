@@ -104,6 +104,22 @@ const selectedRun = computed(() => props.debug && selected.value && props.debug.
 const busy = computed(() => !!(requestTabState.value ? requestTabState.value.sending || requestTabState.value.starting
   : props.debug?.sending || props.debug?.starting));
 const runReason = computed(() => selected.value ? unavailableRunReason(selected.value) : "");
+// 保存状态徽标：未保存 / 保存中，直接呈现在标题行。
+const saveState = computed(() => {
+  if (savingCurrent.value) return { tone: "busy", text: t("localStressDraft.saving") };
+  if (props.editor.dirty) return { tone: "warn", text: t("testing.unsaved") };
+  return null;
+});
+// 断言执行结果（只读展示数据）：取自当前用例最近一次运行采集到的证据。
+const assertionResults = computed(() => {
+  const rows: { id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string }[] = [];
+  for (const outcome of selectedRun.value?.result?.outcomes ?? []) {
+    for (const item of outcome.evidence?.assertions ?? []) {
+      rows.push({ id: item.id.text, pass: item.pass, message: item.message.text, actual: item.actual?.text, expected: item.expected?.text, differencePath: item.differencePath?.text });
+    }
+  }
+  return rows;
+});
 
 function identityOf(testCase: TestCase): CaseIdentity {
   return { caseId: testCase.id, scope: testCase.scope };
@@ -394,6 +410,7 @@ function removeOp(kind: "pre" | "post", index: number) {
         >
           {{ t("case.remove") }}
         </a-button>
+        <span v-if="saveState" class="status-chip" :class="`is-${saveState.tone}`">{{ saveState.text }}</span>
         <a-button size="small" type="primary" data-testid="case-save" :disabled="readOnly || refreshingDisk || diskCaseBlocked || savingCurrent" @click="saveCases">{{ t("case.save") }}</a-button>
       </div>
 
@@ -464,6 +481,7 @@ function removeOp(kind: "pre" | "post", index: number) {
         <p class="interface-path" :title="interfacePath">{{ editor.api.contract.metadata.name }}  /  {{ selected.name }}</p>
         <div class="interface-summary">
           <h2>{{ selected.name }}</h2>
+          <span v-if="saveState" class="status-chip" :class="`is-${saveState.tone}`">{{ saveState.text }}</span>
           <div class="toolbar case-toolbar">
             <a-button v-if="selectedRun && (selectedRun.result || selectedRun.error)" size="small" data-testid="case-show-result" @click="emit('show-result')">
               {{ t("testWorkbench.showResult") }}
@@ -507,13 +525,17 @@ function removeOp(kind: "pre" | "post", index: number) {
         </label>
       </div>
       <template v-if="selected">
-        <section class="case-card case-data"><h3 v-if="!workbench">{{ t('testPresentation.caseSettings') }}</h3>
+        <section class="case-card group-card case-data">
+        <div class="group-head"><h3 class="group-title">{{ t('testPresentation.caseSettings') }}</h3></div>
+        <div class="group-body case-data-body">
         <label>{{ t(workbench ? 'testPresentation.tags' : 'testing.tags') }}<a-input :title="t('testing.tags')" :value="selected.tags?.join(', ')" :disabled="readOnly" @update:value="value => setTags(value ?? '')" /></label>
         <label>{{ t('testing.caseData') }}<select :value="!selected.dataDriver ? 'none' : selectedDatasetId ?? 'file'" :disabled="readOnly" @change="dataDriver(($event.target as HTMLSelectElement).value)"><option value="none">{{ t('testing.none') }}</option><option value="file">{{ t('testing.externalFile') }}</option><option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }}</option><option v-if="selectedDatasetId && !datasets?.some(item => item.id === selectedDatasetId)" :value="selectedDatasetId">{{ selectedDatasetId }}</option></select></label>
-        <div v-if="selected.dataDriver && !('kind' in selected.dataDriver)"><input :value="selected.dataDriver.sourcePath" :disabled="readOnly" :aria-label="t('testing.externalFile')" @input="fileDriver('sourcePath',($event.target as HTMLInputElement).value)" /><select :value="selected.dataDriver.format" :disabled="readOnly" @change="fileDriver('format',($event.target as HTMLSelectElement).value)"><option>csv</option><option>json</option></select><p class="note">{{ t('testing.externalFileHint') }}</p></div>
+        <div v-if="selected.dataDriver && !('kind' in selected.dataDriver)" class="case-data-file"><input :value="selected.dataDriver.sourcePath" :disabled="readOnly" :aria-label="t('testing.externalFile')" @input="fileDriver('sourcePath',($event.target as HTMLInputElement).value)" /><select :value="selected.dataDriver.format" :disabled="readOnly" @change="fileDriver('format',($event.target as HTMLSelectElement).value)"><option>csv</option><option>json</option></select><p class="note">{{ t('testing.externalFileHint') }}</p></div>
+        </div>
         </section>
-        <details :key="contextKey + selected.id" :open="!workbench || !!selected.requestOverride" class="case-card case-request-override" data-testid="case-request-override">
-          <summary><strong>{{ t("debugLoop.caseRequest") }}</strong><label @click.stop><input type="checkbox" :checked="!selected.requestOverride" :disabled="readOnly" @change="($event.target as HTMLInputElement).checked ? inheritDefaultRequest() : copyDefaultRequest()" />{{ t("debugLoop.inheritRequest") }}</label></summary>
+        <details :key="contextKey + selected.id" :open="!workbench || !!selected.requestOverride" class="case-card group-card case-request-override" data-testid="case-request-override">
+          <summary class="group-head"><span class="group-title">{{ t("debugLoop.caseRequest") }}</span><span class="group-tail"><span v-if="overrideError" class="status-chip is-fail">{{ t("testWorkbench.fixValidation") }}</span><label @click.stop><input type="checkbox" :checked="!selected.requestOverride" :disabled="readOnly" @change="($event.target as HTMLInputElement).checked ? inheritDefaultRequest() : copyDefaultRequest()" />{{ t("debugLoop.inheritRequest") }}</label></span></summary>
+          <div class="group-body">
           <div class="override-toolbar">
             <span data-testid="case-request-mode">{{ selected.requestOverride ? t("debugLoop.requestOverride") : t("debugLoop.inheritRequest") }}</span>
             <a-button v-if="debug" size="small" :disabled="readOnly" data-testid="case-apply-debug-draft" @click="applyCurrentDebugDraft">{{ t("debugLoop.applyDebugDraft") }}</a-button>
@@ -523,11 +545,13 @@ function removeOp(kind: "pre" | "post", index: number) {
           <a-textarea v-if="selected.requestOverride" :value="overrideJson" :disabled="readOnly" :rows="8"
             :aria-label="t('debugLoop.caseRequest')" data-testid="case-request-override-json" @update:value="updateRequestOverride" />
           <span v-if="overrideError" class="override-error" role="alert" data-testid="case-request-override-error">{{ overrideError }}</span>
+          </div>
         </details>
-        <section class="case-card">
-        <div class="assertion-toolbar">
-        <h3 class="section-title">{{ t("case.assertions") }}</h3>
-        <a-button size="small" data-testid="assert-add" :disabled="readOnly || selected.assertions.length >= 256" @click="addAssertion"><PlusOutlined /> {{ t("case.addAssert") }}</a-button>
+        <section class="case-card group-card assertion-group">
+        <div class="group-head">
+        <h3 class="group-title">{{ t("case.assertions") }}</h3>
+        <span class="group-count">{{ selected.assertions.length }}</span>
+        <span v-if="assertionError" class="status-chip is-fail">{{ t("testWorkbench.fixValidation") }}</span>
         <a-button v-if="ai" size="small" :disabled="readOnly || ai.suggestLoading || (assertionBasis === 'observation' && !observedBasis)" data-testid="ai-suggest-assertions" @click="ai.prepareAssertions({ caseId: selected.id, scope: selected.scope }, assertionBasis === 'observation' ? observedBasis : { kind: 'contract' })"><ThunderboltOutlined /> {{ t('ai.suggestAssertions') }}</a-button>
         <details v-if="ai" class="basis-options">
           <summary :title="t('ai.basis')" :aria-label="t('ai.basis')"><EllipsisOutlined /></summary>
@@ -539,19 +563,23 @@ function removeOp(kind: "pre" | "post", index: number) {
           </label>
         </details>
         </div>
-        <p v-if="ai?.assertionObservation">{{ t('ai.selectedObservationRow', { index: ai.assertionObservation.basis.caseIndex + 1 }) }}</p>
-        <AssertionEditor :key="`${editor.activeKey}:${selected.id}:${selected.scope}:assertions`" :workbench="workbench" :assertions="selected.assertions" :read-only="readOnly" :operators="operators" @validity="message => assertionError = message" />
+        <p v-if="ai?.assertionObservation" class="group-note">{{ t('ai.selectedObservationRow', { index: ai.assertionObservation.basis.caseIndex + 1 }) }}</p>
+        <div class="group-body">
+        <AssertionEditor :key="`${editor.activeKey}:${selected.id}:${selected.scope}:assertions`" :workbench="workbench" :assertions="selected.assertions" :read-only="readOnly" :operators="operators" :results="assertionResults" :can-add="selected.assertions.length < 256" @add="addAssertion" @validity="message => assertionError = message" />
+        </div>
         </section>
-        <details :open="!workbench" class="case-card extraction-card">
-        <summary>{{ t('testing.extractions') }}</summary>
+        <details :open="!workbench" class="case-card group-card extraction-card">
+        <summary class="group-head"><span class="group-title">{{ t('testing.extractions') }}</span><span class="group-count">{{ selected.extractors?.length ?? 0 }}</span></summary>
+        <div class="group-body">
         <ExtractionEditor :key="`${editor.activeKey}:${selected.id}:${selected.scope}:extractions`" :items="selected.extractors ?? (selected.extractors = [])" :read-only="readOnly" @validity="message => extractionError = message" />
+        </div>
         </details>
         <p v-if="assertionError || extractionError" class="override-error" role="alert">{{ assertionError || extractionError }}</p>
 
         <!-- M10：前置/后置操作（有序脚本操作列表；legacy preScript/postScript 保留只读迁移提示） -->
         <div class="scripts">
-          <details :open="workbench ? undefined : true" class="case-card script-row">
-            <summary>{{ t("container.preOperations") }} <span>{{ t("testWorkbench.operationCount", selected.preOperations?.length ?? 0) }}</span></summary>
+          <details :open="workbench ? undefined : true" class="case-card group-card script-row">
+            <summary class="group-head"><span class="group-title">{{ t("container.preOperations") }}</span><span class="group-count">{{ t("testWorkbench.operationCount", selected.preOperations?.length ?? 0) }}</span></summary>
             <div class="ops-list" data-testid="case-pre-ops">
               <div v-for="(op, index) in selected.preOperations ?? []" :key="op.id" class="op-row">
                 <div class="op-btns">
@@ -564,8 +592,8 @@ function removeOp(kind: "pre" | "post", index: number) {
               <a-button size="small" data-testid="case-pre-op-add" :disabled="readOnly" @click="addOp('pre')">{{ t("container.addOperation") }}</a-button>
             </div>
           </details>
-          <details :open="workbench ? undefined : true" class="case-card script-row">
-            <summary>{{ t("container.postOperations") }} <span>{{ t("testWorkbench.operationCount", selected.postOperations?.length ?? 0) }}</span></summary>
+          <details :open="workbench ? undefined : true" class="case-card group-card script-row">
+            <summary class="group-head"><span class="group-title">{{ t("container.postOperations") }}</span><span class="group-count">{{ t("testWorkbench.operationCount", selected.postOperations?.length ?? 0) }}</span></summary>
             <div class="ops-list" data-testid="case-post-ops">
               <div v-for="(op, index) in selected.postOperations ?? []" :key="op.id" class="op-row">
                 <div class="op-btns">
@@ -598,13 +626,26 @@ function removeOp(kind: "pre" | "post", index: number) {
 .case-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
 .case-row.active { border-color: var(--accent); background: var(--active-weak); }
 .case-name { flex: 1 1 180px; min-width: 0; }.scope-select { width: 140px; max-width: 100%; }.assert-count { min-width: 24px; text-align: center; color: var(--text-muted); }
-.case-card { min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); box-shadow: var(--panel-shadow); }
-h3, .section-title { font-size: 14px; font-weight: 600; margin: 0 0 12px; }
-.case-data { display: flex; flex-wrap: wrap; gap: 12px; }.case-data h3 { flex-basis: 100%; margin-bottom: 0; }.case-data label { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }.case-data > div { flex-basis: 100%; }
+.case-card { min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow-xs); }
+h3 { font-size: 14px; font-weight: 600; margin: 0 0 12px; }
+.group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 22px; }
+.group-title { font-size: 11px; font-weight: 600; color: var(--text-muted); margin: 0; }
+.group-count { font-size: 11px; color: var(--text-subtle); font-variant-numeric: tabular-nums; }
+.group-tail { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-start: auto; }
+.group-body { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; min-width: 0; }
+.group-note { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); }
+.status-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-full); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.status-chip.is-warn { color: var(--warn); background: var(--warn-weak); }
+.status-chip.is-busy { color: var(--info); background: var(--info-weak); }
+.status-chip.is-fail { color: var(--fail); background: var(--fail-weak); }
+.case-data-body { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 12px; }
+.case-data-body label { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.case-data-file { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr); gap: 8px 12px; align-items: center; }
+.case-data-file .note { grid-column: 1 / -1; }
 .case-request-override { display: flex; flex-direction: column; gap: 8px; }.override-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }.override-toolbar span { flex: 1 1 180px; }.override-error { display: block; color: var(--fail); overflow-wrap: anywhere; }.note { color: var(--text-muted); font-size: 12px; line-height: 1.6; }
 .scripts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; }.ops-list { display: flex; flex-direction: column; gap: 12px; min-width: 0; }.op-row { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }.op-btns { display: flex; flex-direction: column; flex: none; }.script-text { flex: 1; min-width: 0; font-family: ui-monospace, monospace; resize: vertical; }
 summary { font-weight: 600; cursor: pointer; }
-summary span { margin-inline-start: 8px; color: var(--text-muted); font-weight: 400; }
+summary .group-title { margin-inline-start: 0; }
 details[open] summary { margin-bottom: 12px; }
 
 .case-workbench { height: 100%; padding: 0; gap: 0; overflow: hidden; }
@@ -621,23 +662,23 @@ details[open] summary { margin-bottom: 12px; }
 .case-choice-name { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .case-more { opacity:0; pointer-events:none; }
 .summary-row:hover .case-more, .summary-row:focus-within .case-more, .case-more[aria-expanded="true"] { opacity:1; pointer-events:auto; }
-.case-workbench .case-editor { min-height:0; padding:10px; overflow:auto; gap:6px; }
+.case-workbench .case-editor { min-height:0; padding:10px; overflow:auto; gap:8px; }
 .test-case-head { padding:0 3px 7px; border-bottom:1px solid var(--border); }
 .empty-cases { margin:auto; text-align:center; }
 .empty-cases h2 { font-size:18px; }
 .empty-cases p { color:var(--text-muted); }
 .interface-path { margin:0 0 6px; color:var(--text-muted); overflow-wrap:anywhere; }
-.interface-summary, .case-toolbar, .assertion-toolbar, .override-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+.interface-summary, .case-toolbar, .override-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
 .interface-summary h2 { flex:1; margin:0; min-width:85px; font-size:22px; line-height:1.25; overflow-wrap:anywhere; }
 .case-toolbar { position:static; margin-inline-start:auto; padding:0; border:0; }
 .case-toolbar :deep(.ant-btn) { min-height:29px; padding-inline:10px; }
 .run-reason { color:var(--text-muted); margin:4px 0 0; font-size:12px; }
-.case-identity-fields, .case-workbench .case-data { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 16px; }
-.case-identity-fields { padding-top:5px; }
-.case-identity-fields label, .case-workbench .case-data label { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px; min-width:0; }
-.case-workbench .case-data > div { grid-column:1/-1; }
-.case-workbench .case-data { border:0; padding:0 0 6px; box-shadow:none; }
-.case-workbench .case-card:not(.case-data) { padding:6px 9px; border:1px solid var(--border); border-radius:6px; box-shadow:none; }
+.case-identity-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 16px; padding-top:5px; }
+.case-identity-fields label { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px; min-width:0; }
+.case-workbench .case-data-body { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 16px; }
+.case-workbench .case-data-body label { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px; }
+.case-workbench .case-card { padding:8px 10px; box-shadow:none; }
+.case-workbench .group-title { color:var(--text-muted); }
 .case-workbench .case-request-override { display:block; }
 .case-request-override summary { display:flex; align-items:center; justify-content:space-between; }
 .case-request-override summary label { display:flex; align-items:center; gap:4px; font-weight:400; }
@@ -647,13 +688,10 @@ details[open] summary { margin-bottom: 12px; }
 .basis-options[open] label { position:absolute; z-index:3; inset-inline-end:0; top:100%; white-space:nowrap; display:flex; align-items:center; gap:5px; padding:8px; background:var(--bg); border:1px solid var(--border); border-radius:5px; }
 .case-workbench .scripts { grid-template-columns:1fr; gap:5px; }
 .case-workbench .script-row summary span { font-size:11px; }
-.assertion-toolbar { margin-bottom:4px; }
-.assertion-toolbar .section-title { margin:0; flex:1; }
-.assertion-toolbar label { font-size:12px; }
 .extraction-card :deep(h4) { display:none; }
 @container (max-width: 600px) {
   .case-workbench .case-layout { grid-template-columns:minmax(88px,22%) minmax(0,1fr); gap:4px; }
-  .case-identity-fields, .case-workbench .case-data { grid-template-columns:minmax(0,1fr); }
+  .case-identity-fields, .case-workbench .case-data-body { grid-template-columns:minmax(0,1fr); }
   .case-workbench .case-editor { padding:7px; }
 }
 @container (max-width: 360px) {

@@ -24,6 +24,7 @@ const blocked = computed(() => !!props.disabled || !!props.savingSource || !!pro
 watch(() => form.kind, kind => { purpose.value = kind === 'git-ssh' ? 'privateKeyRef' : 'authRef'; materialValue.value = ''; });
 const materialRef = computed(() => form[purpose.value]);
 function status(refId: string, network = false) { if (!refId) return t('sync.noMaterials'); const found = props.materials.find(m => m.refId === refId && (props.scope.kind === 'online' || m.kind === (network ? 'network-profile' : 'credential'))); return `${t('sync.' + (found?.status ?? 'missing'))}${found?.version ? ' · ' + t('sync.revision') + ' ' + found.version : ''}`; }
+function statusTone(refId: string, network = false) { if (!refId) return 'is-muted'; const found = props.materials.find(m => m.refId === refId && (props.scope.kind === 'online' || m.kind === (network ? 'network-profile' : 'credential'))); return found?.status === 'available' ? 'is-pass' : found?.status === 'registered' ? 'is-info' : found?.status === 'missing' ? 'is-fail' : 'is-warn'; }
 function save() {
   if (blocked.value) return;
   const source = props.source, expected = source?.revision ?? '0', base = { formatVersion: 1, id: source?.id ?? newSourceId, revision: (BigInt(expected) + 1n).toString(), moduleId: form.moduleId, ...(form.networkProfileRef ? { networkProfileRef: form.networkProfileRef } : {}), schedule: { enabled: false, rule: source?.schedule.rule ?? { kind: 'cron', expression: '0 0 * * * *', timeZone: 'UTC', dstOverlap: 'first' } } };
@@ -55,25 +56,80 @@ async function saveMaterial(importFile = false, networkValue?: string) {
 }
 </script>
 <template>
-  <section class="sync-source-form"><h3>{{ source ? t('sync.editSource') : t('sync.newSource') }}</h3><button type="button" data-testid="sync-source-cancel" :disabled="savingMaterial || savingSource" @click="emit('cancel')">{{ t('common.cancel') }}</button><p>{{ t('sync.referencesOnly') }}</p><p v-if="source?.schedule.enabled" class="sync-reason">{{ t('sync.editEnabled') }}</p>
-    <form @submit.prevent="save"><fieldset :disabled="blocked"><label>{{ t('sync.sourceType') }}<select v-model="form.kind"><option value="url">URL</option><option value="git-https">Git HTTPS</option><option value="git-ssh">Git SSH</option></select></label><label>{{ t('sync.module') }}<select v-model="form.moduleId" :disabled="!!source"><option v-for="module in modules" :key="module.id" :value="module.id">{{ module.name }}</option></select></label>
-      <label v-if="form.kind === 'url'">{{ t('sync.url') }}<input v-model="form.url" type="url" required /></label><template v-else><label>{{ t('sync.repository') }}<input v-model="form.repositoryUrl" required /></label><label>{{ t('sync.gitRef') }}<input v-model="form.ref" required /></label><label>{{ t('sync.filePath') }}<input v-model="form.filePath" required /></label></template>
-      <label>{{ t('sync.networkRef') }}<input v-model="form.networkProfileRef" :placeholder="t('sync.direct')" /></label><p v-if="form.networkProfileRef">{{ status(form.networkProfileRef, true) }}</p>
-      <template v-if="form.kind !== 'git-ssh'"><label>{{ t('sync.authRef') }}<input v-model="form.authRef" /></label><p>{{ status(form.authRef) }}</p></template><template v-else><label>{{ t('sync.privateKeyRef') }}<input v-model="form.privateKeyRef" required /></label><p>{{ status(form.privateKeyRef) }}</p><label>{{ t('sync.knownHostsRef') }}<input v-model="form.knownHostsRef" required /></label><p>{{ status(form.knownHostsRef) }}</p><label>{{ t('sync.passphraseRef') }}<input v-model="form.passphraseRef" /></label><p v-if="form.passphraseRef">{{ status(form.passphraseRef) }}</p></template><button type="submit">{{ t('sync.save') }}</button></fieldset></form>
-    <details v-if="api"><summary>{{ t('sync.materialSetup') }}</summary><p>{{ t('sync.materialEditPermission') }}</p><label>{{ t('sync.materialPurpose') }}<select v-model="purpose" @change="materialValue = ''"><option v-if="form.kind !== 'git-ssh'" value="authRef">{{ t('sync.authRef') }}</option><template v-else><option value="privateKeyRef">{{ t('sync.privateKeyRef') }}</option><option value="knownHostsRef">{{ t('sync.knownHostsRef') }}</option><option value="passphraseRef">{{ t('sync.passphraseRef') }}</option></template><option v-if="scope.kind === 'online'" value="networkProfileRef">{{ t('sync.networkMaterial') }}</option></select></label><p>{{ materialRef || t('sync.missing') }}</p>
+  <section class="sync-source-form">
+    <div class="sync-form-head">
+      <h3>{{ source ? t('sync.editSource') : t('sync.newSource') }}</h3>
+      <button type="button" data-testid="sync-source-cancel" :disabled="savingMaterial || savingSource" @click="emit('cancel')">{{ t('common.cancel') }}</button>
+    </div>
+    <p class="sync-note">{{ t('sync.referencesOnly') }}</p>
+    <p v-if="source?.schedule.enabled" class="sync-reason">{{ t('sync.editEnabled') }}</p>
+    <form @submit.prevent="save">
+      <fieldset :disabled="blocked">
+        <div class="sync-field-group">
+          <h4 class="sync-group-title">{{ t('sync.sources') }}</h4>
+          <div class="sync-field-grid">
+            <label class="sync-field">{{ t('sync.sourceType') }}<select v-model="form.kind"><option value="url">URL</option><option value="git-https">Git HTTPS</option><option value="git-ssh">Git SSH</option></select></label>
+            <label class="sync-field">{{ t('sync.module') }}<select v-model="form.moduleId" :disabled="!!source"><option v-for="module in modules" :key="module.id" :value="module.id">{{ module.name }}</option></select></label>
+            <label v-if="form.kind === 'url'" class="sync-field sync-field-wide">{{ t('sync.url') }}<input v-model="form.url" type="url" required /></label>
+            <template v-else>
+              <label class="sync-field sync-field-wide">{{ t('sync.repository') }}<input v-model="form.repositoryUrl" required /></label>
+              <label class="sync-field">{{ t('sync.gitRef') }}<input v-model="form.ref" required /></label>
+              <label class="sync-field">{{ t('sync.filePath') }}<input v-model="form.filePath" required /></label>
+            </template>
+          </div>
+        </div>
+        <div class="sync-field-group">
+          <h4 class="sync-group-title">{{ t('sync.materials') }}</h4>
+          <div class="sync-field-grid">
+            <div class="sync-field-with-status">
+              <label class="sync-field">{{ t('sync.networkRef') }}<input v-model="form.networkProfileRef" :placeholder="t('sync.direct')" /></label>
+              <p v-if="form.networkProfileRef" class="sync-material-status"><span class="sync-pill" :class="statusTone(form.networkProfileRef, true)">{{ status(form.networkProfileRef, true) }}</span></p>
+            </div>
+            <template v-if="form.kind !== 'git-ssh'">
+              <div class="sync-field-with-status">
+                <label class="sync-field">{{ t('sync.authRef') }}<input v-model="form.authRef" /></label>
+                <p class="sync-material-status"><span class="sync-pill" :class="statusTone(form.authRef)">{{ status(form.authRef) }}</span></p>
+              </div>
+            </template>
+            <template v-else>
+              <div class="sync-field-with-status">
+                <label class="sync-field">{{ t('sync.privateKeyRef') }}<input v-model="form.privateKeyRef" required /></label>
+                <p class="sync-material-status"><span class="sync-pill" :class="statusTone(form.privateKeyRef)">{{ status(form.privateKeyRef) }}</span></p>
+              </div>
+              <div class="sync-field-with-status">
+                <label class="sync-field">{{ t('sync.knownHostsRef') }}<input v-model="form.knownHostsRef" required /></label>
+                <p class="sync-material-status"><span class="sync-pill" :class="statusTone(form.knownHostsRef)">{{ status(form.knownHostsRef) }}</span></p>
+              </div>
+              <div class="sync-field-with-status">
+                <label class="sync-field">{{ t('sync.passphraseRef') }}<input v-model="form.passphraseRef" /></label>
+                <p v-if="form.passphraseRef" class="sync-material-status"><span class="sync-pill" :class="statusTone(form.passphraseRef)">{{ status(form.passphraseRef) }}</span></p>
+              </div>
+            </template>
+          </div>
+        </div>
+        <div class="sync-form-actions"><button type="submit" class="is-primary">{{ t('sync.save') }}</button></div>
+      </fieldset>
+    </form>
+    <details v-if="api" class="sync-material-setup"><summary>{{ t('sync.materialSetup') }}</summary><p class="sync-note">{{ t('sync.materialEditPermission') }}</p>
+      <label class="sync-field">{{ t('sync.materialPurpose') }}<select v-model="purpose" @change="materialValue = ''"><option v-if="form.kind !== 'git-ssh'" value="authRef">{{ t('sync.authRef') }}</option><template v-else><option value="privateKeyRef">{{ t('sync.privateKeyRef') }}</option><option value="knownHostsRef">{{ t('sync.knownHostsRef') }}</option><option value="passphraseRef">{{ t('sync.passphraseRef') }}</option></template><option v-if="scope.kind === 'online'" value="networkProfileRef">{{ t('sync.networkMaterial') }}</option></select></label>
+      <p class="sync-note sync-mono">{{ materialRef || t('sync.missing') }}</p>
       <section v-if="purpose === 'networkProfileRef' && scope.kind === 'online'" class="sync-network-material">
-        <label>{{ t('sync.networkKind') }}<select v-model="network.kind" data-testid="sync-network-kind"><option value="direct">{{ t('sync.networkDirect') }}</option><option value="proxy">{{ t('sync.networkProxy') }}</option></select></label>
-        <label>{{ t('sync.networkName') }}<input v-model="network.name" data-testid="sync-network-name" /></label>
-        <label>{{ t('sync.networkOrigin') }}<input v-model="network.targetOrigin" data-testid="sync-network-origin" placeholder="https://api.example.com" /></label>
-        <label>{{ t('sync.networkCa') }}<textarea v-model="network.target.caPem" data-testid="sync-network-ca" /></label>
-        <label>{{ t('sync.networkClientCert') }}<textarea v-model="network.target.clientCertPem" data-testid="sync-network-client-cert" /></label>
-        <label>{{ t('sync.networkClientKey') }}<textarea v-model="network.target.clientKeyPem" data-testid="sync-network-client-key" autocomplete="off" /></label>
-        <label>{{ t('sync.networkClientPassphrase') }}<input v-model="network.target.clientKeyPassphrase" type="password" autocomplete="new-password" /></label>
-        <template v-if="network.kind === 'proxy'"><label>{{ t('sync.networkProxyUrl') }}<input v-model="network.proxyUrl" data-testid="sync-network-proxy-url" /></label><label>{{ t('sync.networkProxyUser') }}<input v-model="network.username" data-testid="sync-network-proxy-user" /></label><label>{{ t('sync.networkProxyPassword') }}<input v-model="network.password" type="password" data-testid="sync-network-proxy-password" autocomplete="new-password" /></label><label>{{ t('sync.networkProxyCa') }}<textarea v-model="network.proxy.caPem" data-testid="sync-network-proxy-ca" /></label><label>{{ t('sync.networkClientCert') }}<textarea v-model="network.proxy.clientCertPem" /></label><label>{{ t('sync.networkClientKey') }}<textarea v-model="network.proxy.clientKeyPem" autocomplete="off" /></label><label>{{ t('sync.networkClientPassphrase') }}<input v-model="network.proxy.clientKeyPassphrase" type="password" autocomplete="new-password" /></label></template>
-        <button data-testid="sync-network-save" :disabled="!canManageMaterials || !materialRef || savingMaterial" @click="saveNetworkMaterial">{{ t('sync.saveMaterial') }}</button>
+        <div class="sync-field-grid">
+          <label class="sync-field">{{ t('sync.networkKind') }}<select v-model="network.kind" data-testid="sync-network-kind"><option value="direct">{{ t('sync.networkDirect') }}</option><option value="proxy">{{ t('sync.networkProxy') }}</option></select></label>
+          <label class="sync-field">{{ t('sync.networkName') }}<input v-model="network.name" data-testid="sync-network-name" /></label>
+          <label class="sync-field sync-field-wide">{{ t('sync.networkOrigin') }}<input v-model="network.targetOrigin" data-testid="sync-network-origin" placeholder="https://api.example.com" /></label>
+          <label class="sync-field sync-field-wide">{{ t('sync.networkCa') }}<textarea v-model="network.target.caPem" data-testid="sync-network-ca" /></label>
+          <label class="sync-field sync-field-wide">{{ t('sync.networkClientCert') }}<textarea v-model="network.target.clientCertPem" data-testid="sync-network-client-cert" /></label>
+          <label class="sync-field sync-field-wide">{{ t('sync.networkClientKey') }}<textarea v-model="network.target.clientKeyPem" data-testid="sync-network-client-key" autocomplete="off" /></label>
+          <label class="sync-field">{{ t('sync.networkClientPassphrase') }}<input v-model="network.target.clientKeyPassphrase" type="password" autocomplete="new-password" /></label>
+          <template v-if="network.kind === 'proxy'"><label class="sync-field sync-field-wide">{{ t('sync.networkProxyUrl') }}<input v-model="network.proxyUrl" data-testid="sync-network-proxy-url" /></label><label class="sync-field">{{ t('sync.networkProxyUser') }}<input v-model="network.username" data-testid="sync-network-proxy-user" /></label><label class="sync-field">{{ t('sync.networkProxyPassword') }}<input v-model="network.password" type="password" data-testid="sync-network-proxy-password" autocomplete="new-password" /></label><label class="sync-field sync-field-wide">{{ t('sync.networkProxyCa') }}<textarea v-model="network.proxy.caPem" data-testid="sync-network-proxy-ca" /></label><label class="sync-field sync-field-wide">{{ t('sync.networkClientCert') }}<textarea v-model="network.proxy.clientCertPem" /></label><label class="sync-field sync-field-wide">{{ t('sync.networkClientKey') }}<textarea v-model="network.proxy.clientKeyPem" autocomplete="off" /></label><label class="sync-field">{{ t('sync.networkClientPassphrase') }}<input v-model="network.proxy.clientKeyPassphrase" type="password" autocomplete="new-password" /></label></template>
+        </div>
+        <div class="sync-form-actions"><button type="button" data-testid="sync-network-save" :disabled="!canManageMaterials || !materialRef || savingMaterial" @click="saveNetworkMaterial">{{ t('sync.saveMaterial') }}</button></div>
       </section>
-      <template v-else-if="scope.kind === 'local' && (purpose === 'privateKeyRef' || purpose === 'knownHostsRef')"><button :disabled="!canManageMaterials || !materialRef || savingMaterial" @click="saveMaterial(true)">{{ t('sync.importMaterial') }}</button></template>
-      <template v-else><label v-if="purpose === 'authRef'">{{ t('sync.headerName') }}<input v-model="headerName" /></label><label>{{ purpose === 'authRef' ? t('sync.headerValue') : t('sync.materialValue') }}<textarea v-if="purpose === 'knownHostsRef' || purpose === 'privateKeyRef'" v-model="materialValue" autocomplete="off" /><input v-else v-model="materialValue" type="password" autocomplete="new-password" /></label><button :disabled="!canManageMaterials || !materialRef || !materialValue || savingMaterial" @click="saveMaterial()">{{ t('sync.saveMaterial') }}</button></template><p role="status">{{ materialFeedback }}</p>
-    </details><p v-if="error" role="alert">{{ error }}</p>
+      <template v-else-if="scope.kind === 'local' && (purpose === 'privateKeyRef' || purpose === 'knownHostsRef')"><div class="sync-form-actions"><button type="button" :disabled="!canManageMaterials || !materialRef || savingMaterial" @click="saveMaterial(true)">{{ t('sync.importMaterial') }}</button></div></template>
+      <template v-else><div class="sync-field-grid"><label v-if="purpose === 'authRef'" class="sync-field">{{ t('sync.headerName') }}<input v-model="headerName" /></label><label class="sync-field sync-field-wide">{{ purpose === 'authRef' ? t('sync.headerValue') : t('sync.materialValue') }}<textarea v-if="purpose === 'knownHostsRef' || purpose === 'privateKeyRef'" v-model="materialValue" autocomplete="off" /><input v-else v-model="materialValue" type="password" autocomplete="new-password" /></label></div><div class="sync-form-actions"><button type="button" :disabled="!canManageMaterials || !materialRef || !materialValue || savingMaterial" @click="saveMaterial()">{{ t('sync.saveMaterial') }}</button></div></template>
+      <p role="status" class="sync-note">{{ materialFeedback }}</p>
+    </details>
+    <p v-if="error" class="sync-alert" role="alert">{{ error }}</p>
   </section>
 </template>

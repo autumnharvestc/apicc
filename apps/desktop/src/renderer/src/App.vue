@@ -18,7 +18,6 @@ import {
   Input as AInput,
   Button as AButton,
   Modal as AModal,
-  theme as antdTheme,
 } from "ant-design-vue";
 import zhCN from "ant-design-vue/es/locale/zh_CN";
 import enUS from "ant-design-vue/es/locale/en_US";
@@ -68,6 +67,7 @@ import ProjectAssetsPanel from "./components/ProjectAssetsPanel.vue";
 import MockPanel from "./components/MockPanel.vue";
 import type { ProjectAssetTarget } from "./projectAssetTarget.js";
 import ResponseViewer from "./components/ResponseViewer.vue";
+import CommandPalette, { type PaletteCommand } from "./components/CommandPalette.vue";
 import RequestTabs from "./components/RequestTabs.vue";
 import OnlineRequestTabs from "./components/OnlineRequestTabs.vue";
 import { hasAssetControlDrafts } from './stores/assetDrafts.js';
@@ -121,12 +121,13 @@ import {
   isViewDisabled,
   isApiSubViewDisabled,
   API_SUB_VIEWS,
+  SWITCH_VIEWS,
   type SwitchView,
   type ApiSubView,
 } from "./viewSwitch.js";
-import { currentLocale } from "./i18n/bridge.js";
+import { currentLocale, useLocale } from "./i18n/bridge.js";
 import { onlineSessionErrorKey } from "./i18n/index.js";
-import { themePreference, resolveTheme, applyTheme } from "./theme.js";
+import { themePreference, resolveTheme, applyTheme, createAntdTheme, savePreference, type Theme } from "./theme.js";
 import { localTreeNodeKey, type LocalTreeIdentity } from "../../shared/tree-dto.js";
 import { isOnlineDirectoryBlank, labelOnlineProjectTree, onlineApiTitlePath, onlineProjectTree, onlineSaveTargets } from "./onlineDirectory.js";
 import { useOnlineDirectory } from "./stores/onlineDirectory.js";
@@ -159,19 +160,7 @@ onBeforeUnmount(() => {
   systemColorScheme.removeEventListener?.("change", onSystemThemeChange);
   highContrast.removeEventListener?.("change", syncWindowChrome);
 });
-const antdThemeConfig = computed(() => ({
-  token: {
-    colorPrimary: "#315fe9",
-    borderRadius: 6,
-    controlHeight: 32,
-    fontSize: 13,
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif',
-  },
-  algorithm:
-    resolvedTheme.value === "dark"
-      ? antdTheme.darkAlgorithm
-      : antdTheme.defaultAlgorithm,
-}));
+const antdThemeConfig = computed(() => createAntdTheme(resolvedTheme.value));
 
 const { t } = useI18n();
 const workspace = useWorkspaceStore(apicc);
@@ -2420,12 +2409,153 @@ function focusDebugSection(section: HTMLElement | undefined) {
   section?.scrollIntoView?.({ block: "start" });
   section?.focus({ preventScroll: true });
 }
+// —— 命令面板与全局快捷键（front-rebuild）——
+// 面板只负责过滤/键盘导航/执行；命令清单由组合根按当前上下文生成（操作、模块、项目、接口、外观）。
+const paletteOpen = ref(false);
+function openPalette() { paletteOpen.value = true; }
+function closePalette() { paletteOpen.value = false; }
+const { locale: paletteLocale, setLocale: setPaletteLocale } = useLocale();
+
+interface PaletteApiEntry { key: string; label: string; hint: string; keywords: string; locator: ApiLocator }
+const paletteApis = computed<PaletteApiEntry[]>(() => {
+  const project = selectedProjectLocator.value ? workspace.findProject(selectedProjectLocator.value) : null;
+  if (!project || isHome.value || onlineMode.value) return [];
+  const entries: PaletteApiEntry[] = [];
+  const walk = (nodes: LocalTreeNodeDTO[], trail: string[]): void => {
+    for (const node of nodes) {
+      if (node.kind === "api") {
+        const method = node.method ?? "";
+        entries.push({
+          key: node.key,
+          label: node.label,
+          hint: method || node.protocol,
+          keywords: `${method} ${node.protocol} ${trail.join(" ")}`.trim(),
+          locator: { ...node.locator, folderIds: [...node.locator.folderIds] },
+        });
+      } else if (node.kind === "collection" || node.kind === "folder") {
+        walk(node.children, [...trail, node.label]);
+      }
+    }
+  };
+  walk(project.children, []);
+  return entries;
+});
+
+const paletteCommands = computed<PaletteCommand[]>(() => {
+  const items: PaletteCommand[] = [];
+  const inProject = !isHome.value;
+  const local = inProject && !onlineMode.value;
+  const debugging = local && view.value === "api" && apiSubView.value === "debug";
+  // 操作
+  if (local && selectedProjectContext.value) {
+    items.push({ id: "new-request", label: t("palette.newRequest"), group: t("palette.group.actions") });
+  }
+  if (inProject && apiDirectory.value && directoryOverlay.value) {
+    items.push({ id: "toggle-directory", label: t("palette.toggleDirectory"), group: t("palette.group.actions"), shortcut: "Ctrl B" });
+  }
+  if (debugging) {
+    items.push({ id: "toggle-response", label: t("palette.toggleResponse"), group: t("palette.group.actions"), shortcut: "Ctrl \\" });
+    items.push({ id: "history", label: t("debugLoop.historyTitle"), group: t("palette.group.actions") });
+  }
+  if (inProject && view.value === "api" && !isApiSubViewDisabled(subGate.value)) {
+    items.push({ id: "sub:debug", label: t("palette.subDebug"), group: t("palette.group.actions"), disabled: apiSubView.value === "debug" });
+    items.push({ id: "sub:design", label: t("palette.subDesign"), group: t("palette.group.actions"), disabled: apiSubView.value === "design" });
+  }
+  items.push({ id: "connections", label: t("palette.connections"), group: t("palette.group.actions") });
+  if (workspace.opened && !onlineMode.value) {
+    items.push({ id: "refresh-disk", label: t("diskRefresh.action"), group: t("palette.group.actions") });
+  }
+  // 模块
+  if (inProject) {
+    for (const module of SWITCH_VIEWS) {
+      items.push({ id: `module:${module}`, label: t(`nav.${module}`), group: t("palette.group.modules"), keywords: module, disabled: isViewDisabled(module, railGate.value) });
+    }
+  }
+  // 项目
+  items.push({ id: "home", label: t("palette.home"), group: t("palette.group.projects"), disabled: isHome.value });
+  for (const tab of tabs.tabs) {
+    items.push({
+      id: `tab:${tab.tabId}`,
+      label: tab.projectName,
+      group: t("palette.group.projects"),
+      hint: tab.workspaceRef.kind === "online" ? t("palette.online") : tab.workspaceRef.dir,
+      disabled: tabs.isTabOffline(tab.tabId),
+    });
+  }
+  // 接口
+  for (const api of paletteApis.value) {
+    items.push({ id: `api:${api.key}`, label: api.label, group: t("palette.group.apis"), hint: api.hint, keywords: api.keywords });
+  }
+  // 外观
+  const themes: [Theme, string][] = [["light", "app.themeLight"], ["dark", "app.themeDark"], ["system", "app.themeAuto"]];
+  for (const [value, key] of themes) {
+    items.push({ id: `theme:${value}`, label: `${t("app.theme")} · ${t(key)}`, group: t("palette.group.appearance"), disabled: themePreference.value === value });
+  }
+  items.push({ id: "lang:zh-CN", label: `${t("app.language")} · 中文`, group: t("palette.group.appearance"), disabled: paletteLocale.value === "zh-CN" });
+  items.push({ id: "lang:en", label: `${t("app.language")} · English`, group: t("palette.group.appearance"), disabled: paletteLocale.value === "en" });
+  return items;
+});
+
+function runPaletteCommand(id: string) {
+  paletteOpen.value = false;
+  if (id.startsWith("module:")) {
+    const module = id.slice("module:".length) as SwitchView;
+    if (SWITCH_VIEWS.includes(module) && !isViewDisabled(module, railGate.value)) selectModule(module);
+    return;
+  }
+  if (id.startsWith("tab:")) { void tabs.activateTab(id.slice("tab:".length)).catch(reportError); return; }
+  if (id.startsWith("api:")) {
+    const api = paletteApis.value.find((entry) => entry.key === id.slice("api:".length));
+    if (!api) return;
+    const node = findLocalNodeByKey(localTreeNodeKey({ source: "local", kind: "api", locator: api.locator }));
+    if (node) { selectDirectoryNode(node); sideTree.value?.reveal(api.locator); }
+    void loadApiIntoEditor(api.locator).catch(reportError);
+    return;
+  }
+  if (id.startsWith("theme:")) {
+    const value = id.slice("theme:".length);
+    if (value === "light" || value === "dark" || value === "system") savePreference(value);
+    return;
+  }
+  if (id.startsWith("lang:")) {
+    const value = id.slice("lang:".length);
+    if (value === "zh-CN" || value === "en") setPaletteLocale(value);
+    return;
+  }
+  if (id === "home") { tabs.activateHome(); return; }
+  if (id === "new-request") { openFreeRequestTab(); return; }
+  if (id === "toggle-directory") { toggleDirectory(); return; }
+  if (id === "toggle-response") { toggleResponse(); return; }
+  if (id === "history") { openDebugHistory(); return; }
+  if (id === "connections") { void manageConnections(); return; }
+  if (id === "refresh-disk") { void refreshLocalWorkspaceFromDisk(); return; }
+  if (id === "sub:debug" || id === "sub:design") { if (!isApiSubViewDisabled(subGate.value)) apiSubView.value = id.slice("sub:".length) as ApiSubView; }
+}
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.altKey) return;
+  if (!event.ctrlKey && !event.metaKey) return;
+  const key = event.key.toLowerCase();
+  if (key === "k" && !event.shiftKey) { event.preventDefault(); paletteOpen.value = !paletteOpen.value; return; }
+  if (event.shiftKey) return;
+  if (key === "b") {
+    if (!isHome.value && apiDirectory.value && directoryOverlay.value) { event.preventDefault(); toggleDirectory(); }
+    return;
+  }
+  if (key === "\\") {
+    if (!isHome.value && !onlineMode.value && view.value === "api" && apiSubView.value === "debug") { event.preventDefault(); toggleResponse(); }
+  }
+}
+onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
+onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
+
 </script>
 
 <template>
-  <ConfigProvider :locale="antdLocale" :theme="antdThemeConfig">
+  <!-- autoInsertSpaceInButton=false：两个汉字的按钮不再被 antd 插空格（「登录」而不是「登 录」），与密集型工具的排版一致 -->
+  <ConfigProvider :locale="antdLocale" :theme="antdThemeConfig" :auto-insert-space-in-button="false">
     <a-layout class="app" data-testid="app-root">
-      <TopBar :workspace="workspace" :api="apicc" :online="online" :plugins="plugins" :tabs="tabs" :ai="ai" :report-error="reportError" />
+      <TopBar :workspace="workspace" :api="apicc" :online="online" :plugins="plugins" :tabs="tabs" :ai="ai" :report-error="reportError" @open-palette="openPalette" />
       <WorkspaceDiskUpdates v-if="showLocalDiskUpdates" :observation="workspace.diskObservation" :preview="diskUpdatePreview"
         :issue="workspace.diskObservationIssue" :apply-issue="diskUpdateApplyIssue" :applying="diskUpdateApplying" :preview-stale="diskUpdatePreviewStale"
         @review="openDiskUpdatePreview" @apply="applyDiskUpdatePreview" @close="diskUpdatePreview = null" />
@@ -2899,6 +3029,8 @@ function focusDebugSection(section: HTMLElement | undefined) {
     </div>
     <aside v-if="pendingCollaborationSource" class="collaboration-drawer" role="dialog" data-testid="collaboration-target-picker"><h2>{{ t('collaboration.chooseTarget') }}</h2><p v-if="!online.loggedIn || !online.projects.length">{{ t('collaboration.connectTarget') }}</p><select v-model="collaborationTargetId" data-testid="collaboration-target"><option value="">{{ t('collaboration.chooseTarget') }}</option><option v-for="project in online.projects" :key="project.id" :value="project.id">{{ online.activeName }} · {{ online.activeWorkspace?.name }} / {{ project.name }}</option></select><button :disabled="!online.executionContext(collaborationTargetId)" data-testid="collaboration-prepare-local" @click="prepareLocalCollaboration().catch(reportError)">{{ t('collaboration.prepareLocal') }}</button><button @click="pendingCollaborationSource = null">{{ t('collaboration.close') }}</button></aside>
     <aside v-if="collaboration.visible" class="collaboration-drawer" role="dialog" :aria-label="t('collaboration.title')"><button @click="collaboration.close().catch(reportError)">{{ t('collaboration.close') }}</button><CollaborationPanel :collaboration="collaboration" :saved="online.execution.view ? { revision: online.execution.view.assets.version, manifestHash: online.execution.view.assets.manifestHash } : undefined" :dirty="online.editorDirty || onlineProjectAdapter.editor.dirty || onlineProjectAdapter.testing.dirty || onlineProjectAdapter.workflowDesign.dirty" /></aside>
+    <!-- 命令面板（front-rebuild）：Ctrl+K / 顶栏搜索入口；命令清单按当前上下文生成 -->
+    <CommandPalette :open="paletteOpen" :commands="paletteOpen ? paletteCommands : []" @close="closePalette" @run="runPaletteCommand" />
   </a-layout>
   </ConfigProvider>
 </template>
@@ -2906,17 +3038,22 @@ function focusDebugSection(section: HTMLElement | undefined) {
 <style>
 .exit-impact { max-height: min(240px, 48vh); overflow: auto; overflow-wrap: anywhere; }
 .online-context-unavailable { padding: 16px; }
-.online-directory-feedback { position: fixed; z-index: 12; inset: auto 16px 12px auto; max-width: min(440px, calc(100vw - 28px)); padding: 8px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
-.sync-workbench{position:fixed;inset:54px 12px 12px max(12px,9vw);z-index:1040;background:var(--bg);border:1px solid var(--border);box-shadow:0 8px 36px #0004;min-width:0;overflow:hidden}
+.online-directory-feedback { position: fixed; z-index: 12; inset: auto 16px 12px auto; max-width: min(440px, calc(100vw - 28px)); padding: 10px 14px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md, 8px); box-shadow: var(--shadow-md); }
+.sync-workbench{position:fixed;inset:56px 12px 12px max(12px,9vw);z-index:1040;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg,12px);box-shadow:var(--shadow-lg);min-width:0;overflow:hidden}
 .project-tool-content { max-height: min(70vh, 720px); overflow: auto; min-width: 0; }
-.collaboration-drawer{position:fixed;inset:24px 24px 24px max(24px,20vw);z-index:1050;background:var(--bg);border:1px solid var(--border);box-shadow:0 8px 36px #0004;padding:16px;overflow:auto;min-width:0}
+.collaboration-drawer{position:fixed;inset:24px 24px 24px max(24px,20vw);z-index:1050;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-lg,12px);box-shadow:var(--shadow-lg);padding:16px;overflow:auto;min-width:0}
+.collaboration-drawer > button{height:28px;padding:0 12px;margin:0 0 12px;border:1px solid var(--border-strong);border-radius:var(--radius-sm,6px);background:var(--raised);color:var(--text-secondary);font-size:12px;cursor:pointer}
+.collaboration-drawer > button:hover{background:var(--hover);color:var(--text)}
+.collaboration-drawer > button[data-testid="collaboration-prepare-local"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 html, body, #app { height: 100%; margin: 0; }
-.app { height: 100%; min-height: 0; overflow: hidden; background: var(--bg); color: var(--text); }
+.app { height: 100%; min-height: 0; overflow: hidden; background: var(--workbench-background); color: var(--text); }
+.app > .app-error { margin: 8px 10px 0; border-radius: var(--radius-md, 8px); }
 .body { position: relative; flex: 1; display: flex; min-height: 0; overflow: hidden; background: var(--workbench-background); }
-.disk-refresh-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; padding: 8px 12px; background: var(--subtle); border-bottom: 1px solid var(--border); color: var(--text); overflow-wrap: anywhere; }
+.disk-refresh-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; margin: 8px 10px 0; padding: 8px 12px; background: var(--info-weak); border: 1px solid var(--info-border); border-radius: var(--radius-md, 8px); color: var(--text); font-size: 12.5px; overflow-wrap: anywhere; }
+.disk-refresh-notice[role="alert"] { background: var(--fail-weak); border-color: var(--fail-border); }
 .form-workbench { --workbench-rail: var(--workbench-form-rail); }
 .sider-col-wrap {
-  width: 248px;
+  width: 264px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -2926,39 +3063,58 @@ html, body, #app { height: 100%; margin: 0; }
   background: var(--workbench-directory);
 }
 .side-col { flex: 1; min-height: 0; }
-.directory-project-tools { padding: 6px 8px; border-top: 1px solid var(--border); }
+.directory-project-tools { padding: 8px 10px; border-top: 1px solid var(--border); }
 .directory-project-tools > button { width: 100%; justify-content: flex-start; }
 .rail-project-tools { width: 100%; }
-.directory-overlay { position: absolute; z-index: 12; left: 56px; inset-block: 0; width: min(248px, calc(100% - 56px)); box-shadow: 3px 0 12px rgb(20 35 61 / 18%); }
-@media (max-width: 1023px) { .sider-col-wrap:not(.directory-overlay) { width: 208px; } }
+.directory-overlay { position: absolute; z-index: 12; left: 68px; inset-block: 0; width: min(264px, calc(100% - 68px)); box-shadow: var(--shadow-lg); }
+@media (max-width: 1023px) {
+  .sider-col-wrap:not(.directory-overlay) { width: 220px; }
+  .directory-overlay { left: 60px; width: min(264px, calc(100% - 60px)); }
+}
 .right-col-wrap { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; flex: 1; }
 .right-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; flex: 1; }
-.debug-split { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0 8px 8px; overflow: hidden; }
-.editor-pane, .viewer-pane { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); }
+.debug-split { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0 10px 10px; overflow: hidden; }
+.editor-pane, .viewer-pane {
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--radius-lg, 12px);
+  background: var(--bg); box-shadow: var(--shadow-xs);
+}
 .editor-pane { flex: 1; }
 .split-divider {
   flex: none;
   position: relative;
-  height: 10px;
+  height: 12px;
   cursor: row-resize;
   background: transparent;
   touch-action: none;
 }
-.split-divider::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--border); }
-.split-divider::after { content: ""; position: absolute; left: 50%; top: 50%; width: 32px; height: 3px; border-radius: 3px; background: var(--text-muted); transform: translate(-50%, -50%); }
-.split-divider:hover, .split-divider:focus-visible { background: var(--active-weak); outline: 2px solid var(--accent); outline-offset: -2px; }
+.split-divider::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid transparent; transition: border-color var(--dur-fast, 110ms) var(--ease-std, ease); }
+.split-divider::after { content: ""; position: absolute; left: 50%; top: 50%; width: 36px; height: 4px; border-radius: 4px; background: var(--border-strong); opacity: 0; transform: translate(-50%, -50%); transition: opacity var(--dur-fast, 110ms) var(--ease-std, ease), background var(--dur-fast, 110ms) var(--ease-std, ease); }
+.split-divider:hover::before, .split-divider:focus-visible::before { border-top-color: var(--border); }
+.split-divider:hover::after, .split-divider:focus-visible::after { opacity: 1; background: var(--accent); }
+.split-divider:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-xs, 4px); }
 .viewer-pane { flex: none; box-sizing: border-box; }
 .viewer-pane > .viewer { flex: 1; }
-.response-collapsed .viewer-pane { height: 36px; }
-.response-header-action { min-height: 26px; flex: none; padding: 0 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
-.response-header-action:hover { background: var(--active-weak); }
+.response-collapsed .viewer-pane { height: 40px; }
+.response-header-action {
+  min-height: 26px; flex: none; padding: 0 9px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm, 6px);
+  background: var(--bg); color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer;
+  transition: background var(--dur-fast, 110ms) var(--ease-std, ease), color var(--dur-fast, 110ms) var(--ease-std, ease), border-color var(--dur-fast, 110ms) var(--ease-std, ease);
+}
+.response-header-action:hover { background: var(--hover); color: var(--text); border-color: var(--border-strong); }
 .response-toggle { min-width: 56px; }
 .debug-split.short-debug { display: block; overflow-y: auto; }
 .short-debug .editor-pane { min-height: 225px; max-height: min(540px, 100vh); }
 .short-debug .viewer-pane { height: max(270px, 60vh); margin-top: 8px; }
-.debug-jump { flex: none; align-self: flex-start; margin: 5px 8px 0; padding: 3px 6px; border: 0; border-radius: 4px; background: var(--subtle); color: var(--accent); font: inherit; cursor: pointer; }
-.api-head { display: flex; flex: none; align-items: center; min-height: 34px; gap: 8px; padding: 3px 8px; }
+.debug-jump { flex: none; align-self: flex-start; margin: 5px 8px 0; padding: 3px 6px; border: 0; border-radius: var(--radius-xs, 4px); background: var(--subtle); color: var(--accent); font: inherit; cursor: pointer; }
+.api-head { display: flex; flex: none; align-items: center; min-height: 40px; gap: 8px; padding: 6px 10px; }
 .api-head .head-spacer { flex: 1; }
+/* 调试/设计子视图：分段控件观感（首尾圆角、选中加粗） */
+.api-head .sub-tabs .ant-radio-button-wrapper { height: 28px; line-height: 26px; padding-inline: 14px; font-weight: 500; }
+.api-head .sub-tabs .ant-radio-button-wrapper:first-child { border-start-start-radius: var(--radius-sm, 6px); border-end-start-radius: var(--radius-sm, 6px); }
+.api-head .sub-tabs .ant-radio-button-wrapper:last-child { border-start-end-radius: var(--radius-sm, 6px); border-end-end-radius: var(--radius-sm, 6px); }
+.api-head .sub-tabs .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) { font-weight: 600; }
 .panel-view { flex: 1; min-height: 0; overflow: auto; }
 /* 设计器视图：三区布局占满内容区（画布需要确定高度的容器，否则 Vue Flow 视口失真） */
 .wf-view { flex: 1; min-height: 0; overflow: hidden; }

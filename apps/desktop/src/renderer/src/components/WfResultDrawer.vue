@@ -13,9 +13,10 @@ import CaseEvidencePanel from "./CaseEvidencePanel.vue";
 /**
  * 运行结果抽屉（M2-B 任务 7，纯展示组件）：props 只收 open/result（WorkflowRunResult），
  * 关闭经 emit("close") 上抛（开关状态由 WfDesigner 持有：运行完成自动打开、顶栏
- * 「结果」按钮重开）。内容 = warnings a-alert 置顶列表 + 节点 a-table（label / 状态
- * Tag（stateTagColor，复用 colorForState 语义）/ 耗时（outcome?.durationMs）/ 错误）。
- * 组件内零 store/工厂调用；耗时无 outcome（noop/skipped）与无 error 以「—」占位。
+ * 「结果」按钮重开）。主视图 = 结论摘要 + warnings + 步骤表（顺序 / 状态胶囊 / 耗时 /
+ * 失败原因，行内展开证据）；调用身份、节点诊断与原始事件轨迹收进默认折叠的
+ * 「完整身份与高级详情」。组件内零 store/工厂调用；耗时无 outcome（noop/skipped）
+ * 与无 error 以「—」占位。
  */
 const props = withDefaults(defineProps<{ open: boolean; result: WorkflowRunResult | null; projectLocator?: ProjectLocator | null; embedded?: boolean; inheritedReportingMode?: WorkflowRunResult['reportingMode']; ai?: import('../stores/ai.js').AiStore }>(), { embedded: false });
 const emit = defineEmits<{ close: []; locate: [identity: EvidenceIdentity] }>();
@@ -38,14 +39,19 @@ function branchRole(node: NodeResult, branch: NonNullable<NodeResult['branches']
   if (branch.winner) return t('wf.control.winner');
   return branch.cause === 'or-superseded' || node.branches?.some(item => item.winner) ? t('wf.control.loser') : null;
 }
+/** 结论胶囊色调：只有通过 / 失败有语义色，其余保持中性。 */
+function verdictTone(verdict: string | undefined) {
+  return verdict === 'passed' ? 'is-pass' : verdict === 'failed' ? 'is-fail' : 'is-idle';
+}
 
 const columns = computed(() => [
-  { key: "label", title: t("wf.colNode"), dataIndex: "label" },
-  { key: "row", title: t("run.row"), dataIndex: "row" },
-  { key: "state", title: t("wf.colState"), dataIndex: "state" },
-  { key: "duration", title: t("wf.colDuration"), dataIndex: "duration" },
+  { key: "step", title: "#", width: 44 },
+  { key: "label", title: t("wf.colNode"), dataIndex: "label", width: 168 },
+  { key: "row", title: t("run.row"), dataIndex: "row", width: 84 },
+  { key: "state", title: t("wf.colState"), dataIndex: "state", width: 84 },
+  { key: "duration", title: t("wf.colDuration"), dataIndex: "duration", width: 76 },
   { key: "error", title: t("wf.colError"), dataIndex: "error" },
-  { key: "locate", title: t("wf.control.locate") },
+  { key: "locate", title: t("wf.control.locate"), width: 116 },
 ]);
 const isV2 = computed(() => props.result?.reportingMode === 'workflow-invocation-v2');
 const facts = computed(() => props.result ? workflowToRunResult(props.result) : null);
@@ -113,30 +119,22 @@ function formatMs(ms: number): string {
     class="wf-result"
     :open="open"
     :title="t('wf.resultTitle')"
-    :width="'min(840px, 95vw)'"
+    :width="'min(920px, 95vw)'"
     :data-testid="embedded ? `wf-invocation-${result?.invocationId}` : 'wf-result-drawer'"
     @close="emit('close')"
   >
     <template v-if="result">
-      <button v-if="ai && projectLocator" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
-      <div v-if="isV2 || embedded" class="wf-invocation">
-        <p data-testid="wf-logical-verdict">{{ t('wf.control.logicalVerdict') }}: <strong>{{ label(result.verdict) }}</strong> · {{ t('wf.control.rawRows') }}: {{ facts?.total ?? 0 }} · {{ t('wf.control.rawFailed') }}: {{ facts?.failed ?? 0 }}</p>
-        <p>{{ t('wf.control.mode') }}: {{ label(displayReportingMode ?? 'v1') }} · {{ result.workflowName }}</p>
-        <p class="wf-identity">{{ t('wf.control.invocation') }}: {{ result.invocationId }} · {{ summary }}</p>
-        <p v-if="result.requestFacts">{{ t('wf.control.requestFacts', { started: result.requestFacts.requestStarted, completed: result.requestFacts.requestCompleted, http: result.requestFacts.httpExchanges }) }}</p>
-        <p class="wf-identity">{{ t('wf.control.currentAssetHint') }}</p>
-        <details v-for="node in result.nodeResults" :key="JSON.stringify([node.invocationId, node.nodeVisitId, node.nodeId])" open class="wf-call-node">
-          <summary>{{ node.label || node.nodeId }} · {{ label(node.state) }} · {{ t('wf.control.visit') }} {{ node.nodeVisitId ?? '—' }}</summary>
-          <p v-if="node.primaryError">{{ t('wf.control.primary') }}: {{ node.primaryError.code }} · {{ node.primaryError.message }}</p>
-          <p v-if="node.recoveredError" data-testid="wf-recovered">{{ t('wf.control.recovered') }}: {{ node.recoveredError.code }} · {{ node.recoveredError.message }}</p>
-          <p v-for="(error, index) in node.secondaryErrors" :key="index">{{ t('wf.control.secondary') }}: {{ error.code }} · {{ error.message }}</p>
-          <p v-for="attempt in node.attempts" :key="attempt.attempt">{{ t('wf.control.attempt', { n: attempt.attempt }) }} · {{ label(attempt.state) }} · {{ attempt.error?.message }}</p>
-          <p v-for="branch in node.branches" :key="branch.invocationId">{{ branch.branchId }} · {{ label(branch.state) }}<template v-if="branchRole(node, branch)"> · {{ branchRole(node, branch) }}</template> · {{ label(branch.cause) }} <span v-if="branch.cleanupFailed">{{ t('wf.control.cleanupFailed') }}</span></p>
-          <p v-for="(event, index) in node.policyEvents" :key="index">{{ label(event.type) }}<template v-if="'cause' in event"> · {{ label(event.cause) }}</template></p>
-          <details v-for="child in node.childInvocations" :key="child.invocationId" open><summary>{{ t('wf.control.invocation') }} · {{ child.workflowName }} · {{ label(child.verdict) }}</summary><WfResultDrawer embedded :open="true" :result="child" :inherited-reporting-mode="displayReportingMode" :project-locator="projectLocator" @locate="emit('locate', $event)" /></details>
-          <details v-for="child in node.policyInvocations" :key="`${child.role}:${child.result.invocationId}`" open><summary>{{ t(`wf.control.${child.role}`) }} · {{ label(child.result.verdict) }}</summary><WfResultDrawer embedded :open="true" :result="child.result" :inherited-reporting-mode="displayReportingMode" :project-locator="projectLocator" @locate="emit('locate', $event)" /></details>
-        </details>
+      <div v-if="ai && projectLocator" class="wf-result-toolbar">
+        <button type="button" class="wf-action" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
       </div>
+      <!-- 主视图：结论摘要（v2 / 嵌入子调用才记录逻辑结论与报告模式） -->
+      <section v-if="isV2 || embedded" class="wf-summary">
+        <p class="wf-verdict" data-testid="wf-logical-verdict">{{ t('wf.control.logicalVerdict') }}: <strong class="pill" :class="verdictTone(result.verdict)">{{ label(result.verdict) }}</strong> · {{ t('wf.control.rawRows') }}: <span class="num">{{ facts?.total ?? 0 }}</span> · {{ t('wf.control.rawFailed') }}: <span class="num">{{ facts?.failed ?? 0 }}</span></p>
+        <dl class="wf-facts">
+          <div><dt>{{ t('wf.control.mode') }}</dt><dd>{{ label(displayReportingMode ?? 'v1') }}</dd></div>
+          <div><dt>{{ t('wf.colNode') }}</dt><dd>{{ result.workflowName }}</dd></div>
+        </dl>
+      </section>
       <!-- warnings 置顶（结构性告警如悬空边——不阻断运行但必须可见，core runner 折进 warnings） -->
       <a-alert
         v-if="result.warnings.length > 0"
@@ -152,8 +150,9 @@ function formatMs(ms: number): string {
           </ul>
         </template>
       </a-alert>
+      <!-- 主视图：步骤表（顺序 / 状态胶囊 / 耗时 / 失败原因；行内展开证据 = 输入输出摘要） -->
       <a-table
-        :scroll="{ x: 720 }"
+        :scroll="{ x: 860 }"
         :data-source="rows"
         :columns="columns"
         :row-key="rowKey"
@@ -163,20 +162,21 @@ function formatMs(ms: number): string {
         :custom-row="(): Record<string, any> => ({ 'data-testid': 'wf-result-node' })"
       >
         <template #expandedRowRender="{ record }"><CaseEvidencePanel :evidence="record.outcome?.evidence" /></template>
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'label'">
+        <template #bodyCell="{ column, record, index }">
+          <template v-if="column.key === 'step'"><span class="num step">{{ index + 1 }}</span></template>
+          <template v-else-if="column.key === 'label'">
             <span v-if="record.key.endsWith(':diagnostic')">{{ t('executionLabels.entry-diagnostic') }} · </span>
-            {{ record.outcome?.caseName || record.node.label || record.node.nodeId }}
+            <span class="wf-result-label">{{ record.outcome?.caseName || record.node.label || record.node.nodeId }}</span>
           </template>
           <template v-else-if="column.key === 'state'">
-            <a-tag :color="stateTagColor(record.state)" data-testid="wf-result-state">
+            <a-tag :color="stateTagColor(record.state)" data-testid="wf-result-state" class="wf-state-tag">
               {{ t(`wf.nodeState.${record.state}`) }}
             </a-tag>
           </template>
-          <template v-else-if="column.key === 'row'">{{ record.outcome?.row === undefined ? '—' : record.outcome.row + 1 }}<span v-if="record.outcome?.attempt"> · {{ t('wf.control.attempt', { n: record.outcome.attempt }) }}</span></template>
-          <template v-else-if="column.key === 'locate'"><button type="button" data-testid="wf-locate-row" :disabled="!projectLocator" @click="locate(record.node, record.outcome)">{{ t('wf.control.locate') }}</button></template>
+          <template v-else-if="column.key === 'row'"><span class="num">{{ record.outcome?.row === undefined ? '—' : record.outcome.row + 1 }}</span><span v-if="record.outcome?.attempt"> · {{ t('wf.control.attempt', { n: record.outcome.attempt }) }}</span></template>
+          <template v-else-if="column.key === 'locate'"><button type="button" class="wf-action" data-testid="wf-locate-row" :disabled="!projectLocator" @click="locate(record.node, record.outcome)">{{ t('wf.control.locate') }}</button></template>
           <template v-else-if="column.key === 'duration'">
-            {{ record.outcome ? formatMs(record.outcome.durationMs) : "—" }}
+            <span class="num">{{ record.outcome ? formatMs(record.outcome.durationMs) : "—" }}</span>
           </template>
           <template v-else-if="column.key === 'error'">
             <span class="wf-result-error">
@@ -195,9 +195,30 @@ function formatMs(ms: number): string {
           </template>
         </template>
       </a-table>
-      <details v-if="result.trace" class="wf-trace"><summary>{{ t('wf.control.trace') }} · {{ result.trace.totalEvents }}</summary>
-        <p v-if="result.trace.truncated">{{ t('wf.control.truncated', { shown: result.trace.events.length, total: result.trace.totalEvents }) }}</p>
-        <ol><li v-for="(event, index) in result.trace.events" :key="index"><button type="button" :disabled="!event.nodeId || !projectLocator" @click="locateTrace(event)">{{ label(event.type) }}</button> · {{ label(event.state) }} · {{ label(event.cause) }} · {{ event.code }} · {{ event.message }}<span v-if="event.iteration !== undefined"> · {{ t('wf.control.iteration', { n: event.iteration + 1 }) }}</span><span v-if="event.attempt !== undefined"> · {{ t('wf.control.attempt', { n: event.attempt }) }}</span><small class="wf-identity">{{ event.invocationId }} · {{ event.nodeVisitId }} · {{ formatPath(event.invocationPath) }}<template v-if="event.childInvocation"> → {{ event.childInvocation.invocationId }}</template></small></li></ol>
+      <!-- 次级：节点诊断（默认折叠；摘要行直接可读） -->
+      <div v-if="isV2 || embedded" class="wf-call-list">
+        <details v-for="node in result.nodeResults" :key="JSON.stringify([node.invocationId, node.nodeVisitId, node.nodeId])" class="wf-call-node">
+          <summary>{{ node.label || node.nodeId }} · {{ label(node.state) }} · {{ t('wf.control.visit') }} {{ node.nodeVisitId ?? '—' }}</summary>
+          <p v-if="node.primaryError">{{ t('wf.control.primary') }}: {{ node.primaryError.code }} · {{ node.primaryError.message }}</p>
+          <p v-if="node.recoveredError" data-testid="wf-recovered">{{ t('wf.control.recovered') }}: {{ node.recoveredError.code }} · {{ node.recoveredError.message }}</p>
+          <p v-for="(error, index) in node.secondaryErrors" :key="index">{{ t('wf.control.secondary') }}: {{ error.code }} · {{ error.message }}</p>
+          <p v-for="attempt in node.attempts" :key="attempt.attempt">{{ t('wf.control.attempt', { n: attempt.attempt }) }} · {{ label(attempt.state) }} · {{ attempt.error?.message }}</p>
+          <p v-for="branch in node.branches" :key="branch.invocationId">{{ branch.branchId }} · {{ label(branch.state) }}<template v-if="branchRole(node, branch)"> · {{ branchRole(node, branch) }}</template> · {{ label(branch.cause) }} <span v-if="branch.cleanupFailed">{{ t('wf.control.cleanupFailed') }}</span></p>
+          <p v-for="(event, index) in node.policyEvents" :key="index">{{ label(event.type) }}<template v-if="'cause' in event"> · {{ label(event.cause) }}</template></p>
+          <details v-for="child in node.childInvocations" :key="child.invocationId" open><summary>{{ t('wf.control.invocation') }} · {{ child.workflowName }} · {{ label(child.verdict) }}</summary><WfResultDrawer embedded :open="true" :result="child" :inherited-reporting-mode="displayReportingMode" :project-locator="projectLocator" @locate="emit('locate', $event)" /></details>
+          <details v-for="child in node.policyInvocations" :key="`${child.role}:${child.result.invocationId}`" open><summary>{{ t(`wf.control.${child.role}`) }} · {{ label(child.result.verdict) }}</summary><WfResultDrawer embedded :open="true" :result="child.result" :inherited-reporting-mode="displayReportingMode" :project-locator="projectLocator" @locate="emit('locate', $event)" /></details>
+        </details>
+      </div>
+      <!-- 次级：完整身份与高级详情（默认折叠；原始事件轨迹与调用身份在此） -->
+      <details class="wf-advanced">
+        <summary>{{ t('sync.advanced') }}</summary>
+        <p class="wf-identity">{{ t('wf.control.invocation') }}: {{ result.invocationId }} · {{ summary }}</p>
+        <p v-if="result.requestFacts">{{ t('wf.control.requestFacts', { started: result.requestFacts.requestStarted, completed: result.requestFacts.requestCompleted, http: result.requestFacts.httpExchanges }) }}</p>
+        <p class="wf-identity">{{ t('wf.control.currentAssetHint') }}</p>
+        <details v-if="result.trace" class="wf-trace"><summary>{{ t('wf.control.trace') }} · {{ result.trace.totalEvents }}</summary>
+          <p v-if="result.trace.truncated">{{ t('wf.control.truncated', { shown: result.trace.events.length, total: result.trace.totalEvents }) }}</p>
+          <ol><li v-for="(event, index) in result.trace.events" :key="index"><button type="button" class="wf-action" :disabled="!event.nodeId || !projectLocator" @click="locateTrace(event)">{{ label(event.type) }}</button> · {{ label(event.state) }} · {{ label(event.cause) }} · {{ event.code }} · {{ event.message }}<span v-if="event.iteration !== undefined"> · {{ t('wf.control.iteration', { n: event.iteration + 1 }) }}</span><span v-if="event.attempt !== undefined"> · {{ t('wf.control.attempt', { n: event.attempt }) }}</span><small class="wf-identity">{{ event.invocationId }} · {{ event.nodeVisitId }} · {{ formatPath(event.invocationPath) }}<template v-if="event.childInvocation"> → {{ event.childInvocation.invocationId }}</template></small></li></ol>
+        </details>
       </details>
     </template>
   </component>
@@ -205,5 +226,89 @@ function formatMs(ms: number): string {
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.wf-result { min-width: 0; color: var(--text); font-size: 13px; }.wf-result-warnings { margin-bottom: 16px; overflow-wrap: anywhere; }.wf-result-warning-list { margin: 6px 0 0; padding-left: 18px; }.wf-result-warning-list li, .wf-result-error { overflow-wrap: anywhere; }.wf-invocation, .wf-call-node, .wf-trace { overflow-wrap: anywhere; min-width: 0; }.wf-invocation > p:first-child { padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--active-weak); line-height: 1.8; }.wf-identity { display: block; font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }.wf-call-node { margin: 12px 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); }.wf-call-node > summary { font-weight: 600; }.wf-call-node p { line-height: 1.65; }.wf-trace { max-height: 45vh; overflow: auto; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; margin-top: 16px; }.wf-trace ol { padding-left: 22px; }.wf-trace li { padding: 8px 0; border-bottom: 1px solid var(--border); }.wf-result :deep(.ant-table-thead th) { white-space: nowrap; }
+.wf-result { min-width: 0; color: var(--text); font-size: 13px; }
+.wf-result-toolbar { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.wf-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+}
+.wf-verdict { margin: 0; line-height: 1.8; overflow-wrap: anywhere; }
+.wf-verdict .num { font-variant-numeric: tabular-nums; font-weight: 600; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 9px;
+  border-radius: var(--radius-full);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.pill.is-pass { background: var(--pass-weak); color: var(--pass); }
+.pill.is-fail { background: var(--fail-weak); color: var(--fail); }
+.wf-facts { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; padding-top: 10px; border-top: 1px solid var(--divider); }
+.wf-facts > div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.wf-facts dt { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.wf-facts dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.wf-result-warnings { margin-bottom: 12px; overflow-wrap: anywhere; }
+.wf-result-warning-list { margin: 6px 0 0; padding-left: 18px; }
+.wf-result-warning-list li, .wf-result-error { overflow-wrap: anywhere; }
+.wf-result-error { color: var(--fail); }
+.wf-result-label { display: block; overflow-wrap: anywhere; }
+.num { font-variant-numeric: tabular-nums; }
+.step { color: var(--text-subtle); font-weight: 600; }
+.wf-result .wf-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
+}
+.wf-result .wf-action:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-weak); color: var(--accent); }
+.wf-result .wf-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wf-result .wf-action:disabled { opacity: .5; cursor: not-allowed; }
+.wf-call-list { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.wf-call-node, .wf-trace, .wf-advanced { min-width: 0; overflow-wrap: anywhere; }
+.wf-call-node {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+}
+.wf-call-node > summary { font-weight: 600; }
+.wf-call-node p { line-height: 1.65; }
+.wf-advanced { margin-top: 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.wf-advanced > summary { font-weight: 600; }
+.wf-identity { display: block; margin: 6px 0; color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; overflow-wrap: anywhere; }
+.wf-trace { max-height: 45vh; overflow: auto; margin-top: 10px; }
+.wf-trace ol { padding-left: 22px; }
+.wf-trace li { padding: 8px 0; border-bottom: 1px solid var(--divider); }
+.wf-result :deep(.ant-table-thead > tr > th) {
+  padding: 6px 8px;
+  background: var(--workbench-form-table-head);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.wf-result :deep(.ant-table-tbody > tr > td) { padding: 4px 8px; font-size: 12px; }
+.wf-result :deep(.ant-table-tbody > tr:hover > td) { background: var(--hover); }
+.wf-result :deep(.ant-table-tbody > tr > td .ant-tag) { margin-inline-end: 0; }
 </style>

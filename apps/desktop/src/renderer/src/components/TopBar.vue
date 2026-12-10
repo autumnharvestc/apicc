@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Button as AButton, Drawer as ADrawer } from "ant-design-vue";
-import { ExclamationCircleOutlined, SettingOutlined } from "@ant-design/icons-vue";
+import { ExclamationCircleOutlined, SearchOutlined, SettingOutlined } from "@ant-design/icons-vue";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
 import type { createOnlineStore } from "../stores/online.js";
@@ -24,6 +24,7 @@ const props = defineProps<{
   reportError: (e: unknown) => void;
   ai?: import("../stores/ai.js").AiStore;
 }>();
+const emit = defineEmits<{ "open-palette": [] }>();
 const { t } = useI18n();
 
 const settingsOpen = ref(false);
@@ -102,6 +103,18 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
     <ProjectTabs class="project-navigation" :tabs="tabs" />
     <div class="topbar-tools">
       <button
+        type="button"
+        class="topbar-button topbar-search"
+        data-testid="command-palette-open"
+        :title="`${t('palette.title')} · Ctrl+K`"
+        :aria-label="t('palette.title')"
+        @click="emit('open-palette')"
+      >
+        <SearchOutlined />
+        <span class="topbar-search-label">{{ t("palette.title") }}</span>
+        <kbd class="topbar-search-kbd">Ctrl K</kbd>
+      </button>
+      <button
         v-if="showLocalProblems"
         ref="problemsTrigger"
         type="button"
@@ -145,80 +158,113 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
 .topbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
   min-width: 0;
-  height: max(46px, env(titlebar-area-height, 0px));
+  height: max(48px, env(titlebar-area-height, 0px));
   flex: none;
   box-sizing: border-box;
-  padding: 0 8px;
-  padding-left: calc(8px + env(titlebar-area-x, 0px));
-  padding-right: calc(8px + max(0px, 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+  padding: 0 10px;
+  padding-left: calc(10px + env(titlebar-area-x, 0px));
+  padding-right: calc(10px + max(0px, 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
   border-bottom: 1px solid var(--border);
   background: var(--workbench-topbar);
   color: var(--text);
 }
 .topbar.titlebar-overlay { app-region: drag; -webkit-app-region: drag; }
-.app-icon { display: block; flex: none; }
+.app-icon { display: block; flex: none; width: 24px; height: 24px; border-radius: 6px; }
 .workspace-name {
-  flex: 0 0 152px;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 200px;
   box-sizing: border-box;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm, 6px);
   font-size: 13px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
+.workspace-name:hover { background: var(--hover); }
 .workspace-full-name {
   display: none;
   position: fixed;
   z-index: 1100;
-  inset: max(46px, env(titlebar-area-height, 0px)) auto auto calc(40px + env(titlebar-area-x, 0px));
+  inset: max(48px, env(titlebar-area-height, 0px)) auto auto calc(40px + env(titlebar-area-x, 0px));
   width: max-content;
   max-width: calc(100vw - 50px);
-  max-height: calc(100vh - max(46px, env(titlebar-area-height, 0px)) - 8px);
+  max-height: calc(100vh - max(48px, env(titlebar-area-height, 0px)) - 8px);
   box-sizing: border-box;
   overflow: auto;
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: var(--control-radius, 6px);
+  border-radius: var(--radius-sm, 6px);
   background: var(--bg);
   color: var(--text);
+  font-weight: 400;
   white-space: normal;
   overflow-wrap: anywhere;
   pointer-events: none;
 }
 .workspace-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .workspace-name:focus-visible .workspace-full-name { display: block; }
-.project-navigation { flex: 1 1 auto; }
-.topbar-tools { display: flex; align-items: center; gap: 4px; flex: none; app-region: no-drag; -webkit-app-region: no-drag; }
+.project-navigation { flex: 1 1 auto; min-width: 0; }
+.topbar-tools { display: flex; align-items: center; gap: 2px; flex: none; app-region: no-drag; -webkit-app-region: no-drag; }
 .topbar-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-width: 30px;
-  height: 30px;
-  padding: 0 6px;
+  gap: 6px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: var(--control-radius, 6px);
+  border-radius: var(--radius-sm, 6px);
   background: transparent;
-  color: inherit;
+  color: var(--text-muted);
   font: inherit;
+  font-size: 15px;
   cursor: pointer;
+  transition: background var(--dur-fast, 110ms) var(--ease-std, ease), color var(--dur-fast, 110ms) var(--ease-std, ease);
 }
-.topbar-button:hover { background: var(--active-weak); }
+.topbar-button:hover { background: var(--hover); color: var(--text); }
 .topbar-button:focus-visible { outline-offset: -2px; }
+.topbar-search {
+  width: auto;
+  min-width: 0;
+  height: 30px;
+  margin-inline-end: 6px;
+  padding: 0 8px 0 10px;
+  border-color: var(--border);
+  background: var(--bg);
+  font-size: 13px;
+  box-shadow: var(--shadow-xs);
+}
+.topbar-search:hover { border-color: var(--border-strong); background: var(--bg); }
+.topbar-search-label { color: var(--text-muted); font-size: 12px; }
+.topbar-search-kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs, 4px);
+  background: var(--subtle);
+  color: var(--text-subtle);
+  font: 500 10px/1.4 var(--font-mono, monospace);
+}
 .workspace-problems { color: var(--fail); }
 .problem-list { padding-inline-start: 18px; overflow-wrap: anywhere; }
 .problem-list li + li { margin-top: 8px; }
-@media (max-width: 1023px) { .workspace-name { flex-basis: 112px; } }
+@media (max-width: 1023px) {
+  .workspace-name { max-width: 132px; }
+  .topbar-search-label { display: none; }
+}
 @media (max-width: 759px) {
-  .topbar { gap: 5px; }
-  .workspace-name { flex-basis: 88px; }
+  .topbar { gap: 6px; }
+  .workspace-name { max-width: 96px; }
+  .topbar-search-kbd { display: none; }
 }
 @media (forced-colors: active) { .topbar-button { border-color: ButtonText; } }
 </style>

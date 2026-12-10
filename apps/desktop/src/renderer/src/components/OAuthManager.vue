@@ -6,6 +6,7 @@ import type { OAuthProfile, OAuthProfileSummary, OAuthPublicResult } from "@apic
 import type { ApiccApi } from "../../../shared/types.js";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import type { OAuthAuthorizationSessionView, OAuthProfileMutationResult } from "../../../shared/oauth.js";
+import { EyeInvisibleOutlined, EyeOutlined, ReloadOutlined } from "@ant-design/icons-vue";
 
 type ManagedState = "managed" | "unmanaged" | "unknown";
 type OAuthFlow = OAuthProfile["flow"];
@@ -23,7 +24,7 @@ const emit = defineEmits<{
   "update:auth": [auth: ApiRequest["auth"]];
   "managed-state": [state: ManagedState];
 }>();
-const { t } = useI18n();
+const { t, te } = useI18n();
 
 interface ProfileForm {
   profileId: string;
@@ -131,6 +132,38 @@ const actionResultText = computed(() => {
     : t("oauth.result.success", { expiry: new Date(result.expiresAt).toLocaleString() });
 });
 const sessionStatusText = computed(() => session.value ? t(`oauth.session.${session.value.status}`) : "");
+
+/** 纯展示：状态色调、到期判定、密钥显隐。不改变任何请求、时序或错误通道。 */
+const statusTone = computed(() => {
+  const status = selectedProfile.value?.status;
+  if (status === "connected") return "tone-pass";
+  if (status === "unconfigured") return "tone-neutral";
+  if (status === "failed") return "tone-fail";
+  return "tone-warn";
+});
+const snapshotTone = computed(() => snapshotStatus.value === "available" ? "tone-pass"
+  : snapshotStatus.value === "loading" ? "tone-neutral" : "tone-fail");
+const isExpired = computed(() => {
+  const expiresAt = selectedProfile.value?.expiresAt;
+  return expiresAt !== undefined && new Date(expiresAt).getTime() <= Date.now();
+});
+/** 到期徽标文案：主会话写入 oauth.status.expired 后显示；未写入时不显示占位键名。 */
+const expiredLabel = computed(() => (te("oauth.status.expired") ? t("oauth.status.expired") : ""));
+const flowLabel = computed(() => {
+  const flow = selectedProfile.value?.profile.flow;
+  return flow === "client_credentials" ? t("oauth.flowClientCredentials")
+    : flow === "authorization_code" ? t("oauth.flowAuthorizationCode")
+      : flow === "refresh_token" ? t("oauth.flowRefreshToken") : "";
+});
+const clientSecretInputId = `oauth-client-secret-${randomId()}`;
+const refreshTokenInputId = `oauth-refresh-token-${randomId()}`;
+const revealedSecrets = ref<Record<string, boolean>>({});
+function toggleSecret(id: string): void {
+  revealedSecrets.value = { ...revealedSecrets.value, [id]: !revealedSecrets.value[id] };
+}
+function secretInputType(id: string): "text" | "password" {
+  return revealedSecrets.value[id] ? "text" : "password";
+}
 
 let contextEpoch = 0;
 let profileSelectionEpoch = 0;
@@ -447,83 +480,163 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="oauth-manager" data-testid="oauth-manager">
-    <header class="oauth-heading">
-      <div>
-        <h3>{{ t("oauth.title") }}</h3>
-        <p>{{ t("oauth.note") }}</p>
+    <header class="oauth-head">
+      <div class="oauth-head-text">
+        <h3 class="oauth-title">{{ t("oauth.title") }}</h3>
+        <p class="oauth-note">{{ t("oauth.note") }}</p>
       </div>
-      <button type="button" data-testid="oauth-reload" :disabled="snapshotStatus === 'loading'" @click="loadProfiles()">{{ t("oauth.reload") }}</button>
+      <button type="button" class="oauth-btn" data-testid="oauth-reload" :disabled="snapshotStatus === 'loading'" @click="loadProfiles()">
+        <ReloadOutlined :spin="snapshotStatus === 'loading'" /> {{ t("oauth.reload") }}
+      </button>
     </header>
-    <p role="status" data-testid="oauth-snapshot-status">{{ t(`oauth.snapshot.${snapshotStatus}`) }}</p>
-    <label>
-      {{ t("oauth.profile") }}
-      <select data-testid="oauth-profile-select" :value="selectedProfileId" @change="selectProfile(($event.target as HTMLSelectElement).value)">
-        <option value="">{{ t("oauth.newProfile") }}</option>
-        <option v-for="item in profiles" :key="item.profile.profileId" :value="item.profile.profileId">{{ item.profile.profileId }}</option>
-      </select>
-    </label>
 
-    <template v-if="selectedProfile">
-      <p role="status" data-testid="oauth-profile-status">{{ t(`oauth.status.${selectedProfile.status}`) }}</p>
-      <p data-testid="oauth-profile-expiry">{{ t("oauth.expiresAt", { expiry: expiryText }) }}</p>
-    </template>
-    <p v-else-if="snapshotStatus === 'available'" data-testid="oauth-no-profiles">{{ t("oauth.noProfiles") }}</p>
+    <p class="oauth-snapshot" :class="snapshotTone" role="status" data-testid="oauth-snapshot-status">{{ t(`oauth.snapshot.${snapshotStatus}`) }}</p>
+
+    <div class="oauth-profile-bar">
+      <label class="oauth-field oauth-picker">
+        <span class="oauth-label">{{ t("oauth.profile") }}</span>
+        <select data-testid="oauth-profile-select" :value="selectedProfileId" @change="selectProfile(($event.target as HTMLSelectElement).value)">
+          <option value="">{{ t("oauth.newProfile") }}</option>
+          <option v-for="item in profiles" :key="item.profile.profileId" :value="item.profile.profileId">{{ item.profile.profileId }}</option>
+        </select>
+      </label>
+      <template v-if="selectedProfile">
+        <span class="oauth-badge" :class="statusTone" role="status" data-testid="oauth-profile-status">{{ t(`oauth.status.${selectedProfile.status}`) }}</span>
+        <span v-if="isExpired && expiredLabel" class="oauth-badge tone-warn">{{ expiredLabel }}</span>
+        <span class="oauth-fact" :class="isExpired ? 'tone-warn' : ''" data-testid="oauth-profile-expiry">{{ t("oauth.expiresAt", { expiry: expiryText }) }}</span>
+      </template>
+      <p v-else-if="snapshotStatus === 'available'" class="oauth-empty" data-testid="oauth-no-profiles">{{ t("oauth.noProfiles") }}</p>
+    </div>
+
+    <dl v-if="selectedProfile" class="oauth-facts">
+      <div class="oauth-fact-row"><dt>{{ t("oauth.profileId") }}</dt><dd class="mono">{{ selectedProfile.profile.profileId }}</dd></div>
+      <div class="oauth-fact-row"><dt>{{ t("oauth.clientId") }}</dt><dd class="mono">{{ selectedProfile.profile.clientId }}</dd></div>
+      <div class="oauth-fact-row"><dt>{{ t("oauth.flow") }}</dt><dd>{{ flowLabel }}</dd></div>
+      <div class="oauth-fact-row"><dt>{{ t("oauth.scope") }}</dt><dd class="mono">{{ selectedProfile.profile.scope || '—' }}</dd></div>
+    </dl>
 
     <form class="oauth-form" data-testid="oauth-profile-form" @submit.prevent="saveProfile">
-      <label>{{ t("oauth.profileId") }}<input v-model="form.profileId" data-testid="oauth-profile-id" :disabled="props.readOnly || formBusy || hasSelectedProfile" autocomplete="off" /></label>
-      <label>
-        {{ t("oauth.flow") }}
+      <label class="oauth-field"><span class="oauth-label">{{ t("oauth.profileId") }}</span><input v-model="form.profileId" data-testid="oauth-profile-id" :disabled="props.readOnly || formBusy || hasSelectedProfile" autocomplete="off" /></label>
+      <label class="oauth-field">
+        <span class="oauth-label">{{ t("oauth.flow") }}</span>
         <select v-model="form.flow" data-testid="oauth-flow" :disabled="props.readOnly || formBusy">
           <option value="client_credentials">{{ t("oauth.flowClientCredentials") }}</option>
           <option value="authorization_code">{{ t("oauth.flowAuthorizationCode") }}</option>
           <option value="refresh_token">{{ t("oauth.flowRefreshToken") }}</option>
         </select>
       </label>
-      <label v-if="form.flow === 'authorization_code'">{{ t("oauth.authorizationEndpoint") }}<input v-model="form.authorizationEndpoint" data-testid="oauth-authorization-endpoint" autocomplete="url" :disabled="props.readOnly || formBusy" /></label>
-      <label>{{ t("oauth.tokenEndpoint") }}<input v-model="form.tokenEndpoint" data-testid="oauth-token-endpoint" autocomplete="url" :disabled="props.readOnly || formBusy" /></label>
-      <label>{{ t("oauth.clientId") }}<input v-model="form.clientId" data-testid="oauth-client-id" autocomplete="off" :disabled="props.readOnly || formBusy" /></label>
-      <label>
-        {{ t("oauth.clientAuthentication") }}
+      <label v-if="form.flow === 'authorization_code'" class="oauth-field"><span class="oauth-label">{{ t("oauth.authorizationEndpoint") }}</span><input v-model="form.authorizationEndpoint" data-testid="oauth-authorization-endpoint" autocomplete="url" :disabled="props.readOnly || formBusy" /></label>
+      <label class="oauth-field"><span class="oauth-label">{{ t("oauth.tokenEndpoint") }}</span><input v-model="form.tokenEndpoint" data-testid="oauth-token-endpoint" autocomplete="url" :disabled="props.readOnly || formBusy" /></label>
+      <label class="oauth-field"><span class="oauth-label">{{ t("oauth.clientId") }}</span><input v-model="form.clientId" data-testid="oauth-client-id" autocomplete="off" :disabled="props.readOnly || formBusy" /></label>
+      <label class="oauth-field">
+        <span class="oauth-label">{{ t("oauth.clientAuthentication") }}</span>
         <select v-model="form.clientAuthentication" data-testid="oauth-client-authentication" :disabled="props.readOnly || formBusy">
           <option value="none">{{ t("oauth.clientAuthenticationNone") }}</option>
           <option value="client_secret_basic">{{ t("oauth.clientAuthenticationBasic") }}</option>
           <option value="client_secret_post">{{ t("oauth.clientAuthenticationPost") }}</option>
         </select>
       </label>
-      <label v-if="form.clientAuthentication !== 'none'">{{ t("oauth.clientSecret") }}<input v-model="clientSecretValue" type="password" autocomplete="new-password" data-testid="oauth-client-secret" :disabled="props.readOnly || formBusy" /></label>
-      <label v-if="form.flow !== 'client_credentials'">{{ t("oauth.initialRefreshToken") }}<input v-model="refreshTokenValue" type="password" autocomplete="new-password" data-testid="oauth-refresh-token" :disabled="props.readOnly || formBusy" /></label>
-      <label>{{ t("oauth.scope") }}<input v-model="form.scope" data-testid="oauth-scope" autocomplete="off" :disabled="props.readOnly || formBusy" /></label>
+      <div v-if="form.clientAuthentication !== 'none'" class="oauth-field">
+        <label class="oauth-label" :for="clientSecretInputId">{{ t("oauth.clientSecret") }}</label>
+        <div class="oauth-secret">
+          <input :id="clientSecretInputId" v-model="clientSecretValue" :type="secretInputType('clientSecret')" autocomplete="new-password" data-testid="oauth-client-secret" :disabled="props.readOnly || formBusy" />
+          <button type="button" class="oauth-secret-toggle" :aria-label="revealedSecrets.clientSecret ? t('env.concealSecret') : t('env.revealSecret')" :title="revealedSecrets.clientSecret ? t('env.concealSecret') : t('env.revealSecret')" @click="toggleSecret('clientSecret')">
+            <EyeInvisibleOutlined v-if="revealedSecrets.clientSecret" /><EyeOutlined v-else />
+          </button>
+        </div>
+      </div>
+      <div v-if="form.flow !== 'client_credentials'" class="oauth-field">
+        <label class="oauth-label" :for="refreshTokenInputId">{{ t("oauth.initialRefreshToken") }}</label>
+        <div class="oauth-secret">
+          <input :id="refreshTokenInputId" v-model="refreshTokenValue" :type="secretInputType('refreshToken')" autocomplete="new-password" data-testid="oauth-refresh-token" :disabled="props.readOnly || formBusy" />
+          <button type="button" class="oauth-secret-toggle" :aria-label="revealedSecrets.refreshToken ? t('env.concealSecret') : t('env.revealSecret')" :title="revealedSecrets.refreshToken ? t('env.concealSecret') : t('env.revealSecret')" @click="toggleSecret('refreshToken')">
+            <EyeInvisibleOutlined v-if="revealedSecrets.refreshToken" /><EyeOutlined v-else />
+          </button>
+        </div>
+      </div>
+      <label class="oauth-field"><span class="oauth-label">{{ t("oauth.scope") }}</span><input v-model="form.scope" data-testid="oauth-scope" autocomplete="off" :disabled="props.readOnly || formBusy" /></label>
       <p class="oauth-refs" data-testid="oauth-refs">
         {{ t("oauth.bearerReference", { ref: form.bearerRefId }) }}
         <span v-if="form.clientAuthentication !== 'none'"> · {{ t("oauth.clientSecretReference", { ref: form.clientSecretRefId }) }}</span>
         <span v-if="form.flow !== 'client_credentials'"> · {{ t("oauth.refreshTokenReference", { ref: form.refreshTokenRefId }) }}</span>
       </p>
-      <button type="submit" data-testid="oauth-save" :disabled="props.readOnly || formBusy || snapshotStatus !== 'available'">{{ t("oauth.saveProfile") }}</button>
+      <div class="oauth-form-foot">
+        <button type="submit" class="oauth-btn primary" data-testid="oauth-save" :disabled="props.readOnly || formBusy || snapshotStatus !== 'available'">{{ t("oauth.saveProfile") }}</button>
+      </div>
     </form>
 
     <div class="oauth-actions">
-      <button v-if="selectedProfile?.profile.flow === 'client_credentials'" type="button" data-testid="oauth-acquire" :disabled="props.readOnly || actionBusy || snapshotStatus !== 'available'" @click="runProfileAction('acquire')">{{ t("oauth.getToken") }}</button>
-      <button v-if="selectedProfile?.profile.flow === 'authorization_code'" type="button" data-testid="oauth-authorize" :disabled="props.readOnly || actionBusy" @click="beginAuthorization">{{ t("oauth.authorize") }}</button>
-      <button v-if="selectedProfile?.profile.refreshTokenRef" type="button" data-testid="oauth-refresh" :disabled="props.readOnly || actionBusy || snapshotStatus !== 'available'" @click="runProfileAction('refresh')">{{ t("oauth.refresh") }}</button>
-      <button v-if="selectedProfile" type="button" data-testid="oauth-unlink" :disabled="props.readOnly || actionBusy || snapshotStatus !== 'available'" @click="runProfileAction('unlink')">{{ t("oauth.unlink") }}</button>
-      <button v-if="session?.status === 'pending'" type="button" data-testid="oauth-cancel" :disabled="actionBusy" @click="cancelAuthorization">{{ t("oauth.cancel") }}</button>
+      <button v-if="selectedProfile?.profile.flow === 'client_credentials'" type="button" class="oauth-btn primary" data-testid="oauth-acquire" :disabled="props.readOnly || actionBusy || snapshotStatus !== 'available'" @click="runProfileAction('acquire')">{{ t("oauth.getToken") }}</button>
+      <button v-if="selectedProfile?.profile.flow === 'authorization_code'" type="button" class="oauth-btn primary" data-testid="oauth-authorize" :disabled="props.readOnly || actionBusy" @click="beginAuthorization">{{ t("oauth.authorize") }}</button>
+      <button v-if="selectedProfile?.profile.refreshTokenRef" type="button" class="oauth-btn" data-testid="oauth-refresh" :disabled="props.readOnly || actionBusy || snapshotStatus !== 'available'" @click="runProfileAction('refresh')">{{ t("oauth.refresh") }}</button>
+      <button v-if="selectedProfile" type="button" class="oauth-btn danger" data-testid="oauth-unlink" :disabled="props.readOnly || actionBusy || snapshotStatus !== 'available'" @click="runProfileAction('unlink')">{{ t("oauth.unlink") }}</button>
+      <button v-if="session?.status === 'pending'" type="button" class="oauth-btn" data-testid="oauth-cancel" :disabled="actionBusy" @click="cancelAuthorization">{{ t("oauth.cancel") }}</button>
     </div>
-    <p v-if="session" role="status" data-testid="oauth-session-status">{{ sessionStatusText }}</p>
-    <p v-if="actionResult" role="status" data-testid="oauth-action-result">{{ actionResultText }}</p>
-    <p v-if="errorMessage" role="alert" data-testid="oauth-error">{{ errorMessage }}</p>
+
+    <p v-if="session" role="status" class="oauth-status" data-testid="oauth-session-status">{{ sessionStatusText }}</p>
+    <p v-if="actionResult" role="status" class="oauth-status" data-testid="oauth-action-result">{{ actionResultText }}</p>
+    <p v-if="errorMessage" role="alert" class="oauth-alert" data-testid="oauth-error">{{ errorMessage }}</p>
   </section>
 </template>
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.oauth-manager { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
-.oauth-heading, .oauth-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.oauth-heading h3, .oauth-heading p { margin: 0; }
-.oauth-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; align-items: end; }
-.oauth-form label, .oauth-manager > label { display: grid; gap: 4px; }
-.oauth-refs { grid-column: 1 / -1; margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
-.oauth-form button { justify-self: start; }
+.oauth-manager {
+  display: flex; flex-direction: column; gap: 12px; min-width: 0; margin-top: 12px;
+  padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--bg); box-shadow: var(--shadow-xs); color: var(--text); font-size: var(--font-size-md);
+}
+.oauth-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.oauth-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.oauth-title { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
+.oauth-note { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 
-.oauth-manager { background: var(--subtle); border-radius: 8px; min-width: 0; font-size: 13px; } .oauth-form { grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 12px; } .oauth-form label { min-width: 0; } .oauth-form input { width: 100%; }
+.oauth-snapshot { margin: 0; font-size: var(--font-size-sm); color: var(--text-muted); }
+.oauth-snapshot::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-end: 6px; border-radius: 50%; background: currentColor; vertical-align: middle; }
+.oauth-snapshot.tone-pass { color: var(--pass); }
+.oauth-snapshot.tone-fail { color: var(--fail); }
 
+.oauth-profile-bar { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.oauth-picker { flex: 1 1 200px; min-width: 0; }
+.oauth-empty { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
+.oauth-fact { color: var(--text-muted); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.oauth-fact.tone-warn { color: var(--warn); }
+
+.oauth-badge { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: var(--radius-full); background: var(--subtle); color: var(--text-muted); font-size: var(--font-size-xs); white-space: nowrap; }
+.oauth-badge.tone-pass { background: var(--pass-weak); color: var(--pass); }
+.oauth-badge.tone-warn { background: var(--warn-weak); color: var(--warn); }
+.oauth-badge.tone-fail { background: var(--fail-weak); color: var(--fail); }
+
+.oauth-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px 12px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
+.oauth-fact-row { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.oauth-facts dt { color: var(--text-muted); font-size: var(--font-size-xs); }
+.oauth-facts dd { margin: 0; overflow-wrap: anywhere; }
+.mono { font-family: var(--font-mono); font-size: var(--font-size-sm); }
+
+.oauth-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px 12px; align-items: end; }
+.oauth-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.oauth-label { font-size: var(--font-size-sm); color: var(--text-muted); }
+.oauth-form input, .oauth-form select { width: 100%; }
+.oauth-secret { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.oauth-secret input { flex: 1 1 auto; min-width: 0; }
+.oauth-manager .oauth-secret-toggle {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-xs);
+  background: transparent; color: var(--text-muted); cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
+}
+.oauth-manager .oauth-secret-toggle:hover { background: var(--hover); color: var(--accent); }
+.oauth-manager .oauth-secret-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.oauth-refs { grid-column: 1 / -1; margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.oauth-form-foot { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.oauth-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--divider); }
+
+.oauth-manager .oauth-btn.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.oauth-manager .oauth-btn.primary:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); color: var(--on-accent); }
+.oauth-manager .oauth-btn.danger { color: var(--fail); border-color: var(--fail-border); }
+.oauth-manager .oauth-btn.danger:hover:not(:disabled) { background: var(--fail-weak); border-color: var(--fail); color: var(--fail); }
+
+.oauth-status { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); color: var(--text-secondary); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.oauth-alert { margin: 0; padding: 8px 10px; border: 1px solid var(--fail-border); border-radius: var(--radius-md); background: var(--fail-weak); color: var(--fail); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 </style>

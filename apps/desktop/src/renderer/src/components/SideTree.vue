@@ -664,6 +664,7 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
                 :title="t('workbench.toggleNode', { name: dto.label })" :aria-label="t('workbench.toggleNode', { name: dto.label })" @click.stop="toggle(dto)">
                 {{ effectiveExpandedKeys.includes(dto.key) ? "▾" : "▸" }}
               </button>
+              <span v-else class="toggle-spacer" aria-hidden="true"></span>
               <AppstoreOutlined v-if="dto.kind === 'collection'" class="kind-icon mod" />
               <FolderOutlined v-else-if="dto.kind === 'folder'" class="kind-icon" />
               <ProjectOutlined v-else-if="dto.kind === 'project'" class="kind-icon" />
@@ -735,38 +736,102 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  font-size: 13px;
+  font-size: var(--font-size-md);
+  color: var(--text);
 }
-.directory-header { flex: none; padding: 6px 8px 8px; }
-.directory-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 32px; }
+
+/* —— 头部：分组标签 + 动作 —— */
+.directory-header { flex: none; padding: 8px 8px 4px; }
+.directory-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 32px; padding: 0 4px; }
 .directory-actions { display: flex; align-items: center; gap: 2px; }
-.sider-title { font-weight: 600; }
-.directory-tree { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
-.root-row { display: flex; align-items: center; gap: 6px; padding: 4px 8px; }
-.root-label { font-weight: 600; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.side :deep(.ant-tree) { background: transparent; color: var(--text); }
+.sider-title {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.directory-tree { flex: 1; min-height: 0; overflow: auto; padding: 2px 6px 12px; }
+
+/* —— 根行（工作区名） —— */
+.root-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 6px;
+  margin-bottom: 2px;
+  border-radius: var(--radius-sm);
+}
+.root-label {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* —— antd 树容器去皮：只留行本身，层级用细竖线提示 —— */
+.side :deep(.ant-tree) { background: transparent; color: var(--text); font-size: var(--font-size-md); }
 .side :deep(.ant-tree-switcher) { display: none; }
-.side :deep(.ant-tree-indent) { flex: 0 0 auto; max-width: 36px; overflow: hidden; }
-.side :deep(.ant-tree-indent-unit) { width: 9px; }
-.side :deep(.ant-tree-treenode) { padding: 0; }
-.side :deep(.ant-tree-node-content-wrapper) { flex: 1; min-width: 0; padding: 0; }
+.side :deep(.ant-tree-indent) {
+  display: flex;
+  flex: 0 0 auto;
+  align-self: stretch;
+  max-width: 96px;
+  overflow: hidden;
+}
+.side :deep(.ant-tree-indent-unit) { width: 12px; align-self: stretch; position: relative; }
+.side :deep(.ant-tree-indent-unit::before) {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--divider);
+}
+.side :deep(.ant-tree-treenode) { padding: 0; margin-bottom: 1px; }
+.side :deep(.ant-tree-node-content-wrapper) { flex: 1; min-width: 0; padding: 0; border-radius: var(--radius-sm); }
 .side :deep(.ant-tree-node-content-wrapper:hover),
 .side :deep(.ant-tree-node-content-wrapper.ant-tree-node-selected) { background: transparent; }
 .side :deep(.ant-tree-block-node) { width: 100%; }
-.side.compact :deep(.ant-tree-indent) { max-width: 32px; }
-.side.compact :deep(.ant-tree-indent-unit) { width: 8px; }
+.side.compact :deep(.ant-tree-indent) { max-width: 72px; }
+.side.compact :deep(.ant-tree-indent-unit) { width: 10px; }
+.side.compact :deep(.ant-tree-indent-unit::before) { left: 4px; }
+
+/* —— 行 —— */
 .node {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 3px;
-  height: 32px;
+  gap: 2px;
+  height: 30px;
   min-width: 0;
   padding: 0 4px;
   box-sizing: border-box;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--dur-fast) var(--ease-std);
 }
 .node:hover, .node:focus-within { background: var(--hover); }
 .node.selected { background: var(--workbench-directory-selected); }
+.node.selected::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
+}
+
 .toggle, .row-title, .icon-action {
   border: 0;
   background: none;
@@ -775,60 +840,111 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
   font: inherit;
   padding: 0;
 }
-.toggle { width: 16px; flex: 0 0 16px; color: var(--text-muted); }
+
+/* 折叠钮：字形保留给测试与读屏，视觉用 CSS 画的箭头并带旋转过渡 */
+.toggle, .toggle-spacer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: var(--radius-xs);
+}
+.toggle {
+  position: relative;
+  font-size: 0;
+  color: var(--text-subtle);
+  transition: color var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std);
+}
+.toggle::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translate(-1px, -1px) rotate(-45deg);
+  transition: transform var(--dur-fast) var(--ease-std);
+}
+.toggle[aria-expanded="true"]::after { transform: translate(-1px, 1px) rotate(45deg); }
+.toggle:hover { color: var(--text); background: var(--active); }
+
 .row-title {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   height: 28px;
   flex: 1 1 auto;
   min-width: 0;
   text-align: start;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
+  color: var(--text);
 }
+.row-title:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.node.selected .row-title { color: var(--accent); }
 .label, .api-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kind-icon { flex: none; font-size: 13px; color: var(--text-muted); }
+.kind-icon { flex: none; font-size: 13px; color: var(--text-subtle); }
 .kind-icon.mod { color: var(--accent); }
-.default-marker { flex: none; border-radius: 3px; padding: 0 4px; background: var(--subtle); color: var(--text-muted); font-size: 10px; white-space: nowrap; }
-.action-rail { display: flex; flex: none; align-items: center; }
+.default-marker {
+  flex: none;
+  border-radius: var(--radius-full);
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* —— 行内动作：悬停/聚焦才出现 —— */
+.action-rail { display: flex; flex: none; align-items: center; gap: 1px; }
 .action-rail > .icon-action, .action-rail :deep(.menu-trigger.icon-action) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 28px;
-  width: 28px;
+  flex: 0 0 24px;
+  width: 24px;
   min-width: 0;
-  height: 28px;
+  height: 24px;
   min-height: 0;
   color: var(--text-muted);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
+  font-size: 13px;
   opacity: 0;
   pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
 }
 .node.selected .icon-action,
 .node:hover .icon-action,
 .node:focus-within .icon-action,
 .icon-action[aria-expanded="true"],
 .node :deep(.menu-trigger.more-trigger) { opacity: 1; pointer-events: auto; }
-.icon-action:hover, .icon-action:focus-visible { background: var(--border); }
+.icon-action:hover, .icon-action:focus-visible { background: var(--active); color: var(--text); }
 .icon-action.danger { color: var(--fail); }
+.icon-action.danger:hover, .icon-action.danger:focus-visible { background: var(--fail-weak); color: var(--fail); }
 @media (hover: none) { .icon-action { opacity: 1; pointer-events: auto; } }
 @media (forced-colors: active) { .node.selected { outline: 1px solid Highlight; outline-offset: -1px; } }
+
+/* —— 方法徽标：等宽 + 固定最小宽度，接口名成一列 —— */
 .method {
   flex: 0 0 auto;
+  min-width: 34px;
+  font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 600;
-  color: var(--accent);
+  letter-spacing: .02em;
+  color: var(--text-muted);
 }
-/* M8：方法语义色徽标（与调试 URL 栏方法着色同表） */
-.method.m-get { color: var(--pass); }
+.method.m-get { color: var(--workbench-method-get); }
 .method.m-post { color: var(--workbench-method-post); }
-.method.m-put { color: var(--accent); }
+.method.m-put { color: var(--workbench-method-put); }
 .method.m-patch { color: var(--workbench-method-patch); }
-.method.m-delete { color: var(--fail); }
+.method.m-delete { color: var(--workbench-method-delete); }
 .method.m-head,
 .method.m-options { color: var(--text-muted); }
-/* 工作流状态徽标色点（M2-B 收口）：draft 灰/published 蓝/enabled 绿 */
+
+/* —— 工作流状态色点：draft 灰 / published 蓝 / enabled 绿 —— */
 .wf-dot {
   flex: none;
   width: 8px;
@@ -836,22 +952,31 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
   border-radius: 50%;
   display: inline-block;
 }
-.wf-dot-draft { background: var(--text-muted); }
-.wf-dot-published { background: var(--accent); }
+.wf-dot-draft { background: var(--text-subtle); }
+.wf-dot-published { background: var(--info); }
 .wf-dot-enabled { background: var(--pass); }
-/* 删除影响清单（ConfirmDialog 默认插槽内容，随 SideTree 作用域编译） */
+
+/* —— 删除影响清单（ConfirmDialog 默认插槽内容，随 SideTree 作用域编译） —— */
 .impact-warning {
   margin: 0 0 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--fail-border);
+  border-radius: var(--radius-sm);
+  background: var(--fail-weak);
   color: var(--fail);
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   line-height: 1.5;
 }
 .impact-list {
   margin: 0;
-  padding-left: 18px;
+  padding: 8px 12px 8px 28px;
   max-height: 180px;
   overflow: auto;
-  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--subtle);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
   line-height: 1.7;
 }
 </style>

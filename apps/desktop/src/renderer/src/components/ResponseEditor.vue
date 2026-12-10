@@ -300,69 +300,125 @@ function exampleAddTestId(index: number, media: string): string {
 </script>
 
 <template>
-  <section class="responses" data-testid="response-editor">
-    <header v-if="!singleDefinition"><h3>{{ t('contract.responses') }}</h3><button type="button" data-testid="response-add" :disabled="readOnly" @click="addResponse">{{ t('contract.responseAdd') }}</button></header>
+  <section class="responses" :class="{ single: singleDefinition }" data-testid="response-editor">
+    <header v-if="!singleDefinition" class="responses-head">
+      <h3>{{ t('contract.responses') }}</h3>
+      <span class="count">{{ responses.length }}</span>
+      <button type="button" class="add-row" data-testid="response-add" :disabled="readOnly" @click="addResponse">{{ t('contract.responseAdd') }}</button>
+    </header>
+    <p v-if="responses.length === 0" class="empty-state">{{ t('contract.noResponses') }}</p>
     <article v-for="(response, index) in responses" :key="response.id" class="response">
-      <header v-if="!singleDefinition">
-        <strong>{{ responseLabel(response, index) }}</strong>
-        <select v-if="responseComponents().length" :value="response.kind === 'componentRef' ? response.componentId : ''" :data-testid="`response-component-${index}`" :disabled="readOnly" :aria-label="t('contract.responseReference')" @change="useResponseComponent(index, ($event.target as HTMLSelectElement).value)">
+      <header v-if="!singleDefinition" class="response-head">
+        <strong class="response-title">{{ responseLabel(response, index) }}</strong>
+        <select v-if="responseComponents().length" :value="response.kind === 'componentRef' ? response.componentId : ''" :data-testid="'response-component-' + index" :disabled="readOnly" :aria-label="t('contract.responseReference')" @change="useResponseComponent(index, ($event.target as HTMLSelectElement).value)">
           <option value="">{{ t('contract.inlineResponse') }}</option>
           <option v-for="asset in responseComponents()" :key="asset.id" :value="asset.id">{{ asset.name }}</option>
         </select>
-        <button v-if="response.kind === 'componentRef'" type="button" :disabled="readOnly" @click="editAsInline(index)">{{ t('contract.editInline') }}</button>
-        <button type="button" data-testid="response-remove" :disabled="readOnly" @click="removeResponse(index)">×</button>
+        <button v-if="response.kind === 'componentRef'" type="button" class="ghost-button" :disabled="readOnly" @click="editAsInline(index)">{{ t('contract.editInline') }}</button>
+        <button type="button" class="danger icon-button" data-testid="response-remove" :aria-label="t('common.delete')" :title="t('common.delete')" :disabled="readOnly" @click="removeResponse(index)">×</button>
       </header>
       <template v-if="definition(response)">
-        <div class="row">
-          <label v-if="singleDefinition" :for="`response-definition-status-${response.id}`">{{ t('assetEditor.responseStatus') }}</label>
-          <input v-if="response.kind === 'inline'" :id="singleDefinition ? `response-definition-status-${response.id}` : undefined" v-model="response.status" :data-testid="`response-status-${index}`" :disabled="readOnly" :aria-label="t('assetEditor.responseStatus')" />
-          <span v-else>{{ definition(response)!.status }}</span>
-          <input v-if="response.kind === 'inline'" v-model="response.description" :data-testid="`response-description-${index}`" :disabled="readOnly" :placeholder="t('contract.description')" />
-          <span v-else>{{ definition(response)!.description }}</span>
+        <div class="field-row">
+          <label v-if="singleDefinition" :for="'response-definition-status-' + response.id">{{ t('assetEditor.responseStatus') }}</label>
+          <input v-if="response.kind === 'inline'" :id="singleDefinition ? 'response-definition-status-' + response.id : undefined" v-model="response.status" :data-testid="'response-status-' + index" :disabled="readOnly" :aria-label="t('assetEditor.responseStatus')" />
+          <span v-else class="readonly-value">{{ definition(response)!.status }}</span>
+          <input v-if="response.kind === 'inline'" v-model="response.description" :data-testid="'response-description-' + index" :disabled="readOnly" :placeholder="t('contract.description')" />
+          <span v-else class="readonly-value">{{ definition(response)!.description }}</span>
         </div>
-        <div class="headers">
-          <strong>{{ t('contract.responseHeaders') }}</strong>
-          <div v-for="(value, name) in definition(response)!.headers" :key="headerRowId(response, name)" class="row">
-            <input :value="displayedHeaderName(response, name)" :data-testid="`response-header-name-${index}-${Object.keys(definition(response)!.headers).indexOf(name)}`" :disabled="readOnly || response.kind !== 'inline'" :aria-invalid="headerDraftError(response, name) || localHeaderDraftError(response, name) ? 'true' : undefined" @input="updateHeaderNameDraft(response, name, ($event.target as HTMLInputElement).value)" @change="commitHeaderName(response, name)" />
-            <span v-if="headerDraftError(response, name)" role="alert" data-testid="response-header-error">{{ headerDraftError(response, name) }}</span>
-            <input :value="value" :data-testid="`response-header-value-${index}-${Object.keys(definition(response)!.headers).indexOf(name)}`" :disabled="readOnly || response.kind !== 'inline'" @input="(event) => { if (!readOnly && response.kind === 'inline') response.headers[name] = (event.target as HTMLInputElement).value; }" />
-            <button type="button" :data-testid="`response-header-remove-${index}-${Object.keys(definition(response)!.headers).indexOf(name)}`" :disabled="readOnly || response.kind !== 'inline'" @click="removeHeader(response, name)">×</button>
+        <section class="block">
+          <header class="block-head">
+            <h4>{{ t('contract.responseHeaders') }}</h4>
+            <span class="count">{{ Object.keys(definition(response)!.headers).length }}</span>
+          </header>
+          <div v-if="Object.keys(definition(response)!.headers).length" class="header-rows">
+            <div v-for="(value, name) in definition(response)!.headers" :key="headerRowId(response, name)" class="header-row">
+              <input :value="displayedHeaderName(response, name)" :data-testid="'response-header-name-' + index + '-' + Object.keys(definition(response)!.headers).indexOf(name)" :disabled="readOnly || response.kind !== 'inline'" :aria-invalid="headerDraftError(response, name) || localHeaderDraftError(response, name) ? 'true' : undefined" @input="updateHeaderNameDraft(response, name, ($event.target as HTMLInputElement).value)" @change="commitHeaderName(response, name)" />
+              <input :value="value" :data-testid="'response-header-value-' + index + '-' + Object.keys(definition(response)!.headers).indexOf(name)" :disabled="readOnly || response.kind !== 'inline'" @input="(event) => { if (!readOnly && response.kind === 'inline') response.headers[name] = (event.target as HTMLInputElement).value; }" />
+              <button type="button" class="danger icon-button" :data-testid="'response-header-remove-' + index + '-' + Object.keys(definition(response)!.headers).indexOf(name)" :aria-label="t('common.delete')" :title="t('common.delete')" :disabled="readOnly || response.kind !== 'inline'" @click="removeHeader(response, name)">×</button>
+              <span v-if="headerDraftError(response, name)" class="row-error" role="alert" data-testid="response-header-error">{{ headerDraftError(response, name) }}</span>
+            </div>
           </div>
-          <span v-if="!draftScope && headerError" role="alert" data-testid="response-header-error">{{ headerError }}</span>
-          <button type="button" data-testid="response-header-add" :disabled="readOnly || response.kind !== 'inline'" @click="addHeader(response)">{{ t('contract.responseHeaderAdd') }}</button>
-        </div>
-        <div v-for="(content, media) in definition(response)!.content" :key="media" class="media">
-          <header><strong>{{ media }}</strong><button type="button" :disabled="readOnly || response.kind !== 'inline'" @click="removeMedia(response, media)">×</button></header>
-          <SchemaEditor :model-value="content.schema" :models="assets.models" :read-only="readOnly || response.kind !== 'inline'" :view-model="viewModel" :draft-scope="draftScope ? `${draftScope}.response.${response.id}.${ownerSegment(media)}.schema` : undefined" :drafts="drafts" @update:model-value="setSchema(response, content, media, $event as SchemaNode | undefined)" @update:control-draft="forwardControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="forwardMoveControlDrafts" />
-          <div v-for="(example, exampleIndex) in content.examples" :key="example.id" class="example">
-            <input v-if="example.kind === 'inline'" :value="example.name" :disabled="readOnly || response.kind !== 'inline'" :placeholder="t('contract.exampleName')" @input="setExampleName(response, example, ($event.target as HTMLInputElement).value)" />
-            <span v-else>{{ exampleRefName(example) }}</span>
-            <select v-if="exampleComponents().length" :value="example.kind === 'componentRef' ? example.componentId : ''" :disabled="readOnly || response.kind !== 'inline'" @change="useExampleComponent(response, content, media, exampleIndex, ($event.target as HTMLSelectElement).value)">
-              <option value="">{{ t('contract.inlineExample') }}</option>
-              <option v-for="asset in exampleComponents()" :key="asset.id" :value="asset.id">{{ asset.name }}</option>
-            </select>
-            <textarea :value="displayExample(response, example, media)" :disabled="readOnly || response.kind !== 'inline' || example.kind === 'componentRef'" :aria-invalid="exampleError(response, example, media) ? 'true' : undefined" :data-testid="`response-example-${index}-${exampleIndex}`" @input="updateExampleDraft(response, example, media, ($event.target as HTMLTextAreaElement).value)" @change="setExampleValue(response, example, media, ($event.target as HTMLTextAreaElement).value)" />
-            <span v-if="exampleError(response, example, media)" role="alert" data-testid="response-example-error">{{ exampleError(response, example, media) }}</span>
+          <p v-else class="block-empty">{{ t('desktopPresentation.empty') }}</p>
+          <span v-if="!draftScope && headerError" class="row-error" role="alert" data-testid="response-header-error">{{ headerError }}</span>
+          <button type="button" class="add-row" data-testid="response-header-add" :disabled="readOnly || response.kind !== 'inline'" @click="addHeader(response)">{{ t('contract.responseHeaderAdd') }}</button>
+        </section>
+        <section v-for="(content, media) in definition(response)!.content" :key="media" class="media">
+          <header class="media-head">
+            <span class="media-type">{{ media }}</span>
+            <button type="button" class="danger icon-button" :aria-label="t('common.delete')" :title="t('common.delete')" :disabled="readOnly || response.kind !== 'inline'" @click="removeMedia(response, media)">×</button>
+          </header>
+          <SchemaEditor :model-value="content.schema" :models="assets.models" :read-only="readOnly || response.kind !== 'inline'" :view-model="viewModel" :draft-scope="draftScope ? draftScope + '.response.' + response.id + '.' + ownerSegment(media) + '.schema' : undefined" :drafts="drafts" @update:model-value="setSchema(response, content, media, $event as SchemaNode | undefined)" @update:control-draft="forwardControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="forwardMoveControlDrafts" />
+          <div class="examples">
+            <header class="block-head">
+              <h4>{{ t('design.example') }}</h4>
+              <span class="count">{{ content.examples.length }}</span>
+            </header>
+            <div v-for="(example, exampleIndex) in content.examples" :key="example.id" class="example">
+              <div class="example-head">
+                <input v-if="example.kind === 'inline'" :value="example.name" :disabled="readOnly || response.kind !== 'inline'" :placeholder="t('contract.exampleName')" @input="setExampleName(response, example, ($event.target as HTMLInputElement).value)" />
+                <span v-else class="readonly-value">{{ exampleRefName(example) }}</span>
+                <select v-if="exampleComponents().length" :value="example.kind === 'componentRef' ? example.componentId : ''" :disabled="readOnly || response.kind !== 'inline'" @change="useExampleComponent(response, content, media, exampleIndex, ($event.target as HTMLSelectElement).value)">
+                  <option value="">{{ t('contract.inlineExample') }}</option>
+                  <option v-for="asset in exampleComponents()" :key="asset.id" :value="asset.id">{{ asset.name }}</option>
+                </select>
+              </div>
+              <textarea class="json-editor" :value="displayExample(response, example, media)" :disabled="readOnly || response.kind !== 'inline' || example.kind === 'componentRef'" :aria-invalid="exampleError(response, example, media) ? 'true' : undefined" :data-testid="'response-example-' + index + '-' + exampleIndex" @input="updateExampleDraft(response, example, media, ($event.target as HTMLTextAreaElement).value)" @change="setExampleValue(response, example, media, ($event.target as HTMLTextAreaElement).value)" />
+              <span v-if="exampleError(response, example, media)" class="row-error" role="alert" data-testid="response-example-error">{{ exampleError(response, example, media) }}</span>
+            </div>
+            <button type="button" class="add-row" :data-testid="exampleAddTestId(index, media)" :disabled="readOnly || response.kind !== 'inline'" @click="addExample(response, content)">{{ t('contract.exampleAdd') }}</button>
           </div>
-          <button type="button" :data-testid="exampleAddTestId(index, media)" :disabled="readOnly || response.kind !== 'inline'" @click="addExample(response, content)">{{ t('contract.exampleAdd') }}</button>
+        </section>
+        <div class="media-add">
+          <input v-model="newMediaType" :disabled="readOnly || response.kind !== 'inline'" :placeholder="t('contract.mediaType')" />
+          <button type="button" class="add-row" data-testid="response-media-add" :disabled="readOnly || response.kind !== 'inline'" @click="addMedia(response)">{{ t('contract.mediaAdd') }}</button>
         </div>
-        <div class="row"><input v-model="newMediaType" :disabled="readOnly || response.kind !== 'inline'" :placeholder="t('contract.mediaType')" /><button type="button" data-testid="response-media-add" :disabled="readOnly || response.kind !== 'inline'" @click="addMedia(response)">{{ t('contract.mediaAdd') }}</button></div>
       </template>
       <div v-else-if="response.kind === 'componentRef'" class="missing">{{ t('contract.missingComponent') }}</div>
     </article>
-    <p v-if="responses.length === 0">{{ t('contract.noResponses') }}</p>
   </section>
 </template>
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.responses { border-top: 1px solid var(--border, #d9d9d9); padding: 8px; display: grid; gap: 8px; }
-.response, .media { border: 1px solid var(--border, #d9d9d9); padding: 8px; display: grid; gap: 8px; }
-header, .row, .example { display: flex; gap: 8px; align-items: center; }
-header > strong { flex: 1; }
-.row > input, .example > input, textarea { flex: 1; }
-textarea { min-height: 50px; font-family: ui-monospace, monospace; }
-
-.responses,.response,.media { min-width: 0; border-radius: 8px; } .response { background: var(--subtle); padding: 12px; } .media { background: var(--bg); } header,.row,.example { flex-wrap: wrap; min-width: 0; } header > strong { overflow-wrap: anywhere; } .row > input,.example > input,textarea { min-width: 0; flex: 1 1 150px; } textarea { flex-basis: 100%; } .row > .schema-editor { flex-basis: 100%; }
-
+.responses { display: grid; gap: 10px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--divider); font-size: var(--font-size-md); }
+.responses-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.responses-head h3 { margin: 0; font-size: var(--font-size-md); font-weight: 600; }
+.count { color: var(--text-muted); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
+.response { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow-xs); }
+.responses.single .response { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.response-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.response-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.field-row { display: grid; grid-template-columns: minmax(0, 120px) minmax(0, 1fr); gap: 8px; align-items: center; min-width: 0; }
+.field-row label { color: var(--text-muted); font-size: var(--font-size-sm); }
+.readonly-value { min-width: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+.block { display: grid; gap: 6px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--divider); }
+.block-head { display: flex; align-items: center; gap: 8px; }
+.block-head h4 { margin: 0; color: var(--text-secondary); font-size: var(--font-size-sm); font-weight: 600; }
+.block-empty { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
+.header-rows { display: grid; gap: 4px; min-width: 0; }
+.header-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 6px; align-items: center; min-width: 0; }
+.header-row input { min-width: 0; }
+.header-row .row-error { grid-column: 1 / -1; }
+.row-error { color: var(--fail); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
+.media { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
+.media-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.media-type { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--font-size-sm); font-weight: 600; overflow-wrap: anywhere; }
+.examples { display: grid; gap: 8px; min-width: 0; }
+.example { display: grid; gap: 6px; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); }
+.example-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.example-head input { flex: 1 1 140px; min-width: 0; }
+.example-head select { flex: 0 1 160px; min-width: 0; }
+textarea.json-editor { width: 100%; min-height: 96px; max-height: 240px; overflow: auto; font-family: var(--font-mono); font-size: var(--font-size-sm); line-height: 1.5; resize: vertical; }
+textarea.json-editor[aria-invalid=true] { border-color: var(--fail); }
+.media-add { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.media-add input { flex: 1 1 160px; min-width: 0; }
+.missing { padding: 8px 10px; border: 1px solid var(--fail-border); border-radius: var(--radius-sm); background: var(--fail-weak); color: var(--fail); font-size: var(--font-size-sm); }
+.empty-state { margin: 0; padding: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--subtle); color: var(--text-muted); font-size: var(--font-size-sm); text-align: center; }
+.responses button.add-row { justify-self: start; min-height: 28px; padding: 3px 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); background: transparent; box-shadow: none; color: var(--accent); font-size: var(--font-size-sm); }
+.responses button.add-row:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-weak); color: var(--accent); }
+.responses button.ghost-button { min-height: 28px; padding: 3px 10px; background: transparent; box-shadow: none; font-size: var(--font-size-sm); }
+.responses button.icon-button { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; min-height: 26px; padding: 0 6px; box-shadow: none; }
+.responses button.danger { border-color: var(--fail-border); color: var(--fail); }
+.responses button.danger:hover:not(:disabled) { border-color: var(--fail); background: var(--fail-weak); color: var(--fail); }
+@media (max-width: 520px) { .field-row { grid-template-columns: minmax(0, 1fr); } }
 </style>

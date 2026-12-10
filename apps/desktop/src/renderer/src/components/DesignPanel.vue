@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { CheckCircleOutlined } from "@ant-design/icons-vue";
 import { message, Alert as AAlert, Button as AButton, Input as AInput, Modal as AModal, Radio as ARadio, Select as ASelect } from "ant-design-vue";
 import type { ComponentAsset, ModelAsset } from "@apicc/core";
 import type { DocumentScope } from "@apicc/core";
@@ -49,6 +50,7 @@ let previewTimer: ReturnType<typeof setTimeout> | undefined;
 let lastPreviewSessionIdentity: string | null | undefined;
 const saved = computed(() => savedVersion.value !== null && !props.design.dirty && savedVersion.value === props.design.committedContentVersion);
 const previewError = computed(() => props.design.previewError === 'design-invalid-json' ? t('design.fixInvalidJson') : props.design.previewError);
+const dirty = computed(() => props.editor.dirty || props.design.dirty);
 
 const projectTree = computed(() => {
   const locator = props.editor.locator;
@@ -62,6 +64,23 @@ const validExportScope = computed(() => exportScopeKind.value === "project"
   || (exportScopeKind.value === "collections" && selectedCollectionIds.value.length > 0)
   || (exportScopeKind.value === "apis" && selectedApiIds.value.length > 0)
   || (exportScopeKind.value === "tags" && selectedTags.value.length > 0));
+
+/** 概览条：当前接口的身份、生命周期与规模，契约视图与文档视图共用。 */
+const overview = computed(() => {
+  const api = props.editor.api;
+  if (!api) return null;
+  const request = api.contract.request;
+  return {
+    name: api.contract.metadata.name,
+    version: api.contract.metadata.version,
+    status: api.contract.metadata.status,
+    method: request.protocol === "http" ? request.method : request.protocol === "websocket" ? t("protocol.websocket") : t("protocol.soap"),
+    methodKind: request.protocol === "http" ? request.method.toLowerCase() : "other",
+    target: request.path || request.baseUrl,
+    parameterCount: request.pathParams.length + request.query.length + request.headers.length + request.cookies.length,
+    responseCount: api.contract.responses.length,
+  };
+});
 
 // immediate：装配后首次挂载（含视图切换重挂）也要按当前接口水合，不等 apiId 变化。
 watch(
@@ -202,43 +221,67 @@ function treeOptions(root: LocalTreeNodeDTO | null, kind: "collection" | "api"):
   <section class="design-panel" data-testid="design-panel">
     <EmptyState v-if="!editor.api" :text="t('design.empty')" />
     <template v-else>
-      <div class="toolbar">
+      <header class="toolbar">
         <a-button size="small" type="primary" data-testid="design-save" :disabled="readOnly" @click="onSave">{{ t("design.save") }}</a-button>
         <a-button size="small" data-testid="design-export" @click="onExport">{{ t("design.export") }}</a-button>
-        <a-button v-if="suggestCases" size="small" data-testid="ai-suggest-btn" :disabled="readOnly"
+        <a-button v-if="suggestCases" size="small" data-testid="ai-suggest-btn" :disabled="readOnly" :loading="suggestingCases"
           :aria-disabled="readOnly || suggestingCases" @click="!suggestingCases && suggestCases($event.currentTarget as HTMLElement)">{{ t("ai.suggestBtn") }}</a-button>
-        <span v-if="saved" class="saved" data-testid="design-saved">{{ t("design.saved") }}</span>
         <span class="toolbar-spacer"></span>
-        <a-button size="small" :type="activeView === 'contract' ? 'primary' : 'default'" data-testid="design-contract-tab" @click="setView('contract')">{{ t('design.contractTab') }}</a-button>
-        <a-button size="small" :type="activeView === 'document' ? 'primary' : 'default'" data-testid="design-document-tab" @click="setView('document')">{{ t('design.documentTab') }}</a-button>
+        <span v-if="saved" class="chip chip-pass" data-testid="design-saved"><CheckCircleOutlined /> {{ t("design.saved") }}</span>
+        <span v-else-if="dirty" class="chip chip-warn" data-testid="design-unsaved">{{ t("editor.unsaved") }}</span>
+        <span v-if="readOnly" class="chip chip-muted">{{ t("workspace.readonlyBadge") }}</span>
+        <div class="view-switch">
+          <button type="button" class="switch-item" :class="{ active: activeView === 'contract' }" :aria-pressed="activeView === 'contract'" data-testid="design-contract-tab" @click="setView('contract')">{{ t('design.contractTab') }}</button>
+          <button type="button" class="switch-item" :class="{ active: activeView === 'document' }" :aria-pressed="activeView === 'document'" data-testid="design-document-tab" @click="setView('document')">{{ t('design.documentTab') }}</button>
+        </div>
+      </header>
+
+      <div v-if="overview" class="overview" data-testid="design-overview">
+        <span class="method-badge" :class="`is-${overview.methodKind}`">{{ overview.method }}</span>
+        <span class="overview-name" :title="overview.name">{{ overview.name }}</span>
+        <span v-if="overview.target" class="overview-target" :title="overview.target">{{ overview.target }}</span>
+        <span class="chip" :class="`is-${overview.status}`">{{ t(`desktopPresentation.status.${overview.status}`) }}</span>
+        <span v-if="overview.version" class="chip chip-muted">v{{ overview.version }}</span>
+        <span class="toolbar-spacer"></span>
+        <span class="overview-stat"><span class="stat-label">{{ t('editor.params') }}</span><b>{{ overview.parameterCount }}</b></span>
+        <span class="overview-stat"><span class="stat-label">{{ t('contract.responses') }}</span><b>{{ overview.responseCount }}</b></span>
       </div>
+
       <a-modal v-model:open="exportOpen" :title="t('design.exportDialogTitle')" :mask-closable="false" data-testid="design-export-dialog">
         <div class="export-options">
-          <label>{{ t('design.exportFormat') }}</label>
-          <ARadioGroup v-model:value="exportFormat" data-testid="design-export-format">
-            <a-radio value="markdown">Markdown</a-radio>
-            <a-radio value="html">HTML</a-radio>
-            <a-radio value="openapi-3.0">OpenAPI 3.0</a-radio>
-            <a-radio value="openapi-3.1">OpenAPI 3.1</a-radio>
-          </ARadioGroup>
+          <div class="export-field">
+            <span class="field-label">{{ t('design.exportFormat') }}</span>
+            <ARadioGroup v-model:value="exportFormat" data-testid="design-export-format">
+              <a-radio value="markdown">Markdown</a-radio>
+              <a-radio value="html">HTML</a-radio>
+              <a-radio value="openapi-3.0">OpenAPI 3.0</a-radio>
+              <a-radio value="openapi-3.1">OpenAPI 3.1</a-radio>
+            </ARadioGroup>
+          </div>
 
           <template v-if="openapiExport">
-            <label>{{ t('design.exportEncoding') }}</label>
-            <ARadioGroup v-model:value="exportEncoding" data-testid="design-export-encoding">
-              <a-radio value="json">JSON</a-radio>
-              <a-radio value="yaml">YAML</a-radio>
-            </ARadioGroup>
-            <label>{{ t('design.exportInfoVersion') }}</label>
-            <a-input v-model:value="exportInfoVersion" :placeholder="t('design.exportInfoVersionHint')" data-testid="design-export-info-version" />
+            <div class="export-field">
+              <span class="field-label">{{ t('design.exportEncoding') }}</span>
+              <ARadioGroup v-model:value="exportEncoding" data-testid="design-export-encoding">
+                <a-radio value="json">JSON</a-radio>
+                <a-radio value="yaml">YAML</a-radio>
+              </ARadioGroup>
+            </div>
+            <div class="export-field">
+              <span class="field-label">{{ t('design.exportInfoVersion') }}</span>
+              <a-input v-model:value="exportInfoVersion" :placeholder="t('design.exportInfoVersionHint')" data-testid="design-export-info-version" />
+            </div>
           </template>
 
-          <label>{{ t('design.exportScope') }}</label>
-          <ARadioGroup v-model:value="exportScopeKind" data-testid="design-export-scope">
-            <a-radio value="project">{{ t('design.exportProject') }}</a-radio>
-            <a-radio value="collections">{{ t('design.exportCollections') }}</a-radio>
-            <a-radio value="apis">{{ t('design.exportApis') }}</a-radio>
-            <a-radio value="tags">{{ t('design.exportTags') }}</a-radio>
-          </ARadioGroup>
+          <div class="export-field">
+            <span class="field-label">{{ t('design.exportScope') }}</span>
+            <ARadioGroup v-model:value="exportScopeKind" data-testid="design-export-scope">
+              <a-radio value="project">{{ t('design.exportProject') }}</a-radio>
+              <a-radio value="collections">{{ t('design.exportCollections') }}</a-radio>
+              <a-radio value="apis">{{ t('design.exportApis') }}</a-radio>
+              <a-radio value="tags">{{ t('design.exportTags') }}</a-radio>
+            </ARadioGroup>
+          </div>
 
           <a-select v-if="exportScopeKind === 'collections'" v-model:value="selectedCollectionIds" mode="multiple" :options="collectionOptions" :placeholder="t('design.exportSelectCollections')" />
           <a-select v-else-if="exportScopeKind === 'apis'" v-model:value="selectedApiIds" mode="multiple" :options="apiOptions" :placeholder="t('design.exportSelectApis')" />
@@ -252,6 +295,7 @@ function treeOptions(root: LocalTreeNodeDTO | null, kind: "collection" | "api"):
           <a-button type="primary" data-testid="design-export-saved" :disabled="!validExportScope" @click="exportDocument(false)">{{ exportDirty ? t('design.exportSaved') : t('design.export') }}</a-button>
         </template>
       </a-modal>
+
       <div class="panel-content">
         <div v-show="activeView === 'contract'" class="content-view" data-testid="design-contract-view">
           <ContractDesigner
@@ -268,18 +312,23 @@ function treeOptions(root: LocalTreeNodeDTO | null, kind: "collection" | "api"):
           />
         </div>
         <div v-show="activeView === 'document'" class="content-view document-view" data-testid="design-document-view">
-          <label class="document-label" for="design-content">{{ t('design.documentTab') }}</label>
-          <a-textarea
-            id="design-content"
-            :value="design.content"
-            :rows="10"
-            class="design-text"
-            :placeholder="t('design.placeholder')"
-            data-testid="design-content"
-            :disabled="readOnly"
-            @update:value="setContent($event as string)"
-          />
-          <pre class="preview-text">{{ design.content || t("design.previewEmpty") }}</pre>
+          <div class="doc-editor">
+            <label class="doc-title" for="design-content">{{ t('design.documentTab') }}</label>
+            <a-textarea
+              id="design-content"
+              :value="design.content"
+              :rows="10"
+              class="design-text"
+              :placeholder="t('design.placeholder')"
+              data-testid="design-content"
+              :disabled="readOnly"
+              @update:value="setContent($event as string)"
+            />
+            <details class="raw-document">
+              <summary>{{ t('design.rawDocument') }}</summary>
+              <pre class="preview-text">{{ design.content || t("design.previewEmpty") }}</pre>
+            </details>
+          </div>
           <DocumentPreview :status="design.previewStatus" :result="design.previewResult" :error="previewError" />
         </div>
       </div>
@@ -289,45 +338,125 @@ function treeOptions(root: LocalTreeNodeDTO | null, kind: "collection" | "api"):
 
 <style scoped>
 .design-panel {
-  padding: 8px 10px;
-  font-size: 13px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   height: 100%;
+  min-width: 0;
+  padding: 12px;
+  box-sizing: border-box;
+  font-size: var(--font-size-md);
+  background: var(--workbench-background);
+}
+.toolbar, .overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+}
+.toolbar { flex: none; }
+.toolbar-spacer { flex: 1 1 auto; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.chip-pass { background: var(--pass-weak); color: var(--pass); }
+.chip-warn { background: var(--warn-weak); color: var(--warn); }
+.chip-muted { border: 1px solid var(--border); background: var(--subtle); color: var(--text-muted); }
+.chip.is-draft { background: var(--subtle); color: var(--text-muted); }
+.chip.is-published { background: var(--pass-weak); color: var(--pass); }
+.chip.is-deprecated { background: var(--warn-weak); color: var(--warn); }
+.view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--subtle);
+}
+.switch-item {
+  min-height: 26px;
+  padding: 2px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std);
+}
+.switch-item:hover { background: var(--hover); color: var(--text); }
+.switch-item.active { border-color: var(--border); background: var(--bg); color: var(--text); box-shadow: var(--shadow-xs); }
+.switch-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.method-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.method-badge.is-get { background: var(--pass-weak); color: var(--workbench-method-get); }
+.method-badge.is-post { background: var(--warn-weak); color: var(--workbench-method-post); }
+.method-badge.is-put { background: var(--info-weak); color: var(--workbench-method-put); }
+.method-badge.is-patch { background: var(--accent-weak); color: var(--workbench-method-patch); }
+.method-badge.is-delete { background: var(--fail-weak); color: var(--workbench-method-delete); }
+.method-badge.is-other { background: var(--subtle); color: var(--text-secondary); }
+.overview-name { font-weight: 600; overflow-wrap: anywhere; }
+.overview-target { font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--text-muted); overflow-wrap: anywhere; }
+.overview-stat { display: inline-flex; align-items: baseline; gap: 4px; font-size: var(--font-size-sm); color: var(--text-muted); white-space: nowrap; }
+.overview-stat b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.panel-content { flex: 1; min-height: 0; min-width: 0; overflow: auto; }
+.content-view {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
   box-sizing: border-box;
 }
-.toolbar {
-  position: sticky;
-  top: 8px;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--bg);
-}
-.toolbar-spacer { flex: 1; }
-.panel-content { flex: 1; min-height: 0; min-width: 0; overflow: auto; }
-.content-view { min-width: 0; }
-.document-view { display: flex; flex-direction: column; gap: 8px; }
-.document-label { font-weight: 600; }
-.saved {
-  color: var(--pass, #389e0d);
-}
-.export-options { display: flex; flex-direction: column; gap: 12px; }
-.design-text {
-  font-family: ui-monospace, monospace;
-  resize: vertical;
-  flex: none;
-}
+.document-view { display: flex; flex-direction: column; gap: 10px; }
+.doc-editor { display: grid; gap: 6px; min-width: 0; }
+.doc-title { font-size: var(--font-size-sm); font-weight: 600; color: var(--text-secondary); }
+.design-text { font-family: var(--font-mono); font-size: var(--font-size-sm); resize: vertical; }
+.raw-document { min-width: 0; }
+.raw-document summary { cursor: pointer; color: var(--accent); font-size: var(--font-size-sm); }
+.raw-document summary:hover { color: var(--accent-hover); }
 .preview-text {
-  margin: 0;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--workbench-code);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
   white-space: pre-wrap;
-  word-break: break-word;
-  font-family: inherit;
-  font-size: 12px;
+  overflow-wrap: anywhere;
 }
-
-.design-panel { padding: 12px; gap: 12px; min-width: 0; background: var(--panel); } .toolbar { flex-wrap: wrap; padding: 8px; border: 1px solid var(--border); border-radius: 8px; top: 0; } .content-view,.document-view { padding: 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-sizing: border-box; }
-
+.export-options { display: grid; gap: 14px; }
+.export-field { display: grid; gap: 6px; min-width: 0; }
+.field-label { font-size: var(--font-size-xs); font-weight: 600; color: var(--text-muted); }
 </style>

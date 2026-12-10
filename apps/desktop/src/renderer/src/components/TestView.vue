@@ -74,6 +74,26 @@ const runError = computed(() => {
   return error && /is not effective in the selected environment|is not the current effective case scope/.test(error)
     ? t("testWorkbench.scopeUnavailable") : error;
 });
+/* 运行状态胶囊：进行中 / 通过 / 失败 / 未运行（纯展示，不改运行时序） */
+const runTone = computed<"info" | "pass" | "fail" | "idle">(() => {
+  const record = run.value;
+  if (!record) return "idle";
+  if (record.pending) return "info";
+  if (record.error) return "fail";
+  const result = record.result;
+  if (!result) return "idle";
+  const caseId = currentCase.value?.id;
+  const outcome = caseId ? result.outcomes.find((item) => item.caseId === caseId) : undefined;
+  if (outcome) return outcome.passed ? "pass" : "fail";
+  if (result.run.total > 0) return result.run.failed > 0 ? "fail" : "pass";
+  return "idle";
+});
+const runStatusLabel = computed(() => {
+  if (runTone.value === "info") return t("testingUi.running");
+  if (runTone.value === "pass") return t("executionLabels.passed");
+  if (runTone.value === "fail") return t("executionLabels.failed");
+  return t("testingUi.notRun");
+});
 const resultRegion = ref<HTMLElement>();
 
 function showResult() {
@@ -92,16 +112,27 @@ function showResult() {
     <!-- 单接口用例：用例面板 + 运行结果内嵌上屏 -->
     <template v-else-if="pane === 'api-cases'">
       <p v-if="interfaceReady === false && interfaceError" class="interface-error" role="alert">{{ t("testWorkbench.loadApiFailed", { error: interfaceError }) }}</p>
+      <div v-else-if="interfaceLoading && interfaceReady === false" class="test-skeleton" data-testid="test-loading" role="status" :aria-label="t('testWorkbench.loadingApi')">
+        <div class="skeleton-line" data-width="80%" /><div class="skeleton-line" data-width="55%" /><div class="skeleton-line" data-width="70%" />
+      </div>
       <EmptyState v-else-if="interfaceReady === false || !editor.api" :text="t(interfaceLoading ? 'testWorkbench.loadingApi' : 'testPresentation.pickInterface')" />
       <template v-else>
         <CasePanel workbench :case-available="caseAvailable" :case-unavailable="caseUnavailable" :external-run="externalRun" :external-run-issue="externalRunIssue" :stress-disabled="stressDisabled" :suggest-cases="suggestCases" :project-environment="projectEnvironment" :can-operate="canOperate" :interface-path="interfacePath" :ai="ai" :editor="editor" :cases="cases" :debug="debug" :report-error="reportError" :read-only="readOnly" :operators="testing?.operators" :datasets="testing?.view?.datasets" :refresh-disk="refreshDisk" :refreshing-disk="refreshingDisk" @stress="(caseId: string) => emit('stress', caseId)" @show-result="showResult">
           <template #after-cases>
-            <div v-if="run" ref="resultRegion" class="result" data-testid="test-result" tabindex="-1" role="region" :aria-label="t('testWorkbench.result')">
-              <p class="result-environment"><strong>{{ t("testWorkbench.runEnvironment") }}</strong>
-                {{ run.result?.run.envName ?? run.environmentName ?? t("testWorkbench.defaultEnvironment") }}</p>
-              <button v-if="record" type="button" data-testid="case-open-record" @click="emit('open-run-record', record)">{{ label("inspect") }}</button>
-              <ResponseViewer :key="run.result?.runId ?? 'pending'" :result="run.result" :sending="run.pending" :error="runError" />
-            </div>
+            <section v-if="run" ref="resultRegion" class="asset-region result-region" data-testid="test-result" tabindex="-1" role="region" :aria-label="t('testWorkbench.result')">
+              <div class="region-head">
+                <span class="region-label">{{ t("testWorkbench.result") }}</span>
+                <span class="status-pill" :data-tone="runTone" data-testid="case-run-status">{{ runStatusLabel }}</span>
+                <div class="region-actions">
+                  <button v-if="record" type="button" class="ghost-action" data-testid="case-open-record" @click="emit('open-run-record', record)">{{ label("inspect") }}</button>
+                </div>
+              </div>
+              <div class="result">
+                <p class="result-environment"><strong>{{ t("testWorkbench.runEnvironment") }}</strong>
+                  {{ run.result?.run.envName ?? run.environmentName ?? t("testWorkbench.defaultEnvironment") }}</p>
+                <ResponseViewer :key="run.result?.runId ?? 'pending'" :result="run.result" :sending="run.pending" :error="runError" />
+              </div>
+            </section>
           </template>
         </CasePanel>
       </template>
@@ -116,11 +147,32 @@ function showResult() {
   </section>
 </template>
 
+<style scoped src="../styles/testing-assets.css"></style>
 <style scoped>
 .test-view { height: 100%; min-height: 0; min-width: 0; box-sizing: border-box; overflow: auto; background: transparent; container-type: inline-size; }
-.result { min-width: 0; margin-top: 4px; border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--subtle); }
-.result:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
-.result-environment { margin: 0 0 8px; color: var(--text-muted); overflow-wrap: anywhere; }
-.result-environment strong { margin-inline-end: 4px; }
-.interface-error { padding: 12px; color: var(--fail); overflow-wrap: anywhere; }
+.result-region { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider); }
+.result-region:focus { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-sm); }
+.result { min-width: 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--subtle); }
+.result-environment { margin: 0 0 8px; color: var(--text-muted); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.result-environment strong { margin-inline-end: 4px; color: var(--text); font-weight: 600; }
+.ghost-action {
+  display: inline-flex; align-items: center; height: 24px; min-height: 24px; padding: 0 9px;
+  font-size: var(--font-size-sm); color: var(--text-muted);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg);
+  transition: background var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std);
+}
+.ghost-action:hover:not(:disabled) { background: var(--hover); border-color: var(--border-strong); color: var(--text); }
+.interface-error {
+  margin: 0; padding: 10px 12px;
+  color: var(--fail); background: var(--fail-weak);
+  border: 1px solid var(--fail-border); border-radius: var(--radius-md);
+  font-size: var(--font-size-sm); overflow-wrap: anywhere;
+}
+.test-skeleton { display: flex; flex-direction: column; gap: 10px; padding: 12px 4px; }
+.test-skeleton .skeleton-line { height: 12px; border-radius: var(--radius-xs); background: var(--subtle); animation: view-fade 1.2s var(--ease-std, ease) infinite; }
+.test-skeleton .skeleton-line[data-width="55%"] { width: 55%; }
+.test-skeleton .skeleton-line[data-width="70%"] { width: 70%; }
+.test-skeleton .skeleton-line[data-width="80%"] { width: 80%; }
+@keyframes view-fade { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .test-skeleton .skeleton-line { animation: none; } }
 </style>

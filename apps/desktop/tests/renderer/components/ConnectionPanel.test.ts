@@ -2,7 +2,7 @@
 // ConnectionPanel 组件测试（轨三收口）：服务器档案增删改+登录/浏览动作的唯一管理入口。
 // 从 OnlineLoginDialog.test.ts 迁入（档案管理自登录对话框收口至主页连接面板）。
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
-import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
+import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { createOnlineStore, STORAGE_KEY } from "../../../src/renderer/src/stores/online.js";
@@ -213,15 +213,30 @@ describe("ConnectionPanel", () => {
     expect(online.loggedIn).toBe(true);
   });
 
-  it("删除连接：档案从列表消失、激活位回退", async () => {
+  it("删除连接：经二次确认后档案从列表消失、激活位回退", async () => {
     const { wrapper, online } = await mountPanel();
     online.addProfile("http://10.0.0.8:9000", "备用");
     await flushPromises();
-    // 删除非激活的「备用」
+    // 删除非激活的「备用」：破坏性动作先经既有确认对话框，确认前不动档案
     const backupRow = wrapper
       .findAll('[data-testid^="connection-http"]')
       .find((r) => r.attributes("data-testid") === "connection-http://10.0.0.8:9000")!;
     await backupRow.find('[data-testid="connection-delete"]').trigger("click");
+    expect(online.profiles.map((p) => p.baseUrl)).toEqual([SERVER_A, "http://10.0.0.8:9000"]);
+    const confirm = document.body.querySelector<HTMLElement>('[data-testid="dialog-confirm"]');
+    expect(confirm).not.toBeNull();
+    await new DOMWrapper(confirm!).trigger("click");
+    await flushPromises();
+    expect(online.profiles.map((p) => p.baseUrl)).toEqual([SERVER_A]);
+  });
+
+  it("删除连接：取消二次确认时档案保持不变", async () => {
+    const { wrapper, online } = await mountPanel();
+    await wrapper.find('[data-testid="connection-delete"]').trigger("click");
+    const cancel = document.body.querySelector<HTMLElement>('[data-testid="dialog-cancel"]');
+    expect(cancel).not.toBeNull();
+    await new DOMWrapper(cancel!).trigger("click");
+    await flushPromises();
     expect(online.profiles.map((p) => p.baseUrl)).toEqual([SERVER_A]);
   });
 

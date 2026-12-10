@@ -26,7 +26,7 @@ const kind = computed<LaunchKind>({ get: () => position.value.launchTarget?.kind
 const selected = computed({ get: () => position.value.launchTarget?.id ?? "", set: id => { position.value.launchTarget = { kind: kind.value, id }; } });
 const allowDraft = ref(false), origins = ref("");
 const inputs = ref<Record<string, JsonValue>>(), validInputs = ref(false);
-const busy = ref(false), launched = ref(""), notice = ref("");
+const busy = ref(false), launched = ref(""), notice = ref(""), fieldError = ref("");
 let selectionEpoch = 0;
 const project = computed(() => props.execution.confirmedProject());
 const scopeKey = computed(() => JSON.stringify(props.execution.context));
@@ -128,7 +128,7 @@ watch([scopeKey, kind, selected, () => props.execution.environmentId, environmen
 watch(version, (next, previous) => {
   if (selected.value && previous && next !== previous) notice.value = label("preview-changed");
 });
-watch(origins, () => { props.execution.invalidateStressConfirmation(); }, { flush: "sync" });
+watch(origins, () => { props.execution.invalidateStressConfirmation(); fieldError.value = ""; }, { flush: "sync" });
 let mounted = true;
 onBeforeUnmount(() => { mounted = false; props.execution.invalidateStressConfirmation(); });
 
@@ -142,8 +142,8 @@ function failure(error: unknown) {
 }
 function confirm() {
   if (!plan.value || blocked.value || props.execution.running || busy.value) return;
-  try { confirmOnlineStress(props.execution, plan.value, origins.value); notice.value = ""; }
-  catch (error) { notice.value = failure(error); }
+  try { confirmOnlineStress(props.execution, plan.value, origins.value); notice.value = ""; fieldError.value = ""; }
+  catch (error) { notice.value = ""; fieldError.value = failure(error); }
 }
 async function start() {
   const e = props.execution;
@@ -153,7 +153,7 @@ async function start() {
   const epoch = selectionEpoch;
   const stillSelected = () => sameProject() && selectionEpoch === epoch;
   busy.value = true;
-  notice.value = ""; launched.value = "";
+  notice.value = ""; fieldError.value = ""; launched.value = "";
   try {
     const previous = e.resultSelection;
     let pending: Promise<void>;
@@ -186,34 +186,63 @@ async function cancel() {
 <template>
   <RunLaunchForm v-model:search="position.launchSearch" v-model:kind="kind" v-model:selected="selected" :kinds="kinds" :choices="choices" :reason="reason"
     :notice="notice" :busy="busy || execution.running" :disabled="!!workflow && !validInputs" @launch="start">
-    <dl>
+    <dl class="launch-facts">
       <template v-if="testCase"><dt>{{ label("api") }}</dt><dd>{{ testCase.asset.contract.metadata.name }}</dd><dt>{{ t("run.case") }}</dt><dd>{{ testCase.testCase.name }}</dd></template>
-      <template v-else><dt>{{ label("scope") }}</dt><dd v-if="suite">{{ suitePreview?.count == null ? label('suite') : label('entries', { count: suitePreview.count }) }}</dd>
-      <dd v-else-if="workflow">{{ label('nodes', { count: workflow.nodes.length }) }}</dd>
+      <template v-else><dt>{{ label("scope") }}</dt><dd v-if="suite">{{ suitePreview?.count == null ? label("suite") : label("entries", { count: suitePreview.count }) }}</dd>
+      <dd v-else-if="workflow">{{ label("nodes", { count: workflow.nodes.length }) }}</dd>
       <dd v-else>{{ label(kind) }}</dd></template>
-      <dt>{{ label("environment") }}</dt><dd>{{ environment?.name ?? (environmentId ? label('environment-unavailable') : t('onlineExecution.baseEnvironment')) }}<small v-if="environment && (plan?.environmentId || (suite?.environmentId && !execution.environmentId))"> · {{ label('planEnvironment') }}</small></dd>
-      <dt>{{ label("location") }}</dt><dd>{{ execution.location.kind === 'local' ? label('local') : agent?.name ?? label('agent-offline') }}</dd>
+      <dt>{{ label("environment") }}</dt><dd>{{ environment?.name ?? (environmentId ? label("environment-unavailable") : t("onlineExecution.baseEnvironment")) }}<small v-if="environment && (plan?.environmentId || (suite?.environmentId && !execution.environmentId))"> · {{ label("planEnvironment") }}</small></dd>
+      <dt>{{ label("location") }}</dt><dd>{{ execution.location.kind === "local" ? label("local") : agent?.name ?? label("agent-offline") }}</dd>
       <template v-if="suite"><dt>{{ label("data") }}</dt><dd>{{ dataset?.name ?? label("noData") }}</dd></template>
-      <template v-if="plan"><dt>{{ label("maxVus") }}</dt><dd>{{ plan.maxVus }}</dd></template>
+      <template v-if="plan"><dt>{{ label("maxVus") }}</dt><dd class="num">{{ plan.maxVus }}</dd></template>
     </dl>
-    <label v-if="suite"><input v-model="allowDraft" type="checkbox" />{{ t("testing.allowDraft") }}</label>
+    <label v-if="suite" class="launch-check"><input v-model="allowDraft" type="checkbox" />{{ t("testing.allowDraft") }}</label>
     <RunWorkflowInputs v-if="workflow" :key="workflow.id" :workflow="workflow" @change="(values, valid) => { inputs = values; validInputs = valid; }" />
     <fieldset v-if="plan" class="stress-launch">
       <legend>{{ t("onlineStress.confirm") }}</legend>
-      <label>{{ t("onlineStress.workers") }} <input v-model.number="execution.stressWorkerCount" type="number" min="1" :max="plan.maxVus" :disabled="busy || execution.running" /></label>
-      <label>{{ t("testAssets.origins") }} <input v-model="origins" :title="t('onlineStress.originsHelp')" aria-required="true" :disabled="busy || execution.running" /></label>
-      <button :disabled="!!blocked || busy || execution.running || !origins.trim()" @click="confirm">{{ t("onlineStress.confirm") }}</button>
+      <div class="stress-field">
+        <span class="field-label">{{ t("onlineStress.workers") }}</span>
+        <input class="num" v-model.number="execution.stressWorkerCount" type="number" min="1" :max="plan.maxVus" :disabled="busy || execution.running" />
+      </div>
+      <div class="stress-field">
+        <span class="field-label">{{ t("testAssets.origins") }}</span>
+        <input v-model="origins" :title="t('onlineStress.originsHelp')" aria-required="true" :disabled="busy || execution.running" />
+        <p v-if="fieldError" class="field-error" role="alert">{{ fieldError }}</p>
+      </div>
+      <button class="launch-action launch-action-primary" :disabled="!!blocked || busy || execution.running || !origins.trim()" @click="confirm">{{ t("onlineStress.confirm") }}</button>
     </fieldset>
     <template #actions>
-      <button v-if="launched && launched === execution.activeLocalRunId" type="button" @click="cancel">{{ label("cancel") }}</button>
-      <button v-if="launched" type="button" @click="emit('records', launched)">{{ label("inspect") }}</button>
+      <button v-if="launched && launched === execution.activeLocalRunId" type="button" class="launch-action launch-action-danger" @click="cancel">{{ label("cancel") }}</button>
+      <button v-if="launched" type="button" class="launch-action" @click="emit('records', launched)">{{ label("inspect") }}</button>
     </template>
   </RunLaunchForm>
 </template>
-
 <style scoped>
-.stress-launch { min-width: 0; display: grid; gap: 8px; border: 1px solid var(--border); border-radius: 6px; }
-.stress-launch label { display: grid; gap: 4px; }
-.stress-launch input { min-width: 0; }
-.stress-launch button { justify-self: start; }
+/* —— 本次执行摘要 —— */
+.launch-facts{margin:0}
+.launch-facts .num{font-variant-numeric:tabular-nums}
+.launch-check{display:flex;align-items:center;gap:6px;margin-top:12px;color:var(--text-secondary);font-size:var(--font-size-sm)}
+.launch-check input{accent-color:var(--accent)}
+
+/* —— 压测确认分组：标签在上、校验错误紧贴字段 —— */
+.stress-launch{min-width:0;display:grid;gap:10px;margin:12px 0 0;padding:12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--subtle)}
+.stress-launch legend{padding:0 4px;color:var(--text-muted);font-size:var(--font-size-xs);font-weight:600}
+.stress-field{display:grid;gap:4px;min-width:0}
+.stress-field .field-label{color:var(--text-muted);font-size:var(--font-size-xs);font-weight:600}
+.stress-field input{width:100%;min-width:0;box-sizing:border-box;min-height:30px;padding:5px 9px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--control-bg);color:var(--text);font:inherit;font-size:var(--font-size-sm)}
+.stress-field input:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+.stress-field input:disabled{cursor:not-allowed;opacity:.6}
+.stress-field .num{font-variant-numeric:tabular-nums}
+.field-error{display:flex;align-items:flex-start;gap:6px;margin:0;padding:6px 9px;border:1px solid var(--fail-border);border-left:3px solid var(--fail);border-radius:var(--radius-sm);background:var(--fail-weak);color:var(--fail);font-size:var(--font-size-xs);overflow-wrap:anywhere}
+
+/* —— 按钮：主/次/危险 —— */
+.launch-action{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:4px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--control-bg);color:var(--text);font:inherit;font-size:var(--font-size-sm);font-weight:500;cursor:pointer;box-shadow:var(--shadow-xs);transition:background-color var(--dur-fast) var(--ease-std),border-color var(--dur-fast) var(--ease-std),color var(--dur-fast) var(--ease-std)}
+.launch-action:hover:not(:disabled){border-color:var(--accent-border);background:var(--accent-weak);color:var(--accent)}
+.launch-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.launch-action:disabled{cursor:not-allowed;opacity:.5;box-shadow:none}
+.launch-action-primary{background:var(--accent);border-color:transparent;color:var(--on-accent);font-weight:600}
+.launch-action-primary:hover:not(:disabled){background:var(--accent-hover);border-color:transparent;color:var(--on-accent)}
+.launch-action-danger{color:var(--fail);border-color:var(--fail-border);background:var(--fail-weak);box-shadow:none}
+.launch-action-danger:hover:not(:disabled){border-color:var(--fail);background:var(--fail-weak);color:var(--fail)}
+.stress-launch .launch-action{justify-self:start}
 </style>

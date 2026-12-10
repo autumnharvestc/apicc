@@ -19,7 +19,9 @@
     "rawInvalid": "原始定义无效，请在高级原文中修正或采用已保存版本。",
     "chooseModel": "选择或添加模型",
     "chooseComponent": "选择或添加组件",
-    "responseStatus": "响应状态"
+    "responseStatus": "响应状态",
+    "references": "引用关系",
+    "unsetReference": "未填写引用标识"
   },
   "workbenchPosition": { "unavailable": "原先查看的项目内容已删除或权限已变更，请从列表重新选择。", "projectList": "返回项目列表" },
   "projectWorkbench": {
@@ -164,7 +166,8 @@
     "invalid": "请按所示范围填写整数，三个设置均不能为空。",
     "saveFailed": "无法保存到本机，原缓存设置仍然生效。请检查本机存储后重试。",
     "corrupt": "本机保存的缓存设置不符合要求，当前使用默认值。重新填写并保存可替换旧设置。",
-    "unavailable": "无法读取本机缓存设置，当前使用默认值；存储恢复后可重新保存。"
+    "unavailable": "无法读取本机缓存设置，当前使用默认值；存储恢复后可重新保存。",
+    "limitsTitle": "缓存上限"
   },
   "caseEvidence": {
     "collection": "证据采集",
@@ -203,7 +206,7 @@
   },
   "stressCapacity":{"workerIntersection":"当前总容量与策略交集：最多 {count} worker；不会自动改变本次选择。","used":"已占","requested":"本次需求","limit":"总额","draining":"超额排空；仅阻止新增准入，不终止在途任务。"},
   "stressFinal": {"codes":{"incomplete":"不完整","budget-exhausted":"预算耗尽","overflow":"超出统计范围","unaligned":"时间轴未对齐","not-collected":"未采集","legacy":"旧版未采集","confirmed":"已确认","allowed":"允许","denied":"拒绝","not-required":"无需确认","stress-local-budget-exceeded":"本机压测预算不足","stress-worker-policy-exceeded":"压测工作进程数超出策略上限","stress-capacity-exceeded":"代理压测容量不足","cache":{"input":"等待输入缓存容量","result":"等待报告缓存容量"}}},
-  "stressPresentation": {"logicalVerdict":"逻辑结论","logicalIterations":"逻辑迭代通过","planned":"计划","started":"已启动","completed":"已完成","passed":"通过","failed":"失败","aborted":"已中止","dropped":"已丢弃","eligible":"合格完成","caseRows":"用例行","httpHops":"HTTP 交换","drain":"排空窗口","policyWait":"策略等待","noRpsLimit":"未设置请求速率上限","requestUnit":"请求","rpsUnit":"请求/秒","iterationUnit":"迭代/秒","processUnit":"执行进程","jobs":"任务","processBudget":"执行进程预算","observedProcesses":"未采集实际进程数；预算不是已启动进程数","location":"执行位置","executor":"执行器","workers":"工作进程数","runtime":"运行身份","recordedSources":"本次限制来源未采集；当前准入上界不代表本次 Core 最终来源。","budgetHint":"拓扑与预留是预算，不是实际观测；数值内存预算不是 RSS 硬上限。","requested":"本次声明预留","effective":"生效预留","memory":"数值内存","preparation":"准备","execution":"执行","upload":"上传","notCollected":"未采集","none":"无","unavailable":"报告不可用，无法比较","partialFailure":"部分数据未保留，不能补全或重算正式请求总数。","measurementPopulation":"正式测量/排空请求总体","lifecyclePopulation":"生命周期另列；正式请求为零不代表没有发送生命周期 HTTP。","pin":"设为基线","clear":"清除基线","baseline":"本页基线","export":"导出 HTML","currentAdmission":"当前准入上界","admissionHint":"当前配置仅用于后续准入；不是所选历史任务的实际 Core 最终限制。","source":"来源","field":"项目","bound":"准入上界","agent":"节点配置","workspace":"工作区","project":"项目","default":"默认","deployment":"部署","savedVersion":"保存版本","appliedVersion":"已应用版本","requestConcurrency":"请求并发","rps":"请求速率上限","vu":"VU 上限","unknownClock":"时序未对齐或不确定，按实际记录保守展示。","zeroBuckets":"没有时间桶，未采集趋势数据。","singleBucket":"仅1个时间桶；单点不能说明上升或下降趋势。","startedAt":"开始时间","finishedAt":"结束时间","fingerprint":"定义指纹","full":"展开完整值","notApplicable":"不适用","exact":"精确","backlog":"最大调度积压","eventLoop":"事件循环 p95","visits":"访问 / 失败 / 中止 / 跳过","runLevel":"运行级","reasons":{"location":"执行位置不同","executor":"执行器不同","workers":"工作进程或拓扑预算不同","runtime":"运行身份不同","resources":"资源限制/预留不同或未采集","metadata":"执行元数据未采集，不能直接比较","report-unavailable":"报告不可用，无法比较"},"states":{"pending":"等待中","preparing":"准备中","ready":"已准备","failed":"失败","running":"运行中","finished":"已完成","cancelled":"已取消","timed-out":"已超时","interrupted":"已中断","uploading":"上传中","complete":"已完整上传","passed":"通过"},"metrics":{"rps":"请求吞吐率","p95Ms":"请求 p95","errorRate":"请求错误率","iterationsCompleted":"已完成逻辑迭代","iterationP95Ms":"迭代 p95","dropped":"丢弃迭代槽"},"environmentNotice":"未比较环境定义；相同 ID 不证明定义一致。","reportIntegrityUnknown":"完整 Core 输出不可用；报告完整性不可确认，保留上列已知业务结论。","notComparable":"不可直接比较，请结合数值差异和原因解读。","codes":{"setup":"运行准备","vu-setup":"VU 准备","warmup":"预热","measurement":"正式测量","drain":"排空在途执行","vu-teardown":"VU 收尾","teardown":"运行收尾","worker-missing":"缺少工作进程","worker-failed":"工作进程失败","worker-incompatible":"工作进程不兼容","timeline-unaligned":"时间轴未对齐","phase-window-missing":"缺少阶段覆盖窗口","metrics-budget-exhausted":"指标预算耗尽","histogram-overflow":"直方图溢出","snapshot-missing":"缺少最终快照","snapshot-duplicate":"重复快照","snapshot-invalid":"快照无效","dropped":"已丢弃迭代槽","no-data":"无合格样本","cancelled":"用户取消","drain-timeout":"排空超时","warmup-drain-timeout":"预热排空超时","setup-failed":"运行准备失败","vu-setup-failed":"VU 准备失败","teardown-failed":"运行收尾失败","vu-teardown-failed":"VU 收尾失败","policy-limited":"策略限流","resource-saturated":"资源饱和","execution-failed":"执行失败","available":"可用","partial":"部分可用","unavailable":"不可用","exact-nearest-rank":"精确最近秩","log-histogram":"对数直方图","vuSetup":"VU 准备","vuTeardown":"VU 收尾"},"scriptApi":"脚本 API","compatibility":"兼容身份","samples":"样本","timeOutOfRange":"时间超出可读范围；原始时间戳可查","coreReasons":{"project-identity":"项目身份缺失或不同","target":"执行目标不同","environment":"环境不同","load":"负载配置不同","connection":"连接模式不同","data":"数据身份不同","statistics":"统计配置不同","report-version":"报告版本不同","revision-changed":"定义版本已变化","legacy-metadata-unavailable":"旧版元数据缺失","incomplete-run":"包含不完整运行"},"waiting":{"jobs":"等待压测任务槽容量","processes":"等待压测执行进程容量","vus":"等待压测 VU 容量","requestConcurrency":"等待压测请求并发容量","maxRps":"等待压测请求速率容量","metricMemoryBytes":"等待压测数值内存容量"},"metadataNotCollected":"执行元数据未采集；不能从当前配置补造本次预算或实际运行版本。"},
+  "stressPresentation": {"logicalVerdict":"逻辑结论","logicalIterations":"逻辑迭代通过","planned":"计划","started":"已启动","completed":"已完成","passed":"通过","failed":"失败","aborted":"已中止","dropped":"已丢弃","eligible":"合格完成","caseRows":"用例行","httpHops":"HTTP 交换","drain":"排空窗口","policyWait":"策略等待","noRpsLimit":"未设置请求速率上限","requestUnit":"请求","rpsUnit":"请求/秒","iterationUnit":"迭代/秒","processUnit":"执行进程","jobs":"任务","processBudget":"执行进程预算","observedProcesses":"未采集实际进程数；预算不是已启动进程数","location":"执行位置","executor":"执行器","workers":"工作进程数","runtime":"运行身份","recordedSources":"本次限制来源未采集；当前准入上界不代表本次 Core 最终来源。","budgetHint":"拓扑与预留是预算，不是实际观测；数值内存预算不是 RSS 硬上限。","requested":"本次声明预留","effective":"生效预留","memory":"数值内存","preparation":"准备","execution":"执行","upload":"上传","notCollected":"未采集","none":"无","unavailable":"报告不可用，无法比较","partialFailure":"部分数据未保留，不能补全或重算正式请求总数。","measurementPopulation":"正式测量/排空请求总体","lifecyclePopulation":"生命周期另列；正式请求为零不代表没有发送生命周期 HTTP。","pin":"设为基线","clear":"清除基线","baseline":"本页基线","export":"导出 HTML","currentAdmission":"当前准入上界","admissionHint":"当前配置仅用于后续准入；不是所选历史任务的实际 Core 最终限制。","source":"来源","field":"项目","bound":"准入上界","agent":"节点配置","workspace":"工作区","project":"项目","default":"默认","deployment":"部署","savedVersion":"保存版本","appliedVersion":"已应用版本","requestConcurrency":"请求并发","rps":"请求速率上限","vu":"VU 上限","unknownClock":"时序未对齐或不确定，按实际记录保守展示。","zeroBuckets":"没有时间桶，未采集趋势数据。","singleBucket":"仅1个时间桶；单点不能说明上升或下降趋势。","startedAt":"开始时间","finishedAt":"结束时间","fingerprint":"定义指纹","full":"展开完整值","notApplicable":"不适用","exact":"精确","backlog":"最大调度积压","eventLoop":"事件循环 p95","visits":"访问 / 失败 / 中止 / 跳过","runLevel":"运行级","reasons":{"location":"执行位置不同","executor":"执行器不同","workers":"工作进程或拓扑预算不同","runtime":"运行身份不同","resources":"资源限制/预留不同或未采集","metadata":"执行元数据未采集，不能直接比较","report-unavailable":"报告不可用，无法比较"},"states":{"pending":"等待中","preparing":"准备中","ready":"已准备","failed":"失败","running":"运行中","finished":"已完成","cancelled":"已取消","timed-out":"已超时","interrupted":"已中断","uploading":"上传中","complete":"已完整上传","passed":"通过"},"metrics":{"rps":"请求吞吐率","p95Ms":"请求 p95","errorRate":"请求错误率","iterationsCompleted":"已完成逻辑迭代","iterationP95Ms":"迭代 p95","dropped":"丢弃迭代槽"},"environmentNotice":"未比较环境定义；相同 ID 不证明定义一致。","reportIntegrityUnknown":"完整 Core 输出不可用；报告完整性不可确认，保留上列已知业务结论。","notComparable":"不可直接比较，请结合数值差异和原因解读。","codes":{"setup":"运行准备","vu-setup":"VU 准备","warmup":"预热","measurement":"正式测量","drain":"排空在途执行","vu-teardown":"VU 收尾","teardown":"运行收尾","worker-missing":"缺少工作进程","worker-failed":"工作进程失败","worker-incompatible":"工作进程不兼容","timeline-unaligned":"时间轴未对齐","phase-window-missing":"缺少阶段覆盖窗口","metrics-budget-exhausted":"指标预算耗尽","histogram-overflow":"直方图溢出","snapshot-missing":"缺少最终快照","snapshot-duplicate":"重复快照","snapshot-invalid":"快照无效","dropped":"已丢弃迭代槽","no-data":"无合格样本","cancelled":"用户取消","drain-timeout":"排空超时","warmup-drain-timeout":"预热排空超时","setup-failed":"运行准备失败","vu-setup-failed":"VU 准备失败","teardown-failed":"运行收尾失败","vu-teardown-failed":"VU 收尾失败","policy-limited":"策略限流","resource-saturated":"资源饱和","execution-failed":"执行失败","available":"可用","partial":"部分可用","unavailable":"不可用","exact-nearest-rank":"精确最近秩","log-histogram":"对数直方图","vuSetup":"VU 准备","vuTeardown":"VU 收尾"},"scriptApi":"脚本 API","compatibility":"兼容身份","samples":"样本","timeOutOfRange":"时间超出可读范围；原始时间戳可查","coreReasons":{"project-identity":"项目身份缺失或不同","target":"执行目标不同","environment":"环境不同","load":"负载配置不同","connection":"连接模式不同","data":"数据身份不同","statistics":"统计配置不同","report-version":"报告版本不同","revision-changed":"定义版本已变化","legacy-metadata-unavailable":"旧版元数据缺失","incomplete-run":"包含不完整运行"},"waiting":{"jobs":"等待压测任务槽容量","processes":"等待压测执行进程容量","vus":"等待压测 VU 容量","requestConcurrency":"等待压测请求并发容量","maxRps":"等待压测请求速率容量","metricMemoryBytes":"等待压测数值内存容量"},"metadataNotCollected":"执行元数据未采集；不能从当前配置补造本次预算或实际运行版本。", "conclusion": "结论摘要", "bottleneck": "关键瓶颈", "noBottleneck": "未发现超标项", "thresholdExceeded": "超出阈值 {expected}", "withinThreshold": "符合阈值 {expected}", "concurrency": "并发", "rawData": "原始数据", "dataIdentity": "数据身份", "duration": "持续时间", "targetAndEnvironment": "目标与环境" },
   "onlineStressDraft": { "target": "压测目标", "unsaved": "尚未保存", "noTargets": "当前项目没有可选择的 HTTP 用例或工作流，请先创建目标。", "invalidRunConfiguration": "请输入正整数 worker 数量，以及规范的 HTTP(S) 目标 origin（协议、主机和可选端口）。" },
   "onlineStress": { "loopback": "loopback / localhost 指执行位置所在机器；切换本机或代理后必须重新确认目标。", "conflict": "计划保存发生版本冲突，请刷新项目并重新核对修改；当前草稿不能运行。", "agentUnavailable": "所选代理当前不支持或不能运行压测，请明确选择可用位置。", "environmentMismatch": "项目执行环境与已保存计划不同，请重新选择计划环境并保存。", "localMaterials": "本次包含仅本机材料，不能在代理运行；请明确配置项目材料。", "workers": "执行 worker 数量", "origins": "本次授权目标 origin（逗号分隔，如 http://127.0.0.1:8080）", "confirm": "确认本次目标和执行位置", "confirmationRequired": "本次目标尚未确认；切换位置、环境、计划、版本或 worker 数量后须重新确认。",
     "originsRequired": "请填写本次压测允许访问的实际 HTTP(S) 目标，再确认目标与执行位置。",
@@ -264,7 +267,10 @@
       "draft": "草稿",
       "published": "已发布",
       "enabled": "已启用"
-    }
+    },
+    "running": "运行中",
+    "notRun": "未运行",
+    "runResult": "运行结果"
   },
   "testing": {
     "caseData": "用例数据", "externalFile": "旧本机文件引用", "externalFileHint": "外部 JSON 单元仍须为字符串；相对路径从工作区根目录解析。旧空文件按一次无数据执行。",
@@ -597,7 +603,17 @@
     "responseTruncated": "响应体是截断后的安全摘要，不代表完整响应。",
     "requestTruncated": "请求体投影已截断，显示内容不代表完整请求。",
     "responseOmitted": "响应体内容已省略",
-    "fieldNeedsInput": "历史字段已脱敏或不完整，需要补齐"
+    "fieldNeedsInput": "历史字段已脱敏或不完整，需要补齐",
+    "groupTimeouts": "超时",
+    "groupRedirects": "重定向",
+    "groupTransferLimits": "传输限制",
+    "hintTimeouts": "以毫秒计；超过该时限的调试请求按超时结束。",
+    "hintRedirects": "开启后跟随 30x 跳转，关闭时不跟随。",
+    "hintTransferLimits": "上传上限最高 1 GiB，响应上限最高 128 MiB。",
+    "unitSeconds": "{value} 秒",
+    "unitMiB": "{value} MiB",
+    "historyCount": "通过 {passed} / 共 {total}",
+    "clearFilters": "清除筛选"
   },
   "tree": {
     "newGroup": "新建分组",
@@ -744,7 +760,11 @@
     "noGlobalVariables": "暂无全局变量",
     "module": "模块",
     "baseUrl": "基础 URL",
-    "moduleBaseUrl": "{name} 的基础 URL"
+    "moduleBaseUrl": "{name} 的基础 URL",
+    "addRow": "添加一行",
+    "blankKeyHint": "键为空时不会保存",
+    "revealSecret": "显示敏感值",
+    "concealSecret": "隐藏敏感值"
   },
   "case": {
     "empty": "在左侧选择一个接口后编辑用例",
@@ -1012,7 +1032,8 @@
     "headerNameInvalid": "响应头名称不能为空且不能重复。",
     "invalidJson": "JSON 格式无效。",
     "jsonArrayRequired": "此项必须是 JSON 数组。",
-    "conflict": { "workspace-unavailable": "来源工作区不可用。", "root-mismatch": "来源目录与当前编辑会话不一致。", "locator-mismatch": "接口位置与当前编辑会话不一致。", "api-not-found": "来源接口已不存在。", "project-revision-changed": "项目已变化，请重新加载接口后再预览。" }
+    "conflict": { "workspace-unavailable": "来源工作区不可用。", "root-mismatch": "来源目录与当前编辑会话不一致。", "locator-mismatch": "接口位置与当前编辑会话不一致。", "api-not-found": "来源接口已不存在。", "project-revision-changed": "项目已变化，请重新加载接口后再预览。" },
+    "rawDocument": "原始文档文本"
   },
   "networkSettings": {
     "title": "网络配置",
@@ -1081,7 +1102,8 @@
       "connected": "已连接",
       "partial_success": "部分连接",
       "reauthorization_required": "需要重新授权",
-      "failed": "失败"
+      "failed": "失败",
+      "expired": "已过期"
     },
     "expiryUnknown": "未知",
     "expiresAt": "Token 到期时间：{expiry}",
@@ -1199,7 +1221,11 @@
     "credentialOAuthUnknown": "OAuth 档案状态不可用。确认归属前已暂停凭据修改。",
     "credentialSelectAuth": "选择内联认证类型后管理凭据",
     "credentialWarning": "重要提示：普通测试凭据可能会被本地脚本读取；这不是严格的机密隔离边界。",
-    "credentialStatus": { "available": "凭据可用", "missing": "凭据未保存", "unavailable": "凭据不可用" }
+    "credentialStatus": { "available": "凭据可用", "missing": "凭据未保存", "unavailable": "凭据不可用" },
+    "removeProperty": "删除属性 {name}",
+    "removeVariant": "删除分支 {index}",
+    "credentialReveal": "显示凭据值",
+    "credentialConceal": "隐藏凭据值"
   },
   "common": {
     "delete": "删除",
@@ -1385,7 +1411,8 @@
       "bytes": "字节",
       "tokens": "Token",
       "count": "次"
-    }
+    },
+    "groups": { "basics": "基本信息", "credential": "凭据" }
   },
   "ai": {
     "suggestBtn": "AI 建议用例",
@@ -1500,7 +1527,8 @@
       "evidence-unavailable": "报告未采集可用的响应证据。请选择已有报告中已采集且可归属的证据；系统不会自动补取。",
       "evidence-locator-unavailable": "报告缺少可证明的用例定位，无法确认观测归属。请选择已有报告中已采集且可归属的证据；系统不会自动补取。",
       "ai-current-report-unavailable":"当前报告不可用，请选择已有报告。","ai-current-report-changed":"报告已过期或已切换，请重新预览。","ai-report-unattributable":"报告缺少可证明的来源归属，不能分析。","ai-debug-report-unowned":"调试报告归属证明不匹配。","ai-debug-report-unavailable":"调试报告不可用。","ai-report-path-unavailable":"所选报告已不可用。","ai-online-report-unavailable":"在线报告已不可用。","ai-report-source-mismatch":"报告来源与当前项目不一致。","ai-report-changed":"报告已变化，请重新预览。","online-ai-source-unavailable":"在线来源已失效，请重新选择项目。","online-ai-project-unreadable":"当前账号无权读取此在线项目。","ai-source-changed":"来源已变化，请重新预览。","ai-project-unavailable":"来源项目不可用。","ai-comparison-unavailable":"报告对比依据不可用。","ai-observation-unavailable":"所选观测不可用。","ai-target-unavailable":"目标接口或用例已不可用。","ai-draft-source-changed":"草稿来源已变化，请重新预览。","ai-report-does-not-overlay-draft":"报告不能套用当前草稿。","ai-source-unavailable":"来源不可用。","ai-result-binding-changed":"AI 结果与本次来源或用途不符，已拒绝采用。"},
-    "phases": { "queued": "正在排队", "request": "正在请求", "receiving": "正在接收", "retrying": "正在重试", "completed": "接收完成" }, "waitingForProgress": "请求已提交，等待宿主状态", "attempt": "尝试", "received": "已接收", "cancelOperation": "取消 AI 操作"
+    "phases": { "queued": "正在排队", "request": "正在请求", "receiving": "正在接收", "retrying": "正在重试", "completed": "接收完成" }, "waitingForProgress": "请求已提交，等待宿主状态", "attempt": "尝试", "received": "已接收", "cancelOperation": "取消 AI 操作",
+    "selectedCount": "已选 {count} 项"
   },
   "online": {
     "loginTarget": "登录目标",
@@ -1592,7 +1620,11 @@
       "forbidden": "无权限",
       "invalid": "非法",
       "failed": "失败"
-    }
+    },
+    "conflictLocalTitle": "本地版本",
+    "conflictServerTitle": "服务器版本",
+    "conflictHashLabel": "内容哈希",
+    "conflictConsequence": "「拉取覆盖我的」会丢弃本地尚未推送的修改；「放弃」保留本地编辑，可继续修改后再推送。"
   },
   "plugins": {
     "refreshHint": "刷新仅重新查看当前进程的加载结果，不会热加载；修改清单后请重启。",
@@ -1762,7 +1794,15 @@
     "projectActions": "项目操作：{name}",
     "projectOpened": "已打开",
     "noMatchingProjects": "没有匹配的项目",
-    "clearProjectSearch": "清除搜索"
+    "clearProjectSearch": "清除搜索",
+    "openProject": "打开项目",
+    "removeProject": "移除项目：{name}",
+    "projectApiCount": "{count} 个接口",
+    "connectionStatusConnecting": "连接中",
+    "connectionStatusDisconnected": "未连接",
+    "connectionStatusError": "连接异常",
+    "connectionDeleteTitle": "删除连接",
+    "connectionDeleteHint": "将移除本机保存的连接档案「{name}」（仅本机的地址与昵称），服务器上的数据不受影响。"
   },
   "tabs": {
     "closeConfirm": "该项目有未保存的草稿，关闭页签后未保存的修改将丢弃，确定关闭？",
@@ -1877,7 +1917,10 @@
     "failure": { "transport": "传输失败", "http": "HTTP 失败", "script": "脚本失败", "assertion": "断言失败", "extraction": "提取失败", "config": "配置错误", "aborted": "已取消" },
     "transport": { "prepared": "已准备", "entered": "已开始", "headers-received": "已收到响应头", "responded": "已响应", "failed": "失败" },
     "observation": { "http-hop": "HTTP 交换", "legacy-text": "旧版文本" },
-    "stage": {"request-prepare": "准备请求", "response-headers": "接收响应头", "response-body": "接收响应正文", "redirect-prepare": "准备重定向", "request": "请求", "response": "响应", "connect": "连接", "headers": "响应头", "body": "正文", "prepare": "准备" }
+    "stage": {"request-prepare": "准备请求", "response-headers": "接收响应头", "response-body": "接收响应正文", "redirect-prepare": "准备重定向", "request": "请求", "response": "响应", "connect": "连接", "headers": "响应头", "body": "正文", "prepare": "准备" },
+    "emptyHint": "在请求栏填写地址后点击「发送」，这里会显示状态码、耗时与可读的响应结构。",
+    "bodySummary": "正文概要",
+    "rawData": "原始数据"
   },
   "environmentShortcut": {
     "manage": "管理环境",
@@ -1995,7 +2038,16 @@
     "title": "协作与分享", "target": "在线目标项目", "account": "当前账号", "trust": "来源可信程度", "sourceRevision": "源版本", "previewExpires": "候选到期时间", "location": "执行位置", "localExecution": "本机执行", "scope": "发送范围", "singleItem": "仅选中单项", "source": "来源", "artifactBytes": "安全副本大小", "uploadBytes": "将发送的完整单项大小", "sourceBudget": "源读取上限", "artifactBudget": "安全副本上限", "fieldBudget": "单字段上限", "evidence": "证据范围", "evidenceExcluded": "不包含证据正文", "retention": "独立保留", "retentionUnknown": "本机尚不知道服务器保留期限；上传后查看本次服务器限制。取消不删除本机历史。", "localCeiling": "本机产品安全上限，非服务器当前有效值", "localNoNetwork": "此阶段尚未发送任何网络请求；强制遮罩仍有效。不承诺识别所有业务秘密，请核对安全内容。", "serverLimits": "本次服务器限制", "policyNotAuthority": "策略允许不等于本人成员权限，也不代表公开服务已就绪；发布与授权仍会重新核对当前权限、预算和版本。", "retentionIndependent": "成员上传历史和固定副本独立保留；授权另有到期时间。关闭预览不会撤销已有授权、停用独立服务或取消服务端任务。", "confirmUpload": "确认上传安全单项", "confirmPublication": "确认发布固定副本", "cancelPreview": "取消本次预览", "setting": "限制项目", "value": "有效值", "factSource": "取值来源", "allowed": "允许", "notAllowed": "不允许", "reportFacts": "报告事实", "conclusion": "逻辑结论", "populationHint": "不同总体分别统计；逻辑成功不会抹掉原始失败。", "population": "统计总体", "total": "总数", "passed": "通过", "failed": "失败", "logicalUnits": "逻辑单元", "caseRows": "原始用例行", "requestsStarted": "已开始请求", "requestsCompleted": "已完成请求", "httpExchanges": "HTTP 交换", "iterations": "迭代", "originalFailures": "原始失败", "originalFailure": "原始失败原因", "node": "节点／用例", "state": "状态", "notCollected": "未采集", "sharedHistory": "项目共享历史", "conclusionBasis": "结论依据", "integrity": "完整性", "createdAt": "创建时间", "agent": "执行代理", "execution": "执行编号", "runtime": "运行时",
     "constraints": { "defaultShareDurationMs": "默认授权期限", "maxShareDurationMs": "最长授权期限", "externalSharingAllowed": "外部受众策略", "externalDownloadAllowed": "外部下载策略", "maxSourceBytes": "源大小上限", "maxArtifactBytes": "安全副本上限", "maxFieldBytes": "单字段上限", "maxEvidenceBytes": "证据大小上限", "evidenceAllowed": "证据策略", "memberUploadRetentionMs": "成员上传历史保留", "inactiveArtifactRetentionMs": "停用副本保留" },
     "sources": { "builtin": "产品内置", "deployment": "部署层", "platform": "平台层", "workspace": "工作区层", "project": "项目层", "upper-ceiling": "上级上限", "union": "多层合并" },
-    "codes": { "local-run": "已证明归属的本机运行报告", "member-claim": "成员上传／本机执行声明", "saved-contract": "已保存契约", "server-archive": "服务端可信归档", "server-report": "服务端归档", "member-history": "成员上传历史", "local-current": "当前窗口已完成结果", "local-debug": "私有本机调试历史", "local-stress": "已证明归属的本机压测报告", "online-local": "在线项目的本机执行结果", "legacy-unindexed": "旧结果未建立终态索引", "not-ended": "任务尚未结束", "terminal-index": "服务端终态索引", "passed": "通过", "failed": "失败", "unknown": "未知", "ended": "已结束", "unavailable": "未采集", "transport": "传输失败", "active": "有效", "revoked": "已撤销", "expired": "已到期" }
+    "codes": { "local-run": "已证明归属的本机运行报告", "member-claim": "成员上传／本机执行声明", "saved-contract": "已保存契约", "server-archive": "服务端可信归档", "server-report": "服务端归档", "member-history": "成员上传历史", "local-current": "当前窗口已完成结果", "local-debug": "私有本机调试历史", "local-stress": "已证明归属的本机压测报告", "online-local": "在线项目的本机执行结果", "legacy-unindexed": "旧结果未建立终态索引", "not-ended": "任务尚未结束", "terminal-index": "服务端终态索引", "passed": "通过", "failed": "失败", "unknown": "未知", "ended": "已结束", "unavailable": "未采集", "transport": "传输失败", "active": "有效", "revoked": "已撤销", "expired": "已到期" },
+    "permission": "权限",
+    "kind": "类型",
+    "purpose": "用途",
+    "fixedCopies": "固定副本",
+    "grantDirectory": "授权目录",
+    "emptyPublications": "尚未读取固定副本目录。",
+    "emptyGrants": "尚未读取授权目录；请在上方固定副本列表中选择「管理授权」。",
+    "emptyHistory": "没有符合当前过滤条件的共享历史。",
+    "emptyDeliveries": "没有外部投递记录。"
   },
   "sync": {
     "sectionNavigation": "同步页面导航",
@@ -2297,7 +2349,10 @@
     "fixedDocuments": "固定资产文档／相应侧全文 B/L/R",
     "fixedDocumentNote": "这是该变更所属固定资产文档的全文，并非仅包含此字段。字段位置：",
     "loadFixedDocument": "读取此固定侧全文",
-    "fixedAssetAbsent": "该固定侧不存在此资产文档"
+    "fixedAssetAbsent": "该固定侧不存在此资产文档",
+    "historyFilter": "按操作类型筛选",
+    "historyAll": "全部记录",
+    "contentSize": "内容大小"
   },
   "onlineDebugHistory": {
     "loading": "正在读取调试历史…",
@@ -2315,5 +2370,34 @@
       "storage-failure": "调试历史存储不可用。",
       "scan-limit": "历史记录较多，仅显示本次扫描范围。"
     }
-  }
+  },
+  "palette": {
+    "title": "命令面板",
+    "placeholder": "搜索命令、项目或接口…",
+    "empty": "没有匹配的命令",
+    "navigate": "选择",
+    "run": "执行",
+    "close": "关闭",
+    "home": "主页",
+    "online": "在线",
+    "newRequest": "新建临时请求",
+    "toggleDirectory": "展开 / 收起目录",
+    "toggleResponse": "展开 / 收起响应面板",
+    "connections": "连接管理",
+    "subDebug": "接口 · 调试",
+    "subDesign": "接口 · 设计",
+    "group": {
+      "actions": "操作",
+      "modules": "模块",
+      "projects": "项目",
+      "apis": "接口",
+      "appearance": "外观"
+    }
+  },
+  "runReports": {
+    "failures": "失败项",
+    "search": "搜索运行记录",
+    "loading": "正在读取运行记录…"
+  },
+  "assertions": { "enabledHint": "仅在本面板标记该断言是否启用；不会写入用例，是否参与执行由内核配置决定。" }
 }

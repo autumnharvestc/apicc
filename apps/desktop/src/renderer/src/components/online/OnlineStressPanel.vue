@@ -19,6 +19,7 @@ const submitted = computed(() => props.execution.submissions.find(item => item.t
 const submittedId = computed(() => submitted.value?.runId);
 const { t } = useI18n();
 const selected = ref('');
+
 let contextVersion = 0, selectionVersion = 0, saveRequest = 0;
 watch(selected, () => { selectionVersion++; }, { flush: 'sync' });
 const plans = computed(() => props.execution.project?.stressPlans ?? []);
@@ -124,53 +125,77 @@ async function run() {
 </script>
 <template>
   <section class="online-stress online-surface" data-testid="online-stress-panel">
-    <aside class="plan-list">
-      <header><h2>{{ t('testPresentation.stressPlan') }}</h2><button data-testid="online-stress-new" :disabled="readOnly || execution.running" @click="newPlan()"><PlusOutlined /> {{ t('testAssets.new') }}</button></header>
-      <input v-model="search" :placeholder="t('testAssets.searchPlans')" :aria-label="t('testAssets.searchPlans')"/>
-      <div class="plans"><button v-if="plan && !saved" class="plan-row" aria-current="true" :title="name">{{ name }}</button>
+    <aside class="plan-list card">
+      <header class="card-head">
+        <h2>{{ t('testPresentation.stressPlan') }}</h2>
+        <button class="btn-primary" data-testid="online-stress-new" :disabled="readOnly || execution.running" @click="newPlan()"><PlusOutlined /> {{ t('testAssets.new') }}</button>
+      </header>
+      <input class="search" v-model="search" :placeholder="t('testAssets.searchPlans')" :aria-label="t('testAssets.searchPlans')"/>
+      <div class="plans">
+        <button v-if="plan && !saved" class="plan-row" aria-current="true" :title="name">
+          <span class="plan-name">{{ name }}</span>
+          <span class="pill pill-warn">{{ t('onlineStressDraft.unsaved') }}</span>
+        </button>
         <button v-for="item in plans.filter(item => item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))" :key="item.id" class="plan-row"
-          :title="item.name" :data-plan-id="item.id" :aria-current="selected === item.id ? 'true' : undefined" @click="choosePlan(selected === item.id ? '' : item.id)">{{ item.name }}</button>
+          :title="item.name" :data-plan-id="item.id" :aria-current="selected === item.id ? 'true' : undefined" @click="choosePlan(selected === item.id ? '' : item.id)">
+          <span class="plan-name">{{ item.name }}</span>
+        </button>
       </div>
+      <p v-if="!plans.length" class="list-empty muted">{{ t('testAssets.pickPlan') }}</p>
     </aside>
     <article class="asset-detail">
-      <div v-if="!plan" class="empty-state"><FileOutlined /><h2>{{ t('testAssets.pickPlan') }}</h2><p>{{ t(plans.length || readOnly ? 'testAssets.choosePlan' : 'testAssets.newPlanHint') }}</p></div>
+      <div v-if="!plan" class="empty-state">
+        <FileOutlined />
+        <h2>{{ t('testAssets.pickPlan') }}</h2>
+        <p>{{ t(plans.length || readOnly ? 'testAssets.choosePlan' : 'testAssets.newPlanHint') }}</p>
+      </div>
       <template v-else>
-        <header class="asset-heading"><h2>{{ name }}</h2><span class="saved-state">{{ t(dirty ? 'testing.unsaved' : 'testAssets.saved') }}</span><div class="asset-actions">
-          <button class="primary" :disabled="!valid || !targetAvailable || saving || readOnly || execution.running" data-testid="online-stress-save" @click="action(save)">{{ t('stress.workbench.save') }}</button>
+        <header class="asset-heading"><h2>{{ name }}</h2><span class="saved-state" :data-tone="dirty ? 'dirty' : undefined">{{ t(dirty ? 'testing.unsaved' : 'testAssets.saved') }}</span><div class="asset-actions">
+          <button class="btn-primary" :disabled="!valid || !targetAvailable || saving || readOnly || execution.running" data-testid="online-stress-save" @click="action(save)">{{ t('stress.workbench.save') }}</button>
           <ActionMenu test-id="stress-plan-more" :label="t('requestWorkbench.more')" :items="[{ key:'settings', label:t('testAssets.loadSettings') }, { key:'name', label:t('testAssets.editName'), disabled:readOnly }]"
             @select="key => key === 'name' ? rename = !rename : showLoadSettings = !showLoadSettings"><EllipsisOutlined /></ActionMenu>
           </div></header>
-        <section class="plan-fields"><h3>{{ t('testAssets.planConfig') }}</h3>
-          <label v-if="!saved || rename">{{ t('stress.workbench.name') }}<input v-model="name" :disabled="readOnly || execution.running" data-testid="online-stress-name" /></label>
-          <label>{{ t('onlineStressDraft.target') }}<select :value="targetKey(plan.target)" :disabled="readOnly || execution.running" data-testid="online-stress-target" @change="target(($event.target as HTMLSelectElement).value)"><option v-for="item in targets" :key="targetKey(item.target)" :value="targetKey(item.target)" :title="item.label">{{ item.label }}</option></select></label>
-          <p v-if="!targetAvailable" role="alert">{{ t('testAssets.targetMissing') }}</p>
-          <label>{{ t('projectWorkbench.planEnvironment') }}<select :value="plan.environmentId ?? ''" :disabled="execution.running || readOnly" data-testid="online-stress-environment" @change="environment(($event.target as HTMLSelectElement).value)"><option value="">{{ t('testAssets.followEnvironment', {name:execution.project?.environments.find(env => env.id === execution.environmentId)?.name ?? t('onlineExecution.baseEnvironment')}) }}</option><option v-for="env in execution.project?.environments" :key="env.id" :value="env.id">{{ env.name }}</option></select></label>
-          <p v-if="environmentUnavailable" role="alert">{{ t('environmentShortcut.unavailable') }}</p>
+        <section class="form-card">
+          <div class="section-heading"><h3>{{ t('testAssets.planConfig') }}</h3></div>
+          <div class="field-grid">
+            <label v-if="!saved || rename" class="field"><span class="field-label">{{ t('stress.workbench.name') }}</span><input v-model="name" :disabled="readOnly || execution.running" data-testid="online-stress-name" /></label>
+            <label class="field"><span class="field-label">{{ t('onlineStressDraft.target') }}</span><select :value="targetKey(plan.target)" :disabled="readOnly || execution.running" data-testid="online-stress-target" @change="target(($event.target as HTMLSelectElement).value)"><option v-for="item in targets" :key="targetKey(item.target)" :value="targetKey(item.target)" :title="item.label">{{ item.label }}</option></select></label>
+            <p v-if="!targetAvailable" role="alert" class="field-error">{{ t('testAssets.targetMissing') }}</p>
+            <label class="field"><span class="field-label">{{ t('projectWorkbench.planEnvironment') }}</span><select :value="plan.environmentId ?? ''" :disabled="execution.running || readOnly" data-testid="online-stress-environment" @change="environment(($event.target as HTMLSelectElement).value)"><option value="">{{ t('testAssets.followEnvironment', {name:execution.project?.environments.find(env => env.id === execution.environmentId)?.name ?? t('onlineExecution.baseEnvironment')}) }}</option><option v-for="env in execution.project?.environments" :key="env.id" :value="env.id">{{ env.name }}</option></select></label>
+            <p v-if="environmentUnavailable" role="alert" class="field-error">{{ t('environmentShortcut.unavailable') }}</p>
+          </div>
           <StressLoadEditor compact :expanded="showLoadSettings" :plan="plan" :disabled="!!readOnly || execution.running" :workflows="execution.project?.workflows ?? []" :envs="execution.project?.environments ?? []" @valid="valid = $event" />
         </section>
-        <section class="plan-fields"><h3>{{ t('testAssets.thisRun') }}</h3>
-          <div class="location-row"><span>{{ t('onlineExecution.location') }}</span><strong>{{ execution.location.kind === 'local' ? t('onlineExecution.local') : agent?.name ?? execution.location.agentId }}</strong></div>
-          <div class="location-row" data-testid="online-stress-effective-environment"><span>{{ t('onlineExecution.environment') }}</span><strong>{{ effectiveEnvironment?.name ?? (effectiveEnvironmentId ? t('environmentShortcut.unavailable') : t('onlineExecution.baseEnvironment')) }}</strong></div>
-          <p v-if="unavailable" role="alert">{{ t('onlineStress.agentUnavailable') }}</p>
-          <p v-if="execution.location.kind === 'agent' && execution.localOnlyRefIds.length" role="alert">{{ t('onlineStress.localMaterials') }}</p>
-    <details v-if="agent?.stressConfiguration" class="admission" data-testid="online-stress-admission">
-      <summary>{{t('stressPresentation.currentAdmission')}}</summary><p>{{t('stressPresentation.admissionHint')}}</p>
-      <p>{{t('stressPresentation.savedVersion')}} {{agent.configuration.configVersion}} · {{t('stressPresentation.appliedVersion')}} {{agent.configuration.appliedConfigVersion}}</p>
-      <div class="table-scroll"><table><thead><tr><th>{{t('stressPresentation.field')}}</th><th>{{t('stressPresentation.bound')}}</th><th>{{t('stressPresentation.source')}}</th></tr></thead><tbody><tr v-for="(row,index) in admissionRows" :key="index"><th>{{row.scope}} · {{row.label}}</th><td>{{row.value}} {{row.unit}}</td><td>{{t(`stressPresentation.${row.source}`)}}</td></tr></tbody></table></div>
-      <p>{{t('stressPresentation.agent')}}: {{agent.stressConfiguration.agent.maxConcurrentStressJobs}} {{t('stressPresentation.jobs')}} · {{agent.stressConfiguration.agent.maxStressProcesses}} {{t('stressPresentation.processUnit')}} · {{agent.stressConfiguration.agent.maxStressVus}} VU · {{agent.stressConfiguration.agent.maxStressMetricMemoryBytes/1048576}} MiB</p>
-      <p>{{t('stressPresentation.project')}}: {{agent.policy.maxStressWorkers}} worker/{{t('stressPresentation.jobs')}} · {{agent.policy.maxStressVus}} VU · {{agent.policy.stressMetricMemoryBytes/1048576}} MiB/{{t('stressPresentation.processUnit')}} · {{agent.policy.stressEvidenceMaxSamples}} {{t('stressPresentation.samples')}}/{{t('stressPresentation.jobs')}}</p>
-      <p>{{t('stressPresentation.budgetHint')}}</p>
-    </details>
-    <label>{{ t('testAssets.processes') }}<input v-model.number="execution.stressWorkerCount" type="number" min="1" :max="workerLimit" :disabled="execution.running" data-testid="online-stress-workers" /></label>
-    <p v-if="workerLimit!==undefined && execution.stressWorkerCount > workerLimit" role="alert">{{t('stressCapacity.workerIntersection',{count:workerLimit})}}</p>
-    <label>{{ t('testAssets.origins') }}<input v-model="origins" :title="t('onlineStress.originsHelp')" aria-required="true" data-testid="online-stress-origins" :disabled="execution.running" /></label>
-    <p v-if="errorText" role="alert">{{ errorText }}</p>
-    <div class="run-actions"><button :disabled="readOnly || dirty || !valid || !targetAvailable || execution.running" data-testid="online-stress-confirm" @click="action(confirm)">{{ t('testAssets.confirmTarget') }}</button>
-    <button :disabled="!canRun" data-testid="online-stress-run" @click="action(run)">{{ t('testAssets.startStress') }}</button></div>
-    <small v-if="confirmed" role="status">{{ t('onlineStress.confirmed') }}</small>
-      </section>
-    <button v-if="submittedId" @click="emit('record', submittedId)">{{ t('projectWorkbench.viewRun') }}</button>
-    <button v-if="canStop" data-testid="online-stress-stop" @click="action(stop)">{{ t('stress.stop') }}</button>
+        <section class="form-card">
+          <div class="section-heading"><h3>{{ t('testAssets.thisRun') }}</h3></div>
+          <div class="fact-grid">
+            <div class="fact location-row"><span class="fact-label">{{ t('onlineExecution.location') }}</span><strong>{{ execution.location.kind === 'local' ? t('onlineExecution.local') : agent?.name ?? execution.location.agentId }}</strong></div>
+            <div class="fact location-row" data-testid="online-stress-effective-environment"><span class="fact-label">{{ t('onlineExecution.environment') }}</span><strong>{{ effectiveEnvironment?.name ?? (effectiveEnvironmentId ? t('environmentShortcut.unavailable') : t('onlineExecution.baseEnvironment')) }}</strong></div>
+          </div>
+          <p v-if="unavailable" role="alert" class="field-error">{{ t('onlineStress.agentUnavailable') }}</p>
+          <p v-if="execution.location.kind === 'agent' && execution.localOnlyRefIds.length" role="alert" class="field-error">{{ t('onlineStress.localMaterials') }}</p>
+          <details v-if="agent?.stressConfiguration" class="admission fold" data-testid="online-stress-admission">
+            <summary>{{t('stressPresentation.currentAdmission')}}</summary><p class="muted">{{t('stressPresentation.admissionHint')}}</p>
+            <p>{{t('stressPresentation.savedVersion')}} {{agent.configuration.configVersion}} · {{t('stressPresentation.appliedVersion')}} {{agent.configuration.appliedConfigVersion}}</p>
+            <div class="table-scroll"><table><thead><tr><th>{{t('stressPresentation.field')}}</th><th>{{t('stressPresentation.bound')}}</th><th>{{t('stressPresentation.source')}}</th></tr></thead><tbody><tr v-for="(row,index) in admissionRows" :key="index"><th>{{row.scope}} · {{row.label}}</th><td class="num">{{row.value}} {{row.unit}}</td><td>{{t(`stressPresentation.${row.source}`)}}</td></tr></tbody></table></div>
+            <p>{{t('stressPresentation.agent')}}: {{agent.stressConfiguration.agent.maxConcurrentStressJobs}} {{t('stressPresentation.jobs')}} · {{agent.stressConfiguration.agent.maxStressProcesses}} {{t('stressPresentation.processUnit')}} · {{agent.stressConfiguration.agent.maxStressVus}} VU · {{agent.stressConfiguration.agent.maxStressMetricMemoryBytes/1048576}} MiB</p>
+            <p>{{t('stressPresentation.project')}}: {{agent.policy.maxStressWorkers}} worker/{{t('stressPresentation.jobs')}} · {{agent.policy.maxStressVus}} VU · {{agent.policy.stressMetricMemoryBytes/1048576}} MiB/{{t('stressPresentation.processUnit')}} · {{agent.policy.stressEvidenceMaxSamples}} {{t('stressPresentation.samples')}}/{{t('stressPresentation.jobs')}}</p>
+            <p>{{t('stressPresentation.budgetHint')}}</p>
+          </details>
+          <div class="field-grid">
+            <label class="field"><span class="field-label">{{ t('testAssets.processes') }}</span><input v-model.number="execution.stressWorkerCount" type="number" min="1" :max="workerLimit" :disabled="execution.running" data-testid="online-stress-workers" /></label>
+            <p v-if="workerLimit!==undefined && execution.stressWorkerCount > workerLimit" role="alert" class="field-error">{{t('stressCapacity.workerIntersection',{count:workerLimit})}}</p>
+            <label class="field"><span class="field-label">{{ t('testAssets.origins') }}</span><input v-model="origins" :title="t('onlineStress.originsHelp')" aria-required="true" data-testid="online-stress-origins" :disabled="execution.running" /></label>
+            <p v-if="errorText" role="alert" class="field-error">{{ errorText }}</p>
+          </div>
+          <div class="run-actions"><button class="btn-secondary" :disabled="readOnly || dirty || !valid || !targetAvailable || execution.running" data-testid="online-stress-confirm" @click="action(confirm)">{{ t('testAssets.confirmTarget') }}</button>
+            <button class="btn-primary" :disabled="!canRun" data-testid="online-stress-run" @click="action(run)">{{ t('testAssets.startStress') }}</button>
+            <span v-if="confirmed" role="status" class="pill pill-pass">{{ t('onlineStress.confirmed') }}</span></div>
+        </section>
+        <footer v-if="submittedId || canStop" class="run-status">
+          <button v-if="submittedId" class="btn-secondary" @click="emit('record', submittedId)">{{ t('projectWorkbench.viewRun') }}</button>
+          <button v-if="canStop" class="btn-danger" data-testid="online-stress-stop" @click="action(stop)">{{ t('stress.stop') }}</button>
+        </footer>
       </template>
     </article>
   </section>
@@ -178,31 +203,48 @@ async function run() {
 <style scoped src="../../styles/online-controls.css"></style>
 <style scoped src="../../styles/testing-assets.css"></style>
 <style scoped>
-.online-stress { padding:0; min-height:0; min-width:0; display:grid; grid-template-columns:minmax(148px,28%) minmax(0,1fr); gap:8px; overflow:hidden; height:100%; }
-.plan-list { display:flex; flex-direction:column; min-height:0; min-width:0; border:1px solid var(--border); border-radius:7px; background:var(--bg); padding:11px; gap:9px; }
-.plan-list header {display:flex;align-items:center;justify-content:space-between;gap:6px;}
-.plan-list h2 {margin:0;font-size:18px;}
-.plan-list header button {background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600;}
-.plan-list header button:hover:not(:disabled) {background:var(--accent);color:#fff;filter:brightness(.94);}
-.plan-list header button:disabled {background:var(--subtle);color:var(--text-muted);border-color:var(--border);opacity:.65;}
-.plans {overflow:auto;}
-.plan-row { display:block; width:100%; text-align:start; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; border:0; border-bottom:1px solid var(--border); border-inline-start:4px solid transparent; border-radius:0; }
-.plan-row[aria-current] {background:var(--workbench-form-selected);border-inline-start-color:var(--accent);font-weight:600;}
-.asset-detail { overflow:auto; min-height:0; }
-.asset-heading h2 {margin:0;}
-.plan-fields { border-top:1px solid var(--border); padding-top:6px; }
-.plan-fields h3 { margin:0 0 6px; font-size:17px; }
-.plan-fields label,.location-row { display:grid; grid-template-columns:minmax(80px,16%) minmax(0,440px); gap:10px; align-items:center; margin:5px 0; }
-.plan-fields input[type=number] {width:min(100%,180px);}
-.plan-fields :deep(.load-editor) {margin:0;padding:0;border:0;background:transparent;}
-.plan-fields .location-row strong {font-weight:400;}
-.run-actions {display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap;}
-.run-actions button:first-child {color:var(--accent);border-color:var(--accent);}
-.plan-fields :deep(.basic-load label) { display:grid; grid-template-columns:minmax(80px,16%) minmax(0,180px); justify-content:stretch; }
-.plan-fields :deep(.basic-load input) { max-width:100%; }
-.plan-fields :deep(.load-editor) {gap:0;}
-.plan-fields :deep(.advanced) { margin:0; }
-.admission {margin:6px 0;}
-.admission .table-scroll {max-height:220px;}
-.empty-state {border:0;background:transparent;}
+.online-stress { padding: 12px; min-height: 0; min-width: 0; display: grid; grid-template-columns: minmax(200px, 26%) minmax(0, 1fr); gap: 12px; overflow: hidden; height: 100%; }
+.plan-list { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 8px; padding: 12px 14px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow-xs); }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card-head h2 { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
+.plan-list .search { width: 100%; }
+.plans { overflow: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
+.plan-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 8px; text-align: start; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; overflow: hidden; }
+.plan-row:hover { background: var(--hover); }
+.plan-row[aria-current] { background: var(--accent-weak); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
+.plan-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.list-empty { margin: 0; padding: 8px 2px; font-size: var(--font-size-sm); }
+.asset-detail { overflow: auto; min-height: 0; }
+.asset-heading h2 { margin: 0; }
+.form-card { display: flex; flex-direction: column; gap: 10px; }
+.section-heading h3 { margin: 0; font-size: var(--font-size-sm); font-weight: 600; color: var(--text); }
+.field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; align-items: start; }
+.field-grid > .field-error { grid-column: 1 / -1; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field-label { color: var(--text-muted); font-size: var(--font-size-sm); }
+.field input, .field select { width: 100%; max-width: 100%; min-width: 0; }
+.field-error { margin: 0; color: var(--fail); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.fact-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; }
+.fact { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--subtle); }
+.fact-label { color: var(--text-muted); font-size: var(--font-size-sm); }
+.fact strong { font-weight: 600; overflow-wrap: anywhere; }
+.run-actions { display: flex; gap: 8px; align-items: center; margin-top: 2px; flex-wrap: wrap; }
+.run-status { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--divider); padding-top: 10px; }
+.admission { margin: 0; }
+.admission .table-scroll { max-height: 220px; }
+.admission p { margin: 4px 0; font-size: var(--font-size-sm); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+.btn-primary:disabled { background: var(--accent); border-color: var(--accent); color: var(--on-accent); opacity: .5; }
+.btn-secondary { background: var(--control-bg); }
+.btn-danger { color: var(--fail); border-color: var(--fail-border); background: var(--fail-weak); }
+.btn-danger:hover:not(:disabled) { color: var(--fail); border-color: var(--fail); background: var(--fail-weak); }
+.plan-fields :deep(.load-editor) { margin: 0; padding: 0; border: 0; background: transparent; }
+.plan-fields :deep(.basic-load label), .form-card :deep(.basic-load label) { display: flex; flex-direction: column; gap: 4px; }
+.form-card :deep(.basic-load) { grid-column: 1 / -1; }
+.form-card :deep(.load-editor) { gap: 0; }
+.form-card :deep(.advanced) { margin: 0; }
+.empty-state { border: 0; background: transparent; }
+.empty-state .anticon { font-size: 30px; color: var(--text-subtle); }
+@container (max-width: 650px) { .online-stress { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 38%) minmax(0, 1fr); } }
 </style>

@@ -37,6 +37,9 @@ const ATypographyText = ATypography.Text;
  * （tabs.projectHasDrafts），有草稿 → 确认弹窗（列出有草稿的签，复用 TopBar 退出在线
  * 确认形态）→ 确认后逐工作区 tabs.closeWorkspaceTabs（签表同步 + 逐签驱逐会话）再登出；
  * 无草稿直接登出（现状保持）。
+ *
+ * 表现层（front-rebuild）：目标卡片 / 账号卡片 / 工作区列表分组，表单字段标签在上，
+ * 角色以胶囊展示；退出登录属危险操作，用 --fail 系。
  */
 const props = defineProps<{
   online: ReturnType<typeof createOnlineStore>;
@@ -112,6 +115,18 @@ watch(() => [props.online.dialogOpen, props.online.loggedIn, props.online.active
   if (props.online.loggedIn) void props.online.refreshWorkspaces();
   else if (!props.online.restoring) void props.online.resume(props.online.activeBaseUrl!);
 }, { immediate: true });
+
+/** 工作区角色 → 本地化标签；未知角色按原样保留。 */
+const ROLE_KEYS: Record<string, string> = {
+  OWNER: "online.roles.owner",
+  ADMIN: "online.roles.admin",
+  EDITOR: "online.roles.editor",
+  VIEWER: "online.roles.viewer",
+};
+function roleText(role: string): string {
+  const key = ROLE_KEYS[role];
+  return key ? t(key) : role;
+}
 
 async function onLogin() {
   formError.value = "";
@@ -226,43 +241,45 @@ function onLogoutCancel() {
     v-if="online.dialogOpen"
     :open="online.dialogOpen"
     :title="t('online.title')"
-    :width="460"
+    :width="520"
     data-testid="online-dialog"
     @cancel="online.dialogOpen = false"
   >
     <div class="online-body" data-testid="online-body">
-      <div v-if="online.hasActiveProfile" class="login-target" data-testid="online-target">
-        <span>{{ t("online.loginTarget") }}</span>
-        <strong>{{ online.activeName }}</strong>
-        <span class="target-address">{{ online.activeBaseUrl }}</span>
+      <div v-if="online.hasActiveProfile" class="target-card" data-testid="online-target">
+        <span class="target-label">{{ t("online.loginTarget") }}</span>
+        <strong class="target-name">{{ online.activeName }}</strong>
+        <span class="target-address mono">{{ online.activeBaseUrl }}</span>
       </div>
       <!-- 服务器档案区已收口至主页「管理连接」面板（轨三）：目标服务器 = 当前激活档案 -->
       <!-- 已登录：用户 + 退出登录 + 工作区列表（任务 3 打开在线工作区入口） -->
       <div v-if="online.loggedIn" class="section" data-testid="online-signed-in">
-        <div class="signed-in-row">
-          <a-typography-text data-testid="online-user">
+        <section class="account-card">
+          <a-typography-text class="account-name" data-testid="online-user">
             {{ t("online.loggedInAs", { name: online.user?.displayName ?? "", server: online.activeName }) }}
           </a-typography-text>
           <a-button danger data-testid="online-logout" @click="requestLogout">{{ t("online.logout") }}</a-button>
-        </div>
+        </section>
         <!-- 工作区列表：刷新于对话框打开时；点「打开」→ 开在线（本地原样驻留，并存） -->
-        <div class="section-title">{{ t("online.wsSection") }}</div>
-        <div class="ws-list" data-testid="online-ws-list">
-          <div v-if="online.workspaces.length === 0" class="ws-empty">{{ t("online.wsListEmpty") }}</div>
-          <div v-for="ws in online.workspaces" :key="ws.id" class="ws-row" :data-ws-id="ws.id">
-            <span class="ws-name">{{ ws.name }}</span>
-            <span class="ws-role">{{ ws.myRole }}</span>
-            <a-button
-              size="small"
-              type="primary"
-              data-testid="online-ws-open"
-              :disabled="online.activeWorkspace?.id === ws.id"
-              @click="onOpenWorkspace(ws.id)"
-            >
-              {{ t("online.wsOpen") }}
-            </a-button>
+        <section class="ws-section">
+          <div class="section-title">{{ t("online.wsSection") }}</div>
+          <div class="ws-list" data-testid="online-ws-list">
+            <div v-if="online.workspaces.length === 0" class="ws-empty">{{ t("online.wsListEmpty") }}</div>
+            <div v-for="ws in online.workspaces" :key="ws.id" class="ws-row" :data-ws-id="ws.id">
+              <span class="ws-name">{{ ws.name }}</span>
+              <span class="pill ws-role">{{ roleText(ws.myRole) }}</span>
+              <a-button
+                size="small"
+                class="ws-open"
+                data-testid="online-ws-open"
+                :disabled="online.activeWorkspace?.id === ws.id"
+                @click="onOpenWorkspace(ws.id)"
+              >
+                {{ t("online.wsOpen") }}
+              </a-button>
+            </div>
           </div>
-        </div>
+        </section>
       </div>
 
       <!-- 未登录：登录 / 注册双模式 -->
@@ -271,13 +288,20 @@ function onLogoutCancel() {
           <a-tab-pane key="login">
             <template #tab><span data-testid="online-tab-login">{{ t("online.loginTab") }}</span></template>
             <div class="auth-form" data-testid="online-login-form">
-              <a-input v-model:value="username" data-testid="online-username" :placeholder="t('online.username')" />
-              <a-input
-                v-model:value="password"
-                data-testid="online-password"
-                type="password"
-                :placeholder="t('online.password')"
-              />
+              <label class="field">
+                <span class="field-label">{{ t("online.username") }}</span>
+                <a-input v-model:value="username" data-testid="online-username" :placeholder="t('online.username')" :aria-label="t('online.username')" />
+              </label>
+              <label class="field">
+                <span class="field-label">{{ t("online.password") }}</span>
+                <a-input
+                  v-model:value="password"
+                  data-testid="online-password"
+                  type="password"
+                  :placeholder="t('online.password')"
+                  :aria-label="t('online.password')"
+                />
+              </label>
               <a-button
                 type="primary"
                 block
@@ -292,18 +316,29 @@ function onLogoutCancel() {
           <a-tab-pane v-if="allowRegistration" key="register">
             <template #tab><span data-testid="online-tab-register">{{ t("online.registerTab") }}</span></template>
             <div class="auth-form" data-testid="online-register-form">
-              <a-input v-model:value="username" data-testid="online-reg-username" :placeholder="t('online.username')" />
-              <a-input
-                v-model:value="password"
-                data-testid="online-reg-password"
-                type="password"
-                :placeholder="t('online.password')"
-              />
-              <a-input
-                v-model:value="displayName"
-                data-testid="online-display-name"
-                :placeholder="t('online.displayName')"
-              />
+              <label class="field">
+                <span class="field-label">{{ t("online.username") }}</span>
+                <a-input v-model:value="username" data-testid="online-reg-username" :placeholder="t('online.username')" :aria-label="t('online.username')" />
+              </label>
+              <label class="field">
+                <span class="field-label">{{ t("online.password") }}</span>
+                <a-input
+                  v-model:value="password"
+                  data-testid="online-reg-password"
+                  type="password"
+                  :placeholder="t('online.password')"
+                  :aria-label="t('online.password')"
+                />
+              </label>
+              <label class="field">
+                <span class="field-label">{{ t("online.displayName") }}</span>
+                <a-input
+                  v-model:value="displayName"
+                  data-testid="online-display-name"
+                  :placeholder="t('online.displayName')"
+                  :aria-label="t('online.displayName')"
+                />
+              </label>
               <a-button
                 type="primary"
                 block
@@ -316,15 +351,15 @@ function onLogoutCancel() {
             </div>
           </a-tab-pane>
         </a-tabs>
-        <div v-if="registerOk" class="notice" data-testid="online-register-ok">{{ t("online.registerOk") }}</div>
+        <p v-if="registerOk" class="notice notice-pass" role="status" data-testid="online-register-ok">{{ t("online.registerOk") }}</p>
       </div>
-      <div v-else class="section" data-testid="online-no-target">
+      <div v-else class="section empty-state" data-testid="online-no-target">
         <p>{{ t("online.chooseConnection") }}</p>
         <a-button type="primary" data-testid="online-manage-connections" @click="emit('manage-connections')">{{ t("home.connections") }}</a-button>
       </div>
 
       <!-- 错误上屏：本地表单校验（form-error）与 api 失败（store.error）分开呈现 -->
-      <div v-if="formError" class="error" data-testid="online-form-error">{{ formError }}</div>
+      <div v-if="formError" class="error" role="alert" data-testid="online-form-error">{{ formError }}</div>
       <a-alert
         v-if="online.error"
         class="api-error"
@@ -361,100 +396,34 @@ function onLogoutCancel() {
 </template>
 
 <style scoped>
-.online-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.login-target {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.target-address {
-  overflow-wrap: anywhere;
-  color: var(--text-muted, #666);
-}
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.signed-in-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.section-title {
-  font-weight: 600;
-  font-size: 13px;
-}
-.ws-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 180px;
-  overflow: auto;
-}
-.ws-empty {
-  color: var(--text-muted, #666);
-  font-size: 12px;
-}
-.ws-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.ws-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-}
-.ws-role {
-  color: var(--text-muted, #666);
-  font-size: 11px;
-}
+.online-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.target-card { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
+.target-label { font-size: var(--font-size-xs); font-weight: 600; letter-spacing: .02em; color: var(--text-muted); }
+.target-name { font-size: var(--font-size-lg); font-weight: 600; color: var(--text); }
+.target-address { color: var(--text-muted); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.section { display: flex; flex-direction: column; gap: 10px; }
+.account-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); }
+.account-name { font-size: var(--font-size-md); color: var(--text); }
+.ws-section { display: flex; flex-direction: column; gap: 6px; }
+.section-title { font-size: var(--font-size-xs); font-weight: 600; letter-spacing: .02em; color: var(--text-muted); }
+.ws-list { display: flex; flex-direction: column; gap: 4px; max-height: 200px; overflow: auto; }
+.ws-empty { padding: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--subtle); color: var(--text-muted); font-size: var(--font-size-sm); text-align: center; }
+.ws-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; border-radius: var(--radius-sm); transition: background var(--dur-fast) var(--ease-std); }
+.ws-row:hover { background: var(--hover); }
+.ws-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-md); }
+.ws-role { flex: none; }
+.ws-open { flex: none; color: var(--accent); border-color: var(--accent-border); }
+.ws-open:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); background: var(--accent-weak); }
+.pill { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--subtle); color: var(--text-muted); font-size: var(--font-size-xs); font-weight: 600; line-height: 1; white-space: nowrap; }
+.auth-form { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field-label { color: var(--text-secondary); font-size: var(--font-size-sm); }
+.notice { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); font-size: var(--font-size-sm); line-height: 1.6; }
+.notice-pass { border-left: 3px solid var(--pass); background: var(--pass-weak); color: var(--text); }
+.error { padding: 8px 10px; border-left: 3px solid var(--fail); border-radius: var(--radius-sm); background: var(--fail-weak); color: var(--text); font-size: var(--font-size-sm); line-height: 1.6; }
+.api-error { font-size: var(--font-size-sm); }
+.empty-state { align-items: flex-start; gap: 10px; padding: 14px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--subtle); }
+.empty-state p { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.6; }
 /* 登出确认的受影响签清单（ConfirmDialog 默认插槽内容，形态同 TopBar 退出在线确认） */
-.logout-impact-list {
-  margin: 4px 0 0;
-  padding-inline-start: 18px;
-}
-.field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.field-label {
-  min-width: 72px;
-  color: var(--text-muted, #666);
-  font-size: 12px;
-}
-.control {
-  flex: 1;
-}
-.actions {
-  display: flex;
-  gap: 8px;
-}
-.auth-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.notice {
-  color: var(--ok, #389e0d);
-  font-size: 12px;
-}
-.error {
-  color: var(--fail, #cf1322);
-  font-size: 12px;
-}
-.api-error {
-  font-size: 12px;
-}
+.logout-impact-list { margin: 4px 0 0; padding-inline-start: 18px; }
 </style>

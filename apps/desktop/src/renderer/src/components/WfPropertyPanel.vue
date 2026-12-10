@@ -11,6 +11,7 @@ import {
   Switch as ASwitch,
   Textarea as ATextarea,
 } from "ant-design-vue";
+import { DeleteOutlined, NodeIndexOutlined } from "@ant-design/icons-vue";
 import type { WfEdgeData, WfNodeData, WfNodePatch } from "../wf/wfCanvas.js";
 import { findBindPath, type BindOption } from "../wf/wfBindings.js";
 import type { Workflow, WorkflowV2 } from "@apicc/core";
@@ -59,17 +60,29 @@ function onBind(value: unknown) {
 function onKindToggle(checked: unknown) {
   emit("node-change", { kind: checked ? "noop" : "request" });
 }
+
+/** 节点 id 短显（完整值在 title）；草稿诊断按 id 指向节点，面板内可见便于对照。 */
+function shortId(id: string) {
+  return id.length > 8 ? id.slice(0, 8) : id;
+}
 </script>
 
 <template>
-  <!-- 无选中：占位提示 -->
-  <div v-if="!nodeData && !edgeData" class="panel-empty" data-testid="wf-panel-empty">
-    <p class="hint">{{ t("wf.panelEmpty") }}</p>
+  <!-- 无选中：占位提示 + v2 流程级配置 -->
+  <div v-if="!nodeData && !edgeData" class="panel panel-empty" data-testid="wf-panel-empty">
+    <div class="panel-hint">
+      <NodeIndexOutlined class="panel-hint-icon" aria-hidden="true" />
+      <p class="hint">{{ t("wf.panelEmpty") }}</p>
+    </div>
     <WfControlFields v-if="workflow?.executionVersion === 2" mode="workflow" :workflow="workflow" @workflow="emit('workflow-change', $event)" />
   </div>
 
   <!-- 节点选中 -->
-  <div v-else-if="nodeData" class="panel-node" data-testid="wf-panel-node">
+  <div v-else-if="nodeData" class="panel panel-node" data-testid="wf-panel-node">
+    <header class="panel-head">
+      <span class="panel-kind">{{ t(`wf.control.kinds.${nodeData.node.kind}`) }}</span>
+      <span class="panel-id" :title="nodeData.node.id">{{ shortId(nodeData.node.id) }}</span>
+    </header>
     <a-alert
       v-if="nodeData.missing"
       class="missing-alert"
@@ -106,13 +119,16 @@ function onKindToggle(checked: unknown) {
       </a-form-item>
     </a-form>
     <WfControlFields v-if="workflow?.executionVersion === 2" :key="nodeData.node.id" :node="nodeData.node" :workflows="workflows" @node="emit('node-change', $event)" @navigate="emit('navigate', $event)" />
-    <a-button danger block data-testid="wf-node-delete" @click="emit('remove-node')">
-      {{ t("wf.deleteNode") }}
-    </a-button>
+    <div class="panel-danger">
+      <a-button danger block data-testid="wf-node-delete" @click="emit('remove-node')">
+        <DeleteOutlined aria-hidden="true" />
+        {{ t("wf.deleteNode") }}
+      </a-button>
+    </div>
   </div>
 
   <!-- 边选中 -->
-  <div v-else class="panel-edge" data-testid="wf-panel-edge">
+  <div v-else class="panel panel-edge" data-testid="wf-panel-edge">
     <a-form layout="vertical" class="panel-form">
       <a-form-item v-if="workflow?.executionVersion !== 2" :label="t('wf.condition')">
         <a-textarea
@@ -123,7 +139,13 @@ function onKindToggle(checked: unknown) {
           @change="emit('edge-condition', ($event.target as HTMLTextAreaElement).value)"
         />
       </a-form-item>
-      <label v-else>{{ t('wf.control.port') }}<select :value="edgeData?.edge.port ?? ''" data-testid="wf-edge-port" @change="emit('edge-port', (($event.target as HTMLSelectElement).value || undefined) as 'true' | 'false' | undefined)"><option value="">{{ t('wf.control.normalPort') }}</option><option value="true">{{ t('wf.control.truePort') }}</option><option value="false">{{ t('wf.control.falsePort') }}</option></select></label>
+      <a-form-item v-else :label="t('wf.control.port')">
+        <select :value="edgeData?.edge.port ?? ''" data-testid="wf-edge-port" @change="emit('edge-port', (($event.target as HTMLSelectElement).value || undefined) as 'true' | 'false' | undefined)">
+          <option value="">{{ t("wf.control.normalPort") }}</option>
+          <option value="true">{{ t("wf.control.truePort") }}</option>
+          <option value="false">{{ t("wf.control.falsePort") }}</option>
+        </select>
+      </a-form-item>
     </a-form>
     <div v-if="workflow?.executionVersion !== 2" class="edge-hints" data-testid="wf-edge-vars">
       <p>{{ t("wf.varsHint") }}</p>
@@ -134,5 +156,59 @@ function onKindToggle(checked: unknown) {
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.panel-empty, .panel-node, .panel-edge { padding: 16px; min-width: 0; }.hint { color: var(--text-muted); font-size: 12px; line-height: 1.6; }.missing-alert { margin-bottom: 16px; }.panel-form { margin-bottom: 16px; }.panel-form label { display: flex; flex-direction: column; gap: 6px; }.edge-hints { font-size: 12px; color: var(--text-muted); border-top: 1px solid var(--border); padding-top: 12px; }.edge-hints p { margin: 6px 0; line-height: 1.6; }
+.panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 12px; }
+.panel-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.panel-kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 9px;
+  border-radius: var(--radius-full);
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.panel-id {
+  margin-inline-start: auto;
+  color: var(--text-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+  color: var(--text-muted);
+  text-align: center;
+}
+.panel-hint-icon { color: var(--text-subtle); font-size: 18px; }
+.hint { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.missing-alert { overflow-wrap: anywhere; }
+.panel-form :deep(.ant-form-item) { margin-bottom: 12px; }
+.panel-form :deep(.ant-form-item-label) { padding-bottom: 4px; font-size: 12px; }
+.panel-form :deep(.ant-form-item-label > label) { color: var(--text-secondary); font-size: 12px; }
+.panel-form select { width: 100%; }
+.panel-danger { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--divider); }
+.edge-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.edge-hints p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
 </style>

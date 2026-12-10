@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowReactive, watch } from "vue";
+import { InboxOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
 import { ComponentAssetSchema, ModelAssetSchema } from "@apicc/core/schema";
 import type { ComponentAsset, ModelAsset } from "@apicc/core";
@@ -87,6 +88,19 @@ const modelConflict = computed(() => !!model.value && !!selectedModelDraft.value
 const componentConflict = computed(() => !!component.value && !!selectedComponentDraft.value
   && assetText(component.value) !== selectedComponentDraft.value.baseline
   && (selectedComponentDraft.value.text !== selectedComponentDraft.value.baseline || hasAssetControlDrafts(drafts.value, selectedComponentScope.value)));
+// Presentation-only draft markers; they never mutate or reset the stored drafts.
+function modelDirty(id: string): boolean {
+  const draft = modelDrafts.value.get(id);
+  return !!draft && (assetText(draft.value) !== draft.baseline || hasAssetControlDrafts(drafts.value, schemaScope(id)));
+}
+function componentDirty(key: string): boolean {
+  const draft = componentDrafts.value.get(key);
+  return !!draft && (draft.text !== draft.baseline || hasAssetControlDrafts(drafts.value, componentScope(key)));
+}
+const dirtyModelIds = computed(() => new Set(props.assets.models.filter((item) => modelDirty(item.id)).map((item) => item.id)));
+const dirtyComponentKeys = computed(() => new Set(props.assets.components.filter((item) => componentDirty(item.kind + ":" + item.id)).map((item) => item.kind + ":" + item.id)));
+const selectedModelDirty = computed(() => modelDirty(selectedModelId.value));
+const selectedComponentDirty = computed(() => componentDirty(selectedComponentKey.value));
 defineExpose({ hasDrafts: () => hasProjectAssetDrafts(drafts.value), discardDrafts: () => {
   discardProjectAssetDrafts(drafts.value);
   resetModelDraft(); resetComponentDraft();
@@ -344,118 +358,160 @@ function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(dr
 
 <template>
   <component :is="direct ? 'section' : 'details'" class="assets-panel" :class="{ direct }" data-testid="assets-panel">
-    <summary v-if="!direct">{{ t('contract.projectAssets') }} ({{ assets.models.length }} {{ t('contract.models') }}, {{ assets.components.length }} {{ t('contract.components') }})</summary>
-    <p v-if="targetMissing" role="alert" data-testid="project-asset-target-missing">{{ t(target?.kind === 'model' ? 'contract.missingModel' : 'contract.missingComponent') }}</p>
+    <summary v-if="!direct" class="panel-summary">{{ t('contract.projectAssets') }} ({{ assets.models.length }} {{ t('contract.models') }}, {{ assets.components.length }} {{ t('contract.components') }})</summary>
+    <p v-if="targetMissing" class="alert" role="alert" data-testid="project-asset-target-missing">{{ t(target?.kind === 'model' ? 'contract.missingModel' : 'contract.missingComponent') }}</p>
     <nav class="asset-tabs" role="tablist" :aria-label="t('contract.projectAssets')">
-      <button type="button" role="tab" data-testid="asset-tab-models" :aria-selected="activeSection === 'models'" @click="activeSection = 'models'">{{ t('contract.models') }} <span>{{ assets.models.length }}</span></button>
-      <button type="button" role="tab" data-testid="asset-tab-components" :aria-selected="activeSection === 'components'" @click="activeSection = 'components'">{{ t('contract.components') }} <span>{{ assets.components.length }}</span></button>
+      <button type="button" role="tab" data-testid="asset-tab-models" :aria-selected="activeSection === 'models'" @click="activeSection = 'models'">{{ t('contract.models') }}<span class="tab-count">{{ assets.models.length }}</span></button>
+      <button type="button" role="tab" data-testid="asset-tab-components" :aria-selected="activeSection === 'components'" @click="activeSection = 'components'">{{ t('contract.components') }}<span class="tab-count">{{ assets.components.length }}</span></button>
     </nav>
     <div class="asset-body">
       <section v-show="activeSection === 'models'" class="asset-page" role="tabpanel" data-testid="asset-model-page" :aria-label="t('contract.models')">
         <aside class="asset-browser">
-          <header><h3>{{ t('contract.models') }}</h3><button type="button" data-testid="asset-model-add" :disabled="readOnly" @click="addModel">{{ t('contract.modelAdd') }}</button></header>
+          <header class="browser-head">
+            <h3>{{ t('contract.models') }}</h3>
+            <button type="button" class="ghost-button" data-testid="asset-model-add" :disabled="readOnly" @click="addModel">{{ t('contract.modelAdd') }}</button>
+          </header>
           <div class="asset-list">
-            <p v-if="!assets.models.length" class="empty">{{ t('projectTools.noModels') }}</p>
-            <button v-for="item in assets.models" :key="item.id" type="button" class="asset-choice" :title="item.name" :data-testid="`asset-model-select-${item.id}`" :aria-pressed="selectedModelId === item.id" @click="selectedModelId = item.id; targetMissing = false"><strong>{{ item.name }}</strong><span v-if="item.description">{{ item.description }}</span></button>
+            <div v-if="!assets.models.length" class="empty-state">
+              <InboxOutlined class="empty-icon" />
+              <p>{{ t('projectTools.noModels') }}</p>
+            </div>
+            <button v-for="item in assets.models" :key="item.id" type="button" class="asset-choice" :title="item.name" :data-testid="'asset-model-select-' + item.id" :aria-pressed="selectedModelId === item.id" @click="selectedModelId = item.id; targetMissing = false"><span class="asset-choice-main"><strong>{{ item.name }}</strong><span v-if="item.description" class="asset-choice-meta">{{ item.description }}</span></span><span v-if="dirtyModelIds.has(item.id)" class="draft-dot" :title="t('desktopPresentation.status.draft')"></span></button>
           </div>
         </aside>
         <div v-if="model && selectedModelDraft" class="asset-editor">
-          <header class="editor-toolbar" data-testid="asset-model-toolbar"><h3 :title="selectedModelDraft.value.name">{{ selectedModelDraft.value.name || t('contract.newModel') }}</h3><button type="button" class="primary" data-testid="asset-model-save" :disabled="readOnly || modelConflict || invalidModelSchema || savingModel" @click="saveModel">{{ t('contract.assetSave') }}</button></header>
+          <header class="editor-toolbar" data-testid="asset-model-toolbar">
+            <h3 :title="selectedModelDraft.value.name">{{ selectedModelDraft.value.name || t('contract.newModel') }}</h3>
+            <span v-if="selectedModelDirty" class="chip chip-warn">{{ t('desktopPresentation.status.draft') }}</span>
+            <button type="button" class="primary" data-testid="asset-model-save" :disabled="readOnly || modelConflict || invalidModelSchema || savingModel" @click="saveModel">{{ t('contract.assetSave') }}</button>
+          </header>
           <div class="asset-fields">
-            <p v-if="modelConflict" role="alert">{{ t('projectTools.assetChanged') }}</p>
-            <button v-if="modelConflict" type="button" data-testid="asset-model-use-saved" @click="resetModelDraft">{{ t('projectTools.useSavedAsset') }}</button>
+            <p v-if="modelConflict" class="alert" role="alert">{{ t('projectTools.assetChanged') }}</p>
+            <button v-if="modelConflict" type="button" class="ghost-button" data-testid="asset-model-use-saved" @click="resetModelDraft">{{ t('projectTools.useSavedAsset') }}</button>
             <label class="asset-field"><span>{{ t('assetEditor.modelName') }}</span><input v-model="selectedModelDraft.value.name" data-testid="asset-model-name" :disabled="readOnly" :placeholder="t('assetEditor.modelName')" /></label>
             <label class="asset-field"><span>{{ t('assetEditor.description') }}</span><input v-model="selectedModelDraft.value.description" data-testid="asset-model-description" :disabled="readOnly" :placeholder="t('assetEditor.description')" /></label>
             <SchemaEditor :key="model.id" v-model="selectedModelDraft.value.schema" :models="assets.models" :read-only="readOnly"
               :draft-scope="modelSchemaScope" :drafts="drafts.controlDrafts" @update:control-draft="updateControlDraft"
               @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
-            <div class="asset-secondary"><button type="button" data-testid="asset-model-delete" :disabled="readOnly || modelConflict || savingModel" @click="deleteModel">{{ t('contract.assetDelete') }}</button></div>
+            <div class="asset-secondary"><button type="button" class="danger" data-testid="asset-model-delete" :disabled="readOnly || modelConflict || savingModel" @click="deleteModel">{{ t('contract.assetDelete') }}</button></div>
           </div>
         </div>
-        <p v-else class="empty">{{ t('assetEditor.chooseModel') }}</p>
+        <div v-else class="empty-state">
+          <InboxOutlined class="empty-icon" />
+          <p>{{ t('assetEditor.chooseModel') }}</p>
+        </div>
       </section>
       <section v-show="activeSection === 'components'" class="asset-page" role="tabpanel" data-testid="asset-component-page" :aria-label="t('contract.components')">
         <aside class="asset-browser">
-          <header><h3>{{ t('contract.components') }}</h3></header>
+          <header class="browser-head">
+            <h3>{{ t('contract.components') }}</h3>
+          </header>
           <div class="component-create">
-            <select v-model="newComponentKind" :disabled="readOnly" data-testid="asset-component-kind" :aria-label="t('contract.components')"><option v-for="kind in ['parameter', 'auth', 'response', 'example']" :key="kind" :value="kind">{{ t(`contract.componentKind.${kind}`) }}</option></select>
-            <button type="button" data-testid="asset-component-add" :disabled="readOnly" @click="addComponent">{{ t('contract.componentAdd') }}</button>
+            <select v-model="newComponentKind" :disabled="readOnly" data-testid="asset-component-kind" :aria-label="t('contract.components')"><option v-for="kind in ['parameter', 'auth', 'response', 'example']" :key="kind" :value="kind">{{ t('contract.componentKind.' + kind) }}</option></select>
+            <button type="button" class="ghost-button" data-testid="asset-component-add" :disabled="readOnly" @click="addComponent">{{ t('contract.componentAdd') }}</button>
           </div>
           <div class="asset-list">
-            <p v-if="!assets.components.length" class="empty">{{ t('projectTools.noComponents') }}</p>
-            <button v-for="item in assets.components" :key="`${item.kind}:${item.id}`" type="button" class="asset-choice" :title="item.name" :data-testid="`asset-component-select-${item.kind}-${item.id}`" :aria-pressed="selectedComponentKey === `${item.kind}:${item.id}`" @click="selectComponent(item); targetMissing = false"><strong>{{ item.name }}</strong><span>{{ t(`contract.componentKind.${item.kind}`) }}</span></button>
+            <div v-if="!assets.components.length" class="empty-state">
+              <InboxOutlined class="empty-icon" />
+              <p>{{ t('projectTools.noComponents') }}</p>
+            </div>
+            <button v-for="item in assets.components" :key="item.kind + ':' + item.id" type="button" class="asset-choice" :title="item.name" :data-testid="'asset-component-select-' + item.kind + '-' + item.id" :aria-pressed="selectedComponentKey === item.kind + ':' + item.id" @click="selectComponent(item); targetMissing = false"><span class="asset-choice-main"><strong>{{ item.name }}</strong><span class="asset-choice-meta">{{ t('contract.componentKind.' + item.kind) }}</span></span><span v-if="dirtyComponentKeys.has(item.kind + ':' + item.id)" class="draft-dot" :title="t('desktopPresentation.status.draft')"></span></button>
           </div>
         </aside>
         <div v-if="component && selectedComponentDraft" class="asset-editor">
-          <header class="editor-toolbar" data-testid="asset-component-toolbar"><h3 :title="componentWorking?.name ?? component.name">{{ componentWorking?.name || component.name }}</h3><button type="button" class="primary" data-testid="asset-component-save" :disabled="readOnly || componentConflict || !!componentValidation || invalidComponentControls || savingComponent" @click="saveComponent">{{ t('contract.assetSave') }}</button></header>
+          <header class="editor-toolbar" data-testid="asset-component-toolbar">
+            <h3 :title="componentWorking?.name ?? component.name">{{ componentWorking?.name || component.name }}</h3>
+            <span v-if="selectedComponentDirty" class="chip chip-warn">{{ t('desktopPresentation.status.draft') }}</span>
+            <button type="button" class="primary" data-testid="asset-component-save" :disabled="readOnly || componentConflict || !!componentValidation || invalidComponentControls || savingComponent" @click="saveComponent">{{ t('contract.assetSave') }}</button>
+          </header>
           <div class="asset-fields">
-            <p v-if="componentConflict" role="alert">{{ t('projectTools.assetChanged') }}</p>
-            <p v-if="componentValidation" role="alert" data-testid="asset-component-validation">{{ componentValidation }}</p>
-            <p v-else-if="invalidComponentControls" role="alert">{{ t('design.fixInvalidJson') }}</p>
-            <button v-if="componentConflict || !!componentValidation" type="button" data-testid="asset-component-use-saved" @click="resetComponentDraft">{{ t('projectTools.useSavedAsset') }}</button>
+            <p v-if="componentConflict" class="alert" role="alert">{{ t('projectTools.assetChanged') }}</p>
+            <p v-if="componentValidation" class="alert" role="alert" data-testid="asset-component-validation">{{ componentValidation }}</p>
+            <p v-else-if="invalidComponentControls" class="alert" role="alert">{{ t('design.fixInvalidJson') }}</p>
+            <button v-if="componentConflict || !!componentValidation" type="button" class="ghost-button" data-testid="asset-component-use-saved" @click="resetComponentDraft">{{ t('projectTools.useSavedAsset') }}</button>
             <template v-if="componentWorking">
               <label class="asset-field"><span>{{ t('assetEditor.componentName') }}</span><input v-model="componentWorking.name" data-testid="asset-component-name" :disabled="readOnly || !componentTextMatchesValue" :placeholder="t('assetEditor.componentName')" /></label>
               <label class="asset-field"><span>{{ t('assetEditor.description') }}</span><input v-model="componentWorking.description" data-testid="asset-component-description" :disabled="readOnly || !componentTextMatchesValue" :placeholder="t('assetEditor.description')" /></label>
-              <ComponentDefinitionEditor :key="selectedComponentKey" :value="componentWorking" :assets="assets" :read-only="readOnly || !componentTextMatchesValue" :draft-scope="selectedComponentScope" :drafts="drafts.controlDrafts" :context-key="`${credentialContextKey ?? ''}:${selectedComponentKey}`"
+              <ComponentDefinitionEditor :key="selectedComponentKey" :value="componentWorking" :assets="assets" :read-only="readOnly || !componentTextMatchesValue" :draft-scope="selectedComponentScope" :drafts="drafts.controlDrafts" :context-key="(credentialContextKey ?? '') + ':' + selectedComponentKey"
                 @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
             </template>
-            <CredentialEditor v-if="api && assets.projectLocator && authComponent" :api="api" :locator="assets.projectLocator" :auth="authComponent.definition" :context-key="`${credentialContextKey ?? ''}:auth-component:${authComponent.id}`" :read-only="readOnly || !componentTextMatchesValue" manage-open
+            <CredentialEditor v-if="api && assets.projectLocator && authComponent" :api="api" :locator="assets.projectLocator" :auth="authComponent.definition" :context-key="(credentialContextKey ?? '') + ':auth-component:' + authComponent.id" :read-only="readOnly || !componentTextMatchesValue" manage-open
               @changed="emit('credential-changed', credentialContextKey)" />
             <details :key="selectedComponentKey" class="asset-raw" data-testid="asset-component-raw"><summary>{{ t('desktopPresentation.rawComponent') }}</summary><textarea v-model="selectedComponentDraft.text" data-testid="asset-component-definition" :aria-label="t('desktopPresentation.rawComponent')" :disabled="readOnly" rows="12" spellcheck="false" /></details>
-            <div class="asset-secondary"><button type="button" data-testid="asset-component-delete" :disabled="readOnly || componentConflict || savingComponent" @click="deleteComponent">{{ t('contract.assetDelete') }}</button></div>
+            <div class="asset-secondary"><button type="button" class="danger" data-testid="asset-component-delete" :disabled="readOnly || componentConflict || savingComponent" @click="deleteComponent">{{ t('contract.assetDelete') }}</button></div>
           </div>
         </div>
-        <p v-else class="empty">{{ t('assetEditor.chooseComponent') }}</p>
+        <div v-else class="empty-state">
+          <InboxOutlined class="empty-icon" />
+          <p>{{ t('assetEditor.chooseComponent') }}</p>
+        </div>
       </section>
     </div>
-    <p v-if="feedback" data-testid="asset-feedback">{{ feedback }}</p>
-    <div v-if="error" role="alert" data-testid="asset-error">
+    <p v-if="feedback" class="feedback" data-testid="asset-feedback">{{ feedback }}</p>
+    <div v-if="error" class="alert" role="alert" data-testid="asset-error">
       <p>{{ error }}</p>
-      <button v-if="diskFailure && refreshFromDisk" type="button" data-testid="asset-refresh-disk" :disabled="refreshingDisk" @click="refreshAfterFailure">{{ t('diskRefresh.action') }}</button>
+      <button v-if="diskFailure && refreshFromDisk" type="button" class="ghost-button" data-testid="asset-refresh-disk" :disabled="refreshingDisk" @click="refreshAfterFailure">{{ t('diskRefresh.action') }}</button>
     </div>
   </component>
 </template>
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.assets-panel { min-width: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
-.assets-panel.direct { display: flex; flex-direction: column; height: min(70vh, 760px); min-height: 320px; border: 0; padding: 0; overflow: hidden; }
-.asset-tabs { display: flex; gap: 4px; flex: none; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
-.asset-tabs button { border-color: transparent; background: transparent; }
-.asset-tabs button[aria-selected=true] { color: var(--accent); background: var(--active-weak); font-weight: 600; }
-.asset-tabs span { margin-inline-start: 5px; color: var(--text-muted); font-size: 12px; }
+.assets-panel { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow-xs); font-size: var(--font-size-md); }
+.assets-panel.direct { display: flex; flex-direction: column; height: min(70vh, 760px); min-height: 320px; padding: 0; border: 0; border-radius: 0; box-shadow: none; overflow: hidden; }
+.panel-summary { padding: 4px 0; color: var(--text-secondary); font-weight: 600; cursor: pointer; }
+.asset-tabs { display: flex; flex: none; gap: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--divider); }
+.assets-panel button[role=tab] { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 12px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; box-shadow: none; color: var(--text-muted); font-size: var(--font-size-md); font-weight: 500; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std), box-shadow var(--dur-fast) var(--ease-std); }
+.assets-panel button[role=tab]:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.assets-panel button[role=tab][aria-selected=true] { border-color: var(--border); background: var(--bg); box-shadow: var(--shadow-xs); color: var(--accent); font-weight: 600; }
+.tab-count { color: var(--text-muted); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
 .asset-body { flex: 1; height: min(65vh, 700px); min-height: 0; padding-top: 12px; }
-.asset-page { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr); height: 100%; min-height: 0; gap: 16px; }
-.asset-browser { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 8px; border-inline-end: 1px solid var(--border); padding-inline-end: 12px; }
-.asset-list { display: flex; flex-direction: column; gap: 5px; overflow: auto; min-height: 0; }
-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-h3 { min-width: 0; margin: 0; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.component-create { display: flex; flex-wrap: wrap; gap: 6px; }
+.asset-page { display: grid; grid-template-columns: minmax(170px, 230px) minmax(0, 1fr); height: 100%; min-height: 0; gap: 16px; }
+.asset-browser { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 8px; padding-inline-end: 12px; border-inline-end: 1px solid var(--divider); }
+.browser-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.assets-panel h3 { min-width: 0; margin: 0; overflow: hidden; font-size: var(--font-size-md); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.component-create { display: flex; gap: 6px; }
 .component-create select { flex: 1; min-width: 0; }
-.asset-choice { display: grid; gap: 3px; text-align: left; padding: 8px; flex: none; min-width: 0; }
-.asset-choice strong, .asset-choice span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
-.asset-choice span { font-size: 11px; color: var(--text-muted); }
-.asset-choice[aria-pressed=true] { border-color: var(--accent); background: var(--active-weak); }
+.asset-list { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: auto; }
+.assets-panel button.asset-choice { position: relative; display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; min-height: 30px; padding: 4px 8px 4px 12px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; box-shadow: none; text-align: start; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std); }
+.assets-panel button.asset-choice:hover:not(:disabled) { background: var(--hover); }
+.assets-panel button.asset-choice[aria-pressed=true] { background: var(--accent-weak); color: var(--accent); }
+.assets-panel button.asset-choice[aria-pressed=true]::before { content: ""; position: absolute; inset-inline-start: 3px; top: 50%; width: 3px; height: 16px; border-radius: 0 2px 2px 0; background: var(--accent); transform: translateY(-50%); }
+.asset-choice-main { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.asset-choice strong, .asset-choice-meta { overflow: hidden; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
+.asset-choice strong { font-weight: 600; }
+.asset-choice-meta { color: var(--text-muted); font-size: var(--font-size-xs); }
+.draft-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+
 .asset-editor { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.editor-toolbar { flex: none; padding-bottom: 12px; }
-.editor-toolbar .primary { flex: none; color: var(--on-accent, #fff); background: var(--accent); border-color: var(--accent); }
-.editor-toolbar .primary:disabled { opacity: .5; }
-.asset-fields { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding: 0 6px 12px 0; }
+.editor-toolbar { display: flex; align-items: center; gap: 8px; flex: none; padding-bottom: 10px; border-bottom: 1px solid var(--divider); }
+.editor-toolbar h3 { flex: 1; }
+.assets-panel button.primary { flex: none; border-color: var(--accent); background: var(--accent); color: var(--on-accent); box-shadow: var(--shadow-xs); }
+.assets-panel button.primary:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); color: var(--on-accent); }
+.assets-panel button.ghost-button { min-height: 28px; padding: 3px 10px; background: transparent; box-shadow: none; font-size: var(--font-size-sm); }
+.assets-panel button.danger { border-color: var(--fail-border); color: var(--fail); }
+.assets-panel button.danger:hover:not(:disabled) { border-color: var(--fail); background: var(--fail-weak); color: var(--fail); }
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--radius-full); font-size: var(--font-size-xs); font-weight: 600; white-space: nowrap; }
+.chip-warn { background: var(--warn-weak); color: var(--warn); }
+.chip-warn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.asset-fields { display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 12px 6px 12px 0; overflow: auto; }
 .asset-fields > * { flex-shrink: 0; }
-.asset-field { display: grid; grid-template-columns: 100px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 12px; }
-.asset-field span { color: var(--text-muted); }
-.asset-raw { border: 1px solid var(--border); border-radius: var(--control-radius); padding: 8px; }
-.asset-raw summary { color: var(--text-muted); cursor: pointer; font-size: 12px; }
-.asset-raw textarea { width: 100%; margin-top: 8px; min-height: 180px; font-family: ui-monospace, monospace; resize: vertical; }
-.asset-secondary { border-top: 1px solid var(--border); padding-top: 12px; }
-.asset-secondary button { color: var(--text-muted); font-size: 12px; }
-.empty { color: var(--text-muted); font-size: 12px; padding: 8px; }
-[role=alert] { color: var(--fail); font-size: 12px; margin: 0; }
-[data-testid=asset-feedback], [data-testid=asset-error] { flex: none; font-size: 12px; margin-block: 10px 0; }
+.asset-field { display: grid; gap: 4px; min-width: 0; }
+.asset-field span { color: var(--text-muted); font-size: var(--font-size-sm); }
+.asset-raw { padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
+.asset-raw summary { color: var(--text-muted); font-size: var(--font-size-sm); cursor: pointer; }
+.asset-raw textarea { width: 100%; min-height: 180px; margin-top: 8px; font-family: var(--font-mono); font-size: var(--font-size-sm); resize: vertical; }
+.asset-secondary { padding-top: 12px; border-top: 1px solid var(--divider); }
+.empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--subtle); color: var(--text-muted); font-size: var(--font-size-sm); text-align: center; }
+.empty-state p { margin: 0; }
+.empty-icon { font-size: 20px; color: var(--text-subtle); }
+.alert { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; padding: 6px 10px; border: 1px solid var(--fail-border); border-radius: var(--radius-sm); background: var(--fail-weak); color: var(--fail); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.alert p { margin: 0; }
+.feedback { flex: none; margin: 10px 0 0; color: var(--pass); font-size: var(--font-size-sm); }
+.assets-panel > .alert { margin-top: 10px; }
 @media (max-width: 620px) {
-  .asset-page { grid-template-columns: minmax(110px, 135px) minmax(0, 1fr); gap: 10px; }
+  .asset-page { grid-template-columns: minmax(120px, 150px) minmax(0, 1fr); gap: 10px; }
   .asset-browser { padding-inline-end: 8px; }
-  .asset-browser header { flex-wrap: wrap; }
-  .asset-field { grid-template-columns: 1fr; gap: 4px; }
+  .browser-head { flex-wrap: wrap; }
 }
 </style>

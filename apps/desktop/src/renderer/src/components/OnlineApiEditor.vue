@@ -110,7 +110,7 @@ const displayPath = computed(() => props.draft ? activeTarget.value?.label ?? t(
 function selectTarget(key: unknown) {
   if (!props.draft || !writable.value) return;
   props.draft.target = props.targets?.find(row => JSON.stringify(row.target) === key)?.target ?? null;
-  props.draft.needsTarget = !props.draft.target;
+  props.draft.needsTarget = true;
   props.draft.error = "";
 }
 const requestPath = computed({
@@ -127,6 +127,20 @@ const httpMethod = computed({
     if (writable.value && request.value?.protocol === "http") request.value.method = method;
   },
 });
+
+/** 方法色徽标：按当前方法映射语义令牌（GET 绿 / POST 琥珀 / PUT 蓝 / PATCH 紫 / DELETE 红）。 */
+const METHOD_TONES: Record<string, string> = {
+  GET: "tone-get", POST: "tone-post", PUT: "tone-put", PATCH: "tone-patch", DELETE: "tone-delete",
+};
+/** 实际展示的方法（SOAP 固定 POST；WebSocket 无方法）。 */
+const shownMethod = computed(() => {
+  const current = request.value;
+  if (!current) return "";
+  if (current.protocol === "http") return current.method;
+  if (current.protocol === "soap") return "POST";
+  return "";
+});
+const methodTone = computed(() => METHOD_TONES[shownMethod.value] ?? "tone-other");
 const bodyKind = computed<RequestBody["kind"]>({
   get: () => request.value?.protocol === "http" ? request.value.body.kind : "none",
   set: (kind) => {
@@ -199,6 +213,15 @@ function addMultipartText() {
 
 function parameterList(location: ParameterLocation) { return request.value?.[parameterKeys[location]] ?? []; }
 function parameterScope(location: ParameterLocation, id: string) { return `request.${request.value?.protocol}.parameters.${location}.${id}.schema`; }
+/** 控件草稿中的字段级错误（按作用域前缀归并；详情展开时由 SchemaEditor 就地呈现）。 */
+function scopeErrors(scope: string): string[] {
+  const prefix = scope + ".";
+  const errors: string[] = [];
+  for (const [path, draft] of Object.entries(controlDrafts.value)) {
+    if (path.startsWith(prefix) && draft.error) errors.push(draft.error);
+  }
+  return errors;
+}
 function updateControlDraft(path: string, value: string, error: string | null) {
   if (writable.value && controlOwner.value) setAssetControlDraft(controlOwner.value, path, value, error);
 }
@@ -267,7 +290,8 @@ const bodySchema = computed(() => {
 function updateBodySchema(value: SchemaNode | undefined) {
   const body = request.value?.protocol === "http" ? request.value.body : null;
   if (!writable.value || !body || !(body.kind === "json" || body.kind === "xml" || body.kind === "text")) return;
-  if (value) body.schema = value; else delete body.schema;
+  if (value) body.schema = value;
+  else delete body.schema;
 }
 function setMultipartKind(index: number, kind: string) {
   const body = request.value?.protocol === "http" ? request.value.body : null;
@@ -311,13 +335,13 @@ async function chooseFile(target: { file: { path: string } }) {
           </ul>
         </template>
       </a-alert>
-      <details><summary>{{ t('onlineExecution.raw') }}</summary><pre class="raw" data-testid="online-raw">{{ online.editorRaw }}</pre></details>
+      <details class="raw-details"><summary>{{ t('onlineExecution.raw') }}</summary><pre class="raw" data-testid="online-raw">{{ online.editorRaw }}</pre></details>
     </template>
 
     <template v-else-if="(draft || api) && request">
       <header class="request-heading">
         <div class="path-line" :title="displayPath ?? undefined" :data-testid="draft ? undefined : 'online-editor-path'">
-          <FolderOutlined aria-hidden="true" /><span>{{ displayPath }}</span>
+          <FolderOutlined aria-hidden="true" /><span class="mono">{{ displayPath }}</span>
         </div>
         <div class="name-row">
           <a-input
@@ -335,7 +359,7 @@ async function chooseFile(target: { file: { path: string } }) {
         </div>
       </header>
       <div class="top-row">
-        <div class="request-address">
+        <div class="request-address" :class="methodTone">
           <ActionMenu :key="contextKey" class="protocol-trigger" test-id="online-editor-protocol" :label="t('requestWorkbench.protocol') + ' · ' + t(`protocol.${request.protocol}`)" :disabled="!writable" :items="protocolItems" @select="switchProtocol">{{ t(`protocol.${request.protocol}`) }} <DownOutlined /></ActionMenu>
           <a-select v-if="request.protocol === 'http'" v-model:value="httpMethod" class="method-select" :data-method="httpMethod" data-testid="online-editor-method" :options="METHOD_OPTIONS" :aria-label="t('requestWorkbench.method')" :disabled="!writable" /><span v-else-if="request.protocol === 'soap'" class="method-fixed" data-testid="online-editor-method">POST</span>
           <a-input
@@ -370,7 +394,7 @@ async function chooseFile(target: { file: { path: string } }) {
         </div>
       </div>
       <slot name="feedback" />
-      <p v-if="invalidControlDrafts" role="alert" data-testid="online-invalid-contract">{{ t('design.fixInvalidJson') }}</p>
+      <p v-if="invalidControlDrafts" class="contract-invalid" role="alert" data-testid="online-invalid-contract">{{ t('design.fixInvalidJson') }}</p>
       <div v-if="draft" class="draft-target">
         <a-select :value="activeTarget ? targetKey : undefined" :disabled="!writable" data-testid="online-draft-target"
           :aria-label="t('debugLoop.freeSaveTarget')" :placeholder="t('debugLoop.freeSaveTarget')"
@@ -400,6 +424,9 @@ async function chooseFile(target: { file: { path: string } }) {
                   <a-button danger type="text" size="small" data-testid="kv-remove" :aria-label="t('tree.delete')" :disabled="!writable" @click="removeParameter(location, index)">×</a-button>
                 </div>
               </div>
+              <template v-if="!parameterDetails.includes(binding.id)">
+                <p v-for="(error, errorIndex) in scopeErrors(parameterScope(location, binding.id))" :key="errorIndex" class="field-error" role="alert">{{ error }}</p>
+              </template>
               <div v-if="parameterDetails.includes(binding.id)" class="parameter-details">
                 <label v-if="assets.components.length || binding.kind === 'componentRef'"><span>{{ t('requestWorkbench.componentReference') }}</span><a-select :value="binding.kind === 'componentRef' ? binding.componentId : ''" :data-testid="`parameter-component-${location}-${index}`" :disabled="!writable" :options="parameterOptions(location, binding)" @update:value="value => bindParameter(location, index, value as string)" /></label>
                 <template v-if="binding.kind === 'inline'">
@@ -423,8 +450,11 @@ async function chooseFile(target: { file: { path: string } }) {
                 <label class="field-row"><span>{{ t('design.apiKeyPlacement') }}</span><a-select v-model:value="request.auth.placement" data-testid="auth-apikey-placement" :disabled="!writable" :options="[{ label: t('contract.location.header'), value: 'header' }, { label: t('contract.location.query'), value: 'query' }]" /></label>
               </template>
               <template v-if="credentialRef">
-                <label class="field-row"><span>{{ t('design.secretReference') }}</span><a-input v-model:value="credentialRef.id" data-testid="auth-reference-id" :aria-label="t('design.secretReference')" :disabled="!writable" /></label>
-                <label class="field-row"><span>{{ t('design.secretPolicy') }}</span><a-input v-model:value="credentialRef.policy" data-testid="auth-reference-policy" :aria-label="t('design.secretPolicy')" :disabled="!writable" /></label>
+                <div class="field-group">
+                  <span class="section-title">{{ t('design.secretReference') }}</span>
+                  <label class="field-row"><span>{{ t('design.secretReference') }}</span><a-input v-model:value="credentialRef.id" data-testid="auth-reference-id" :aria-label="t('design.secretReference')" :disabled="!writable" /></label>
+                  <label class="field-row"><span>{{ t('design.secretPolicy') }}</span><a-input v-model:value="credentialRef.policy" data-testid="auth-reference-policy" :aria-label="t('design.secretPolicy')" :disabled="!writable" /></label>
+                </div>
               </template>
               <a-typography-text v-if="request.auth.kind === 'componentRef'">{{ authComponentName }}</a-typography-text>
               <a-typography-text type="secondary" data-testid="online-auth-secret-note">{{ t('online.authSecretNote') }}</a-typography-text>
@@ -443,41 +473,49 @@ async function chooseFile(target: { file: { path: string } }) {
                 <label class="field-row"><span>{{ t('design.graphqlOperationName') }}</span><a-input v-model:value="request.body.operationName" data-testid="body-graphql-operation" :aria-label="t('design.graphqlOperationName')" :disabled="!writable" /></label>
               </template>
               <template v-else-if="request.body.kind === 'urlencoded'">
-                <div v-for="(row, index) in request.body.fields" :key="row.id" class="kv-row">
-                  <a-checkbox v-model:checked="row.enabled" data-testid="kv-enabled" :aria-label="t('requestWorkbench.enabled')" :disabled="!writable" />
-                  <a-input v-model:value="row.name" data-testid="kv-key" :aria-label="t('requestWorkbench.field')" :placeholder="t('requestWorkbench.field')" :disabled="!writable" />
-                  <a-input v-model:value="row.value" data-testid="kv-value" :aria-label="t('requestWorkbench.value')" :placeholder="t('requestWorkbench.value')" :disabled="!writable" />
-                  <a-button danger type="text" size="small" data-testid="kv-remove" :aria-label="t('tree.delete')" :disabled="!writable" @click="writable && request.body.fields.splice(index, 1)">×</a-button>
+                <div class="kv-card">
+                  <div v-for="(row, index) in request.body.fields" :key="row.id" class="kv-row">
+                    <a-checkbox v-model:checked="row.enabled" data-testid="kv-enabled" :aria-label="t('requestWorkbench.enabled')" :disabled="!writable" />
+                    <a-input v-model:value="row.name" data-testid="kv-key" :aria-label="t('requestWorkbench.field')" :placeholder="t('requestWorkbench.field')" :disabled="!writable" />
+                    <a-input v-model:value="row.value" data-testid="kv-value" :aria-label="t('requestWorkbench.value')" :placeholder="t('requestWorkbench.value')" :disabled="!writable" />
+                    <a-button danger type="text" size="small" data-testid="kv-remove" :aria-label="t('tree.delete')" :disabled="!writable" @click="writable && request.body.fields.splice(index, 1)">×</a-button>
+                  </div>
+                  <a-button class="add" :disabled="!writable" data-testid="add-form-row" @click="addUrlEncodedField">{{ t('editor.addRow') }}</a-button>
                 </div>
-                <a-button class="add" :disabled="!writable" data-testid="add-form-row" @click="addUrlEncodedField">{{ t('editor.addRow') }}</a-button>
               </template>
               <template v-else-if="request.body.kind === 'multipart'">
-                <div v-for="(entry, index) in request.body.entries" :key="entry.id" class="multipart-entry">
-                  <div class="kv-row">
-                    <a-checkbox v-model:checked="entry.enabled" data-testid="kv-enabled" :aria-label="t('requestWorkbench.enabled')" :disabled="!writable" />
-                    <a-input v-model:value="entry.name" data-testid="kv-key" :aria-label="t('requestWorkbench.field')" :placeholder="t('requestWorkbench.field')" :disabled="!writable" />
-                    <a-select :value="entry.kind" :data-testid="`body-field-kind-${index}`" :disabled="!writable" :options="[{ label: t('contract.body.text'), value: 'text' }, { label: t('debugLoop.filePart'), value: 'file' }]" @update:value="value => setMultipartKind(index, value as string)" />
-                    <a-input v-if="entry.kind === 'text'" v-model:value="entry.value" data-testid="kv-value" :aria-label="t('requestWorkbench.value')" :disabled="!writable" />
-                    <a-button danger type="text" size="small" data-testid="kv-remove" :aria-label="t('tree.delete')" :disabled="!writable" @click="writable && request.body.entries.splice(index, 1)">×</a-button>
+                <div class="kv-card">
+                  <div v-for="(entry, index) in request.body.entries" :key="entry.id" class="multipart-entry">
+                    <div class="kv-row">
+                      <a-checkbox v-model:checked="entry.enabled" data-testid="kv-enabled" :aria-label="t('requestWorkbench.enabled')" :disabled="!writable" />
+                      <a-input v-model:value="entry.name" data-testid="kv-key" :aria-label="t('requestWorkbench.field')" :placeholder="t('requestWorkbench.field')" :disabled="!writable" />
+                      <a-select :value="entry.kind" :data-testid="`body-field-kind-${index}`" :disabled="!writable" :options="[{ label: t('contract.body.text'), value: 'text' }, { label: t('debugLoop.filePart'), value: 'file' }]" @update:value="value => setMultipartKind(index, value as string)" />
+                      <a-input v-if="entry.kind === 'text'" v-model:value="entry.value" data-testid="kv-value" :aria-label="t('requestWorkbench.value')" :disabled="!writable" />
+                      <a-button danger type="text" size="small" data-testid="kv-remove" :aria-label="t('tree.delete')" :disabled="!writable" @click="writable && request.body.entries.splice(index, 1)">×</a-button>
+                    </div>
+                    <template v-if="entry.kind === 'file'">
+                      <div class="field-group">
+                        <label class="field-row"><span>{{ t('design.filePath') }}</span><a-input v-model:value="entry.file.path" :data-testid="`body-file-path-${index}`" :aria-label="t('design.filePath')" :disabled="!writable" /><a-button v-if="props.api" :disabled="!writable" :data-testid="`body-file-pick-${index}`" @click="chooseFile(entry)">{{ t('debugLoop.chooseFile') }}</a-button></label>
+                        <label class="field-row"><span>{{ t('debugLoop.filename') }}</span><a-input v-model:value="entry.filename" :data-testid="`body-filename-${index}`" :aria-label="t('debugLoop.filename')" :disabled="!writable" /></label>
+                        <label class="field-row"><span>{{ t('design.contentType') }}</span><a-input v-model:value="entry.contentType" :data-testid="`body-file-content-type-${index}`" :aria-label="t('design.contentType')" :disabled="!writable" /></label>
+                      </div>
+                    </template>
                   </div>
-                  <template v-if="entry.kind === 'file'">
-                    <label class="field-row"><span>{{ t('design.filePath') }}</span><a-input v-model:value="entry.file.path" :data-testid="`body-file-path-${index}`" :aria-label="t('design.filePath')" :disabled="!writable" /><a-button v-if="props.api" :disabled="!writable" :data-testid="`body-file-pick-${index}`" @click="chooseFile(entry)">{{ t('debugLoop.chooseFile') }}</a-button></label>
-                    <label class="field-row"><span>{{ t('debugLoop.filename') }}</span><a-input v-model:value="entry.filename" :data-testid="`body-filename-${index}`" :aria-label="t('debugLoop.filename')" :disabled="!writable" /></label>
-                    <label class="field-row"><span>{{ t('design.contentType') }}</span><a-input v-model:value="entry.contentType" :data-testid="`body-file-content-type-${index}`" :aria-label="t('design.contentType')" :disabled="!writable" /></label>
-                  </template>
+                  <a-button class="add" :disabled="!writable" data-testid="add-form-row" @click="addMultipartText">{{ t('editor.addRow') }}</a-button>
                 </div>
-                <a-button class="add" :disabled="!writable" data-testid="add-form-row" @click="addMultipartText">{{ t('editor.addRow') }}</a-button>
               </template>
               <template v-else-if="request.body.kind === 'binary'">
-                <label class="field-row"><span>{{ t('design.filePath') }}</span><a-input v-model:value="request.body.file.path" data-testid="body-binary-path" :aria-label="t('design.filePath')" :disabled="!writable" /><a-button v-if="props.api" :disabled="!writable" data-testid="body-binary-pick" @click="chooseFile(request.body)">{{ t('debugLoop.chooseFile') }}</a-button></label>
-                <label class="field-row"><span>{{ t('design.contentType') }}</span><a-input v-model:value="request.body.contentType" data-testid="body-binary-content-type" :aria-label="t('design.contentType')" :disabled="!writable" /></label>
+                <div class="field-group">
+                  <label class="field-row"><span>{{ t('design.filePath') }}</span><a-input v-model:value="request.body.file.path" data-testid="body-binary-path" :aria-label="t('design.filePath')" :disabled="!writable" /><a-button v-if="props.api" :disabled="!writable" data-testid="body-binary-pick" @click="chooseFile(request.body)">{{ t('debugLoop.chooseFile') }}</a-button></label>
+                  <label class="field-row"><span>{{ t('design.contentType') }}</span><a-input v-model:value="request.body.contentType" data-testid="body-binary-content-type" :aria-label="t('design.contentType')" :disabled="!writable" /></label>
+                </div>
               </template>
               <section v-if="request.body.kind === 'json' || request.body.kind === 'xml' || request.body.kind === 'text'" class="body-schema" data-testid="online-body-schema">
-                <h3>{{ t('design.bodySchema') }}</h3><SchemaEditor :key="contextKey" :model-value="bodySchema" :models="assets.models" :read-only="!writable" @update:model-value="updateBodySchema"
+                <h3 class="section-title">{{ t('design.bodySchema') }}</h3><SchemaEditor :key="contextKey" :model-value="bodySchema" :models="assets.models" :read-only="!writable" @update:model-value="updateBodySchema"
                   draft-scope="request.http.body.schema" :drafts="controlDrafts" @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
                 <div v-if="bodySchema?.examples?.length" class="body-examples"><span>{{ t('contract.schemaExamples') }}</span><a-button v-for="(example, index) in bodySchema.examples" :key="index" :disabled="!writable" :data-testid="`body-example-use-${index}`" @click="writable && (request.body.content = JSON.stringify(example, null, 2))">{{ t('contract.useExample', { index: index + 1 }) }}</a-button></div>
               </section>
-              <p v-if="fileError" role="alert">{{ fileError }}</p>
+              <p v-if="fileError" role="alert" class="field-error">{{ fileError }}</p>
             </template>
             <template v-else-if="request.protocol === 'websocket'"><a-textarea v-model:value="request.message" class="body-text" data-testid="body-content" :aria-label="t('protocol.message')" :placeholder="t('protocol.messagePlaceholder')" :rows="8" :disabled="!writable" /></template>
             <template v-else-if="request.protocol === 'soap'">
@@ -502,12 +540,12 @@ async function chooseFile(target: { file: { path: string } }) {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 12px 14px;
+  padding: 14px 16px 18px;
   height: 100%;
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  background: var(--bg);
+  background: var(--workbench-background);
   box-sizing: border-box;
 }
 .guide-wrap {
@@ -524,9 +562,9 @@ async function chooseFile(target: { file: { path: string } }) {
   text-align: center;
 }
 .request-heading { display: grid; gap: 2px; }
-.path-line { display: flex; align-items: center; gap: 6px; min-width: 0; padding-inline: 4px; color: var(--text-muted); font-size: 12px; }
+.path-line { display: flex; align-items: center; gap: 6px; min-width: 0; padding-inline: 2px; color: var(--text-muted); font-size: 12px; }
 .path-line span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .name-row .name-input { flex: 1; min-width: 0; padding: 2px 3px; border-color: transparent; background: transparent; box-shadow: none; color: var(--text); font-size: 20px; font-weight: 650; line-height: 1.35; text-overflow: ellipsis; }
 .name-row .name-input:enabled:hover { border-color: var(--border); }
 .name-row .name-input:focus { border-color: var(--accent); text-overflow: clip; }
@@ -536,38 +574,51 @@ async function chooseFile(target: { file: { path: string } }) {
 .top-row { gap: 8px; }
 .request-actions { flex: none; flex-wrap: wrap; gap: 6px; }
 .request-actions :deep(.menu-trigger) { min-height: 32px; border-color: var(--border); }
-.request-address { flex: 1; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--bg); }
-.request-address :deep(.protocol-trigger) { flex: none; border: 0; border-radius: 5px 0 0 5px; min-height: 30px; padding-inline: 6px; border-inline-end: 1px solid var(--border); }
-.method-fixed { flex: none; padding: 0 6px; color: var(--pass); }
-.request-address .method-select { flex: 0 0 74px; min-width: 0; }
-.request-address :deep(.method-select .ant-select-selector) { height: 30px; border: 0; border-inline-end: 1px solid var(--border); border-radius: 0; background: var(--workbench-method-surface); color: var(--pass); }
-.request-address .url { flex: 1 1 100px; min-width: 0; height: 30px; border: 0; border-radius: 0; box-shadow: none; }
-.request-address .url-path { border-inline-start: 1px solid var(--border); border-start-end-radius: 5px; border-end-end-radius: 5px; }
+.request-address { flex: 1; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--bg); box-shadow: var(--shadow-xs); overflow: hidden; }
+.request-address :deep(.protocol-trigger) { flex: none; border: 0; border-radius: 0; min-height: 30px; padding-inline: 8px; border-inline-end: 1px solid var(--border); }
+.request-address .method-select { flex: 0 0 84px; min-width: 0; }
+.request-address :deep(.method-select .ant-select-selector) { height: 30px; border: 0; border-inline-end: 1px solid var(--border); border-radius: 0; font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+.request-address.tone-get :deep(.method-select .ant-select-selector) { color: var(--workbench-method-get); background: color-mix(in srgb, var(--workbench-method-get) 14%, var(--bg)); }
+.request-address.tone-post :deep(.method-select .ant-select-selector) { color: var(--workbench-method-post); background: color-mix(in srgb, var(--workbench-method-post) 16%, var(--bg)); }
+.request-address.tone-put :deep(.method-select .ant-select-selector) { color: var(--workbench-method-put); background: color-mix(in srgb, var(--workbench-method-put) 14%, var(--bg)); }
+.request-address.tone-patch :deep(.method-select .ant-select-selector) { color: var(--workbench-method-patch); background: color-mix(in srgb, var(--workbench-method-patch) 16%, var(--bg)); }
+.request-address.tone-delete :deep(.method-select .ant-select-selector) { color: var(--workbench-method-delete); background: color-mix(in srgb, var(--workbench-method-delete) 14%, var(--bg)); }
+.method-fixed { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 10px; border-inline-end: 1px solid var(--border); font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+.request-address.tone-post .method-fixed { color: var(--workbench-method-post); background: color-mix(in srgb, var(--workbench-method-post) 16%, var(--bg)); }
+.request-address .url { flex: 1 1 100px; min-width: 0; height: 30px; border: 0; border-radius: 0; box-shadow: none; font-family: var(--font-mono); font-size: 12px; }
+.request-address .url-path { border-inline-start: 1px solid var(--border); }
 .request-address .url:focus-visible { outline-offset: -2px; }
 .editor > :deep(.ant-tabs) { flex-shrink: 0; min-width: 0; }
 .editor :deep(.ant-tabs-nav) { margin-bottom: 10px; }
 .editor :deep(.ant-tabs-tab) { padding-block: 7px; }
-.draft-target { display: flex; flex-wrap: wrap; gap: 8px; align-items: start; }
+.contract-invalid { margin: 0; padding: 8px 10px; border-left: 3px solid var(--fail); border-radius: var(--radius-sm); background: var(--fail-weak); color: var(--text); font-size: var(--font-size-sm); }
+.draft-target { display: flex; flex-wrap: wrap; gap: 8px; align-items: start; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); }
 .draft-target :deep(.ant-select) { flex: 1 1 230px; min-width: 160px; max-width: 100%; }
 .draft-target p { flex: 1 0 100%; margin: 0; }
-.panel { display: flex; flex-direction: column; gap: 6px; overflow: auto; }
-.parameter-panel { gap: 0; padding-bottom: 12px; }
+.panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); box-shadow: var(--shadow-xs); }
+.parameter-panel { gap: 0; padding: 0; overflow: hidden; }
 .parameter-grid { display: grid; grid-template-columns: 42px minmax(45px, 1fr) minmax(55px, 1fr) minmax(50px, 1.2fr) 64px; align-items: center; min-height: 32px; gap: 4px; }
-.parameter-labels { min-height: 20px; padding-inline: 2px; color: var(--text-muted); font-size: 11px; font-weight: 600; }
-.parameter-entry { border-bottom: 1px solid var(--border); }
+.parameter-labels { min-height: 26px; padding: 4px 10px; background: var(--subtle); border-bottom: 1px solid var(--divider); color: var(--text-muted); font-size: 11px; font-weight: 600; }
+.parameter-entry { padding: 4px 10px; border-bottom: 1px solid var(--divider); }
+.parameter-entry:last-of-type { border-bottom: 0; }
 .parameter-actions { display: flex; }
 .parameter-grid :deep(.ant-input) { min-width: 0; }
-.component-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
-.parameter-details { display: grid; gap: 6px; margin-bottom: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--subtle); }
+.component-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--font-size-sm); }
+.parameter-details { display: grid; gap: 6px; margin: 6px 0 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--subtle); }
 .parameter-details label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .parameter-details :deep(.ant-select) { min-width: 150px; }
+.field-error { margin: 4px 0 0; color: var(--fail); font-size: var(--font-size-xs); line-height: 1.5; }
 .editor-detail-button { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 2px 6px; color: var(--text-muted); background: transparent; border: 1px solid transparent; border-radius: var(--control-radius); cursor: pointer; }
 .editor-detail-button:hover { background: var(--subtle); border-color: var(--border); color: var(--text); }
+.field-group { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--subtle); }
+.field-group .section-title { margin: 0; }
+.kv-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--subtle); }
 .multipart-entry, .body-field { display: grid; gap: 6px; }
-.multipart-entry { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-.body-schema h3 { margin: 6px 0; font-size: 12px; color: var(--text-muted); }
+.multipart-entry { padding-bottom: 8px; border-bottom: 1px solid var(--divider); }
+.body-schema { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--divider); }
+.body-schema h3 { margin: 0; }
 .body-examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.request-extra { border: 1px solid var(--border); border-radius: var(--control-radius); padding: 8px; }
+.request-extra { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); padding: 8px 10px; }
 .request-extra summary { cursor: pointer; font-size: 12px; font-weight: 600; }
 .kv-row { display: flex; gap: 6px; align-items: center; }
 .kv-row :deep(.ant-input) { flex: 1; min-width: 0; }
@@ -575,28 +626,31 @@ async function chooseFile(target: { file: { path: string } }) {
 .field-row > span { flex: 0 0 112px; color: var(--text-muted); font-size: 12px; }
 .field-row > :deep(.ant-input) { flex: 1; min-width: 0; }
 .field-input { flex: 1; max-width: 320px; }
-button.add { align-self: flex-start; }
+button.add { align-self: flex-start; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); color: var(--text-muted); }
+button.add:hover:not(:disabled) { border-style: solid; border-color: var(--accent-border); background: var(--accent-weak); color: var(--accent); }
+.raw-details { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); padding: 8px 10px; }
+.raw-details summary { cursor: pointer; font-size: 12px; font-weight: 600; }
 @container (max-width: 700px) {
   .top-row { flex-direction: column; align-items: stretch; }
   .request-address { flex: auto; }
 }
 @container (max-width: 400px) {
   .request-address { flex-wrap: wrap; }
-  .request-address .url-path { flex-basis: 100%; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 5px 5px; }
+  .request-address .url-path { flex-basis: 100%; border: 0; border-top: 1px solid var(--border); }
   .parameter-grid { grid-template-columns: 32px minmax(38px, 1fr) minmax(45px, 1fr) minmax(50px, 1fr) 54px; gap: 2px; }
   .field-row { flex-wrap: wrap; }
 }
-.body-text { font-family: ui-monospace, monospace; resize: vertical; }
+.body-text { font-family: var(--font-mono); font-size: 12px; resize: vertical; }
 .raw {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  margin: 0;
+  margin: 8px 0 0;
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--panel);
-  font-family: ui-monospace, monospace;
+  border-radius: var(--radius-sm);
+  background: var(--subtle);
+  font-family: var(--font-mono);
   font-size: 12px;
   white-space: pre-wrap;
 }

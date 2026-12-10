@@ -480,32 +480,42 @@ async function publish() { const item = props.localProjects.find(item => item.pr
 </script>
 <template>
   <section class="online-project" data-testid="online-project-assets" :aria-busy="checkingPosition || apiActivating" :inert="checkingPosition || apiActivating">
-    <p v-if="execution.error === 'workbenchPosition.unavailable' && !['test','wf'].includes(moduleView)" role="status">{{ t(execution.error) }}</p>
-    <p v-if="execution.busy && !execution.view" role="status">{{ t('onlineExecution.loading') }}</p>
+    <p v-if="execution.error === 'workbenchPosition.unavailable' && !['test','wf'].includes(moduleView)" class="state-note" role="status">{{ t(execution.error) }}</p>
+    <p v-if="execution.busy && !execution.view" class="state-note" role="status">{{ t('onlineExecution.loading') }}</p>
     <template v-else>
       <div v-if="moduleView === 'api' && directoryDraft" class="asset-scroll" data-testid="online-draft"><slot name="draft" /></div>
       <section v-else-if="blank || !execution.project" class="legacy" :data-testid="blank ? 'online-directory-blank' : 'online-legacy-limitation'">
-        <p v-if="blank">{{ t(directoryWritable ? 'onlineDirectory.blank' : 'onlineDirectory.blankReadOnly') }}</p>
-        <p v-else>{{ t(execution.view ? 'onlineExecution.legacy' : 'onlineExecution.notCollected') }}</p>
-        <button v-if="directoryWritable && blank" @click="emit('create-api')">{{ t('tree.newApi') }}</button>
+        <div class="legacy-card">
+          <p v-if="blank" class="legacy-lead">{{ t(directoryWritable ? 'onlineDirectory.blank' : 'onlineDirectory.blankReadOnly') }}</p>
+          <p v-else class="legacy-lead">{{ t(execution.view ? 'onlineExecution.legacy' : 'onlineExecution.notCollected') }}</p>
+          <button v-if="directoryWritable && blank" class="primary" @click="emit('create-api')">{{ t('tree.newApi') }}</button>
+        </div>
         <OnlineApiEditor v-if="!blank && online.editorKind === 'api' && online.editorPath" :online="online" />
         <template v-if="execution.view">
-          <ul v-if="execution.view.problems.length"><li v-for="problem in execution.view.problems" :key="problem">{{ problem === 'legacy-format-publish-new-project' ? t('onlineExecution.legacy') : problem }}</li></ul>
-          <p>{{ t('onlineExecution.publishEmpty') }}</p>
-          <select v-model="publishSource" :aria-label="t('onlineExecution.localProject')"><option value="">{{ t('onlineExecution.localProject') }}</option><option v-for="item in localProjects" :key="item.project.id" :value="item.project.id">{{ item.label }}</option></select>
-          <button :disabled="!publishSource || readOnly" @click="action(publish)">{{ t('onlineExecution.publish') }}</button>
+          <div class="legacy-card">
+            <ul v-if="execution.view.problems.length" class="issue-list"><li v-for="problem in execution.view.problems" :key="problem">{{ problem === 'legacy-format-publish-new-project' ? t('onlineExecution.legacy') : problem }}</li></ul>
+            <p class="muted">{{ t('onlineExecution.publishEmpty') }}</p>
+            <div class="publish-row">
+              <select v-model="publishSource" :aria-label="t('onlineExecution.localProject')"><option value="">{{ t('onlineExecution.localProject') }}</option><option v-for="item in localProjects" :key="item.project.id" :value="item.project.id">{{ item.label }}</option></select>
+              <button class="primary" :disabled="!publishSource || readOnly" @click="action(publish)">{{ t('onlineExecution.publish') }}</button>
+            </div>
+          </div>
         </template>
       </section>
       <section v-else-if="moduleView === 'api'" class="api-workbench">
-        <p v-if="(apiActivating || online.editorLoading) && (online.editorKind !== 'api' || !online.editorPath)" class="guide" role="status" data-testid="online-project-api-loading">{{ t('onlineExecution.loading') }}</p>
+        <p v-if="(apiActivating || online.editorLoading) && (online.editorKind !== 'api' || !online.editorPath)" class="guide guide-loading" role="status" data-testid="online-project-api-loading">{{ t('onlineExecution.loading') }}</p>
         <div v-else-if="online.editorKind !== 'api' || !online.editorPath" class="guide" data-testid="online-project-api-empty">
-          <p>{{ t("projectWorkbench.pickApi") }}</p>
-          <a-button v-if="directoryWritable" @click="emit('create-api')">{{ t('tree.newApi') }}</a-button>
-          <ul class="api-picker" v-if="entries.length"><li v-for="entry in entries" :key="JSON.stringify(entry.locator)">
-            <button type="button" @click="emit('select-api', `${execution.context!.scope.projectId}/collections/${entry.locator.collectionId}${entry.locator.folderIds.map(id => '/folders/' + id).join('')}/apis/${entry.locator.apiId}/api.yaml`)">
-              <span>{{ entry.asset.contract.request.protocol === 'websocket' ? 'WS' : entry.asset.contract.request.method }}</span> {{ entry.asset.contract.metadata.name }}
-            </button>
-          </li></ul>
+          <div class="guide-card">
+            <p class="guide-title">{{ t("projectWorkbench.pickApi") }}</p>
+            <a-button v-if="directoryWritable" type="primary" @click="emit('create-api')">{{ t('tree.newApi') }}</a-button>
+            <ul class="api-picker" v-if="entries.length"><li v-for="entry in entries" :key="JSON.stringify(entry.locator)">
+              <button type="button" @click="emit('select-api', `${execution.context!.scope.projectId}/collections/${entry.locator.collectionId}${entry.locator.folderIds.map(id => '/folders/' + id).join('')}/apis/${entry.locator.apiId}/api.yaml`)">
+                <span class="method" :data-method="entry.asset.contract.request.protocol === 'websocket' ? 'WS' : entry.asset.contract.request.method">{{ entry.asset.contract.request.protocol === 'websocket' ? 'WS' : entry.asset.contract.request.method }}</span>
+                <span class="name">{{ entry.asset.contract.metadata.name }}</span>
+                <span class="path">{{ entry.asset.contract.request.path }}</span>
+              </button>
+            </li></ul>
+          </div>
         </div>
         <template v-else>
           <OnlineApiEditor :online="online" :api="adapter.bridge" :title-path="titlePath" class="api-editor">
@@ -519,7 +529,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             <template #feedback><p v-if="online.editorApi && (businessRunIssue || !selectedEntry)" class="feedback" role="status">{{ businessRunIssue || t('projectWorkbench.savedTargetRequired') }}</p></template>
             <template #auth>
               <section v-if="credentialRef && auth" class="auth">
-                <label><input type="checkbox" :checked="execution.localOnlyRefIds.includes(credentialRef.id)" :disabled="readOnly" @change="localOnly(($event.target as HTMLInputElement).checked)" />{{ t('onlineExecution.localOnly') }}</label>
+                <label class="check"><input type="checkbox" :checked="execution.localOnlyRefIds.includes(credentialRef.id)" :disabled="readOnly" @change="localOnly(($event.target as HTMLInputElement).checked)" /><span>{{ t('onlineExecution.localOnly') }}</span></label>
                 <CredentialEditor :api="adapter.bridge" :locator="adapter.locator()" :auth="auth" :context-key="JSON.stringify([execution.context, execution.localOnlyRefIds])" managed-state="unmanaged" :read-only="readOnly" />
               </section>
             </template>
@@ -527,32 +537,40 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <section v-if="selectedEntry" class="api-response" :class="{ expanded: responseOpen }" data-testid="online-debug-response">
             <ResponseViewer :expanded="responseOpen" :sending="debugPending" :result="debugOutput" :error="debugError ? issueText(debugError) : null">
               <template #actions>
-                <button data-testid="online-debug-history" @click="debugHistoryOpen = true">{{ t('debugLoop.historyTitle') }}</button>
-                <button v-if="canCancelDebug" @click="action(cancelDebug)">{{ t("onlineExecution.cancel") }}</button>
-                <button v-if="debugSubmission" @click="action(showDebugRecord)">{{ t("projectWorkbench.viewRun") }}</button>
-                <button :aria-expanded="responseOpen" @click="responseOpen = !responseOpen">{{ t(responseOpen ? "responseWorkbench.collapse" : "responseWorkbench.expand") }}</button>
+                <button class="ghost" data-testid="online-debug-history" @click="debugHistoryOpen = true">{{ t('debugLoop.historyTitle') }}</button>
+                <button v-if="canCancelDebug" class="ghost danger" @click="action(cancelDebug)">{{ t("onlineExecution.cancel") }}</button>
+                <button v-if="debugSubmission" class="ghost" @click="action(showDebugRecord)">{{ t("projectWorkbench.viewRun") }}</button>
+                <button class="ghost" :aria-expanded="responseOpen" @click="responseOpen = !responseOpen">{{ t(responseOpen ? "responseWorkbench.collapse" : "responseWorkbench.expand") }}</button>
               </template>
             </ResponseViewer>
-            <p v-if="debugJob" class="job-state" role="status">{{ t('onlineExecution.state') }} · {{ t('onlineExecution.states.' + debugJob.state) }}</p>
+            <p v-if="debugJob" class="job-state" role="status"><span class="dot" :data-state="debugJob.state" aria-hidden="true"></span><span>{{ t('onlineExecution.state') }} · {{ t('onlineExecution.states.' + debugJob.state) }}</span></p>
           </section>
           <a-drawer :open="debugHistoryOpen" :title="t('debugLoop.historyTitle')" :width="480" @close="debugHistoryOpen = false">
-            <button data-testid="online-debug-history-refresh" :disabled="historyListLoading" @click="loadDebugHistory()">{{ t('debugLoop.refresh') }}</button>
-            <p v-if="historyListLoading || historyReadLoading" role="status">{{ t('onlineDebugHistory.loading') }}</p>
-            <div v-if="historyListError" role="alert" data-testid="online-debug-history-error"><p>{{ historyListError }}</p><button data-testid="online-debug-history-retry" :disabled="historyListLoading" @click="loadDebugHistory()">{{ t('projectTools.retry') }}</button></div>
-            <div v-if="historyReadError" role="alert" data-testid="online-debug-history-read-error"><p>{{ historyReadError }}</p><button data-testid="online-debug-history-read-retry" :disabled="historyReadLoading" @click="selectDebugHistory(historyRetryId)">{{ t('projectTools.retry') }}</button></div>
-            <ul v-if="historyDiagnostics.length" class="history-diagnostics" role="status"><li v-for="(diagnostic, index) in historyDiagnostics" :key="index">{{ t(`onlineDebugHistory.diagnostics.${diagnostic.code}`) }}</li></ul>
-            <ul v-if="debugHistory.length" class="debug-history-list">
-              <li v-for="record in debugHistory" :key="record.runId"><button type="button" :data-run-id="record.runId" :aria-current="debugSelection === record.runId ? 'true' : undefined" @click="selectDebugHistory(record.runId)">
-                <strong>{{ record.targetName || online.editorApi?.contract.metadata.name }}</strong>
-                <span>{{ collaborationTime(record.submittedAt, locale) }}</span>
-                <span>{{ record.locationName }}</span>
-                <span v-if="record.pending">{{ t('editor.sending') }}</span>
-                <span v-if="record.result">{{ t(`debugLoop.${record.result}`) }}</span>
-                <span v-if="record.error">{{ issueText(record.error) }}</span>
-              </button></li>
-            </ul>
-            <p v-else-if="!historyListLoading && !historyListError">{{ t('debugLoop.noHistory') }}</p>
-            <button v-if="historyPage?.nextOffset !== undefined" data-testid="online-debug-history-more" :disabled="historyListLoading" @click="loadDebugHistory(true)">{{ t('debugLoop.loadMore') }}</button>
+            <div class="history">
+              <div class="history-head">
+                <button class="ghost" data-testid="online-debug-history-refresh" :disabled="historyListLoading" @click="loadDebugHistory()">{{ t('debugLoop.refresh') }}</button>
+              </div>
+              <p v-if="historyListLoading || historyReadLoading" class="state-note" role="status">{{ t('onlineDebugHistory.loading') }}</p>
+              <div v-if="historyListError" role="alert" data-testid="online-debug-history-error"><p>{{ historyListError }}</p><button class="ghost" data-testid="online-debug-history-retry" :disabled="historyListLoading" @click="loadDebugHistory()">{{ t('projectTools.retry') }}</button></div>
+              <div v-if="historyReadError" role="alert" data-testid="online-debug-history-read-error"><p>{{ historyReadError }}</p><button class="ghost" data-testid="online-debug-history-read-retry" :disabled="historyReadLoading" @click="selectDebugHistory(historyRetryId)">{{ t('projectTools.retry') }}</button></div>
+              <ul v-if="historyDiagnostics.length" class="history-diagnostics" role="status"><li v-for="(diagnostic, index) in historyDiagnostics" :key="index">{{ t(`onlineDebugHistory.diagnostics.${diagnostic.code}`) }}</li></ul>
+              <ul v-if="debugHistory.length" class="debug-history-list">
+                <li v-for="record in debugHistory" :key="record.runId"><button type="button" :data-run-id="record.runId" :aria-current="debugSelection === record.runId ? 'true' : undefined" @click="selectDebugHistory(record.runId)">
+                  <span class="row-head">
+                    <strong>{{ record.targetName || online.editorApi?.contract.metadata.name }}</strong>
+                    <span class="time">{{ collaborationTime(record.submittedAt, locale) }}</span>
+                  </span>
+                  <span class="row-meta">
+                    <span class="pill">{{ record.locationName }}</span>
+                    <span v-if="record.pending" class="pill pill-warn">{{ t('editor.sending') }}</span>
+                    <span v-if="record.result" class="pill" :class="record.result === 'passed' ? 'pill-pass' : record.result === 'failed' ? 'pill-fail' : 'pill-warn'">{{ t(`debugLoop.${record.result}`) }}</span>
+                    <span v-if="record.error" class="row-error">{{ issueText(record.error) }}</span>
+                  </span>
+                </button></li>
+              </ul>
+              <p v-else-if="!historyListLoading && !historyListError" class="empty-state">{{ t('debugLoop.noHistory') }}</p>
+              <button v-if="historyPage?.nextOffset !== undefined" class="ghost" data-testid="online-debug-history-more" :disabled="historyListLoading" @click="loadDebugHistory(true)">{{ t('debugLoop.loadMore') }}</button>
+            </div>
           </a-drawer>
         </template>
       </section>
@@ -577,35 +595,47 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <OnlineStressPanel ref="stressPanel" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @record="id => action(() => showBusinessRecord(id))" />
         </TestWorkbench>
         <div v-if="['wf','test'].includes(moduleView) && businessSubmission" class="toolbar" role="status">
-          <span v-if="businessSubmission.pending">{{ t('projectWorkbench.waiting') }}</span>
-          <button @click="action(() => showBusinessRecord(businessSubmission!.runId))">{{ t("projectWorkbench.viewRun") }}</button>
+          <span v-if="businessSubmission.pending" class="pill pill-warn">{{ t('projectWorkbench.waiting') }}</span>
+          <button class="ghost" @click="action(() => showBusinessRecord(businessSubmission!.runId))">{{ t("projectWorkbench.viewRun") }}</button>
         </div>
         <p v-if="['wf','test'].includes(moduleView) && execution.error" class="feedback" role="alert">{{ issueText(execution.error) }}</p>
 
         <a-modal v-if="materialsOpen" :open="materialsOpen" :footer="null" :title="t('onlineExecution.panes.materials')" @cancel="emit('close-materials')">
           <section class="materials">
-            <button type="button" @click="action(() => execution.reloadMaterials())">{{ t('projectWorkbench.materialsRefresh') }}</button>
-            <p>{{ t('onlineExecution.attachmentHint') }}</p>
-            <label>{{ t('onlineExecution.attachmentRef') }}<input v-model="attachmentRef" :disabled="readOnly" /></label>
-            <select v-model="attachmentKind" :disabled="readOnly" :aria-label="t('projectWorkbench.attachmentKind')">
-              <option value="file">{{ t('onlineExecution.file') }}</option><option value="network-public">{{ t('onlineExecution.networkPublic') }}</option>
-            </select>
-            <label>{{ t('onlineExecution.upload') }}<input type="file" :disabled="readOnly || !attachmentRef" @change="action(() => upload($event))" /></label>
-            <table v-if="materialCredentials?.length">
-              <thead><tr><th>{{ t('onlineExecution.refId') }}</th><th>{{ t('onlineExecution.version') }}</th><th>{{ t('onlineExecution.materialState') }}</th></tr></thead>
-              <tbody><tr v-for="credential in materialCredentials" :key="credential.refId"><td>{{ credential.refId }}</td><td>{{ credential.version }}</td><td>{{ credential.status }}</td></tr></tbody>
-            </table>
-            <table v-if="execution.materialMetadata?.attachments.length">
-              <thead><tr><th>{{ t('onlineExecution.attachmentRef') }}</th><th>{{ t('onlineExecution.version') }}</th><th>{{ t('onlineExecution.bytes') }}</th></tr></thead>
-              <tbody><tr v-for="attachment in execution.materialMetadata.attachments" :key="attachment.refId"><td>{{ attachment.refId }}</td><td>{{ attachment.version }}</td><td>{{ attachment.size }}</td></tr></tbody>
-            </table>
-            <label>{{ t('onlineExecution.attachmentPath') }}<input v-model="attachmentPath" :disabled="readOnly" /></label>
-            <select v-model="attachmentId" :disabled="readOnly" :aria-label="t('onlineExecution.attachmentRef')">
-              <option value="">{{ t('onlineExecution.attachmentRef') }}</option>
-              <option v-for="attachment in execution.materialMetadata?.attachments" :key="attachment.refId" :value="attachment.refId">{{ attachment.refId }}</option>
-            </select>
-            <button :disabled="readOnly || !attachmentPath || !attachmentId" @click="action(() => execution.bindAttachment(ProjectRelativePathSchema.parse(attachmentPath), attachmentId))">{{ t('onlineExecution.bindAttachment') }}</button>
-            <ul><li v-for="(attachment, path) in execution.materials.attachmentPaths" :key="path">{{ path }} → {{ attachment.refId }} · {{ t('onlineExecution.version') }} {{ attachment.version }}</li></ul>
+            <div class="materials-head">
+              <p class="muted">{{ t('onlineExecution.attachmentHint') }}</p>
+              <button type="button" class="ghost" @click="action(() => execution.reloadMaterials())">{{ t('projectWorkbench.materialsRefresh') }}</button>
+            </div>
+            <div class="materials-grid">
+              <label class="field"><span>{{ t('onlineExecution.attachmentRef') }}</span><input v-model="attachmentRef" :disabled="readOnly" /></label>
+              <label class="field"><span>{{ t('projectWorkbench.attachmentKind') }}</span>
+                <select v-model="attachmentKind" :disabled="readOnly" :aria-label="t('projectWorkbench.attachmentKind')">
+                  <option value="file">{{ t('onlineExecution.file') }}</option><option value="network-public">{{ t('onlineExecution.networkPublic') }}</option>
+                </select></label>
+              <label class="field"><span>{{ t('onlineExecution.upload') }}</span><input type="file" :disabled="readOnly || !attachmentRef" @change="action(() => upload($event))" /></label>
+            </div>
+            <div v-if="materialCredentials?.length" class="table-scroll">
+              <table>
+                <thead><tr><th>{{ t('onlineExecution.refId') }}</th><th>{{ t('onlineExecution.version') }}</th><th>{{ t('onlineExecution.materialState') }}</th></tr></thead>
+                <tbody><tr v-for="credential in materialCredentials" :key="credential.refId"><td>{{ credential.refId }}</td><td>{{ credential.version }}</td><td>{{ credential.status }}</td></tr></tbody>
+              </table>
+            </div>
+            <div v-if="execution.materialMetadata?.attachments.length" class="table-scroll">
+              <table>
+                <thead><tr><th>{{ t('onlineExecution.attachmentRef') }}</th><th>{{ t('onlineExecution.version') }}</th><th>{{ t('onlineExecution.bytes') }}</th></tr></thead>
+                <tbody><tr v-for="attachment in execution.materialMetadata.attachments" :key="attachment.refId"><td>{{ attachment.refId }}</td><td>{{ attachment.version }}</td><td>{{ attachment.size }}</td></tr></tbody>
+              </table>
+            </div>
+            <div class="materials-grid">
+              <label class="field"><span>{{ t('onlineExecution.attachmentPath') }}</span><input v-model="attachmentPath" :disabled="readOnly" /></label>
+              <label class="field"><span>{{ t('onlineExecution.attachmentRef') }}</span>
+                <select v-model="attachmentId" :disabled="readOnly" :aria-label="t('onlineExecution.attachmentRef')">
+                  <option value="">{{ t('onlineExecution.attachmentRef') }}</option>
+                  <option v-for="attachment in execution.materialMetadata?.attachments" :key="attachment.refId" :value="attachment.refId">{{ attachment.refId }}</option>
+                </select></label>
+              <button class="primary" :disabled="readOnly || !attachmentPath || !attachmentId" @click="action(() => execution.bindAttachment(ProjectRelativePathSchema.parse(attachmentPath), attachmentId))">{{ t('onlineExecution.bindAttachment') }}</button>
+            </div>
+            <ul class="bind-list"><li v-for="(attachment, path) in execution.materials.attachmentPaths" :key="path">{{ path }} → {{ attachment.refId }} · {{ t('onlineExecution.version') }} {{ attachment.version }}</li></ul>
           </section>
           <p v-if="execution.error" role="alert">{{ issueText(execution.error) }}</p>
         </a-modal>
@@ -616,33 +646,101 @@ async function publish() { const item = props.localProjects.find(item => item.pr
 </template>
 <style scoped src="../../styles/online-controls.css"></style>
 <style scoped>
-.online-project, .api-workbench { display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden; }
-.asset-scroll, .legacy, .api-editor { flex:1;min-height:0;overflow:auto; }
-.api-workbench { container-type: inline-size; gap: 8px; padding: 8px; background: var(--workbench-background); }
-.api-editor, .api-response { border: 1px solid var(--border); border-radius: 7px; background: var(--bg); }
-.debug-send { min-width: 6em; border-color: transparent; background: #1557d8; color: #fff; font-weight: 600; }
-.debug-send:hover:not(:disabled) { background: #164bb2; border-color: transparent; color: #fff; }
-.api-editor .feedback { padding: 0; }
-.debug-history-list, .api-picker { list-style: none; margin: 12px 0; padding: 0; }
-.debug-history-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 100%; margin-bottom: 8px; padding: 12px; text-align: left; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
-.debug-history-list button[aria-current], .debug-history-list button:hover { background: var(--active-weak); border-color: var(--accent); }
-.debug-history-list span { color: var(--text-muted); font-size: 12px; }
-.api-picker button { padding: 8px 12px; margin-bottom: 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--text); }
-.api-picker button span { color: var(--accent); margin-right: 8px; }
-.guide, .legacy, .toolbar, .tabs, .feedback { padding:8px 12px; }
-.toolbar,.tabs { display:flex;gap:8px;align-items:center;flex-wrap:wrap; }
-.tabs { border-bottom:1px solid var(--border); }
-.tabs button[aria-current] { color:var(--accent);border-color:var(--accent);background:var(--active-weak); }
-.api-response { display: flex; flex: none; flex-direction: column; min-width: 0; max-height: 45%; overflow: auto; }
-.api-response.expanded { height: 45%; }
-.api-response > .viewer { height: auto; flex: 1; }
-.api-response button { min-height: 26px; padding: 0 7px; font-size: 12px; }
-.job-state { margin: 0; padding: 2px 12px; color: var(--text-muted); font-size: 12px; }
+.online-project, .api-workbench { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; overflow:hidden; }
+.online-project { background:var(--workbench-background); color:var(--text); font-size:var(--font-size-md); }
+.asset-scroll, .legacy, .api-editor { flex:1; min-height:0; overflow:auto; }
+
+.state-note { margin:0; padding:8px 12px; color:var(--text-muted); font-size:var(--font-size-sm); }
+
+/* —— 按钮层级：主 / 次 / 危险 —— */
+button.primary { border-color:transparent; background:var(--accent); color:var(--on-accent); font-weight:600; }
+button.primary:hover:not(:disabled) { border-color:transparent; background:var(--accent-hover); color:var(--on-accent); }
+button.primary:disabled { border-color:var(--border); background:var(--panel); color:var(--text-subtle); }
+button.ghost { border-color:transparent; background:transparent; color:var(--text-secondary); }
+button.ghost:hover:not(:disabled) { border-color:transparent; background:var(--hover); color:var(--text); }
+button.ghost.danger { color:var(--fail); }
+button.ghost.danger:hover:not(:disabled) { background:var(--fail-weak); color:var(--fail); }
+button.ghost:disabled { background:transparent; }
+
+/* —— 空白项目 / 旧格式 —— */
+.legacy { display:flex; flex-direction:column; gap:12px; padding:16px; }
+.legacy-card { display:flex; flex-direction:column; gap:10px; width:min(560px, 100%); margin:0 auto; padding:18px 20px; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--bg); box-shadow:var(--shadow-xs); }
+.legacy-lead { margin:0; color:var(--text-secondary); }
+.issue-list { margin:0; padding-left:18px; color:var(--warn); font-size:var(--font-size-sm); }
+.publish-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.publish-row select { flex:1 1 200px; min-width:0; }
+
+/* —— 接口工作台 —— */
+.api-workbench { container-type:inline-size; gap:8px; padding:8px; background:var(--workbench-background); }
+.api-editor, .api-response { border:1px solid var(--border); border-radius:var(--radius-md); background:var(--bg); box-shadow:var(--shadow-xs); }
+.api-editor .feedback { padding:0; }
+.debug-send { min-width:6em; border-color:transparent; background:var(--accent); color:var(--on-accent); font-weight:600; }
+.debug-send:hover:not(:disabled) { border-color:transparent; background:var(--accent-hover); color:var(--on-accent); }
+.debug-send:disabled { border-color:var(--border); background:var(--panel); color:var(--text-subtle); }
+
+.guide { display:flex; flex:1; min-height:0; padding:16px; overflow:auto; }
+.guide-loading { color:var(--text-muted); }
+.guide-card { display:flex; flex-direction:column; gap:12px; width:min(620px, 100%); margin:auto; padding:20px; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--bg); box-shadow:var(--shadow-xs); }
+.guide-title { margin:0; font-size:var(--font-size-lg); font-weight:600; color:var(--text); }
+.api-picker { display:flex; flex-direction:column; gap:4px; margin:0; padding:0; list-style:none; }
+.api-picker button { display:flex; align-items:center; gap:10px; width:100%; min-height:34px; padding:6px 10px; text-align:left; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg); color:var(--text); }
+.api-picker button:hover:not(:disabled) { border-color:var(--accent-border); background:var(--accent-weak); color:var(--text); }
+.api-picker .method { flex:none; min-width:46px; padding:2px 6px; border-radius:var(--radius-xs); background:var(--subtle); color:var(--text-secondary); font-size:var(--font-size-xs); font-weight:700; letter-spacing:0.02em; text-align:center; }
+.api-picker .method[data-method="GET"] { background:var(--pass-weak); color:var(--workbench-method-get); }
+.api-picker .method[data-method="POST"] { background:var(--warn-weak); color:var(--workbench-method-post); }
+.api-picker .method[data-method="PUT"] { background:var(--info-weak); color:var(--workbench-method-put); }
+.api-picker .method[data-method="PATCH"] { background:var(--accent-weak); color:var(--workbench-method-patch); }
+.api-picker .method[data-method="DELETE"] { background:var(--fail-weak); color:var(--workbench-method-delete); }
+.api-picker .method[data-method="WS"] { background:var(--accent-weak); color:var(--accent); }
+.api-picker .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
+.api-picker .path { flex:none; max-width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-muted); font-family:var(--font-mono); font-size:var(--font-size-xs); }
+
+/* —— 鉴权（仅本机） —— */
+.auth { display:flex; flex-direction:column; gap:8px; min-width:0; max-height:65vh; overflow:auto; }
+.auth .check { display:flex; align-items:center; gap:8px; margin:0; color:var(--text-secondary); font-size:var(--font-size-sm); }
+
+/* —— 响应区 —— */
+.api-response { display:flex; flex:none; flex-direction:column; min-width:0; max-height:45%; overflow:auto; }
+.api-response.expanded { height:45%; }
+.api-response > .viewer { height:auto; flex:1; }
+.api-response button { min-height:26px; padding:0 8px; font-size:var(--font-size-sm); }
+.job-state { display:flex; align-items:center; gap:6px; margin:0; padding:4px 12px; border-top:1px solid var(--divider); color:var(--text-muted); font-size:var(--font-size-xs); }
+.job-state .dot { flex:none; width:6px; height:6px; border-radius:var(--radius-full); background:var(--text-subtle); }
+.job-state .dot[data-state="queued"], .job-state .dot[data-state="preparing"] { background:var(--warn); }
+.job-state .dot[data-state="running"] { background:var(--info); }
+.job-state .dot[data-state="ended"] { background:var(--pass); }
+.job-state .dot[data-state="cancel-requested"], .job-state .dot[data-state="cancel-confirmed"] { background:var(--fail); }
 @container (max-width: 420px) {
   .api-response :deep(.response-summary-row) { flex-wrap: wrap; }
   .api-response :deep(.response-actions) { flex-wrap: wrap; }
 }
-.feedback { margin:0;overflow-wrap:anywhere;color:var(--text-muted); }
-.materials,.auth { min-width:0;overflow:auto;max-height:65vh; }
-.materials label,.auth label { display:flex;gap:8px;margin:8px 0;align-items:center;flex-wrap:wrap; }
+
+/* —— 调试历史抽屉 —— */
+.history { display:flex; flex-direction:column; gap:10px; }
+.history-head { display:flex; justify-content:flex-end; }
+.history-diagnostics { margin:0; padding:8px 12px 8px 26px; border:1px solid var(--warn-border); border-radius:var(--radius-sm); background:var(--warn-weak); color:var(--warn); font-size:var(--font-size-sm); }
+.debug-history-list { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; list-style:none; }
+.debug-history-list button { display:flex; flex-direction:column; gap:6px; width:100%; padding:9px 10px; text-align:left; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg); color:var(--text); }
+.debug-history-list button:hover:not(:disabled) { border-color:var(--accent-border); background:var(--accent-weak); color:var(--text); }
+.debug-history-list button[aria-current] { border-color:var(--accent); background:var(--active-weak); box-shadow:inset 3px 0 0 var(--accent); }
+.debug-history-list .row-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; min-width:0; }
+.debug-history-list .row-head strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.debug-history-list .time { flex:none; color:var(--text-muted); font-size:var(--font-size-xs); font-variant-numeric:tabular-nums; }
+.debug-history-list .row-meta { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.debug-history-list .row-error { color:var(--fail); font-size:var(--font-size-sm); overflow-wrap:anywhere; }
+
+/* —— 工作流 / 测试提交回执条 —— */
+.toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:6px 12px; border-top:1px solid var(--divider); background:var(--subtle); }
+.feedback { margin:0; padding:8px 12px; overflow-wrap:anywhere; color:var(--text-muted); }
+.feedback[role="alert"] { color:var(--fail); }
+
+/* —— 素材（附件 / 凭据） —— */
+.materials { display:flex; flex-direction:column; gap:14px; min-width:0; max-height:65vh; overflow:auto; }
+.materials-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.materials-head p { margin:0; }
+.materials-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px 12px; align-items:end; }
+.field { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.field > span { font-size:var(--font-size-xs); font-weight:600; color:var(--text-muted); }
+.bind-list { display:flex; flex-direction:column; gap:4px; margin:0; padding:0; list-style:none; }
+.bind-list li { padding:6px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--subtle); font-family:var(--font-mono); font-size:var(--font-size-sm); overflow-wrap:anywhere; }
 </style>

@@ -84,16 +84,39 @@ watch(() => props.tabs.activeId, async (tabId) => {
 </template>
 
 <style scoped>
-.request-tabs { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; flex: none; padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--workbench-topbar); }
-.request-tab-list { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; }
-.request-tab-entry { display: inline-flex; align-items: center; flex: none; min-width: 0; max-width: 220px; border: 1px solid transparent; border-radius: 5px; }
-.request-tab-entry.active { border-color: var(--border); background: var(--bg); box-shadow: inset 0 2px var(--accent); }
-.request-tab { display: flex; align-items: center; gap: 6px; min-width: 0; height: 29px; padding: 4px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text); cursor: pointer; font: inherit; font-size: 12px; }
-.request-tab-draft { color: var(--accent); }
+.request-tabs { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 44px; flex: none; padding: 8px 10px 0; background: var(--workbench-background); }
+.request-tab-list { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.request-tab-list::-webkit-scrollbar { display: none; }
+.request-tab-entry {
+  display: inline-flex; align-items: center; flex: none; min-width: 0; max-width: 220px;
+  border-radius: var(--radius-sm, 6px);
+  transition: background var(--dur-fast, 110ms) var(--ease-std, ease), box-shadow var(--dur-fast, 110ms) var(--ease-std, ease);
+}
+.request-tab-entry:hover { background: var(--hover); }
+.request-tab-entry.active { background: var(--bg); box-shadow: var(--shadow-xs), inset 0 0 0 1px var(--border); }
+.request-tab { display: flex; align-items: center; gap: 6px; min-width: 0; height: 30px; padding: 0 4px 0 10px; border: 0; border-radius: var(--radius-sm, 6px); background: transparent; color: var(--text-muted); cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 500; }
+.request-tab-entry.active .request-tab { color: var(--text); font-weight: 600; }
+.request-tab-draft { color: var(--accent); font-size: 11px; }
 .request-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.request-tab-close { flex: none; width: 26px; height: 28px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; }
-.request-tab-close:hover, .request-tab-new:hover:not(:disabled) { background: var(--active-weak); }
+.request-tab-close {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; margin-inline-end: 5px; padding: 0;
+  border: 0; border-radius: var(--radius-xs, 4px); background: transparent; color: var(--text-muted);
+  cursor: pointer; font-size: 9px; opacity: 0;
+  transition: opacity var(--dur-fast, 110ms) var(--ease-std, ease), background var(--dur-fast, 110ms) var(--ease-std, ease);
+}
+.request-tab-entry:hover .request-tab-close,
+.request-tab-entry:focus-within .request-tab-close,
+.request-tab-entry.active .request-tab-close { opacity: 0.7; }
+.request-tab-close:hover { opacity: 1; background: var(--active); color: var(--text); }
+@media (hover: none) { .request-tab-close { opacity: 0.7; } }
 .request-tab:focus-visible, .request-tab-close:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.request-tab-new { flex: none; border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; background: var(--bg); color: var(--text); cursor: pointer; font: inherit; font-size: 12px; }
+.request-tab-new {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; height: 30px;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius-sm, 6px); padding: 0 10px;
+  background: transparent; color: var(--text-muted); cursor: pointer; font: inherit; font-size: 12px;
+  transition: background var(--dur-fast, 110ms) var(--ease-std, ease), color var(--dur-fast, 110ms) var(--ease-std, ease), border-color var(--dur-fast, 110ms) var(--ease-std, ease);
+}
+.request-tab-new:hover:not(:disabled) { border-style: solid; border-color: var(--accent-border); background: var(--accent-weak); color: var(--accent); }
 .request-tab-new:disabled { opacity: .5; cursor: not-allowed; }
 </style>

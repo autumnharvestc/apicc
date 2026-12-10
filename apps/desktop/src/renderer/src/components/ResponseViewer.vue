@@ -7,7 +7,7 @@ import type { ApiccApi, DebugOutput } from "../../../shared/types.js";
 import type { RequestTabDebugState } from "../stores/debug.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
 import ActionMenu from "./ActionMenu.vue";
-import { EllipsisOutlined } from "@ant-design/icons-vue";
+import { CopyOutlined, DownloadOutlined, EllipsisOutlined, InboxOutlined } from "@ant-design/icons-vue";
 
 const props = withDefaults(defineProps<{ result?: DebugResult | DebugOutput | null; sending?: boolean; error?: string | null; api?: ApiccApi; tabState?: RequestTabDebugState | null; expanded?: boolean }>(), {
   result: null,
@@ -33,6 +33,7 @@ const format = computed({
   set: (value: "raw" | "pretty") => { if (props.tabState) props.tabState.responseFormat = value; else localFormat.value = value; },
 });
 const localSearch = ref("");
+const rawDataOpen = ref(false);
 const search = computed({
   get: () => props.tabState?.responseSearch ?? localSearch.value,
   set: (value: string) => { if (props.tabState) props.tabState.responseSearch = value; else localSearch.value = value; },
@@ -75,6 +76,53 @@ const displayBodyText = computed(() => {
       : responseBodyText.value;
   }
 });
+const statusTone = computed(() => {
+  const value = status.value;
+  if (value == null) return "tone-neutral";
+  if (value < 300) return "tone-pass";
+  if (value < 400) return "tone-info";
+  return "tone-fail";
+});
+const outcomeTone = computed(() => terminalState.value === "passed" ? "tone-pass"
+  : terminalState.value === "failed" ? "tone-fail"
+    : terminalState.value === "aborted" ? "tone-warn" : "tone-neutral");
+const parsedBody = computed<unknown>(() => {
+  const text = responseBodyText.value;
+  if (!text || text === "—") return undefined;
+  try { return JSON.parse(text); } catch { return undefined; }
+});
+function readableValue(value: unknown): string {
+  if (value === null) return "null";
+  if (value === undefined) return "—";
+  if (typeof value === "string") return value.length > 120 ? `${value.slice(0, 120)}…` : value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return `[${value.length}]`;
+  return `{${Object.keys(value as Record<string, unknown>).length}}`;
+}
+function valueKind(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+const bodyRows = computed(() => {
+  const parsed = parsedBody.value;
+  if (parsed === undefined) return [];
+  if (parsed === null) return [{ name: "—", value: "null", kind: "null" }];
+  if (Array.isArray(parsed)) return parsed.map((item, index) => ({ name: `#${index + 1}`, value: readableValue(item), kind: valueKind(item) }));
+  if (typeof parsed !== "object") return [{ name: "—", value: readableValue(parsed), kind: valueKind(parsed) }];
+  return Object.entries(parsed as Record<string, unknown>).map(([name, value]) => ({ name, value: readableValue(value), kind: valueKind(value) }));
+});
+const bodyPreview = computed(() => {
+  if (parsedBody.value !== undefined) return "";
+  const text = responseBodyText.value;
+  if (!text || text === "—") return "";
+  return text.length > 400 ? `${text.slice(0, 400)}…` : text;
+});
+const assertionCounts = computed(() => ({
+  passed: assertionRows.value.filter((row) => row.pass).length,
+  failed: assertionRows.value.filter((row) => !row.pass).length,
+}));
+watch(search, (value) => { if (value) rawDataOpen.value = true; });
 const requestBodyText = computed(() => {
   const body = request.value?.body;
   if (!body || body.kind === "none") return "—";
@@ -382,13 +430,14 @@ function prettyXml(source: string): string | null {
           <span v-if="!error && responseTime !== null" class="compact-time">{{ responseTimeLabel }}</span>
         </template>
         <template v-else>
-        <span v-if="sending" class="response-busy">{{ t(result ? "responseWorkbench.previous" : "editor.sending") }}</span>
+        <span v-if="sending && !result" class="status-pill tone-info">{{ t("editor.sending") }}</span>
+        <span v-else-if="sending" class="response-busy">{{ t("responseWorkbench.previous") }}</span>
         <span v-else-if="error && result" class="response-busy">{{ t("responseWorkbench.previousResult") }}</span>
-        <a-tag v-if="status !== null" :color="statusColor" data-testid="response-status">HTTP {{ status }}</a-tag>
+        <span v-if="status !== null" class="status-pill" :class="statusTone" data-testid="response-status">HTTP {{ status }}</span>
         <span v-else-if="result" class="notes">{{ t("responseWorkbench.noHttpStatus") }}</span>
-        <span v-if="result" data-testid="response-time">{{ t("response.time") }} {{ responseTimeLabel }}</span>
-        <span v-if="result" :title="bodyBytes === null ? undefined : `${bodyBytes} B`" data-testid="response-size">{{ t("responseWorkbench.size") }} {{ bodySize }}</span>
-        <a-tag v-if="firstOutcome || debugResult" :color="terminalState === 'passed' ? 'success' : terminalState === 'failed' ? 'error' : 'default'" data-testid="response-outcome">{{ terminalState ? t(`debugLoop.${terminalState}`) : t("debugLoop.unknown") }}</a-tag>
+        <span v-if="result" class="metric" data-testid="response-time"><span class="metric-label">{{ t("response.time") }}</span><span class="metric-value">{{ responseTimeLabel }}</span></span>
+        <span v-if="result" class="metric" :title="bodyBytes === null ? undefined : `${bodyBytes} B`" data-testid="response-size"><span class="metric-label">{{ t("responseWorkbench.size") }}</span><span class="metric-value">{{ bodySize }}</span></span>
+        <span v-if="firstOutcome || debugResult" class="status-pill" :class="outcomeTone" data-testid="response-outcome">{{ terminalState ? t(`debugLoop.${terminalState}`) : t("debugLoop.unknown") }}</span>
         <span v-if="firstOutcome" class="response-case-name" :title="caseName" data-testid="response-case-name">{{ caseName }}</span>
         <button v-if="debugResult && exchanges.length > 1" type="button" class="summary-button" data-testid="exchange-select-label" @click="tab = 'exchanges'">{{ t("debugLoop.exchanges") }} {{ exchangeOrder ?? selectedExchange?.order }}</button>
         </template>
@@ -403,35 +452,43 @@ function prettyXml(source: string): string | null {
     </header>
     <div v-if="!result" v-show="expanded" data-testid="response-empty" class="response-empty">
       <p v-if="showErrorDetail && visibleError" class="detail-error">{{ visibleError }}</p>
-      <p v-else>{{ t(sending ? 'editor.sending' : 'response.empty') }}</p>
+      <template v-else>
+        <span class="empty-icon" aria-hidden="true"><InboxOutlined /></span>
+        <p class="empty-text">{{ t(sending ? 'editor.sending' : 'response.empty') }}</p>
+        <p v-if="!sending" class="empty-hint">{{ t("responseWorkbench.emptyHint") }}</p>
+      </template>
     </div>
     <a-tabs v-else v-show="expanded" v-model:active-key="displayTab" class="resp-tabs">
       <a-tab-pane key="exchanges">
         <template #tab><span data-testid="response-tab-exchanges">{{ t("debugLoop.exchanges") }}</span></template>
-        <div v-if="debugResult" class="exchange-list" data-testid="response-exchanges">
-          <p v-if="visibleError" class="detail-error">{{ visibleError }}</p>
-          <button v-for="exchange in exchanges" :key="exchange.order" type="button" :class="{ active: exchange.order === (selectedExchange?.order ?? null) }" :data-testid="`response-exchange-${exchange.order}`" @click="selectExchange(exchange.order)">{{ exchangeLabel(exchange) }}</button>
-          <div v-if="selectedExchange" class="counts">
-            <span>{{ t("debugLoop.encodedBytes") }} · {{ selectedExchange.response?.encodedReceivedBytes ?? t("debugLoop.unknown") }} B</span>
-            <span>{{ t("debugLoop.decodedBytes") }} · {{ selectedExchange.response?.decodedReceivedBytes ?? t("debugLoop.unknown") }} B</span>
-            <span>{{ t("debugLoop.bodyComplete") }} · {{ selectedExchange.response?.bodyComplete === undefined ? t("debugLoop.unknown") : t(selectedExchange.response.bodyComplete ? "responseWorkbench.yes" : "responseWorkbench.no") }}</span>
+        <div class="group-card">
+          <div v-if="debugResult" class="exchange-list" data-testid="response-exchanges">
+            <p v-if="visibleError" class="detail-error">{{ visibleError }}</p>
+            <button v-for="exchange in exchanges" :key="exchange.order" type="button" :class="{ active: exchange.order === (selectedExchange?.order ?? null) }" :data-testid="`response-exchange-${exchange.order}`" @click="selectExchange(exchange.order)">{{ exchangeLabel(exchange) }}</button>
+            <div v-if="selectedExchange" class="counts">
+              <span>{{ t("debugLoop.encodedBytes") }} · {{ selectedExchange.response?.encodedReceivedBytes ?? t("debugLoop.unknown") }} B</span>
+              <span>{{ t("debugLoop.decodedBytes") }} · {{ selectedExchange.response?.decodedReceivedBytes ?? t("debugLoop.unknown") }} B</span>
+              <span>{{ t("debugLoop.bodyComplete") }} · {{ selectedExchange.response?.bodyComplete === undefined ? t("debugLoop.unknown") : t(selectedExchange.response.bodyComplete ? "responseWorkbench.yes" : "responseWorkbench.no") }}</span>
+            </div>
           </div>
+          <p v-else class="notes">{{ visibleError || t("debugLoop.noExchange") }}</p>
         </div>
-        <p v-else class="notes">{{ visibleError || t("debugLoop.noExchange") }}</p>
       </a-tab-pane>
       <a-tab-pane key="request">
         <template #tab><span data-testid="response-tab-request">{{ t("debugLoop.request") }}</span></template>
-        <template v-if="request">
-          <p class="detail-text" data-testid="response-request-summary">{{ request.method }} {{ request.url }}</p>
-          <p class="detail-text" data-testid="response-request-sources">{{ request.sourceCategories?.length ? request.sourceCategories.map(sourceCategoryLabel).join(", ") : t("debugLoop.sourceUnknown") }}</p>
-          <dl class="response-header-list" data-testid="response-request-headers">
-            <template v-for="([name, value], index) in request.headers" :key="index"><dt>{{ name }}</dt><dd>{{ value }}</dd></template>
-          </dl>
-          <pre class="payload" data-testid="response-request-body">{{ requestBodyText }}</pre>
-          <p class="detail-text" data-testid="response-request-upload-counters">{{ t("debugLoop.fileBytesRead") }} · {{ requestBodyCounters?.fileBytesRead ?? t("debugLoop.unknown") }} B · {{ t("debugLoop.transportEncodedBytesWritten") }} · {{ requestBodyCounters?.transportEncodedBytesWritten ?? t("debugLoop.unknown") }} B · {{ t("debugLoop.requestBodyComplete") }} · {{ requestBodyCounters?.complete === undefined ? t("debugLoop.unknown") : t(requestBodyCounters.complete ? "responseWorkbench.yes" : "responseWorkbench.no") }}</p>
-          <a-alert v-if="request?.body && ((request.body.kind === 'text' && request.body.truncated) || (request.body.kind === 'form' && request.body.fields.some((field) => field.truncated)) || (request.body.kind === 'multipart' && request.body.entries.some((entry) => entry.kind === 'text' && entry.truncated)))" type="warning" show-icon :message="t('debugLoop.requestTruncated')" data-testid="response-request-projection-note" />
-        </template>
-        <p v-else class="notes">{{ t("debugLoop.unknown") }}</p>
+        <div class="group-card">
+          <template v-if="request">
+            <p class="detail-text" data-testid="response-request-summary">{{ request.method }} {{ request.url }}</p>
+            <p class="detail-text" data-testid="response-request-sources">{{ request.sourceCategories?.length ? request.sourceCategories.map(sourceCategoryLabel).join(", ") : t("debugLoop.sourceUnknown") }}</p>
+            <dl class="response-header-list" data-testid="response-request-headers">
+              <template v-for="([name, value], index) in request.headers" :key="index"><dt>{{ name }}</dt><dd>{{ value }}</dd></template>
+            </dl>
+            <pre class="payload" data-testid="response-request-body">{{ requestBodyText }}</pre>
+            <p class="detail-text" data-testid="response-request-upload-counters">{{ t("debugLoop.fileBytesRead") }} · {{ requestBodyCounters?.fileBytesRead ?? t("debugLoop.unknown") }} B · {{ t("debugLoop.transportEncodedBytesWritten") }} · {{ requestBodyCounters?.transportEncodedBytesWritten ?? t("debugLoop.unknown") }} B · {{ t("debugLoop.requestBodyComplete") }} · {{ requestBodyCounters?.complete === undefined ? t("debugLoop.unknown") : t(requestBodyCounters.complete ? "responseWorkbench.yes" : "responseWorkbench.no") }}</p>
+            <a-alert v-if="request?.body && ((request.body.kind === 'text' && request.body.truncated) || (request.body.kind === 'form' && request.body.fields.some((field) => field.truncated)) || (request.body.kind === 'multipart' && request.body.entries.some((entry) => entry.kind === 'text' && entry.truncated)))" type="warning" show-icon :message="t('debugLoop.requestTruncated')" data-testid="response-request-projection-note" />
+          </template>
+          <p v-else class="notes">{{ t("debugLoop.unknown") }}</p>
+        </div>
       </a-tab-pane>
       <a-tab-pane key="body">
         <template #tab><span data-testid="response-tab-body">{{ t("response.body") }}</span></template>
@@ -439,9 +496,9 @@ function prettyXml(source: string): string | null {
           <a-select v-model:value="format" size="small" :options="bodyControls" :aria-label="t('responseWorkbench.format')" data-testid="response-format" />
           <a-input ref="searchInput" v-model:value="search" size="small" :aria-label="t('debugLoop.searchLiteral')" :placeholder="t('debugLoop.searchLiteral')" data-testid="response-search" />
           <span class="matches" :title="t('responseWorkbench.matches', { count: searchCount })" :aria-label="t('responseWorkbench.matches', { count: searchCount })" data-testid="response-search-count">{{ searchCount }}</span>
-          <a-button v-if="search" size="small" data-testid="response-search-clear" @click="clearSearch">{{ t("responseWorkbench.clear") }}</a-button>
-          <a-button size="small" data-testid="response-copy" @click="copyProjected(projectedBodyText)">{{ t("debugLoop.copy") }}</a-button>
-          <a-button v-if="!compactTools" size="small" data-testid="response-download" @click="saveProjected">{{ t("debugLoop.downloadProjected") }}</a-button>
+          <a-button v-if="search" size="small" class="inline-action" data-testid="response-search-clear" @click="clearSearch">{{ t("responseWorkbench.clear") }}</a-button>
+          <a-button size="small" class="inline-action" data-testid="response-copy" @click="copyProjected(projectedBodyText)"><CopyOutlined /> {{ t("debugLoop.copy") }}</a-button>
+          <a-button v-if="!compactTools" size="small" class="inline-action" data-testid="response-download" @click="saveProjected"><DownloadOutlined /> {{ t("debugLoop.downloadProjected") }}</a-button>
           <ActionMenu v-else :label="t('responseWorkbench.more')" :items="downloadItems" :hidden="!expanded" @select="saveProjected"><EllipsisOutlined /></ActionMenu>
         </div>
         <details v-if="projectionNotes.length" class="response-notes" data-testid="response-projection-note">
@@ -449,47 +506,79 @@ function prettyXml(source: string): string | null {
           <ul><li v-for="note in projectionNotes" :key="note">{{ note }}</li></ul>
         </details>
         <a-alert v-if="actionError" class="response-action-error" type="error" :message="actionError" data-testid="response-action-error" />
-        <div class="body-scroll" data-testid="response-body-scroll" tabindex="0" :aria-label="t('response.body')">
-          <div class="code-area">
-            <div v-if="lineNumbers <= 1000" class="line-numbers" aria-hidden="true">
-              <span v-for="line in lineNumbers" :key="line">{{ line }}</span>
+        <div class="body-pane">
+          <div class="group-card body-summary" data-testid="response-body-summary">
+            <div class="group-header">
+              <h3 class="group-title">{{ t("responseWorkbench.bodySummary") }}</h3>
+              <span class="group-meta">{{ responseContentType || t("debugLoop.unknown") }}</span>
             </div>
-            <pre class="body-code" data-testid="response-body"><template v-if="jsonTokens"><span v-for="(token, index) in jsonTokens" :key="index" :class="token.kind && `json-${token.kind}`">{{ token.value }}</span></template><template v-else>{{ displayBodyText }}</template></pre>
+            <table v-if="bodyRows.length" class="body-fields">
+              <thead><tr><th scope="col">{{ t("requestWorkbench.field") }}</th><th scope="col">{{ t("requestWorkbench.value") }}</th></tr></thead>
+              <tbody>
+                <tr v-for="row in bodyRows" :key="row.name">
+                  <th scope="row">{{ row.name }}</th>
+                  <td :class="`value-${row.kind}`" :title="row.value">{{ row.value }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-else-if="bodyPreview" class="body-preview">{{ bodyPreview }}</p>
+            <p v-else class="notes">{{ t("debugLoop.bodyUnavailable") }}</p>
           </div>
+          <details class="group-card raw-data" :open="rawDataOpen" data-testid="response-raw-data">
+            <summary class="group-title">{{ t("responseWorkbench.rawData") }} · {{ bodySize }}</summary>
+            <div class="body-scroll" data-testid="response-body-scroll" tabindex="0" :aria-label="t('response.body')">
+              <div class="code-area">
+                <div v-if="lineNumbers <= 1000" class="line-numbers" aria-hidden="true">
+                  <span v-for="line in lineNumbers" :key="line">{{ line }}</span>
+                </div>
+                <pre class="body-code" data-testid="response-body"><template v-if="jsonTokens"><span v-for="(token, index) in jsonTokens" :key="index" :class="token.kind && `json-${token.kind}`">{{ token.value }}</span></template><template v-else>{{ displayBodyText }}</template></pre>
+              </div>
+            </div>
+          </details>
         </div>
       </a-tab-pane>
       <a-tab-pane key="headers">
         <template #tab><span data-testid="response-tab-headers">{{ t("response.headers") }}</span></template>
-        <p v-if="!response || headerRows.length === 0" class="notes" data-testid="response-headers">{{ response ? t("debugLoop.unknown") : "—" }}</p>
-        <a-table v-else size="small" :pagination="false" :columns="headerColumns" :data-source="headerRows" :row-key="headerRowKey" data-testid="response-headers">
-          <template #bodyCell="{ column, record: row }"><span v-if="column.key === 'name'" class="header-name">{{ row.name }}</span><span v-else class="message">{{ row.value }}</span></template>
-        </a-table>
+        <div class="group-card">
+          <p v-if="!response || headerRows.length === 0" class="notes" data-testid="response-headers">{{ response ? t("debugLoop.unknown") : "—" }}</p>
+          <a-table v-else size="small" :pagination="false" :columns="headerColumns" :data-source="headerRows" :row-key="headerRowKey" data-testid="response-headers">
+            <template #bodyCell="{ column, record: row }"><span v-if="column.key === 'name'" class="header-name">{{ row.name }}</span><span v-else class="message">{{ row.value }}</span></template>
+          </a-table>
+        </div>
       </a-tab-pane>
       <a-tab-pane key="cookies">
         <template #tab><span data-testid="response-tab-cookies">{{ t("debugLoop.cookies") }}</span></template>
-        <h4>{{ t("debugLoop.requestCookies") }}</h4>
-        <dl v-if="requestCookies.length" class="response-header-list" data-testid="response-request-cookies">
-          <template v-for="([name, value], index) in requestCookies" :key="index"><dt>{{ name }}</dt><dd>{{ value }}</dd></template>
-        </dl>
-        <p v-else class="notes" data-testid="response-request-cookies">{{ t("debugLoop.unknown") }}</p>
-        <h4>{{ t("debugLoop.responseCookies") }}</h4>
-        <ul v-if="responseCookies.length" data-testid="response-cookies"><li v-for="(cookie, index) in responseCookies" :key="index">{{ cookie }}</li></ul>
-        <p v-else class="notes" data-testid="response-cookies">{{ t("debugLoop.unknown") }}</p>
+        <div class="group-card">
+          <h4>{{ t("debugLoop.requestCookies") }}</h4>
+          <dl v-if="requestCookies.length" class="response-header-list" data-testid="response-request-cookies">
+            <template v-for="([name, value], index) in requestCookies" :key="index"><dt>{{ name }}</dt><dd>{{ value }}</dd></template>
+          </dl>
+          <p v-else class="notes" data-testid="response-request-cookies">{{ t("debugLoop.unknown") }}</p>
+          <h4>{{ t("debugLoop.responseCookies") }}</h4>
+          <ul v-if="responseCookies.length" data-testid="response-cookies"><li v-for="(cookie, index) in responseCookies" :key="index">{{ cookie }}</li></ul>
+          <p v-else class="notes" data-testid="response-cookies">{{ t("debugLoop.unknown") }}</p>
+        </div>
       </a-tab-pane>
       <a-tab-pane key="assertions">
         <template #tab><span data-testid="response-tab-assertions">{{ t("response.assertions") }}</span></template>
-        <div class="assertions" data-testid="response-assertions">
-          <a-table size="small" :pagination="false" :columns="assertionColumns" :data-source="assertionRows" :row-key="assertionRowKey" :custom-row="assertionRowProps">
-            <template #bodyCell="{ column, record: row }">
-              <a-tag v-if="column.key === 'pass'" :color="row.pass ? 'success' : 'error'">{{ row.pass ? t("response.passed") : t("response.failed") }}</a-tag>
-              <span v-else class="message">{{ column.key === 'caseName' ? row.caseName : row.message }}</span>
-            </template>
-          </a-table>
+        <div class="group-card">
+          <p v-if="assertionRows.length" class="assertion-summary">
+            <span class="tone-pass-text">{{ assertionCounts.passed }} {{ t("response.passed") }}</span>
+            <span class="tone-fail-text">{{ assertionCounts.failed }} {{ t("response.failed") }}</span>
+          </p>
+          <div class="assertions" data-testid="response-assertions">
+            <a-table size="small" :pagination="false" :columns="assertionColumns" :data-source="assertionRows" :row-key="assertionRowKey" :custom-row="assertionRowProps">
+              <template #bodyCell="{ column, record: row }">
+                <span v-if="column.key === 'pass'" class="status-pill" :class="row.pass ? 'tone-pass' : 'tone-fail'">{{ row.pass ? t("response.passed") : t("response.failed") }}</span>
+                <span v-else class="message">{{ column.key === 'caseName' ? row.caseName : row.message }}</span>
+              </template>
+            </a-table>
+          </div>
         </div>
       </a-tab-pane>
       <a-tab-pane key="console">
         <template #tab><span data-testid="response-tab-console">{{ t("debugLoop.console") }}</span></template>
-        <div class="console" data-testid="response-console">
+        <div class="group-card console" data-testid="response-console">
           <ol v-if="debugResult?.console.length" class="console-entries" :aria-label="t('debugLoop.console')">
             <li v-for="(entry, index) in debugResult.console" :key="index" class="console-entry" data-testid="console-entry">
               <span class="console-level" :class="{ 'console-error': entry.level === 'error' }">{{ t(`reportPresentation.consoleLevels.${entry.level}`) }}</span>
@@ -508,18 +597,43 @@ function prettyXml(source: string): string | null {
 </template>
 
 <style scoped>
-.console { border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); }
-.console-entries { list-style: none; padding: 0; margin: 0; }
-.console-entry { display: grid; grid-template-columns: 72px minmax(0,1fr); gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-.console-entry:last-child { border-bottom: 0; }.console-level { font-size: 12px; font-weight: 600; color: var(--text-muted); }.console-error { color: var(--fail); }
-.console-message { white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace,Consolas,monospace; font-size: 12px; }.console > .notes { padding: 12px; }
-.viewer { display: flex; flex-direction: column; gap: 3px; padding: 8px 12px 12px; height: 100%; min-height: 0; box-sizing: border-box; overflow: hidden; background: var(--bg); }
+/* ==========================================================================
+   响应视图：状态行 + 胶囊页签 + 白卡片分区
+   颜色一律取自 styles/theme.css 语义令牌（亮暗双主题通用），不写死色值。
+   ========================================================================== */
+.viewer { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 12px; height: 100%; min-height: 0; box-sizing: border-box; overflow: hidden; background: var(--bg); }
 .viewer-collapsed { padding-block: 3px; }
+
+/* —— 状态行 —— */
 .response-summary { flex: none; min-width: 0; }
-.response-summary-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; min-width: 0; }
+.response-summary-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
 .response-summary-row .meta { min-width: 0; }
+.response-summary h3 { margin: 0 6px 0 0; color: var(--text); font-size: 13px; font-weight: 600; }
 .response-actions { display: flex; align-items: center; flex: none; gap: 6px; }
-.response-summary h3 { margin: 0 4px 0 0; font-size: 15px; }
+.meta, .body-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.meta { min-height: 26px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.metric { display: inline-flex; align-items: baseline; gap: 4px; }
+.metric-label { color: var(--text-subtle); }
+.metric-value { color: var(--text-secondary); font-weight: 600; }
+.notes { margin: 0; color: var(--text-muted); font-size: 12px; }
+.response-busy { color: var(--text-muted); }
+.response-case-name { max-width: 20ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+
+/* —— 状态徽标（胶囊） —— */
+.status-pill {
+  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 9px;
+  border-radius: var(--radius-full); border: 1px solid transparent;
+  font-size: 11px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.tone-pass { background: var(--pass-weak); border-color: var(--pass-border); color: var(--pass); }
+.tone-fail { background: var(--fail-weak); border-color: var(--fail-border); color: var(--fail); }
+.tone-info { background: var(--info-weak); border-color: var(--info-border); color: var(--info); }
+.tone-warn { background: var(--warn-weak); border-color: var(--warn-border); color: var(--warn); }
+.tone-neutral { background: var(--subtle); border-color: var(--border); color: var(--text-muted); }
+.tone-pass-text { color: var(--pass); }
+.tone-fail-text { color: var(--fail); }
+
+/* —— 折叠态摘要 —— */
 .viewer-collapsed .meta { flex-wrap: nowrap; overflow: hidden; }
 .viewer-collapsed .meta h3, .compact-http, .compact-time { flex: none; white-space: nowrap; }
 .compact-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -527,46 +641,137 @@ function prettyXml(source: string): string | null {
 .compact-http-success { color: var(--pass); }
 .compact-http-warning { color: var(--workbench-method-post); }
 .compact-http-processing { color: var(--accent); }
-.response-case-name { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.response-busy { color: var(--text-muted); }
-.response-empty { display: grid; place-items: center; flex: 1; min-height: 0; overflow: auto; color: var(--text-muted); }
-.response-error { display: flex; align-items: center; gap: 8px; color: var(--fail); font-size: 12px; }
+
+/* —— 失败原因：靠近状态行的告警条 —— */
+.response-error {
+  display: flex; align-items: center; gap: 8px; margin-top: 6px;
+  padding: 6px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--fail-border); background: var(--fail-weak); color: var(--fail);
+  font-size: 12px; font-weight: 500;
+}
 .response-error > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.summary-button {
+  flex: none; padding: 2px 8px; border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: transparent; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std);
+}
+.summary-button:hover { background: var(--accent-weak); border-color: var(--accent-border); }
+.summary-button:focus-visible { outline-offset: 1px; }
 .detail-error, .detail-text { overflow-wrap: anywhere; }
-.summary-button { flex: none; background: transparent; color: var(--accent); border: 0; border-radius: 4px; cursor: pointer; }
+.detail-text { margin: 0 0 6px; color: var(--text-secondary); font-size: 12px; }
+
+/* —— 空态：图标 + 说明 + 指向真实入口的提示 —— */
+.response-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; flex: 1; min-height: 0; overflow: auto; padding: 24px 16px; text-align: center; }
+.empty-icon { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: var(--radius-full); background: var(--subtle); color: var(--text-subtle); font-size: 18px; }
+.empty-text { margin: 0; color: var(--text-secondary); font-size: 13px; }
+.empty-hint { margin: 0; max-width: 46ch; color: var(--text-subtle); font-size: 12px; }
+
+/* —— 胶囊页签 —— */
 .resp-tabs { flex: 1; min-height: 0; overflow: hidden; }
-.resp-tabs :deep(.ant-tabs-nav) { flex: none; min-height: 33px; margin-bottom: 3px; }
+.resp-tabs :deep(.ant-tabs-nav) { flex: none; min-height: 33px; margin-bottom: 6px; }
+.resp-tabs :deep(.ant-tabs-nav::before) { border-bottom: 1px solid var(--divider); }
 .resp-tabs :deep(.ant-tabs-nav-wrap) { min-width: 0; }
-.resp-tabs :deep(.ant-tabs-tab) { padding: 4px 0; }
+.resp-tabs :deep(.ant-tabs-nav-list) { gap: 4px; }
+.resp-tabs :deep(.ant-tabs-tab) { margin: 0; padding: 0; }
+.resp-tabs :deep(.ant-tabs-tab-btn) {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 26px; padding: 0 10px; border-radius: var(--radius-full);
+  color: var(--text-muted); font-size: 12px; font-weight: 500;
+  transition: background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
+}
+.resp-tabs :deep(.ant-tabs-tab-btn:hover) { background: var(--hover); color: var(--text); }
+.resp-tabs :deep(.ant-tabs-tab-active .ant-tabs-tab-btn) { background: var(--accent-weak); color: var(--accent); font-weight: 600; }
+.resp-tabs :deep(.ant-tabs-tab:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-full); }
+.resp-tabs :deep(.ant-tabs-ink-bar) { display: none; }
 .resp-tabs :deep(.ant-tabs-content-holder), .resp-tabs :deep(.ant-tabs-content) { flex: 1; min-height: 0; height: 100%; }
 .resp-tabs :deep(.ant-tabs-tabpane) { height: 100%; overflow: auto; }
 .resp-tabs :deep(.ant-tabs-tabpane > .evidence) { max-height: none; overflow: visible; }
 .resp-tabs :deep(.ant-tabs-tabpane-active:has(.body-scroll)) { display: flex; flex-direction: column; overflow: hidden; }
-.meta,.body-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.meta { min-height: 26px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.meta :deep(.ant-tag) { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
-.body-tools { flex: none; background: var(--bg); padding: 3px 0 6px; }
+
+/* —— 分区卡片 —— */
+.group-card {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--bg); box-shadow: var(--shadow-xs);
+}
+.group-header { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.group-title { margin: 0; flex: 1 1 auto; min-width: 0; color: var(--text-secondary); font-size: 11px; font-weight: 600; letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-meta { flex: none; color: var(--text-muted); font-size: 11px; font-weight: 600; }
+
+/* —— 响应体：工具条 + 可读概要 + 折叠的原始数据 —— */
+.body-tools { flex: none; background: var(--bg); padding: 0 0 6px; }
 .body-tools :deep(.ant-input) { flex: 1 1 100px; min-width: 85px; max-width: 340px; }
-.body-tools :deep(.ant-select) { width: 86px; }
-.matches { font-variant-numeric: tabular-nums; }
-.body-scroll { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--workbench-code, var(--subtle)); }
-.code-area { display: flex; align-items: flex-start; min-width: max-content; color: var(--text); font: 12px/1.55 ui-monospace, Consolas, monospace; }
-.line-numbers { display: grid; flex: none; padding: 8px 7px; border-right: 1px solid var(--border); text-align: right; color: var(--text-muted); user-select: none; }
+.body-tools :deep(.ant-select) { width: 96px; }
+.matches { min-width: 1.5em; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.inline-action { opacity: 0; transition: opacity var(--dur-fast) var(--ease-std); }
+.body-tools:hover .inline-action, .inline-action:focus-visible { opacity: 1; }
+@media (hover: none) { .inline-action { opacity: 1; } }
+.body-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.body-summary { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.body-pane:has(.raw-data[open]) .body-summary { flex: 0 1 auto; max-height: 40%; }
+.body-fields { width: 100%; border-collapse: collapse; font-size: 12px; }
+.body-fields th, .body-fields td { padding: 5px 8px; text-align: start; border-bottom: 1px solid var(--divider); vertical-align: top; }
+.body-fields thead th { background: var(--workbench-form-table-head); color: var(--text-muted); font-size: 11px; font-weight: 600; }
+.body-fields tbody th { color: var(--text); font-family: var(--font-mono); font-weight: 600; overflow-wrap: anywhere; }
+.body-fields tbody td { color: var(--text-secondary); font-family: var(--font-mono); overflow-wrap: anywhere; }
+.body-fields tbody tr:last-child th, .body-fields tbody tr:last-child td { border-bottom: 0; }
+.body-fields .value-number, .body-fields .value-boolean, .body-fields .value-null { color: var(--workbench-json-literal); }
+.body-fields .value-string { color: var(--workbench-json-string); }
+.body-fields .value-object, .body-fields .value-array { color: var(--workbench-json-key); }
+.body-preview { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--workbench-code); color: var(--text-secondary); font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+.raw-data { flex: 0 0 auto; gap: 0; padding: 0; overflow: hidden; }
+.raw-data[open] { flex: 1 1 auto; min-height: 0; }
+.raw-data > summary { display: flex; flex: none; align-items: center; gap: 6px; padding: 8px 14px; color: var(--text-secondary); cursor: pointer; list-style: none; }
+.raw-data > summary::-webkit-details-marker { display: none; }
+.raw-data > summary::before { content: "\203A"; transition: transform var(--dur-fast) var(--ease-std); }
+.raw-data[open] > summary::before { transform: rotate(90deg); }
+.raw-data > summary:hover { color: var(--text); }
+.raw-data > .body-scroll { flex: 1 1 auto; min-height: 120px; border: 0; border-top: 1px solid var(--divider); border-radius: 0; box-shadow: none; }
+
+/* —— 代码表面 —— */
+.body-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--workbench-code); }
+.code-area { display: flex; align-items: flex-start; min-width: max-content; color: var(--text); font: 12px/1.55 var(--font-mono); }
+.line-numbers { display: grid; flex: none; padding: 8px 7px; border-right: 1px solid var(--divider); text-align: right; color: var(--text-subtle); user-select: none; font-variant-numeric: tabular-nums; }
 .body-code { margin: 0; padding: 8px 10px; color: inherit; font: inherit; white-space: pre; }
-.json-key { color: var(--workbench-json-key, var(--accent)); }
-.json-string { color: var(--workbench-json-string, var(--pass)); }
-.json-literal { color: var(--workbench-json-literal, var(--text)); }
-.response-notes { flex: none; max-height: 70px; overflow: auto; margin-bottom: 4px; padding: 2px 6px; color: var(--text-muted); background: var(--subtle); }
+.json-key { color: var(--workbench-json-key); }
+.json-string { color: var(--workbench-json-string); }
+.json-literal { color: var(--workbench-json-literal); }
+
+/* —— 投影说明与动作错误 —— */
+.response-notes { flex: none; max-height: 70px; overflow: auto; margin-bottom: 4px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--subtle); color: var(--text-muted); font-size: 12px; }
 .response-notes summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.response-notes ul { overflow-wrap: anywhere; }
+.response-notes ul { margin: 6px 0 0; padding-inline-start: 18px; overflow-wrap: anywhere; }
 .response-action-error { flex: none; max-height: 70px; overflow: auto; }
-.response-header-list { display: grid; grid-template-columns: minmax(75px, 24%) minmax(0, 1fr); gap: 5px 12px; padding: 6px; }
-.response-header-list dt, .response-header-list dd { margin: 0; overflow-wrap: anywhere; }
-.assertions,.exchange-list { display: flex; flex-direction: column; gap: 6px; }
-.exchange-list button { padding: 6px 8px; text-align: left; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
-.exchange-list button.active { border-color: var(--accent); }
-.counts { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text-muted); font-size: 12px; }
-.message,.header-name { word-break: break-all; overflow-wrap: anywhere; }
+
+/* —— 请求投影与键值列表 —— */
+.response-header-list { display: grid; grid-template-columns: minmax(75px, 24%) minmax(0, 1fr); gap: 5px 12px; margin: 0; padding: 0; }
+.response-header-list dt, .response-header-list dd { margin: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; }
+.response-header-list dt { color: var(--text-muted); }
+.response-header-list dd { color: var(--text-secondary); }
+.payload { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--workbench-code); color: var(--text); min-height: 40px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 var(--font-mono); }
+
+/* —— 断言 —— */
+.assertion-summary { display: flex; gap: 12px; margin: 0; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.assertions { display: flex; flex-direction: column; gap: 6px; }
+.assertions :deep(.ant-table) { font-size: 12px; }
+.message, .header-name { word-break: break-all; overflow-wrap: anywhere; }
 .header-name { font-weight: 600; }
-.payload { margin: 0; padding: 12px; background: var(--subtle); border: 1px solid var(--border); border-radius: 6px; color: var(--text); min-height: 40px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 ui-monospace, Consolas, monospace; }
+
+/* —— Console —— */
+.console { gap: 0; padding: 0; overflow: hidden; }
+.console-entries { list-style: none; padding: 0; margin: 0; }
+.console-entry { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--divider); }
+.console-entry:last-child { border-bottom: 0; }
+.console-level { color: var(--text-muted); font-size: 11px; font-weight: 600; }
+.console-error { color: var(--fail); }
+.console-message { color: var(--text-secondary); font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.console > .notes { padding: 12px 14px; }
+
+/* —— 交换时间线 —— */
+.exchange-list { display: flex; flex-direction: column; gap: 6px; }
+.exchange-list button { padding: 7px 10px; text-align: left; color: var(--text-secondary); background: var(--subtle); border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; font: inherit; font-size: 12px; transition: background-color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std); }
+.exchange-list button:hover { background: var(--hover); color: var(--text); }
+.exchange-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.exchange-list button.active { background: var(--accent-weak); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
+.counts { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 </style>

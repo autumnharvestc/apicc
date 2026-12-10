@@ -19,7 +19,9 @@
     "rawInvalid": "The raw definition is invalid. Fix it in the advanced editor or use the saved version.",
     "chooseModel": "Select or add a model",
     "chooseComponent": "Select or add a component",
-    "responseStatus": "Response status"
+    "responseStatus": "Response status",
+    "references": "References",
+    "unsetReference": "No reference ID"
   },
   "workbenchPosition": { "unavailable": "This item was removed or you no longer have access. Choose another item from the list.", "projectList": "Back to project list" },
   "projectWorkbench": {
@@ -164,7 +166,8 @@
     "invalid": "Enter an integer within each displayed range. All three settings are required.",
     "saveFailed": "Could not save on this device. Previous cache settings remain effective. Check local storage and retry.",
     "corrupt": "Stored cache settings are invalid; defaults are in use. Enter and save valid settings to replace them.",
-    "unavailable": "Local cache settings could not be read; defaults are in use. Save again after storage becomes available."
+    "unavailable": "Local cache settings could not be read; defaults are in use. Save again after storage becomes available.",
+    "limitsTitle": "Cache limits"
   },
   "caseEvidence": {
     "collection": "Evidence collection",
@@ -203,7 +206,7 @@
   },
   "stressCapacity":{"workerIntersection":"Current total-capacity/policy intersection: up to {count} workers; the selected run is not changed automatically.","used":"Used","requested":"Requested","limit":"Limit","draining":"Over-limit draining; new admission is blocked, active jobs are not terminated."},
   "stressFinal": {"codes":{"incomplete":"Incomplete","budget-exhausted":"Budget exhausted","overflow":"Outside statistics range","unaligned":"Timeline unaligned","not-collected":"Not collected","legacy":"Legacy: not collected","confirmed":"Confirmed","allowed":"Allowed","denied":"Denied","not-required":"Confirmation not required","stress-local-budget-exceeded":"Local stress budget exceeded","stress-worker-policy-exceeded":"Stress worker policy exceeded","stress-capacity-exceeded":"Agent stress capacity exceeded","cache":{"input":"Waiting for input cache capacity","result":"Waiting for report cache capacity"}}},
-  "stressPresentation": {"logicalVerdict":"Logical verdict","logicalIterations":"Passed logical iterations","planned":"Planned","started":"Started","completed":"Completed","passed":"Passed","failed":"Failed","aborted":"Aborted","dropped":"Dropped","eligible":"Eligible completed","caseRows":"Case rows","httpHops":"HTTP exchanges","drain":"Drain window","policyWait":"Policy waiting","noRpsLimit":"No request RPS limit","requestUnit":"requests","rpsUnit":"requests/s","iterationUnit":"iterations/s","processUnit":"execution processes","jobs":"jobs","processBudget":"Execution process budget","observedProcesses":"Observed process count not collected; budget is not a spawned-process count","location":"Execution location","executor":"Executor","workers":"Workers","runtime":"Runtime identity","recordedSources":"Recorded limit sources not collected; current admission bounds do not prove recorded Core limit sources.","budgetHint":"Topology and reservations are budgets, not observations; numeric memory is not an RSS hard limit.","requested":"Requested reservation","effective":"Effective reservation","memory":"Numeric memory","preparation":"Preparation","execution":"Execution","upload":"Upload","notCollected":"Not collected","none":"None","unavailable":"Report unavailable; cannot compare","partialFailure":"Some data was not retained; formal request totals cannot be reconstructed.","measurementPopulation":"Measurement/drain request population","lifecyclePopulation":"Lifecycle is separate; zero formal requests does not imply no lifecycle HTTP.","pin":"Use as baseline","clear":"Clear baseline","baseline":"Baseline in this view","export":"Export HTML","currentAdmission":"Current admission bounds","admissionHint":"Current configuration applies to future admission; it is not the recorded run’s final Core limits.","source":"Source","field":"Field","bound":"Admission bound","agent":"Agent configuration","workspace":"Workspace","project":"Project","default":"Default","deployment":"Deployment","savedVersion":"Saved version","appliedVersion":"Applied version","requestConcurrency":"Request concurrency","rps":"Request RPS limit","vu":"VU limit","unknownClock":"Timeline unaligned or uncertain; showing the recorded observations.","zeroBuckets":"No time buckets; timeline data not collected.","singleBucket":"Only one time bucket; a single point cannot establish a rising or falling trend.","startedAt":"Start time","finishedAt":"End time","fingerprint":"Definition fingerprint","full":"Show full value","notApplicable":"Not applicable","exact":"Exact","backlog":"Maximum scheduler backlog","eventLoop":"Event loop p95","visits":"Visits / failed / aborted / skipped","runLevel":"Run level","reasons":{"location":"Different execution location","executor":"Different executor","workers":"Different workers or process budget","runtime":"Different runtime identity","resources":"Resource limits/reservations differ or were not collected","metadata":"Execution metadata not collected; not directly comparable","report-unavailable":"Report unavailable; cannot compare"},"states":{"pending":"Pending","preparing":"Preparing","ready":"Ready","failed":"Failed","running":"Running","finished":"Finished","cancelled":"Cancelled","timed-out":"Timed out","interrupted":"Interrupted","uploading":"Uploading","complete":"Upload complete","passed":"Passed"},"metrics":{"rps":"Request RPS","p95Ms":"Request p95","errorRate":"Request error rate","iterationsCompleted":"Completed iterations","iterationP95Ms":"Iteration p95","dropped":"Dropped iteration slots"},"environmentNotice":"Environment definitions were not compared; matching IDs do not prove matching definitions.","reportIntegrityUnknown":"Complete Core output is unavailable; report integrity cannot be confirmed. The known business verdict above is retained.","notComparable":"Not directly comparable; interpret numeric changes with the recorded reasons.","codes":{"setup":"Run setup","vu-setup":"VU setup","warmup":"Warmup","measurement":"Measurement","drain":"Drain in-flight execution","vu-teardown":"VU teardown","teardown":"Run teardown","worker-missing":"Worker missing","worker-failed":"Worker failed","worker-incompatible":"Worker incompatible","timeline-unaligned":"Timeline unaligned","phase-window-missing":"Phase coverage window missing","metrics-budget-exhausted":"Metric budget exhausted","histogram-overflow":"Histogram overflow","snapshot-missing":"Final snapshot missing","snapshot-duplicate":"Duplicate snapshot","snapshot-invalid":"Invalid snapshot","dropped":"Dropped iteration slots","no-data":"No eligible samples","cancelled":"Cancelled","drain-timeout":"Drain timeout","warmup-drain-timeout":"Warmup drain timeout","setup-failed":"Run setup failed","vu-setup-failed":"VU setup failed","teardown-failed":"Run teardown failed","vu-teardown-failed":"VU teardown failed","policy-limited":"Policy limited","resource-saturated":"Resource saturated","execution-failed":"Execution failed","available":"Available","partial":"Partially available","unavailable":"Unavailable","exact-nearest-rank":"Exact nearest rank","log-histogram":"Log histogram","vuSetup":"VU setup","vuTeardown":"VU teardown"},"scriptApi":"Script API","compatibility":"Compatibility identity","samples":"samples","timeOutOfRange":"Time outside the readable range; original timestamp is available","coreReasons":{"project-identity":"Project identity missing or different","target":"Different target","environment":"Different environment","load":"Different load configuration","connection":"Different connection mode","data":"Different data identity","statistics":"Different statistics configuration","report-version":"Different report version","revision-changed":"Definition revision changed","legacy-metadata-unavailable":"Legacy metadata unavailable","incomplete-run":"Includes an incomplete run"},"waiting":{"jobs":"Waiting for stress job capacity","processes":"Waiting for stress execution process capacity","vus":"Waiting for stress VU capacity","requestConcurrency":"Waiting for stress request concurrency capacity","maxRps":"Waiting for stress request RPS capacity","metricMemoryBytes":"Waiting for stress numeric memory capacity"},"metadataNotCollected":"Execution metadata not collected; current configuration cannot reconstruct this run’s budget or actual runtime."},
+  "stressPresentation": {"logicalVerdict":"Logical verdict","logicalIterations":"Passed logical iterations","planned":"Planned","started":"Started","completed":"Completed","passed":"Passed","failed":"Failed","aborted":"Aborted","dropped":"Dropped","eligible":"Eligible completed","caseRows":"Case rows","httpHops":"HTTP exchanges","drain":"Drain window","policyWait":"Policy waiting","noRpsLimit":"No request RPS limit","requestUnit":"requests","rpsUnit":"requests/s","iterationUnit":"iterations/s","processUnit":"execution processes","jobs":"jobs","processBudget":"Execution process budget","observedProcesses":"Observed process count not collected; budget is not a spawned-process count","location":"Execution location","executor":"Executor","workers":"Workers","runtime":"Runtime identity","recordedSources":"Recorded limit sources not collected; current admission bounds do not prove recorded Core limit sources.","budgetHint":"Topology and reservations are budgets, not observations; numeric memory is not an RSS hard limit.","requested":"Requested reservation","effective":"Effective reservation","memory":"Numeric memory","preparation":"Preparation","execution":"Execution","upload":"Upload","notCollected":"Not collected","none":"None","unavailable":"Report unavailable; cannot compare","partialFailure":"Some data was not retained; formal request totals cannot be reconstructed.","measurementPopulation":"Measurement/drain request population","lifecyclePopulation":"Lifecycle is separate; zero formal requests does not imply no lifecycle HTTP.","pin":"Use as baseline","clear":"Clear baseline","baseline":"Baseline in this view","export":"Export HTML","currentAdmission":"Current admission bounds","admissionHint":"Current configuration applies to future admission; it is not the recorded run’s final Core limits.","source":"Source","field":"Field","bound":"Admission bound","agent":"Agent configuration","workspace":"Workspace","project":"Project","default":"Default","deployment":"Deployment","savedVersion":"Saved version","appliedVersion":"Applied version","requestConcurrency":"Request concurrency","rps":"Request RPS limit","vu":"VU limit","unknownClock":"Timeline unaligned or uncertain; showing the recorded observations.","zeroBuckets":"No time buckets; timeline data not collected.","singleBucket":"Only one time bucket; a single point cannot establish a rising or falling trend.","startedAt":"Start time","finishedAt":"End time","fingerprint":"Definition fingerprint","full":"Show full value","notApplicable":"Not applicable","exact":"Exact","backlog":"Maximum scheduler backlog","eventLoop":"Event loop p95","visits":"Visits / failed / aborted / skipped","runLevel":"Run level","reasons":{"location":"Different execution location","executor":"Different executor","workers":"Different workers or process budget","runtime":"Different runtime identity","resources":"Resource limits/reservations differ or were not collected","metadata":"Execution metadata not collected; not directly comparable","report-unavailable":"Report unavailable; cannot compare"},"states":{"pending":"Pending","preparing":"Preparing","ready":"Ready","failed":"Failed","running":"Running","finished":"Finished","cancelled":"Cancelled","timed-out":"Timed out","interrupted":"Interrupted","uploading":"Uploading","complete":"Upload complete","passed":"Passed"},"metrics":{"rps":"Request RPS","p95Ms":"Request p95","errorRate":"Request error rate","iterationsCompleted":"Completed iterations","iterationP95Ms":"Iteration p95","dropped":"Dropped iteration slots"},"environmentNotice":"Environment definitions were not compared; matching IDs do not prove matching definitions.","reportIntegrityUnknown":"Complete Core output is unavailable; report integrity cannot be confirmed. The known business verdict above is retained.","notComparable":"Not directly comparable; interpret numeric changes with the recorded reasons.","codes":{"setup":"Run setup","vu-setup":"VU setup","warmup":"Warmup","measurement":"Measurement","drain":"Drain in-flight execution","vu-teardown":"VU teardown","teardown":"Run teardown","worker-missing":"Worker missing","worker-failed":"Worker failed","worker-incompatible":"Worker incompatible","timeline-unaligned":"Timeline unaligned","phase-window-missing":"Phase coverage window missing","metrics-budget-exhausted":"Metric budget exhausted","histogram-overflow":"Histogram overflow","snapshot-missing":"Final snapshot missing","snapshot-duplicate":"Duplicate snapshot","snapshot-invalid":"Invalid snapshot","dropped":"Dropped iteration slots","no-data":"No eligible samples","cancelled":"Cancelled","drain-timeout":"Drain timeout","warmup-drain-timeout":"Warmup drain timeout","setup-failed":"Run setup failed","vu-setup-failed":"VU setup failed","teardown-failed":"Run teardown failed","vu-teardown-failed":"VU teardown failed","policy-limited":"Policy limited","resource-saturated":"Resource saturated","execution-failed":"Execution failed","available":"Available","partial":"Partially available","unavailable":"Unavailable","exact-nearest-rank":"Exact nearest rank","log-histogram":"Log histogram","vuSetup":"VU setup","vuTeardown":"VU teardown"},"scriptApi":"Script API","compatibility":"Compatibility identity","samples":"samples","timeOutOfRange":"Time outside the readable range; original timestamp is available","coreReasons":{"project-identity":"Project identity missing or different","target":"Different target","environment":"Different environment","load":"Different load configuration","connection":"Different connection mode","data":"Different data identity","statistics":"Different statistics configuration","report-version":"Different report version","revision-changed":"Definition revision changed","legacy-metadata-unavailable":"Legacy metadata unavailable","incomplete-run":"Includes an incomplete run"},"waiting":{"jobs":"Waiting for stress job capacity","processes":"Waiting for stress execution process capacity","vus":"Waiting for stress VU capacity","requestConcurrency":"Waiting for stress request concurrency capacity","maxRps":"Waiting for stress request RPS capacity","metricMemoryBytes":"Waiting for stress numeric memory capacity"},"metadataNotCollected":"Execution metadata not collected; current configuration cannot reconstruct this run’s budget or actual runtime.", "conclusion": "Conclusion summary", "bottleneck": "Key bottleneck", "noBottleneck": "No threshold breach found", "thresholdExceeded": "Above threshold {expected}", "withinThreshold": "Within threshold {expected}", "concurrency": "Concurrency", "rawData": "Raw data", "dataIdentity": "Data identity", "duration": "Duration", "targetAndEnvironment": "Target and environment" },
   "onlineStressDraft": { "target": "Stress target", "unsaved": "Unsaved", "noTargets": "This project has no HTTP cases or workflows. Create a target first.", "invalidRunConfiguration": "Enter a positive worker count and canonical HTTP(S) origins." },
   "onlineStress": { "loopback": "loopback / localhost means the machine at the execution location. Confirm targets again after switching location.", "conflict": "The plan version changed. Refresh the project and review your edits; this draft cannot run.", "agentUnavailable": "The selected agent cannot run stress tasks now. Explicitly choose an available location.", "environmentMismatch": "The project execution environment differs from the saved plan. Select and save the plan environment again.", "localMaterials": "This run includes local-only materials and cannot use an agent. Explicitly configure project materials.", "workers": "Execution worker count", "origins": "Origins authorized for this run (comma separated, e.g. http://127.0.0.1:8080)", "confirm": "Confirm targets and execution location", "confirmationRequired": "Confirm targets again after changing location, environment, plan, version or worker count.",
     "originsRequired": "Enter the actual HTTP(S) target origins, then confirm the targets and execution location.",
@@ -264,7 +267,10 @@
       "draft": "Draft",
       "published": "Published",
       "enabled": "Enabled"
-    }
+    },
+    "running": "Running",
+    "notRun": "Not run",
+    "runResult": "Run result"
   },
   "testing": {
     "caseData": "Case data", "externalFile": "Legacy local file reference", "externalFileHint": "External JSON cells must remain strings. Relative paths resolve from the workspace root. Legacy empty files execute once without data.",
@@ -597,7 +603,17 @@
     "responseTruncated": "The response body is a truncated safe projection, not the complete response.",
     "requestTruncated": "The request body projection is truncated and does not represent the complete request.",
     "responseOmitted": "Response body content omitted",
-    "fieldNeedsInput": "A historical field is redacted or incomplete and needs input"
+    "fieldNeedsInput": "A historical field is redacted or incomplete and needs input",
+    "groupTimeouts": "Timeouts",
+    "groupRedirects": "Redirects",
+    "groupTransferLimits": "Transfer limits",
+    "hintTimeouts": "In milliseconds; a debug request that exceeds the limit ends as a timeout.",
+    "hintRedirects": "When enabled, 30x redirects are followed; when disabled they are not.",
+    "hintTransferLimits": "Upload limit caps at 1 GiB; response limit at 128 MiB.",
+    "unitSeconds": "{value} s",
+    "unitMiB": "{value} MiB",
+    "historyCount": "Passed {passed} of {total}",
+    "clearFilters": "Clear filters"
   },
   "tree": {
     "newGroup": "New Group",
@@ -744,7 +760,11 @@
     "noGlobalVariables": "No global variables yet",
     "module": "Module",
     "baseUrl": "Base URL",
-    "moduleBaseUrl": "Base URL for {name}"
+    "moduleBaseUrl": "Base URL for {name}",
+    "addRow": "Add row",
+    "blankKeyHint": "Rows without a key are not saved",
+    "revealSecret": "Show sensitive value",
+    "concealSecret": "Hide sensitive value"
   },
   "case": {
     "empty": "Select an API on the left to edit cases",
@@ -1012,7 +1032,8 @@
     "headerNameInvalid": "Response header names must be non-empty and unique.",
     "invalidJson": "Invalid JSON.",
     "jsonArrayRequired": "This field must be a JSON array.",
-    "conflict": { "workspace-unavailable": "The source workspace is unavailable.", "root-mismatch": "The source directory does not match the active editor session.", "locator-mismatch": "The API location does not match the active editor session.", "api-not-found": "The source API no longer exists.", "project-revision-changed": "The project changed. Reload the API before previewing again." }
+    "conflict": { "workspace-unavailable": "The source workspace is unavailable.", "root-mismatch": "The source directory does not match the active editor session.", "locator-mismatch": "The API location does not match the active editor session.", "api-not-found": "The source API no longer exists.", "project-revision-changed": "The project changed. Reload the API before previewing again." },
+    "rawDocument": "Raw document text"
   },
   "networkSettings": {
     "title": "Network profiles",
@@ -1081,7 +1102,8 @@
       "connected": "Connected",
       "partial_success": "Partially connected",
       "reauthorization_required": "Authorization required",
-      "failed": "Failed"
+      "failed": "Failed",
+      "expired": "Expired"
     },
     "expiryUnknown": "Unknown",
     "expiresAt": "Token expires: {expiry}",
@@ -1199,7 +1221,11 @@
     "credentialOAuthUnknown": "OAuth profile status is unavailable. Credential changes are paused until ownership can be checked.",
     "credentialSelectAuth": "Select an inline auth type or auth component to manage its credential",
     "credentialWarning": "Important: ordinary test credentials may be readable by local scripts; this is not a strict secrets-isolation boundary.",
-    "credentialStatus": { "available": "Credential available", "missing": "Credential not saved", "unavailable": "Credential unavailable" }
+    "credentialStatus": { "available": "Credential available", "missing": "Credential not saved", "unavailable": "Credential unavailable" },
+    "removeProperty": "Remove property {name}",
+    "removeVariant": "Remove variant {index}",
+    "credentialReveal": "Show credential value",
+    "credentialConceal": "Hide credential value"
   },
   "common": {
     "delete": "Delete",
@@ -1385,7 +1411,8 @@
       "bytes": "bytes",
       "tokens": "Token",
       "count": "count"
-    }
+    },
+    "groups": { "basics": "Basics", "credential": "Credential" }
   },
   "ai": {
     "suggestBtn": "AI Suggested Cases",
@@ -1500,7 +1527,8 @@
       "evidence-unavailable": "No collected response evidence is available in this report. Select collected, attributable evidence from an existing report; the system will not fetch missing evidence automatically.",
       "evidence-locator-unavailable": "The report lacks a provable case locator, so this observation cannot be attributed. Select collected, attributable evidence from an existing report; the system will not fetch missing evidence automatically.",
       "ai-current-report-unavailable":"The current report is unavailable. Select an existing report.","ai-current-report-changed":"The report is stale or has changed. Prepare a new preview.","ai-report-unattributable":"The report has no provable source ownership and cannot be analysed.","ai-debug-report-unowned":"Debug report unowned. Check the source and prepare a new preview.","ai-debug-report-unavailable":"Debug report unavailable. Check the source and prepare a new preview.","ai-report-path-unavailable":"Report path unavailable. Check the source and prepare a new preview.","ai-online-report-unavailable":"Online report unavailable. Check the source and prepare a new preview.","ai-report-source-mismatch":"The report source does not match the current project.","ai-report-changed":"The report has changed. Prepare a new preview.","online-ai-source-unavailable":"Source unavailable. Check the source and prepare a new preview.","online-ai-project-unreadable":"This account cannot read the online project.","ai-source-changed":"Source changed. Check the source and prepare a new preview.","ai-project-unavailable":"Project unavailable. Check the source and prepare a new preview.","ai-comparison-unavailable":"Comparison unavailable. Check the source and prepare a new preview.","ai-observation-unavailable":"Observation unavailable. Check the source and prepare a new preview.","ai-target-unavailable":"Target unavailable. Check the source and prepare a new preview.","ai-draft-source-changed":"Draft source changed. Check the source and prepare a new preview.","ai-report-does-not-overlay-draft":"The report cannot be overlaid on the current draft.","ai-source-unavailable":"Source unavailable. Check the source and prepare a new preview.","ai-result-binding-changed":"The AI result does not match this source or purpose and was rejected."},
-    "phases": { "queued": "Queued", "request": "Requesting", "receiving": "Receiving", "retrying": "Retrying", "completed": "Reception completed" }, "waitingForProgress": "Submitted; waiting for host status", "attempt": "Attempt", "received": "Received", "cancelOperation": "Cancel AI operation"
+    "phases": { "queued": "Queued", "request": "Requesting", "receiving": "Receiving", "retrying": "Retrying", "completed": "Reception completed" }, "waitingForProgress": "Submitted; waiting for host status", "attempt": "Attempt", "received": "Received", "cancelOperation": "Cancel AI operation",
+    "selectedCount": "{count} selected"
   },
   "online": {
     "loginTarget": "Sign-in target",
@@ -1592,7 +1620,11 @@
       "forbidden": "Forbidden",
       "invalid": "Invalid",
       "failed": "Failed"
-    }
+    },
+    "conflictLocalTitle": "Local version",
+    "conflictServerTitle": "Server version",
+    "conflictHashLabel": "Content hash",
+    "conflictConsequence": "\"Pull and overwrite\" discards local changes that have not been pushed; \"Discard\" keeps your local edits so you can continue and push later."
   },
   "plugins": {
     "refreshHint": "Refresh shows the current process loading result. Changes require a restart; plugins are not hot reloaded.",
@@ -1762,7 +1794,15 @@
     "projectActions": "Actions for project {name}",
     "projectOpened": "Open in a tab",
     "noMatchingProjects": "No matching projects",
-    "clearProjectSearch": "Clear search"
+    "clearProjectSearch": "Clear search",
+    "openProject": "Open project",
+    "removeProject": "Remove project: {name}",
+    "projectApiCount": "{count} API | {count} APIs",
+    "connectionStatusConnecting": "Connecting",
+    "connectionStatusDisconnected": "Not connected",
+    "connectionStatusError": "Connection error",
+    "connectionDeleteTitle": "Delete connection",
+    "connectionDeleteHint": "Removes the saved connection profile “{name}” on this machine (address and nickname only). Server data is unaffected."
   },
   "tabs": {
     "closeConfirm": "This project has unsaved drafts. Closing the tab will discard unsaved changes. Close anyway?",
@@ -1877,7 +1917,10 @@
     "failure": { "transport": "Transport failure", "http": "HTTP failure", "script": "Script failure", "assertion": "Assertion failure", "extraction": "Extraction failure", "config": "Configuration error", "aborted": "Cancelled" },
     "transport": { "prepared": "Prepared", "entered": "Started", "headers-received": "Headers received", "responded": "Responded", "failed": "Failed" },
     "observation": { "http-hop": "HTTP exchange", "legacy-text": "Legacy text" },
-    "stage": {"request-prepare": "Request preparation", "response-headers": "Response headers", "response-body": "Response body", "redirect-prepare": "Redirect preparation", "request": "Request", "response": "Response", "connect": "Connection", "headers": "Response headers", "body": "Body", "prepare": "Preparation" }
+    "stage": {"request-prepare": "Request preparation", "response-headers": "Response headers", "response-body": "Response body", "redirect-prepare": "Redirect preparation", "request": "Request", "response": "Response", "connect": "Connection", "headers": "Response headers", "body": "Body", "prepare": "Preparation" },
+    "emptyHint": "Fill in the address in the request bar and press \"Send\" to see the status, timing and a readable response structure here.",
+    "bodySummary": "Body summary",
+    "rawData": "Raw data"
   },
   "environmentShortcut": {
     "manage": "Manage environments",
@@ -1995,7 +2038,16 @@
     "title": "Collaboration and sharing", "target": "Online target project", "account": "Current account", "trust": "Source assurance", "sourceRevision": "Source revision", "previewExpires": "Candidate expires", "location": "Execution location", "localExecution": "Local execution", "scope": "Outbound scope", "singleItem": "Only the selected item", "source": "Source", "artifactBytes": "Safe copy size", "uploadBytes": "Complete selected upload size", "sourceBudget": "Source read ceiling", "artifactBudget": "Safe copy ceiling", "fieldBudget": "Field ceiling", "evidence": "Evidence scope", "evidenceExcluded": "Evidence bodies excluded", "retention": "Independent retention", "retentionUnknown": "Current server retention is unknown locally. Check the captured limits after upload. Cancelling does not delete local history.", "localCeiling": "Local product safety ceilings, not current server limits", "localNoNetwork": "No network request has been sent at this stage. Mandatory masking remains active. Not all business secrets can be detected; review the safe content.", "serverLimits": "Server limits for this candidate", "policyNotAuthority": "Policy allowance is not your member permission or public-service readiness. Publication and grants recheck current authority, budgets and revisions.", "retentionIndependent": "Member upload history and fixed copies have independent retention; grants expire separately. Closing preview does not revoke existing grants, disable an independent service or cancel a server task.", "confirmUpload": "Confirm upload of this safe item", "confirmPublication": "Confirm fixed-copy publication", "cancelPreview": "Cancel this preview", "setting": "Limit", "value": "Effective value", "factSource": "Value source", "allowed": "Allowed", "notAllowed": "Not allowed", "reportFacts": "Report facts", "conclusion": "Logical conclusion", "populationHint": "Populations are counted separately. Logical success does not erase original failures.", "population": "Population", "total": "Total", "passed": "Passed", "failed": "Failed", "logicalUnits": "Logical units", "caseRows": "Raw case rows", "requestsStarted": "Requests started", "requestsCompleted": "Requests completed", "httpExchanges": "HTTP exchanges", "iterations": "Iterations", "originalFailures": "Original failures", "originalFailure": "Original failure reason", "node": "Node / case", "state": "State", "notCollected": "Not collected", "sharedHistory": "Project shared history", "conclusionBasis": "Conclusion basis", "integrity": "Integrity", "createdAt": "Created at", "agent": "Execution agent", "execution": "Execution ID", "runtime": "Runtime",
     "constraints": { "defaultShareDurationMs": "Default grant duration", "maxShareDurationMs": "Maximum grant duration", "externalSharingAllowed": "External audience policy", "externalDownloadAllowed": "External download policy", "maxSourceBytes": "Source size limit", "maxArtifactBytes": "Safe copy limit", "maxFieldBytes": "Field limit", "maxEvidenceBytes": "Evidence size limit", "evidenceAllowed": "Evidence policy", "memberUploadRetentionMs": "Member upload history retention", "inactiveArtifactRetentionMs": "Inactive copy retention" },
     "sources": { "builtin": "Product builtin", "deployment": "Deployment", "platform": "Platform", "workspace": "Workspace", "project": "Project", "upper-ceiling": "Inherited ceiling", "union": "Combined layers" },
-    "codes": { "local-run": "Verified local run report", "member-claim": "Member upload / local execution claim", "saved-contract": "Saved contract", "server-archive": "Trusted server archive", "server-report": "Server archive", "member-history": "Member upload history", "local-current": "Completed result in this window", "local-debug": "Private local debug history", "local-stress": "Proven local stress report", "online-local": "Local execution of an online project", "legacy-unindexed": "Legacy result has no terminal index", "not-ended": "Task has not ended", "terminal-index": "Server terminal index", "passed": "Passed", "failed": "Failed", "unknown": "Unknown", "ended": "Ended", "unavailable": "Not collected", "transport": "Transport failure", "active": "Active", "revoked": "Revoked", "expired": "Expired" }
+    "codes": { "local-run": "Verified local run report", "member-claim": "Member upload / local execution claim", "saved-contract": "Saved contract", "server-archive": "Trusted server archive", "server-report": "Server archive", "member-history": "Member upload history", "local-current": "Completed result in this window", "local-debug": "Private local debug history", "local-stress": "Proven local stress report", "online-local": "Local execution of an online project", "legacy-unindexed": "Legacy result has no terminal index", "not-ended": "Task has not ended", "terminal-index": "Server terminal index", "passed": "Passed", "failed": "Failed", "unknown": "Unknown", "ended": "Ended", "unavailable": "Not collected", "transport": "Transport failure", "active": "Active", "revoked": "Revoked", "expired": "Expired" },
+    "permission": "Permission",
+    "kind": "Kind",
+    "purpose": "Purpose",
+    "fixedCopies": "Fixed copies",
+    "grantDirectory": "Grant directory",
+    "emptyPublications": "No fixed copies have been read yet.",
+    "emptyGrants": "No grants have been read yet; choose \"Manage grants\" for a copy above.",
+    "emptyHistory": "No shared history matches the current filters.",
+    "emptyDeliveries": "No external delivery records."
   },
   "sync": {
     "sectionNavigation": "Synchronization sections",
@@ -2297,7 +2349,10 @@
     "fixedDocuments": "Fixed asset documents / complete side B/L/R",
     "fixedDocumentNote": "This is the complete fixed asset document for the change, not only this field. Field location:",
     "loadFixedDocument": "Load this fixed side document",
-    "fixedAssetAbsent": "This asset document is absent on this fixed side"
+    "fixedAssetAbsent": "This asset document is absent on this fixed side",
+    "historyFilter": "Filter by operation",
+    "historyAll": "All records",
+    "contentSize": "Content size"
   },
   "onlineDebugHistory": {
     "loading": "Loading debug history…",
@@ -2315,5 +2370,34 @@
       "storage-failure": "Debug history storage is unavailable.",
       "scan-limit": "Only the scanned portion of the history is shown."
     }
-  }
+  },
+  "palette": {
+    "title": "Command palette",
+    "placeholder": "Search commands, projects or APIs…",
+    "empty": "No matching commands",
+    "navigate": "Navigate",
+    "run": "Run",
+    "close": "Close",
+    "home": "Home",
+    "online": "Online",
+    "newRequest": "New scratch request",
+    "toggleDirectory": "Toggle directory",
+    "toggleResponse": "Toggle response pane",
+    "connections": "Connections",
+    "subDebug": "API · Debug",
+    "subDesign": "API · Design",
+    "group": {
+      "actions": "Actions",
+      "modules": "Modules",
+      "projects": "Projects",
+      "apis": "APIs",
+      "appearance": "Appearance"
+    }
+  },
+  "runReports": {
+    "failures": "Failures",
+    "search": "Search runs",
+    "loading": "Loading run records…"
+  },
+  "assertions": { "enabledHint": "Marks the assertion as enabled or disabled inside this panel only. It is not written into the case; whether the assertion runs is decided by the core configuration." }
 }

@@ -97,10 +97,10 @@ function selectLocation(key: string) {
 </template>
 
 <style scoped>
-.project-status-bar { display: flex; flex: 0 0 30px; align-items: center; gap: 8px; min-width: 0; padding: 0 8px; border-top: 1px solid var(--border); background: var(--workbench-rail); }
-.project-status-bar :deep(.context-choice) { flex: 0 1 auto; min-width: 0; max-width: 50%; min-height: 26px; font-size: 12px; gap: 6px; }
-.context-label, .chevron { flex: none; font-size: 11px; color: var(--text-muted); }
-.chevron { font-size: 8px; }
+.project-status-bar { display: flex; flex: 0 0 32px; align-items: center; gap: 4px; min-width: 0; padding: 0 10px; border-top: 1px solid var(--border); background: var(--bg); }
+.project-status-bar :deep(.context-choice) { flex: 0 1 auto; min-width: 0; max-width: 50%; min-height: 24px; height: 24px; padding: 0 8px; border-radius: var(--radius-sm, 6px); font-size: 12px; gap: 6px; }
+.context-label { flex: none; font-size: 11px; color: var(--text-muted); }
+.chevron { flex: none; font-size: 8px; color: var(--text-subtle); }
 .current-value { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .unavailable { color: var(--fail); }
 </style>

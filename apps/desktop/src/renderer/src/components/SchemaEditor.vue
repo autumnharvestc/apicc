@@ -33,6 +33,13 @@ const modelRefExists = computed(() => {
 const kinds = ["scalar", "object", "array", "allOf", "oneOf", "anyOf", "modelRef"] as const;
 const scalarTypes = ["string", "number", "integer", "boolean", "null"] as const;
 
+/** 统一的类型徽标文案：结构类型（标量额外带上标量类型）。 */
+function typeBadge(value: SchemaNode | undefined): string {
+  if (!value) return "";
+  const kind = t(`contract.schemaKindValue.${value.kind}`);
+  return value.kind === "scalar" ? `${kind} · ${value.type}` : kind;
+}
+
 function forwardControlDraft(path: string, value: string, error: string | null) {
   emit("update:controlDraft", path, value, error);
 }
@@ -243,43 +250,46 @@ function parseAnnotation(key: AnnotationField, value: string) {
 <template>
   <fieldset class="schema-editor" data-testid="schema-editor" :disabled="readOnly">
     <legend>{{ t('contract.schema') }}</legend>
-    <button v-if="!node" type="button" data-testid="schema-add" @click="setKind('object')">{{ t('contract.schemaAdd') }}</button>
+    <button v-if="!node" type="button" class="schema-add" data-testid="schema-add" @click="setKind('object')">{{ t('contract.schemaAdd') }}</button>
     <template v-else>
-      <div class="row">
+      <div class="row row-inline">
         <label>{{ t('contract.schemaKind') }}</label>
         <select data-testid="schema-kind" :value="node.kind" @change="setKind(($event.target as HTMLSelectElement).value)">
           <option v-for="kind in kinds" :key="kind" :value="kind">{{ t(`contract.schemaKindValue.${kind}`) }}</option>
         </select>
+        <span class="type-badge">{{ typeBadge(node) }}</span>
       </div>
-      <div v-if="node.kind === 'scalar'" class="row">
+      <div v-if="node.kind === 'scalar'" class="row row-inline">
         <label>{{ t('contract.schemaType') }}</label>
         <select data-testid="schema-scalar-type" :value="node.type" @change="replace((copy) => { if (copy.kind === 'scalar') copy.type = ($event.target as HTMLSelectElement).value as typeof copy.type; })">
           <option v-for="type in scalarTypes" :key="type" :value="type">{{ type }}</option>
         </select>
+        <span class="type-badge mono">{{ node.type }}</span>
       </div>
-      <div v-else-if="modelRefNode" class="row">
+      <div v-else-if="modelRefNode" class="row row-inline">
         <label>{{ t('contract.modelRef') }}</label>
         <select :value="modelRefNode.modelId" data-testid="schema-model-ref" @change="replace((copy) => { if (copy.kind === 'modelRef') copy.modelId = ($event.target as HTMLSelectElement).value; })">
-          <option v-for="model in models" :key="model.id" :value="model.id">{{ model.name }}</option>
+          <option v-for="model in models" :key="model.id" :value="model.id">{{ model.name}}</option>
         </select>
-        <span v-if="!modelRefExists">{{ t('contract.missingModel') }}</span>
+        <span class="type-badge">{{ typeBadge(modelRefNode) }}</span>
         <a v-if="viewModel" href="#project-assets" data-testid="schema-view-model"
           @click.prevent="viewModel(modelRefNode.modelId, $event.currentTarget as HTMLElement)">{{ t('projectTools.viewModel') }}</a>
       </div>
       <div v-else-if="node.kind === 'object'" class="nested">
         <div v-for="(child, name) in node.properties" :key="name" class="property">
-          <div class="row">
-            <strong>{{ name }}</strong>
-            <label><input type="checkbox" :checked="node.required.includes(name)" data-testid="schema-required" @change="setRequired(name, ($event.target as HTMLInputElement).checked)" />{{ t('contract.required') }}</label>
-            <button type="button" data-testid="schema-property-remove" @click="removeProperty(name)">×</button>
+          <div class="row property-row">
+            <strong class="prop-name">{{ name }}</strong>
+            <span class="type-badge">{{ typeBadge(child) }}</span>
+            <label class="check"><input type="checkbox" :checked="node.required.includes(name)" data-testid="schema-required" @change="setRequired(name, ($event.target as HTMLInputElement).checked)" />{{ t('contract.required') }}</label>
+            <button type="button" class="icon-button" data-testid="schema-property-remove" :aria-label="t('contract.removeProperty', { name })" @click="removeProperty(name)">×</button>
           </div>
           <SchemaEditor :model-value="child" :models="models" :read-only="readOnly" :view-model="viewModel" :draft-scope="propertyScope(name)" :drafts="drafts" @update:model-value="setProperty(name, $event as SchemaNode | undefined)" @update:control-draft="forwardControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="(from, to) => emit('move:control-drafts', from, to)" />
         </div>
-        <div class="row">
+        <div class="row row-inline">
           <input v-model="propertyName" data-testid="schema-property-name" :placeholder="t('contract.propertyName')" />
-          <button type="button" data-testid="schema-property-add" @click="addProperty">{{ t('contract.schemaAddProperty') }}</button>
+          <button type="button" class="add-property" data-testid="schema-property-add" @click="addProperty">{{ t('contract.schemaAddProperty') }}</button>
         </div>
-        <label class="row"><span>{{ t('contract.additionalProperties') }}</span><select data-testid="schema-additional-mode" :value="additionalMode()" @change="setAdditionalMode(($event.target as HTMLSelectElement).value)">
+        <label class="row row-inline"><span>{{ t('contract.additionalProperties') }}</span><select data-testid="schema-additional-mode" :value="additionalMode()" @change="setAdditionalMode(($event.target as HTMLSelectElement).value)">
           <option value="false">false</option>
           <option value="true">true</option>
           <option value="schema">schema</option>
@@ -289,16 +299,17 @@ function parseAnnotation(key: AnnotationField, value: string) {
         </div>
       </div>
       <div v-else-if="node.kind === 'array'" class="nested">
-        <label>{{ t('contract.arrayItems') }}</label>
+        <label class="row-label">{{ t('contract.arrayItems') }}</label>
           <SchemaEditor :model-value="node.items" :models="models" :read-only="readOnly" :view-model="viewModel" :draft-scope="draftScope ? `${draftScope}.items` : undefined" :drafts="drafts" @update:model-value="replace((copy) => { if (copy.kind === 'array' && $event) copy.items = $event; })" @update:control-draft="forwardControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="(from, to) => emit('move:control-drafts', from, to)" />
       </div>
       <div v-else-if="node.kind === 'allOf' || node.kind === 'oneOf' || node.kind === 'anyOf'" class="nested">
         <div v-for="(variant, index) in node.variants" :key="index" class="property">
-          <div class="row"><strong>{{ t('contract.schemaVariant', { index: index + 1 }) }}</strong><button type="button" @click="removeVariant(index)">×</button></div>
+          <div class="row property-row"><strong class="prop-name">{{ t('contract.schemaVariant', { index: index + 1 }) }}</strong><span class="type-badge">{{ typeBadge(variant) }}</span><button type="button" class="icon-button" :aria-label="t('contract.removeVariant', { index: index + 1 })" @click="removeVariant(index)">×</button></div>
           <SchemaEditor :model-value="variant" :models="models" :read-only="readOnly" :view-model="viewModel" :draft-scope="draftScope ? `${draftScope}.variants.${index}` : undefined" :drafts="drafts" @update:model-value="setVariant(index, $event as SchemaNode)" @update:control-draft="forwardControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="(from, to) => emit('move:control-drafts', from, to)" />
         </div>
-        <button type="button" data-testid="schema-variant-add" @click="addVariant">{{ t('contract.schemaAddVariant') }}</button>
+        <button type="button" class="add-property" data-testid="schema-variant-add" @click="addVariant">{{ t('contract.schemaAddVariant') }}</button>
       </div>
+      <p v-if="modelRefNode && !modelRefExists" class="row-error" role="alert">{{ t('contract.missingModel') }}</p>
       <label class="row"><span>{{ t('contract.description') }}</span><input :value="node.description ?? ''" data-testid="schema-description" @input="setAnnotation('description', ($event.target as HTMLInputElement).value)" /></label>
       <label class="row"><span>{{ t('contract.schemaDefault') }}</span><textarea :value="annotationEditorText('default', node.default)" data-testid="schema-default" :aria-invalid="annotationError('default') ? 'true' : undefined" @input="updateAnnotationDraft('default', ($event.target as HTMLTextAreaElement).value)" @change="parseAnnotation('default', ($event.target as HTMLTextAreaElement).value)" /><span v-if="annotationError('default')" role="alert" data-testid="schema-annotation-error-default">{{ annotationError('default') }}</span></label>
       <label class="row"><span>{{ t('contract.schemaExamples') }}</span><textarea :value="annotationEditorText('examples', node.examples)" data-testid="schema-examples" :aria-invalid="annotationError('examples') ? 'true' : undefined" @input="updateAnnotationDraft('examples', ($event.target as HTMLTextAreaElement).value)" @change="parseAnnotation('examples', ($event.target as HTMLTextAreaElement).value)" /><span v-if="annotationError('examples')" role="alert" data-testid="schema-annotation-error-examples">{{ annotationError('examples') }}</span></label>
@@ -309,13 +320,27 @@ function parseAnnotation(key: AnnotationField, value: string) {
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.schema-editor { border: 1px solid var(--border, #d9d9d9); min-width: 0; padding: 8px; display: grid; gap: 6px; }
-.nested { display: grid; gap: 6px; margin-left: 12px; }
-.property { border-left: 2px solid var(--border, #d9d9d9); padding-left: 8px; }
-.row { display: flex; align-items: center; gap: 8px; }
-.row > label, .row > input, .row > textarea, .row > select { flex: 1; }
-textarea { min-height: 42px; font-family: ui-monospace, monospace; }
-
-.schema-editor { border-radius: 6px; background: var(--subtle); box-sizing: border-box; font-size: 12px; } .row { flex-wrap: wrap; min-width: 0; } .row > label,.row > input,.row > textarea,.row > select { flex: 1 1 130px; min-width: 0; } .nested { min-width: 0; margin-left: 6px; } .property { min-width: 0; } label { overflow-wrap: anywhere; }
-
+.schema-editor { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow-xs); min-width: 0; padding: 10px 12px; display: grid; gap: 8px; font-size: 12px; }
+.schema-editor:disabled { background: var(--subtle); box-shadow: none; }
+legend { font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 0 6px; }
+.nested { display: grid; gap: 8px; margin-left: 4px; padding-left: 8px; border-left: 2px solid var(--border); min-width: 0; }
+.property { min-width: 0; display: grid; gap: 6px; }
+.row { display: grid; gap: 4px; min-width: 0; }
+.row.row-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.row > label, .row > span { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.row-label { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.property-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 3px 0; }
+.prop-name { font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.check { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; color: var(--text-muted); }
+.type-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 8px; border-radius: var(--radius-full); border: 1px solid var(--border); background: var(--subtle); color: var(--text-secondary); font-size: 10px; font-weight: 600; white-space: nowrap; }
+.mono { font-family: var(--font-mono); }
+.row-error { color: var(--fail); font-size: 11px; line-height: 1.5; }
+input, select, textarea { width: 100%; }
+input[type=checkbox] { width: auto; }
+.row.row-inline > input, .row.row-inline > select { width: auto; flex: 1 1 140px; min-width: 0; }
+textarea { min-height: 42px; font-family: var(--font-mono); font-size: 11px; line-height: 1.5; }
+.icon-button { display: inline-flex; align-items: center; justify-content: center; width: 22px; min-height: 22px; padding: 0; margin-inline-start: auto; border-radius: var(--radius-xs); color: var(--text-muted); }
+.icon-button:hover:not(:disabled) { border-color: var(--fail-border); background: var(--fail-weak); color: var(--fail); }
+.add-property, .schema-add { align-self: flex-start; border-style: dashed; color: var(--accent); background: transparent; box-shadow: none; }
+.add-property:hover:not(:disabled), .schema-add:hover:not(:disabled) { border-style: dashed; }
 </style>

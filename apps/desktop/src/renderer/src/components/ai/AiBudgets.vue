@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { UndoOutlined, WarningOutlined } from "@ant-design/icons-vue";
 import { AiBudgetOverridesSchema, AiApplicationProtectionSchema, AiPurposeSchema } from "@apicc/core/schema";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import type { AiPurpose, AiBudgetOverrides, AiApplicationProtection } from "@apicc/core";
@@ -55,6 +56,9 @@ watch(() => props.ai.settings, settings => {
 const resolved = computed(() => { try { return props.ai.resolveSettings(modelId.value, purpose.value); } catch { return null; } });
 const itemUnits: Record<string, string> = { candidateCount: 'items', evidenceCount: 'items' };
 const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field.endsWith('Ms') ? 'ms' : field.endsWith('Bytes') ? 'bytes' : field.endsWith('Tokens') ? 'tokens' : 'count')}`);
+const sourceLabel = (key: keyof AiBudgetOverrides) => resolved.value?.sources[key] ? t(`aiSettings.sourceLabels.${resolved.value.sources[key]?.source}`) : t('aiSettings.unknown');
+const isLimited = (key: keyof AiBudgetOverrides) => Boolean(resolved.value?.sources[key]?.limitedBy);
+const isOverridden = (key: keyof AiBudgetOverrides) => draft.value[key] !== undefined;
 function change(event: Event, key: keyof AiBudgetOverrides) { const raw = (event.target as HTMLInputElement).value; if (raw === "") delete draft.value[key]; else draft.value[key] = Number(raw); }
 async function save() {
   const settings = props.ai.settings; if (!settings || props.ai.savingConfig) return;
@@ -87,19 +91,55 @@ async function saveProtection() {
 }
 </script>
 <template>
-  <section aria-labelledby="ai-budgets-title"><h3 id="ai-budgets-title" tabindex="-1">{{ t('aiSettings.budgets') }}</h3>
-    <div class="ai-grid">
-      <label>{{ t('ai.model') }}<select :value="modelId" data-testid="budget-model" @change="choose('model', $event)"><option v-for="model in ai.settings?.models" :key="model.id" :value="model.id">{{ model.modelId }}</option></select></label>
-      <label>{{ t('aiSettings.purpose') }}<select :value="purpose" data-testid="budget-purpose" @change="choose('purpose', $event)"><option v-for="value in AiPurposeSchema.options" :key="value" :value="value">{{ t(`aiSettings.purposes.${value}`) }}</option></select></label>
-      <label>{{ t('aiSettings.layer') }}<select :value="layer" data-testid="budget-layer" @change="choose('layer', $event)"><option v-for="value in ['model', 'modelPurpose', 'application', 'binding']" :key="value" :value="value">{{ t(`aiSettings.${value}`) }}</option></select></label>
+  <section class="ai-section" aria-labelledby="ai-budgets-title">
+    <div class="ai-section-head">
+      <h3 id="ai-budgets-title" tabindex="-1">{{ t('aiSettings.budgets') }}</h3>
+      <span class="ai-head-spacer"></span>
+      <span v-if="budgetDirty || protectionDirty" class="ai-capsule is-warn">{{ t('ai.unsavedDraft') }}</span>
     </div>
-    <div class="ai-scroll"><table><thead><tr><th>{{ t('aiSettings.name') }}</th><th>{{ t('aiSettings.layer') }}</th><th>{{ t('aiSettings.effective') }}</th><th>{{ t('aiSettings.source') }}</th><th>{{ t('aiSettings.action') }}</th></tr></thead><tbody>
-      <tr v-for="key in fields" :key="key"><td>{{ t(`aiSettings.fields.${key}`) }} ({{ unit(key) }})</td><td><input :value="draft[key]" type="number" :min="AiBudgetOverridesSchema.shape[key].unwrap().minValue ?? undefined" :max="AiBudgetOverridesSchema.shape[key].unwrap().maxValue ?? undefined" :placeholder="t('aiSettings.inherit')" :aria-label="t(`aiSettings.fields.${key}`)" :data-testid="`budget-${key}`" @input="change($event, key)"></td><td :data-testid="`effective-${key}`">{{ resolved?.budgets[key] ?? t('aiSettings.unknown') }} {{ unit(key) }}</td><td>{{ resolved?.sources[key] ? t(`aiSettings.sourceLabels.${resolved.sources[key]?.source}`) : t('aiSettings.unknown') }} <span v-if="resolved?.sources[key]?.limitedBy">{{ t('aiSettings.limited') }}</span></td><td><button :data-testid="`inherit-${key}`" :disabled="ai.savingConfig" @click="restore(key)">{{ t('aiSettings.restore') }}</button></td></tr>
-    </tbody></table></div>
-    <p v-for="warning in resolved?.warnings" :key="warning" role="note">{{ t('aiSettings.requestCostWarning') }}</p>
-    <button data-testid="budget-save" :disabled="ai.savingConfig" @click="save">{{ t('aiSettings.saveBudgets') }}</button><button data-testid="budget-cancel" :disabled="ai.savingConfig" @click="discardBudget">{{ t('common.cancel') }}</button>
-    <h3>{{ t('aiSettings.protection') }}</h3>
-    <div class="ai-grid"><label v-for="key in protectionFields" :key="key">{{ t(`aiSettings.fields.${key}`) }} ({{ unit(key) }})<input v-model.number="protection[key]" type="number" :min="AiApplicationProtectionSchema.shape[key].minValue ?? undefined" :max="AiApplicationProtectionSchema.shape[key].maxValue ?? undefined" :data-testid="`protection-${key}`"></label></div>
-    <button data-testid="protection-save" :disabled="ai.savingConfig" @click="saveProtection">{{ t('aiSettings.saveProtection') }}</button><button data-testid="protection-cancel" :disabled="ai.savingConfig" @click="discardProtection">{{ t('common.cancel') }}</button>
+    <div class="ai-card">
+      <div class="ai-grid">
+        <label>{{ t('ai.model') }}<select :value="modelId" data-testid="budget-model" @change="choose('model', $event)"><option v-for="model in ai.settings?.models" :key="model.id" :value="model.id">{{ model.modelId }}</option></select></label>
+        <label>{{ t('aiSettings.purpose') }}<select :value="purpose" data-testid="budget-purpose" @change="choose('purpose', $event)"><option v-for="value in AiPurposeSchema.options" :key="value" :value="value">{{ t(`aiSettings.purposes.${value}`) }}</option></select></label>
+        <label>{{ t('aiSettings.layer') }}<select :value="layer" data-testid="budget-layer" @change="choose('layer', $event)"><option v-for="value in ['model', 'modelPurpose', 'application', 'binding']" :key="value" :value="value">{{ t(`aiSettings.${value}`) }}</option></select></label>
+      </div>
+      <div class="ai-table-wrap">
+        <table>
+          <thead><tr><th>{{ t('aiSettings.name') }}</th><th>{{ t('aiSettings.layer') }}</th><th>{{ t('aiSettings.effective') }}</th><th>{{ t('aiSettings.source') }}</th><th class="ai-col-action">{{ t('aiSettings.action') }}</th></tr></thead>
+          <tbody>
+            <tr v-for="key in fields" :key="key" :class="{ 'is-overridden': isOverridden(key) }">
+              <td>
+                <span class="ai-strong">{{ t(`aiSettings.fields.${key}`) }}</span>
+                <span class="ai-sub"> ({{ unit(key) }})</span>
+              </td>
+              <td><input :value="draft[key]" type="number" :min="AiBudgetOverridesSchema.shape[key].unwrap().minValue ?? undefined" :max="AiBudgetOverridesSchema.shape[key].unwrap().maxValue ?? undefined" :placeholder="t('aiSettings.inherit')" :aria-label="t(`aiSettings.fields.${key}`)" :data-testid="`budget-${key}`" @input="change($event, key)"></td>
+              <td class="ai-col-num ai-mono" :data-testid="`effective-${key}`">{{ resolved?.budgets[key] ?? t('aiSettings.unknown') }} {{ unit(key) }}</td>
+              <td>
+                <span class="ai-capsule" :class="isLimited(key) ? 'is-warn' : 'is-muted'">{{ sourceLabel(key) }}</span>
+                <span v-if="isLimited(key)" class="ai-capsule is-warn">{{ t('aiSettings.limited') }}</span>
+              </td>
+              <td class="ai-col-action"><button type="button" class="ai-btn-ghost ai-row-action" :data-testid="`inherit-${key}`" :disabled="ai.savingConfig" @click="restore(key)"><UndoOutlined />{{ t('aiSettings.restore') }}</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-for="warning in resolved?.warnings" :key="warning" role="note" class="ai-note is-warn"><WarningOutlined />{{ t('aiSettings.requestCostWarning') }}</p>
+      <div class="ai-btn-row">
+        <button type="button" class="ai-btn-primary" data-testid="budget-save" :disabled="ai.savingConfig" @click="save">{{ t('aiSettings.saveBudgets') }}</button>
+        <button type="button" data-testid="budget-cancel" :disabled="ai.savingConfig" @click="discardBudget">{{ t('common.cancel') }}</button>
+      </div>
+    </div>
+    <div class="ai-card">
+      <div class="ai-card-head">
+        <h4>{{ t('aiSettings.protection') }}</h4>
+        <span class="ai-head-spacer"></span>
+        <span v-if="protectionDirty" class="ai-capsule is-warn">{{ t('ai.unsavedDraft') }}</span>
+      </div>
+      <div class="ai-grid"><label v-for="key in protectionFields" :key="key">{{ t(`aiSettings.fields.${key}`) }} ({{ unit(key) }})<input v-model.number="protection[key]" type="number" :min="AiApplicationProtectionSchema.shape[key].minValue ?? undefined" :max="AiApplicationProtectionSchema.shape[key].maxValue ?? undefined" :data-testid="`protection-${key}`"></label></div>
+      <div class="ai-btn-row">
+        <button type="button" data-testid="protection-save" :disabled="ai.savingConfig" @click="saveProtection">{{ t('aiSettings.saveProtection') }}</button>
+        <button type="button" data-testid="protection-cancel" :disabled="ai.savingConfig" @click="discardProtection">{{ t('common.cancel') }}</button>
+      </div>
+    </div>
   </section>
 </template>

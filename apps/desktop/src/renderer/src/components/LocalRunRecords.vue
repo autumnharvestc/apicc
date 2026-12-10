@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { FileSearchOutlined, HistoryOutlined, SearchOutlined } from "@ant-design/icons-vue";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import type { EvidenceIdentity, RunResult, StressComparison } from "@apicc/core";
 import { reportingUnits, reportEntryEvidence } from "@apicc/core/report/units";
@@ -33,6 +34,9 @@ const stress = computed(() => report.value?.kind === "stress" ? report.value.rep
 const selectedFile = ref(""), baseline = ref(""), comparison = shallowRef<StressComparison | null>(null);
 const rerunTarget = shallowRef<EvidenceIdentity | null>(null), issue = ref(""), loading = ref(false);
 const legacyOpen = ref(false), list = ref<HTMLElement>(), showReport = ref(false);
+const root = ref<HTMLElement>();
+/** 列表筛选：即时过滤，不改 store 数据。 */
+const query = ref("");
 watch(selectedFile, () => { showReport.value = false; });
 let listGeneration = 0, detailGeneration = 0;
 onBeforeUnmount(() => { listGeneration++; detailGeneration++; });
@@ -45,6 +49,11 @@ function ownership(row: RunSummary) {
 }
 const current = computed(() => rows.value.filter(row => ownership(row) === "current"));
 const legacy = computed(() => rows.value.filter(row => ownership(row) === "legacy"));
+const visible = computed(() => {
+  const keyword = query.value.trim().toLocaleLowerCase();
+  if (!keyword) return current.value;
+  return current.value.filter(row => [title(row), kind(row), row.file].some(value => value.toLocaleLowerCase().includes(keyword)));
+});
 const trusted = computed(() => !!selected.value?.archiveProject && ownership(selected.value) === "current");
 function label(code?: string) {
   if (!code) return msg("notRecorded");
@@ -63,10 +72,14 @@ const facts = computed(() => {
     && node.locator.workspaceId === props.project.workspaceId && node.locator.groupId === props.project.groupId && node.locator.projectId === props.project.projectId);
   const currentName = id && project?.kind === "project" && trusted.value && project.envs?.find(env => env.id === id)?.name;
   const failedNode = r?.workflow?.entries.find(v => v.error);
+  const started = r?.startedAt ? Date.parse(r.startedAt) : NaN;
+  const finished = r?.finishedAt ? Date.parse(r.finishedAt) : NaN;
+  const elapsed = Number.isFinite(started) && Number.isFinite(finished) && finished >= started ? `${finished - started} ms` : msg("notRecorded");
   return { environment: r?.envName || (currentName ? t("runRecords.currentName",{name:currentName}) : id ? t("runRecords.environmentId",{id:shortRecordId(id)}) : hasBaseEvidence ? t("run.envNone") : msg("notRecorded")),
     id, rawReason: failedNode?.error,
     reason: r?.cases.flatMap(v => v.assertions ?? []).find(a => !a.pass)?.message ?? workflowFailure(failedNode,t("runRecords.workflowAssertion"))
-      ?? r?.cases.find(v => v.error)?.error ?? r?.suite?.entries?.find(v => v.error)?.error };
+      ?? r?.cases.find(v => v.error)?.error ?? r?.suite?.entries?.find(v => v.error)?.error,
+    elapsed };
 });
 function closeDetail() { detailGeneration++; selected.value = null; report.value = null; issue.value = ""; rerunTarget.value = null; }
 async function open(row: RunSummary) {
@@ -103,7 +116,7 @@ async function refresh(file?: string | null) {
   finally { if (token === listGeneration) loading.value = false; }
 }
 watch([context, () => props.file], ([key, file], previous) => {
-  if (previous?.[0] !== key) { closeDetail(); selectedFile.value = ""; rows.value = []; legacyOpen.value = false; baseline.value = ""; }
+  if (previous?.[0] !== key) { closeDetail(); selectedFile.value = ""; rows.value = []; legacyOpen.value = false; baseline.value = ""; query.value = ""; }
   if (file || previous?.[0] !== key) void refresh(file);
 }, { immediate: true });
 watch([baseline, stress, context], async (_, __, cleanup) => {
@@ -127,38 +140,63 @@ function analyze() {
   void props.ai.prepareReportAnalysis({ source: source.value, report: { kind: "run", file: row.file }, displayed,
     isCurrent: () => context.value === key && runReport.value === displayed,
     canLocateEvidence: (e, allowed) => !!caseEvidenceIdentity(e, allowed, displayed.cases),
-    locateEvidence: (e, allowed) => { const id = caseEvidenceIdentity(e, allowed, displayed.cases); if (id) emit("locate-evidence", id); } });
+    locateEvidence: (e, allowed) => { const id = caseEvidenceIdentity(e, allowed, displayed.cases); if (id) emit('locate-evidence', id); } });
 }
 async function exportStress() { if (selected.value && trusted.value) try { await props.run.exportArchivedStress({ ...props.project }, selected.value.file, baseline.value || undefined); } catch (e) { props.reportError(e); } }
+/** 摘要里的失败项定位到用例明细：展开对应条目并滚动到可见位置。 */
+function caseDetailId(index: number) { return 'run-record-case-' + index; }
+function locateCase(index: number) {
+  showReport.value = true;
+  void nextTick(() => {
+    const target = root.value?.querySelector<HTMLDetailsElement>('#' + caseDetailId(index));
+    if (!target) return;
+    target.open = true;
+    target.scrollIntoView?.({ block: 'center' });
+  });
+}
+const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runReport.value.trace, null, 2) : '');
 </script>
 <template>
-  <section class="records-layout" data-testid="local-run-records">
+  <section ref="root" class="records-layout" data-testid="local-run-records">
     <aside ref="list" class="record-list" @scroll="position.recordScrollTop = ($event.currentTarget as HTMLElement).scrollTop">
-      <header class="record-heading"><h2>{{ t("runRecords.localHistory") }}</h2><button :aria-label="msg('refresh')" :title="msg('refresh')" @click="refresh()" :disabled="loading">{{ t("runRecords.refresh") }}</button></header>
-      <template v-if="!loading && !current.length"><p>{{ msg("noRecords") }}</p><button @click="emit('launch')">{{ msg("launch") }}</button></template>
-      <table v-if="current.length" class="record-table"><thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('runRecords.time') }} · UTC</th><th>{{ t('runRecords.status') }}</th><th>{{ t('runRecords.conclusion') }}</th></tr></thead>
-        <tbody><tr v-for="row in current" :key="row.file" class="record-row" :data-file="row.file" :aria-current="selectedFile === row.file" @click="open(row)">
+      <header class="record-heading"><h2>{{ t("runRecords.localHistory") }}</h2><div class="record-tools">
+        <label class="record-search"><SearchOutlined aria-hidden="true" />
+          <input v-model="query" type="search" :placeholder="t('runReports.search')" :aria-label="t('runReports.search')" data-testid="record-search" /></label>
+        <button :aria-label="msg('refresh')" :title="msg('refresh')" @click="refresh()" :disabled="loading">{{ t("runRecords.refresh") }}</button>
+      </div></header>
+      <p v-if="loading" class="record-loading" role="status">{{ t('runReports.loading') }}</p>
+      <template v-if="!loading && !current.length"><div class="record-empty">
+        <HistoryOutlined class="empty-icon" aria-hidden="true" />
+        <p>{{ msg("noRecords") }}</p>
+        <button class="record-primary" @click="emit('launch')">{{ msg("launch") }}</button>
+      </div></template>
+      <div v-else-if="!visible.length" class="record-empty"><FileSearchOutlined class="empty-icon" aria-hidden="true" /><p>{{ t('testPresentation.noMatches') }}</p></div>
+      <table v-if="visible.length" class="record-table"><thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('reportPresentation.kind') }}</th><th>{{ t('runRecords.time') }} · UTC</th><th>{{ t('runRecords.conclusion') }}</th></tr></thead>
+        <tbody><tr v-for="row in visible" :key="row.file" class="record-row" :data-file="row.file" :aria-current="selectedFile === row.file" @click="open(row)">
           <th scope="row"><button class="record-link" :title="title(row)" @click.stop="open(row)">{{ title(row) }}</button></th>
-          <td :title="recordTime(row.startedAt,locale)">{{ recordTime(row.startedAt,locale,true) ?? msg("notRecorded") }}</td>
-          <td>{{ label('ended') }}</td><td><span class="verdict" :data-verdict="verdictCode(row)">{{ verdict(row) }}</span></td>
+          <td><span class="record-kind">{{ kind(row) }}</span></td>
+          <td class="record-time" :title="recordTime(row.startedAt,locale)">{{ recordTime(row.startedAt,locale,true) ?? msg("notRecorded") }}</td>
+          <td><span class="verdict" :data-verdict="verdictCode(row)">{{ verdict(row) }}</span></td>
         </tr></tbody></table>
       <details v-if="legacy.length" :open="legacyOpen" @toggle="legacyOpen = ($event.target as HTMLDetailsElement).open">
         <summary>{{ msg("legacy") }} ({{ legacy.length }})</summary>
-        <button v-for="row in legacy" :key="row.file" class="record-row" :data-file="row.file" :aria-current="selectedFile === row.file" @click="open(row)"><strong>{{ title(row) }}</strong><small>{{ row.file }}</small><small>{{ recordTime(row.startedAt,locale) }}</small></button>
+        <button v-for="row in legacy" :key="row.file" class="record-row legacy-row" :data-file="row.file" :aria-current="selectedFile === row.file" @click="open(row)"><strong>{{ title(row) }}</strong><small>{{ row.file }}</small><small>{{ recordTime(row.startedAt,locale) }}</small></button>
       </details>
     </aside>
     <article class="record-detail">
-      <p v-if="issue" role="alert">{{ issue }}</p><p v-if="!selected">{{ msg("pick") }}</p>
+      <p v-if="issue" role="alert" class="record-issue">{{ issue }}</p><div v-if="!selected" class="record-empty">
+        <FileSearchOutlined class="empty-icon" aria-hidden="true" /><p>{{ msg("pick") }}</p></div>
       <template v-if="selected">
         <header class="record-heading"><h2>{{ title(selected) }}</h2><span class="verdict" :data-verdict="verdictCode(selected)">{{ verdict(selected) }}</span>
           <button class="record-back" @click="position.localRecord = null; closeDetail()">{{ msg("back") }}</button></header>
-        <p v-if="ownership(selected) === 'legacy'">{{ msg("legacyHint") }}</p><p v-if="facts.reason" class="record-failure" role="alert">{{ facts.reason }}</p>
+        <p v-if="ownership(selected) === 'legacy'" class="record-hint">{{ msg("legacyHint") }}</p><p v-if="facts.reason" class="record-failure" role="alert">{{ facts.reason }}</p>
         <dl class="record-facts"><div><dt>{{ t("runRecords.actualEnvironment") }}</dt><dd :title="facts.id ?? undefined">{{ facts.environment }}</dd></div>
           <div><dt>{{ msg("position") }}</dt><dd>{{ selected.archiveProject ? t("onlineExecution.local") : msg("notRecorded") }}</dd></div>
           <div><dt>{{ t("onlineExecution.state") }}</dt><dd>{{ label("ended") }}</dd></div>
           <div><dt>{{ t("onlineExecution.archive") }}</dt><dd>{{ report ? label("archived") : msg("notRecorded") }}</dd></div>
+          <div><dt>{{ t("run.duration") }}</dt><dd class="record-elapsed">{{ facts.elapsed }}</dd></div>
         </dl>
-        <details><summary>{{ msg("technical") }}</summary><p>{{ selected.file }}</p><p v-if="facts.rawReason">{{ facts.rawReason }}</p><p>{{ t('onlineExecution.startedAt') }} · {{ recordTime(selected.startedAt,locale) }}</p></details>
+        <details><summary>{{ t('onlineExecution.raw') }}</summary><p class="record-path">{{ selected.file }}</p><p v-if="facts.rawReason" class="record-raw-reason">{{ facts.rawReason }}</p><p>{{ t('onlineExecution.startedAt') }} · {{ recordTime(selected.startedAt,locale) }}</p></details>
         <header v-if="report" class="record-heading report-heading"><h3>{{ t('runRecords.caseResults') }}</h3>
           <button class="record-back" :aria-expanded="showReport" @click="showReport = !showReport">{{ t('runRecords.openReport') }}</button></header>
         <div v-show="showReport">
@@ -170,10 +208,26 @@ async function exportStress() { if (selected.value && trusted.value) try { await
         <StressReportView v-if="stress" :report="stress" :ai="trusted ? ai : undefined" :source="source" :report-ref="{kind:'stress',file:selected.file}" :baseline-ref="baseline ? {kind:'stress',file:baseline} : undefined" />
         <section v-if="stress && comparison"><h4>{{ t("stress.workbench.comparison") }}</h4><p>{{ t("stress.workbench.baseline") }} · {{ baseline }}</p><p v-if="!comparison.directlyComparable">{{ t("stress.workbench.notComparable") }}</p><p v-for="code in [...comparison.mismatches,...comparison.notices]" :key="code">{{ code==='environment-definition-not-compared' ? t('stressPresentation.environmentNotice') : te('stressPresentation.coreReasons.'+code) ? t('stressPresentation.coreReasons.'+code) : code }}</p><dl><div v-for="(v,k) in comparison.metrics" :key="k"><dt>{{ t("stressPresentation.metrics."+k) }}</dt><dd>{{ metric(k,v.base) }} → {{ metric(k,v.candidate) }}</dd></div></dl></section>
         <template v-if="runReport">
-          <RunSummaryView :result="runReport" />
-          <details v-if="runReport.trace"><summary>{{ msg("trace") }}</summary><ol><li v-for="(event,i) in runReport.trace.events" :key="i">{{ label(event.type) }} · {{ event.nodeId }} · {{ label(event.state) }} {{ event.message }}</li></ol><p v-if="runReport.trace.truncated">{{ t('wf.control.truncated',{shown:runReport.trace.events.length,total:runReport.trace.totalEvents}) }}</p></details>
+          <RunSummaryView :result="runReport" @locate="locateCase" />
+          <details v-if="runReport.trace" class="trace-section"><summary>{{ msg("trace") }} <span class="muted">{{ runReport.trace.events.length }}</span></summary>
+            <div class="trace-scroll"><table class="trace-table">
+              <thead><tr><th>{{ t('caseEvidence.node') }}</th><th>{{ t('reportPresentation.kind') }}</th><th>{{ t('runRecords.status') }}</th><th>{{ t('reportPresentation.reason') }}</th></tr></thead>
+              <tbody><tr v-for="(event, i) in runReport.trace.events" :key="i" :class="{ 'trace-failed': event.state === 'failed' }">
+                <td class="trace-node">{{ event.nodeId ?? '—' }}</td><td>{{ label(event.type) }}</td>
+                <td><span class="verdict" :data-verdict="event.state">{{ label(event.state) }}</span></td>
+                <td><span v-if="event.message" class="trace-message" :class="{ failed: event.state === 'failed' }">{{ event.message }}</span><span v-else>—</span></td>
+              </tr></tbody>
+            </table></div>
+            <p v-if="runReport.trace.truncated" class="muted">{{ t('wf.control.truncated',{shown:runReport.trace.events.length,total:runReport.trace.totalEvents}) }}</p>
+            <details class="trace-raw"><summary>{{ t('onlineExecution.raw') }}</summary><pre>{{ rawTrace }}</pre></details>
+          </details>
           <CaseEvidencePanel v-for="entry in reportingUnits(runReport).diagnostics" :key="JSON.stringify([entry.entryId,entry.suiteRow])" :evidence="reportEntryEvidence(runReport,entry)" :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running" @locate="emit('locate-evidence',$event)" />
-          <details v-for="(row,index) in runReport.cases" :key="index"><summary>{{ row.apiName }} / {{ row.caseName }} · {{ label(row.skipped ? "skipped" : row.passed ? "passed" : "failed") }} · {{ duration(row.durationMs) }} ms</summary><p v-if="row.error || row.skipReason">{{ row.error ?? row.skipReason }}</p><p v-for="(a,i) in row.assertions" :key="i">{{ a.message }}</p>
+          <details v-for="(row,index) in runReport.cases" :key="index" class="case-entry" :id="caseDetailId(index)">
+            <summary><span class="case-name">{{ row.apiName }} / {{ row.caseName }}</span>
+              <span class="verdict" :data-verdict="row.skipped ? 'skipped' : row.passed ? 'passed' : 'failed'">{{ label(row.skipped ? "skipped" : row.passed ? "passed" : "failed") }}</span>
+              <span class="case-duration">{{ duration(row.durationMs) }} ms</span></summary>
+            <p v-if="row.error || row.skipReason" class="case-error">{{ row.error ?? row.skipReason }}</p>
+            <p v-for="(a,i) in row.assertions" :key="i" class="case-assert" :class="{ fail: !a.pass }">{{ a.message }}</p>
             <CaseEvidencePanel :evidence="row.evidence" :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running" @locate="emit('locate-evidence',$event)" />
           </details>
           <div v-if="rerunTarget" class="record-actions"><span>{{ msg("confirmRerun") }}</span><button @click="rerun">{{ msg("rerun") }}</button><button @click="rerunTarget=null">{{ msg("cancel") }}</button></div>

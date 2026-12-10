@@ -56,37 +56,98 @@ function save() {
 
 <template>
   <section class="execution-cache-settings" data-testid="execution-cache-settings" aria-labelledby="execution-cache-title">
-    <h3 id="execution-cache-title">{{ t('executionCacheSettings.title') }}</h3>
-    <p>{{ t('executionCacheSettings.localOnly') }}</p>
-    <p v-if="execution.cachePreferenceDiagnostic && execution.cachePreferenceDiagnostic !== failure" class="warning" role="alert" data-testid="execution-cache-diagnostic">{{ errorText(execution.cachePreferenceDiagnostic) }}</p>
+    <header class="cache-head">
+      <h3 id="execution-cache-title">{{ t('executionCacheSettings.title') }}</h3>
+      <p class="cache-lead">{{ t('executionCacheSettings.localOnly') }}</p>
+    </header>
+    <p v-if="execution.cachePreferenceDiagnostic && execution.cachePreferenceDiagnostic !== failure" class="notice notice-warn" role="alert" data-testid="execution-cache-diagnostic">{{ errorText(execution.cachePreferenceDiagnostic) }}</p>
     <form data-testid="execution-cache-form" @submit.prevent="save">
-      <label v-for="field in fields" :key="field.key" class="cache-field">
-        <span>{{ t(`executionCacheSettings.${field.key}`) }}</span>
-        <span class="cache-value"><input :data-testid="field.testId" :value="draft[field.key]" type="number" :min="field.min" :max="field.max" step="1" required @input="edit(field.key, $event)" />{{ t(`executionCacheSettings.${field.unit}`) }}</span>
-        <small>{{ t('executionCacheSettings.range', { default: DEFAULT_ONLINE_EXECUTION_CACHE_PREFERENCES[field.key], min: field.min, max: field.max, unit: t(`executionCacheSettings.${field.unit}`) }) }}</small>
-      </label>
-      <p class="hint">{{ t('executionCacheSettings.zeroHint') }}</p>
+      <fieldset class="cache-group">
+        <legend>{{ t('executionCacheSettings.limitsTitle') }}</legend>
+        <label v-for="field in fields" :key="field.key" class="cache-field">
+          <span class="cache-label">{{ t(`executionCacheSettings.${field.key}`) }}</span>
+          <span class="cache-value">
+            <input :data-testid="field.testId" :value="draft[field.key]" type="number" :min="field.min" :max="field.max" step="1" required @input="edit(field.key, $event)" />
+            <span class="cache-unit">{{ t(`executionCacheSettings.${field.unit}`) }}</span>
+          </span>
+          <small class="cache-range">{{ t('executionCacheSettings.range', { default: DEFAULT_ONLINE_EXECUTION_CACHE_PREFERENCES[field.key], min: field.min, max: field.max, unit: t(`executionCacheSettings.${field.unit}`) }) }}</small>
+        </label>
+        <p class="hint">{{ t('executionCacheSettings.zeroHint') }}</p>
+      </fieldset>
       <p v-if="dirty && !parsed.success" class="error" role="alert" data-testid="execution-cache-invalid">{{ t('executionCacheSettings.invalid') }}</p>
-      <div class="save-row"><button type="submit" data-testid="execution-cache-save" :disabled="!parsed.success">{{ t('executionCacheSettings.save') }}</button><span v-if="dirty">{{ t('executionCacheSettings.unsaved') }}</span></div>
+      <div class="save-row">
+        <button type="submit" class="save-button" data-testid="execution-cache-save" :disabled="!parsed.success">{{ t('executionCacheSettings.save') }}</button>
+        <span v-if="dirty" class="unsaved">{{ t('executionCacheSettings.unsaved') }}</span>
+      </div>
       <p v-if="failure" role="alert" class="error" data-testid="execution-cache-error">{{ errorText(failure) }}</p>
-      <p v-if="saved" role="status" data-testid="execution-cache-saved">{{ t('executionCacheSettings.saved') }}</p>
+      <p v-if="saved" role="status" class="notice notice-pass" data-testid="execution-cache-saved">{{ t('executionCacheSettings.saved') }}</p>
     </form>
-    <h4>{{ t('executionCacheSettings.usageTitle') }}</h4>
-    <dl data-testid="execution-cache-usage">
-      <dt>{{ t('executionCacheSettings.currentContexts') }}</dt><dd data-testid="execution-cache-current">{{ usage.currentContexts }}</dd>
-      <dt>{{ t('executionCacheSettings.protectedContexts') }}</dt><dd data-testid="execution-cache-protected">{{ usage.protectedContexts }}</dd>
-      <dt>{{ t('executionCacheSettings.inactiveContexts') }}</dt><dd data-testid="execution-cache-inactive">{{ usage.inactiveContexts }}</dd>
-      <dt>{{ t('executionCacheSettings.inactivePayload') }}</dt><dd data-testid="execution-cache-payload" :title="t('executionCacheSettings.rawBytes', { bytes: usage.inactivePayloadBytes })">{{ payloadMiB }}</dd>
-    </dl>
-    <p v-if="usage.overLimit" role="status" class="warning" data-testid="execution-cache-over-limit">{{ t('executionCacheSettings.overLimit') }}</p>
-    <details><summary>{{ t('executionCacheSettings.cleanupDetails') }}</summary><ul class="cache-notes"><li>{{ t('executionCacheSettings.cleanupHint') }}</li><li>{{ t('executionCacheSettings.restoreHint') }}</li><li>{{ t('executionCacheSettings.ttlHint') }}</li><li>{{ t('executionCacheSettings.estimateHint') }}</li></ul></details>
+    <section class="cache-usage">
+      <h4>{{ t('executionCacheSettings.usageTitle') }}</h4>
+      <dl data-testid="execution-cache-usage">
+        <div class="usage-row">
+          <dt>{{ t('executionCacheSettings.currentContexts') }}</dt>
+          <dd class="usage-value num" data-testid="execution-cache-current">{{ usage.currentContexts }}</dd>
+        </div>
+        <div class="usage-row">
+          <dt>{{ t('executionCacheSettings.protectedContexts') }}</dt>
+          <dd class="usage-value num" data-testid="execution-cache-protected">{{ usage.protectedContexts }}</dd>
+        </div>
+        <div class="usage-row">
+          <dt>{{ t('executionCacheSettings.inactiveContexts') }}</dt>
+          <dd class="usage-value num" data-testid="execution-cache-inactive">{{ usage.inactiveContexts }}</dd>
+        </div>
+        <div class="usage-row">
+          <dt>{{ t('executionCacheSettings.inactivePayload') }}</dt>
+          <dd class="usage-value num" data-testid="execution-cache-payload" :title="t('executionCacheSettings.rawBytes', { bytes: usage.inactivePayloadBytes })">{{ payloadMiB }}</dd>
+        </div>
+      </dl>
+      <p v-if="usage.overLimit" role="status" class="notice notice-warn" data-testid="execution-cache-over-limit">{{ t('executionCacheSettings.overLimit') }}</p>
+    </section>
+    <details class="cache-details">
+      <summary>{{ t('executionCacheSettings.cleanupDetails') }}</summary>
+      <ul class="cache-notes">
+        <li>{{ t('executionCacheSettings.cleanupHint') }}</li>
+        <li>{{ t('executionCacheSettings.restoreHint') }}</li>
+        <li>{{ t('executionCacheSettings.ttlHint') }}</li>
+        <li>{{ t('executionCacheSettings.estimateHint') }}</li>
+      </ul>
+    </details>
   </section>
 </template>
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.execution-cache-settings{margin:16px 0;padding-top:12px;border-top:1px solid var(--border);font-size:13px;min-width:0;overflow-wrap:anywhere}h3,h4{margin:0 0 8px}p{margin:6px 0}.cache-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;margin:12px 0}.cache-field small{grid-column:1/-1;color:var(--text-muted)}.cache-value{display:flex;align-items:center;gap:6px;white-space:nowrap}input{box-sizing:border-box;width:90px;max-width:100%;padding:4px;background:var(--bg);color:var(--text);border:1px solid var(--border)}.save-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.save-row button{padding:5px 10px}.save-row span,.hint{color:var(--text-muted)}dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;margin:8px 0}dt,dd{margin:0}dd{font-variant-numeric:tabular-nums}.warning{color:var(--warning,#ad6800)}.error{color:var(--fail,#cf1322)}.cache-notes{margin:10px 0;padding-left:20px}.cache-notes li{margin:6px 0;line-height:1.5}
-
-.execution-cache-settings { padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); } .warning { color: var(--text); border-left: 3px solid var(--accent); padding-left: 8px; } .cache-field { grid-template-columns: minmax(0,1fr) minmax(100px,auto); } .cache-value { flex-wrap: wrap; }
-
+.execution-cache-settings { display: flex; flex-direction: column; gap: 12px; margin: 16px 0; padding: 14px 16px 16px; min-width: 0; overflow-wrap: anywhere; font-size: var(--font-size-md); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow-xs); }
+.cache-head { display: flex; flex-direction: column; gap: 4px; }
+.cache-head h3 { margin: 0; font-size: var(--font-size-lg); }
+.cache-lead { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.6; }
+.cache-group { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 10px 12px 12px; }
+.cache-group legend { font-size: var(--font-size-xs); font-weight: 600; letter-spacing: .02em; color: var(--text-muted); }
+.cache-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-width: 0; }
+.cache-label { color: var(--text-secondary); font-size: var(--font-size-sm); }
+.cache-value { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.cache-value input { width: 96px; max-width: 100%; font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; }
+.cache-unit { color: var(--text-muted); font-size: var(--font-size-sm); }
+.cache-range { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--font-size-xs); }
+.hint { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.6; }
+.save-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.save-button { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: var(--shadow-xs); }
+.save-button:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+.save-button:disabled { background: var(--accent); border-color: var(--accent); color: var(--on-accent); opacity: .5; }
+.unsaved { color: var(--warn); font-size: var(--font-size-sm); }
+.notice { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); font-size: var(--font-size-sm); line-height: 1.6; overflow-wrap: anywhere; }
+.notice-warn { border-left: 3px solid var(--warn); background: var(--warn-weak); color: var(--text); }
+.notice-pass { border-left: 3px solid var(--pass); background: var(--pass-weak); color: var(--text); }
+.error { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); border-left: 3px solid var(--fail); background: var(--fail-weak); color: var(--text); font-size: var(--font-size-sm); line-height: 1.6; overflow-wrap: anywhere; }
+.cache-usage { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
+.cache-usage h4 { margin: 0; font-size: var(--font-size-sm); font-weight: 600; letter-spacing: .02em; color: var(--text-muted); }
+.cache-usage dl { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.usage-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
+.usage-row dt { margin: 0; color: var(--text-secondary); font-size: var(--font-size-sm); }
+.usage-row dd { margin: 0; font-family: var(--font-mono); font-size: var(--font-size-md); font-weight: 600; }
+.cache-details { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); padding: 8px 12px; }
+.cache-details summary { font-size: var(--font-size-sm); font-weight: 600; }
+.cache-notes { margin: 8px 0 0; padding-left: 18px; }
+.cache-notes li { margin: 6px 0; color: var(--text-secondary); font-size: var(--font-size-sm); line-height: 1.6; }
 </style>

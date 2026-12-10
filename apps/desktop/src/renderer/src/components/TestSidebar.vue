@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FileTextOutlined } from "@ant-design/icons-vue";
+import { CloseOutlined, DatabaseOutlined, DeploymentUnitOutlined, DownOutlined, FileTextOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons-vue";
 import { computed, ref } from "vue";
 import type { TestingPane } from "../../../shared/testing.js";
 import type { TestingStore } from "../stores/testing.js";
@@ -11,9 +11,9 @@ import { localTreeNodeKey } from "../../../shared/tree-dto.js";
 import type { LocalTreeNodeDTO } from "../../../shared/tree-dto.js";
 
 /**
- * 测试模块 API 栏（M11 自主视图侧栏迁入）：单接口用例 / 场景用例 锚点 + 活动项目的
- * 接口清单（按模块分组）与场景清单。选中状态（pane/apiId）由 moduleMemory store 经
- * props 持久——与接口模块的树互不干扰（M11 澄清③）。运行/工作流等动作回主视图处理。
+ * 测试模块左侧目录栏：单接口用例 / 场景用例 / 数据集 / 套件的清单。
+ * 选中状态（pane/apiId）由 moduleMemory store 经 props 持久——与接口模块的树互不干扰（M11 澄清③）。
+ * 栏体为白底目录面（--workbench-directory）+ 右侧 1px 分隔；行高 30px，选中态为强调底 + 左侧强调条。
  */
 const props = defineProps<{
   workspace: ReturnType<typeof useWorkspaceStore>;
@@ -39,6 +39,9 @@ const visibleScenarios = computed(() => props.scenarios.filter(item => matches(i
 const assetRows = computed(() => props.pane === "datasets"
   ? (props.testing?.view?.datasets ?? []).map(item => ({ id: item.id, name: item.name, summary: t("testAssets.rowCount", { rows: item.rows.length, columns: item.columns.length }) }))
   : (props.testing?.view?.suites ?? []).map(item => ({ id: item.id, name: item.name, summary: "" })));
+const filteredAssets = computed(() => assetRows.value.filter(item => matches(item.name)));
+/* 仅当前项目的资产可列出：切换项目后旧清单不残留 */
+const visibleAssets = computed(() => testingCurrent.value ? filteredAssets.value : []);
 const selectedId = computed(() => props.pane === "datasets" ? props.testing?.dataset?.id : props.testing?.suite?.id);
 const query = computed(() => search.value.trim().toLocaleLowerCase());
 const matches = (name: string) => name.toLocaleLowerCase().includes(query.value);
@@ -67,6 +70,14 @@ const modules = computed(() => {
   }).filter((module) => module.apis.length);
 });
 
+const isAssetPane = computed(() => props.pane === "datasets" || props.pane === "suites");
+const titleKey = computed(() => props.pane === "api-cases" ? "nav.api" : props.pane === "datasets" ? "testing.datasets" : props.pane === "suites" ? "testing.suites" : "test.scenarios");
+const placeholderKey = computed(() => props.pane === "api-cases" ? "testPresentation.searchApi" : props.pane === "suites" ? "testAssets.searchSuites" : props.pane === "datasets" ? "testAssets.searchDatasets" : "testing.search");
+const visibleCount = computed(() => props.pane === "api-cases"
+  ? modules.value.reduce((total, module) => total + module.apis.length, 0)
+  : props.pane === "scenario" ? visibleScenarios.value.length : visibleAssets.value.length);
+const loading = computed(() => isAssetPane.value && !!props.testing?.busy && !props.testing?.view);
+
 function sameApi(left: ApiLocator | null, right: ApiLocator): boolean {
   return !!left && localTreeNodeKey({ source: "local", kind: "api", locator: left }) === localTreeNodeKey({ source: "local", kind: "api", locator: right });
 }
@@ -77,16 +88,23 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
 <template>
   <aside class="test-side" data-testid="test-sidebar">
     <div class="side-head">
-      <h2>{{ t(pane === "api-cases" ? "nav.api" : pane === "datasets" ? "testing.datasets" : pane === "suites" ? "testing.suites" : "test.scenarios") }}</h2>
-      <button v-if="pane === 'datasets' || pane === 'suites'" class="new-asset" type="button" :disabled="!testingCurrent || testing?.readOnly"
-        @click="editAsset(() => pane === 'datasets' ? testing?.newDataset(t('testing.newDataset')) : testing?.newSuite(t('testing.newSuite')))">＋ {{ t('testPresentation.newAsset') }}</button>
+      <div class="side-heading">
+        <h2 class="side-label">{{ t(titleKey) }}</h2>
+        <span class="side-count" data-testid="test-side-count">{{ visibleCount }}</span>
+      </div>
+      <button v-if="isAssetPane" class="new-asset" type="button" :disabled="!testingCurrent || testing?.readOnly"
+        @click="editAsset(() => pane === 'datasets' ? testing?.newDataset(t('testing.newDataset')) : testing?.newSuite(t('testing.newSuite')))"><PlusOutlined /> {{ t('testPresentation.newAsset') }}</button>
     </div>
-    <div class="fixed-actions"><div class="search-field"><input ref="searchInput" v-model="search" :placeholder="t(pane === 'api-cases' ? 'testPresentation.searchApi' : pane === 'suites' ? 'testAssets.searchSuites' : pane === 'datasets' ? 'testAssets.searchDatasets' : 'testing.search')" :aria-label="t('testing.search')" /><button type="button" class="search-clear" data-testid="test-search-clear" :style="{ visibility: search ? 'visible' : 'hidden' }" :aria-label="t('testPresentation.clearSearch')" :title="t('testPresentation.clearSearch')" @click="clearSearch">×</button></div></div>
+    <div class="side-tools"><div class="search-field">
+      <SearchOutlined class="search-icon" />
+      <input ref="searchInput" v-model="search" :placeholder="t(placeholderKey)" :aria-label="t('testing.search')" />
+      <button type="button" class="search-clear" data-testid="test-search-clear" :style="{ visibility: search ? 'visible' : 'hidden' }" :aria-label="t('testPresentation.clearSearch')" :title="t('testPresentation.clearSearch')" @click="clearSearch"><CloseOutlined /></button>
+    </div></div>
 
     <div class="test-list" data-testid="test-navigation-list">
       <template v-if="pane === 'api-cases'">
         <div v-for="module in modules" :key="module.key" class="group-block">
-          <div class="group-name">⌄  {{ module.label }}</div>
+          <div class="group-name"><DownOutlined class="group-caret" /><span class="group-label">{{ module.label }}</span><span class="group-count">{{ module.apis.length }}</span></div>
           <a-tooltip v-for="a in module.apis" :key="a.key" :title="`${module.label} / ${a.path}`" :trigger="['hover', 'focus']" placement="right">
             <button type="button" class="api-item api-detail" :class="{ active: sameApi(activeApiLocator, a.locator) }"
               :title="`${module.label} / ${a.path}`"
@@ -103,24 +121,32 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
       <template v-else-if="pane === 'scenario'">
         <div v-for="w in visibleScenarios" :key="JSON.stringify(w.locator)" class="scenario-row" :data-testid="`test-scenario-${encodeURIComponent(JSON.stringify(w.locator))}`">
           <a-tooltip :title="w.name" :trigger="['hover', 'focus']" placement="right">
-            <span tabindex="0" class="scenario-name" :title="w.name">{{ w.name }}</span>
+            <span tabindex="0" class="scenario-name" :title="w.name"><DeploymentUnitOutlined class="scenario-icon" /><span class="scenario-text">{{ w.name }}</span></span>
           </a-tooltip>
           <a-tooltip :title="t('stress.workbench.title')">
-            <a-button size="small" type="text" data-testid="test-scenario-stress" @click.stop="emit('stress-workflow', w.locator)">{{ t("case.stress") }}</a-button>
+            <a-button size="small" type="text" class="row-action" data-testid="test-scenario-stress" @click.stop="emit('stress-workflow', w.locator)">{{ t("case.stress") }}</a-button>
           </a-tooltip>
-          <a-button size="small" type="text" :data-testid="`test-scenario-run-${encodeURIComponent(JSON.stringify(w.locator))}`" @click="emit('open-workflow', w.locator)">
+          <a-button size="small" type="text" class="row-action" :data-testid="`test-scenario-run-${encodeURIComponent(JSON.stringify(w.locator))}`" @click="emit('open-workflow', w.locator)">
             {{ t("case.run") }}
           </a-button>
         </div>
         <span v-if="visibleScenarios.length === 0" class="muted" data-testid="test-no-scenarios">{{ search ? t('testPresentation.noMatches') : t("test.noScenarios") }}</span>
       </template>
-      <template v-else-if="testingCurrent && testing">
-        <button v-for="item in assetRows.filter(item => matches(item.name))" :key="item.id" type="button" :title="item.name" class="api-item asset-entry"
-          :class="{active: selectedId === item.id}" :aria-current="selectedId === item.id ? 'true' : undefined" :data-asset-id="item.id"
-          @click="editAsset(() => testing!.select(pane === 'datasets' ? 'dataset' : 'suite', selectedId === item.id ? '' : item.id))">
-          <FileTextOutlined v-if="item.summary" /><span><strong>{{ item.name }}</strong><small v-if="item.summary">{{ item.summary }}</small></span>
-        </button>
-        <span v-if="!assetRows.some(item => matches(item.name))" class="muted">{{ t(search ? 'testPresentation.noMatches' : 'testPresentation.emptyAssets') }}</span>
+
+      <template v-else-if="isAssetPane">
+        <div v-if="loading" class="asset-skeleton" data-testid="test-assets-loading">
+          <div v-for="row in 4" :key="row" class="skeleton-line" :data-width="row % 2 ? '55%' : '80%'" />
+        </div>
+        <template v-else-if="testingCurrent && testing">
+          <button v-for="item in visibleAssets" :key="item.id" type="button" :title="item.name" class="api-item asset-entry"
+            :class="{active: selectedId === item.id}" :aria-current="selectedId === item.id ? 'true' : undefined" :data-asset-id="item.id"
+            @click="editAsset(() => testing!.select(pane === 'datasets' ? 'dataset' : 'suite', selectedId === item.id ? '' : item.id))">
+            <span class="asset-icon"><DatabaseOutlined v-if="pane === 'datasets'" /><FileTextOutlined v-else /></span>
+            <span class="asset-name">{{ item.name }}</span>
+            <span v-if="item.summary" class="asset-meta">{{ item.summary }}</span>
+          </button>
+        </template>
+        <span v-if="!loading && !visibleAssets.length" class="muted">{{ t(search ? 'testPresentation.noMatches' : 'testPresentation.emptyAssets') }}</span>
       </template>
     </div>
   </aside>
@@ -128,34 +154,86 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.test-side { box-sizing: border-box; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--border); border-radius: 7px; }
-.side-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 11px 12px; }
-.side-head h2 { margin: 0; font-size: 18px; line-height: 1.5; }
-.new-asset { padding: 2px 7px; color: var(--accent); }
-.fixed-actions { flex: none; padding: 0 12px 8px; }
-.search-field { position: relative; }
-.search-field input { width: 100%; padding-right: 28px; }
-.search-clear { position: absolute; right: 1px; top: 1px; bottom: 1px; padding: 0 8px; min-height: 0; border: 0; background: transparent; }
-.test-list { flex: 1; min-height: 0; overflow: auto; padding: 8px; scrollbar-color: var(--text-muted) var(--workbench-form-navigation); }
-.group-block { margin: 4px 0; }
-.group-block + .group-block { border-top: 1px solid var(--border); }
-.group-name { font-weight: 650; padding: 8px; overflow-wrap: anywhere; }
-.test-list .api-item { border:0; border-inline-start:4px solid transparent; display: block; width: 100%; text-align: start; border-color: transparent; padding: 6px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; }
-.test-list .api-item.active { background: var(--workbench-form-selected); border-inline-start: 4px solid var(--accent); color: var(--text); }
-.test-list .api-detail { display: flex; gap: 5px; align-items: center; border-inline-start: 3px solid transparent; }
-.api-detail.active { border-inline-start-color: var(--accent); }
-.api-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.test-list .asset-entry { display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--border); padding:7px 12px; border-radius:0; }
-.asset-entry.active { border-radius:5px; }
-.asset-entry span, .asset-entry strong { min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.asset-entry strong, .asset-entry small { display:block; }
-.asset-entry small { color:var(--text-muted); margin-top:2px; }
-.method { flex: 0 0 40px; border:1px solid color-mix(in srgb,currentColor 40%,transparent); border-radius:4px; background:color-mix(in srgb,currentColor 7%,transparent); text-align:center; font-size: 11px; font-weight: 600; color: var(--accent); }
-.method[data-method="GET"] { color: var(--accent); }
-.method[data-method="POST"] { color:var(--pass); }
-.method[data-method="DELETE"] { color: var(--fail); }
-.scenario-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px; border-radius: 6px; }
+/* 目录栏：白底 + 右侧分隔；标题行（11px 分组标签 + 计数）与工具条各占一行。 */
+.test-side {
+  box-sizing: border-box; min-width: 0; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column;
+  background: var(--workbench-directory);
+  border-right: 1px solid var(--border);
+}
+.side-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px 6px; }
+.side-heading { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.side-label { margin: 0; font-size: var(--font-size-xs); font-weight: 600; letter-spacing: .02em; color: var(--text-muted); }
+.side-count { font-size: var(--font-size-xs); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-muted); background: var(--subtle); border-radius: var(--radius-full); padding: 0 7px; line-height: 1.7; }
+.test-side .new-asset {
+  display: inline-flex; align-items: center; gap: 3px;
+  height: 24px; min-height: 24px; padding: 0 8px;
+  font-size: var(--font-size-sm); font-weight: 500;
+  color: var(--accent); background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); box-shadow: none;
+  transition: background var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
+}
+.test-side .new-asset:hover:not(:disabled) { background: var(--accent-weak); border-color: var(--accent-border); color: var(--accent); }
+.side-tools { flex: none; padding: 0 10px 8px; }
+.search-field { position: relative; display: flex; align-items: center; }
+.search-field .search-icon { position: absolute; inset-inline-start: 8px; font-size: 12px; color: var(--text-subtle); pointer-events: none; }
+.search-field input { width: 100%; padding-inline-start: 26px; padding-inline-end: 26px; font-size: var(--font-size-sm); }
+.search-field .search-clear {
+  position: absolute; inset-inline-end: 1px; top: 1px; bottom: 1px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; min-height: 0; padding: 0;
+  border: 0; border-radius: var(--radius-sm); background: transparent; box-shadow: none; color: var(--text-muted); font-size: 10px;
+}
+.search-field .search-clear:hover:not(:disabled) { background: var(--hover); border-color: transparent; color: var(--text); }
+.test-list { flex: 1; min-height: 0; overflow: auto; padding: 2px 6px 10px; scrollbar-color: var(--text-subtle) transparent; }
+.group-block { margin: 0 0 4px; }
+.group-block + .group-block { border-top: 1px solid var(--divider); padding-top: 4px; }
+.group-name { display: flex; align-items: center; gap: 5px; padding: 5px 6px; color: var(--text-muted); font-size: var(--font-size-xs); font-weight: 600; }
+.group-caret { flex: none; font-size: 9px; color: var(--text-subtle); }
+.group-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-count { flex: none; font-variant-numeric: tabular-nums; font-weight: 500; color: var(--text-subtle); }
+.test-side .api-item {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%; height: 30px; min-height: 30px; padding: 0 8px 0 5px;
+  border: 0; border-inline-start: 3px solid transparent;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: transparent; box-shadow: none;
+  color: var(--text); font-size: var(--font-size-md); text-align: start;
+  overflow: hidden; cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std);
+}
+.test-side .api-item:hover:not(:disabled) { background: var(--hover); border-color: transparent; color: var(--text); }
+.test-side .api-item.active { background: var(--accent-weak); border-inline-start-color: var(--accent); color: var(--accent); font-weight: 600; }
+.test-side .api-item.active:hover:not(:disabled) { background: var(--accent-weak); border-inline-start-color: var(--accent); color: var(--accent); }
+.api-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.method {
+  flex: none; min-width: 38px; padding: 0 4px;
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  text-align: center; font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; line-height: 16px;
+  color: var(--text-muted);
+}
+.method[data-method="GET"] { color: var(--workbench-method-get); }
+.method[data-method="POST"] { color: var(--workbench-method-post); }
+.method[data-method="PUT"] { color: var(--workbench-method-put); }
+.method[data-method="PATCH"] { color: var(--workbench-method-patch); }
+.method[data-method="DELETE"] { color: var(--workbench-method-delete); }
+.asset-icon { flex: none; display: inline-flex; font-size: 13px; color: var(--text-subtle); }
+.test-side .asset-entry.active .asset-icon { color: var(--accent); }
+.asset-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset-meta { flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
+.scenario-row { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 4px 0 5px; border-inline-start: 3px solid transparent; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .scenario-row:hover { background: var(--hover); }
-.scenario-name { flex: 1 1 80%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.muted { display: block; color: var(--text-muted); font-size: 12px; padding: 16px 8px; text-align: center; }
+.scenario-name { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-md); }
+.scenario-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scenario-icon { flex: none; font-size: 13px; color: var(--text-subtle); }
+/* 行内动作：默认隐藏，行悬停或键盘聚焦时出现 */
+.test-side .scenario-row .row-action { opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-std); }
+.test-side .scenario-row:hover .row-action, .test-side .scenario-row:focus-within .row-action { opacity: 1; pointer-events: auto; }
+.test-side .muted { display: block; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.6; padding: 14px 8px; text-align: center; }
+.test-side .asset-skeleton { display: flex; flex-direction: column; gap: 8px; padding: 8px 6px; }
+.test-side .asset-skeleton .skeleton-line { height: 11px; border-radius: var(--radius-xs); background: var(--subtle); animation: side-fade 1.2s var(--ease-std, ease) infinite; }
+@keyframes side-fade { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .test-side .asset-skeleton .skeleton-line { animation: none; } }
+@media (hover: none) { .test-side .scenario-row .row-action { opacity: 1; pointer-events: auto; } }
 </style>

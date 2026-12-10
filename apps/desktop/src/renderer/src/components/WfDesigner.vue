@@ -17,10 +17,8 @@ import {
   Button as AButton,
   Input as AInput,
   Select as ASelect,
-  Space as ASpace,
-  Tag as ATag,
 } from "ant-design-vue";
-import { DeleteOutlined } from "@ant-design/icons-vue";
+import { ArrowLeftOutlined, DeleteOutlined, DeploymentUnitOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import type { EvidenceIdentity, JsonValue, NodeState, WorkflowNode, WorkflowStatus, WorkflowV2 } from "@apicc/core";
 import { JsonValueSchema } from "@apicc/core/schema";
 import type { WorkflowSummary } from "../../../shared/types.js";
@@ -394,9 +392,11 @@ const flowNodes = computed(() => {
     apiIds: index?.apiIds ?? new Set<string>(),
     nodeStates: nodeStates.value,
   });
-  // 名称预注入契约：画布节点不做查找，apiName/caseName 在此解析进 data
+  // 名称预注入契约：画布节点不做查找，apiName/caseName 在此解析进 data；
+  // selected 仅为画布选中反馈（与属性面板同一 store 选中态，不改任何数据）。
   return nodes.map((n) => ({
     ...n,
+    selected: n.id === selectedNodeId.value,
     data: {
       ...n.data,
       apiName: (() => {
@@ -427,7 +427,12 @@ function conditionSummary(condition?: string): string {
 const flowEdges = computed(() => {
   const w = wf.value;
   if (!w) return [];
-  return toFlowElements(w).edges.map((e) => ({ ...e, label: conditionSummary(e.data.condition) }));
+  return toFlowElements(w).edges.map((e) => ({
+    ...e,
+    label: conditionSummary(e.data.condition),
+    selected: e.id === selectedEdgeId.value,
+    class: edgeIssueIds.value.has(e.id) ? "wf-edge-issue" : undefined,
+  }));
 });
 
 const selectedNodeData = computed(() =>
@@ -466,6 +471,17 @@ const draftFindings = computed(() => {
     });
   }
   return findings;
+});
+/** 画布连线错误态（纯展示）：复用草稿诊断里指向出边的结论，标红该节点的出边。 */
+const edgeIssueIds = computed(() => {
+  const ids = new Set<string>();
+  const workflow = wf.value;
+  if (!workflow) return ids;
+  for (const finding of draftFindings.value) {
+    if (!finding.nodeId || !finding.field.startsWith('edges')) continue;
+    for (const edge of workflow.edges) if (edge.from === finding.nodeId) ids.add(edge.id);
+  }
+  return ids;
 });
 const selectedEdgeData = computed(() =>
   selectedEdgeId.value ? (flowEdges.value.find((e) => e.id === selectedEdgeId.value)?.data ?? null) : null,
@@ -563,7 +579,7 @@ function onEdgesChange(changes: EdgeChange[]) {
   }
 }
 
-/** 画布边路径（#edge-wfEdge 插槽）：默认贝塞尔 + 条件摘要标签。 */
+/** 画布边路径（#edge-wfEdge 插槽）：默认贝塞尔 + 条件摘要标签 + 方向箭头。 */
 function edgeGeom(p: { sourceX: number; sourceY: number; targetX: number; targetY: number }) {
   const [path, labelX, labelY] = getBezierPath({
     sourceX: p.sourceX,
@@ -580,16 +596,17 @@ const lifecycleLocked = computed(
 );
 /** dirty 提示（原生 title，禁用态仍可见）；非 dirty 不出提示。 */
 const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : undefined));
-
-const statusColors: Record<WorkflowStatus, string> = { draft: "", published: "blue", enabled: "green" };
 </script>
 
 <template>
   <div class="wf-designer" data-testid="wf-designer">
-    <div v-if="design.running && (!wf || design.activeRun?.epoch !== design.loadEpoch)" class="wf-inflight" data-testid="wf-background-run"><span>{{ design.activeRun?.locator.workflowId }} · {{ t(design.stopping ? 'wf.control.stopping' : 'wf.run') }}</span><button type="button" :disabled="design.stopping" @click="stop">{{ t('wf.control.stop') }}</button></div>
+    <div v-if="design.running && (!wf || design.activeRun?.epoch !== design.loadEpoch)" class="wf-inflight" data-testid="wf-background-run">
+      <span class="wf-inflight-text">{{ design.activeRun?.locator.workflowId }} · {{ t(design.stopping ? 'wf.control.stopping' : 'wf.run') }}</span>
+      <button type="button" class="wf-ghost" :disabled="design.stopping" @click="stop">{{ t('wf.control.stop') }}</button>
+    </div>
     <!-- 未选工作流：空态 + 列表入口（项目内工作流的新建与打开） -->
     <div v-if="!wf" class="wf-empty" data-testid="wf-empty">
-      <p v-if="design.positionUnavailable" role="status">{{ t("workbenchPosition.unavailable") }}</p>
+      <p v-if="design.positionUnavailable" role="status" class="wf-issue">{{ t("workbenchPosition.unavailable") }}</p>
       <EmptyState :text="t('wf.empty')" />
       <div class="wf-create">
         <select v-model="createVersion" data-testid="wf-create-version" :disabled="workspace.readOnly" :aria-label="t('wf.control.version')"><option :value="2">{{ t('wf.control.v2') }}</option><option :value="1">{{ t('wf.control.v1') }}</option></select>
@@ -601,113 +618,133 @@ const statusColors: Record<WorkflowStatus, string> = { draft: "", published: "bl
           :disabled="workspace.readOnly"
           @press-enter="createAndOpen"
         />
-        <a-button data-testid="wf-new-create" :disabled="workspace.readOnly || !newName.trim()" @click="createAndOpen">
+        <a-button type="primary" data-testid="wf-new-create" :disabled="workspace.readOnly || !newName.trim()" @click="createAndOpen">
           {{ t("wf.create") }}
         </a-button>
       </div>
-      <ul class="wf-items">
+      <ul v-if="wfList.items.length" class="wf-items">
         <!-- 行内悬停动作钮（审查 I3 删除）：li 承载 hover 显隐，按钮不嵌套在打开列表项内 -->
         <li v-for="item in wfList.items" :key="item.id" class="wf-item-row">
-          <button class="wf-item" data-testid="wf-list-item" :data-id="item.id" :title="item.name" @click="selectWorkflow(item.locator)">
+          <button type="button" class="wf-item" data-testid="wf-list-item" :data-id="item.id" :title="item.name" @click="selectWorkflow(item.locator)">
             <span class="wf-item-name">{{ item.name }}</span>
-            <a-tag :color="statusColors[item.status]" class="wf-item-status">{{ t(`wf.status.${item.status}`) }}</a-tag>
+            <span class="pill" :class="'is-' + item.status">{{ t(`wf.status.${item.status}`) }}</span>
           </button>
           <span class="wf-item-actions">
-            <button class="wf-item-act danger" data-testid="wf-item-delete" :data-id="item.id" :title="`${t('wf.delete')} ${item.name}`" :aria-label="`${t('wf.delete')} ${item.name}`" :disabled="workspace.readOnly" @click="askDelete(item)">
+            <button type="button" class="wf-item-act" data-testid="wf-item-delete" :data-id="item.id" :title="`${t('wf.delete')} ${item.name}`" :aria-label="`${t('wf.delete')} ${item.name}`" :disabled="workspace.readOnly" @click="askDelete(item)">
               <DeleteOutlined aria-hidden="true" />
             </button>
           </span>
         </li>
       </ul>
-      <p v-if="wfList.items.length === 0" class="wf-list-empty">{{ t("wf.listEmpty") }}</p>
+      <p v-else class="wf-list-empty">{{ t("wf.listEmpty") }}</p>
     </div>
 
     <template v-else>
-      <!-- 顶栏：名称 + 状态 + dirty 圆点 + 返回列表 + 节点操作 + 保存 + 生命周期 + 运行门控 -->
+      <!-- 顶栏：名称 + 状态 + 未保存 + 返回列表 + 节点操作 + 保存 + 生命周期 + 运行门控 -->
       <div class="wf-topbar" data-testid="wf-topbar">
-        <span class="wf-title" data-testid="wf-title" :title="wf.name">{{ wf.name }}</span>
-        <a-tag :color="statusColors[wf.status]" data-testid="wf-status">{{ t(`wf.status.${wf.status}`) }}</a-tag>
-        <span v-if="design.dirty" class="wf-dirty" data-testid="wf-dirty" :title="t('wf.unsaved')">●</span>
-        <a-button size="small" data-testid="wf-back-to-list" @click="backToList">{{ t("wf.backToList") }}</a-button>
-        <a-space class="wf-actions">
-          <template v-if="wf.executionVersion === 2"><select v-model="nodeKind" data-testid="wf-kind-select" :disabled="workspace.readOnly" :aria-label="t('wf.control.nodeKind')"><option v-for="kind in kinds" :key="kind" :value="kind">{{ t(`wf.control.kinds.${kind}`) }}</option></select><a-button size="small" data-testid="wf-add-node" :disabled="workspace.readOnly" @click="addNode(nodeKind)">{{ t('wf.control.addNode') }}</a-button></template>
-          <template v-else><a-button size="small" data-testid="wf-add-request" :disabled="workspace.readOnly" @click="addNode('request')">{{ t("wf.addRequest") }}</a-button>
-          <a-button size="small" data-testid="wf-add-noop" :disabled="workspace.readOnly" @click="addNode('noop')">{{ t("wf.addNoop") }}</a-button></template>
-          <a-button size="small" type="primary" data-testid="wf-save" :loading="design.saving"
-            :disabled="workspace.readOnly || workspace.hasPendingDiskRefresh?.() || !!design.diskConflict" @click="save">
-            {{ t("wf.save") }}
-          </a-button>
+        <div class="wf-identity">
+          <button type="button" class="wf-back" data-testid="wf-back-to-list" @click="backToList">
+            <ArrowLeftOutlined aria-hidden="true" />
+            {{ t("wf.backToList") }}
+          </button>
+          <span class="wf-title" data-testid="wf-title" :title="wf.name">{{ wf.name }}</span>
+          <span class="pill" :class="'is-' + wf.status" data-testid="wf-status">{{ t(`wf.status.${wf.status}`) }}</span>
+          <span v-if="design.dirty" class="pill is-warn" data-testid="wf-dirty" :title="t('wf.unsaved')">{{ t("wf.unsaved") }}</span>
+          <span v-if="workspace.readOnly" class="pill is-warn">{{ t("workspace.readonlyBadge") }}</span>
+        </div>
+        <div class="wf-actions">
+          <div class="wf-group">
+            <template v-if="wf.executionVersion === 2"><select v-model="nodeKind" class="wf-kind-select" data-testid="wf-kind-select" :disabled="workspace.readOnly" :aria-label="t('wf.control.nodeKind')"><option v-for="kind in kinds" :key="kind" :value="kind">{{ t(`wf.control.kinds.${kind}`) }}</option></select><a-button size="small" data-testid="wf-add-node" :disabled="workspace.readOnly" @click="addNode(nodeKind)">{{ t('wf.control.addNode') }}</a-button></template>
+            <template v-else><a-button size="small" data-testid="wf-add-request" :disabled="workspace.readOnly" @click="addNode('request')">{{ t("wf.addRequest") }}</a-button>
+            <a-button size="small" data-testid="wf-add-noop" :disabled="workspace.readOnly" @click="addNode('noop')">{{ t("wf.addNoop") }}</a-button></template>
+          </div>
+          <span class="wf-sep" aria-hidden="true"></span>
+          <div class="wf-group">
+            <a-button size="small" type="primary" data-testid="wf-save" :loading="design.saving"
+              :disabled="workspace.readOnly || workspace.hasPendingDiskRefresh?.() || !!design.diskConflict" @click="save">
+              {{ t("wf.save") }}
+            </a-button>
+          </div>
+          <span class="wf-sep" aria-hidden="true"></span>
           <!-- 生命周期组：可用性随 status；dirty/在途时全组禁用（title 仅 dirty 时提示先保存） -->
-          <a-button
-            size="small"
-            data-testid="wf-publish"
-            :disabled="workspace.readOnly || lifecycleLocked || wf.status !== 'draft'"
-            :loading="pendingAction === 'publish'"
-            :title="dirtyHint"
-            @click="changeStatus('publish')"
-          >
-            {{ t("wf.publish") }}
-          </a-button>
-          <a-button
-            size="small"
-            data-testid="wf-enable"
-            :disabled="workspace.readOnly || lifecycleLocked || wf.status !== 'published'"
-            :loading="pendingAction === 'enable'"
-            :title="dirtyHint"
-            @click="changeStatus('enable')"
-          >
-            {{ t("wf.enable") }}
-          </a-button>
-          <a-button
-            size="small"
-            data-testid="wf-retract"
-            :disabled="workspace.readOnly || lifecycleLocked || wf.status !== 'enabled'"
-            :loading="pendingAction === 'retract'"
-            :title="dirtyHint"
-            @click="changeStatus('retract')"
-          >
-            {{ t("wf.retract") }}
-          </a-button>
+          <div class="wf-group">
+            <a-button
+              size="small"
+              data-testid="wf-publish"
+              :disabled="workspace.readOnly || lifecycleLocked || wf.status !== 'draft'"
+              :loading="pendingAction === 'publish'"
+              :title="dirtyHint"
+              @click="changeStatus('publish')"
+            >
+              {{ t("wf.publish") }}
+            </a-button>
+            <a-button
+              size="small"
+              data-testid="wf-enable"
+              :disabled="workspace.readOnly || lifecycleLocked || wf.status !== 'published'"
+              :loading="pendingAction === 'enable'"
+              :title="dirtyHint"
+              @click="changeStatus('enable')"
+            >
+              {{ t("wf.enable") }}
+            </a-button>
+            <a-button
+              size="small"
+              data-testid="wf-retract"
+              :disabled="workspace.readOnly || lifecycleLocked || wf.status !== 'enabled'"
+              :loading="pendingAction === 'retract'"
+              :title="dirtyHint"
+              @click="changeStatus('retract')"
+            >
+              {{ t("wf.retract") }}
+            </a-button>
+          </div>
+          <span class="wf-sep" aria-hidden="true"></span>
           <!-- 运行接线（任务 7）：draft 禁用并提示先发布；环境按名称引用（首项=不传 envName） -->
-          <a-select
-            v-if="!externalRun && !projectEnvironment"
-            v-model:value="runEnv"
-            class="wf-run-env"
-            size="small"
-            :options="runEnvOptions"
-            data-testid="wf-run-env"
-          />
-          <span v-else-if="externalRun" class="hint" data-testid="wf-online-environment">{{ t('onlineExecution.workflowEnvironmentSource') }}</span>
-          <span v-if="externalRunIssue || effectiveEnvironment.problem" role="status">{{ externalRunIssue || effectiveEnvironment.problem }}</span>
-          <a-button
-            size="small"
-            data-testid="wf-run"
-            :disabled="!!externalRunIssue || !!effectiveEnvironment.problem || wf.status === 'draft' || design.dirty || design.saving || design.running || Object.keys(inputErrors).length > 0"
-            :loading="design.running"
-            :title="wf.status === 'draft' ? t('wf.runDraftDisabled') : undefined"
-            @click="onRun"
-          >
-            {{ t("wf.run") }}
-          </a-button>
-          <a-button v-if="design.running" size="small" data-testid="wf-stop" :disabled="design.stopping" @click="stop">{{ t(design.stopping ? 'wf.control.stopping' : 'wf.control.stop') }}</a-button>
-          <a-button size="small" data-testid="wf-stress" :disabled="design.dirty || design.saving || !design.locator" @click="design.locator && emit('stress-workflow', { ...design.locator })">{{ t('case.stress') }}</a-button>
-          <!-- 「结果」：运行结果就绪后可打开结果抽屉（运行完成亦会自动打开） -->
-          <a-button
-            size="small"
-            data-testid="wf-results"
-            :disabled="!design.runResult"
-            @click="resultOpen = true"
-          >
-            {{ t("wf.results") }}
-          </a-button>
-          <a-button v-if="record" size="small" data-testid="wf-open-record" @click="emit('open-run-record', record)">{{ launchLabel("inspect") }}</a-button>
-        </a-space>
+          <div class="wf-group">
+            <a-select
+              v-if="!externalRun && !projectEnvironment"
+              v-model:value="runEnv"
+              class="wf-run-env"
+              size="small"
+              :options="runEnvOptions"
+              data-testid="wf-run-env"
+            />
+            <span v-else-if="externalRun" class="wf-hint" data-testid="wf-online-environment">{{ t('onlineExecution.workflowEnvironmentSource') }}</span>
+            <a-button
+              size="small"
+              data-testid="wf-run"
+              :disabled="!!externalRunIssue || !!effectiveEnvironment.problem || wf.status === 'draft' || design.dirty || design.saving || design.running || Object.keys(inputErrors).length > 0"
+              :loading="design.running"
+              :title="wf.status === 'draft' ? t('wf.runDraftDisabled') : undefined"
+              @click="onRun"
+            >
+              {{ t("wf.run") }}
+            </a-button>
+            <a-button v-if="design.running" size="small" data-testid="wf-stop" :disabled="design.stopping" @click="stop">{{ t(design.stopping ? 'wf.control.stopping' : 'wf.control.stop') }}</a-button>
+            <a-button size="small" data-testid="wf-stress" :disabled="design.dirty || design.saving || !design.locator" @click="design.locator && emit('stress-workflow', { ...design.locator })">{{ t('case.stress') }}</a-button>
+            <!-- 「结果」：运行结果就绪后可打开结果抽屉（运行完成亦会自动打开） -->
+            <a-button
+              size="small"
+              data-testid="wf-results"
+              :disabled="!design.runResult"
+              @click="resultOpen = true"
+            >
+              {{ t("wf.results") }}
+            </a-button>
+            <a-button v-if="record" size="small" data-testid="wf-open-record" @click="emit('open-run-record', record)">{{ launchLabel("inspect") }}</a-button>
+          </div>
+        </div>
+        <p v-if="externalRunIssue || effectiveEnvironment.problem" role="status" class="wf-issue wf-issue-bar">{{ externalRunIssue || effectiveEnvironment.problem }}</p>
       </div>
       <details v-if="wf.executionVersion === 2 && Object.keys(wf.inputs).length" class="wf-run-inputs" data-testid="wf-run-inputs">
-        <summary>{{ t('wf.control.runInputs') }}</summary><label v-for="(definition, name) in wf.inputs" :key="name">{{ name }}{{ definition.required ? ' *' : '' }}<input :value="Object.hasOwn(runInputs, name) ? JSON.stringify(runInputs[name]) : ''" :placeholder="definition.default === undefined ? t('wf.control.jsonValue') : JSON.stringify(definition.default)" :disabled="design.running" @change="setRunInput(name, $event)" /><span v-if="Object.hasOwn(inputErrors, name)" role="alert">{{ inputErrors[name] }}</span></label>
+        <summary>{{ t('wf.control.runInputs') }}</summary>
+        <div class="wf-run-input-grid">
+          <label v-for="(definition, name) in wf.inputs" :key="name" class="wf-run-input">{{ name }}<span v-if="definition.required" class="wf-required" aria-hidden="true"> *</span><input :value="Object.hasOwn(runInputs, name) ? JSON.stringify(runInputs[name]) : ''" :placeholder="definition.default === undefined ? t('wf.control.jsonValue') : JSON.stringify(definition.default)" :disabled="design.running" @change="setRunInput(name, $event)" /><span v-if="Object.hasOwn(inputErrors, name)" role="alert" class="wf-run-input-error">{{ inputErrors[name] }}</span></label>
+        </div>
       </details>
       <p v-if="wf.executionVersion !== 2" class="wf-version-hint">{{ t('wf.control.legacyHint') }}</p>
-      <details v-if="draftFindings.length" class="wf-draft-findings" data-testid="wf-draft-findings"><summary>{{ t('wf.control.findings') }} · {{ draftFindings.length }}</summary><ul><li v-for="(finding, index) in draftFindings" :key="index"><button v-if="finding.nodeId" type="button" @click="selectedNodeId = finding.nodeId; selectedEdgeId = null">{{ finding.nodeId }}</button> · {{ finding.field }} · {{ finding.message }}</li></ul></details>
+      <details v-if="draftFindings.length" class="wf-draft-findings" data-testid="wf-draft-findings"><summary>{{ t('wf.control.findings') }} · {{ draftFindings.length }}</summary><ul><li v-for="(finding, index) in draftFindings" :key="index"><button v-if="finding.nodeId" type="button" class="wf-finding-node" @click="selectedNodeId = finding.nodeId; selectedEdgeId = null">{{ finding.nodeId }}</button><span class="wf-finding-field">{{ finding.field }}</span><span>{{ finding.message }}</span></li></ul></details>
 
       <!-- 启用校验错误（set-status 返回 errors 非空）：逐条展示，可关闭（store.dismissValidation） -->
       <a-alert
@@ -750,22 +787,33 @@ const statusColors: Record<WorkflowStatus, string> = { draft: "", published: "bl
               <WfNode :data="nodeProps.data" />
             </template>
             <template #edge-wfEdge="edgeProps">
+              <defs>
+                <marker :id="'wf-arrow-' + edgeProps.id" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" class="wf-edge-arrow" />
+                </marker>
+              </defs>
               <BaseEdge
                 :id="edgeProps.id"
                 :path="edgeGeom(edgeProps).path"
                 :label-x="edgeGeom(edgeProps).labelX"
                 :label-y="edgeGeom(edgeProps).labelY"
                 :label="edgeProps.label"
+                :marker-end="'url(#wf-arrow-' + edgeProps.id + ')'"
                 label-show-bg
               />
             </template>
           </VueFlow>
           <div v-if="flowNodes.length === 0" class="wf-canvas-empty" data-testid="wf-canvas-empty">
-            {{ t("wf.canvasEmpty") }}
+            <DeploymentUnitOutlined class="wf-canvas-empty-icon" aria-hidden="true" />
+            <p>{{ t("wf.canvasEmpty") }}</p>
+            <button v-if="!workspace.readOnly" type="button" class="wf-canvas-empty-action" @click="addNode(wf.executionVersion === 2 ? nodeKind : 'request')">
+              <PlusOutlined aria-hidden="true" />
+              {{ wf.executionVersion === 2 ? t('wf.control.addNode') : t('wf.addRequest') }}
+            </button>
           </div>
         </div>
 
-        <!-- 右侧属性面板（280px） -->
+        <!-- 右侧属性面板（310px） -->
         <aside class="wf-panel" data-testid="wf-panel">
           <div class="wf-property-interaction" :inert="workspace.readOnly" :aria-disabled="workspace.readOnly">
             <WfPropertyPanel
@@ -782,7 +830,7 @@ const statusColors: Record<WorkflowStatus, string> = { draft: "", published: "bl
               @navigate="openReference"
             />
           </div>
-          <div v-if="workspace.readOnly && selectedReferences.length" class="wf-readonly-references"><button v-for="(id, index) in selectedReferences" :key="index" type="button" @click="openReference(id)">{{ t('wf.control.openReference') }} · {{ workflowOptions.find(item => item.id === id)?.name ?? id }}</button></div>
+          <div v-if="workspace.readOnly && selectedReferences.length" class="wf-readonly-references"><button v-for="(id, index) in selectedReferences" :key="index" type="button" class="wf-ghost" @click="openReference(id)">{{ t('wf.control.openReference') }} · {{ workflowOptions.find(item => item.id === id)?.name ?? id }}</button></div>
         </aside>
       </div>
 
@@ -805,11 +853,217 @@ const statusColors: Record<WorkflowStatus, string> = { draft: "", published: "bl
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.wf-designer { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; container-type: inline-size; background: var(--bg); color: var(--text); font-size: 13px; }
-.wf-inflight { flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--active-weak); overflow-wrap: anywhere; }
-.wf-empty { display: flex; flex-direction: column; gap: 16px; padding: 20px; overflow: auto; }.wf-create { display: flex; flex-wrap: wrap; gap: 8px; max-width: 720px; }.wf-new-name { flex: 1 1 180px; min-width: 0; }.wf-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }.wf-item-row { display: flex; align-items: center; gap: 8px; max-width: 720px; min-width: 0; }.wf-item-row .wf-item { flex: 1; min-width: 0; }.wf-item-actions { display: inline-flex; flex: none; opacity: 0; }.wf-item-row:hover .wf-item-actions, .wf-item-row:focus-within .wf-item-actions { opacity: 1; }.wf-item-act.danger { color: var(--fail); }.wf-item-act { width: 34px; padding: 6px; }.wf-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; box-shadow: var(--panel-shadow); }.wf-item-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }.wf-item-status { margin-right: 0; flex: none; }.wf-list-empty { color: var(--text-muted); }
-.wf-topbar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap; max-height: 36vh; overflow: auto; box-sizing: border-box; }.wf-title { font-weight: 600; font-size: 15px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.wf-dirty { color: var(--accent); }.wf-actions { margin-left: auto; flex-wrap: wrap; min-width: 0; max-width: 100%; }.wf-actions :deep(.ant-space-item) { max-width: 100%; }.wf-run-inputs { max-height: 18vh; overflow: auto; padding: 4px 16px; flex-shrink: 0; background: var(--subtle); }.wf-run-inputs label { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }.wf-version-hint { margin: 6px 16px; font-size: 12px; color: var(--text-muted); }.wf-draft-findings { max-height: 16vh; overflow: auto; flex-shrink: 0; padding: 4px 16px; font-size: 12px; overflow-wrap: anywhere; }.wf-readonly-references { display: flex; flex-direction: column; gap: 8px; padding: 12px; }.wf-run-env { width: 140px; }.wf-errors { margin: 8px 16px 0; max-height: 20vh; overflow: auto; flex: none; }.wf-errors-title { font-weight: 600; }.wf-error-list { margin: 4px 0 0; padding-left: 18px; }.wf-error-list li { overflow-wrap: anywhere; }
-.wf-body { display: flex; flex: 1; min-height: 0; min-width: 0; }.wf-canvas-wrap { position: relative; flex: 1; min-width: 0; background-color: var(--panel); background-image: radial-gradient(var(--border) 1px, transparent 1px); background-size: 20px 20px; }.wf-canvas-wrap :deep(.vue-flow) { width: 100%; height: 100%; }.wf-canvas-wrap :deep(.vue-flow__edge-textbg) { fill: var(--bg); }.wf-canvas-wrap :deep(.vue-flow__edge-text) { fill: var(--text); }.wf-canvas-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-muted); padding: 16px; pointer-events: none; }.wf-panel { width: 310px; flex: 0 0 310px; min-width: 0; border-left: 1px solid var(--border); overflow: auto; background: var(--bg); }.wf-property-interaction { width: 100%; }
-@container (max-width: 760px) { .wf-body { flex-direction: column; overflow: auto; }.wf-canvas-wrap { flex: 1 0 240px; min-height: 240px; }.wf-panel { width: auto; flex: 0 0 auto; overflow: visible; border-left: 0; border-top: 1px solid var(--border); }.wf-actions { margin-left: 0; } }
+.wf-designer { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; container-type: inline-size; background: var(--workbench-background); color: var(--text); font-size: 13px; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 9px;
+  border-radius: var(--radius-full);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.pill.is-published { background: var(--info-weak); color: var(--info); }
+.pill.is-enabled { background: var(--pass-weak); color: var(--pass); }
+.pill.is-warn { background: var(--warn-weak); color: var(--warn); }
+.wf-inflight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--info-border);
+  background: var(--info-weak);
+  overflow-wrap: anywhere;
+}
+.wf-inflight-text { font-size: 12px; }
+.wf-issue { margin: 0; color: var(--fail); font-size: 12px; overflow-wrap: anywhere; }
+.wf-issue-bar { flex: 1 0 100%; }
+.wf-hint { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.wf-empty { display: flex; flex-direction: column; gap: 16px; padding: 20px; overflow: auto; }
+.wf-create { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 720px; }
+.wf-new-name { flex: 1 1 180px; min-width: 0; }
+.wf-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-width: 720px; }
+.wf-item-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.wf-designer .wf-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+  text-align: left;
+  transition: border-color var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std);
+}
+.wf-designer .wf-item:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-weak); }
+.wf-item-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wf-item-actions { display: inline-flex; flex: none; opacity: 0; }
+.wf-item-row:hover .wf-item-actions, .wf-item-row:focus-within .wf-item-actions { opacity: 1; }
+.wf-designer .wf-item-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--fail);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std);
+}
+.wf-designer .wf-item-act:hover:not(:disabled) { border-color: var(--fail-border); background: var(--fail-weak); }
+.wf-list-empty { margin: 0; color: var(--text-muted); }
+.wf-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  max-height: 36vh;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.wf-identity { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; }
+.wf-title { font-weight: 600; font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-designer .wf-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
+}
+.wf-designer .wf-back:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.wf-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; min-width: 0; max-width: 100%; }
+.wf-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.wf-sep { flex: none; width: 1px; align-self: stretch; min-height: 18px; background: var(--divider); }
+.wf-kind-select { width: auto; min-width: 96px; }
+.wf-run-env { width: 140px; }
+.wf-run-inputs { flex-shrink: 0; max-height: 18vh; overflow: auto; padding: 6px 12px; border-bottom: 1px solid var(--divider); background: var(--subtle); }
+.wf-run-input-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px 12px; padding: 6px 0 2px; }
+.wf-run-input { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.wf-required { color: var(--fail); }
+.wf-run-input-error { color: var(--fail); font-size: 12px; }
+.wf-version-hint { margin: 6px 12px; font-size: 12px; color: var(--text-muted); }
+.wf-draft-findings { flex-shrink: 0; max-height: 16vh; overflow: auto; padding: 6px 12px; border-bottom: 1px solid var(--divider); font-size: 12px; overflow-wrap: anywhere; }
+.wf-draft-findings ul { margin: 6px 0 2px; padding-left: 18px; }
+.wf-draft-findings li { margin: 2px 0; line-height: 1.6; }
+.wf-designer .wf-finding-node {
+  min-height: 22px;
+  margin-inline-end: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  box-shadow: none;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+.wf-finding-field { margin-inline-end: 6px; color: var(--text-subtle); font-family: var(--font-mono); font-size: 11px; }
+.wf-errors { flex: none; max-height: 20vh; overflow: auto; margin: 8px 12px 0; }
+.wf-errors-title { font-weight: 600; }
+.wf-error-list { margin: 4px 0 0; padding-left: 18px; }
+.wf-error-list li { overflow-wrap: anywhere; }
+.wf-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.wf-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background-color: var(--panel);
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.wf-canvas-wrap :deep(.vue-flow) { width: 100%; height: 100%; }
+.wf-canvas-wrap :deep(.vue-flow__node:hover .wf-node) { border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
+.wf-canvas-wrap :deep(.vue-flow__node.selected .wf-node) { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring), var(--shadow-sm); }
+.wf-canvas-wrap :deep(.vue-flow__node:focus-visible .wf-node) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wf-canvas-wrap :deep(.vue-flow__edge-path) { stroke: var(--border-strong); stroke-width: 1.5px; transition: stroke var(--dur-fast) var(--ease-std); }
+.wf-canvas-wrap :deep(.vue-flow__edge:hover .vue-flow__edge-path),
+.wf-canvas-wrap :deep(.vue-flow__edge.selected .vue-flow__edge-path) { stroke: var(--accent); stroke-width: 2px; }
+.wf-canvas-wrap :deep(.vue-flow__edge.wf-edge-issue .vue-flow__edge-path) { stroke: var(--fail); stroke-dasharray: 5 4; }
+.wf-canvas-wrap :deep(.wf-edge-arrow) { fill: var(--border-strong); transition: fill var(--dur-fast) var(--ease-std); }
+.wf-canvas-wrap :deep(.vue-flow__edge:hover .wf-edge-arrow),
+.wf-canvas-wrap :deep(.vue-flow__edge.selected .wf-edge-arrow) { fill: var(--accent); }
+.wf-canvas-wrap :deep(.vue-flow__edge.wf-edge-issue .wf-edge-arrow) { fill: var(--fail); }
+.wf-canvas-wrap :deep(.vue-flow__connection-path) { stroke: var(--accent); stroke-width: 1.5px; stroke-dasharray: 4 4; }
+.wf-canvas-wrap :deep(.vue-flow__edge-textbg) { fill: var(--bg); stroke: var(--border); }
+.wf-canvas-wrap :deep(.vue-flow__edge-text) { fill: var(--text-muted); font-size: 11px; }
+.wf-canvas-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+.wf-canvas-empty p { margin: 0; font-size: 13px; }
+.wf-canvas-empty-icon { color: var(--text-subtle); font-size: 24px; }
+.wf-designer .wf-canvas-empty-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+  color: var(--accent);
+  font-size: 12px;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std);
+}
+.wf-designer .wf-canvas-empty-action:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-weak); }
+.wf-panel { width: 310px; flex: 0 0 310px; min-width: 0; border-left: 1px solid var(--border); overflow: auto; background: var(--bg); }
+.wf-property-interaction { width: 100%; }
+.wf-readonly-references { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-top: 1px solid var(--divider); }
+.wf-designer .wf-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
+}
+.wf-designer .wf-ghost:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-weak); color: var(--accent); }
+@container (max-width: 760px) { .wf-body { flex-direction: column; overflow: auto; } .wf-canvas-wrap { flex: 1 0 240px; min-height: 240px; } .wf-panel { width: auto; flex: 0 0 auto; overflow: visible; border-left: 0; border-top: 1px solid var(--border); } .wf-actions { margin-inline-start: 0; } }
 @media (hover: none) { .wf-item-actions { opacity: 1; } }
 </style>

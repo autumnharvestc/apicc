@@ -1,25 +1,304 @@
-/* Imported with <style scoped>: controls belong to the importing component,
-   not to nested editors, report viewers or Ant Design components. */
-button, input, select, textarea { font: inherit; color: var(--text); box-sizing: border-box; }
-button { border: 1px solid var(--border); background: var(--bg); border-radius: var(--control-radius); padding: 6px 12px; min-height: 32px; cursor: pointer; line-height: 1.4; max-width: 100%; }
-button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--active-weak); }
-button:disabled { opacity: .5; cursor: not-allowed; }
-input:not([type=checkbox]):not([type=radio]), select, textarea { min-width: 0; max-width: 100%; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--bg); padding: 6px 9px; line-height: 1.5; }
-input[type=checkbox], input[type=radio] { accent-color: var(--accent); flex: none; }
-input:disabled, select:disabled, textarea:disabled { color: var(--text-muted); background: var(--panel); }
-fieldset { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin: 14px 0; }
-legend { font-weight: 600; padding: 0 6px; }
-summary { cursor: pointer; color: var(--accent); padding: 6px 0; overflow-wrap: anywhere; }
-h2, h3, h4 { color: var(--text); line-height: 1.45; overflow-wrap: anywhere; }
-h2 { font-size: 19px; margin: 0 0 14px; } h3 { font-size: 15px; margin: 0 0 12px; } h4 { font-size: 14px; margin: 12px 0 8px; }
-p { line-height: 1.65; overflow-wrap: anywhere; }
-dt { color: var(--text-muted); }
-dd, code { overflow-wrap: anywhere; }
-table { border-collapse: collapse; width: 100%; font-size: 13px; }
-th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
-th { background: var(--subtle); font-weight: 600; white-space: nowrap; overflow-wrap: normal; }
-tbody tr:hover { background: var(--hover); }
-[role=alert] { color: var(--fail); border-left: 3px solid var(--fail); padding: 8px 12px; background: var(--subtle); }
-.table-scroll { max-width: 100%; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
-.online-surface { color: var(--text); font-size: 13px; box-sizing: border-box; }
-.empty-state { padding: 24px 16px; color: var(--text-muted); text-align: center; background: var(--subtle); border: 1px dashed var(--border); border-radius: 8px; }
+/* ==========================================================================
+   在线模块共享控件基线（front-rebuild）
+   由 online/* 组件以 <style scoped src="../../styles/online-controls.css"> 引入，
+   只消费 theme.css 的语义令牌。原有选择器全部保留（存量组件无需改引用），
+   新增的是可选的徽标 / 分区标题 / 原始数据类。
+   ========================================================================== */
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--text);
+  box-sizing: border-box;
+}
+
+button {
+  border: 1px solid var(--border);
+  background: var(--control-bg);
+  border-radius: var(--control-radius);
+  padding: 6px 12px;
+  min-height: 32px;
+  cursor: pointer;
+  line-height: 1.4;
+  max-width: 100%;
+  font-weight: 500;
+  transition: border-color var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--accent);
+  background: var(--accent-weak);
+}
+
+button:disabled {
+  color: var(--text-subtle);
+  border-color: var(--border);
+  background: var(--panel);
+  cursor: not-allowed;
+}
+
+input:not([type=checkbox]):not([type=radio]),
+select,
+textarea {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--control-bg);
+  padding: 6px 9px;
+  line-height: 1.5;
+  transition: border-color var(--dur-fast) var(--ease-std);
+}
+
+input:not([type=checkbox]):not([type=radio]):hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+input[type=checkbox],
+input[type=radio] {
+  accent-color: var(--accent);
+  flex: none;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  color: var(--text-subtle);
+  border-color: var(--border);
+  background: var(--panel);
+  cursor: not-allowed;
+}
+
+fieldset {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  margin: 14px 0;
+}
+
+legend {
+  font-weight: 600;
+  font-size: var(--font-size-sm);
+  padding: 0 6px;
+  color: var(--text-secondary);
+}
+
+summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+summary:hover {
+  color: var(--text);
+}
+
+h2,
+h3,
+h4 {
+  color: var(--text);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  font-size: var(--font-size-xl);
+  margin: 0 0 14px;
+}
+
+h3 {
+  font-size: var(--font-size-lg);
+  margin: 0 0 12px;
+}
+
+h4 {
+  font-size: var(--font-size-md);
+  margin: 12px 0 8px;
+}
+
+p {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+dt {
+  color: var(--text-muted);
+}
+
+dd,
+code {
+  overflow-wrap: anywhere;
+}
+
+/* —— 表格：行高 30–32px、表头次级表面、末行无下边框 —— */
+table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  font-size: var(--font-size-md);
+}
+
+th,
+td {
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--divider);
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+}
+
+th {
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+tbody tr:hover > :is(th, td) {
+  background: var(--hover);
+}
+
+tbody tr:last-child > :is(th, td) {
+  border-bottom: 0;
+}
+
+[role=alert] {
+  color: var(--fail);
+  border: 1px solid var(--fail-border);
+  border-left: 3px solid var(--fail);
+  padding: 8px 12px;
+  background: var(--fail-weak);
+  border-radius: var(--radius-sm);
+}
+
+.table-scroll {
+  max-width: 100%;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.online-surface {
+  color: var(--text);
+  font-size: var(--font-size-md);
+  box-sizing: border-box;
+}
+
+.empty-state {
+  padding: 24px 16px;
+  color: var(--text-muted);
+  text-align: center;
+  background: var(--subtle);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+}
+
+/* —— 可选：状态徽标 —— */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.pill-pass {
+  color: var(--pass);
+  background: var(--pass-weak);
+  border-color: var(--pass-border);
+}
+
+.pill-fail {
+  color: var(--fail);
+  background: var(--fail-weak);
+  border-color: var(--fail-border);
+}
+
+.pill-warn {
+  color: var(--warn);
+  background: var(--warn-weak);
+  border-color: var(--warn-border);
+}
+
+.pill-info {
+  color: var(--info);
+  background: var(--info-weak);
+  border-color: var(--info-border);
+}
+
+.pill-accent {
+  color: var(--accent);
+  background: var(--accent-weak);
+  border-color: var(--accent-border);
+}
+
+/* —— 可选：分区标题 / 文本工具 / 原始数据（次级、默认折叠） —— */
+.section-title {
+  margin: 0 0 8px;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.raw-data {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--subtle);
+  padding: 8px 10px;
+  margin: 10px 0;
+  min-width: 0;
+}
+
+.raw-data > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.raw-data[open] > summary {
+  margin-bottom: 10px;
+}
+
+.raw-data pre {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--sunken);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  overflow: auto;
+  max-height: 320px;
+}

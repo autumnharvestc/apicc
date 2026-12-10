@@ -152,31 +152,32 @@ defineExpose({ close, hasFocus: () => open.value || trigger.value === document.a
   min-height: 30px;
   padding: 0 6px;
   border: 1px solid transparent;
-  border-radius: var(--control-radius, 6px);
+  border-radius: var(--radius-sm, 6px);
   background: transparent;
-  color: var(--text);
+  color: var(--text-muted);
   font: inherit;
   cursor: pointer;
   -webkit-app-region: no-drag;
   app-region: no-drag;
+  transition: background var(--dur-fast, 110ms) var(--ease-std, ease), color var(--dur-fast, 110ms) var(--ease-std, ease);
 }
 .menu-trigger:hover,
-.menu-trigger[aria-expanded="true"] { background: var(--active-weak); }
+.menu-trigger[aria-expanded="true"] { background: var(--hover); color: var(--text); }
 .menu-trigger:focus-visible { outline-offset: -2px; }
 .menu-trigger:disabled { opacity: 0.5; cursor: default; }
 .action-menu {
   position: fixed;
   z-index: 1100;
-  min-width: 150px;
+  min-width: 168px;
   max-width: calc(100vw - 8px);
   box-sizing: border-box;
-  padding: 4px;
+  padding: 5px;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: var(--control-radius, 6px);
+  border-radius: var(--radius-md, 8px);
   background: var(--bg);
   color: var(--text);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+  box-shadow: var(--shadow-md);
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
@@ -185,24 +186,28 @@ defineExpose({ close, hasFocus: () => open.value || trigger.value === document.a
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 30px;
-  padding: 4px 8px;
+  min-height: 32px;
+  padding: 5px 8px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm, 6px);
   background: transparent;
   color: inherit;
   font: inherit;
+  font-size: 13px;
   text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.action-menu button:hover,
-.action-menu button:focus-visible { background: var(--active-weak); }
-.action-menu button:focus-visible { outline-offset: -2px; }
+.action-menu button:hover { background: var(--hover); }
+.action-menu button:focus-visible {
+  outline: none;
+  background: var(--accent-weak);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
 .action-menu button:disabled { opacity: 0.55; cursor: default; }
-.action-menu .menu-divider { border-top: 1px solid var(--border); margin-top: 3px; padding-top: 6px; border-radius: 0; }
+.action-menu .menu-divider { border-top: 1px solid var(--divider); margin-top: 4px; padding-top: 7px; border-radius: 0; }
 .action-menu .menu-danger { color: var(--fail); }
-.menu-check { display: inline-block; flex: 0 0 14px; color: var(--accent); }
+.menu-check { display: inline-block; flex: 0 0 14px; color: var(--accent); font-size: 11px; }
 @media (forced-colors: active) {
   .action-menu, .menu-trigger { border-color: ButtonText; }
 }

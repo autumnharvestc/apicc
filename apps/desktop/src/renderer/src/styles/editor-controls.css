@@ -1,12 +1,139 @@
 /* Imported scoped by each editor; never reaches nested Ant Design controls. */
-button:not(.ant-btn), input:not(.ant-input), select, textarea:not(.ant-input) { font: inherit; color: var(--text); box-sizing: border-box; }
-button:not(.ant-btn) { min-height: 32px; max-width: 100%; border: 1px solid var(--border); border-radius: var(--control-radius); padding: 6px 10px; background: var(--bg); cursor: pointer; }
-button:not(.ant-btn):hover:not(:disabled) { border-color: var(--accent); background: var(--active-weak); color: var(--accent); }
-button:not(.ant-btn):disabled { opacity: .5; cursor: not-allowed; }
-input:not(.ant-input):not([type=checkbox]):not([type=radio]), select, textarea:not(.ant-input) { min-width: 0; max-width: 100%; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--bg); padding: 6px 9px; line-height: 1.5; }
-input:disabled, select:disabled { color: var(--text-muted); }
-input[type=checkbox] { accent-color: var(--accent); flex: none; }
-fieldset { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 8px 0; }
-legend { padding: 0 5px; font-weight: 600; }
-summary { cursor: pointer; color: var(--accent); padding: 6px 0; overflow-wrap: anywhere; }
-p, h3, h4 { overflow-wrap: anywhere; }
+
+button:not(.ant-btn),
+input:not(.ant-input),
+select,
+textarea:not(.ant-input) {
+  font: inherit;
+  color: var(--text);
+  box-sizing: border-box;
+}
+
+/* —— 按钮：白底 + 1px 描边 + 细阴影，悬停转强调色 —— */
+button:not(.ant-btn) {
+  min-height: 32px;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  padding: 5px 12px;
+  background: var(--control-bg);
+  box-shadow: var(--shadow-xs);
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std),
+    color var(--dur-fast) var(--ease-std), box-shadow var(--dur-fast) var(--ease-std);
+}
+
+button:not(.ant-btn):hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+
+button:not(.ant-btn):active:not(:disabled) {
+  box-shadow: none;
+  transform: translateY(0.5px);
+}
+
+button:not(.ant-btn):disabled {
+  opacity: .5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* —— 输入：悬停加深描边，聚焦用强调色描边 + 柔光环 —— */
+input:not(.ant-input):not([type=checkbox]):not([type=radio]),
+select,
+textarea:not(.ant-input) {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background-color: var(--control-bg);
+  padding: 5px 9px;
+  line-height: 1.5;
+  transition: border-color var(--dur-fast) var(--ease-std), box-shadow var(--dur-fast) var(--ease-std);
+}
+
+input:not(.ant-input):not([type=checkbox]):not([type=radio]):hover:not(:disabled):not(:focus),
+select:hover:not(:disabled):not(:focus),
+textarea:not(.ant-input):hover:not(:disabled):not(:focus) {
+  border-color: var(--border-strong);
+}
+
+input:not(.ant-input):not([type=checkbox]):not([type=radio]):focus,
+select:focus,
+textarea:not(.ant-input):focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  color: var(--text-muted);
+  background-color: var(--subtle);
+  cursor: not-allowed;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-subtle);
+}
+
+select:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 26px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23667085' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  cursor: pointer;
+}
+
+textarea:not(.ant-input) {
+  resize: vertical;
+}
+
+input[type=checkbox],
+input[type=radio] {
+  accent-color: var(--accent);
+  flex: none;
+  cursor: pointer;
+}
+
+/* —— 分组：字段集用细描边卡片，图例小号加粗 —— */
+fieldset {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin: 8px 0;
+}
+
+legend {
+  padding: 0 6px;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-xs);
+}
+
+summary:hover {
+  color: var(--accent-hover);
+}
+
+p,
+h3,
+h4 {
+  overflow-wrap: anywhere;
+}

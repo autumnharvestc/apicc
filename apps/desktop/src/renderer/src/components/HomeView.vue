@@ -2,7 +2,16 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Button as AButton, Input as AInput, Modal as AModal, Select as ASelect, Tag as ATag, Tooltip as ATooltip } from "ant-design-vue";
-import { DownOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
+import {
+  AppstoreOutlined,
+  CloudServerOutlined,
+  DownOutlined,
+  EllipsisOutlined,
+  FolderOpenOutlined,
+  LinkOutlined,
+  PlusOutlined,
+  SearchOutlined,
+} from "@ant-design/icons-vue";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { OnlineWorkspaceSummary } from "../../../shared/online/contract.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
@@ -11,9 +20,8 @@ import type { createOnlineStore } from "../stores/online.js";
 import type { useImportWizardStore } from "../stores/importW.js";
 import type { PluginsStore } from "../stores/plugins.js";
 import type { GroupLocator, ProjectLocator } from "../../../shared/locations.js";
-import type { LocalGroupTreeNodeDTO, LocalProjectTreeNodeDTO } from "../../../shared/tree-dto.js";
+import type { LocalGroupTreeNodeDTO, LocalProjectTreeNodeDTO, LocalTreeNodeDTO } from "../../../shared/tree-dto.js";
 import { projectSessionKey } from "../stores/localIdentity.js";
-import EmptyState from "./EmptyState.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import ConnectionPanel from "./ConnectionPanel.vue";
 import ProjectCard from "./ProjectCard.vue";
@@ -59,6 +67,8 @@ type Selection =
 const selection = ref<Selection>({ kind: "local" });
 const projectFilter = ref("");
 const projectSearch = ref<{ focus(): void }>();
+/** 本地目录选择器在途（展示层 loading 反馈，防重复触发；不改业务时序）。 */
+const localBusy = ref(false);
 let dialogTrigger: HTMLElement | null = null;
 let mounted = true, contextEpoch = 0, focusEpoch = 0, pickerEpoch = 0;
 function captureContext() {
@@ -94,7 +104,13 @@ interface GroupView {
   id: string;
   locator: GroupLocator;
   name: string;
-  projects: Array<{ id: string; name: string; locator: ProjectLocator }>;
+  projects: Array<{ id: string; name: string; locator: ProjectLocator; apiCount: number }>;
+}
+
+/** 项目下的接口数量（纯展示统计，来自工作区树；卡片上的次要信息）。 */
+function countApis(nodes: LocalTreeNodeDTO[] | undefined): number {
+  if (!nodes?.length) return 0;
+  return nodes.reduce((total, node) => total + (node.kind === "api" ? 1 : countApis(node.children)), 0);
 }
 
 const groups = computed<GroupView[]>(() =>
@@ -103,9 +119,11 @@ const groups = computed<GroupView[]>(() =>
     locator: { ...g.locator },
     name: g.label,
     projects: (g.children ?? []).filter((node): node is LocalProjectTreeNodeDTO => node.kind === "project")
-      .map((p) => ({ id: p.id, name: p.label, locator: { ...p.locator } })),
+      .map((p) => ({ id: p.id, name: p.label, locator: { ...p.locator }, apiCount: countApis(p.children) })),
   })),
 );
+/** 全部项目合计（侧栏「全部项目」计数）。 */
+const totalProjectCount = computed(() => groups.value.reduce((total, group) => total + group.projects.length, 0));
 const defaultGroupLocator = computed(() => groups.value.find((g) => g.name === "默认分组")?.locator ?? groups.value[0]?.locator ?? null);
 
 function sameGroup(left: GroupLocator, right: GroupLocator) {
@@ -385,6 +403,8 @@ const serverError = computed(() => {
 const serverNeedsReconnect = computed(() => props.online.activeBaseUrl === selectedBaseUrl.value
   && onlineSessionErrorKey(props.online.error) === "online.sessionErrors.online-not-signed-in");
 const canBrowseServer = computed(() => serverConnected.value && !serverNeedsReconnect.value);
+/** 该服务器正在验活（展示层加载态，避免对着空白页猜）。 */
+const serverRestoring = computed(() => props.online.restoring && props.online.activeBaseUrl === selectedBaseUrl.value);
 const retainedWorkspace = computed(() => {
   const target = props.retainedOnlineWorkspaceTarget;
   return target?.baseUrl === selectedBaseUrl.value ? props.online.sessions[target.workspaceId]?.workspace ?? null : null;
@@ -438,21 +458,25 @@ function onLocalWorkspaceAction(action: string) {
 
 async function openLocalDir() {
   const current = captureContext(), request = ++pickerEpoch;
+  localBusy.value = true;
   try {
     const dir = await props.api.wsPickDirectory();
     if (!dir || !current() || request !== pickerEpoch) return;
     if (props.openLocalWorkspace) await props.openLocalWorkspace(dir);
     else await props.workspace.open(dir);
   } catch (error) { if (current() && request === pickerEpoch) props.reportError(error); }
+  finally { if (request === pickerEpoch) localBusy.value = false; }
 }
 
 async function startCreateLocal() {
   const current = captureContext(), request = ++pickerEpoch, trigger = document.activeElement;
+  localBusy.value = true;
   try {
     const dir = await props.api.wsPickDirectory();
     if (!dir || !current() || request !== pickerEpoch) return;
     rememberDialogTrigger(trigger); pendingRoot.value = dir; wsOperation.value = operation(); wsError.value = ""; wsDialogOpen.value = true;
   } catch (error) { if (current() && request === pickerEpoch) props.reportError(error); }
+  finally { if (request === pickerEpoch) localBusy.value = false; }
 }
 
 function closeCreateWorkspace() { wsDialogOpen.value = false; restoreDialogFocus(); }
@@ -476,7 +500,10 @@ async function onCreateWsConfirm(name: string | null) {
     <aside class="home-side" data-testid="home-sidebar">
       <div class="side-section">
         <div class="side-heading">
-          <h2 class="side-title local-title">{{ t("home.localWorkspace") }}</h2>
+          <h2 class="side-title local-title">
+            <FolderOpenOutlined class="side-title-icon" />
+            <span>{{ t("home.localWorkspace") }}</span>
+          </h2>
           <ActionMenu
             v-if="workspace.opened"
             test-id="home-workspace-more"
@@ -487,6 +514,7 @@ async function onCreateWsConfirm(name: string | null) {
             <EllipsisOutlined />
           </ActionMenu>
         </div>
+        <p v-if="workspace.opened" class="side-path" :title="workspace.root">{{ workspace.root }}</p>
         <button
           v-if="workspace.opened"
           type="button"
@@ -496,17 +524,23 @@ async function onCreateWsConfirm(name: string | null) {
           data-testid="home-side-local"
           @click="selectLocal"
         >
-          {{ t("home.allProjects") }}
+          <AppstoreOutlined class="side-item-icon" />
+          <span class="side-name">{{ t("home.allProjects") }}</span>
+          <span class="side-count">{{ totalProjectCount }}</span>
         </button>
         <div v-else class="side-entry-actions">
-          <a-button size="small" type="primary" data-testid="home-open-dir" @click="openLocalDir">{{ t("home.openWorkspace") }}</a-button>
-          <a-button size="small" data-testid="home-new-dir" @click="startCreateLocal">{{ t("home.newDir") }}</a-button>
+          <a-button size="small" type="primary" :loading="localBusy" data-testid="home-open-dir" @click="openLocalDir">{{ t("home.openWorkspace") }}</a-button>
+          <a-button size="small" :loading="localBusy" data-testid="home-new-dir" @click="startCreateLocal">{{ t("home.newDir") }}</a-button>
         </div>
       </div>
 
       <div v-if="workspace.opened" class="side-section">
         <div class="side-heading">
-          <h2 class="side-title">{{ t("home.groups") }}</h2>
+          <h2 class="side-title side-label">
+            <AppstoreOutlined class="side-title-icon" />
+            <span>{{ t("home.groups") }}</span>
+            <span class="side-count">{{ groups.length }}</span>
+          </h2>
           <button
             type="button"
             class="side-add"
@@ -519,32 +553,33 @@ async function onCreateWsConfirm(name: string | null) {
             <PlusOutlined />
           </button>
         </div>
-        <div
-          v-for="g in groups"
-          :key="g.id"
-          class="side-item group-row"
-          :class="{ active: selectedGroup === g }"
-          data-testid="home-side-group"
-        >
-          <a-tooltip :title="g.name" :trigger="['hover', 'focus']" placement="right">
-            <button type="button" class="side-name group-select" :aria-current="selectedGroup === g ? 'page' : undefined" @click="selectGroup(g.locator)">{{ g.name }}</button>
-          </a-tooltip>
-          <ActionMenu
-            class="group-actions"
-            test-id="home-group-more"
-            :label="t('home.groupActions', { name: g.name })"
-            :items="groupActions(g)"
-            :disabled="workspace.readOnly"
-            @select="onGroupAction($event, g)"
-          >
-            <EllipsisOutlined />
-          </ActionMenu>
+        <div v-for="g in groups" :key="g.id" class="side-group-item" :class="{ active: selectedGroup === g }">
+          <div class="side-item group-row" data-testid="home-side-group">
+            <a-tooltip :title="g.name" :trigger="['hover', 'focus']" placement="right">
+              <button type="button" class="side-name group-select" :aria-current="selectedGroup === g ? 'page' : undefined" @click="selectGroup(g.locator)">{{ g.name }}</button>
+            </a-tooltip>
+            <ActionMenu
+              class="group-actions"
+              test-id="home-group-more"
+              :label="t('home.groupActions', { name: g.name })"
+              :items="groupActions(g)"
+              :disabled="workspace.readOnly"
+              @select="onGroupAction($event, g)"
+            >
+              <EllipsisOutlined />
+            </ActionMenu>
+          </div>
+          <span class="side-count side-count-tail">{{ g.projects.length }}</span>
         </div>
       </div>
 
       <div class="side-section" data-testid="home-side-servers">
         <div class="side-heading">
-          <h2 class="side-title">{{ t("home.servers") }}</h2>
+          <h2 class="side-title side-label">
+            <CloudServerOutlined class="side-title-icon" />
+            <span>{{ t("home.servers") }}</span>
+            <span class="side-count">{{ remoteProfiles.length }}</span>
+          </h2>
         </div>
         <a-tooltip
           v-for="s in remoteProfiles"
@@ -569,9 +604,17 @@ async function onCreateWsConfirm(name: string | null) {
       </div>
 
       <div class="side-bottom">
-        <a-button block data-testid="home-manage-connections" :aria-current="selection.kind === 'connections' ? 'page' : undefined" @click="selectConnections">
-          {{ t("home.connections") }}
-        </a-button>
+        <button
+          type="button"
+          class="side-item side-select side-entry"
+          :class="{ active: selection.kind === 'connections' }"
+          :aria-current="selection.kind === 'connections' ? 'page' : undefined"
+          data-testid="home-manage-connections"
+          @click="selectConnections"
+        >
+          <LinkOutlined class="side-item-icon" />
+          <span class="side-name">{{ t("home.connections") }}</span>
+        </button>
       </div>
     </aside>
 
@@ -590,7 +633,8 @@ async function onCreateWsConfirm(name: string | null) {
           <span class="content-title" data-testid="home-server-title">
             {{ remoteProfiles.find((s) => s.baseUrl === selectedBaseUrl)?.name || selectedBaseUrl }}
           </span>
-          <a-tag v-if="serverConnected" color="blue">{{ t("home.active") }}</a-tag>
+          <span v-if="serverRestoring" class="content-status is-info">{{ t("home.connectionStatusConnecting") }}</span>
+          <span v-else-if="serverConnected" class="content-status is-pass">{{ t("home.active") }}</span>
           <a-button v-if="serverConnected && !serverNeedsReconnect" size="small" data-testid="home-server-account" @click="online.openConnectionAccount(selectedBaseUrl)">
             {{ t("home.connectionAccount") }}
           </a-button>
@@ -651,13 +695,26 @@ async function onCreateWsConfirm(name: string | null) {
                 />
               </div>
             </template>
-            <span v-if="online.workspaces.length === 0" class="muted">{{ t("home.noWorkspaces") }}</span>
+            <div v-if="online.workspaces.length === 0" class="ws-empty">
+              <CloudServerOutlined class="ws-empty-icon" aria-hidden="true" />
+              <span class="muted">{{ t("home.noWorkspaces") }}</span>
+            </div>
           </div>
         </template>
-        <EmptyState v-else :text="t('home.loginToBrowse')" />
-        <div class="login-row" v-if="!canBrowseServer && online.profiles.some((profile) => profile.baseUrl === selectedBaseUrl)">
-          <a-button size="small" type="primary" data-testid="home-server-login" @click="online.openConnectionAccount(selection.baseUrl)">
+        <div v-else class="empty-block" data-testid="home-empty-login">
+          <CloudServerOutlined class="empty-icon" aria-hidden="true" />
+          <p class="empty-text">{{ t("home.loginToBrowse") }}</p>
+          <a-button
+            v-if="online.profiles.some((profile) => profile.baseUrl === selectedBaseUrl)"
+            size="small"
+            type="primary"
+            data-testid="home-server-login"
+            @click="online.openConnectionAccount(selectedBaseUrl)"
+          >
             {{ t("home.connectionLogin") }}
+          </a-button>
+          <a-button v-else size="small" type="primary" data-testid="home-empty-login-action" @click="selectConnections">
+            {{ t("home.connections") }}
           </a-button>
         </div>
       </template>
@@ -679,14 +736,17 @@ async function onCreateWsConfirm(name: string | null) {
           </div>
         </div>
         <div v-if="workspace.opened" class="project-filter">
-          <label for="home-project-search">{{ t("home.findProject") }}</label>
-          <a-input
-            id="home-project-search"
-            ref="projectSearch"
-            v-model:value="projectFilter"
-            data-testid="home-project-search"
-            :placeholder="t('home.findProjectHint')"
-          />
+          <label class="filter-label" for="home-project-search">{{ t("home.findProject") }}</label>
+          <div class="filter-input">
+            <SearchOutlined class="filter-icon" aria-hidden="true" />
+            <a-input
+              id="home-project-search"
+              ref="projectSearch"
+              v-model:value="projectFilter"
+              data-testid="home-project-search"
+              :placeholder="t('home.findProjectHint')"
+            />
+          </div>
           <a-button v-if="projectFilter" size="small" data-testid="home-clear-project-search" @click="clearProjectFilter">
             {{ t("home.clearProjectSearch") }}
           </a-button>
@@ -694,8 +754,21 @@ async function onCreateWsConfirm(name: string | null) {
         <p v-if="projectQuery" class="search-result-count" role="status" data-testid="home-search-count">
           {{ t("home.searchResultCount", visibleProjects.length) }}
         </p>
-        <EmptyState v-if="!workspace.opened" :text="t('home.localEmpty')" />
-        <EmptyState v-else-if="visibleProjects.length === 0" :text="t(projectQuery ? 'home.noMatchingProjects' : selectedGroup ? 'home.noProjects' : 'home.noWorkspaceProjects')" />
+        <div v-if="!workspace.opened && workspace.hasPendingOpen()" class="skeleton-grid" role="status" data-testid="home-projects-loading">
+          <span v-for="n in 4" :key="n" class="skeleton-card"></span>
+        </div>
+        <div v-else-if="!workspace.opened" class="empty-block" data-testid="home-empty-local">
+          <FolderOpenOutlined class="empty-icon" aria-hidden="true" />
+          <p class="empty-text">{{ t("home.localEmpty") }}</p>
+          <a-button type="primary" data-testid="home-empty-open" @click="openLocalDir">{{ t("home.openWorkspace") }}</a-button>
+        </div>
+        <div v-else-if="visibleProjects.length === 0" class="empty-block" data-testid="home-empty-projects">
+          <SearchOutlined v-if="projectQuery" class="empty-icon" aria-hidden="true" />
+          <AppstoreOutlined v-else class="empty-icon" aria-hidden="true" />
+          <p class="empty-text">{{ t(projectQuery ? 'home.noMatchingProjects' : selectedGroup ? 'home.noProjects' : 'home.noWorkspaceProjects') }}</p>
+          <a-button v-if="projectQuery" data-testid="home-empty-clear" @click="clearProjectFilter">{{ t("home.clearProjectSearch") }}</a-button>
+          <a-button v-else type="primary" data-testid="home-empty-new" :disabled="workspace.readOnly" @click="openNewProject">{{ t("home.newProject") }}</a-button>
+        </div>
         <div v-else class="project-grid" data-testid="home-project-grid">
           <ProjectCard
             v-for="p in visibleProjects"
@@ -703,6 +776,7 @@ async function onCreateWsConfirm(name: string | null) {
             :project-id="p.id"
             :project-name="p.name"
             :group-name="p.groupName"
+            :api-count="p.apiCount"
             :opened="openLocalProjectKeys?.has(p.key)"
             :plain="workspace.readOnly"
             @open="openProject(p.locator)"
@@ -834,27 +908,30 @@ async function onCreateWsConfirm(name: string | null) {
 </template>
 
 <style scoped>
+/* —— 主页画布：灰底（--panel）+ 白卡片（--bg + 1px 描边 + --radius-lg + --shadow-xs） —— */
 .home-view {
-  padding: 16px;
-  background: var(--panel);
-  overflow: hidden;
-  height: 100%;
-  box-sizing: border-box;
   display: flex;
   gap: 12px;
-}
-/* 左栏 */
-.home-side {
+  height: 100%;
   box-sizing: border-box;
-  width: 208px;
-  flex: none;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--subtle);
-  padding: 10px 8px;
+  padding: 12px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+/* 左栏：落点/工作区导航（白卡片） */
+.home-side {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+  flex: none;
+  width: 224px;
+  box-sizing: border-box;
+  padding: 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
   overflow: auto;
 }
 .side-section {
@@ -863,72 +940,138 @@ async function onCreateWsConfirm(name: string | null) {
   gap: 2px;
 }
 .side-heading {
-  min-height: 30px;
-  padding-inline: 7px 2px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  min-height: 26px;
+  padding-inline: 4px 2px;
 }
 .side-title {
-  margin: 0;
-  font-weight: 600;
-  font-size: 13px;
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-}
-.local-title {
-  font-size: 16px;
-  color: var(--text);
-}
-.side-add {
-  flex: 0 0 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-}
-.side-add:hover:enabled { background: var(--active-weak); }
-.side-add:disabled { opacity: 0.5; cursor: default; }
-.side-item, .side-empty, .side-entry-actions {
-  padding-inline-start: 20px;
-}
-.side-item {
   display: flex;
   align-items: center;
   gap: 6px;
-  border-radius: 6px;
-  font-size: 13px;
-  min-height: 31px;
+  margin: 0;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.side-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.side-title-icon {
+  font-size: 12px;
+  color: var(--text-subtle);
+}
+.local-title .side-title-icon {
+  font-size: 14px;
+  color: var(--accent);
+}
+.side-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-full, 999px);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.side-count-tail {
+  margin-inline-start: 2px;
+}
+.side-path {
+  margin: 0 4px 4px;
+  color: var(--text-muted);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-add {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast, 110ms) var(--ease-std, ease), color var(--dur-fast, 110ms) var(--ease-std, ease);
+}
+.side-add:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.side-add:disabled { opacity: 0.5; cursor: not-allowed; }
+.side-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* 导航项：默认 / 悬停 / 选中（--accent-weak 底 + --accent 字 + 左侧 3px 强调条） */
+.side-item,
+.side-group-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
   box-sizing: border-box;
   min-width: 0;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 13px;
 }
-.side-select, .group-select {
+.side-item {
+  width: 100%;
+  padding: 0 6px;
+}
+.side-group-item {
+  width: 100%;
+}
+.side-item:hover,
+.side-group-item:hover { background: var(--hover); }
+.side-item.active,
+.side-group-item.active {
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-weight: 600;
+}
+.side-item.active::before,
+.side-group-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 16px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+.side-select {
   border: 0;
   background: transparent;
   color: inherit;
   font-family: inherit;
   text-align: start;
   cursor: pointer;
+  transition: background var(--dur-fast, 110ms) var(--ease-std, ease), color var(--dur-fast, 110ms) var(--ease-std, ease);
 }
-.side-select { padding-inline-end: 8px; }
-.group-select {
-  min-height: 30px;
-  padding: 0;
-  border-radius: 4px;
-  font-size: inherit;
-  font-weight: inherit;
+.side-select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.side-item-icon {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-subtle);
 }
-.side-item:hover {
-  background: var(--hover);
-}
-.side-item.active {
-  background: var(--active-weak);
-  color: var(--accent);
-  font-weight: 600;
-}
+.side-item.active .side-item-icon,
+.side-group-item.active .side-item-icon { color: var(--accent); }
 .side-name {
   flex: 1;
   min-width: 0;
@@ -936,71 +1079,119 @@ async function onCreateWsConfirm(name: string | null) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.group-row { padding-inline-end: 2px; }
-.side-entry-actions {
-  display: grid;
-  justify-items: start;
-  gap: 6px;
+.side-group-item > .side-item {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
 }
-.side-entry-actions :deep(.ant-btn) {
-  max-width: 100%;
-  height: auto;
-  white-space: normal;
+.side-group-item > .side-item:hover { background: transparent; }
+.group-row { padding-inline-start: 8px; }
+.group-select {
+  flex: 1;
+  min-width: 0;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: start;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+.group-select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .group-actions {
   opacity: 0;
   pointer-events: none;
 }
-.group-row:hover .group-actions, .group-row:focus-within .group-actions, .group-actions[aria-expanded="true"] {
+.group-row:hover .group-actions,
+.group-row:focus-within .group-actions,
+.group-actions[aria-expanded="true"] {
   opacity: 1;
   pointer-events: auto;
 }
 @media (hover: none) { .group-actions { opacity: 1; pointer-events: auto; } }
 .side-status {
   flex: none;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 400;
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  border: 1px solid var(--pass-border);
+  border-radius: var(--radius-full, 999px);
+  background: var(--pass-weak);
+  color: var(--pass);
+  font-size: 10px;
+  line-height: 1;
 }
 .side-empty {
+  padding: 4px 6px 4px 16px;
   color: var(--text-muted);
-  font-size: 13px;
-  padding-block: 5px;
+  font-size: 12px;
+}
+.side-entry-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 4px;
+}
+.side-entry-actions :deep(.ant-btn) {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
 }
 .side-bottom {
   margin-top: auto;
   padding-top: 8px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--divider);
 }
-/* 右栏 */
+
+/* 右栏：内容画布（灰底，卡片白底） */
 .home-main {
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
-  padding: 20px;
-  overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  padding: 2px;
+  overflow: auto;
 }
 .content-head {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--divider);
 }
 .content-title {
   margin: 0;
   min-width: 0;
   font-weight: 600;
   font-size: 18px;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 .local-content-head .content-title { flex: 1 1 auto; }
+.content-status {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full, 999px);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+}
+.content-status.is-pass { border-color: var(--pass-border); background: var(--pass-weak); color: var(--pass); }
+.content-status.is-info { border-color: var(--info-border); background: var(--info-weak); color: var(--info); }
 .project-tools {
   display: flex;
   flex-wrap: wrap;
@@ -1012,43 +1203,88 @@ async function onCreateWsConfirm(name: string | null) {
   align-items: center;
   gap: 8px;
 }
-.spacer {
-  flex: 1;
-}
-.project-grid {
+.spacer { flex: 1; }
+
+/* 搜索：即时反馈 */
+.project-filter {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  align-content: flex-start;
+  gap: 8px;
+  align-items: center;
 }
+.filter-label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.filter-input {
+  position: relative;
+  display: flex;
+}
+.filter-icon {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-subtle);
+  font-size: 12px;
+  pointer-events: none;
+}
+.filter-input :deep(.ant-input) {
+  width: min(280px, 100%);
+  height: 30px;
+  padding-inline-start: 26px;
+}
+.filter-input :deep(.ant-input::placeholder) { color: var(--text-muted); }
+.search-result-count {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 项目网格 */
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+  align-content: start;
+}
+
+/* 服务器视图：团队空间行（白卡片） */
 .ws-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .ws-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  padding: 6px 8px;
   border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
   background: var(--bg);
+  box-shadow: var(--shadow-xs);
   color: var(--text);
-  border-radius: 8px;
-  padding: 2px 6px;
   font-size: 13px;
-  text-align: left;
+  text-align: start;
+  transition: border-color var(--dur-fast, 110ms) var(--ease-std, ease), box-shadow var(--dur-base, 180ms) var(--ease-std, ease);
 }
-.ws-row:focus-within, .ws-row:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+.ws-row:hover {
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-sm);
+}
+.ws-row:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-sm), 0 0 0 2px var(--focus-ring);
 }
 .ws-name {
   flex: 1;
   min-width: 0;
-  min-height: 30px;
+  min-height: 28px;
   padding: 4px 6px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs, 4px);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -1058,25 +1294,71 @@ async function onCreateWsConfirm(name: string | null) {
   white-space: nowrap;
   cursor: pointer;
 }
+.ws-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .retained-ws-name { cursor: default; }
-.project-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.project-filter :deep(.ant-input) { width: min(280px, 100%); height: 32px; }
-.project-filter :deep(.ant-input::placeholder) { color: var(--text-muted); }
-.search-result-count { margin: 0; color: var(--text-muted); font-size: 13px; }
-.server-error { margin: 0; overflow-wrap: anywhere; }
-/* 活跃工作区的项目卡片行（终审 Important 1 ②）：缩进排布于工作区行下 */
-.ws-projects {
+.ws-empty {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  padding: 4px 0 4px 12px;
-}
-.ws-projects :deep(.project-card) {
+  padding: 14px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg, 12px);
   background: var(--bg);
 }
-.login-row {
-  display: flex;
+.ws-empty-icon {
+  font-size: 16px;
+  color: var(--text-subtle);
 }
+.ws-projects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+  padding: 8px 0 4px 12px;
+}
+
+/* 空态：图标 + 一句说明 + 指向本页真实入口的主操作 */
+.empty-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 32px 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--bg);
+  text-align: center;
+}
+.empty-icon {
+  font-size: 26px;
+  color: var(--text-subtle);
+}
+.empty-text {
+  margin: 0;
+  max-width: 460px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* 加载骨架：不让用户对着空白页猜 */
+.skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+}
+.skeleton-card {
+  height: 108px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: linear-gradient(90deg, var(--subtle) 25%, var(--bg) 37%, var(--subtle) 63%);
+  background-size: 400% 100%;
+  animation: home-skeleton 1.4s ease infinite;
+}
+@keyframes home-skeleton {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+
+/* 对话框内表单 */
 .dialog-body {
   display: flex;
   flex-direction: column;
@@ -1093,25 +1375,41 @@ async function onCreateWsConfirm(name: string | null) {
   font-size: 12px;
 }
 .dialog-name { overflow-wrap: anywhere; }
-.control {
-  flex: 1;
-}
+.control { flex: 1; }
 .error {
-  color: var(--fail, #cf1322);
+  color: var(--fail);
   font-size: 12px;
 }
 .muted {
   color: var(--text-muted);
   font-size: 12px;
 }
+.server-error { margin: 0; overflow-wrap: anywhere; }
+
+/* 窄窗口：退化为上下布局 */
+@media (max-width: 860px) {
+  .home-view {
+    flex-direction: column;
+    padding: 8px;
+    gap: 8px;
+    overflow: auto;
+  }
+  .home-side {
+    width: 100%;
+    max-height: 220px;
+  }
+  .home-main { padding: 0; }
+}
 @media (max-width: 759px) {
-  .home-view { padding: 8px; gap: 8px; }
-  .home-side { width: clamp(136px, 32vw, 208px); padding: 8px 4px; }
-  .home-main { padding: 10px; }
-  .side-item, .side-empty, .side-entry-actions { padding-inline-start: 14px; }
+  .home-side { padding: 8px 6px; }
+  .side-item,
+  .side-group-item { min-height: 30px; }
   .server-select { flex-wrap: wrap; gap: 0; padding-block: 4px; }
   .server-select .side-name { flex-basis: 100%; }
   .side-bottom :deep(.ant-btn) { white-space: normal; height: auto; padding-inline: 4px; }
   .ws-row { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-card { animation: none; }
 }
 </style>

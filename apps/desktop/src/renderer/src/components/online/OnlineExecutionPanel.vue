@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { LoadingOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
 import type { OnlineJob } from "../../../../shared/online/execution.js";
@@ -63,6 +64,16 @@ const recordedScriptTimeout = computed(() => local.value?.scriptTimeoutMs ?? ful
 const recordedRuntime = computed(() => stressSelected.value ? stressSummary.value?.runtime.runtimeCompatibilityId : fullSelected.value?.task.runtimeCompatibilityId ?? local.value?.runtimeCompatibilityId);
 function shortIdentity(value: string) { return value.length > 64 ? `${value.slice(0, 48)}…${value.slice(-8)}` : value; }
 const agent = computed(() => props.execution.location.kind === "agent" ? props.execution.agents?.agents.find(agent => agent.id === (props.execution.location as { agentId: string }).agentId) : undefined);
+const toneOf = (value: string | undefined) => {
+  if (!value) return "";
+  if (["connected","available","applied","passed","released","archived"].includes(value)) return "pass";
+  if (["disconnected","revoked","rejected","failed"].includes(value)) return "fail";
+  if (["stale","not-accepting","runtime-missing","restart-required","cancel-requested","cancel-confirmed","retained","pending","uncertain","timed-out","interrupted","aborted","cancelled","no-data","incomplete","not-started"].includes(value)) return "warn";
+  if (["running","preparing","queued","started","awaiting"].includes(value)) return "accent";
+  return "";
+};
+const pillToneClass = (value: string | undefined) => { const tone = toneOf(value); return tone ? "pill-" + tone : ""; };
+const agentRuntime = computed(() => agent.value?.runtime ? "Node " + agent.value.runtime.nodeVersion + " / V8 " + agent.value.runtime.v8Version : t("onlineExecution.runtimeCheckedAtStart"));
 const raw = ref(false), reportExpanded = ref(false);
 const selectionKey = computed(() => JSON.stringify(props.execution.resultSelection ?? [props.execution.selectedJobId, local.value?.runId, report.value?.executionId]));
 function analyzeReport() {
@@ -103,6 +114,25 @@ function verdict(job: OnlineJob) { return isFullOnlineJob(job) ? label(typeof jo
 const receipt = computed(() => {
   const selection = props.execution.resultSelection;
   return props.execution.submissions?.find(item => selection && ('runId' in selection ? selection.runId === item.runId : item.job?.jobId === selection.job.jobId && item.job.executionId === selection.job.executionId && item.job.agentId === selection.job.agentId));
+});
+const selectedState = computed(() => {
+  const job = selected.value;
+  if (job) return { code: job.state, text: label(job.state) };
+  const verdict = report.value ? report.value.verdict : undefined;
+  if (local.value || (verdict !== undefined && ["passed","failed","cancelled","timed-out","aborted","no-data","incomplete"].includes(verdict))) return { code: "ended", text: label("ended") };
+  if (receipt.value?.pending) return { code: "awaiting", text: msg("awaiting") };
+  return { code: "", text: msg("notRecorded") };
+});
+function jobVerdictCode(job: OnlineJob) { return isFullOnlineJob(job) && typeof job.summary?.verdict === "string" ? job.summary.verdict : undefined; }
+const verdictCode = (job: OnlineJob | undefined) => job && isFullOnlineJob(job) && typeof job.summary?.verdict === "string" ? job.summary.verdict : undefined;
+const logicalVerdictCode = computed(() => {
+  if (report.value) return report.value.verdict;
+  const value = output.value; if (!value) return undefined;
+  if (value.kind === "debug") return value.result.error || value.result.failureKind || value.result.run.failed > 0 ? "failed" : "passed";
+  if (value.kind === "workflow") return value.result.verdict ?? (value.result.failed > 0 ? "failed" : "passed");
+  if (value.kind === "stress") return value.result.verdict.status;
+  if (value.kind === "stress-failure") return "failed";
+  return value.kind === "failure" || value.result.reportFailure ? "failed" : value.result.suite?.verdict ?? (units.value!.summary.failed > 0 ? "failed" : "passed");
 });
 const jobFacts = computed(() => fullSelected.value ? jobRecordFacts(fullSelected.value,props.execution.view,report.value) : undefined);
 const recordedAgent = computed(() => {
@@ -151,126 +181,252 @@ const recordedEnvironment = computed(() => {
 </script>
 <template>
   <section class="execution online-surface" :class="{'record-mode': reportOnly}" data-testid="online-execution-panel">
-    <button v-if="!reportOnly && local && local.output.kind !== 'stress-failure'" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.publishToProject') }}</button>
+    <button v-if="!reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.publishToProject') }}</button>
+
     <div v-if="!reportOnly" class="toolbar">
-      <label>{{ t('onlineExecution.location') }}<select :value="execution.location.kind === 'local' ? 'local' : execution.location.agentId" :disabled="execution.running" data-testid="online-execution-location" @change="location"><option value="local">{{ t('onlineExecution.local') }}</option><option v-for="item in execution.agents?.agents" :key="item.id" :value="item.id" :disabled="item.availability !== 'available' || item.configuration.status !== 'applied'">{{ item.name }} · {{ label(item.availability) }}</option></select></label>
-      <label>{{ t('onlineExecution.environment') }}<select v-model="execution.environmentId" :disabled="execution.running" data-testid="online-execution-environment"><option :value="undefined">{{ t('onlineExecution.baseEnvironment') }}</option><option v-for="env in execution.project?.environments" :key="env.id" :value="env.id">{{ env.name }}</option></select></label>
-      <label>{{ t('onlineExecution.refresh') }}<span class="refresh-value"><input type="number" min="1" max="2147483647" :value="execution.statusRefreshMs" data-testid="online-refresh-ms" @change="action(async () => execution.setRefreshMs(Number(($event.target as HTMLInputElement).value)))" /> ms</span></label>
-      <button @click="action(() => execution.refresh())">{{ t('onlineExecution.refreshNow') }}</button>
-      <button :disabled="execution.running" @click="execution.newDebugSession()">{{ t('onlineExecution.newSession') }}</button>
-      <button v-if="execution.activeLocalRunId" @click="action(() => execution.cancelLocal())">{{ t('onlineExecution.cancel') }}</button>
+      <div class="toolbar-fields">
+        <label class="field"><span class="field-label">{{ t('onlineExecution.location') }}</span><select class="control" :value="execution.location.kind === 'local' ? 'local' : execution.location.agentId" :disabled="execution.running" data-testid="online-execution-location" @change="location"><option value="local">{{ t('onlineExecution.local') }}</option><option v-for="item in execution.agents?.agents" :key="item.id" :value="item.id" :disabled="item.availability !== 'available' || item.configuration.status !== 'applied'">{{ item.name }} · {{ label(item.availability) }}</option></select></label>
+        <label class="field"><span class="field-label">{{ t('onlineExecution.environment') }}</span><select class="control" v-model="execution.environmentId" :disabled="execution.running" data-testid="online-execution-environment"><option :value="undefined">{{ t('onlineExecution.baseEnvironment') }}</option><option v-for="env in execution.project?.environments" :key="env.id" :value="env.id">{{ env.name }}</option></select></label>
+        <label class="field"><span class="field-label">{{ t('onlineExecution.refresh') }}</span><span class="refresh-value"><input class="control num" type="number" min="1" max="2147483647" :value="execution.statusRefreshMs" data-testid="online-refresh-ms" @change="action(async () => execution.setRefreshMs(Number(($event.target as HTMLInputElement).value)))" /><span class="unit">ms</span></span></label>
+      </div>
+      <div class="toolbar-actions">
+        <button class="exec-button" @click="action(() => execution.refresh())">{{ t('onlineExecution.refreshNow') }}</button>
+        <button class="exec-button" :disabled="execution.running" @click="execution.newDebugSession()">{{ t('onlineExecution.newSession') }}</button>
+        <button v-if="execution.activeLocalRunId" class="exec-button exec-button-danger" @click="action(() => execution.cancelLocal())">{{ t('onlineExecution.cancel') }}</button>
+      </div>
     </div>
-    <p v-if="reason" role="alert" data-testid="online-execution-error">{{ reason }}</p>
+
+    <p v-if="reason" role="alert" class="exec-alert" data-testid="online-execution-error">{{ reason }}</p>
+    <p v-if="execution.busy" class="exec-loading" role="status"><LoadingOutlined class="spin" aria-hidden="true" />{{ t('onlineExecution.loading') }}</p>
+
     <template v-if="!reportOnly">
-    <h4>{{ t('onlineExecution.nextRunSettings') }}</h4>
-    <dl class="current-summary">
-      <div><dt>{{ t('onlineExecution.connection') }}</dt><dd>{{ label(execution.connection) }}</dd></div>
-      <div><dt>{{ t('onlineExecution.scriptTimeout') }}</dt><dd>{{ agent?.policy.scriptTimeoutMs ?? execution.agents?.policy.scriptTimeoutMs ?? '—' }} ms</dd></div>
-      <div><dt>{{ t('onlineExecution.runtime') }}</dt><dd>{{ agent?.runtime ? `Node ${agent.runtime.nodeVersion} / V8 ${agent.runtime.v8Version}` : t('onlineExecution.runtimeCheckedAtStart') }}</dd></div>
-      <div v-if="agent"><dt>{{ t('onlineExecution.configuration') }}</dt><dd>{{ label(agent.configuration.status) }} · {{ agent.configuration.appliedConfigVersion }} / {{ agent.configuration.configVersion }}</dd></div>
-    </dl>
-    <p v-if="agent?.scriptGrant.scope === 'project'">{{ t('onlineExecution.projectTrustRisk') }}</p><details v-if="agent" data-testid="agent-script-approval"><summary>{{ t('onlineExecution.scripts') }}</summary><p>{{ t('onlineExecution.scriptRisk') }}</p><a v-if="execution.agents?.canManageScripts && execution.context" :href="execution.context.serverId.replace(/\/api\/v1$/, '') + '/workspaces/' + execution.context.scope.workspaceId + '/org?projectId=' + execution.context.scope.projectId + (agent ? '&agentId=' + agent.id : '') + '&section=execution'" target="_blank" rel="noopener noreferrer">{{ t('onlineExecution.approvalEntry') }}</a><p v-else>{{ t('onlineExecution.askAdmin') }}</p></details>
-    <ul v-if="execution.location.kind === 'local' && execution.localPlugins"><li v-for="plugin in execution.localPlugins.plugins" :key="plugin.key">{{ plugin.name }} · {{ plugin.version ?? '—' }} · {{ plugin.kind === 'loaded' ? t('onlineExecution.pluginLoaded') : plugin.error ?? plugin.kind }}</li></ul>
-    <div class="task-scroll">
-      <table v-if="execution.jobs.length" data-testid="online-jobs">
-        <thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('onlineExecution.state') }}</th><th>{{ t('onlineExecution.verdict') }}</th><th>{{ t('onlineExecution.release') }}</th><th>{{ t('onlineExecution.archive') }}</th><th>{{ t('onlineExecution.actions') }}</th></tr></thead>
-        <tbody><tr v-for="job in execution.jobs" :key="job.jobId">
-          <td><button @click="action(() => execution.inspect(job))">{{ job.jobId }}</button> · {{ isFullOnlineJob(job) ? label(job.task.target.kind) : t('onlineExecution.statusOnly') }}</td>
-          <td>{{ label(job.state) }}<span v-if="job.cancelState !== 'none'"> · {{ label('cancel-' + job.cancelState) }}</span><template v-if="isFullOnlineJob(job)"><p v-if="job.capacityWaitReason">{{capacityReason(job.capacityWaitReason)}}</p><p v-if="job.capacityWait">{{t('stressCapacity.used')}} {{capacityValue(job.capacityWait.dimension,job.capacityWait.used)}} · {{t('stressCapacity.requested')}} {{capacityValue(job.capacityWait.dimension,job.capacityWait.requested)}} · {{t('stressCapacity.limit')}} {{capacityValue(job.capacityWait.dimension,job.capacityWait.limit)}}</p><p v-if="job.capacityWait?.draining">{{t('stressCapacity.draining')}}</p></template></td>
-          <td>{{ verdict(job) }}<p v-if="isFullOnlineJob(job) && job.summary?.reasonCode">{{ label(String(job.summary.reasonCode)) }}</p></td>
-          <td>{{ label(job.executionReleased ? 'released' : 'retained') }}</td><td>{{ isFullOnlineJob(job) ? label(job.reportState) : '—' }}</td>
-          <td><button v-if="job.canCancel" :disabled="job.state === 'ended' || job.cancelState === 'requested'" @click="action(() => execution.cancel(job))">{{ t('onlineExecution.cancel') }}</button></td>
-        </tr></tbody>
-      </table>
-      <p v-else>{{ t('onlineExecution.noTasks') }}</p>
-    </div>
+      <section class="exec-section">
+        <h4 class="section-title">{{ t('onlineExecution.nextRunSettings') }}</h4>
+        <dl class="current-summary">
+          <div><dt>{{ t('onlineExecution.connection') }}</dt><dd><span class="pill" :class="pillToneClass(execution.connection)">{{ label(execution.connection) }}</span></dd></div>
+          <div><dt>{{ t('onlineExecution.scriptTimeout') }}</dt><dd class="num">{{ agent?.policy.scriptTimeoutMs ?? execution.agents?.policy.scriptTimeoutMs ?? '—' }} ms</dd></div>
+          <div><dt>{{ t('onlineExecution.runtime') }}</dt><dd>{{ agentRuntime }}</dd></div>
+          <div v-if="agent"><dt>{{ t('onlineExecution.configuration') }}</dt><dd>{{ label(agent.configuration.status) }} · {{ agent.configuration.appliedConfigVersion }} / {{ agent.configuration.configVersion }}</dd></div>
+        </dl>
+      </section>
+      <p v-if="agent?.scriptGrant.scope === 'project'" class="exec-warning">{{ t('onlineExecution.projectTrustRisk') }}</p>
+      <details v-if="agent" class="exec-details" data-testid="agent-script-approval"><summary>{{ t('onlineExecution.scripts') }}</summary><p>{{ t('onlineExecution.scriptRisk') }}</p><a v-if="execution.agents?.canManageScripts && execution.context" :href="execution.context.serverId.replace(/\/api\/v1$/, '') + '/workspaces/' + execution.context.scope.workspaceId + '/org?projectId=' + execution.context.scope.projectId + (agent ? '&agentId=' + agent.id : '') + '&section=execution'" target="_blank" rel="noopener noreferrer">{{ t('onlineExecution.approvalEntry') }}</a><p v-else>{{ t('onlineExecution.askAdmin') }}</p></details>
+      <ul v-if="execution.location.kind === 'local' && execution.localPlugins" class="plugin-list"><li v-for="plugin in execution.localPlugins.plugins" :key="plugin.key"><span class="plugin-name">{{ plugin.name }}</span><span class="muted">{{ plugin.version ?? '—' }}</span><span class="pill" :class="plugin.kind === 'loaded' ? 'pill-pass' : 'pill-warn'">{{ plugin.kind === 'loaded' ? t('onlineExecution.pluginLoaded') : plugin.error ?? plugin.kind }}</span></li></ul>
+      <section class="exec-section">
+        <h4 class="section-title">{{ t('onlineExecution.task') }}</h4>
+        <div class="task-scroll">
+          <table v-if="execution.jobs.length" class="job-table" data-testid="online-jobs">
+            <thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('onlineExecution.state') }}</th><th>{{ t('onlineExecution.verdict') }}</th><th>{{ t('onlineExecution.release') }}</th><th>{{ t('onlineExecution.archive') }}</th><th>{{ t('onlineExecution.actions') }}</th></tr></thead>
+            <tbody><tr v-for="job in execution.jobs" :key="job.jobId" :class="{ 'is-selected': selected?.jobId === job.jobId }">
+              <td class="job-target"><button class="job-link mono" @click="action(() => execution.inspect(job))">{{ job.jobId }}</button><span class="job-kind muted">{{ isFullOnlineJob(job) ? label(job.task.target.kind) : t('onlineExecution.statusOnly') }}</span></td>
+              <td class="job-state"><span class="pill" :class="pillToneClass(job.state)">{{ label(job.state) }}</span><span v-if="job.cancelState !== 'none'" class="muted job-note"> · {{ label('cancel-' + job.cancelState) }}</span><template v-if="isFullOnlineJob(job)"><p v-if="job.capacityWaitReason" class="wait-reason">{{ capacityReason(job.capacityWaitReason) }}</p><p v-if="job.capacityWait" class="wait-detail num">{{ t('stressCapacity.used') }} {{ capacityValue(job.capacityWait.dimension,job.capacityWait.used) }} · {{ t('stressCapacity.requested') }} {{ capacityValue(job.capacityWait.dimension,job.capacityWait.requested) }} · {{ t('stressCapacity.limit') }} {{ capacityValue(job.capacityWait.dimension,job.capacityWait.limit) }}</p><p v-if="job.capacityWait?.draining" class="wait-detail">{{ t('stressCapacity.draining') }}</p></template></td>
+              <td class="job-verdict"><span v-if="isFullOnlineJob(job)" class="pill" :class="pillToneClass(jobVerdictCode(job))">{{ verdict(job) }}</span><span v-else class="muted">—</span><p v-if="isFullOnlineJob(job) && job.summary?.reasonCode" class="job-reason">{{ label(String(job.summary.reasonCode)) }}</p></td>
+              <td><span class="pill" :class="pillToneClass(job.executionReleased ? 'released' : 'retained')">{{ label(job.executionReleased ? 'released' : 'retained') }}</span></td>
+              <td><span v-if="isFullOnlineJob(job)" class="pill" :class="pillToneClass(job.reportState)">{{ label(job.reportState) }}</span><span v-else class="muted">—</span></td>
+              <td class="job-actions"><button v-if="job.canCancel" class="exec-button exec-button-danger" :disabled="job.state === 'ended' || job.cancelState === 'requested'" @click="action(() => execution.cancel(job))">{{ t('onlineExecution.cancel') }}</button></td>
+            </tr></tbody>
+          </table>
+          <div v-else class="empty-state"><p>{{ t('onlineExecution.noTasks') }}</p><button class="exec-button" @click="action(() => execution.refresh())">{{ t('onlineExecution.refreshNow') }}</button></div>
+        </div>
+      </section>
     </template>
-    <section v-if="execution.resultSelection || selected || local || report" data-testid="online-selected-run">
-      <h4 v-if="!reportOnly">{{ t('onlineExecution.recordedRun') }}</h4>
-      <p v-if="selected && !fullSelected">{{ t('onlineExecution.statusOnly') }}</p>
+
+    <section v-if="execution.resultSelection || selected || local || report" class="exec-section" data-testid="online-selected-run">
+      <h4 v-if="!reportOnly" class="section-title">{{ t('onlineExecution.recordedRun') }}</h4>
+      <p v-if="selected && !fullSelected" class="hint">{{ t('onlineExecution.statusOnly') }}</p>
       <p v-if="failureText" class="record-failure" role="alert">{{ failureText }}</p>
       <dl class="summary" data-testid="selected-execution-facts">
-        <div v-if="selected && !fullSelected"><dt>{{ msg("recordId") }}</dt><dd>{{ selected.executionId }}</dd></div>
+        <div v-if="selected && !fullSelected"><dt>{{ msg("recordId") }}</dt><dd class="mono">{{ selected.executionId }}</dd></div>
         <div v-if="!selected || fullSelected"><dt>{{ t('onlineExecution.environment') }}</dt><dd :title="environmentFacts.id ?? receipt?.environmentId">{{ recordedEnvironment }}</dd></div>
         <div v-if="!selected || fullSelected"><dt>{{ t('onlineExecution.location') }}</dt><dd :title="selected?.agentId">{{ selected ? t('onlineExecution.agent') + ' · ' + (recordedAgent || '#' + shortRecordId(selected.agentId)) : local || execution.resultSelection?.kind === 'local' ? t('onlineExecution.local') : t('onlineExecution.notCollected') }}</dd></div>
-
-        <div><dt>{{ t("onlineExecution.state") }}</dt><dd>{{ selected ? label(selected.state) : local || report && ["passed","failed","cancelled","timed-out","aborted","no-data","incomplete"].includes(report.verdict) ? label("ended") : receipt?.pending ? msg("awaiting") : msg("notRecorded") }}</dd></div>
+        <div><dt>{{ t("onlineExecution.state") }}</dt><dd><span class="pill" :class="pillToneClass(selectedState.code)">{{ selectedState.text }}</span></dd></div>
         <div v-if="!selected || fullSelected"><dt>{{ msg("receipt") }}</dt><dd>{{ selected || local || report ? msg("accepted") : receipt?.pending ? msg("submitting") : msg("uncertain") }}</dd></div>
-        <div v-if="!selected || fullSelected"><dt>{{ t("onlineExecution.verdict") }}</dt><dd>{{ report || local ? logicalVerdict : selected ? verdict(selected) : msg("notRecorded") }}</dd></div>
+        <div v-if="!selected || fullSelected"><dt>{{ t("onlineExecution.verdict") }}</dt><dd><span class="pill" :class="pillToneClass(report || local ? logicalVerdictCode : verdictCode(selected))">{{ report || local ? logicalVerdict : selected ? verdict(selected) : msg("notRecorded") }}</span></dd></div>
         <div v-if="!selected || fullSelected"><dt>{{ msg("requests") }}</dt><dd>{{ requestFact }}</dd></div>
-        <div v-if="selected"><dt>{{ t("onlineExecution.release") }}</dt><dd>{{ label(selected.executionReleased ? 'released' : 'retained') }}</dd></div>
+        <div v-if="selected"><dt>{{ t("onlineExecution.release") }}</dt><dd><span class="pill" :class="pillToneClass(selected.executionReleased ? 'released' : 'retained')">{{ label(selected.executionReleased ? 'released' : 'retained') }}</span></dd></div>
         <div v-if="fullSelected || local || report"><dt>{{ t("onlineExecution.archive") }}</dt><dd>{{ execution.resultSelection?.kind === 'local' || local ? msg("sessionReport") : label(fullSelected?.reportState) }}</dd></div>
       </dl>
-      <p v-if="selected && selected.cancelState !== 'none'">{{ label('cancel-' + selected.cancelState) }}</p>
-      <p v-if="fullSelected?.capacityWaitReason">{{ capacityReason(fullSelected.capacityWaitReason) }}</p>
-      <p v-if="fullSelected?.capacityWait">{{ t('stressCapacity.used') }} {{ capacityValue(fullSelected.capacityWait.dimension,fullSelected.capacityWait.used) }} · {{ t('stressCapacity.requested') }} {{ capacityValue(fullSelected.capacityWait.dimension,fullSelected.capacityWait.requested) }} · {{ t('stressCapacity.limit') }} {{ capacityValue(fullSelected.capacityWait.dimension,fullSelected.capacityWait.limit) }} <span v-if="fullSelected.capacityWait.draining">{{ t('stressCapacity.draining') }}</span></p>
-      <button v-if="selected?.canCancel && selected.state !== 'ended'" :disabled="selected.cancelState === 'requested'" @click="action(() => execution.cancel(selected!))">{{ t("onlineExecution.cancel") }}</button>
-      <button v-if="receipt?.location.kind === 'local' && receipt.runId === execution.activeLocalRunId" @click="action(() => execution.cancelLocal())">{{ t("onlineExecution.cancel") }}</button>
-      <p v-if="stressSelected && !stressSummary">{{t('stressPresentation.metadataNotCollected')}}</p>
+      <p v-if="selected && selected.cancelState !== 'none'" class="hint">{{ label('cancel-' + selected.cancelState) }}</p>
+      <p v-if="fullSelected?.capacityWaitReason" class="wait-reason">{{ capacityReason(fullSelected.capacityWaitReason) }}</p>
+      <p v-if="fullSelected?.capacityWait" class="wait-detail num">{{ t('stressCapacity.used') }} {{ capacityValue(fullSelected.capacityWait.dimension,fullSelected.capacityWait.used) }} · {{ t('stressCapacity.requested') }} {{ capacityValue(fullSelected.capacityWait.dimension,fullSelected.capacityWait.requested) }} · {{ t('stressCapacity.limit') }} {{ capacityValue(fullSelected.capacityWait.dimension,fullSelected.capacityWait.limit) }} <span v-if="fullSelected.capacityWait.draining">{{ t('stressCapacity.draining') }}</span></p>
+      <div class="exec-actions">
+        <button v-if="selected?.canCancel && selected.state !== 'ended'" class="exec-button exec-button-danger" :disabled="selected.cancelState === 'requested'" @click="action(() => execution.cancel(selected!))">{{ t("onlineExecution.cancel") }}</button>
+        <button v-if="receipt?.location.kind === 'local' && receipt.runId === execution.activeLocalRunId" class="exec-button exec-button-danger" @click="action(() => execution.cancelLocal())">{{ t("onlineExecution.cancel") }}</button>
+      </div>
+      <p v-if="stressSelected && !stressSummary" class="hint">{{ t('stressPresentation.metadataNotCollected') }}</p>
       <StressExecutionSummaryView v-if="stressSelected && stressSummary && !report && !local" :execution="stressSummary" />
-      <details v-if="!selected || fullSelected" :key="selected?.executionId ?? receipt?.runId"><summary>{{ msg("technical") }}</summary><dl class="summary">
-        <div><dt>{{ msg("recordId") }}</dt><dd>{{ selected?.executionId ?? receipt?.runId ?? local?.runId ?? msg("notRecorded") }}</dd></div>
-        <div v-if="output?.kind === 'workflow' && output.result.nodeResults.some(row => row.error)"><dt>{{ t('onlineExecution.failureReason') }}</dt><dd>{{ output.result.nodeResults.find(row => row.error)?.error }}</dd></div>
-        <div v-if="fullSelected"><dt>{{ msg('jobId') }}</dt><dd>{{ fullSelected.jobId }}</dd></div>
+      <details v-if="!selected || fullSelected" class="exec-details raw-data" :key="selected?.executionId ?? receipt?.runId"><summary>{{ msg("technical") }}</summary><dl class="summary">
+        <div><dt>{{ msg("recordId") }}</dt><dd class="mono">{{ selected?.executionId ?? receipt?.runId ?? local?.runId ?? msg("notRecorded") }}</dd></div>
+        <div v-if="output?.kind === 'workflow' && output.result.nodeResults.some(row => row.error)"><dt>{{ t('onlineExecution.failureReason') }}</dt><dd class="record-failure-text">{{ output.result.nodeResults.find(row => row.error)?.error }}</dd></div>
+        <div v-if="fullSelected"><dt>{{ msg('jobId') }}</dt><dd class="mono">{{ fullSelected.jobId }}</dd></div>
         <div v-if="jobFacts?.startedAt !== undefined || receipt?.submittedAt"><dt>{{ jobFacts?.startedAt !== undefined ? t('onlineExecution.startedAt') : msg('submitted') }}</dt><dd><time :title="String(jobFacts?.startedAt ?? receipt?.submittedAt)">{{ date(jobFacts?.startedAt ?? receipt?.submittedAt) }}</time></dd></div>
-        <div v-if="report?.reasonCode"><dt>{{ t('onlineExecution.failureReason') }}</dt><dd>{{ report.reasonCode }}</dd></div>
-        <div v-if="jobFacts?.targetId"><dt>{{ msg('target') }}</dt><dd>{{ jobFacts.targetId }}</dd></div>
-        <div><dt>{{ t('onlineExecution.snapshot') }}</dt><dd :title="fullSelected?.task.manifestHash ?? local?.manifestHash">{{ fullSelected?.task.snapshotId ?? local?.snapshotId ?? t('onlineExecution.notPrepared') }} · {{ (fullSelected?.task.manifestHash ?? local?.manifestHash)?.slice(0, 12) }}</dd></div>
+        <div v-if="report?.reasonCode"><dt>{{ t('onlineExecution.failureReason') }}</dt><dd class="record-failure-text">{{ report.reasonCode }}</dd></div>
+        <div v-if="jobFacts?.targetId"><dt>{{ msg('target') }}</dt><dd class="mono">{{ jobFacts.targetId }}</dd></div>
+        <div><dt>{{ t('onlineExecution.snapshot') }}</dt><dd class="mono" :title="fullSelected?.task.manifestHash ?? local?.manifestHash">{{ fullSelected?.task.snapshotId ?? local?.snapshotId ?? t('onlineExecution.notPrepared') }} · {{ (fullSelected?.task.manifestHash ?? local?.manifestHash)?.slice(0, 12) }}</dd></div>
         <div><dt>{{ t('onlineExecution.dispatch') }}</dt><dd>{{ label(fullSelected?.task.dispatchKind) }}</dd></div>
-        <div><dt>{{ t('onlineExecution.scriptTimeout') }}</dt><dd>{{ recordedScriptTimeout ? recordedScriptTimeout + ' ms' : t('onlineExecution.notCollected') }}</dd></div>
-        <div><dt>{{ t('onlineExecution.runtime') }}</dt><dd :title="recordedRuntime">{{ recordedRuntime ? shortIdentity(recordedRuntime) : t('onlineExecution.notCollected') }}</dd></div>
-        <div><dt>{{ t('onlineExecution.recordedPolicy') }}</dt><dd>{{ fullSelected?.task.policyVersion ?? t('onlineExecution.notCollected') }}</dd></div>
+        <div><dt>{{ t('onlineExecution.scriptTimeout') }}</dt><dd class="num">{{ recordedScriptTimeout ? recordedScriptTimeout + ' ms' : t('onlineExecution.notCollected') }}</dd></div>
+        <div><dt>{{ t('onlineExecution.runtime') }}</dt><dd class="mono" :title="recordedRuntime">{{ recordedRuntime ? shortIdentity(recordedRuntime) : t('onlineExecution.notCollected') }}</dd></div>
+        <div><dt>{{ t('onlineExecution.recordedPolicy') }}</dt><dd class="mono">{{ fullSelected?.task.policyVersion ?? t('onlineExecution.notCollected') }}</dd></div>
       </dl></details>
     </section>
-    <section v-if="report || local" data-testid="online-execution-report">
-      <header class="report-heading"><h4>{{ t("runRecords.caseResults") }}</h4><button v-if="reportOnly" :aria-expanded="reportExpanded" data-testid="record-open-report" @click="reportExpanded = !reportExpanded">{{ t("runRecords.openReport") }}</button></header>
-      <div v-show="!reportOnly || reportExpanded">
-      <button v-if="ai && execution.context && output && output.kind !== 'stress-failure'" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
-      <button v-if="reportOnly && local && local.output.kind !== 'stress-failure'" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.publishToProject') }}</button>
-      <p>{{ t('onlineExecution.verdict') }}: {{ logicalVerdict }} · {{ t('onlineExecution.requestFact') }}: {{ requestFact }}</p>
-      <p v-if="report?.reasonCode" role="alert">{{ label(report.reasonCode) }}</p>
-      <template v-if="output?.kind === 'failure'"><p role="alert">{{ t('onlineExecution.failureReason') }}: {{ output.error }}</p><ul v-if="output.result.warnings?.length" :aria-label="t('onlineExecution.evidenceWarnings')"><li v-for="(warning, index) in output.result.warnings" :key="index">{{ warning }}</li></ul></template>
-      <p v-if="!output">{{ t(stressSelected?'stressPresentation.reportIntegrityUnknown':'onlineExecution.incompleteReport') }}</p>
-      <p v-if="stressSelected && !stressReport">{{t('stressPresentation.unavailable')}} · {{t('stressPresentation.partialFailure')}}</p>
-      <StressExecutionSummaryView v-if="stressSummary && !stressReport" :execution="stressSummary" />
-      <p v-if="report?.processObservation && !stressSummary">{{stressProcessObservationText(report.processObservation,locale)}}</p>
-      <p v-if="output?.kind === 'stress-failure'" role="alert">{{ t('onlineExecution.failureReason') }}: {{ output.error }} · {{ t('onlineExecution.requestTotals', { started: output.requests.started, completed: output.requests.completed, exchanges: '—' }) }}</p>
-      <p v-if="output?.kind === 'stress-failure'">{{t('stressPresentation.measurementPopulation')}} · {{t('stressPresentation.lifecyclePopulation')}}</p>
-      <template v-if="output && output.kind !== 'stress-failure'">
-        <p>{{ t('onlineExecution.startedAt') }}: {{ date(output.result.startedAt) }} · {{ t('onlineExecution.finishedAt') }}: {{ date(output.result.finishedAt) }}</p>
-        <ResponseViewer v-if="output.kind === 'debug'" :result="output.result" />
-        <WfResultDrawer v-else-if="output.kind === 'workflow'" :open="true" :result="output.result" embedded />
-        <StressReportView v-else-if="output.kind === 'stress'" :report="output.result" :execution="stressSummary" />
-        <template v-else>
-          <p>{{ t('onlineExecution.logicalTotals', units!.summary) }}</p>
-          <p>{{ t('onlineExecution.requestTotals', { started: output.result.requestFacts?.requestStarted ?? '—', completed: output.result.requestFacts?.requestCompleted ?? '—', exchanges: output.result.requestFacts?.httpExchanges ?? '—' }) }}</p>
-          <ul><li v-for="(unit, index) in units!.invocations" :key="`invocation-${index}`">{{ unit.workflowId }} · {{ label(unit.verdict) }} <span v-if="unit.error">{{ unit.error }}</span></li>
-            <li v-for="(entry, index) in units!.diagnostics" :key="`diagnostic-${index}`">{{ entry.entryId }} · {{ label(entry.status) }} <span v-if="entry.error">{{ entry.error }}</span></li></ul>
-          <ul><li v-for="(row, index) in output.result.cases" :key="index">{{ row.apiName }} / {{ row.caseName }} · {{ label(row.passed ? 'passed' : 'failed') }} · {{ duration(row.durationMs) }} ms <span v-if="row.error">{{ row.error }}</span><CaseEvidencePanel v-if="row.evidence" :evidence="row.evidence" /></li></ul>
+
+    <section v-if="report || local" class="exec-section" data-testid="online-execution-report">
+      <header class="report-heading"><h4>{{ t("runRecords.caseResults") }}</h4><button v-if="reportOnly" class="exec-button exec-button-quiet" :aria-expanded="reportExpanded" data-testid="record-open-report" @click="reportExpanded = !reportExpanded">{{ t("runRecords.openReport") }}</button></header>
+      <div v-show="!reportOnly || reportExpanded" class="report-body">
+        <div class="exec-actions">
+          <button v-if="ai && execution.context && output && output.kind !== 'stress-failure'" class="exec-button" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
+          <button v-if="reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.publishToProject') }}</button>
+        </div>
+        <section class="report-block">
+          <h5 class="section-title">{{ t('stressPresentation.conclusion') }}</h5>
+          <p class="verdict-line">{{ t('onlineExecution.verdict') }}: {{ logicalVerdict }} · {{ t('onlineExecution.requestFact') }}: {{ requestFact }}</p>
+          <p v-if="report?.reasonCode" role="alert">{{ label(report.reasonCode) }}</p>
+          <template v-if="output?.kind === 'failure'"><p role="alert">{{ t('onlineExecution.failureReason') }}: {{ output.error }}</p><ul v-if="output.result.warnings?.length" class="warning-list" :aria-label="t('onlineExecution.evidenceWarnings')"><li v-for="(warning, index) in output.result.warnings" :key="index">{{ warning }}</li></ul></template>
+          <p v-if="!output">{{ t(stressSelected?'stressPresentation.reportIntegrityUnknown':'onlineExecution.incompleteReport') }}</p>
+          <p v-if="stressSelected && !stressReport">{{ t('stressPresentation.unavailable') }} · {{ t('stressPresentation.partialFailure') }}</p>
+          <StressExecutionSummaryView v-if="stressSummary && !stressReport" :execution="stressSummary" />
+          <p v-if="report?.processObservation && !stressSummary" class="hint">{{ stressProcessObservationText(report.processObservation,locale) }}</p>
+          <template v-if="output?.kind === 'stress-failure'"><p role="alert">{{ t('onlineExecution.failureReason') }}: {{ output.error }} · {{ t('onlineExecution.requestTotals', { started: output.requests.started, completed: output.requests.completed, exchanges: '—' }) }}</p><p class="hint">{{ t('stressPresentation.measurementPopulation') }} · {{ t('stressPresentation.lifecyclePopulation') }}</p></template>
+        </section>
+        <template v-if="output && output.kind !== 'stress-failure'">
+          <section class="report-block">
+            <ResponseViewer v-if="output.kind === 'debug'" :result="output.result" />
+            <WfResultDrawer v-else-if="output.kind === 'workflow'" :open="true" :result="output.result" embedded />
+            <StressReportView v-else-if="output.kind === 'stress'" :report="output.result" :execution="stressSummary" />
+            <template v-else>
+              <h5 class="section-title">{{ t('runRecords.caseResults') }}</h5>
+              <p>{{ t('onlineExecution.logicalTotals', units!.summary) }}</p>
+              <p>{{ t('onlineExecution.requestTotals', { started: output.result.requestFacts?.requestStarted ?? '—', completed: output.result.requestFacts?.requestCompleted ?? '—', exchanges: output.result.requestFacts?.httpExchanges ?? '—' }) }}</p>
+              <ul class="unit-list"><li v-for="(unit, index) in units!.invocations" :key="'invocation-' + index" class="unit-row" :data-tone="toneOf(unit.verdict)">{{ unit.workflowId }} · {{ label(unit.verdict) }} <span v-if="unit.error" class="unit-error">{{ unit.error }}</span></li>
+                <li v-for="(entry, index) in units!.diagnostics" :key="'diagnostic-' + index" class="unit-row" :data-tone="toneOf(entry.status)">{{ entry.entryId }} · {{ label(entry.status) }} <span v-if="entry.error" class="unit-error">{{ entry.error }}</span></li></ul>
+              <ul class="unit-list"><li v-for="(row, index) in output.result.cases" :key="index" class="unit-row" :data-tone="row.passed ? 'pass' : 'fail'">{{ row.apiName }} / {{ row.caseName }} · {{ label(row.passed ? 'passed' : 'failed') }} · <b class="num">{{ duration(row.durationMs) }} ms</b><span v-if="row.error" class="unit-error">{{ row.error }}</span><CaseEvidencePanel v-if="row.evidence" :evidence="row.evidence" /></li></ul>
+            </template>
+          </section>
+          <section class="report-block">
+            <h5 class="section-title">{{ t('stressReportUi.duration') }}</h5>
+            <p class="num">{{ t('onlineExecution.startedAt') }}: {{ date(output.result.startedAt) }} · {{ t('onlineExecution.finishedAt') }}: {{ date(output.result.finishedAt) }}</p>
+          </section>
         </template>
-      </template>
-      <button v-if="stressReport" data-testid="online-stress-baseline-pin" @click="pinBaseline">{{t('stressPresentation.pin')}}</button>
-      <button v-if="stressReport" data-testid="online-stress-export" @click="exportStressHtml">{{t('stressPresentation.export')}}</button>
-      <section v-if="baseline" data-testid="online-stress-comparison"><h4>{{t('stressPresentation.baseline')}}</h4><button @click="baseline=null">{{t('stressPresentation.clear')}}</button><p v-if="comparison && !comparison.directlyComparable">{{t('stressPresentation.notComparable')}}</p><ul><li v-for="reason in comparison?.reasons" :key="reason">{{t(`stressPresentation.reasons.${reason}`)}}</li></ul><ul><li v-for="reason in coreComparisonReasons" :key="reason">{{coreComparisonReason(reason)}}</li></ul><div v-if="comparison?.metrics" class="task-scroll"><table><thead><tr><th>{{t('stress.metricName')}}</th><th>{{t('stress.workbench.baseline')}}</th><th>{{t('stress.workbench.report')}}</th><th>Δ</th><th>Δ %</th></tr></thead><tbody><tr v-for="(metric,key) in comparison.metrics" :key="key"><th>{{metricName(key)}}</th><td>{{metricValue(key,metric.base)}}</td><td>{{metricValue(key,metric.candidate)}}</td><td>{{metricValue(key,metric.absolute)}}</td><td>{{metric.relative===null?t('stress.workbench.notComputable'):(metric.relative*100).toFixed(2)+'%'}}</td></tr></tbody></table></div></section>
-      <details :key="selectionKey" @toggle="raw = ($event.target as HTMLDetailsElement).open"><summary>{{ t('onlineExecution.raw') }}</summary><textarea v-if="raw" readonly :value="JSON.stringify(report ?? local, null, 2)" /></details>
+        <div class="exec-actions">
+          <button v-if="stressReport" class="exec-button" data-testid="online-stress-baseline-pin" @click="pinBaseline">{{ t('stressPresentation.pin') }}</button>
+          <button v-if="stressReport" class="exec-button" data-testid="online-stress-export" @click="exportStressHtml">{{ t('stressPresentation.export') }}</button>
+        </div>
+        <section v-if="baseline" class="report-block" data-testid="online-stress-comparison">
+          <header class="section-head"><h5 class="section-title">{{ t('stressPresentation.baseline') }}</h5><button class="exec-button exec-button-quiet" @click="baseline=null">{{ t('stressPresentation.clear') }}</button></header>
+          <p v-if="comparison && !comparison.directlyComparable">{{ t('stressPresentation.notComparable') }}</p>
+          <ul class="reason-list"><li v-for="reason in comparison?.reasons" :key="reason">{{ t('stressPresentation.reasons.' + reason) }}</li></ul>
+          <ul class="reason-list"><li v-for="reason in coreComparisonReasons" :key="reason">{{ coreComparisonReason(reason) }}</li></ul>
+          <div v-if="comparison?.metrics" class="task-scroll"><table class="metric-table"><thead><tr><th>{{ t('stress.metricName') }}</th><th>{{ t('stress.workbench.baseline') }}</th><th>{{ t('stress.workbench.report') }}</th><th>Δ</th><th>Δ %</th></tr></thead><tbody><tr v-for="(metric,key) in comparison.metrics" :key="key"><th>{{ metricName(key) }}</th><td>{{ metricValue(key,metric.base) }}</td><td>{{ metricValue(key,metric.candidate) }}</td><td>{{ metricValue(key,metric.absolute) }}</td><td>{{ metric.relative===null?t('stress.workbench.notComputable'):(metric.relative*100).toFixed(2)+'%' }}</td></tr></tbody></table></div>
+        </section>
+        <details class="raw-data" :key="selectionKey" @toggle="raw = ($event.target as HTMLDetailsElement).open"><summary>{{ t('onlineExecution.raw') }}</summary><textarea v-if="raw" class="raw-json" readonly :value="JSON.stringify(report ?? local, null, 2)" /></details>
       </div>
     </section>
   </section>
 </template>
 <style scoped src="../../styles/online-controls.css"></style>
 <style scoped>
+/* —— 在线执行面板：灰画布上的白卡片 + 靛蓝强调 —— */
+.execution{min-width:0;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-xs);padding:16px}
+.record-mode{padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+h5{margin:0;font-size:var(--font-size-xs);font-weight:600;letter-spacing:.02em;color:var(--text-muted)}
+.exec-section{margin-top:16px;padding-top:12px;border-top:1px solid var(--divider)}
+.exec-section:first-of-type{border-top:0;padding-top:0;margin-top:12px}
+.section-title{margin:0 0 8px}
+.hint{margin:6px 0;color:var(--text-muted);font-size:var(--font-size-sm)}
+.exec-warning{margin:8px 0;padding:8px 11px;border:1px solid var(--warn-border);border-left:3px solid var(--warn);border-radius:var(--radius-sm);background:var(--warn-weak);color:var(--warn);font-size:var(--font-size-sm)}
+.exec-loading{display:flex;align-items:center;gap:6px;margin:8px 0;color:var(--text-muted);font-size:var(--font-size-sm)}
+.spin{animation:panel-spin 1s linear infinite}
+@keyframes panel-spin{to{transform:rotate(360deg)}}
+.exec-details{margin:8px 0;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--subtle);padding:8px 10px}
+.exec-details>summary{cursor:pointer;color:var(--text-muted);font-size:var(--font-size-sm);font-weight:600}
+.exec-details>summary:hover{color:var(--text)}
+.exec-details p{margin:6px 0;font-size:var(--font-size-sm);color:var(--text-secondary)}
+.exec-details a{color:var(--accent);font-size:var(--font-size-sm)}
+.plugin-list{list-style:none;margin:8px 0;padding:0;border:1px solid var(--border);border-radius:var(--radius-md);overflow:hidden}
+.plugin-list li{display:flex;align-items:center;gap:8px;padding:5px 10px;border-bottom:1px solid var(--divider);font-size:var(--font-size-sm)}
+.plugin-list li:last-child{border-bottom:0}
+.plugin-name{font-weight:600}
 
-.execution{min-width:0;border-bottom:1px solid var(--border);padding:16px;background:var(--bg)}.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:end;padding:0 0 14px}.toolbar label{display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--text-muted)}.toolbar select{max-width:320px}.toolbar input{width:110px}.refresh-value{display:flex;align-items:center;gap:6px}
-.summary,.current-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px}.summary div,.current-summary div{min-width:0;background:var(--subtle);border:1px solid var(--border);border-radius:8px;padding:10px 12px}.summary dt,.current-summary dt{color:var(--text-muted)}.summary dd,.current-summary dd{margin:5px 0 0;overflow-wrap:anywhere;font-weight:500}
-.task-scroll{overflow:auto;max-height:260px;border:1px solid var(--border);border-radius:8px;margin:12px 0}table{white-space:nowrap}.hint{color:var(--text-muted)}textarea{width:100%;height:220px;resize:vertical}section>button{margin:6px 8px 6px 0}section>h4{margin-top:18px}section>details{border-top:1px solid var(--border);margin-top:12px;padding-top:6px}
+/* —— 工具栏：标签在上、控件在下 —— */
+.toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;justify-content:space-between}
+.toolbar-fields{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.toolbar-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.field-label{color:var(--text-muted);font-size:var(--font-size-xs);font-weight:600}
+.control{width:100%;min-width:0}
+.toolbar .control{width:auto}
+.toolbar select{max-width:320px}
+.toolbar input[type=number]{width:112px}
+.refresh-value{display:flex;align-items:center;gap:6px}
+.unit{color:var(--text-muted);font-size:var(--font-size-xs)}
 
-.record-mode { padding: 0; border: 0; }
-.record-mode .summary { display: block; margin: 10px 0; }
-.record-mode .summary div { display: grid; grid-template-columns: minmax(max-content,34%) minmax(0,1fr); border: 0; border-bottom: 1px solid var(--border); border-radius: 0; padding: 5px 4px; background: transparent; }
-.record-mode .summary dt { color: var(--text); }
-.record-mode .summary dd { margin: 0; }
-.record-mode .record-failure { margin: 10px 0; font-size: 16px; color: var(--fail); font-weight: 600; }
-.report-heading { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--border); margin-top: 14px; padding-top: 12px; }
-.report-heading h4 { margin: 0; }
-.report-heading button { color: var(--accent); border: 0; background: transparent; }
+/* —— 按钮：主/次/危险三态 —— */
+.exec-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:4px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--control-bg);color:var(--text);font:inherit;font-size:var(--font-size-sm);font-weight:500;cursor:pointer;box-shadow:var(--shadow-xs);transition:background-color var(--dur-fast) var(--ease-std),border-color var(--dur-fast) var(--ease-std),color var(--dur-fast) var(--ease-std)}
+.exec-button:hover:not(:disabled){border-color:var(--accent-border);background:var(--accent-weak);color:var(--accent)}
+.exec-button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.exec-button:disabled{cursor:not-allowed;opacity:.5;box-shadow:none}
+.exec-button-quiet{border-color:transparent;background:transparent;box-shadow:none;color:var(--accent)}
+.exec-button-quiet:hover:not(:disabled){border-color:var(--accent-border);background:var(--accent-weak)}
+.exec-button-danger{color:var(--fail);border-color:var(--fail-border);background:var(--fail-weak);box-shadow:none}
+.exec-button-danger:hover:not(:disabled){border-color:var(--fail);background:var(--fail-weak);color:var(--fail)}
+.exec-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+
+/* —— 事实网格 —— */
+.summary,.current-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px;margin:0}
+.summary>div,.current-summary>div{min-width:0;background:var(--subtle);border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 10px}
+.summary dt,.current-summary dt{color:var(--text-muted);font-size:var(--font-size-xs)}
+.summary dd,.current-summary dd{margin:4px 0 0;overflow-wrap:anywhere;font-weight:500}
+.record-failure-text{color:var(--fail)}
+
+/* —— 任务表 —— */
+.task-scroll{overflow:auto;max-height:280px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg)}
+.job-table{white-space:nowrap;font-size:var(--font-size-sm)}
+.job-table th,.job-table td{padding:5px 10px;vertical-align:top}
+.job-table thead th{position:sticky;top:0;z-index:1;background:var(--workbench-form-table-head)}
+.job-table tbody tr:hover>td{background:var(--hover)}
+.job-table tbody tr.is-selected>td{background:var(--accent-weak)}
+.job-table tbody tr.is-selected>td:first-child{box-shadow:inset 3px 0 var(--accent)}
+.job-table .job-target{min-width:180px}
+.job-link{border:0;background:transparent;box-shadow:none;padding:0;min-height:0;color:var(--text);font-size:var(--font-size-sm);text-align:start}
+.job-link:hover:not(:disabled){background:transparent;color:var(--accent)}
+.job-kind{display:block;margin-top:2px;font-size:var(--font-size-xs)}
+.job-note{font-size:var(--font-size-xs)}
+.job-reason{margin:4px 0 0;color:var(--fail);font-size:var(--font-size-xs);white-space:normal}
+.wait-reason{margin:4px 0 0;color:var(--warn);font-size:var(--font-size-xs);white-space:normal}
+.wait-detail{margin:2px 0 0;color:var(--text-muted);font-size:var(--font-size-xs);white-space:normal}
+.job-actions{text-align:end}
+
+/* —— 报告区块：结论 → 请求/响应 → 断言/提取 → 耗时 —— */
+.report-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.report-heading h4{margin:0;font-size:var(--font-size-lg);font-weight:600}
+.report-body{display:flex;flex-direction:column;gap:12px;margin-top:10px}
+.report-block{min-width:0}
+.report-block>p{margin:4px 0}
+.verdict-line{font-weight:600}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.warning-list{margin:6px 0;padding-left:18px;color:var(--text-secondary);font-size:var(--font-size-sm)}
+.unit-list{list-style:none;margin:8px 0;padding:0;border:1px solid var(--border);border-radius:var(--radius-md);overflow:hidden}
+.unit-row{padding:5px 10px;border-bottom:1px solid var(--divider);font-size:var(--font-size-sm);white-space:normal;overflow-wrap:anywhere}
+.unit-row:last-child{border-bottom:0}
+.unit-row:hover{background:var(--hover)}
+.unit-row[data-tone=fail]{box-shadow:inset 2px 0 var(--fail)}
+.unit-row[data-tone=pass]{box-shadow:inset 2px 0 var(--pass)}
+.unit-row[data-tone=warn]{box-shadow:inset 2px 0 var(--warn)}
+.unit-row[data-tone=accent]{box-shadow:inset 2px 0 var(--accent)}
+.unit-error{color:var(--fail)}
+.reason-list{margin:6px 0;padding-left:18px;color:var(--text-secondary);font-size:var(--font-size-sm)}
+.metric-table{white-space:nowrap;font-size:var(--font-size-sm)}
+.metric-table th,.metric-table td{padding:5px 10px}
+.metric-table thead th{position:sticky;top:0;background:var(--workbench-form-table-head)}
+.metric-table tbody th{text-align:start;font-weight:500;color:var(--text)}
+.raw-json{width:100%;height:220px;resize:vertical;font-family:var(--font-mono);font-size:var(--font-size-sm);line-height:1.6;background:var(--workbench-code);border:1px solid var(--border);border-radius:var(--radius-xs);padding:10px 12px}
+
+/* —— 记录模式：面板嵌在记录详情卡片内，不再套卡片 —— */
+.record-mode .summary{display:block;margin:10px 0}
+.record-mode .summary>div{display:grid;grid-template-columns:minmax(max-content,34%) minmax(0,1fr);align-items:baseline;gap:10px;border:0;border-bottom:1px solid var(--divider);border-radius:0;padding:5px 4px;background:transparent}
+.record-mode .summary dt{color:var(--text-muted)}
+.record-mode .summary dd{margin:0}
+.record-mode .record-failure{margin:10px 0;font-size:14px;color:var(--fail);font-weight:600}
+.record-mode .exec-section{margin-top:12px;padding-top:10px}
+.record-mode .current-summary{display:grid}
 </style>

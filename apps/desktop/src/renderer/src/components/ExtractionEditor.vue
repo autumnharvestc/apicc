@@ -3,11 +3,13 @@ import { reactive } from "vue";
 import { useI18n } from "vue-i18n";
 import { ExtractionListSchema, type ExtractionDefinition } from "@apicc/core/schema";
 import { compileRegex } from "@apicc/core/assert/regex";
+import { DeleteOutlined, PlusOutlined } from "@ant-design/icons-vue";
 const props = defineProps<{ items: ExtractionDefinition[]; readOnly?: boolean }>();
-const emit = defineEmits<{ validity: [message: string] }>();
+const emit = defineEmits<{ (e: "validity", message: string): void }>();
 const { t } = useI18n();
 const errors = reactive<Record<string, Record<string, string>>>({});
 const targets = ["status", "responseTime", "header", "bodyText", "bodyJson", "bodyXml", "cookie"];
+const fieldKeys = ["regex", "defaultValue", "namespaces"];
 function validate() {
   for (const row of props.items) {
     if (row.method !== "regex") delete errors[row.id]?.regex;
@@ -19,7 +21,8 @@ function validate() {
   const parsed = ExtractionListSchema.safeParse(props.items);
   emit("validity", [...Object.values(errors).flatMap(Object.values), ...(parsed.success ? [] : parsed.error.issues.map(item => item.message))].join("; "));
 }
-const rowError = (row: ExtractionDefinition) => Object.values(errors[row.id] ?? {}).join("; ");
+const fieldError = (row: ExtractionDefinition, key: string) => errors[row.id]?.[key] ?? "";
+const residualError = (row: ExtractionDefinition) => Object.entries(errors[row.id] ?? {}).filter(([key]) => !fieldKeys.includes(key)).map(([, value]) => value).join("; ");
 function change(row: ExtractionDefinition, key: string, value: unknown) { if (!props.readOnly) { Object.assign(row, { [key]: value }); validate(); } }
 function selector(row: ExtractionDefinition, key: string, value: unknown) {
   if (props.readOnly) return;
@@ -53,34 +56,54 @@ function add() { if (!props.readOnly) { props.items.push({ id: crypto.randomUUID
 function remove(index: number) { if (!props.readOnly) { delete errors[props.items[index]!.id]; props.items.splice(index, 1); validate(); } }
 </script>
 <template>
-  <div class="extraction-editor">
+  <div class="extraction-editor" :class="{ 'is-readonly': readOnly }">
     <h4>{{ t('testing.extractions') }}</h4>
+    <p v-if="!items.length" class="empty-note">{{ t('desktopPresentation.empty') }}</p>
     <div v-for="(row,index) in items" :key="row.id" class="extraction-row">
-      <label>{{ t('testing.variableName') }}<input :value="row.name" :disabled="readOnly" data-testid="extraction-name" @input="change(row, 'name', ($event.target as HTMLInputElement).value)" /></label>
-      <label>{{ t('case.target') }}<select :value="row.selector.target" :disabled="readOnly" @change="selector(row,'target',($event.target as HTMLSelectElement).value)"><option v-for="value in targets" :key="value" :value="value">{{ t(`testPresentation.targets.${value}`) }}</option></select></label>
-      <label v-if="row.selector.target === 'header'">{{ t('case.headerName') }}<input :value="row.selector.headerName" :disabled="readOnly" @input="selector(row,'headerName',($event.target as HTMLInputElement).value)" /></label>
-      <label v-if="row.selector.target === 'cookie'">{{ t('testing.cookieName') }}<input :value="row.selector.cookieName" :disabled="readOnly" @input="selector(row,'cookieName',($event.target as HTMLInputElement).value)" /></label>
-      <label v-if="['bodyJson','bodyXml'].includes(row.selector.target)">{{ t('case.path') }}<input :value="row.selector.path" :disabled="readOnly" @input="selector(row,'path',($event.target as HTMLInputElement).value)" /></label>
-      <label>{{ t('testing.match') }}<select :value="row.selector.match ?? 'first'" :disabled="readOnly || row.method === 'regex'" @change="selector(row,'match',($event.target as HTMLSelectElement).value)"><option value="first">{{ t('testPresentation.first') }}</option><option value="all">{{ t('testPresentation.all') }}</option></select></label>
-      <label>{{ t('testing.method') }}<select :value="row.method" :disabled="readOnly" @change="method(row,($event.target as HTMLSelectElement).value)"><option value="value">{{ t('testPresentation.value') }}</option><option value="regex">{{ t('testPresentation.regex') }}</option></select></label>
+      <label class="field"><span class="field-label">{{ t('testing.variableName') }}</span><input :value="row.name" :disabled="readOnly" data-testid="extraction-name" @input="change(row, 'name', ($event.target as HTMLInputElement).value)" /></label>
+      <label class="field"><span class="field-label">{{ t('case.target') }}</span><select :value="row.selector.target" :disabled="readOnly" @change="selector(row,'target',($event.target as HTMLSelectElement).value)"><option v-for="value in targets" :key="value" :value="value">{{ t(`testPresentation.targets.${value}`) }}</option></select></label>
+      <label v-if="row.selector.target === 'header'" class="field"><span class="field-label">{{ t('case.headerName') }}</span><input :value="row.selector.headerName" :disabled="readOnly" @input="selector(row,'headerName',($event.target as HTMLInputElement).value)" /></label>
+      <label v-if="row.selector.target === 'cookie'" class="field"><span class="field-label">{{ t('testing.cookieName') }}</span><input :value="row.selector.cookieName" :disabled="readOnly" @input="selector(row,'cookieName',($event.target as HTMLInputElement).value)" /></label>
+      <label v-if="['bodyJson','bodyXml'].includes(row.selector.target)" class="field"><span class="field-label">{{ t('case.path') }}</span><input :value="row.selector.path" :disabled="readOnly" @input="selector(row,'path',($event.target as HTMLInputElement).value)" /></label>
+      <label class="field"><span class="field-label">{{ t('testing.match') }}</span><select :value="row.selector.match ?? 'first'" :disabled="readOnly || row.method === 'regex'" @change="selector(row,'match',($event.target as HTMLSelectElement).value)"><option value="first">{{ t('testPresentation.first') }}</option><option value="all">{{ t('testPresentation.all') }}</option></select></label>
+      <label class="field"><span class="field-head"><span class="field-label">{{ t('testing.method') }}</span><span class="type-badge">{{ row.method }}</span></span><select :value="row.method" :disabled="readOnly" @change="method(row,($event.target as HTMLSelectElement).value)"><option value="value">{{ t('testPresentation.value') }}</option><option value="regex">{{ t('testPresentation.regex') }}</option></select></label>
       <template v-if="row.method === 'regex'">
-        <label>{{ t('testing.pattern') }}<input :value="row.pattern" :disabled="readOnly" @input="regex(row,'pattern',($event.target as HTMLInputElement).value)" /></label>
-        <label>{{ t('testing.flags') }}<input :value="row.flags" :disabled="readOnly" @input="regex(row,'flags',($event.target as HTMLInputElement).value)" /></label>
-        <label>{{ t('testing.group') }}<input type="number" min="0" :value="row.group ?? 0" :disabled="readOnly" @input="change(row,'group',Number(($event.target as HTMLInputElement).value))" /></label>
-        <label>{{ t('testing.regexMatch') }}<select :value="row.regexMatch ?? 'first'" :disabled="readOnly" @change="change(row,'regexMatch',($event.target as HTMLSelectElement).value)"><option value="first">{{ t('testPresentation.first') }}</option><option value="all">{{ t('testPresentation.all') }}</option></select></label>
+        <label class="field"><span class="field-label">{{ t('testing.pattern') }}</span><input :value="row.pattern" :disabled="readOnly" @input="regex(row,'pattern',($event.target as HTMLInputElement).value)" /><span v-if="fieldError(row, 'regex')" class="field-error" role="alert">{{ fieldError(row, 'regex') }}</span></label>
+        <label class="field"><span class="field-label">{{ t('testing.flags') }}</span><input :value="row.flags" :disabled="readOnly" @input="regex(row,'flags',($event.target as HTMLInputElement).value)" /></label>
+        <label class="field"><span class="field-label">{{ t('testing.group') }}</span><input type="number" min="0" :value="row.group ?? 0" :disabled="readOnly" @input="change(row,'group',Number(($event.target as HTMLInputElement).value))" /></label>
+        <label class="field"><span class="field-label">{{ t('testing.regexMatch') }}</span><select :value="row.regexMatch ?? 'first'" :disabled="readOnly" @change="change(row,'regexMatch',($event.target as HTMLSelectElement).value)"><option value="first">{{ t('testPresentation.first') }}</option><option value="all">{{ t('testPresentation.all') }}</option></select></label>
         <p class="hint">{{ t('testing.regexHint') }}</p>
       </template>
-      <label v-if="row.selector.target === 'bodyXml'">{{ t('testing.namespaces') }}<input :value="JSON.stringify(row.selector.namespaces ?? {})" :disabled="readOnly" @change="json(row,'namespaces',($event.target as HTMLInputElement).value)" /></label>
-      <label><input type="checkbox" :checked="row.required ?? true" :disabled="readOnly" @change="change(row,'required',($event.target as HTMLInputElement).checked)" />{{ t('testing.required') }}</label>
-      <label><input type="checkbox" :checked="row.sensitive ?? false" :disabled="readOnly" data-testid="extraction-sensitive" @change="change(row,'sensitive',($event.target as HTMLInputElement).checked)" />{{ t('testing.sensitive') }}</label>
-      <label>{{ t('testing.defaultValue') }}<input :value="row.defaultValue === undefined ? '' : JSON.stringify(row.defaultValue)" :disabled="readOnly" @change="json(row,'defaultValue',($event.target as HTMLInputElement).value)" /></label>
-      <button type="button" :disabled="readOnly" @click="remove(index)">{{ t('testing.remove') }}</button>
-      <p v-if="rowError(row)" role="alert">{{ rowError(row) }}</p>
+      <label v-if="row.selector.target === 'bodyXml'" class="field"><span class="field-label">{{ t('testing.namespaces') }}</span><input :value="JSON.stringify(row.selector.namespaces ?? {})" :disabled="readOnly" @change="json(row,'namespaces',($event.target as HTMLInputElement).value)" /><span v-if="fieldError(row, 'namespaces')" class="field-error" role="alert">{{ fieldError(row, 'namespaces') }}</span></label>
+      <label class="field field-check"><input type="checkbox" :checked="row.required ?? true" :disabled="readOnly" @change="change(row,'required',($event.target as HTMLInputElement).checked)" /><span>{{ t('testing.required') }}</span></label>
+      <label class="field field-check"><input type="checkbox" :checked="row.sensitive ?? false" :disabled="readOnly" data-testid="extraction-sensitive" @change="change(row,'sensitive',($event.target as HTMLInputElement).checked)" /><span>{{ t('testing.sensitive') }}</span></label>
+      <label class="field"><span class="field-label">{{ t('testing.defaultValue') }}</span><input :value="row.defaultValue === undefined ? '' : JSON.stringify(row.defaultValue)" :disabled="readOnly" @change="json(row,'defaultValue',($event.target as HTMLInputElement).value)" /><span v-if="fieldError(row, 'defaultValue')" class="field-error" role="alert">{{ fieldError(row, 'defaultValue') }}</span></label>
+      <div class="field field-action"><button type="button" class="remove-extraction" :disabled="readOnly" :title="t('testing.remove')" :aria-label="t('testing.remove')" @click="remove(index)"><DeleteOutlined /></button></div>
+      <p v-if="residualError(row)" class="row-error" role="alert">{{ residualError(row) }}</p>
     </div>
-    <button type="button" data-testid="extraction-add" :disabled="readOnly || items.length >= 64" @click="add">{{ t('testing.addExtraction') }}</button>
+    <button type="button" class="add-extraction" data-testid="extraction-add" :disabled="readOnly || items.length >= 64" @click="add"><PlusOutlined /> {{ t('testing.addExtraction') }}</button>
   </div>
 </template>
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.extraction-editor { display: flex; flex-direction: column; gap: 12px; min-width: 0; }.extraction-row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; border: 1px solid var(--border); padding: 12px; border-radius: 8px; background: var(--subtle); }label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; flex: 1 1 150px; min-width: 0; }label:has(input[type=checkbox]) { flex-direction: row; flex: 0 1 auto; align-items: center; padding: 8px 0; }input, select { width: 100%; }input[type=checkbox] { width: auto; }.hint { color: var(--text-muted); font-size: 12px; margin: 0; line-height: 1.6; }p[role=alert] { color: var(--fail); flex-basis: 100%; }h4 { margin: 0; font-size: 14px; }
+.extraction-editor { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.extraction-row { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)); gap: 12px; align-items: start; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; }
+.field-head { display: flex; align-items: center; gap: 6px; }
+.field-label { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.type-badge { display: inline-flex; align-items: center; height: 16px; padding: 0 6px; border-radius: var(--radius-full); border: 1px solid var(--border); background: var(--subtle); color: var(--text-secondary); font-family: var(--font-mono); font-size: 10px; }
+.field-check { flex-direction: row; align-items: center; gap: 6px; padding-top: 18px; }
+.field-action { align-items: flex-end; justify-content: flex-end; }
+input, select { width: 100%; }
+input[type=checkbox] { width: auto; }
+.field-error { color: var(--fail); font-size: 11px; line-height: 1.5; }
+.row-error { grid-column: 1 / -1; margin: 0; color: var(--fail); font-size: 12px; line-height: 1.6; }
+.hint { grid-column: 1 / -1; margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.empty-note { margin: 0; color: var(--text-muted); font-size: 12px; }
+h4 { margin: 0; font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.remove-extraction { display: inline-flex; align-items: center; justify-content: center; width: 28px; min-height: 28px; padding: 0; color: var(--fail); }
+.remove-extraction:hover:not(:disabled) { border-color: var(--fail-border); background: var(--fail-weak); color: var(--fail); }
+.add-extraction { align-self: flex-start; border-style: dashed; color: var(--accent); background: transparent; box-shadow: none; }
+.add-extraction:hover:not(:disabled) { border-style: dashed; }
+.extraction-editor.is-readonly .extraction-row { background: var(--subtle); }
 </style>

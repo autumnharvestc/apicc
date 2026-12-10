@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { EyeInvisibleOutlined, EyeOutlined } from "@ant-design/icons-vue";
 import type { ApiRequest, SecretRef } from "@apicc/core";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { ProjectLocator } from "../../../shared/locations.js";
@@ -23,6 +24,8 @@ const status = ref("");
 const error = ref("");
 const saving = ref(false);
 const mutationFeedback = ref<"" | "saved" | "removed">("");
+/** 凭据值默认掩码；显隐切换只影响本地输入框，不改变凭据内容。 */
+const revealed = ref(false);
 let contextEpoch = 0;
 let statusEpoch = 0;
 const credentialDisabled = computed(() => props.readOnly || saving.value || props.managedState === "managed" || props.managedState === "unknown");
@@ -84,6 +87,7 @@ watch([contextToken, () => props.api], () => {
   status.value = "";
   saving.value = false;
   mutationFeedback.value = "";
+  revealed.value = false;
   void refreshStatus(captureContext());
 }, { immediate: true });
 watch(() => props.statusRevision, () => {
@@ -109,6 +113,7 @@ async function saveCredential() {
     }
     mutationFeedback.value = "saved";
     value.value = "";
+    revealed.value = false;
     emit("changed");
     await refreshStatus(context);
   } catch (cause) {
@@ -144,31 +149,147 @@ async function removeCredential() {
 <template>
   <section class="credentials" data-testid="credential-editor">
     <template v-if="refValue">
-      <p v-if="!statusOnly" class="credential-warning" role="note" data-testid="credential-warning">{{ t('contract.credentialWarning') }}</p>
-      <p v-if="managedState === 'managed'" role="note" data-testid="credential-oauth-managed">{{ t('contract.credentialOAuthManaged') }}</p>
-      <p v-else-if="managedState === 'unknown'" role="status" data-testid="credential-oauth-unknown">{{ t('contract.credentialOAuthUnknown') }}</p>
+      <div class="credential-notes">
+        <p v-if="!statusOnly" class="credential-warning" role="note" data-testid="credential-warning">{{ t('contract.credentialWarning') }}</p>
+        <p v-if="managedState === 'managed'" role="note" class="credential-note" data-testid="credential-oauth-managed">{{ t('contract.credentialOAuthManaged') }}</p>
+        <p v-else-if="managedState === 'unknown'" role="status" class="credential-note" data-testid="credential-oauth-unknown">{{ t('contract.credentialOAuthUnknown') }}</p>
+      </div>
       <p v-if="status" class="credential-state" data-testid="credential-status">{{ t(`contract.credentialStatus.${status}`) }}</p>
       <template v-if="manageOpen && !statusOnly">
-        <label>{{ t('contract.credentialValue') }}<input v-model="value" type="password" autocomplete="new-password" data-testid="credential-value" :disabled="credentialDisabled" /></label>
-        <button type="button" data-testid="credential-save" :disabled="credentialDisabled || !value" @click="saveCredential">{{ t('contract.credentialSave') }}</button>
-        <button type="button" data-testid="credential-remove" :disabled="credentialDisabled" @click="removeCredential">{{ t('contract.credentialRemove') }}</button>
-        <p class="credential-remove-impact" role="note" data-testid="credential-remove-impact">{{ t('contract.credentialRemoveImpact') }}</p>
-        <span v-if="mutationFeedback === 'saved'" data-testid="credential-saved">{{ t('contract.credentialSaved') }}</span>
-        <span v-else-if="mutationFeedback === 'removed'" data-testid="credential-removed">{{ t('contract.credentialRemoved') }}</span>
+        <div class="credential-field">
+          <label class="field">
+            <span class="field-label">{{ t('contract.credentialValue') }}</span>
+            <span class="value-row">
+              <input v-model="value" :type="revealed ? 'text' : 'password'" autocomplete="new-password"
+                data-testid="credential-value" :disabled="credentialDisabled" />
+              <button type="button" class="icon-button" :disabled="credentialDisabled" data-testid="credential-toggle"
+                :aria-label="revealed ? t('contract.credentialConceal') : t('contract.credentialReveal')"
+                :title="revealed ? t('contract.credentialConceal') : t('contract.credentialReveal')" @click="revealed = !revealed">
+                <EyeInvisibleOutlined v-if="revealed" /><EyeOutlined v-else />
+              </button>
+            </span>
+          </label>
+          <p v-if="error" class="credential-error" role="alert" data-testid="credential-error">{{ error }}</p>
+          <div class="field-actions">
+            <button type="button" class="primary" data-testid="credential-save" :disabled="credentialDisabled || !value" @click="saveCredential">{{ t('contract.credentialSave') }}</button>
+            <span v-if="mutationFeedback === 'saved'" class="feedback feedback-ok" data-testid="credential-saved">{{ t('contract.credentialSaved') }}</span>
+            <span v-else-if="mutationFeedback === 'removed'" class="feedback" data-testid="credential-removed">{{ t('contract.credentialRemoved') }}</span>
+          </div>
+        </div>
+        <div class="credential-field credential-danger">
+          <span class="field-label">{{ t('contract.credentialRemove') }}</span>
+          <div class="field-actions">
+            <button type="button" class="danger" data-testid="credential-remove" :disabled="credentialDisabled" @click="removeCredential">{{ t('contract.credentialRemove') }}</button>
+          </div>
+          <p class="credential-remove-impact" role="note" data-testid="credential-remove-impact">{{ t('contract.credentialRemoveImpact') }}</p>
+        </div>
       </template>
-      <span v-if="error" data-testid="credential-error">{{ error }}</span>
+      <p v-else-if="error" class="credential-error" role="alert" data-testid="credential-error">{{ error }}</p>
     </template>
-    <span v-else-if="!statusOnly">{{ t('contract.credentialSelectAuth') }}</span>
+    <span v-else-if="!statusOnly" class="credential-placeholder">{{ t('contract.credentialSelectAuth') }}</span>
   </section>
 </template>
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.credentials { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.credential-state { margin: 0; }
-.credential-warning { flex-basis: 100%; margin: 0; padding: 8px 10px; border: 1px solid #d89614; background: #fffbe6; color: #614700; font-weight: 600; }
-label { display: flex; gap: 6px; align-items: center; }
-
-.credentials { font-size: 13px; min-width: 0; } .credential-warning { border-color: var(--accent); background: var(--active-weak); color: var(--text); border-radius: 6px; line-height: 1.6; } label { flex-wrap: wrap; min-width: 0; } input { min-width: 0; }
-
+.credentials {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+  font-size: var(--font-size-md);
+}
+.credential-notes { display: flex; flex-direction: column; gap: 6px; }
+.credential-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-md);
+  background: var(--warn-weak);
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.6;
+}
+.credential-note {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--info-border);
+  border-radius: var(--radius-md);
+  background: var(--info-weak);
+  color: var(--text);
+  line-height: 1.6;
+}
+.credential-state {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  margin: 0;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.credential-field { display: flex; flex-direction: column; gap: 6px; }
+.credential-field + .credential-field { padding-top: 10px; border-top: 1px solid var(--divider); }
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.field-label {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+.value-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.credentials .value-row input { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); font-size: var(--font-size-sm); }
+.credentials .icon-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
+}
+.credentials .icon-button:hover:not(:disabled) { border-color: var(--border); background: var(--hover); color: var(--accent); }
+.credentials .icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.credentials .icon-button:disabled { opacity: .5; cursor: not-allowed; }
+.field-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.credentials .primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 500;
+}
+.credentials .primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+.credentials .danger { color: var(--fail); border-color: var(--fail-border); }
+.credentials .danger:hover:not(:disabled) { background: var(--fail-weak); border-color: var(--fail); color: var(--fail); }
+.credential-error {
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--fail-border);
+  border-radius: var(--radius-sm);
+  background: var(--fail-weak);
+  color: var(--fail);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+.credential-remove-impact {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+}
+.feedback { color: var(--text-muted); font-size: var(--font-size-sm); }
+.feedback-ok { color: var(--pass); }
+.credential-placeholder { color: var(--text-muted); font-size: var(--font-size-sm); }
 </style>

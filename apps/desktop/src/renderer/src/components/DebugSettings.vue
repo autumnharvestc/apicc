@@ -15,7 +15,7 @@ const props = defineProps<{
   requestTab?: RequestTab | null;
 }>();
 const emit = defineEmits<{ (event: "close"): void }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const cookies = ref<Awaited<ReturnType<ApiccApi["debugCookiesList"]>>>([]);
 const cookieError = ref("");
 const loadingCookies = ref(false);
@@ -44,6 +44,9 @@ const defaults = {
 };
 type NumericSetting = keyof typeof defaults;
 
+const timeoutSettings: NumericSetting[] = ["connectTimeoutMs", "headersTimeoutMs", "bodyTimeoutMs", "totalTimeoutMs"];
+const transferSettings: NumericSetting[] = ["uploadLimitBytes", "responseLimitBytes"];
+
 function settingValue(key: NumericSetting): number {
   return settings.value[key] ?? defaults[key];
 }
@@ -65,6 +68,19 @@ function updateFollowRedirects(value: boolean) {
 function updateMaxRedirects(value: number | null) {
   if (value === null || !Number.isInteger(value) || value < 0 || value > 10) return;
   updateSettings({ ...settings.value, maxRedirects: value, followRedirects: value > 0 });
+}
+
+/** 数值单位可读化：毫秒显示为秒，字节显示为 MiB；原值不改写。 */
+function formatAmount(value: number, fractionDigits: number): string {
+  return value.toLocaleString(locale.value, { maximumFractionDigits: fractionDigits });
+}
+
+function secondsHint(ms: number): string {
+  return t("debugLoop.unitSeconds", { value: formatAmount(ms / 1000, 2) });
+}
+
+function mebibyteHint(bytes: number): string {
+  return t("debugLoop.unitMiB", { value: formatAmount(bytes / (1024 * 1024), 2) });
 }
 
 function cookieCell(record: unknown, dataIndex: unknown): string {
@@ -102,32 +118,62 @@ watch(() => [props.open, props.editor.activeKey, props.requestTab?.tabId, enviro
 <template>
   <a-modal :open="open" :title="t('debugLoop.settingsTitle')" :footer="null" width="min(760px, calc(100vw - 24px))" centered :body-style="{ maxHeight: 'calc(100dvh - 180px)', overflow: 'auto' }" @cancel="emit('close')">
     <div class="settings" data-testid="debug-settings">
-      <p class="note">{{ t("debugLoop.settingsNote") }}</p>
-      <div class="setting-grid">
-        <label v-for="key in ['connectTimeoutMs','headersTimeoutMs','bodyTimeoutMs','totalTimeoutMs'] as NumericSetting[]" :key="key">
-          <span>{{ t(`debugLoop.${key}`) }}</span>
-          <a-input-number :value="settingValue(key)" :min="1" :max="600000" :data-testid="`debug-setting-${key}`" @update:value="(value) => updateSetting(key, value as number | null)" />
-        </label>
-        <label>
-          <span>{{ t("debugLoop.followRedirects") }}</span>
-        <input type="checkbox" :checked="settings.followRedirects ?? false" data-testid="debug-setting-followRedirects" @change="updateFollowRedirects(($event.target as HTMLInputElement).checked)" />
-        </label>
-        <label>
-          <span>{{ t("debugLoop.maxRedirects") }}</span>
-          <a-input-number :value="settings.maxRedirects ?? 10" :min="0" :max="10" :disabled="!(settings.followRedirects ?? false)" data-testid="debug-setting-maxRedirects" @update:value="(value) => updateMaxRedirects(value as number | null)" />
-        </label>
-        <label v-for="key in ['uploadLimitBytes','responseLimitBytes'] as NumericSetting[]" :key="key">
-          <span>{{ t(`debugLoop.${key}`) }}</span>
-          <a-input-number :value="settingValue(key)" :min="1" :max="key === 'uploadLimitBytes' ? 1073741824 : 134217728" :data-testid="`debug-setting-${key}`" @update:value="(value) => updateSetting(key, value as number | null)" />
-        </label>
-      </div>
-      <section v-if="requestTab?.source.kind !== 'free'" class="cookies">
-        <div class="cookie-head">
-          <h3>{{ t("debugLoop.cookiesTitle") }}</h3>
-          <a-button size="small" :loading="loadingCookies" data-testid="debug-cookies-refresh" @click="refreshCookies">{{ t("debugLoop.refresh") }}</a-button>
-          <a-button size="small" danger :disabled="cookies.length === 0" data-testid="debug-cookies-clear" @click="clearCookies">{{ t("debugLoop.clearCookies") }}</a-button>
+      <p class="settings-note">{{ t("debugLoop.settingsNote") }}</p>
+
+      <section class="setting-card" data-testid="debug-settings-timeouts">
+        <header class="card-head">
+          <h3>{{ t("debugLoop.groupTimeouts") }}</h3>
+          <p class="card-note">{{ t("debugLoop.hintTimeouts") }}</p>
+        </header>
+        <div class="field-grid">
+          <label v-for="key in timeoutSettings" :key="key" class="field">
+            <span class="field-label">{{ t(`debugLoop.${key}`) }}</span>
+            <a-input-number :value="settingValue(key)" :min="1" :max="600000" :data-testid="`debug-setting-${key}`" @update:value="(value) => updateSetting(key, value as number | null)" />
+            <span class="field-hint">{{ secondsHint(settingValue(key)) }}</span>
+          </label>
         </div>
-        <p class="note">{{ t("debugLoop.cookiesNote") }}</p>
+      </section>
+
+      <section class="setting-card" data-testid="debug-settings-redirects">
+        <header class="card-head">
+          <h3>{{ t("debugLoop.groupRedirects") }}</h3>
+          <p class="card-note">{{ t("debugLoop.hintRedirects") }}</p>
+        </header>
+        <div class="field-grid">
+          <label class="field field-toggle">
+            <span class="field-label">{{ t("debugLoop.followRedirects") }}</span>
+            <input type="checkbox" :checked="settings.followRedirects ?? false" data-testid="debug-setting-followRedirects" @change="updateFollowRedirects(($event.target as HTMLInputElement).checked)" />
+          </label>
+          <label class="field">
+            <span class="field-label">{{ t("debugLoop.maxRedirects") }}</span>
+            <a-input-number :value="settings.maxRedirects ?? 10" :min="0" :max="10" :disabled="!(settings.followRedirects ?? false)" data-testid="debug-setting-maxRedirects" @update:value="(value) => updateMaxRedirects(value as number | null)" />
+          </label>
+        </div>
+      </section>
+
+      <section class="setting-card" data-testid="debug-settings-limits">
+        <header class="card-head">
+          <h3>{{ t("debugLoop.groupTransferLimits") }}</h3>
+          <p class="card-note">{{ t("debugLoop.hintTransferLimits") }}</p>
+        </header>
+        <div class="field-grid">
+          <label v-for="key in transferSettings" :key="key" class="field">
+            <span class="field-label">{{ t(`debugLoop.${key}`) }}</span>
+            <a-input-number :value="settingValue(key)" :min="1" :max="key === 'uploadLimitBytes' ? 1073741824 : 134217728" :data-testid="`debug-setting-${key}`" @update:value="(value) => updateSetting(key, value as number | null)" />
+            <span class="field-hint">{{ mebibyteHint(settingValue(key)) }}</span>
+          </label>
+        </div>
+      </section>
+
+      <section v-if="requestTab?.source.kind !== 'free'" class="setting-card" data-testid="debug-settings-cookies">
+        <header class="card-head">
+          <h3>{{ t("debugLoop.cookiesTitle") }}</h3>
+          <p class="card-note">{{ t("debugLoop.cookiesNote") }}</p>
+          <div class="card-actions">
+            <a-button size="small" :loading="loadingCookies" data-testid="debug-cookies-refresh" @click="refreshCookies">{{ t("debugLoop.refresh") }}</a-button>
+            <a-button size="small" danger :disabled="cookies.length === 0" data-testid="debug-cookies-clear" @click="clearCookies">{{ t("debugLoop.clearCookies") }}</a-button>
+          </div>
+        </header>
         <a-alert v-if="cookieError" type="error" show-icon :message="cookieError" data-testid="debug-cookies-error" />
         <a-table :scroll="{ x: 650 }" size="small" :pagination="false" :columns="cookieColumns" :data-source="cookies" row-key="name" data-testid="debug-cookies">
           <template #bodyCell="{ column, record }">
@@ -141,15 +187,30 @@ watch(() => [props.open, props.editor.activeKey, props.requestTab?.tabId, enviro
 </template>
 
 <style scoped>
-.settings { display: flex; flex-direction: column; gap: 14px; }
-.note { margin: 0; color: var(--text-muted); font-size: 12px; }
-.setting-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 16px; }
-.setting-grid label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.setting-grid :deep(.ant-input-number) { width: 170px; }
-.cookies { border-top: 1px solid var(--border); padding-top: 10px; }
-.cookie-head { display: flex; align-items: center; gap: 8px; }
-.cookie-head h3 { flex: 1; margin: 0; font-size: 14px; }
-
-.settings { min-width: 0; } .setting-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); padding: 12px; border: 1px solid var(--border); background: var(--subtle); border-radius: 8px; } .setting-grid label { flex-wrap: wrap; align-items: start; } .setting-grid :deep(.ant-input-number) { width: 100%; } .cookie-head { flex-wrap: wrap; } .cookies :deep(th) { white-space: nowrap; }
-
+.settings { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.settings-note { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.6; }
+.setting-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+}
+.card-head { display: flex; flex-direction: column; gap: 3px; }
+.card-head h3 { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
+.card-note { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.6; }
+.card-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px 16px; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field-label { color: var(--text); font-size: var(--font-size-md); }
+.field-hint { color: var(--text-muted); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
+.field-toggle { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
+.field-toggle input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+.setting-card :deep(.ant-input-number) { width: 100%; }
+.setting-card :deep(.ant-input-number-input) { font-variant-numeric: tabular-nums; }
+.setting-card :deep(th) { white-space: nowrap; }
+.setting-card :deep(.ant-table) { border: 1px solid var(--border); border-radius: var(--radius-md); }
 </style>

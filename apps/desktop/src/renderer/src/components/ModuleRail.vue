@@ -75,9 +75,9 @@ function disabled(v: SwitchView): boolean {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
-  width: 64px;
-  padding: 8px 5px;
+  gap: 4px;
+  width: 68px;
+  padding: 10px 8px;
   box-sizing: border-box;
   border-right: 1px solid var(--border);
   background: var(--workbench-rail);
@@ -87,37 +87,46 @@ function disabled(v: SwitchView): boolean {
 }
 .rail-item {
   flex: none;
-  min-height: 48px;
+  min-height: 52px;
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 7px 2px;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 2px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-md, 8px);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
+  transition: background var(--dur-fast, 110ms) var(--ease-std, ease), color var(--dur-fast, 110ms) var(--ease-std, ease), box-shadow var(--dur-fast, 110ms) var(--ease-std, ease);
 }
 .rail-item:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.rail-item.active { color: var(--accent); background: var(--active-weak); }
+.rail-item.active {
+  color: var(--accent);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs), inset 0 0 0 1px var(--border);
+}
 .rail-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .rail-item.active::before {
   content: "";
   position: absolute;
-  left: -4px;
+  left: -8px;
   top: 50%;
   transform: translateY(-50%);
   width: 3px;
-  height: 18px;
-  border-radius: 2px;
+  height: 22px;
+  border-radius: 0 3px 3px 0;
   background: var(--accent);
 }
 .rail-item:disabled { opacity: 0.4; cursor: not-allowed; }
-.rail-icon { font-size: 17px; }
-.rail-label { font-size: 11px; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rail-tools { margin-top: auto; }
-@media (max-width: 1023px) { .rail { width: 56px; } }
+.rail-icon { font-size: 19px; }
+.rail-label { font-size: 11px; line-height: 1.2; font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-tools { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); }
+@media (max-width: 1023px) {
+  .rail { width: 60px; padding-inline: 6px; }
+  .rail-item.active::before { left: -6px; }
+}
 @media (forced-colors: active) { .rail-item.active { border: 1px solid Highlight; } }
 </style>

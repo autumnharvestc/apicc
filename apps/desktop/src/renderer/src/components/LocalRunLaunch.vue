@@ -241,7 +241,7 @@ async function cancel() {
 <template>
   <RunLaunchForm v-model:search="position.launchSearch" v-model:kind="kind" v-model:selected="selected" :kinds="kinds" :choices="choices" :reason="reason" :notice="notice"
     :loading="loading || reading" :busy="busy" :disabled="!!pendingOrigin || (!!workflow && !inputsValid)" @launch="start()">
-    <dl>
+    <dl class="launch-facts">
       <template v-if="chosenCase"><dt>{{ label('api') }}</dt><dd>{{ effectiveCase?.apiName ?? chosenCase.detail }}</dd><dt>{{ t('run.case') }}</dt><dd>{{ chosenCase.label }}</dd></template>
       <template v-else><dt>{{ label('scope') }}</dt>
       <dd v-if="kind === 'module'">{{ label('moduleScope') }}</dd>
@@ -264,29 +264,116 @@ async function cancel() {
       <p v-for="item in collection.skipped" :key="JSON.stringify([item.folderIds,item.apiId])">{{ label('skippedCase', {name: item.apiName}) }}</p>
       <small v-if="collection.cases.some(item => item.dataDriven)">{{ label('rowsAfterRun') }}</small>
     </section>
-    <label v-if="suite"><input v-model="allowDraft" type="checkbox" />{{ t('testing.allowDraft') }}</label>
+    <label v-if="suite" class="draft-option"><input v-model="allowDraft" type="checkbox" /><span>{{ t('testing.allowDraft') }}</span></label>
     <RunWorkflowInputs v-if="workflow" :key="workflow.id" :workflow="workflow" @change="(value, valid) => { inputs = value; inputsValid = valid; }" />
-    <section v-if="pendingOrigin"><p>{{ t('stress.targetConfirmation', {origin: pendingOrigin}) }}</p>
+    <section v-if="pendingOrigin" class="target-confirm">
+      <p>{{ t('stress.targetConfirmation', {origin: pendingOrigin}) }}</p>
       <p>{{ t('stress.targetConfirmationRisk') }}</p>
-      <button type="button" :disabled="busy || !!reason" @click="start(true)">{{ t('stress.confirmOnce') }}</button>
-      <button type="button" @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button>
+      <div class="confirm-actions">
+        <button type="button" class="confirm-primary" :disabled="busy || !!reason" @click="start(true)">{{ t('stress.confirmOnce') }}</button>
+        <button type="button" class="confirm-secondary" @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button>
+      </div>
     </section>
     <template #actions>
-      <button v-if="canCancel" type="button" data-testid="launch-cancel" @click="cancel">{{ label('cancel') }}</button>
-      <button v-if="debugHistoryId" type="button" data-testid="launch-open-debug" @click="emit('open-debug-record', debugHistoryId)">{{ label("inspect") }}</button>
-      <button v-if="archive" type="button" data-testid="launch-open-record" @click="emit('records', archive)">{{ label('inspect') }}</button>
+      <button v-if="canCancel" type="button" class="launch-secondary" data-testid="launch-cancel" @click="cancel">{{ label('cancel') }}</button>
+      <button v-if="debugHistoryId" type="button" class="launch-secondary" data-testid="launch-open-debug" @click="emit('open-debug-record', debugHistoryId)">{{ label("inspect") }}</button>
+      <button v-if="archive" type="button" class="launch-secondary" data-testid="launch-open-record" @click="emit('records', archive)">{{ label('inspect') }}</button>
     </template>
   </RunLaunchForm>
 </template>
 
 <style scoped>
-.case-preview header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; align-items: center; margin-bottom: 8px; }
-.case-preview h4 { margin: 0; font-size: 15px; }
-.case-preview p { color: var(--text-muted); margin: 6px 0; overflow-wrap: anywhere; }
-.case-scroll { max-height: 230px; overflow: auto; border: 1px solid var(--border); border-radius: 5px; }
+.launch-facts { margin: 0; }
+.case-preview {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg);
+  overflow: hidden;
+}
+.case-preview header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--divider);
+  background: var(--subtle);
+}
+.case-preview h4 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+.case-preview header span { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.case-preview p { color: var(--text-muted); margin: 8px 10px; overflow-wrap: anywhere; font-size: 12.5px; }
+.case-scroll { max-height: 240px; overflow: auto; }
 .case-scroll table { width: 100%; border-collapse: collapse; }
-.case-scroll th, .case-scroll td { border-bottom: 1px solid var(--border); text-align: start; padding: 5px 8px; overflow-wrap: anywhere; }
-.case-scroll th { position: sticky; top: 0; background: var(--subtle); white-space: nowrap; }
+.case-scroll th, .case-scroll td {
+  border-bottom: 1px solid var(--divider);
+  text-align: start;
+  padding: 5px 10px;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+}
+.case-scroll th {
+  position: sticky;
+  top: 0;
+  background: var(--workbench-form-table-head);
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.case-scroll tbody tr:hover td { background: var(--hover); }
 .case-scroll tr:last-child td { border-bottom: 0; }
-.case-preview small { color: var(--text-muted); }
+.case-preview small { color: var(--text-muted); font-size: 12px; }
+.draft-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.draft-option input { accent-color: var(--accent); }
+/* 压测目标二次确认：警告色卡片 + 唯一主操作 */
+.target-confirm {
+  padding: 10px 12px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--warn-weak);
+}
+.target-confirm p { margin: 0 0 6px; font-size: 12.5px; overflow-wrap: anywhere; }
+.confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.confirm-primary {
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--dur-fast, 110ms) var(--ease-std, ease);
+}
+.confirm-primary:hover:not(:disabled) { background: var(--accent-hover); }
+.confirm-primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.confirm-primary:disabled { opacity: .5; cursor: not-allowed; }
+.confirm-secondary,
+.launch-secondary {
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--control-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: background-color var(--dur-fast, 110ms) var(--ease-std, ease), border-color var(--dur-fast, 110ms) var(--ease-std, ease), color var(--dur-fast, 110ms) var(--ease-std, ease);
+}
+.confirm-secondary:hover,
+.launch-secondary:hover { border-color: var(--accent-border); background: var(--accent-weak); color: var(--accent); }
+.confirm-secondary:focus-visible,
+.launch-secondary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

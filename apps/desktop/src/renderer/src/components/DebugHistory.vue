@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Alert as AAlert, Button as AButton, Input as AInput, InputNumber as AInputNumber, Modal as AModal, Select as ASelect, Tag as ATag } from "ant-design-vue";
+import { Alert as AAlert, Button as AButton, Input as AInput, InputNumber as AInputNumber, Modal as AModal, Select as ASelect } from "ant-design-vue";
+import { HistoryOutlined, InboxOutlined } from "@ant-design/icons-vue";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { DebugHistorySummary } from "@apicc/core";
 import { DebugHistoryOwnerIdentitySchema } from '@apicc/core/schema';
@@ -9,7 +10,6 @@ import type { ProjectLocator } from "../../../shared/locations.js";
 import type { useDebugStore } from "../stores/debug.js";
 import type { useDebugHistoryStore } from "../stores/debugHistory.js";
 import type { useEditorStore } from "../stores/editor.js";
-import EmptyState from "./EmptyState.vue";
 
 const props = defineProps<{
   open: boolean;
@@ -41,6 +41,47 @@ const projectId = ref(props.history.filter.projectId ?? "");
 const apiId = ref(props.history.filter.apiId ?? "");
 const fromDate = ref(toLocalDateTime(props.history.filter.from));
 const toDate = ref(toLocalDateTime(props.history.filter.to));
+
+/** 方法徽标配色：直接消费 --workbench-method-* 语义令牌。 */
+function methodTone(value?: string): string {
+  const key = (value ?? "").toLowerCase();
+  return ["get", "post", "put", "patch", "delete"].includes(key) ? `method-${key}` : "method-other";
+}
+
+function resultTone(value: string): string {
+  return value === "passed" ? "tone-pass" : value === "failed" ? "tone-fail" : "tone-warn";
+}
+
+function statusTone(status?: number): string {
+  if (status === undefined) return "tone-muted";
+  if (status >= 500) return "tone-fail";
+  if (status >= 400) return "tone-warn";
+  if (status >= 300) return "tone-info";
+  if (status >= 200) return "tone-pass";
+  return "tone-muted";
+}
+
+function formatTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString(locale.value, {
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  });
+}
+
+function formatTimeShort(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString(locale.value, {
+    month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  });
+}
+
+function itemName(item: DebugHistorySummary): string {
+  return item.apiName ?? item.collectionName ?? item.apiId ?? t("debugLoop.unknownApi");
+}
 
 const activeSession = computed(() => props.editor.activeKey ? props.editor.sessions[props.editor.activeKey] : undefined);
 const currentProject = computed(() => props.projectLocator ?? (activeSession.value ? {
@@ -102,6 +143,8 @@ const selectedExchangeDisplay = computed(() => {
   return { ...exchange, request: { ...request, sourceCategories: request.sourceCategories?.length ? request.sourceCategories : ["unknown" as const], body } };
 });
 const selectedSummary = computed(() => record.value ? props.history.items.find((item) => item.historyId === record.value!.historyId) ?? null : null);
+/** 旧版记录可能缺少 method / replay.mode；缺省时退化为普通徽标，不中断渲染。 */
+const selectedMethod = computed(() => selectedSummary.value?.method ?? record.value?.result.replay.mode ?? "");
 const currentSourceChanged = computed(() => {
   const current = props.editor.activeKey ? props.editor.sessions[props.editor.activeKey] : undefined;
   const selected = record.value;
@@ -170,6 +213,8 @@ const freeSourceMatchesCurrentProject = computed(() => {
   const replay = record.value?.result.replay;
   return replay?.mode === "free" && sameProjectLocator(replay.project, currentProject.value);
 });
+const hasActiveFilter = computed(() => !!(projectId.value || apiId.value || searchText.value.trim()
+  || method.value.trim() || resultFilter.value || sourceFilter.value || fromDate.value || toDate.value));
 
 watch(() => props.open, (open) => {
   if (!open) return;
@@ -221,6 +266,17 @@ function clearScope() {
   apiId.value = "";
 }
 
+/** 清除全部筛选条件（空态与工具栏共用同一入口）。 */
+function clearFilters() {
+  searchText.value = "";
+  method.value = "";
+  resultFilter.value = "";
+  sourceFilter.value = "";
+  fromDate.value = "";
+  toDate.value = "";
+  clearScope();
+}
+
 function toLocalDateTime(value?: string): string {
   if (!value) return "";
   const date = new Date(value);
@@ -237,14 +293,6 @@ function parseLocalDateTime(value: string): string | undefined | null {
 function restoredRequestLabel(request: { protocol: string; method?: string; baseUrl: string; path: string }) {
   const method = request.protocol === "websocket" ? "WebSocket" : request.method;
   return [method, request.baseUrl + request.path].filter(Boolean).join(" ");
-}
-
-function summaryLabel(item: DebugHistorySummary): string {
-  const when = new Date(item.createdAt).toLocaleString();
-  const source = item.sourceKind === "free"
-    ? t("debugLoop.freeSource")
-    : item.sourceKind === "unavailable" ? t("debugLoop.unavailableSource") : t("debugLoop.assetSource");
-  return `${when} · ${item.method ?? item.mode.toUpperCase()} · ${item.apiName ?? item.collectionName ?? item.apiId ?? t("debugLoop.unknownApi")} · ${source} · ${item.passed}/${item.total}`;
 }
 
 function sameProjectLocator(left: ProjectLocator | null | undefined, right: ProjectLocator | null | undefined): boolean {
@@ -350,40 +398,57 @@ async function savePreferences() {
 </script>
 
 <template>
-  <a-modal :open="open" :title="t('debugLoop.historyTitle')" :footer="null" width="1040px"
+  <a-modal :open="open" :title="t('debugLoop.historyTitle')" :footer="null" width="min(1120px, calc(100vw - 32px))"
     :focus-trigger-after-close="false" :after-close="() => emit('after-close')" @cancel="emit('close')">
     <div class="history" data-testid="debug-history">
-      <div class="history-toolbar">
-        <a-input v-model:value="searchText" allow-clear :placeholder="t('debugLoop.searchHistory')" data-testid="debug-history-search" @press-enter="applyFilters" />
-        <a-input v-model:value="method" allow-clear :placeholder="t('debugLoop.methodFilter')" data-testid="debug-history-method" @press-enter="applyFilters" />
-        <a-select v-model:value="sourceFilter" allow-clear :placeholder="t('debugLoop.sourceFilter')" :options="[{label:t('debugLoop.assetSource'),value:'asset'},{label:t('debugLoop.freeSource'),value:'free'},{label:t('debugLoop.unavailableSource'),value:'unavailable'}]" data-testid="debug-history-source-filter" />
-        <a-select v-model:value="resultFilter" allow-clear :placeholder="t('debugLoop.resultFilter')" :options="[{label:t('debugLoop.passed'),value:'passed'},{label:t('debugLoop.failed'),value:'failed'},{label:t('debugLoop.aborted'),value:'aborted'}]" data-testid="debug-history-result-filter" />
-        <a-button :disabled="!currentProjectId" data-testid="debug-history-current-project" @click="scopeToCurrentProject">{{ t("debugLoop.currentProject") }}</a-button>
-        <a-button :disabled="!currentProjectId || !currentApiId" data-testid="debug-history-current-api" @click="scopeToCurrentApi">{{ t("debugLoop.currentApi") }}</a-button>
-        <a-button data-testid="debug-history-all-scope" @click="clearScope">{{ t("debugLoop.allScopes") }}</a-button>
-        <label class="date-filter">{{ t("debugLoop.from") }} <input v-model="fromDate" type="datetime-local" data-testid="debug-history-from" /></label>
-        <label class="date-filter">{{ t("debugLoop.to") }} <input v-model="toDate" type="datetime-local" data-testid="debug-history-to" /></label>
-        <a-button data-testid="debug-history-filter" @click="applyFilters">{{ t("debugLoop.filter") }}</a-button>
-        <a-button :loading="busyAction === 'clear'" danger data-testid="debug-history-clear" @click="clearAll">{{ t("debugLoop.clearHistory") }}</a-button>
-      </div>
+      <section class="toolbar" data-testid="debug-history-toolbar">
+        <div class="toolbar-filters">
+          <a-input v-model:value="searchText" allow-clear :placeholder="t('debugLoop.searchHistory')" data-testid="debug-history-search" @press-enter="applyFilters" />
+          <a-input v-model:value="method" allow-clear :placeholder="t('debugLoop.methodFilter')" data-testid="debug-history-method" @press-enter="applyFilters" />
+          <a-select v-model:value="sourceFilter" allow-clear :placeholder="t('debugLoop.sourceFilter')" :options="[{label:t('debugLoop.assetSource'),value:'asset'},{label:t('debugLoop.freeSource'),value:'free'},{label:t('debugLoop.unavailableSource'),value:'unavailable'}]" data-testid="debug-history-source-filter" />
+          <a-select v-model:value="resultFilter" allow-clear :placeholder="t('debugLoop.resultFilter')" :options="[{label:t('debugLoop.passed'),value:'passed'},{label:t('debugLoop.failed'),value:'failed'},{label:t('debugLoop.aborted'),value:'aborted'}]" data-testid="debug-history-result-filter" />
+          <label class="date-filter">{{ t("debugLoop.from") }} <input v-model="fromDate" type="datetime-local" data-testid="debug-history-from" /></label>
+          <label class="date-filter">{{ t("debugLoop.to") }} <input v-model="toDate" type="datetime-local" data-testid="debug-history-to" /></label>
+        </div>
+        <div class="toolbar-actions">
+          <a-button :disabled="!currentProjectId" data-testid="debug-history-current-project" @click="scopeToCurrentProject">{{ t("debugLoop.currentProject") }}</a-button>
+          <a-button :disabled="!currentProjectId || !currentApiId" data-testid="debug-history-current-api" @click="scopeToCurrentApi">{{ t("debugLoop.currentApi") }}</a-button>
+          <a-button data-testid="debug-history-all-scope" @click="clearScope">{{ t("debugLoop.allScopes") }}</a-button>
+          <a-button type="primary" data-testid="debug-history-filter" @click="applyFilters">{{ t("debugLoop.filter") }}</a-button>
+          <a-button :loading="busyAction === 'clear'" danger data-testid="debug-history-clear" @click="clearAll">{{ t("debugLoop.clearHistory") }}</a-button>
+        </div>
+      </section>
       <a-alert v-if="history.error" type="error" show-icon :message="history.error" data-testid="debug-history-error" />
       <a-alert v-for="(diagnostic, index) in history.diagnostics" :key="`${diagnostic.code}-${index}`" type="warning" show-icon :message="diagnostic.message" :data-testid="`debug-history-diagnostic-${diagnostic.code}`" />
       <div class="history-columns">
         <section class="history-list" :aria-label="t('debugLoop.historyTitle')">
-          <EmptyState v-if="history.items.length === 0 && !history.loading" :text="t('debugLoop.noHistory')" />
+          <div v-if="history.items.length === 0 && !history.loading" class="list-empty">
+            <HistoryOutlined class="empty-icon" />
+            <p>{{ t("debugLoop.noHistory") }}</p>
+            <button v-if="hasActiveFilter" type="button" class="empty-action" data-testid="debug-history-clear-filters" @click="clearFilters">{{ t("debugLoop.clearFilters") }}</button>
+          </div>
           <button v-for="item in history.items" :key="item.historyId" type="button" class="history-row" :aria-current="record?.historyId === item.historyId ? 'true' : undefined" :data-testid="`history-${item.historyId}`" @click="openRecord(item)">
-            <span>{{ summaryLabel(item) }}</span>
-            <a-tag :color="item.result === 'passed' ? 'success' : 'error'">{{ t(`debugLoop.${item.result}`) }}</a-tag>
+            <span class="row-time">{{ formatTimeShort(item.createdAt) }}</span>
+            <span class="method-badge" :class="methodTone(item.method ?? item.mode)">{{ (item.method ?? item.mode ?? "").toUpperCase() }}</span>
+            <span class="row-name">{{ itemName(item) }}</span>
+            <span class="row-count" :title="t('debugLoop.historyCount', { passed: item.passed, total: item.total })">{{ item.passed }}/{{ item.total }}</span>
+            <span class="result-pill" :class="resultTone(item.result)">{{ t(`debugLoop.${item.result}`) }}</span>
           </button>
           <a-button v-if="history.nextOffset !== null" block :loading="history.loading" data-testid="debug-history-load-more" @click="history.loadMore()">{{ t("debugLoop.loadMore") }}</a-button>
         </section>
         <section class="history-detail" data-testid="debug-history-detail">
           <template v-if="record">
-            <a-button v-if="currentProject" data-testid="collaboration-publish-debug" @click="shareRecord">{{ t('collaboration.publishToProject') }}</a-button>
-            <a-button v-if="ai && currentProject" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</a-button>
             <div class="detail-head">
-              <span>{{ selectedSummary ? summaryLabel(selectedSummary) : t("debugLoop.historyTitle") }}</span>
+              <div class="detail-title">
+                <span class="method-badge" :class="methodTone(selectedMethod)">{{ selectedMethod.toUpperCase() }}</span>
+                <strong>{{ selectedSummary ? itemName(selectedSummary) : t("debugLoop.historyTitle") }}</strong>
+              </div>
+              <span class="row-time">{{ selectedSummary ? formatTime(selectedSummary.createdAt) : "" }}</span>
               <a-button size="small" danger :loading="busyAction === 'delete'" data-testid="debug-history-delete" @click="deleteRecord">{{ t("debugLoop.deleteRecord") }}</a-button>
+            </div>
+            <div class="detail-tools">
+              <a-button v-if="currentProject" data-testid="collaboration-publish-debug" @click="shareRecord">{{ t('collaboration.publishToProject') }}</a-button>
+              <a-button v-if="ai && currentProject" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</a-button>
             </div>
             <div v-if="record.formatVersion === 2 && record.result.source.sourceKind === 'free'" class="history-source" data-testid="debug-history-free-source">
               <span>{{ t("debugLoop.freeSource") }}</span>
@@ -401,16 +466,16 @@ async function savePreferences() {
             </div>
             <section v-if="selectedExchangeDisplay" :key="record.historyId + '/' + selectedExchangeDisplay.order" class="exchange-card">
               <dl data-testid="debug-history-exchange-facts">
-                <dt>{{ t('debugLoop.request') }}</dt><dd>{{ selectedExchangeDisplay.request ? selectedExchangeDisplay.request.method + ' ' + selectedExchangeDisplay.request.url : t('onlineExecution.notCollected') }}</dd>
+                <dt>{{ t('debugLoop.request') }}</dt><dd v-if="selectedExchangeDisplay.request" class="fact-request"><span class="method-badge" :class="methodTone(selectedExchangeDisplay.request.method)">{{ selectedExchangeDisplay.request.method }}</span> <code class="fact-url">{{ selectedExchangeDisplay.request.url }}</code></dd><dd v-else class="fact-muted">{{ t('onlineExecution.notCollected') }}</dd>
                 <dt>{{ t('debugLoop.transportLabel') }}</dt><dd>{{ t('debugLoop.transport.' + selectedExchangeDisplay.transportState) }}</dd>
-                <dt>{{ t('debugLoop.httpStatus') }}</dt><dd>{{ selectedExchangeDisplay.response ? 'HTTP ' + selectedExchangeDisplay.response.status : t('onlineExecution.notCollected') }}</dd>
-                <dt>{{ t('debugLoop.elapsed') }}</dt><dd>{{ selectedExchangeDisplay.durationMs != null ? durationFormat.format(selectedExchangeDisplay.durationMs) + ' ms' : t('onlineExecution.notCollected') }}</dd>
+                <dt>{{ t('debugLoop.httpStatus') }}</dt><dd><span class="status-pill" :class="statusTone(selectedExchangeDisplay.response?.status)">{{ selectedExchangeDisplay.response ? 'HTTP ' + selectedExchangeDisplay.response.status : t('onlineExecution.notCollected') }}</span></dd>
+                <dt>{{ t('debugLoop.elapsed') }}</dt><dd class="fact-number">{{ selectedExchangeDisplay.durationMs != null ? durationFormat.format(selectedExchangeDisplay.durationMs) + ' ms' : t('onlineExecution.notCollected') }}</dd>
                 <template v-if="selectedExchangeDisplay.observation"><dt>{{ t('debugLoop.captureSource') }}</dt><dd>{{ t('debugLoop.observed.' + selectedExchangeDisplay.observation) }}</dd></template>
                 <template v-if="selectedExchangeDisplay.failureCode || selectedExchangeDisplay.failureStage"><dt>{{ t('mockPanel.reason') }}</dt><dd>{{ [stageLabel(selectedExchangeDisplay.failureStage), selectedExchangeDisplay.failureCode].filter(Boolean).join(' · ') }}</dd></template>
               </dl>
-              <details v-if="selectedExchangeDisplay.request?.body.kind === 'text'"><summary>{{ t('debugLoop.requestBody') }}</summary><pre>{{ selectedExchangeDisplay.request.body.text }}</pre></details>
-              <details v-if="selectedExchangeDisplay.response?.body.kind === 'text'"><summary>{{ t('debugLoop.responseBody') }}</summary><pre>{{ selectedExchangeDisplay.response.body.text }}</pre></details>
-              <details data-testid="debug-history-raw"><summary>{{ t('debugLoop.rawExchange') }}</summary><pre class="projected-exchange">{{ JSON.stringify(selectedExchangeDisplay, null, 2) }}</pre></details>
+              <details v-if="selectedExchangeDisplay.request?.body.kind === 'text'" class="raw-entry"><summary>{{ t('debugLoop.requestBody') }}</summary><pre>{{ selectedExchangeDisplay.request.body.text }}</pre></details>
+              <details v-if="selectedExchangeDisplay.response?.body.kind === 'text'" class="raw-entry"><summary>{{ t('debugLoop.responseBody') }}</summary><pre>{{ selectedExchangeDisplay.response.body.text }}</pre></details>
+              <details class="raw-entry" data-testid="debug-history-raw"><summary>{{ t('debugLoop.rawExchange') }}</summary><pre class="projected-exchange">{{ JSON.stringify(selectedExchangeDisplay, null, 2) }}</pre></details>
             </section>
             <p v-else class="note">{{ t("debugLoop.noExchange") }}</p>
             <p v-if="currentRestore && !currentRestore.sourceAvailable && debug.restoredPreview?.parentHistoryId !== record.historyId && debug.freeRestoredPreview?.parentHistoryId !== record.historyId" role="status">{{ t(record.result.replay.mode === 'free' ? 'debugLoop.freeSourceUnavailable' : 'debugLoop.sourceUnavailable') }}</p>
@@ -447,7 +512,10 @@ async function savePreferences() {
               <a-button :disabled="!canReplaySelected" :loading="busyAction === 'replay'" data-testid="debug-history-replay" @click="replaySelected">{{ t("debugLoop.replay") }}</a-button>
             </div>
           </template>
-          <EmptyState v-else :text="t('debugLoop.selectHistory')" />
+          <div v-else class="detail-empty">
+            <InboxOutlined class="empty-icon" />
+            <p>{{ t("debugLoop.selectHistory") }}</p>
+          </div>
         </section>
       </div>
       <section class="preferences" data-testid="debug-history-preferences">
@@ -463,33 +531,203 @@ async function savePreferences() {
 </template>
 
 <style scoped>
-.history { display: flex; flex-direction: column; gap: 10px; max-height: 72vh; overflow: auto; }
-.history-toolbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.history-toolbar > :first-child { flex: 2; }
-.date-filter { display: flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: 12px; }
-.date-filter input { max-width: 190px; min-width: 150px; }
-.history-columns { display: grid; grid-template-columns: minmax(290px, 0.8fr) minmax(420px, 1.2fr); gap: 12px; min-height: 260px; }
-.history-list,.history-detail { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.history-list { max-height: 360px; overflow: auto; }
-.history-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px; text-align: left; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
-.history-row[aria-current="true"] { border-color: var(--accent); box-shadow: inset 3px 0 var(--accent); background: var(--selected, var(--subtle)); }
-.history-row span { overflow-wrap: anywhere; }
-.detail-head,.detail-actions,.exchange-select { display: flex; align-items: center; gap: 8px; }
-.detail-head span { flex: 1; overflow-wrap: anywhere; }
-.exchange-select label { min-width: 52px; }
-.exchange-select :deep(.ant-select) { flex: 1; }
-.exchange-card dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 18px; margin: 4px 0 8px; }
-.exchange-card dt { color: var(--text-muted); }
+.history { display: flex; flex-direction: column; gap: 10px; max-height: 76vh; overflow: auto; min-width: 0; }
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+}
+.toolbar-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 8px; }
+.toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.date-filter { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--font-size-sm); }
+.date-filter input {
+  min-width: 0;
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--control-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+.date-filter input:hover:not(:focus) { border-color: var(--border-strong); }
+.date-filter input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
+.history-columns { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(400px, 1.1fr); gap: 12px; min-height: 260px; }
+.history-list, .history-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+}
+.history-list { max-height: 420px; overflow: auto; }
+.history-row {
+  display: grid;
+  grid-template-columns: 84px 52px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std);
+}
+.history-row:hover { background: var(--hover); }
+.history-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.history-row[aria-current="true"] {
+  background: var(--accent-weak);
+  border-color: var(--accent-border);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.row-time { color: var(--text-muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-count { color: var(--text-muted); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.method-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--subtle);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+.method-get { color: var(--workbench-method-get); }
+.method-post { color: var(--workbench-method-post); }
+.method-put { color: var(--workbench-method-put); }
+.method-patch { color: var(--workbench-method-patch); }
+.method-delete { color: var(--workbench-method-delete); }
+.method-other { color: var(--text-muted); }
+.result-pill, .status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tone-pass { background: var(--pass-weak); color: var(--pass); }
+.tone-fail { background: var(--fail-weak); color: var(--fail); }
+.tone-warn { background: var(--warn-weak); color: var(--warn); }
+.tone-info { background: var(--info-weak); color: var(--info); }
+.tone-muted { background: var(--subtle); color: var(--text-muted); }
+.list-empty, .detail-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 28px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+  color: var(--text-muted);
+  text-align: center;
+}
+.list-empty p, .detail-empty p { margin: 0; }
+.empty-icon { font-size: 20px; color: var(--text-subtle); }
+.empty-action {
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.empty-action:hover { border-color: var(--accent-border); background: var(--accent-weak); }
+.empty-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.detail-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.detail-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.detail-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.exchange-select { display: flex; align-items: center; gap: 8px; }
+.exchange-select label { color: var(--text-muted); font-size: var(--font-size-sm); min-width: 52px; }
+.exchange-select :deep(.ant-select) { flex: 1; min-width: 0; }
+.exchange-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+}
+.exchange-card dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 0; }
+.exchange-card dt { color: var(--text-muted); font-size: var(--font-size-sm); }
 .exchange-card dd { margin: 0; overflow-wrap: anywhere; }
-.exchange-card summary,.restore-preview summary,.history-source summary { cursor: pointer; color: var(--text-muted); }
-.exchange-card pre,.projected-exchange { max-height: 230px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--border); padding: 8px; }
-@media (max-width: 800px) { .history-columns { grid-template-columns: minmax(0, 1fr); } .history-list { max-height: 160px; } }
+.fact-request { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fact-url { font-family: var(--font-mono); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.fact-number { font-variant-numeric: tabular-nums; }
+.fact-muted { color: var(--text-muted); }
+.raw-entry summary, .restore-preview summary, .history-source summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.raw-entry summary:hover, .restore-preview summary:hover, .history-source summary:hover { color: var(--accent); }
+.exchange-card pre, .projected-exchange {
+  max-height: 230px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+@media (max-width: 900px) { .history-columns { grid-template-columns: minmax(0, 1fr); } .history-list { max-height: 200px; } }
 .needs-input { display: flex; flex-direction: column; gap: 6px; }
 .needs-input label { display: flex; align-items: center; gap: 8px; }
-.needs-input span { min-width: 150px; }
-.preferences { border-top: 1px solid var(--border); padding-top: 8px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.preferences h3 { width: 100%; margin: 0; font-size: 14px; }
-.preferences label { display: flex; align-items: center; gap: 6px; }
-.preferences :deep(.ant-input-number) { width: 96px; }
-.note { color: var(--text-muted); font-size: 12px; }
+.needs-input span { min-width: 150px; color: var(--text-muted); font-size: var(--font-size-sm); }
+.history-source {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+  font-size: var(--font-size-sm);
+}
+.detail-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.preferences {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+}
+.preferences h3 { width: 100%; margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
+.preferences label { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--font-size-sm); }
+.preferences :deep(.ant-input-number) { width: 104px; }
+.note { color: var(--text-muted); font-size: var(--font-size-sm); }
 </style>

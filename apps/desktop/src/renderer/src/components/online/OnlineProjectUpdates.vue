@@ -2,6 +2,13 @@
 import { computed } from "vue";
 import { Button as AButton, Modal as AModal } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
+import {
+  CheckCircleOutlined,
+  CloseCircleOutlined,
+  CloudSyncOutlined,
+  ExclamationCircleOutlined,
+  InfoCircleOutlined,
+} from "@ant-design/icons-vue";
 import { redactAiText, safeAiValue } from "@apicc/core/ai/contract-view";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
@@ -50,38 +57,55 @@ function describeValue(value: unknown) {
   if (conflict.value?.field && safeTextFields.has(conflict.value.field) && typeof value === "string") return redactAiText(value);
   return t("onlineProjectUpdate.editorValue");
 }
+
+/** 保存结论的语义色：成功 / 失败 / 需要注意 / 进行中。 */
+const feedbackTone = computed<"pass" | "fail" | "warn" | "info">(() => {
+  const key = String(feedback.value?.disposition ?? feedback.value?.status ?? "");
+  if (["saved", "written", "converged", "recovered"].includes(key)) return "pass";
+  if (key === "rejected") return "fail";
+  if (key === "conflict" || key === "unknown") return "warn";
+  return "info";
+});
+const feedbackIcon = computed(() => feedbackTone.value === "pass" ? CheckCircleOutlined
+  : feedbackTone.value === "fail" ? CloseCircleOutlined
+    : feedbackTone.value === "warn" ? ExclamationCircleOutlined : InfoCircleOutlined);
+const changeTone = (kind: string) => kind === "added" ? "pass" : kind === "removed" ? "fail" : "info";
 </script>
 
 <template>
   <div v-if="execution.hasProjectUpdates || feedback || execution.projectReadIssue" class="project-updates">
-    <div v-if="execution.projectReadIssue === 'online-project-content-unavailable'" class="update-line" role="status" data-testid="online-update-unreadable">
-      {{ t(execution.view?.project ? 'onlineProjectUpdate.contentUnavailable' : 'onlineProjectUpdate.initialContentUnavailable') }}
+    <div v-if="execution.projectReadIssue === 'online-project-content-unavailable'" class="update-line" data-tone="warn" role="status" data-testid="online-update-unreadable">
+      <ExclamationCircleOutlined class="update-icon" aria-hidden="true" />
+      <span class="update-text">{{ t(execution.view?.project ? 'onlineProjectUpdate.contentUnavailable' : 'onlineProjectUpdate.initialContentUnavailable') }}</span>
     </div>
-    <div v-if="execution.hasProjectUpdates" class="update-line" role="status" data-testid="online-project-updates">
-      <span>{{ t("onlineProjectUpdate.available") }}</span>
-      <a-button size="small" type="link" data-testid="online-update-review" @click="execution.openUpdatePreview()">{{ t("onlineProjectUpdate.review") }}</a-button>
+    <div v-if="execution.hasProjectUpdates" class="update-line" data-tone="info" role="status" data-testid="online-project-updates">
+      <CloudSyncOutlined class="update-icon" aria-hidden="true" />
+      <span class="update-text">{{ t("onlineProjectUpdate.available") }}</span>
+      <a-button size="small" type="link" class="update-action" data-testid="online-update-review" @click="execution.openUpdatePreview()">{{ t("onlineProjectUpdate.review") }}</a-button>
     </div>
-    <div v-if="feedback" class="update-line" :role="feedback.status === 'conflict' || feedback.status === 'rejected' ? 'alert' : 'status'" data-testid="online-asset-save-feedback">
-      <span>{{ t(`onlineProjectUpdate.save.${feedback.disposition ?? feedback.status}`, { name: feedback.target }) }}</span>
-      <span v-if="conflict">{{ t(`onlineProjectUpdate.conflict.${conflict.reason}`, { field: conflictField }) }}</span>
-      <span v-else-if="feedback.reason">{{ t(`onlineProjectUpdate.rejected.${feedback.reason}`) }}</span>
-      <a-button v-if="feedback.status === 'unknown'" size="small" data-testid="online-verify-save" @click="execution.verifyAssetSave()">{{ t("onlineProjectUpdate.verify") }}</a-button>
-      <a-button v-else-if="feedback.status !== 'saving'" size="small" type="text" @click="execution.dismissSaveFeedback()">{{ t("onlineProjectUpdate.dismiss") }}</a-button>
+    <div v-if="feedback" class="update-line" :data-tone="feedbackTone" :role="feedback.status === 'conflict' || feedback.status === 'rejected' ? 'alert' : 'status'" data-testid="online-asset-save-feedback">
+      <component :is="feedbackIcon" class="update-icon" aria-hidden="true" />
+      <span class="update-text">
+        <span class="update-title">{{ t(`onlineProjectUpdate.save.${feedback.disposition ?? feedback.status}`, { name: feedback.target }) }}</span>
+        <span v-if="conflict" class="update-detail">{{ t(`onlineProjectUpdate.conflict.${conflict.reason}`, { field: conflictField }) }}</span>
+        <span v-else-if="feedback.reason" class="update-detail">{{ t(`onlineProjectUpdate.rejected.${feedback.reason}`) }}</span>
+      </span>
+      <a-button v-if="feedback.status === 'unknown'" size="small" class="update-action" data-testid="online-verify-save" @click="execution.verifyAssetSave()">{{ t("onlineProjectUpdate.verify") }}</a-button>
+      <a-button v-else-if="feedback.status !== 'saving'" size="small" type="text" class="update-action" @click="execution.dismissSaveFeedback()">{{ t("onlineProjectUpdate.dismiss") }}</a-button>
       <details v-if="conflict?.reason === 'same-field' && details" class="save-details">
         <summary>{{ t("onlineProjectUpdate.compare") }}</summary>
-        <dl>
-          <div v-for="(column, index) in valueColumns" :key="column">
-            <dt>{{ t(`onlineProjectUpdate.${column}`) }}</dt>
-            <dd v-if="changedParameters?.[index]?.length">
-              <ul class="parameter-list">
-                <li v-for="row in changedParameters[index]" :key="row.id">
-                  <strong>{{ row.name }}</strong> · {{ row.enabled ? '' : t('onlineProjectUpdate.disabled') }}{{ row.value || t('onlineProjectUpdate.emptyValue') }}
-                </li>
-              </ul>
-            </dd>
-            <dd v-else>{{ changedParameters ? t('onlineProjectUpdate.noValue') : describeValue(details[column]) }}</dd>
-          </div>
-        </dl>
+        <div class="compare-grid">
+          <section v-for="(column, index) in valueColumns" :key="column" class="compare-cell">
+            <span class="section-title">{{ t(`onlineProjectUpdate.${column}`) }}</span>
+            <ul v-if="changedParameters?.[index]?.length" class="parameter-list">
+              <li v-for="row in changedParameters[index]" :key="row.id">
+                <strong class="mono">{{ row.name }}</strong>
+                <span class="parameter-value">{{ row.enabled ? '' : t('onlineProjectUpdate.disabled') }}{{ row.value || t('onlineProjectUpdate.emptyValue') }}</span>
+              </li>
+            </ul>
+            <p v-else class="muted compare-empty">{{ changedParameters ? t('onlineProjectUpdate.noValue') : describeValue(details[column]) }}</p>
+          </section>
+        </div>
       </details>
     </div>
   </div>
@@ -93,8 +117,8 @@ function describeValue(value: unknown) {
     </template>
     <ul class="update-list" :aria-label="t('onlineProjectUpdate.title')">
       <li v-for="change in execution.updatePreview.changes" :key="change.id">
-        <span class="change-kind" :class="change.kind">{{ t(`onlineProjectUpdate.kind.${change.kind}`) }}</span>
-        <span>
+        <span class="pill" :class="'pill-' + changeTone(change.kind)">{{ t(`onlineProjectUpdate.kind.${change.kind}`) }}</span>
+        <span class="change-body">
           <strong>{{ change.name }}</strong>
           <small>{{ t(`onlineProjectUpdate.asset.${change.asset}`) }}<template v-if="change.location"> · {{ change.location }}</template></small>
         </span>
@@ -103,19 +127,41 @@ function describeValue(value: unknown) {
   </a-modal>
 </template>
 
+<style scoped src="../../styles/online-controls.css"></style>
 <style scoped>
-.project-updates { flex-shrink: 0; background: var(--subtle); color: var(--text); border-bottom: 1px solid var(--border); }
-.update-line { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; padding: 6px 12px; overflow-wrap: anywhere; }
-.update-line + .update-line { border-top: 1px solid var(--border); }
-.save-details { width: 100%; }
-.save-details summary { cursor: pointer; }
-.save-details dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 8px 16px; margin: 8px 0 0; }
-.save-details dt { color: var(--muted); }
-.save-details dd { margin: 0; max-height: 8em; overflow: auto; white-space: pre-wrap; }
-.parameter-list { list-style: none; padding: 0; margin: 0; }
+.project-updates { flex-shrink: 0; display: flex; flex-direction: column; gap: 1px; background: var(--border); border-bottom: 1px solid var(--border); }
+.update-line { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; padding: 8px 12px; background: var(--bg); color: var(--text); overflow-wrap: anywhere; }
+.update-line[data-tone="info"] { box-shadow: inset 3px 0 var(--info); }
+.update-line[data-tone="warn"] { box-shadow: inset 3px 0 var(--warn); }
+.update-line[data-tone="fail"] { box-shadow: inset 3px 0 var(--fail); }
+.update-line[data-tone="pass"] { box-shadow: inset 3px 0 var(--pass); }
+.update-icon { flex: none; font-size: 14px; color: var(--text-muted); }
+.update-line[data-tone="info"] .update-icon { color: var(--info); }
+.update-line[data-tone="warn"] .update-icon { color: var(--warn); }
+.update-line[data-tone="fail"] .update-icon { color: var(--fail); }
+.update-line[data-tone="pass"] .update-icon { color: var(--pass); }
+.update-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 240px; font-size: var(--font-size-md); }
+.update-title { font-weight: 600; }
+.update-detail { color: var(--text-muted); font-size: var(--font-size-sm); }
+.update-action { flex: none; margin-inline-start: auto; }
+.save-details { width: 100%; margin-top: 4px; border-top: 1px solid var(--divider); padding-top: 6px; }
+.save-details summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-size-sm); }
+.compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 8px 16px; margin-top: 8px; }
+.compare-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--subtle); }
+.compare-cell .section-title { margin: 0; }
+.compare-empty { margin: 0; font-size: var(--font-size-sm); }
+.parameter-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.parameter-list li { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.parameter-value { color: var(--text-muted); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 .update-list { list-style: none; padding: 0; margin: 0; max-height: min(50vh, 360px); overflow: auto; }
-.update-list li { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 12px; border-bottom: 1px solid var(--border); padding: 8px 0; overflow-wrap: anywhere; }
+.update-list li { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 12px; border-bottom: 1px solid var(--divider); padding: 8px 0; overflow-wrap: anywhere; }
 .update-list li:last-child { border-bottom: 0; }
-.update-list small { display: block; color: var(--muted); }
-.change-kind { background: var(--subtle); border-radius: 4px; padding: 1px 6px; }
+.update-list li:hover { background: var(--hover); }
+.update-list .pill { margin-top: 1px; }
+.change-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.change-body strong { font-weight: 600; }
+.update-list small { color: var(--text-muted); font-size: var(--font-size-sm); }
+.update-line :deep(.ant-btn) { min-height: 24px; height: 24px; padding: 0 8px; font-size: var(--font-size-sm); border-radius: var(--radius-sm); }
+.update-line :deep(.ant-btn-link), .update-line :deep(.ant-btn-text) { border-color: transparent; background: transparent; box-shadow: none; color: var(--accent); }
+.update-line :deep(.ant-btn-link:hover:not(:disabled)), .update-line :deep(.ant-btn-text:hover:not(:disabled)) { border-color: transparent; background: var(--accent-weak); color: var(--accent); }
 </style>

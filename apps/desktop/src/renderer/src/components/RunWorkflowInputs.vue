@@ -44,7 +44,7 @@ watchEffect(() => emit("change", checked.value.inputs, checked.value.errors.size
   <fieldset v-if="definitions.length" class="run-inputs">
     <legend>{{ label("inputs") }}</legend>
     <label v-for="[name, definition] in definitions" :key="name">
-      <span>{{ name }}<small v-if="definition.required && definition.default === undefined"> · {{ label("required") }}</small></span>
+      <span>{{ name }}<small v-if="definition.required && definition.default === undefined"> · {{ label('required') }}</small></span>
       <input v-model="entered[name]" type="text" :placeholder="definition.default === undefined ? t('wf.control.jsonValue') : JSON.stringify(definition.default)" :aria-invalid="checked.errors.has(name)" @input="emit('edit')" />
       <small v-if="checked.errors.has(name)" class="input-error">{{ checked.errors.get(name) }}</small>
     </label>
@@ -52,8 +52,42 @@ watchEffect(() => emit("change", checked.value.inputs, checked.value.errors.size
 </template>
 
 <style scoped>
-.run-inputs { display: grid; gap: 8px; min-width: 0; border: 1px solid var(--border); border-radius: 6px; }
+/* 运行输入：标签在上、控件在下，错误紧贴字段 */
+.run-inputs {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--subtle);
+}
+.run-inputs legend { padding: 0 4px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .run-inputs label { display: grid; gap: 4px; overflow-wrap: anywhere; }
-.run-inputs input { min-width: 0; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 5px; padding: 4px 6px; }
-.input-error { color: var(--fail); }
+.run-inputs label > span { font-size: 12px; font-weight: 600; color: var(--text-secondary); font-family: var(--font-mono); }
+.run-inputs label > span small { font-family: var(--font-sans); font-weight: 400; color: var(--text-muted); }
+.run-inputs input {
+  min-width: 0;
+  min-height: 30px;
+  color: inherit;
+  background: var(--control-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  transition: border-color var(--dur-fast, 110ms) var(--ease-std, ease), box-shadow var(--dur-fast, 110ms) var(--ease-std, ease);
+}
+.run-inputs input:hover { border-color: var(--border-strong); }
+.run-inputs input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
+.run-inputs input[aria-invalid=true] { border-color: var(--fail); }
+.input-error {
+  justify-self: start;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs, 4px);
+  background: var(--fail-weak);
+  color: var(--fail);
+  font-size: 11.5px;
+}
 </style>
