@@ -50,37 +50,429 @@ onMounted(()=>{if(!props.artifact)void reload();});
 </script>
 <template>
   <div class="reader">
-    <aside>
-      <div class="tools"><strong>{{ language==='en'?'Read-only publication':'只读发布内容' }}</strong><div class="languages"><button :aria-pressed="language==='zh-CN'" data-language="zh-CN" @click="language='zh-CN'">中文</button><button :aria-pressed="language==='en'" data-language="en" @click="language='en'">English</button></div><label for="publication-search">{{ language==='en'?'Search':'搜索' }}</label><span class="search-field"><input id="publication-search" ref="searchInput" v-model="search" type="search" :placeholder="language==='en'?'Search publication':'搜索发布内容'"><button v-if="search" type="button" data-action="clear-search" :aria-label="language==='en'?'Clear search':'清除搜索'" @click="clearSearch">×</button></span></div>
-      <nav :aria-label="language==='en'?'Contents':'目录'"><a v-for="section in hits" :key="section.id" href="#" @click.prevent="navigate(section.id)">{{section.title}}</a></nav>
-    </aside>
-    <main>
-      <div class="actions"><button data-action="refresh" @click="reload()">{{language==='en'?'Refresh':'刷新'}}</button><button v-if="downloadAllowed" data-action="download" @click="reload(true)">{{language==='en'?'Download offline HTML':'下载离线 HTML'}}</button></div>
-      <p v-if="pending" role="status">{{language==='en'?'Loading…':'正在读取…'}}</p>
-      <div v-if="failure" role="alert"><h2>{{errorMessage}}</h2><p v-if="failure.code==='export_too_large'||failure.code==='export_failed'">{{language==='en'?'Freshly authorized facts are retained below. No file was downloaded. Contact the person who shared it to reduce the publication scope, or retry export in a supported browser.':'下方保留本次重新授权的发布事实，未下载文件。请联系分享者缩小发布范围，或在支持导出的浏览器中重试。'}}</p><p v-else>{{failure.code==='capacity'||failure.code==='service_unavailable'?(language==='en'?'Retry later.':'请稍后重试。'):(language==='en'?'Contact the person who shared this link for a new authorized link.':'请联系分享者获取新的有效授权链接。')}}</p></div>
-      <p v-if="copied" role="status">{{language==='en'?'Copied':'已复制'}}</p>
-      <p v-if="copyFailed" role="status">{{language==='en'?'Copy is unavailable; select the snippet manually.':'复制不可用，请手动选择片段'}}</p>
-      <template v-if="artifact">
-        <h1>{{artifact.title}}</h1><p v-if="version">{{language==='en'?'Publication version':'发布版本'}}: {{version}}</p>
-        <p>{{language==='en'?'Content fingerprint':'内容指纹'}}: <code>{{artifact.source.digest.slice(0,12)}}</code></p>
-        <details><summary>{{language==='en'?'Full fingerprint':'完整指纹'}}</summary><code>{{artifact.source.digest}}</code></details>
-        <p v-if="search" role="status">{{language==='en'?'Matching sections':'命中章节'}}: {{hits.length}}</p>
-        <p v-if="search && !hits.length" data-testid="search-empty" class="empty-state">{{language==='en'?'No matching sections. Clear the search or try another keyword.':'没有匹配章节。请清除搜索或更换关键词。'}}</p>
-        <section v-for="section in hits" :id="section.id" :key="section.id">
-          <h2>{{section.title}}</h2>
-          <template v-for="(block,index) in section.blocks" :key="index">
-            <p v-if="block.kind==='text'">{{block.text}}</p>
-            <div v-else-if="block.kind==='table'" class="table-scroll"><table><thead><tr><th v-for="(header,i) in block.headers" :key="i">{{header}}</th></tr></thead><tbody><tr v-for="(row,j) in block.rows" :key="j"><td v-for="(cell,k) in row" :key="k">{{cell}}</td></tr></tbody></table></div>
-            <div v-else class="contract"><h3>{{block.title}}</h3><button data-action="copy" @click="copy(block.text)">{{language==='en'?'Copy snippet':'复制片段'}}</button><pre>{{block.text}}</pre></div>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-text">
+          <strong>{{ language==='en'?'Read-only publication':'只读发布内容' }}</strong>
+          <span class="brand-sub">{{ artifact ? artifact.title : (language==='en'?'Shared content':'共享内容') }}</span>
+        </span>
+      </div>
+      <div class="topbar-actions">
+        <div class="languages" role="group" :aria-label="language==='en'?'Language':'语言'">
+          <button type="button" :aria-pressed="language==='zh-CN'" data-language="zh-CN" @click="language='zh-CN'">中文</button>
+          <button type="button" :aria-pressed="language==='en'" data-language="en" @click="language='en'">English</button>
+        </div>
+        <button type="button" class="btn" data-action="refresh" @click="reload()">{{language==='en'?'Refresh':'刷新'}}</button>
+        <button v-if="downloadAllowed" type="button" class="btn btn-primary" data-action="download" @click="reload(true)">{{language==='en'?'Download offline HTML':'下载离线 HTML'}}</button>
+      </div>
+    </header>
+    <div class="body">
+      <aside>
+        <div class="tools">
+          <label for="publication-search">{{ language==='en'?'Search':'搜索' }}</label>
+          <span class="search-field">
+            <input id="publication-search" ref="searchInput" v-model="search" type="search" :placeholder="language==='en'?'Search publication':'搜索发布内容'">
+            <button v-if="search" type="button" data-action="clear-search" :aria-label="language==='en'?'Clear search':'清除搜索'" @click="clearSearch">×</button>
+          </span>
+        </div>
+        <nav :aria-label="language==='en'?'Contents':'目录'">
+          <a v-for="section in hits" :key="section.id" href="#" @click.prevent="navigate(section.id)">{{section.title}}</a>
+          <p v-if="artifact && !hits.length" class="nav-empty">{{ language==='en'?'No matching sections':'没有匹配章节' }}</p>
+        </nav>
+      </aside>
+      <main>
+        <div class="main-inner">
+          <p v-if="pending" class="notice" role="status">{{language==='en'?'Loading…':'正在读取…'}}</p>
+          <div v-if="failure" class="notice notice-error" role="alert">
+            <h2>{{errorMessage}}</h2>
+            <p v-if="failure.code==='export_too_large'||failure.code==='export_failed'">{{language==='en'?'Freshly authorized facts are retained below. No file was downloaded. Contact the person who shared it to reduce the publication scope, or retry export in a supported browser.':'下方保留本次重新授权的发布事实，未下载文件。请联系分享者缩小发布范围，或在支持导出的浏览器中重试。'}}</p>
+            <p v-else>{{failure.code==='capacity'||failure.code==='service_unavailable'?(language==='en'?'Retry later.':'请稍后重试。'):(language==='en'?'Contact the person who shared this link for a new authorized link.':'请联系分享者获取新的有效授权链接。')}}</p>
+          </div>
+          <p v-if="copied" class="toast" role="status">{{language==='en'?'Copied':'已复制'}}</p>
+          <p v-if="copyFailed" class="toast toast-warn" role="status">{{language==='en'?'Copy is unavailable; select the snippet manually.':'复制不可用，请手动选择片段'}}</p>
+          <template v-if="artifact">
+            <div class="doc-head">
+              <h1>{{artifact.title}}</h1>
+              <div class="doc-meta">
+                <span v-if="version" class="pill">{{language==='en'?'Publication version':'发布版本'}}: {{version}}</span>
+                <span class="fingerprint">{{language==='en'?'Content fingerprint':'内容指纹'}}: <code>{{artifact.source.digest.slice(0,12)}}</code></span>
+              </div>
+              <details class="disclosure"><summary>{{language==='en'?'Full fingerprint':'完整指纹'}}</summary><code>{{artifact.source.digest}}</code></details>
+            </div>
+            <p v-if="search" class="hit-count" role="status">{{language==='en'?'Matching sections':'命中章节'}}: {{hits.length}}</p>
+            <p v-if="search && !hits.length" data-testid="search-empty" class="empty-state">{{language==='en'?'No matching sections. Clear the search or try another keyword.':'没有匹配章节。请清除搜索或更换关键词。'}}</p>
+            <section v-for="section in hits" :id="section.id" :key="section.id">
+              <h2>{{section.title}}</h2>
+              <template v-for="(block,index) in section.blocks" :key="index">
+                <p v-if="block.kind==='text'">{{block.text}}</p>
+                <div v-else-if="block.kind==='table'" class="table-scroll"><table><thead><tr><th v-for="(header,i) in block.headers" :key="i">{{header}}</th></tr></thead><tbody><tr v-for="(row,j) in block.rows" :key="j"><td v-for="(cell,k) in row" :key="k">{{cell}}</td></tr></tbody></table></div>
+                <div v-else class="contract"><div class="contract-head"><h3>{{block.title}}</h3><button type="button" class="btn btn-ghost" data-action="copy" @click="copy(block.text)">{{language==='en'?'Copy snippet':'复制片段'}}</button></div><pre>{{block.text}}</pre></div>
+              </template>
+            </section>
+            <details class="disclosure"><summary>{{language==='en'?'Raw safe data':'原始安全数据'}}</summary><pre>{{JSON.stringify(artifact,null,2)}}</pre></details>
           </template>
-        </section>
-        <details><summary>{{language==='en'?'Raw safe data':'原始安全数据'}}</summary><pre>{{JSON.stringify(artifact,null,2)}}</pre></details>
-      </template>
-    </main>
+        </div>
+      </main>
+    </div>
   </div>
 </template>
 <style>
-:root{font-family:system-ui,"Microsoft YaHei",sans-serif;color:#172b42;background:#f4f7fb;font-synthesis:none}*{box-sizing:border-box}body{margin:0}button,input{font:inherit}button{border:1px solid #adc1d7;background:white;border-radius:6px;padding:7px 12px;cursor:pointer}button:hover{background:#edf4fd}button:disabled{cursor:wait;opacity:.65}.reader{display:grid;grid-template-columns:280px minmax(0,1fr);height:100dvh}aside{display:flex;flex-direction:column;min-height:0;border-right:1px solid #cad6e5;background:#fff}.tools{padding:22px 18px;flex:none;border-bottom:1px solid #dae3ef}.languages{display:flex;gap:8px;margin:14px 0}label{display:grid;gap:8px}input{width:100%;min-width:0;border:1px solid #a7bbd1;padding:9px;border-radius:6px}nav{overflow:auto;min-height:0;padding:12px}nav a{display:block;padding:10px 8px;color:#205e9e;text-decoration:none;overflow-wrap:anywhere;border-radius:6px}nav a:hover{background:#edf4fd}main{overflow:auto;padding:28px clamp(18px,4vw,64px);min-width:0}h1{font-size:26px;line-height:1.5;overflow-wrap:anywhere}h2{font-size:20px}h3{font-size:16px}p{line-height:1.7;overflow-wrap:anywhere;white-space:pre-wrap}section{background:white;padding:20px;margin:18px 0;border:1px solid #d6e0ec;border-radius:9px;scroll-margin-top:20px}.table-scroll{overflow:auto;max-height:28rem;margin:12px 0}table{border-collapse:collapse;width:100%}th,td{padding:10px;border-bottom:1px solid #dce4ef;text-align:left;min-width:7rem;max-width:34rem;overflow-wrap:anywhere}th{white-space:nowrap;background:#f1f5fb;position:sticky;top:0}pre{overflow:auto;max-height:26rem;white-space:pre;line-height:1.5;background:#f0f4f9;padding:14px}details{margin:14px 0;overflow-wrap:anywhere}summary{cursor:pointer}code{overflow-wrap:anywhere}@media(max-width:700px){.reader{grid-template-columns:210px minmax(0,1fr)}main{padding:16px}section{padding:12px}}
+:root {
+  color-scheme: light dark;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", "Noto Sans Mono CJK SC", monospace;
+  --canvas: #f7f8fa;
+  --surface: #ffffff;
+  --surface-sunken: #f7f8fa;
+  --border: #e3e6ec;
+  --border-strong: #cdd2db;
+  --divider: #eff1f5;
+  --text: #121821;
+  --text-secondary: #4a5465;
+  --text-muted: #667085;
+  --text-subtle: #97a0b0;
+  --accent: #4b55e6;
+  --accent-hover: #3b42c2;
+  --accent-weak: #eef1ff;
+  --accent-border: #c8d0ff;
+  --on-accent: #ffffff;
+  --hover: rgb(18 24 33 / 4.5%);
+  --active: rgb(18 24 33 / 8%);
+  --focus-ring: rgb(75 85 230 / 20%);
+  --pass: #0c8040;
+  --pass-weak: #e8f7ee;
+  --pass-border: #cfefdc;
+  --warn: #c47a05;
+  --warn-weak: #fef5e3;
+  --warn-border: #fde7bd;
+  --fail: #c9302f;
+  --fail-weak: #fdeeed;
+  --fail-border: #fbd9d7;
+  --shadow-xs: 0 1px 2px rgb(18 24 33 / 5%);
+  --shadow-sm: 0 1px 2px rgb(18 24 33 / 6%), 0 2px 6px rgb(18 24 33 / 4%);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 999px;
+  --dur: 140ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
 
-:root{font-size:14px;line-height:1.6}button[aria-pressed=true]{color:#175bb8;border-color:#7da6e1;background:#eaf2ff}.actions{display:flex;gap:8px;flex-wrap:wrap}.search-field{position:relative;display:block}.search-field input{padding-right:32px}.search-field input::-webkit-search-cancel-button{display:none}.search-field button{position:absolute;right:2px;top:50%;transform:translateY(-50%);padding:2px 6px;border:0;background:transparent}.empty-state,[role=alert]{border:1px solid #d6e0ec;border-radius:8px;padding:16px;background:white}section{box-shadow:0 2px 8px #20345405}th,td{font-variant-numeric:tabular-nums}:focus-visible{outline:2px solid #2875db;outline-offset:3px}@media(max-width:600px){.reader{grid-template-columns:160px minmax(0,1fr)}.tools{padding:12px}.languages{gap:4px}.languages button{padding:6px}.tools strong{font-size:13px}}@media(max-height:400px){.tools{padding:8px 12px}.languages{margin:6px 0}.tools label{gap:2px}nav{padding:4px 10px}}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #0a0e15;
+    --surface: #121821;
+    --surface-sunken: #0d121a;
+    --border: #263041;
+    --border-strong: #354156;
+    --divider: #1d2634;
+    --text: #e8ecf3;
+    --text-secondary: #c2c9d6;
+    --text-muted: #97a0b0;
+    --text-subtle: #6b7586;
+    --accent: #8290fb;
+    --accent-hover: #a5b1fd;
+    --accent-weak: rgb(99 112 246 / 16%);
+    --accent-border: rgb(99 112 246 / 42%);
+    --on-accent: #0b0f18;
+    --hover: rgb(255 255 255 / 5%);
+    --active: rgb(255 255 255 / 9%);
+    --focus-ring: rgb(130 144 251 / 32%);
+    --pass: #4cc38a;
+    --pass-weak: rgb(18 161 80 / 16%);
+    --pass-border: rgb(18 161 80 / 38%);
+    --warn: #f7b955;
+    --warn-weak: rgb(245 165 36 / 16%);
+    --warn-border: rgb(245 165 36 / 38%);
+    --fail: #ff8b8f;
+    --fail-weak: rgb(229 72 77 / 16%);
+    --fail-border: rgb(229 72 77 / 38%);
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 30%);
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 36%), 0 2px 6px rgb(0 0 0 / 24%);
+  }
+}
+
+* { box-sizing: border-box; }
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+::selection { background: var(--accent-weak); color: var(--text); }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* —— 外壳 —— */
+.reader { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
+}
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.brand-mark {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #8290fb, #4b55e6 55%, #3b42c2);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 22%);
+}
+.brand-text { display: grid; min-width: 0; }
+.brand-text strong { font-size: 13px; font-weight: 600; }
+.brand-sub { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.btn:hover { background: var(--hover); }
+.btn:active { background: var(--active); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn-primary:active { background: var(--accent-hover); }
+.btn-ghost { height: 28px; padding: 0 10px; border-color: transparent; background: transparent; color: var(--text-secondary); }
+.btn-ghost:hover { background: var(--hover); color: var(--text); }
+
+.languages {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+}
+.languages button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.languages button:hover { color: var(--text); }
+.languages button[aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-xs); }
+
+/* —— 目录与搜索 —— */
+.body { display: grid; grid-template-columns: 272px minmax(0, 1fr); min-height: 0; }
+aside {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+.tools { flex: none; display: grid; gap: 8px; padding: 16px 16px 14px; border-bottom: 1px solid var(--divider); }
+.tools label { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); }
+.search-field { position: relative; display: block; }
+.search-field input {
+  width: 100%;
+  height: 32px;
+  padding: 0 30px 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.search-field input::placeholder { color: var(--text-subtle); }
+.search-field input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); outline: none; }
+.search-field input::-webkit-search-cancel-button { display: none; }
+.search-field button {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-muted);
+  line-height: 1;
+  cursor: pointer;
+}
+.search-field button:hover { background: var(--hover); color: var(--text); }
+nav { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 8px 16px; }
+nav a {
+  display: block;
+  padding: 7px 10px;
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+nav a:hover { background: var(--hover); color: var(--text); border-left-color: var(--accent-border); }
+.nav-empty { margin: 8px 10px; color: var(--text-muted); font-size: 12px; }
+
+/* —— 正文 —— */
+main { min-width: 0; overflow: auto; padding: 28px clamp(20px, 4vw, 56px) 72px; }
+@media (prefers-reduced-motion: no-preference) { main { scroll-behavior: smooth; } }
+.main-inner { max-width: 920px; margin: 0 auto; display: grid; gap: 16px; }
+
+.doc-head { display: grid; gap: 10px; }
+h1 { margin: 0; font-size: 24px; font-weight: 600; line-height: 1.35; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.doc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; color: var(--text-muted); font-size: 12px; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.fingerprint { display: inline-flex; align-items: center; gap: 6px; }
+.hit-count { margin: 0; color: var(--text-muted); font-size: 12px; }
+
+section {
+  display: grid;
+  gap: 12px;
+  padding: 20px 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  scroll-margin-top: 24px;
+}
+section > h2 { margin: 0; padding-bottom: 10px; border-bottom: 1px solid var(--divider); font-size: 16px; font-weight: 600; line-height: 1.4; }
+section p { margin: 0; color: var(--text-secondary); line-height: 1.7; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.table-scroll { overflow: auto; max-height: 28rem; border: 1px solid var(--border); border-radius: var(--radius-md); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 9px 12px; border-bottom: 1px solid var(--divider); text-align: left; vertical-align: top; min-width: 7rem; max-width: 34rem; overflow-wrap: anywhere; }
+thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-sunken); color: var(--text-secondary); font-size: 12px; font-weight: 600; white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: var(--hover); }
+td { font-variant-numeric: tabular-nums; }
+
+.contract { display: grid; gap: 8px; }
+.contract-head { display: flex; align-items: center; gap: 8px; }
+.contract h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.contract .btn-ghost { margin-left: auto; }
+pre {
+  margin: 0;
+  overflow: auto;
+  max-height: 26rem;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre;
+  tab-size: 2;
+}
+code { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.fingerprint code { padding: 1px 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-sunken); color: var(--text-secondary); }
+
+/* —— 提示、错误与折叠区 —— */
+.notice {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+.notice h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); }
+.notice p { margin: 0; line-height: 1.7; }
+.notice-error { border-color: var(--fail-border); border-left-color: var(--fail); background: var(--fail-weak); }
+.notice-error h2 { color: var(--fail); }
+.toast {
+  justify-self: start;
+  margin: 0;
+  padding: 5px 12px;
+  border: 1px solid var(--pass-border);
+  border-radius: var(--radius-full);
+  background: var(--pass-weak);
+  color: var(--pass);
+  font-size: 12px;
+}
+.toast-warn { border-color: var(--warn-border); background: var(--warn-weak); color: var(--warn); }
+.empty-state {
+  margin: 0;
+  padding: 20px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+details { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); overflow-wrap: anywhere; }
+.doc-head > details { justify-self: start; }
+details > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before { content: "▸"; color: var(--text-subtle); transition: transform var(--dur) var(--ease); }
+details[open] > summary::before { transform: rotate(90deg); }
+details > summary:hover { background: var(--hover); color: var(--text); }
+details > code { display: block; padding: 10px 14px; border-top: 1px solid var(--divider); border-radius: 0 0 var(--radius-md) var(--radius-md); background: var(--surface-sunken); }
+details > pre { border: 0; border-top: 1px solid var(--divider); border-radius: 0 0 var(--radius-md) var(--radius-md); max-height: 24rem; }
+
+/* —— 窄屏与矮屏 —— */
+@media (max-width: 900px) {
+  .body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  aside { border-right: 0; border-bottom: 1px solid var(--border); max-height: 40vh; }
+  nav { max-height: 22vh; }
+  main { padding: 20px 16px 48px; }
+}
+@media (max-width: 600px) {
+  .topbar { flex-wrap: wrap; padding: 10px 14px; }
+  .topbar-actions { width: 100%; margin-left: 0; justify-content: flex-start; }
+  section { padding: 16px; }
+  h1 { font-size: 20px; }
+}
+@media (max-height: 400px) {
+  .tools { padding: 10px 12px; }
+  nav { padding: 6px 8px; }
+}
 </style>
