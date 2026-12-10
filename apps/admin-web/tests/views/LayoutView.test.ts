@@ -126,7 +126,7 @@ describe("LayoutView 布局壳（裁定 A）", () => {
     expect(first.wrapper.find("[data-testid=menu-workspaces]").text()).toBe("工作区");
     expect(first.wrapper.find("[data-testid=layout-logout]").text()).toBe("退出登录");
     expect(first.wrapper.find("[data-testid=workspaces-view] h2").text()).toBe("工作区");
-    expect(first.wrapper.find("[data-testid=ws-table]").text()).toContain("暂无数据");
+    expect(first.wrapper.find("[data-testid=ws-table]").text()).toContain("还没有工作区");
     expect(localStorage.getItem("apicc.admin.locale")).toBe("zh-CN");
     expect(document.documentElement.lang).toBe("zh-CN");
     expect(document.title).toBe("管理控制台");
@@ -137,7 +137,7 @@ describe("LayoutView 布局壳（裁定 A）", () => {
     await reopened.wrapper.find("[data-testid=layout-locale]").setValue("en");
     await flushPromises();
     expect(reopened.wrapper.find("[data-testid=menu-workspaces]").text()).toBe("Workspaces");
-    expect(reopened.wrapper.find("[data-testid=ws-table]").text()).toContain("No data");
+    expect(reopened.wrapper.find("[data-testid=ws-table]").text()).toContain("No workspaces yet");
     expect(localStorage.getItem("apicc.admin.locale")).toBe("en");
     expect(document.documentElement.lang).toBe("en");
   });
