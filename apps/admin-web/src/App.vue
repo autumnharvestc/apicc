@@ -14,21 +14,34 @@ const { locale } = useI18n();
 const antdLocale = computed(() => (locale.value === "zh-CN" ? zhCN : enUS));
 const antdTheme = {
   token: {
-    colorPrimary: "#315fe9",
-    colorText: "#192538",
-    colorTextSecondary: "#617089",
-    colorBorder: "#e1e7ef",
-    colorBgLayout: "#f4f6f9",
+    colorPrimary: "#4b55e6",
+    colorInfo: "#2f4fc0",
+    colorSuccess: "#0c8040",
+    colorWarning: "#9a5f05",
+    colorError: "#c9302f",
+    colorText: "#121821",
+    colorTextTertiary: "#97a0b0",
+    colorTextSecondary: "#667085",
+    colorBorder: "#e3e6ec",
+    colorBorderSecondary: "#eff1f5",
+    colorBgLayout: "#f7f8fa",
+    colorBgContainer: "#ffffff",
     borderRadius: 6,
+    borderRadiusLG: 8,
+    borderRadiusSM: 4,
+    controlHeightSM: 28,
+    fontSizeSM: 12,
+    boxShadow: "0 4px 12px -2px rgb(18 24 33 / 10%), 0 2px 4px -2px rgb(18 24 33 / 6%)",
+    boxShadowSecondary: "0 16px 40px -8px rgb(18 24 33 / 18%), 0 4px 12px -4px rgb(18 24 33 / 8%)",
     controlHeight: 32,
     fontSize: 13,
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif',
+    fontFamily: '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif',
   },
 };
 </script>
 
 <template>
-  <a-config-provider :locale="antdLocale" :theme="antdTheme">
+  <a-config-provider :locale="antdLocale" :theme="antdTheme" :auto-insert-space-in-button="false">
     <router-view />
   </a-config-provider>
 </template>

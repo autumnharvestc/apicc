@@ -16,6 +16,7 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
+import { ReloadOutlined, SafetyCertificateOutlined } from "@ant-design/icons-vue";
 import { Alert as AAlert, AutoComplete as AAutoComplete, Button as AButton, Input as AInput, Popconfirm as APopconfirm, Select as ASelect, Table as ATable, Tag as ATag } from "ant-design-vue";
 import type { AdminAclRole } from "../api/contract.js";
 import { createUserPicker } from "../composables/userPicker.js";
@@ -108,6 +109,9 @@ function roleLabel(role: string): string {
   return role === "NONE" ? t("acl.roleNone") : te(`adminRoles.${role}`) ? t(`adminRoles.${role}`) : role;
 }
 
+/** NONE 行整体弱化（纯展示）：明确拒绝与继承态在视觉上分开。 */
+const rowClassName = (record: { role: string }) => (record.role === "NONE" ? "acl-row-denied" : "");
+
 const columns = computed(() => [
   { title: t("acl.colUserId"), dataIndex: "userId", key: "userId" },
   { title: t("acl.colRole"), dataIndex: "role", key: "role" },
@@ -154,7 +158,20 @@ async function onAdd(): Promise<void> {
 
 <template>
   <div class="admin-page acl-view" data-testid="acl-view">
-    <h2 class="acl-title">{{ t("acl.title") }}</h2>
+    <header class="page-head">
+      <div class="head-text">
+        <h2 class="page-title">{{ t("acl.title") }}</h2>
+        <p class="page-sub" data-testid="acl-none-hint">{{ t("acl.noneHint") }}</p>
+      </div>
+      <div class="page-actions">
+        <span
+          v-if="selectedProject"
+          class="pill"
+          :class="selectedProject.contentReadable ? 'pill-pass' : 'pill-warn'"
+          data-testid="acl-project-myrole"
+        >{{ t(selectedProject.contentReadable?'collaboration.contentReadable':'collaboration.contentUnreadable') }}</span>
+      </div>
+    </header>
 
     <a-alert
       v-if="workspaces.aclError"
@@ -167,7 +184,7 @@ async function onAdd(): Promise<void> {
     />
 
     <!-- 项目选择（tree.projects；name+内容前缀+myRole 显式——path 实体化后回退 `<projectId>/`） -->
-    <div class="project-row">
+    <div class="filter-bar">
       <span class="project-label">{{ t("acl.projectLabel") }}</span>
       <a-select
         class="project-select"
@@ -176,157 +193,156 @@ async function onAdd(): Promise<void> {
         data-testid="acl-project-select"
         @update:value="(v) => (selectedProjectId = v as string)"
       />
-      <span v-if="selectedProject" class="project-myrole" data-testid="acl-project-myrole">
-        {{ t(selectedProject.contentReadable?'collaboration.contentReadable':'collaboration.contentUnreadable') }}
-      </span>
     </div>
-
-    <!-- NONE 与删行的语义区分（裁定 B/i18n 审校点） -->
-    <p class="none-hint" data-testid="acl-none-hint">{{ t("acl.noneHint") }}</p>
 
     <a-table
       :scroll="{x:1300}"
       :columns="columns"
       :data-source="workspaces.aclEntries"
       row-key="userId"
+      :row-class-name="rowClassName"
       :pagination="false"
       :loading="workspaces.aclLoading || workspaces.treeLoading"
       data-testid="acl-table"
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'role'">
-          <a-tag :color="ROLE_COLORS[record.role as AdminAclRole]">{{ roleLabel(record.role as AdminAclRole) }}</a-tag>
-          <span v-if="accessMember(record.userId)?.overrideState==='pending-confirmation'">{{t('collaboration.pending')}}</span>
+          <div class="role-cell">
+            <a-tag :color="ROLE_COLORS[record.role as AdminAclRole]">{{ roleLabel(record.role as AdminAclRole) }}</a-tag>
+            <span v-if="accessMember(record.userId)?.overrideState==='pending-confirmation'" class="pill pill-warn">{{t('collaboration.pending')}}</span>
+          </div>
         </template>
         <template v-else-if="column.key === 'actions'">
           <div class="row-actions">
-            <button :data-testid="`acl-capabilities-${record.userId}`" @click="capabilityTarget=record.userId;capabilityDraft={}">{{t('collaboration.capability')}}</button>
-            <button :data-testid="`acl-reload-${record.userId}`" @click="workspaces.refreshAccessMember({workspaceId,projectId:selectedProjectId!},record.userId)">{{t('collaboration.reload')}}</button>
-            <span v-if="accessMember(record.userId)">{{t('collaboration.currentRevision')}}: {{accessMember(record.userId)?.revision}} · {{t('collaboration.currentRole')}}: {{roleLabel(accessMember(record.userId)?.projectOverride??t('collaboration.inherit'))}}</span>
-            <template v-if="accessMember(record.userId)?.overrideState==='pending-confirmation'">
-              <select v-model="confirmationRoles[record.userId]" :data-testid="`acl-new-role-${record.userId}`" :aria-label="t('collaboration.confirmOverride')"><option disabled value="">—</option><option v-for="role in ACL_ROLE_OPTIONS" :key="role.value" :value="role.value">{{role.label}}</option></select>
-              <button :disabled="!confirmationRoles[record.userId]" :data-testid="`acl-confirm-override-${record.userId}`" @click="workspaces.confirmAccess(workspaceId,selectedProjectId!,record.userId,'confirm-override',confirmationRoles[record.userId])">{{t('collaboration.confirmOverride')}}</button>
-              <button :data-testid="`acl-confirm-inheritance-${record.userId}`" @click="workspaces.confirmAccess(workspaceId,selectedProjectId!,record.userId,'confirm-inheritance')">{{t('collaboration.confirmInheritance')}}</button>
-            </template>
-            <a-select
-              v-else
-              :value="workspaces.aclDrafts[`${workspaceId}/${selectedProjectId}/${record.userId}`]??record.role"
-              :loading="workspaces.aclBusyUserId === record.userId"
-              size="small"
-              class="role-select"
-              :data-testid="`acl-role-${record.userId}`"
-              :options="ACL_ROLE_OPTIONS"
-              @change="(value) => onRoleChange(record.userId, value as AdminAclRole)"
-            />
-            <a-popconfirm
-              :title="t('acl.deleteRowTitle')"
-              :ok-text="t('acl.deleteRowOk')"
-              :cancel-text="t('common.cancel')"
-              :open="removeRowUserId === record.userId"
-              :ok-button-props="deleteOkButtonProps"
-              @confirm="onRemoveRow(record.userId)"
-              @cancel="removeRowUserId = null"
-              @open-change="(open: boolean) => { if (!open) removeRowUserId = null; }"
-            >
-              <a-button danger size="small" :data-testid="`acl-delete-${record.userId}`" @click="removeRowUserId = record.userId">
-                {{ t("acl.deleteRow") }}
-              </a-button>
-            </a-popconfirm>
+            <div class="role-controls">
+              <template v-if="accessMember(record.userId)?.overrideState==='pending-confirmation'">
+                <select v-model="confirmationRoles[record.userId]" :data-testid="`acl-new-role-${record.userId}`" :aria-label="t('collaboration.confirmOverride')"><option disabled value="">—</option><option v-for="role in ACL_ROLE_OPTIONS" :key="role.value" :value="role.value">{{role.label}}</option></select>
+                <button :disabled="!confirmationRoles[record.userId]" :data-testid="`acl-confirm-override-${record.userId}`" @click="workspaces.confirmAccess(workspaceId,selectedProjectId!,record.userId,'confirm-override',confirmationRoles[record.userId])">{{t('collaboration.confirmOverride')}}</button>
+                <button :data-testid="`acl-confirm-inheritance-${record.userId}`" @click="workspaces.confirmAccess(workspaceId,selectedProjectId!,record.userId,'confirm-inheritance')">{{t('collaboration.confirmInheritance')}}</button>
+              </template>
+              <a-select
+                v-else
+                :value="workspaces.aclDrafts[`${workspaceId}/${selectedProjectId}/${record.userId}`]??record.role"
+                :loading="workspaces.aclBusyUserId === record.userId"
+                size="small"
+                class="role-select"
+                :data-testid="`acl-role-${record.userId}`"
+                :options="ACL_ROLE_OPTIONS"
+                @change="(value) => onRoleChange(record.userId, value as AdminAclRole)"
+              />
+              <a-popconfirm
+                :title="t('acl.deleteRowTitle')"
+                :ok-text="t('acl.deleteRowOk')"
+                :cancel-text="t('common.cancel')"
+                :open="removeRowUserId === record.userId"
+                :ok-button-props="deleteOkButtonProps"
+                @confirm="onRemoveRow(record.userId)"
+                @cancel="removeRowUserId = null"
+                @open-change="(open: boolean) => { if (!open) removeRowUserId = null; }"
+              >
+                <a-button danger size="small" :data-testid="`acl-delete-${record.userId}`" @click="removeRowUserId = record.userId">
+                  {{ t("acl.deleteRow") }}
+                </a-button>
+              </a-popconfirm>
+            </div>
+            <div class="access-controls">
+              <button class="row-action" :data-testid="`acl-capabilities-${record.userId}`" @click="capabilityTarget=record.userId;capabilityDraft={}"><SafetyCertificateOutlined /> {{t('collaboration.capability')}}</button>
+              <button class="row-action" :data-testid="`acl-reload-${record.userId}`" @click="workspaces.refreshAccessMember({workspaceId,projectId:selectedProjectId!},record.userId)"><ReloadOutlined /> {{t('collaboration.reload')}}</button>
+              <span v-if="accessMember(record.userId)" class="access-meta">{{t('collaboration.currentRevision')}}: {{accessMember(record.userId)?.revision}} · {{t('collaboration.currentRole')}}: {{roleLabel(accessMember(record.userId)?.projectOverride??t('collaboration.inherit'))}}</span>
+            </div>
           </div>
         </template>
       </template>
     </a-table>
 
-    <section v-if="capabilityTarget&&accessMember(capabilityTarget)" data-testid="acl-capability-editor"><h3>{{t('collaboration.capability')}} · {{capabilityTarget}}</h3><p>{{t('collaboration.currentRevision')}}: {{accessMember(capabilityTarget)?.revision}}</p><CollaborationAccessTable :rows="accessMember(capabilityTarget)!.capabilities" :draft="capabilityDraft" @save="saveCapabilities"/><button @click="workspaces.refreshAccessMember({workspaceId,projectId:selectedProjectId!},capabilityTarget)">{{t('collaboration.reload')}}</button></section>
+    <section v-if="capabilityTarget&&accessMember(capabilityTarget)" class="capability-editor" data-testid="acl-capability-editor">
+      <div class="section-head">
+        <h3 class="section-title">{{t('collaboration.capability')}} · <span class="mono">{{capabilityTarget}}</span></h3>
+        <span class="pill">{{t('collaboration.currentRevision')}}: {{accessMember(capabilityTarget)?.revision}}</span>
+      </div>
+      <CollaborationAccessTable :rows="accessMember(capabilityTarget)!.capabilities" :draft="capabilityDraft" @save="saveCapabilities"/>
+      <div class="action-bar">
+        <button @click="workspaces.refreshAccessMember({workspaceId,projectId:selectedProjectId!},capabilityTarget)">{{t('collaboration.reload')}}</button>
+      </div>
+    </section>
+
     <!-- 添加 ACL 行（userPicker 用户名搜索下拉——成员+候选合并，选中解析为内部 id） -->
-    <div class="add-row" data-testid="acl-add">
-      <a-auto-complete
-        v-model:value="addUserName"
-        class="add-userid"
-        data-testid="acl-add-userid"
-        :options="userOptions"
-        :placeholder="t('acl.searchPlaceholder')"
-        @search="onSearchUser"
-      />
-      <a-select
-        v-model:value="addRole"
-        class="add-role"
-        data-testid="acl-add-role"
-        :options="ACL_ROLE_OPTIONS"
-      />
-      <a-button type="primary" :disabled="!!resolveId()&&!addSubject||addReading" :loading="workspaces.aclSubmitting" data-testid="acl-add-submit" @click="onAdd">
-        {{ t("acl.addSubmit") }}
-      </a-button>
-    </div>
-    <p v-if="addSubject" data-testid="acl-add-scope">{{t('collaboration.currentRevision')}}: {{addSubject.revision}} · {{addSubject.member?roleLabel(addSubject.workspaceRole??t('collaboration.noMembership')):t('collaboration.noMembership')}} · {{roleLabel(addSubject.projectOverride??t('collaboration.inherit'))}} · {{overrideLabel(addSubject.overrideState)}}</p>
-    <button v-if="resolveId()" data-testid="acl-add-reload" @click="readAddSubject">{{t('collaboration.reload')}}</button>
-    <div v-if="addError" class="form-error" data-testid="acl-add-error">{{ addError }}</div>
-    <!-- 候选搜索失败就地上屏（双通道：与顶部 aclError 分通道，MembersView members-candidates-error 同构——终审 Important 1） -->
-    <div v-if="workspaces.candidatesError" class="form-error" data-testid="acl-candidates-error">{{ workspaces.candidatesError }}</div>
+    <section class="add-section">
+      <div class="add-row" data-testid="acl-add">
+        <a-auto-complete
+          v-model:value="addUserName"
+          class="add-userid"
+          data-testid="acl-add-userid"
+          :options="userOptions"
+          :placeholder="t('acl.searchPlaceholder')"
+          @search="onSearchUser"
+        />
+        <a-select
+          v-model:value="addRole"
+          class="add-role"
+          data-testid="acl-add-role"
+          :options="ACL_ROLE_OPTIONS"
+        />
+        <a-button type="primary" :disabled="!!resolveId()&&!addSubject||addReading" :loading="workspaces.aclSubmitting" data-testid="acl-add-submit" @click="onAdd">
+          {{ t("acl.addSubmit") }}
+        </a-button>
+        <button v-if="resolveId()" data-testid="acl-add-reload" @click="readAddSubject">{{t('collaboration.reload')}}</button>
+      </div>
+      <p v-if="addSubject" class="add-scope" data-testid="acl-add-scope">{{t('collaboration.currentRevision')}}: {{addSubject.revision}} · {{addSubject.member?roleLabel(addSubject.workspaceRole??t('collaboration.noMembership')):t('collaboration.noMembership')}} · {{roleLabel(addSubject.projectOverride??t('collaboration.inherit'))}} · {{overrideLabel(addSubject.overrideState)}}</p>
+      <div v-if="addError" class="form-error" data-testid="acl-add-error">{{ addError }}</div>
+      <!-- 候选搜索失败就地上屏（双通道：与顶部 aclError 分通道，MembersView members-candidates-error 同构——终审 Important 1） -->
+      <div v-if="workspaces.candidatesError" class="form-error" data-testid="acl-candidates-error">{{ workspaces.candidatesError }}</div>
+    </section>
   </div>
 </template>
-
-<style scoped>
-.acl-title {
-  margin: 0 0 16px;
-  font-size: 16px;
-}
-.acl-api-error {
-  margin-bottom: 16px;
-}
-.project-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-.project-label {
-  font-size: 13px;
-}
-.project-select {
-  width: 380px;
-}
-.project-myrole {
-  font-size: 13px;
-}
-.none-hint {
-  margin: 0 0 12px;
-  color: #8c8c8c;
-  font-size: 12px;
-}
-.row-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 880px;
-  flex-wrap: nowrap;
-}
-.acl-view{min-width:0;max-width:100%}
-.acl-view :deep(.ant-table-wrapper){max-width:100%;min-width:0}
-.acl-view :deep(th){white-space:nowrap}
-.role-select {
-  width: 220px;
-}
-.add-row {
-  display: flex;
-  gap: 8px;
-  margin-top: 16px;
-}
-.add-userid {
-  width: 240px;
-}
-.add-role {
-  width: 220px;
-}
-.form-error {
-  margin-top: 8px;
-  color: #cf1322;
-  font-size: 12px;
-}
-</style>
 
 <style scoped src="../styles/admin-controls.css"></style>
 
 <style scoped>
-.acl-title{font-size:21px}.project-row,.add-row{flex-wrap:wrap}.project-select{max-width:100%}.row-actions{min-width:560px;max-width:740px;flex-wrap:wrap}.add-userid,.add-role{max-width:100%}
+.acl-view { min-width: 0; max-width: 100%; }
+.head-text { min-width: 0; }
+.acl-api-error { margin-bottom: 12px; }
+.filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+}
+.project-label { font-size: var(--font-size-sm); font-weight: 600; color: var(--text-secondary); }
+.project-select { width: 380px; max-width: 100%; }
+.acl-view :deep(.ant-table-wrapper) { max-width: 100%; min-width: 0; }
+.acl-view :deep(th) { white-space: nowrap; }
+.acl-view :deep(.ant-table-tbody > tr > td) { padding: 8px 14px; }
+.acl-view :deep(.acl-row-denied > td) { background: var(--fail-weak); }
+.acl-view :deep(.acl-row-denied > td:first-child) { box-shadow: inset 3px 0 0 var(--fail); }
+.role-cell { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-width: 560px; max-width: 880px; }
+.role-controls,
+.access-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.role-select { width: 200px; }
+.row-action { height: 26px; min-height: 26px; padding: 0 8px; font-size: var(--font-size-sm); color: var(--text-secondary); }
+.access-meta { font-size: var(--font-size-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.capability-editor {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+}
+.section-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.section-title { margin: 0; font-size: var(--font-size-md); font-weight: 600; }
+.action-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.add-section { margin-top: 16px; }
+.add-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.add-userid { width: 240px; max-width: 100%; }
+.add-role { width: 220px; max-width: 100%; }
+.add-scope { margin: 8px 0 0; font-size: var(--font-size-sm); color: var(--text-secondary); }
+.form-error { margin-top: 8px; }
+.mono { font-family: var(--font-mono); font-size: var(--font-size-sm); }
 </style>

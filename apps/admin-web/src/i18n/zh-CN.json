@@ -222,7 +222,8 @@
     "confirmedWaiting":"保存已确认，其他尝试仍在收束；原操作身份保持冻结。", "confirmedReload":"保存已确认。请显式重新加载当前策略并核对，旧响应不会覆盖当前视图。",
     "policyTitle":"同步分层策略", "accessTitle":"同步管理", "loading":"正在读取当前权限与策略…", "clientEditor":"来源 URL、Git 引用、计划与差异决策请在客户端项目中维护。", "parameter":"配置项", "default":"默认值", "saved":"本层保存值", "parent":"工作区保存约束", "effective":"生效值", "source":"生效来源", "range":"合法范围", "ceiling":"部署上限（只读）", "draft":"待保存修改", "inherit":"继承（未显式保存）", "explicit":"显式保存", "notApplicable":"不适用", "noEffective":"无有效值", "invalidState":"策略无效", "notConfigured":"未设置额外上限", "keep":"保持当前值", "inheritAction":"恢复继承", "pendingReset":"待清除本层覆盖", "version":"版本", "workspaceRevision":"工作区版本", "nextCheck":"修改于下一轮检查准入时生效；已开始的检查保留其固定策略。", "deploymentReadOnly":"部署限制只读，由服务端管理员配置", "wire":"RPC 总封装上限", "reserve":"封装预留", "retentionHint":"历史条数按每来源计算。大内容受保留窗口与受保护引用约束；内容总字节另受项目／全局存储额度限制。永久轻量回执用于幂等对账，不等于永久保留大内容。Git 磁盘阈值为采样阈值，不是零超量硬保证。", "draftHint":"修改栏留空保持当前值；恢复继承需明确保存。单位换算保留整数基础值；上级、部署及预算组合由服务端重新校验。", "readOnly":"当前权限仅允许读取策略。", "save":"明确保存修改", "reload":"重新加载并核对草稿", "retryOriginal":"按原操作身份重试保存", "units":{"milliseconds":"秒","bytes":"MiB","days":"天","count":"项"}, "sources":{"default":"默认","workspace":"工作区","project":"项目","deployment":"部署"},
     "fields":{"connectTimeoutMs":"连接期限","urlDeadlineMs":"URL 检查总期限","gitDeadlineMs":"Git 检查总期限","maxAttempts":"总尝试次数","maxSourceBytes":"单来源原文字节上限","maxCompareInputBytes":"比较输入字节上限","maxCompareOutputBytes":"比较输出字节上限","maxNormalizeDepth":"规范化最大深度","maxNormalizeNodes":"规范化最大节点数","gitDiskThresholdBytes":"Git 磁盘采样阈值","projectConcurrency":"项目并发","hostConcurrency":"宿主并发","candidateTtlMs":"候选保留期限","historyRetentionDays":"历史大内容保留天数","historyMaxEntries":"历史条数（每来源）"},
-    "errors":{"SYNC_POLICY_INVALID":"保存值与当前上级、部署限制或预算组合不兼容，请核对并修正；无有效策略时不能启动新检查。","SYNC_POLICY_REVISION_CHANGED":"版本已变化。草稿已保留，请重新加载并核对，再明确保存。","forbidden":"当前权限不允许此操作。","project_forbidden":"当前项目权限不允许此操作。","unauthorized":"会话已失效，请重新登录。","contentUnreadable":"无项目内容读取权限；管理目录不授予内容读取权。","number":"请输入合法范围内、能精确转换为整数基础单位的数值。","unknown":"保存结果未确定。编辑已锁定；仅可明确使用原操作身份及原请求重试。","other":"读取失败，请重新加载并核对当前会话和权限。"}
+    "errors":{"SYNC_POLICY_INVALID":"保存值与当前上级、部署限制或预算组合不兼容，请核对并修正；无有效策略时不能启动新检查。","SYNC_POLICY_REVISION_CHANGED":"版本已变化。草稿已保留，请重新加载并核对，再明确保存。","forbidden":"当前权限不允许此操作。","project_forbidden":"当前项目权限不允许此操作。","unauthorized":"会话已失效，请重新登录。","contentUnreadable":"无项目内容读取权限；管理目录不授予内容读取权。","number":"请输入合法范围内、能精确转换为整数基础单位的数值。","unknown":"保存结果未确定。编辑已锁定；仅可明确使用原操作身份及原请求重试。","other":"读取失败，请重新加载并核对当前会话和权限。"},
+    "locked": "编辑已锁定"
   },
   "collaboration": {
     "accessObservations":"访问明细", "accessObservationStates":{"bounded":"仅保留期限内有限的已认证公共查看／下载观测，不代表完整访问次数。","disabled":"访问明细留存已关闭，不能据此判断没有访问；管理审计仍启用。","observations-missing":"本服务启动以来发生公共访问观测缺失，可能涉及本范围；不能推断零访问或精确丢失数。"},
@@ -278,9 +279,18 @@
     "policyTitle":"调度策略","version":"版本","workspace":"工作区","project":"项目","default":"默认值","deployment":"部署限制","parameter":"参数","workspaceExplicit":"工作区显式值","projectExplicit":"项目显式值","effective":"生效值","source":"来源","inherited":"继承上级","applies":"新准入时生效；调小额度不删除原计划、不强制停止已开始的任务。新增、更新或启用时重新检查最小间隔；保留期仅清理无活动引用的已结束详情。",
     "units":{"seconds":"秒","days":"天","count":"个","kib":"KiB（1024 字节）","percent":"%"},
     "values":{"skip":"跳过","catch-up-one":"补跑一次","queue-one":"排队一次"},
-    "fields":{"maxSchedules":"计划数量上限","minIntervalMs":"最小间隔","lateToleranceMs":"延迟容差","misfire":"错过触发策略","catchupWindowMs":"补跑回看窗口","overlap":"重叠策略","queueTimeoutMs":"默认排队期限","maxQueueTimeoutMs":"最大排队期限","maxPendingDeliveries":"待投递数量上限","historyRetentionDays":"触发历史保留期","notificationRetentionDays":"通知详情保留期","requestTimeoutMs":"单次请求总时限","retryMinMs":"重试最小退避","retryMaxMs":"重试最大退避","deliveryTtlMs":"投递总期限","maxAttempts":"最大尝试次数","jitterRatio":"退避抖动比例","maxPayloadBytes":"正文上限","maxResponseBytes":"响应读取上限"}
+    "fields":{"maxSchedules":"计划数量上限","minIntervalMs":"最小间隔","lateToleranceMs":"延迟容差","misfire":"错过触发策略","catchupWindowMs":"补跑回看窗口","overlap":"重叠策略","queueTimeoutMs":"默认排队期限","maxQueueTimeoutMs":"最大排队期限","maxPendingDeliveries":"待投递数量上限","historyRetentionDays":"触发历史保留期","notificationRetentionDays":"通知详情保留期","requestTimeoutMs":"单次请求总时限","retryMinMs":"重试最小退避","retryMaxMs":"重试最大退避","deliveryTtlMs":"投递总期限","maxAttempts":"最大尝试次数","jitterRatio":"退避抖动比例","maxPayloadBytes":"正文上限","maxResponseBytes":"响应读取上限"},
+    "memberFilter": "搜索成员姓名、账号或 ID",
+    "noFilterMatch": "没有匹配的成员，请调整搜索词。",
+    "clearFilter": "清除筛选",
+    "channelSearchPlaceholder": "搜索渠道名称或渠道 ID",
+    "clearChannelSearch": "清除筛选",
+    "channelCount": "显示 {shown} / {total} 个渠道",
+    "channelsLoading": "正在读取通知渠道…",
+    "noChannelResults": "没有匹配的渠道",
+    "noChannelResultsHint": "请调整搜索关键字或清除筛选。"
   },
-  "stressCapacity":{"title":"当前资源占用","draining":"超额排空","drainHint":"仅阻止新增准入，不终止在途任务。","within":"未超额","dimension":"资源维度","quantity":"已占 / 总额","state":"容量状态","dimensions":{"jobs":"压测任务","processes":"执行进程","vus":"VU","requestConcurrency":"请求并发","maxRps":"请求速率","metricMemoryBytes":"数值内存"},"units":{"jobs":"任务","processes":"执行进程","vus":"VU","requestConcurrency":"请求","maxRps":"请求/秒","metricMemoryBytes":"MiB"}},
+  "stressCapacity":{"title":"当前资源占用","draining":"超额排空","drainHint":"仅阻止新增准入，不终止在途任务。","within":"未超额","dimension":"资源维度","quantity":"已占 / 总额","state":"容量状态","dimensions":{"jobs":"压测任务","processes":"执行进程","vus":"VU","requestConcurrency":"请求并发","maxRps":"请求速率","metricMemoryBytes":"数值内存"},"units":{"jobs":"任务","processes":"执行进程","vus":"VU","requestConcurrency":"请求","maxRps":"请求/秒","metricMemoryBytes":"MiB"}, "usage": "占用率" },
   "agents": {
     "stressBudgetHint": "压测任务槽为 0 暂停新压测。数值内存预算不是 RSS 硬上限；策略预算按每执行进程计算，失败样本上限按整任务计算。",
     "allocationLoading": "正在读取当前分配，完成前不能修改或保存。",
@@ -476,8 +486,14 @@
       "caseEvidenceBytes": "用例证据额度",
       "reportBytes": "报告额度",
       "workflowMetadataBytes": "工作流元数据额度",
-      "resultRetentionDays": "结果保留期"
-    }
+      "resultRetentionDays": "结果保留期",
+      "maxAgentConcurrentJobs": "部署并发上限"
+    },
+    "searchPlaceholder": "搜索名称或 ID",
+    "clearSearch": "清除筛选",
+    "resultCount": "显示 {shown} / {total} 个项目",
+    "noResults": "没有匹配项",
+    "loading": "正在读取代理数据…"
   },
   "app": {
     "title": "管理控制台"
@@ -486,7 +502,8 @@
     "cancel": "取消",
     "leaveUnsaved": "有未保存的修改，是否放弃并离开？",
     "leaveUnconfirmed": "保存结果尚未确认。离开后请先重新读取核对，避免重复创建。是否离开？",
-    "waitForSave": "保存中，请等待结果后再离开。"
+    "waitForSave": "保存中，请等待结果后再离开。",
+    "saving": "保存中…"
   },
   "login": {
     "tabLogin": "登录",
@@ -503,6 +520,7 @@
     "submitLogin": "登录",
     "submitRegister": "注册",
     "registerOk": "注册成功，请登录",
+    "subtitle": "登录以管理工作区、成员与项目权限",
     "failed": "请求失败"
   },
   "nav": {
@@ -514,7 +532,12 @@
     "members": "成员管理",
     "acl": "项目 ACL",
     "org": "组织管理",
-    "users": "用户管理"
+    "users": "用户管理",
+    "groupWorkspace": "工作区",
+    "groupSettings": "工作区设置",
+    "groupPlatform": "平台",
+    "currentWorkspace": "当前工作区",
+    "noWorkspace": "未选择工作区"
   },
   "org": {
     "title": "组织管理",
@@ -547,7 +570,16 @@
     "confirmDelete": "确认删除",
     "emptyGroups": "暂无分组",
     "emptyProjects": "该分组暂无项目",
-    "error": "请求失败"
+    "error": "请求失败",
+    "subtitle": "管理分组与项目；所有成员可读，新建、改名、移动与删除需 OWNER 或 ADMIN。",
+    "readOnly": "当前角色只读：新建、改名、移动与删除仅 OWNER / ADMIN 可用。",
+    "loading": "正在读取分组与项目…",
+    "searchPlaceholder": "搜索当前分组内的项目名称或 ID",
+    "clearSearch": "清除筛选",
+    "resultCount": "显示 {shown} / {total} 个项目",
+    "projectCount": "{count} 个项目",
+    "noResults": "没有匹配的项目",
+    "noResultsHint": "请调整搜索关键字或清除筛选。"
   },
   "members": {
     "title": "成员管理",
@@ -565,7 +597,16 @@
     "transferTitle": "转让 OWNER（不可逆）",
     "transferHint": "把 {user} 设为 OWNER 后，你将降为 ADMIN，此操作不可逆。输入工作区名「{name}」以确认。",
     "transferConfirm": "确认转让",
-    "error": "请求失败"
+    "error": "请求失败",
+    "subtitle": "管理工作区成员、角色与协作权限；OWNER 行不可直接改角色或移除。",
+    "colAccess": "权限修订与当前角色",
+    "filterPlaceholder": "筛选成员的显示名称或用户名",
+    "clearFilter": "清除筛选",
+    "resultCount": "显示 {shown} / {total} 位成员",
+    "noResults": "没有匹配的成员",
+    "noResultsHint": "请调整搜索关键字或清除筛选。",
+    "empty": "该工作区还没有成员",
+    "emptyHint": "使用上方「添加成员」按用户名搜索并选择角色。"
   },
   "acl": {
     "title": "项目 ACL",
@@ -601,7 +642,17 @@
     "deleteHint": "删除将连同工作区全部内容一并移除，不可恢复。请输入「{name}」以确认删除。",
     "deleteNamePlaceholder": "输入工作区名称以确认",
     "deleteConfirm": "确认删除",
-    "error": "请求失败"
+    "error": "请求失败",
+    "subtitle": "管理工作区；点名称选中后可在左侧进入成员、组织与项目设置。",
+    "searchPlaceholder": "搜索工作区名称或 ID",
+    "roleAll": "全部角色",
+    "clearSearch": "清除筛选",
+    "resultCount": "显示 {shown} / {total} 个工作区",
+    "noResults": "没有匹配的工作区",
+    "noResultsHint": "请调整搜索关键字或清除筛选。",
+    "empty": "还没有工作区",
+    "emptyHint": "创建第一个工作区后，可在其中管理成员、分组与项目。",
+    "selectHint": "点击工作区名称即可选中；选中后左侧出现该工作区的管理入口。"
   },
   "users": {
     "title": "用户管理",
@@ -623,6 +674,16 @@
     "newPassword": "新密码（至少 8 位）",
     "submitCreate": "创建",
     "submitReset": "重置",
-    "error": "请求失败"
+    "error": "请求失败",
+    "subtitle": "管理平台账号：创建、重置密码、停用与启用。",
+    "searchPlaceholder": "搜索用户名或显示名称",
+    "roleAll": "全部角色",
+    "statusAll": "全部状态",
+    "clearSearch": "清除筛选",
+    "resultCount": "显示 {shown} / {total} 个账号",
+    "noResults": "没有匹配的账号",
+    "noResultsHint": "请调整搜索关键字或清除筛选。",
+    "empty": "还没有账号",
+    "emptyHint": "创建第一个账号后可在此重置密码与停用启用。"
   }
 }

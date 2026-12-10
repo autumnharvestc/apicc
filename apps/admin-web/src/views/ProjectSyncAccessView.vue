@@ -5,6 +5,7 @@ import type {SyncSource,SyncCheckLookup} from '@apicc/execution/contract';
 import type {AdminClient} from '../api/client.js';
 import {createCollaborationApi,type AccessScope,type AccessPolicy,type CapabilityMode,type ManagementProject} from '../api/collaboration.js';
 import {createSynchronizationApi} from '../api/synchronization.js';
+import {LoadingOutlined,ReloadOutlined} from '@ant-design/icons-vue';
 import CollaborationAccessTable from '../components/CollaborationAccessTable.vue';
 const props=defineProps<{client:AdminClient;workspaceId:string;projectId?:string}>();
 const {t,te}=useI18n();const sync=createSynchronizationApi(props.client),api=createCollaborationApi(props.client);
@@ -55,21 +56,244 @@ async function load(){
 }
 watch(()=>[props.workspaceId,props.projectId],()=>{generation++;auditGeneration++;access.value=null;policy.value=null;directory.value=[];sources.value=[];materials.value=[];checks.value={};audit.value=null;draft.value={};errors.value={};busy.value=false;conflict.value=false;uncertain.value=false;policyLoading.value=false;policyNeedsReload.value=false;void load();},{immediate:true,flush:'sync'});
 onBeforeUnmount(()=>{generation++;auditGeneration++;});
+/** 检查状态胶囊色（纯展示）：成功 / 失败 / 进行中分别用通过、失败、警示色。 */
+function checkStateClass(state:string){return state==='succeeded'?'pill-pass':state==='failed'||state==='lost'||state==='cancelled'?'pill-fail':state==='queued'||state==='running'||state==='waiting'||state==='cancelling'?'pill-warn':'';}
 </script>
-<template><section class="admin-page sync-access" data-testid="project-sync-access-view"><h2>{{t('sync.accessTitle')}}</h2><h3 v-if="selectedProject" class="project-name" :title="selectedProject.name">{{selectedProject.name}}</h3><p>{{t('sync.clientEditor')}}</p>
-  <p v-for="(code,section) in errors" :key="section" role="alert">{{t('syncStatus.sections.'+(String(section).startsWith('check-')?'checks':section))}}: {{errorLabel(code)}} ({{code}})</p>
-  <nav><a v-if="readable" data-testid="sync-policy-link" :href="`${base}/projects/${encodeURIComponent(projectId!)}/sync-policy`">{{t('sync.policyTitle')}}</a><template v-if="policy"><a :href="`${base}/${projectId?'acl':'members'}`">{{t('syncStatus.memberAccess')}}</a><span>{{t('syncStatus.currentRole')}}: {{access?.effectiveRole?t('scheduling.roles.'+access.effectiveRole):t('syncStatus.notApplicable')}}</span></template></nav>
-  <section v-if="directory.length"><h3>{{t('syncStatus.directory')}}</h3><p>{{t('syncStatus.directoryHint')}}</p><div class="table-scroll"><table><thead><tr><th>{{t('syncStatus.project')}}</th><th>{{t('syncStatus.contentAccess')}}</th><th>{{t('syncStatus.open')}}</th></tr></thead><tbody><tr v-for="project in directory" :key="project.id"><th class="long-name" :title="project.name">{{project.name}}</th><td>{{t(project.contentReadable?'syncStatus.readable':'syncStatus.unreadable')}}</td><td><a :href="`${base}/projects/${encodeURIComponent(project.id)}/sync-access`">{{t('sync.accessTitle')}}</a></td></tr></tbody></table></div></section>
-  <section v-if="policy"><h3>{{t('syncStatus.defaults')}}</h3><p>{{t('sync.version')}} {{policy.revision}} · {{t('syncStatus.defaultsHint')}}</p><CollaborationAccessTable :rows="rows" :draft="draft" :defaults="policy.defaults" :disabled="busy||policyLoading||conflict||uncertain" @save="savePolicy" /><p v-if="uncertain" role="status">{{t('syncStatus.unknownAccess')}}</p></section><button v-if="conflict||uncertain||policyNeedsReload" type="button" data-testid="sync-access-reload" :disabled="busy||policyLoading" @click="loadPolicy">{{t('sync.reload')}}</button>
-  <template v-if="readable"><section><h3>{{t('syncStatus.materials')}}</h3><p>{{t('syncStatus.trustHint')}}</p><dl><dt>{{t('syncStatus.handshake')}}</dt><dd>{{t('syncStatus.notCollected')}}</dd><dt>{{t('syncStatus.hostTrust')}}</dt><dd>{{t('syncStatus.notCollected')}}</dd></dl><div class="table-scroll"><table><thead><tr><th>{{t('syncStatus.reference')}}</th><th>{{t('sync.version')}}</th><th>{{t('syncStatus.materialStatus')}}</th></tr></thead><tbody><tr v-for="material in materials" :key="material.refId"><th>{{material.refId}}</th><td>{{material.version}}</td><td>{{t(`syncStatus.materialStates.${material.status}`)}}</td></tr></tbody></table></div><p v-if="!materials.length&&!errors.materials">{{t('syncStatus.noMaterials')}}</p></section>
-  <section><h3>{{t('syncStatus.sources')}}</h3><div class="table-scroll"><table><thead><tr><th>{{t('syncStatus.sourceIdentity')}}</th><th>{{t('syncStatus.sourceType')}}</th><th>{{t('sync.version')}}</th><th>{{t('syncStatus.references')}}</th></tr></thead><tbody><tr v-for="source in sources" :key="source.id"><th><code :title="source.id">{{source.id.slice(0,8)}}…</code><details><summary>{{t('syncStatus.fullIdentity')}}</summary><code>{{source.id}}</code></details></th><td>{{t(`syncStatus.sourceTypes.${source.kind}`)}}</td><td>{{source.revision}}</td><td><ul v-if="references(source).length"><li v-for="ref in references(source)" :key="ref">{{ref}}</li></ul><span v-else>{{t('syncStatus.noReferences')}}</span></td></tr></tbody></table></div><p v-if="!sources.length&&!errors.sources">{{t('syncStatus.noSources')}}</p></section>
-  <section><h3>{{t('syncStatus.checks')}}</h3><p>{{t('syncStatus.checkHint')}}</p><div class="table-scroll"><table><thead><tr><th>{{t('syncStatus.sourceIdentity')}}</th><th>{{t('syncStatus.checkKind')}}</th><th>{{t('syncStatus.state')}}</th><th>{{t('syncStatus.created')}}</th><th>{{t('syncStatus.completed')}}</th><th>{{t('syncStatus.reason')}}</th></tr></thead><tbody><template v-for="source in sources" :key="source.id"><tr v-for="kind in (['current','latestAttempt','latestSuccess'] as const)" :key="kind"><th><code :title="source.id">{{source.id.slice(0,8)}}…</code></th><td>{{t(`syncStatus.checkKinds.${kind}`)}}</td><template v-if="checks[source.id]?.[kind]"><td>{{t(`syncStatus.states.${checks[source.id]![kind]!.state}`)}}</td><td>{{time(checks[source.id]![kind]!.createdAtMs)}}</td><td>{{time(checks[source.id]![kind]!.completedAtMs)}}</td><td>{{reason(checks[source.id]![kind]!.reasonCode)}}<p v-if="checks[source.id]![kind]!.detailCode">{{reason(checks[source.id]![kind]!.detailCode)}}</p></td></template><td v-else colspan="4">{{!checks[source.id]?t('syncStatus.notCollected'):t(`syncStatus.noCheck.${kind}`)}}</td></tr></template></tbody></table></div></section>
-  <section><h3>{{t('syncStatus.audit')}}</h3><template v-if="audit"><p>{{t('syncStatus.auditHint',{scanned:audit.scannedCount,limit:audit.pageLimit})}}</p><div class="table-scroll"><table><thead><tr><th>{{t('syncStatus.created')}}</th><th>{{t('syncStatus.actor')}}</th><th>{{t('syncStatus.action')}}</th><th>{{t('syncStatus.project')}}</th><th>{{t('sync.version')}}</th></tr></thead><tbody><tr v-for="event in auditRows" :key="event.id"><td>{{time(event.time)}}</td><td>{{event.actorId??t('syncStatus.notCollected')}}</td><td>{{action(event.action)}}</td><td>{{event.objectId??t('syncStatus.notCollected')}}</td><td>{{event.revision??t('syncStatus.notCollected')}}</td></tr></tbody></table></div><p v-if="!auditRows.length">{{t('syncStatus.noAudit')}}</p><button v-if="audit.nextCursor" type="button" @click="readAudit(audit.nextCursor)">{{t('syncStatus.nextPage')}}</button></template><p v-else-if="!access?.capabilities.includes('audit.read')">{{t('syncStatus.auditDenied')}}</p></section></template>
-</section></template>
-<style scoped>.sync-access{min-width:0}section section{margin:24px 0}p,dd,code{overflow-wrap:anywhere}nav{display:flex;gap:16px;flex-wrap:wrap}a{margin-right:12px}.project-name{max-width:100%;overflow-wrap:anywhere}.table-scroll{max-width:100%;max-height:55vh;overflow:auto}table{width:100%;min-width:650px;border-collapse:collapse}th,td{padding:10px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}thead{position:sticky;top:0;background:#fff}th{min-width:140px}td{min-width:140px;max-width:420px}td p{margin:4px 0}.long-name{min-width:240px;max-width:500px;overflow-wrap:anywhere}ul{padding-left:18px;margin:0}li{overflow-wrap:anywhere}dl{display:grid;grid-template-columns:minmax(140px,240px) 1fr}button{padding:6px 12px}</style>
+<template>
+  <section class="admin-page sync-access" data-testid="project-sync-access-view">
+    <header class="page-head">
+      <div class="head-text">
+        <h2 class="page-title">{{t('sync.accessTitle')}}</h2>
+        <h3 v-if="selectedProject" class="project-name" :title="selectedProject.name">{{selectedProject.name}}</h3>
+        <p class="page-sub">{{t('sync.clientEditor')}}</p>
+      </div>
+      <div class="page-actions">
+        <span v-if="policy" class="pill">{{t('sync.version')}} {{policy.revision}}</span>
+        <span v-if="policyLoading" class="pill"><LoadingOutlined /> {{t('sync.loading')}}</span>
+      </div>
+    </header>
+
+    <p v-for="(code,section) in errors" :key="section" class="alert" role="alert">{{t('syncStatus.sections.'+(String(section).startsWith('check-')?'checks':section))}}: {{errorLabel(code)}} ({{code}})</p>
+
+    <nav class="section-nav">
+      <a v-if="readable" data-testid="sync-policy-link" :href="`${base}/projects/${encodeURIComponent(projectId!)}/sync-policy`">{{t('sync.policyTitle')}}</a>
+      <template v-if="policy">
+        <a :href="`${base}/${projectId?'acl':'members'}`">{{t('syncStatus.memberAccess')}}</a>
+        <span class="nav-role">{{t('syncStatus.currentRole')}}: {{access?.effectiveRole?t('scheduling.roles.'+access.effectiveRole):t('syncStatus.notApplicable')}}</span>
+      </template>
+    </nav>
+
+    <section v-if="directory.length" class="section">
+      <h3 class="section-title">{{t('syncStatus.directory')}}</h3>
+      <p class="hint">{{t('syncStatus.directoryHint')}}</p>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">{{t('syncStatus.project')}}</th>
+              <th scope="col">{{t('syncStatus.contentAccess')}}</th>
+              <th scope="col">{{t('syncStatus.open')}}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="project in directory" :key="project.id">
+              <th scope="row" class="long-name" :title="project.name">{{project.name}}</th>
+              <td><span class="pill" :class="project.contentReadable?'pill-pass':'pill-warn'">{{t(project.contentReadable?'syncStatus.readable':'syncStatus.unreadable')}}</span></td>
+              <td><a :href="`${base}/projects/${encodeURIComponent(project.id)}/sync-access`">{{t('sync.accessTitle')}}</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section v-if="policy" class="section">
+      <h3 class="section-title">{{t('syncStatus.defaults')}}</h3>
+      <p class="hint">{{t('sync.version')}} {{policy.revision}} · {{t('syncStatus.defaultsHint')}}</p>
+      <CollaborationAccessTable :rows="rows" :draft="draft" :defaults="policy.defaults" :disabled="busy||policyLoading||conflict||uncertain" @save="savePolicy" />
+      <p v-if="uncertain" class="notice" role="status">{{t('syncStatus.unknownAccess')}}</p>
+    </section>
+    <div v-if="conflict||uncertain||policyNeedsReload" class="action-bar">
+      <button type="button" data-testid="sync-access-reload" :disabled="busy||policyLoading" @click="loadPolicy"><ReloadOutlined /> {{t('sync.reload')}}</button>
+    </div>
+
+    <template v-if="readable">
+      <section class="section">
+        <h3 class="section-title">{{t('syncStatus.materials')}}</h3>
+        <p class="hint">{{t('syncStatus.trustHint')}}</p>
+        <dl class="kv">
+          <dt>{{t('syncStatus.handshake')}}</dt>
+          <dd class="muted">{{t('syncStatus.notCollected')}}</dd>
+          <dt>{{t('syncStatus.hostTrust')}}</dt>
+          <dd class="muted">{{t('syncStatus.notCollected')}}</dd>
+        </dl>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{{t('syncStatus.reference')}}</th>
+                <th scope="col">{{t('sync.version')}}</th>
+                <th scope="col">{{t('syncStatus.materialStatus')}}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="material in materials" :key="material.refId">
+                <th scope="row" class="mono">{{material.refId}}</th>
+                <td class="num">{{material.version}}</td>
+                <td><span class="pill" :class="material.status==='available'?'pill-pass':'pill-fail'">{{t(`syncStatus.materialStates.${material.status}`)}}</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="!materials.length&&!errors.materials" class="empty-line">{{t('syncStatus.noMaterials')}}</p>
+      </section>
+
+      <section class="section">
+        <h3 class="section-title">{{t('syncStatus.sources')}}</h3>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{{t('syncStatus.sourceIdentity')}}</th>
+                <th scope="col">{{t('syncStatus.sourceType')}}</th>
+                <th scope="col">{{t('sync.version')}}</th>
+                <th scope="col">{{t('syncStatus.references')}}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="source in sources" :key="source.id">
+                <th scope="row"><code :title="source.id">{{source.id.slice(0,8)}}…</code><details><summary>{{t('syncStatus.fullIdentity')}}</summary><code>{{source.id}}</code></details></th>
+                <td><span class="pill">{{t(`syncStatus.sourceTypes.${source.kind}`)}}</span></td>
+                <td class="num">{{source.revision}}</td>
+                <td>
+                  <ul v-if="references(source).length" class="ref-list"><li v-for="ref in references(source)" :key="ref">{{ref}}</li></ul>
+                  <span v-else class="muted">{{t('syncStatus.noReferences')}}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="!sources.length&&!errors.sources" class="empty-line">{{t('syncStatus.noSources')}}</p>
+      </section>
+
+      <section class="section">
+        <h3 class="section-title">{{t('syncStatus.checks')}}</h3>
+        <p class="hint">{{t('syncStatus.checkHint')}}</p>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{{t('syncStatus.sourceIdentity')}}</th>
+                <th scope="col">{{t('syncStatus.checkKind')}}</th>
+                <th scope="col">{{t('syncStatus.state')}}</th>
+                <th scope="col">{{t('syncStatus.created')}}</th>
+                <th scope="col">{{t('syncStatus.completed')}}</th>
+                <th scope="col">{{t('syncStatus.reason')}}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <template v-for="source in sources" :key="source.id">
+                <tr v-for="kind in (['current','latestAttempt','latestSuccess'] as const)" :key="kind">
+                  <th scope="row"><code :title="source.id">{{source.id.slice(0,8)}}…</code></th>
+                  <td>{{t(`syncStatus.checkKinds.${kind}`)}}</td>
+                  <template v-if="checks[source.id]?.[kind]">
+                    <td><span class="pill" :class="checkStateClass(checks[source.id]![kind]!.state)">{{t(`syncStatus.states.${checks[source.id]![kind]!.state}`)}}</span></td>
+                    <td class="num">{{time(checks[source.id]![kind]!.createdAtMs)}}</td>
+                    <td class="num">{{time(checks[source.id]![kind]!.completedAtMs)}}</td>
+                    <td class="reason-cell">{{reason(checks[source.id]![kind]!.reasonCode)}}<p v-if="checks[source.id]![kind]!.detailCode" class="detail-reason">{{reason(checks[source.id]![kind]!.detailCode)}}</p></td>
+                  </template>
+                  <td v-else colspan="4" class="muted">{{!checks[source.id]?t('syncStatus.notCollected'):t(`syncStatus.noCheck.${kind}`)}}</td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section">
+        <h3 class="section-title">{{t('syncStatus.audit')}}</h3>
+        <template v-if="audit">
+          <p class="hint">{{t('syncStatus.auditHint',{scanned:audit.scannedCount,limit:audit.pageLimit})}}</p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{{t('syncStatus.created')}}</th>
+                  <th scope="col">{{t('syncStatus.actor')}}</th>
+                  <th scope="col">{{t('syncStatus.action')}}</th>
+                  <th scope="col">{{t('syncStatus.project')}}</th>
+                  <th scope="col">{{t('sync.version')}}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="event in auditRows" :key="event.id">
+                  <td class="num">{{time(event.time)}}</td>
+                  <td class="mono">{{event.actorId??t('syncStatus.notCollected')}}</td>
+                  <td>{{action(event.action)}}</td>
+                  <td class="mono">{{event.objectId??t('syncStatus.notCollected')}}</td>
+                  <td class="num">{{event.revision??t('syncStatus.notCollected')}}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-if="!auditRows.length" class="empty-line">{{t('syncStatus.noAudit')}}</p>
+          <button v-if="audit.nextCursor" type="button" @click="readAudit(audit.nextCursor)">{{t('syncStatus.nextPage')}}</button>
+        </template>
+        <p v-else-if="!access?.capabilities.includes('audit.read')" class="empty-line">{{t('syncStatus.auditDenied')}}</p>
+      </section>
+    </template>
+  </section>
+</template>
 
 <style scoped src="../styles/admin-controls.css"></style>
 
 <style scoped>
-.sync-access>section{border-top:1px solid var(--border);padding-top:16px}.sync-access dl{grid-template-columns:minmax(100px,180px) minmax(0,1fr)}
+.sync-access { min-width: 0; max-width: 100%; }
+.head-text { min-width: 0; }
+.project-name { margin: 4px 0 0; max-width: 100%; font-size: var(--font-size-md); font-weight: 600; overflow-wrap: anywhere; }
+.section-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 0 0 12px; border-bottom: 1px solid var(--divider); }
+.section-nav a { padding: 4px 10px; border-radius: var(--radius-full); font-size: var(--font-size-sm); }
+.nav-role { font-size: var(--font-size-sm); color: var(--text-secondary); }
+.section { margin-top: 20px; }
+.section-title { margin: 0 0 6px; font-size: var(--font-size-lg); font-weight: 600; }
+.hint { margin: 0 0 8px; }
+.muted { color: var(--text-muted); }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); font-size: var(--font-size-sm); }
+.alert { margin: 0 0 10px; }
+.notice { margin: 8px 0 0; }
+.action-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.empty-line { margin: 8px 0 0; font-size: var(--font-size-sm); color: var(--text-muted); }
+.long-name { min-width: 240px; max-width: 500px; overflow-wrap: anywhere; white-space: normal; }
+.reason-cell { min-width: 220px; max-width: 420px; white-space: normal; overflow-wrap: anywhere; }
+.detail-reason { margin: 4px 0 0; font-size: var(--font-size-sm); color: var(--text-muted); }
+.ref-list { margin: 0; padding-left: 18px; }
+.table-scroll { max-width: 100%; max-height: 55vh; overflow: auto; }
+table { width: 100%; min-width: 650px; border-collapse: separate; border-spacing: 0; }
+thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 30px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+tbody th,
+tbody td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--divider);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+tbody th[scope="row"] { font-weight: 600; }
+tbody tr:hover > th,
+tbody tr:hover > td { background: var(--hover); }
+tbody tr:last-child > th,
+tbody tr:last-child > td { border-bottom: 0; }
 </style>

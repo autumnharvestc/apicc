@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {ref,shallowRef,watch,computed,reactive,onBeforeUnmount} from 'vue';
 import {useI18n} from 'vue-i18n';
+import {ExclamationCircleOutlined} from '@ant-design/icons-vue';
 import type {CollaborationApi,PolicyScope,AccessScope,AccessPolicy,CapabilityMode,DeploymentView} from '../api/collaboration.js';
 import type {CollaborationPolicy,CollaborationPublicationMetadata,CollaborationGrant} from '@apicc/execution/client/collaboration';
 import CollaborationPolicyTable from '../components/CollaborationPolicyTable.vue';
@@ -53,6 +54,8 @@ async function setMock(){if(!hasCapability('mock.manage'))return;const generatio
 function escapedLocation(value:string){return value.replaceAll('\\','\\\\').replaceAll('\r','\\r').replaceAll('\n','\\n');}
 function classification(value:string|null){if(value===null)return t('collaboration.notCollected');const key=`collaboration.classifications.${value}`;return te(key)?t(key):`${t('collaboration.unknown')} (${value})`;}
 function codeLabel(code:string|null){if(code===null)return t('collaboration.notCollected');const key=`collaboration.states.${code}`;return te(key)?t(key):`${t('collaboration.unknown')} (${code})`;}
+/** 动态码标签：键缺失时回退「未知代码 (code)」，不把点分键路径渲染到页面（与本视图其它回退同口径）。 */
+function coded(prefix:string,code:string){const key=`${prefix}${code}`;return te(key)?t(key):`${t('collaboration.unknown')} (${code})`;}
 function time(value:string|number){return new Date(value).toISOString().replace('T',' ').replace('Z',' UTC');}
 async function createGrant(){
   if(pendingIntents[selectionKey()]||!currentConstraints.value)return;
@@ -68,7 +71,7 @@ async function revokeGrant(row:CollaborationGrant){const generation=selectionGen
 watch(()=>props.scope,()=>{scopeGeneration++;selectionGeneration++;policy.value=null;draft.value={};accessPolicy.value=null;accessDraft.value={};deployment.value=null;access.value=null;publications.value=null;selected.value=null;grantPage.value=null;currentConstraints.value=null;oneTime.value=null;logsPage.value=null;auditPage.value=null;publicationDetails.value=null;error.value='';errorCode.value='';durationEdited.value=false;},{deep:true,flush:'sync'});
 watch(()=>props.scope,async()=>{if(!props.scope.workspaceId){try{deployment.value=await props.api.deployment();}catch(e){failure(e);}}},{immediate:true,deep:true});
 function display(value:unknown){return value===null||value===''?t('collaboration.unconfigured'):typeof value==='boolean'?t(value?'collaboration.on':'collaboration.off'):String(value);}
-function deploymentValue(code:string){const d=deployment.value!;const values:Record<string,unknown>={'runtime.enabled':d.runtime.enabled,'runtime.endpoint':d.runtime.endpointConfigured,'runtime.authentication':d.runtime.secretConfigured,'runtime.expectedProtocolVersion':d.runtime.expectedProtocolVersion,'runtime.privateNetwork':t('collaboration.notCollected'),'public.enabled':d.publicAccess.enabled,'public.bindAddress':d.publicAccess.bindAddress,'public.port':d.publicAccess.port,'public.baseUrl':d.publicAccess.baseUrl,'public.managementBaseUrl':d.publicAccess.managementBaseUrl};return display(values[code]);}
+function deploymentValue(code:string){const d=deployment.value!;const values:Record<string,unknown>={'runtime.enabled':d.runtime.enabled,'runtime.endpoint':d.runtime.endpointConfigured,'runtime.authentication':d.runtime.secretConfigured,'runtime.expectedProtocolVersion':d.runtime.expectedProtocolVersion,'runtime.privateNetwork':t('collaboration.notCollected'),'public.enabled':d.publicAccess.enabled,'public.bindAddress':d.publicAccess.bindAddress,'public.port':d.publicAccess.port,'public.baseUrl':d.publicAccess.baseUrl,'public.managementBaseUrl':d.publicAccess.managementBaseUrl};return code in values?display(values[code]):t('collaboration.notCollected');}
 watch(()=>props.scope,async()=>{if(props.scope.workspaceId){try{accessPolicy.value=await props.api.accessPolicy({workspaceId:props.scope.workspaceId,projectId:props.scope.projectId});}catch(e){failure(e);}}},{immediate:true,deep:true});
 function failure(e:unknown){if(e===staleScope)return;errorCode.value=typeof e==='object'&&e!==null&&'code'in e?String(e.code):'';error.value=e instanceof Error?e.message:String(e);}
 const errorText=computed(()=>te(`collaboration.grantErrors.${errorCode.value}`)?t(`collaboration.grantErrors.${errorCode.value}`):te(`collaboration.errors.${errorCode.value}`)?t(`collaboration.errors.${errorCode.value}`):te(`collaboration.denials.${errorCode.value}`)?t(`collaboration.denials.${errorCode.value}`):error.value);
@@ -80,341 +83,493 @@ async function reloadPolicy(){try{policy.value=await props.api.policy(props.scop
 async function saveAccessPolicy(){try{accessPolicy.value=await props.api.putAccessPolicy(props.scope as AccessScope,{expectedRevision:accessPolicy.value!.revision,defaults:accessDraft.value});accessDraft.value={};}catch(e){failure(e);}}
 async function reloadAccessPolicy(){try{accessPolicy.value=await props.api.accessPolicy(props.scope as AccessScope);}catch(e){failure(e);}}
 watch(()=>props.scope,async()=>{try{policy.value=await props.api.policy(props.scope);}catch(e){failure(e);}},{immediate:true,deep:true});
+/** 授权状态与日志命中原因胶囊色（纯展示）：有效 / 命中用通过色，失活 / 撤销 / 到期用失败色，其余用警示或中性。 */
+function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'pill-pass':code==='inactive'||code==='revoked'||code==='expired'?'pill-fail':code==='draining'||code==='CANCELLED'||code==='NO_ROUTE'||code==='NO_RULE_MATCH'||code==='CAPACITY_LIMIT'||code==='DEADLINE_EXCEEDED'?'pill-warn':'';}
 </script>
+
 <template>
   <section class="admin-page collaboration-view" data-testid="collaboration-view">
-    <h2>{{t('collaboration.title')}}</h2>
-    <nav v-if="scope.projectId" :aria-label="t('collaboration.title')"><a v-for="section in ['policy','sharing','mock','audit']" :key="section" :href="'#'+section">{{t('collaboration.sections.'+section)}}</a></nav>
-    <p v-if="error||errorCode" role="alert">{{errorText}} <span v-if="errorCode">({{errorCode}})</span>
-</p>
-    <section v-if="scope.projectId" id="sharing" data-testid="collaboration-sharing">
-<h3>{{t('collaboration.sharingTitle')}}</h3>
-<p>{{t('collaboration.clientEditing')}}</p>
-<button data-testid="publications-load" @click="loadPublications()">{{t('collaboration.loadPublications')}}</button>
+    <header class="page-head">
+      <div class="head-text">
+        <h2 class="page-title">{{t('collaboration.title')}}</h2>
+        <p class="page-sub">{{scope.projectId?t('collaboration.clientEditing'):t('collaboration.uncheckedHint')}}</p>
+      </div>
+      <div class="page-actions">
+        <span class="pill pill-accent">{{scope.projectId?t('collaboration.sections.sharing'):t('collaboration.deploymentTitle')}}</span>
+      </div>
+    </header>
+
+    <nav v-if="scope.projectId" class="section-nav" :aria-label="t('collaboration.title')">
+      <a v-for="section in ['policy','sharing','mock','audit']" :key="section" :href="'#'+section">{{t('collaboration.sections.'+section)}}</a>
+    </nav>
+
+    <p v-if="error||errorCode" class="alert" role="alert"><ExclamationCircleOutlined class="alert-icon" /><span>{{errorText}} <span v-if="errorCode">({{errorCode}})</span></span></p>
+
+    <section v-if="accessPolicy" class="section" data-testid="collaboration-capability">
+      <div class="section-head">
+        <h3 class="section-title">{{t('collaboration.capability')}}</h3>
+        <span class="pill">{{t('collaboration.currentRevision')}}: {{accessPolicy.revision}}</span>
+      </div>
+      <CollaborationAccessTable :rows="accessPolicy.capabilities" :defaults="accessPolicy.defaults" :draft="accessDraft" @save="saveAccessPolicy"/>
+      <div class="action-bar">
+        <button data-testid="capability-reload" @click="reloadAccessPolicy">{{t('collaboration.reload')}}</button>
+      </div>
+    </section>
+
+    <section v-if="policy" id="policy" class="section" data-testid="collaboration-policy">
+      <div class="section-head">
+        <h3 class="section-title">{{t('collaboration.policyTitle')}}</h3>
+        <span class="pill">{{t('collaboration.currentRevision')}}: {{policy.revision}}</span>
+        <span class="pill">{{t('collaboration.projectionRevision')}}: {{policy.projectionRevision}}</span>
+      </div>
+      <CollaborationPolicyTable :policy="policy" :draft="draft" />
+      <div class="action-bar">
+        <button class="primary-action" data-testid="collaboration-policy-save" @click="savePolicy">{{t('collaboration.save')}}</button>
+        <button data-testid="collaboration-policy-reload" @click="reloadPolicy">{{t('collaboration.reload')}}</button>
+      </div>
+
+      <h4 class="sub-title">{{t('collaboration.resources')}}</h4>
+      <p class="hint">{{t('collaboration.resourceHint')}}</p>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">{{t('collaboration.parameter')}}</th>
+              <th scope="col">{{t('collaboration.value')}}</th>
+              <th scope="col">{{t('collaboration.range')}}</th>
+              <th scope="col">{{t('collaboration.source')}}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(fact,key) in policy.resources.recommendations" :key="key">
+              <th scope="row">{{coded('collaboration.resourceLabels.recommendations_',key)}}</th>
+              <td class="num">{{fact.value}} {{coded('collaboration.units.',fact.unit)}}</td>
+              <td class="num muted">{{fact.minimum}}–{{fact.maximum}} {{coded('collaboration.units.',fact.unit)}}</td>
+              <td><span class="pill pill-info">{{t('collaboration.recommendation')}}</span></td>
+            </tr>
+            <template v-for="group in ['externalLimits','applicationSettings'] as const" :key="group">
+              <tr v-for="(fact,key) in policy.resources[group]" :key="key">
+                <th scope="row">{{coded('collaboration.resourceLabels.'+group+'_',key)}}</th>
+                <td class="num">{{display(fact.value)}} <span v-if="fact.value!==null">{{coded('collaboration.units.',fact.unit)}}</span></td>
+                <td class="muted">{{t('collaboration.deploymentOnly')}}</td>
+                <td><span class="pill pill-warn">{{t('collaboration.sources.deployment')}}</span></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <details class="identity-details">
+        <summary>{{t('collaboration.identity')}} {{policy.identity.effectiveDigest.slice(0,12)}}…</summary>
+        <dl class="kv">
+          <dt>{{t('collaboration.deploymentIdentity')}}</dt>
+          <dd><code>{{policy.identity.deploymentDigest}}</code></dd>
+          <dt>{{t('collaboration.effectiveIdentity')}}</dt>
+          <dd><code>{{policy.identity.effectiveDigest}}</code></dd>
+        </dl>
+        <ul class="lineage">
+          <li v-for="item in policy.identity.lineage" :key="item.scope">
+            <span class="pill">{{t(`collaboration.sources.${item.scope}`)}}</span>
+            <span class="mono">{{item.workspaceId}} / {{item.projectId}}</span>
+            <span class="num">{{t('collaboration.currentRevision')}} {{item.revision}}</span>
+            <span class="num">{{t('collaboration.projectionRevision')}} {{item.projectionRevision}}</span>
+          </li>
+        </ul>
+      </details>
+    </section>
+
+    <section v-if="scope.projectId" id="sharing" class="section" data-testid="collaboration-sharing">
+      <div class="section-head">
+        <h3 class="section-title">{{t('collaboration.sharingTitle')}}</h3>
+        <button data-testid="publications-load" @click="loadPublications()">{{t('collaboration.loadPublications')}}</button>
+      </div>
+      <p class="hint">{{t('collaboration.clientEditing')}}</p>
       <ul class="publication-list">
-<li v-for="row in publications?.items" :key="row.id">
-<button :data-testid="`publication-select-${row.id}`" @click="choosePublication(row)">v{{row.version}} · {{codeLabel(row.kind)}} · {{codeLabel(row.trust)}}</button>
-<span>{{time(row.createdAt)}}</span>
-<details>
-<summary>{{t('collaboration.identity')}} {{row.digest.slice(0,12)}}…</summary>
-<code>{{row.digest}}</code>
-<dl>
-<dt>{{t('collaboration.source')}}</dt>
-<dd>{{codeLabel(row.source.kind)}} · {{row.source.revision}}</dd>
-<dt>{{t('collaboration.sourceDigest')}}</dt>
-<dd>{{row.source.digest}}</dd>
-</dl>
-</details>
-</li>
-</ul>
+        <li v-for="row in publications?.items" :key="row.id" :class="{ 'is-selected': selected?.id === row.id }">
+          <button class="publication-pick" :data-testid="`publication-select-${row.id}`" @click="choosePublication(row)">v{{row.version}} · {{codeLabel(row.kind)}} · {{codeLabel(row.trust)}}</button>
+          <span class="publication-time num">{{time(row.createdAt)}}</span>
+          <details class="publication-details">
+            <summary>{{t('collaboration.identity')}} {{row.digest.slice(0,12)}}…</summary>
+            <code class="digest">{{row.digest}}</code>
+            <dl class="kv">
+              <dt>{{t('collaboration.source')}}</dt>
+              <dd>{{codeLabel(row.source.kind)}} · {{row.source.revision}}</dd>
+              <dt>{{t('collaboration.sourceDigest')}}</dt>
+              <dd><code>{{row.source.digest}}</code></dd>
+            </dl>
+          </details>
+        </li>
+      </ul>
       <button v-if="publications?.nextCursor" data-testid="publications-next" @click="loadPublications(publications.nextCursor)">{{t('collaboration.nextPage')}}</button>
-      <div v-if="selected">
-<h4 data-testid="selected-publication">v{{selected.version}} · {{t('collaboration.currentRevision')}} {{selected.revision}}</h4>
-<p>{{t('collaboration.revokeHint')}}</p>
-<p v-if="refreshNeeded||pendingIntents[selectionKey()]">{{t('collaboration.directoryRefreshNeeded')}}</p>
+
+      <div v-if="selected" class="selected-panel">
+        <h4 data-testid="selected-publication">v{{selected.version}} · {{t('collaboration.currentRevision')}} {{selected.revision}}</h4>
+        <p class="hint">{{t('collaboration.revokeHint')}}</p>
+        <p v-if="refreshNeeded||pendingIntents[selectionKey()]" class="notice" role="status">{{t('collaboration.directoryRefreshNeeded')}}</p>
+
         <div class="table-scroll">
-<table>
-<thead>
-<tr>
-<th>{{t('collaboration.authorization')}}</th>
-<th>{{t('collaboration.state')}}</th>
-<th>{{t('collaboration.responsible')}}</th>
-<th>{{t('collaboration.expiry')}}</th>
-<th>{{t('collaboration.currentRevision')}}</th>
-<th>{{t('collaboration.actions')}}</th>
-</tr>
-</thead>
-<tbody>
-<tr v-for="row in grantPage?.items" :key="row.id" :data-testid="`grant-${row.id}`">
-<th>{{row.id}} · {{codeLabel(row.purpose)}} / {{codeLabel(row.audience)}}<small>{{row.publicId??row.memberPath}}</small>
-</th>
-<td>{{codeLabel(row.state)}}<p v-if="row.reason">{{codeLabel(row.reason)}}</p>
-</td>
-<td>{{row.responsibleId}} · {{t('collaboration.responsibilityEpoch')}} {{row.responsibilityEpoch}}</td>
-<td>{{time(row.expiresAt)}}</td>
-<td>{{row.revision}} · {{t('collaboration.generation')}} {{row.generation}}</td>
-<td>
-<button :data-testid="`grant-rotate-${row.id}`" @click="rotateGrant(row)">{{t('collaboration.rotate')}}</button>
-<button :data-testid="`grant-revoke-${row.id}`" @click="revokeGrant(row)">{{t('collaboration.revoke')}}</button>
-</td>
-</tr>
-</tbody>
-</table>
-</div>
-        <button v-if="grantPage?.nextCursor" data-testid="grants-next" @click="nextGrants(grantPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
-        <p v-if="grantPage">{{t('collaboration.durationHint')}} 60000–{{grantPage.constraints.maxShareDurationMs.value}} {{t('collaboration.units.milliseconds')}} · {{t('collaboration.sources.'+grantPage.constraints.maxShareDurationMs.source)}}</p>
-        <label>{{t('collaboration.duration')}} <input type="number" v-model.number="duration" min="60000" data-testid="grant-duration" @input="durationEdited=true"/>
-</label>
-<label>{{t('collaboration.audience')}} <select v-model="audience" data-testid="grant-audience">
-<option value="members">{{codeLabel('members')}}</option>
-<option value="external">{{codeLabel('external')}}</option>
-</select>
-</label>
-<label>
-<input type="checkbox" v-model="download" data-testid="grant-download"/>{{t('collaboration.download')}}</label>
-<button class="primary-action" data-testid="grant-create" @click="createGrant">{{t('collaboration.createGrant')}}</button>
-<button data-testid="grants-refresh" @click="refreshGrants">{{t('collaboration.reload')}}</button>
-<button data-testid="grant-reconcile" :disabled="!pendingIntents[selectionKey()]" @click="reconcileGrant">{{t('collaboration.reconcile')}}</button>
-<p v-if="pendingIntents[selectionKey()]">{{t('collaboration.uncertainGrant')}}</p>
-<p v-if="reconciled">{{t('collaboration.grantReconciled')}}</p>
-        <div v-if="oneTime" data-testid="grant-reply">
-<p>{{t(oneTime.key?'collaboration.onceOnly':'collaboration.secretUnavailable')}}</p>
-<output v-if="oneTime.key">{{oneTime.key}}</output>
-<p>{{oneTime.publicUrl??oneTime.baseUrl??oneTime.memberPath}}</p>
-<p>{{t('collaboration.expiry')}}: {{time(oneTime.expiresAt)}}</p>
-</div>
-        <section v-if="selected.kind==='mock'" id="mock" data-testid="shared-mock">
-<h4>{{t('collaboration.mockTitle')}}</h4>
-<p data-testid="mock-object-state">{{t(selected.enabled?'collaboration.mockObjectEnabled':'collaboration.mockObjectDisabled')}} · {{t(publicationDetails?'collaboration.mockReplySource':'collaboration.mockDirectorySource')}}</p>
-<p>{{t('collaboration.mockReadinessHint')}}</p>
-<p v-if="publicationDetails&&'activity' in publicationDetails&&publicationDetails.activity">{{t('collaboration.mockActivity.'+publicationDetails.activity.state)}} · {{t('collaboration.activeRequests')}}: {{publicationDetails.activity.activeRequests}}</p>
-<p v-else>{{t('collaboration.notCollected')}}</p>
-        <button data-testid="mock-enable" :disabled="!hasCapability('mock.manage')" @click="setMock">{{t(selected.enabled?'collaboration.disableMock':'collaboration.enableMockNow')}}</button>
-        <fieldset>
-<legend>{{t('collaboration.logFilters')}}</legend>
-<label>{{t('collaboration.ruleId')}}<input v-model="logFilters.object" data-testid="logs-object"/>
-</label>
-<label>{{t('collaboration.grantPublicId')}}<input v-model="logFilters.actor" data-testid="logs-actor"/>
-</label>
-<label>{{t('collaboration.from')}}<input v-model="logFilters.from" data-testid="logs-from"/>
-</label>
-<label>{{t('collaboration.to')}}<input v-model="logFilters.to" data-testid="logs-to"/>
-</label>
-<label>{{t('collaboration.pageLimit')}}<input type="number" min="1" max="200" :value="logFilters.limit??pageSize" @input="logFilters.limit=($event.target as HTMLInputElement).valueAsNumber" data-testid="logs-limit"/>
-</label>
-</fieldset>
-        <button data-testid="mock-logs-load" :disabled="!hasCapability('mock.logs.read')" @click="readLogs()">{{t('collaboration.readLogs')}}</button>
-        <div v-if="logsPage" data-testid="logs-visible">
-<p>
-<span data-testid="logs-loaded">{{logsPage.items.length}}</span> {{t('collaboration.units.items')}} · {{t('collaboration.scanned')}} {{logsPage.scannedCount}} / {{logsPage.pageLimit}}</p>
-<p>{{t('collaboration.logStates.'+logsPage.state)}}</p>
-<p>{{t('collaboration.discarded')}}: {{logsPage.discarded}} · {{t('collaboration.logMax')}}: {{logsPage.maxEntries}} · {{t('collaboration.retention')}}: {{logsPage.retentionMs}} {{t('collaboration.units.milliseconds')}}</p>
-          <div class="table-scroll">
-<table>
-<thead>
-<tr>
-<th>{{t('collaboration.time')}}</th>
-<th>{{t('collaboration.route')}}</th>
-<th>{{t('collaboration.ruleId')}}</th>
-<th>{{t('collaboration.httpStatus')}}</th>
-<th>{{t('collaboration.duration')}}</th>
-<th>{{t('collaboration.state')}}</th>
-<th>{{t('collaboration.grantPublicId')}}</th>
-<th>{{t('collaboration.requestId')}}</th>
-</tr>
-</thead>
-<tbody>
-<tr v-for="row in logsPage.items" :key="row.id">
-<td>{{time(row.time)}}</td>
-<td>{{row.method}} {{row.routeTemplate??t('collaboration.notCollected')}}</td>
-<td>{{row.ruleId??t('collaboration.notCollected')}}</td>
-<td>{{row.status===0?t('collaboration.noHttpResponse'):row.status}}</td>
-<td>{{row.durationMs}} {{t('collaboration.units.milliseconds')}}</td>
-<td>{{codeLabel(row.reason)}}</td>
-<td>{{row.grantPublicId??t('collaboration.notCollected')}}</td>
-<td>{{row.requestId??t('collaboration.notCollected')}}</td>
-</tr>
-</tbody>
-</table>
-</div>
-          <button v-if="logsPage.nextCursor" data-testid="logs-next" @click="readLogs(logsPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{{t('collaboration.authorization')}}</th>
+                <th scope="col">{{t('collaboration.state')}}</th>
+                <th scope="col">{{t('collaboration.responsible')}}</th>
+                <th scope="col">{{t('collaboration.expiry')}}</th>
+                <th scope="col">{{t('collaboration.currentRevision')}}</th>
+                <th scope="col">{{t('collaboration.actions')}}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in grantPage?.items" :key="row.id" :data-testid="`grant-${row.id}`">
+                <th scope="row">{{row.id}} · {{codeLabel(row.purpose)}} / {{codeLabel(row.audience)}}<small class="mono">{{row.publicId??row.memberPath}}</small></th>
+                <td>
+                  <span class="pill" :class="stateClass(row.state)">{{codeLabel(row.state)}}</span>
+                  <p v-if="row.reason" class="reason">{{codeLabel(row.reason)}}</p>
+                </td>
+                <td class="num">{{row.responsibleId}} · {{t('collaboration.responsibilityEpoch')}} {{row.responsibilityEpoch}}</td>
+                <td class="num">{{time(row.expiresAt)}}</td>
+                <td class="num">{{row.revision}} · {{t('collaboration.generation')}} {{row.generation}}</td>
+                <td class="row-actions">
+                  <button :data-testid="`grant-rotate-${row.id}`" @click="rotateGrant(row)">{{t('collaboration.rotate')}}</button>
+                  <button class="danger-action" :data-testid="`grant-revoke-${row.id}`" @click="revokeGrant(row)">{{t('collaboration.revoke')}}</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
+        <button v-if="grantPage?.nextCursor" data-testid="grants-next" @click="nextGrants(grantPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
+        <p v-if="grantPage" class="hint">{{t('collaboration.durationHint')}} 60000–{{grantPage.constraints.maxShareDurationMs.value}} {{t('collaboration.units.milliseconds')}} · {{coded('collaboration.sources.',grantPage.constraints.maxShareDurationMs.source)}}</p>
+
+        <div class="grant-form">
+          <label class="field">
+            <span class="field-label">{{t('collaboration.duration')}}</span>
+            <input type="number" v-model.number="duration" min="60000" data-testid="grant-duration" @input="durationEdited=true"/>
+          </label>
+          <label class="field">
+            <span class="field-label">{{t('collaboration.audience')}}</span>
+            <select v-model="audience" data-testid="grant-audience">
+              <option value="members">{{codeLabel('members')}}</option>
+              <option value="external">{{codeLabel('external')}}</option>
+            </select>
+          </label>
+          <label class="field check">
+            <input type="checkbox" v-model="download" data-testid="grant-download"/>
+            <span class="field-label">{{t('collaboration.download')}}</span>
+          </label>
+          <div class="row-actions">
+            <button data-testid="grant-create" @click="createGrant">{{t('collaboration.createGrant')}}</button>
+            <button data-testid="grants-refresh" @click="refreshGrants">{{t('collaboration.reload')}}</button>
+            <button data-testid="grant-reconcile" :disabled="!pendingIntents[selectionKey()]" @click="reconcileGrant">{{t('collaboration.reconcile')}}</button>
+          </div>
+        </div>
+        <p v-if="pendingIntents[selectionKey()]" class="notice" role="status">{{t('collaboration.uncertainGrant')}}</p>
+        <p v-if="reconciled" class="notice" role="status">{{t('collaboration.grantReconciled')}}</p>
+
+        <div v-if="oneTime" class="one-time" data-testid="grant-reply">
+          <p class="one-time-note">{{t(oneTime.key?'collaboration.onceOnly':'collaboration.secretUnavailable')}}</p>
+          <output v-if="oneTime.key" class="secret">{{oneTime.key}}</output>
+          <p class="num">{{oneTime.publicUrl??oneTime.baseUrl??oneTime.memberPath}}</p>
+          <p class="num">{{t('collaboration.expiry')}}: {{time(oneTime.expiresAt)}}</p>
+        </div>
+
+        <section v-if="selected.kind==='mock'" id="mock" class="section mock-section" data-testid="shared-mock">
+          <h4 class="sub-title">{{t('collaboration.mockTitle')}}</h4>
+          <p data-testid="mock-object-state">{{t(selected.enabled?'collaboration.mockObjectEnabled':'collaboration.mockObjectDisabled')}} · {{t(publicationDetails?'collaboration.mockReplySource':'collaboration.mockDirectorySource')}}</p>
+          <p class="hint">{{t('collaboration.mockReadinessHint')}}</p>
+          <p v-if="publicationDetails&&'activity' in publicationDetails&&publicationDetails.activity">{{t('collaboration.mockActivity.'+publicationDetails.activity.state)}} · {{t('collaboration.activeRequests')}}: {{publicationDetails.activity.activeRequests}}</p>
+          <p v-else class="muted">{{t('collaboration.notCollected')}}</p>
+          <button data-testid="mock-enable" :disabled="!hasCapability('mock.manage')" @click="setMock">{{t(selected.enabled?'collaboration.disableMock':'collaboration.enableMockNow')}}</button>
+          <fieldset class="filters">
+            <legend>{{t('collaboration.logFilters')}}</legend>
+            <label class="field"><span class="field-label">{{t('collaboration.ruleId')}}</span><input v-model="logFilters.object" data-testid="logs-object"/></label>
+            <label class="field"><span class="field-label">{{t('collaboration.grantPublicId')}}</span><input v-model="logFilters.actor" data-testid="logs-actor"/></label>
+            <label class="field"><span class="field-label">{{t('collaboration.from')}}</span><input v-model="logFilters.from" data-testid="logs-from"/></label>
+            <label class="field"><span class="field-label">{{t('collaboration.to')}}</span><input v-model="logFilters.to" data-testid="logs-to"/></label>
+            <label class="field"><span class="field-label">{{t('collaboration.pageLimit')}}</span><input type="number" min="1" max="200" :value="logFilters.limit??pageSize" @input="logFilters.limit=($event.target as HTMLInputElement).valueAsNumber" data-testid="logs-limit"/></label>
+          </fieldset>
+          <button data-testid="mock-logs-load" :disabled="!hasCapability('mock.logs.read')" @click="readLogs()">{{t('collaboration.readLogs')}}</button>
+          <div v-if="logsPage" data-testid="logs-visible">
+            <p class="meta-line"><span data-testid="logs-loaded">{{logsPage.items.length}}</span> {{t('collaboration.units.items')}} · {{t('collaboration.scanned')}} {{logsPage.scannedCount}} / {{logsPage.pageLimit}}</p>
+            <p class="hint">{{t('collaboration.logStates.'+logsPage.state)}}</p>
+            <p class="hint">{{t('collaboration.discarded')}}: {{logsPage.discarded}} · {{t('collaboration.logMax')}}: {{logsPage.maxEntries}} · {{t('collaboration.retention')}}: {{logsPage.retentionMs}} {{t('collaboration.units.milliseconds')}}</p>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">{{t('collaboration.time')}}</th>
+                    <th scope="col">{{t('collaboration.route')}}</th>
+                    <th scope="col">{{t('collaboration.ruleId')}}</th>
+                    <th scope="col">{{t('collaboration.httpStatus')}}</th>
+                    <th scope="col">{{t('collaboration.duration')}}</th>
+                    <th scope="col">{{t('collaboration.state')}}</th>
+                    <th scope="col">{{t('collaboration.grantPublicId')}}</th>
+                    <th scope="col">{{t('collaboration.requestId')}}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in logsPage.items" :key="row.id">
+                    <td class="num">{{time(row.time)}}</td>
+                    <td class="mono">{{row.method}} {{row.routeTemplate??t('collaboration.notCollected')}}</td>
+                    <td class="mono">{{row.ruleId??t('collaboration.notCollected')}}</td>
+                    <td class="num">{{row.status===0?t('collaboration.noHttpResponse'):row.status}}</td>
+                    <td class="num">{{row.durationMs}} {{t('collaboration.units.milliseconds')}}</td>
+                    <td><span class="pill" :class="stateClass(row.reason)">{{codeLabel(row.reason)}}</span></td>
+                    <td class="mono">{{row.grantPublicId??t('collaboration.notCollected')}}</td>
+                    <td class="mono">{{row.requestId??t('collaboration.notCollected')}}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <button v-if="logsPage.nextCursor" data-testid="logs-next" @click="readLogs(logsPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
+          </div>
         </section>
       </div>
     </section>
-    <section v-if="scope.projectId">
-<h3 id="audit">{{t('collaboration.auditTitle')}}</h3>
-<p>{{t('collaboration.auditHint')}}</p>
-<fieldset>
-<legend>{{t('collaboration.auditFilters')}}</legend>
-<label>{{t('collaboration.auditObject')}}<input v-model="auditFilters.object" data-testid="audit-object" placeholder="PROJECT:2"/>
-</label>
-<label>{{t('collaboration.memberActor')}}<input v-model="auditFilters.actor" data-testid="audit-actor"/>
-</label>
-<label>{{t('collaboration.from')}}<input v-model="auditFilters.from" data-testid="audit-from"/>
-</label>
-<label>{{t('collaboration.to')}}<input v-model="auditFilters.to" data-testid="audit-to"/>
-</label>
-<label>{{t('collaboration.pageLimit')}}<input type="number" min="1" max="200" :value="auditFilters.limit??pageSize" @input="auditFilters.limit=($event.target as HTMLInputElement).valueAsNumber" data-testid="audit-limit"/>
-</label>
-</fieldset>
-    <button data-testid="audit-load" :disabled="access!==null&&!hasCapability('audit.read')" @click="readAudit()">{{t('collaboration.readAudit')}}</button>
+
+    <section v-if="scope.projectId" id="audit" class="section">
+      <div class="section-head">
+        <h3 class="section-title">{{t('collaboration.auditTitle')}}</h3>
+      </div>
+      <p class="hint">{{t('collaboration.auditHint')}}</p>
+      <fieldset class="filters">
+        <legend>{{t('collaboration.auditFilters')}}</legend>
+        <label class="field"><span class="field-label">{{t('collaboration.auditObject')}}</span><input v-model="auditFilters.object" data-testid="audit-object" placeholder="PROJECT:2"/></label>
+        <label class="field"><span class="field-label">{{t('collaboration.memberActor')}}</span><input v-model="auditFilters.actor" data-testid="audit-actor"/></label>
+        <label class="field"><span class="field-label">{{t('collaboration.from')}}</span><input v-model="auditFilters.from" data-testid="audit-from"/></label>
+        <label class="field"><span class="field-label">{{t('collaboration.to')}}</span><input v-model="auditFilters.to" data-testid="audit-to"/></label>
+        <label class="field"><span class="field-label">{{t('collaboration.pageLimit')}}</span><input type="number" min="1" max="200" :value="auditFilters.limit??pageSize" @input="auditFilters.limit=($event.target as HTMLInputElement).valueAsNumber" data-testid="audit-limit"/></label>
+      </fieldset>
+      <button data-testid="audit-load" :disabled="access!==null&&!hasCapability('audit.read')" @click="readAudit()">{{t('collaboration.readAudit')}}</button>
       <div v-if="auditPage" data-testid="audit-visible">
-<p v-if="auditPage.accessDetails">{{t('collaboration.accessObservations')}}: {{t('collaboration.accessObservationStates.'+auditPage.accessDetails.state)}} · {{t('collaboration.retention')}} {{auditPage.accessDetails.retentionMs}} ms</p>
-<p>{{t('collaboration.scanned')}} <span data-testid="audit-loaded">{{auditPage.scannedCount}}</span> / {{auditPage.pageLimit}}</p>
-<section v-for="domain in ['access','execution','collaboration'] as const" :key="domain">
-<h4>{{t('collaboration.auditDomains.'+domain)}}</h4>
-<div class="table-scroll">
-<table>
-<thead>
-<tr>
-<th>{{t('collaboration.time')}}</th>
-<th>{{t('collaboration.memberActor')}}</th>
-<th>{{t('collaboration.auditObject')}}</th>
-<th>{{t('collaboration.action')}}</th>
-<th>{{t('collaboration.currentRevision')}}</th>
-<th>{{t('collaboration.details')}}</th>
-</tr>
-</thead>
-<tbody>
-<tr v-for="row in auditPage[domain]" :key="row.id">
-<td>{{time(row.time)}}</td>
-<td>{{row.actorId??t('collaboration.notCollected')}}</td>
-<td>{{row.objectKind??t('collaboration.notCollected')}}:{{row.objectId??t('collaboration.notCollected')}}</td>
-<td>{{classification(row.action)}}</td>
-<td>{{row.revision??t('collaboration.notCollected')}}</td>
-<td>
-<template v-if="'locations'in row">
-<p>{{classification(row.summary)}} · {{t('collaboration.agent')}}: {{row.agentId??t('collaboration.notCollected')}}</p>
-<span v-if="row.locations===null">{{t('collaboration.notCollected')}}</span>
-<span v-else-if="row.locations.length===0">{{t('collaboration.noChangedLocations')}}</span>
-<ul v-else>
-<li v-for="(location,index) in row.locations" :key="index">
-<code>{{escapedLocation(location)}}</code>
-</li>
-</ul>
-<details>
-<summary>{{t('collaboration.beforeAfter')}}</summary>
-<dl>
-<dt>{{t('collaboration.before')}}</dt>
-<dd>
-<code>{{row.beforeRevision??t('collaboration.notCollected')}}</code>
-</dd>
-<dt>{{t('collaboration.after')}}</dt>
-<dd>
-<code>{{row.afterRevision??t('collaboration.notCollected')}}</code>
-</dd>
-</dl>
-</details>
-</template>
-<span v-else>{{row.reason===null?t('collaboration.notCollected'):classification(row.reason)}}</span>
-</td>
-</tr>
-</tbody>
-</table>
-</div>
-</section>
-<button v-if="auditPage.nextCursor" data-testid="audit-next" @click="readAudit(auditPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
-</div>
+        <p v-if="auditPage.accessDetails">{{t('collaboration.accessObservations')}}: {{t('collaboration.accessObservationStates.'+auditPage.accessDetails.state)}} · {{t('collaboration.retention')}} {{auditPage.accessDetails.retentionMs}} ms</p>
+        <p>{{t('collaboration.scanned')}} <span data-testid="audit-loaded">{{auditPage.scannedCount}}</span> / {{auditPage.pageLimit}}</p>
+        <section v-for="domain in ['access','execution','collaboration'] as const" :key="domain" class="audit-domain">
+          <h4 class="sub-title">{{t('collaboration.auditDomains.'+domain)}}</h4>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{{t('collaboration.time')}}</th>
+                  <th scope="col">{{t('collaboration.memberActor')}}</th>
+                  <th scope="col">{{t('collaboration.auditObject')}}</th>
+                  <th scope="col">{{t('collaboration.action')}}</th>
+                  <th scope="col">{{t('collaboration.currentRevision')}}</th>
+                  <th scope="col">{{t('collaboration.details')}}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in auditPage[domain]" :key="row.id">
+                  <td class="num">{{time(row.time)}}</td>
+                  <td class="mono">{{row.actorId??t('collaboration.notCollected')}}</td>
+                  <td class="mono">{{row.objectKind??t('collaboration.notCollected')}}:{{row.objectId??t('collaboration.notCollected')}}</td>
+                  <td>{{classification(row.action)}}</td>
+                  <td class="num">{{row.revision??t('collaboration.notCollected')}}</td>
+                  <td class="detail-cell">
+                    <template v-if="'locations'in row">
+                      <p>{{classification(row.summary)}} · {{t('collaboration.agent')}}: {{row.agentId??t('collaboration.notCollected')}}</p>
+                      <span v-if="row.locations===null" class="muted">{{t('collaboration.notCollected')}}</span>
+                      <span v-else-if="row.locations.length===0" class="muted">{{t('collaboration.noChangedLocations')}}</span>
+                      <ul v-else class="location-list">
+                        <li v-for="(location,index) in row.locations" :key="index"><code>{{escapedLocation(location)}}</code></li>
+                      </ul>
+                      <details>
+                        <summary>{{t('collaboration.beforeAfter')}}</summary>
+                        <dl class="kv">
+                          <dt>{{t('collaboration.before')}}</dt>
+                          <dd><code>{{row.beforeRevision??t('collaboration.notCollected')}}</code></dd>
+                          <dt>{{t('collaboration.after')}}</dt>
+                          <dd><code>{{row.afterRevision??t('collaboration.notCollected')}}</code></dd>
+                        </dl>
+                      </details>
+                    </template>
+                    <span v-else>{{row.reason===null?t('collaboration.notCollected'):classification(row.reason)}}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <button v-if="auditPage.nextCursor" data-testid="audit-next" @click="readAudit(auditPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
+      </div>
       <details v-if="auditPage" class="raw-security-records" data-testid="audit-raw">
-<summary>{{t('collaboration.rawRecords')}}</summary>
-<pre>{{JSON.stringify(auditPage,null,2)}}</pre>
-</details>
+        <summary>{{t('collaboration.rawRecords')}}</summary>
+        <pre>{{JSON.stringify(auditPage,null,2)}}</pre>
+      </details>
     </section>
-    <section v-if="deployment" data-testid="collaboration-deployment">
-<h3>{{t('collaboration.deploymentTitle')}}</h3>
-      <p>{{t(`collaboration.runtimeStates.${deployment.runtime.health}`)}} · {{t('collaboration.expectedProtocol')}}: {{deployment.runtime.expectedProtocolVersion}}</p>
-<p>{{t('collaboration.uncheckedHint')}}</p>
-      <dl>
-<dt>{{t('collaboration.boundPort')}}</dt>
-<dd>{{deployment.publicAccess.boundPort===null?t('collaboration.unbound'):deployment.publicAccess.boundPort}}</dd>
-<dt>{{t('collaboration.originConfigured')}}</dt>
-<dd>{{display(deployment.publicAccess.originConfigured)}}</dd>
-<dt>{{t('collaboration.savedOriginStatus')}}</dt>
-<dd>{{t('collaboration.originStatuses.'+deployment.publicAccess.originStatus)}}</dd>
-<dt>{{t('collaboration.savedManagementOriginStatus')}}</dt>
-<dd>{{t('collaboration.originStatuses.'+deployment.publicAccess.managementOriginStatus)}}</dd>
-<dt>{{t('collaboration.reconciled')}}</dt>
-<dd>{{display(deployment.publicAccess.startupReconciled)}}</dd>
-</dl>
+
+    <section v-if="deployment" class="section" data-testid="collaboration-deployment">
+      <div class="section-head">
+        <h3 class="section-title">{{t('collaboration.deploymentTitle')}}</h3>
+        <span class="pill" :class="deployment.runtime.health==='unchecked'?'pill-warn':''">{{t(`collaboration.runtimeStates.${deployment.runtime.health}`)}}</span>
+        <span class="pill">{{t('collaboration.expectedProtocol')}}: {{deployment.runtime.expectedProtocolVersion}}</span>
+      </div>
+      <p class="hint">{{t('collaboration.uncheckedHint')}}</p>
+      <dl class="kv">
+        <dt>{{t('collaboration.boundPort')}}</dt>
+        <dd class="num">{{deployment.publicAccess.boundPort===null?t('collaboration.unbound'):deployment.publicAccess.boundPort}}</dd>
+        <dt>{{t('collaboration.originConfigured')}}</dt>
+        <dd>{{display(deployment.publicAccess.originConfigured)}}</dd>
+        <dt>{{t('collaboration.savedOriginStatus')}}</dt>
+        <dd>{{t('collaboration.originStatuses.'+deployment.publicAccess.originStatus)}}</dd>
+        <dt>{{t('collaboration.savedManagementOriginStatus')}}</dt>
+        <dd>{{t('collaboration.originStatuses.'+deployment.publicAccess.managementOriginStatus)}}</dd>
+        <dt>{{t('collaboration.reconciled')}}</dt>
+        <dd>{{display(deployment.publicAccess.startupReconciled)}}</dd>
+      </dl>
       <div class="table-scroll">
-<table>
-<thead>
-<tr>
-<th>{{t('collaboration.parameter')}}</th>
-<th>{{t('collaboration.local')}}</th>
-<th>{{t('collaboration.default')}}</th>
-<th>{{t('collaboration.range')}}</th>
-<th>{{t('collaboration.source')}}</th>
-<th>{{t('collaboration.effect')}}</th>
-</tr>
-</thead>
-<tbody>
-<tr v-for="field in deployment.fields" :key="field.code">
-<th>{{t(`collaboration.deploymentFields.${field.code.replaceAll('.','_')}`)}}</th>
-<td>{{deploymentValue(field.code)}}</td>
-<td>{{display(field.defaultValue==='true'?true:field.defaultValue==='false'?false:field.defaultValue)}}</td>
-<td>{{field.minimum}}–{{field.maximum}} {{t(`collaboration.deploymentUnits.${field.unit}`)}}<p>{{t(`collaboration.deploymentConstraints.${field.constraint}`)}}</p>
-</td>
-<td>{{t('collaboration.sources.deployment')}}</td>
-<td>{{t('collaboration.restartRequired')}}</td>
-</tr>
-</tbody>
-</table>
-</div>
-      <h4>{{t('collaboration.resourceMetadataTitle')}}</h4>
-<p>{{t('collaboration.resourceDefaultHint')}}</p>
-<p>{{t('collaboration.resourceCombinations.'+deployment.resourceConstraint)}}</p>
-<div class="table-scroll"><table class="resource-metadata"><thead><tr><th>{{t('collaboration.parameter')}}</th><th>{{t('collaboration.default')}}</th><th>{{t('collaboration.value')}}</th><th>{{t('collaboration.range')}}</th><th>{{t('collaboration.source')}}</th><th>{{t('collaboration.effect')}}</th><th>{{t('collaboration.permissionReason')}}</th></tr></thead><tbody>
-<tr v-for="row in deployment.resources" :key="row.code" :data-testid="`deployment-resource-${row.code}`"><th>{{row.code==='nodeCacheBytes'?t('collaboration.nodeCache'):t('collaboration.resourceLabels.'+row.code.replaceAll('.','_'))}}</th><td>{{display(row.defaultValue)}}<span v-if="row.defaultValue!==null"> {{t('collaboration.units.'+row.unit)}}</span></td><td>{{display(row.value)}}<span v-if="row.value!==null"> {{t('collaboration.units.'+row.unit)}}</span></td><td>{{row.minimum}}–{{row.maximum===null?t('collaboration.noStandaloneMaximum'):row.maximum}} {{t('collaboration.units.'+row.unit)}}</td><td>{{t('collaboration.sources.'+row.source)}}</td><td>{{t('collaboration.resourceEffects.'+row.effect)}}</td><td>{{t('collaboration.resourceConstraints.'+row.constraint)}}</td></tr>
-</tbody></table></div>
-    </section>
-    <section v-if="accessPolicy">
-<h3>{{t('collaboration.capability')}}</h3>
-<p>{{t('collaboration.currentRevision')}}: {{accessPolicy.revision}}</p>
-<CollaborationAccessTable :rows="accessPolicy.capabilities" :defaults="accessPolicy.defaults" :draft="accessDraft" @save="saveAccessPolicy"/>
-<button data-testid="capability-reload" @click="reloadAccessPolicy">{{t('collaboration.reload')}}</button>
-</section>
-    <section v-if="policy" id="policy">
-<h3>{{t('collaboration.parameter')}}</h3>
-<p>{{t('collaboration.currentRevision')}}: {{policy.revision}} · {{t('collaboration.projectionRevision')}}: {{policy.projectionRevision}}</p>
-<CollaborationPolicyTable :policy="policy" :draft="draft" />
-<button class="primary-action" data-testid="collaboration-policy-save" @click="savePolicy">{{t('collaboration.save')}}</button>
-<button data-testid="collaboration-policy-reload" @click="reloadPolicy">{{t('collaboration.reload')}}</button>
-      <h3>{{t('collaboration.resources')}}</h3>
-<p>{{t('collaboration.resourceHint')}}</p>
-<div class="table-scroll">
-<table>
-<thead>
-<tr>
-<th>{{t('collaboration.parameter')}}</th>
-<th>{{t('collaboration.value')}}</th>
-<th>{{t('collaboration.range')}}</th>
-<th>{{t('collaboration.source')}}</th>
-</tr>
-</thead>
-<tbody>
-<tr v-for="(fact,key) in policy.resources.recommendations" :key="key">
-<th>{{t(`collaboration.resourceLabels.recommendations_${key}`)}}</th>
-<td>{{fact.value}} {{t(`collaboration.units.${fact.unit}`)}}</td>
-<td>{{fact.minimum}}–{{fact.maximum}} {{t(`collaboration.units.${fact.unit}`)}}</td>
-<td>{{t('collaboration.recommendation')}}</td>
-</tr>
-<template v-for="group in ['externalLimits','applicationSettings'] as const" :key="group">
-<tr v-for="(fact,key) in policy.resources[group]" :key="key">
-<th>{{t(`collaboration.resourceLabels.${group}_${key}`)}}</th>
-<td>{{display(fact.value)}} <span v-if="fact.value!==null">{{t(`collaboration.units.${fact.unit}`)}}</span>
-</td>
-<td>{{t('collaboration.deploymentOnly')}}</td>
-<td>{{t('collaboration.sources.deployment')}}</td>
-</tr>
-</template>
-</tbody>
-</table>
-</div>
-      <details>
-<summary>{{t('collaboration.identity')}} {{policy.identity.effectiveDigest.slice(0,12)}}…</summary>
-<dl>
-<dt>{{t('collaboration.deploymentIdentity')}}</dt>
-<dd>
-<code>{{policy.identity.deploymentDigest}}</code>
-</dd>
-<dt>{{t('collaboration.effectiveIdentity')}}</dt>
-<dd>
-<code>{{policy.identity.effectiveDigest}}</code>
-</dd>
-</dl>
-<ul>
-<li v-for="item in policy.identity.lineage" :key="item.scope">{{t(`collaboration.sources.${item.scope}`)}} · {{item.workspaceId}} / {{item.projectId}} · {{t('collaboration.currentRevision')}} {{item.revision}} · {{t('collaboration.projectionRevision')}} {{item.projectionRevision}}</li>
-</ul>
-</details>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">{{t('collaboration.parameter')}}</th>
+              <th scope="col">{{t('collaboration.local')}}</th>
+              <th scope="col">{{t('collaboration.default')}}</th>
+              <th scope="col">{{t('collaboration.range')}}</th>
+              <th scope="col">{{t('collaboration.source')}}</th>
+              <th scope="col">{{t('collaboration.effect')}}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="field in deployment.fields" :key="field.code">
+              <th scope="row">{{coded('collaboration.deploymentFields.',field.code.replaceAll('.','_'))}}</th>
+              <td class="mono">{{deploymentValue(field.code)}}</td>
+              <td>{{display(field.defaultValue==='true'?true:field.defaultValue==='false'?false:field.defaultValue)}}</td>
+              <td class="num muted range-cell">{{field.minimum}}–{{field.maximum}} {{coded('collaboration.deploymentUnits.',field.unit)}}<p class="constraint">{{coded('collaboration.deploymentConstraints.',field.constraint)}}</p></td>
+              <td><span class="pill pill-warn">{{t('collaboration.sources.deployment')}}</span></td>
+              <td class="muted">{{t('collaboration.restartRequired')}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h4 class="sub-title">{{t('collaboration.resourceMetadataTitle')}}</h4>
+      <p class="hint">{{t('collaboration.resourceDefaultHint')}}</p>
+      <p class="hint">{{t('collaboration.resourceCombinations.'+deployment.resourceConstraint)}}</p>
+      <div class="table-scroll">
+        <table class="resource-metadata">
+          <thead>
+            <tr>
+              <th scope="col">{{t('collaboration.parameter')}}</th>
+              <th scope="col">{{t('collaboration.default')}}</th>
+              <th scope="col">{{t('collaboration.value')}}</th>
+              <th scope="col">{{t('collaboration.range')}}</th>
+              <th scope="col">{{t('collaboration.source')}}</th>
+              <th scope="col">{{t('collaboration.effect')}}</th>
+              <th scope="col">{{t('collaboration.permissionReason')}}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in deployment.resources" :key="row.code" :data-testid="`deployment-resource-${row.code}`">
+              <th scope="row">{{row.code==='nodeCacheBytes'?t('collaboration.nodeCache'):coded('collaboration.resourceLabels.',row.code.replaceAll('.','_'))}}</th>
+              <td class="num">{{display(row.defaultValue)}}<span v-if="row.defaultValue!==null"> {{coded('collaboration.units.',row.unit)}}</span></td>
+              <td class="num">{{display(row.value)}}<span v-if="row.value!==null"> {{coded('collaboration.units.',row.unit)}}</span></td>
+              <td class="num muted">{{row.minimum}}–{{row.maximum===null?t('collaboration.noStandaloneMaximum'):row.maximum}} {{coded('collaboration.units.',row.unit)}}</td>
+              <td><span class="pill" :class="row.source==='deployment'?'pill-warn':''">{{t('collaboration.sources.'+row.source)}}</span></td>
+              <td class="muted">{{t('collaboration.resourceEffects.'+row.effect)}}</td>
+              <td class="constraint">{{t('collaboration.resourceConstraints.'+row.constraint)}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
   </section>
 </template>
-<style scoped>.collaboration-view{min-width:0;max-width:100%}section{margin-bottom:24px}p,dd,code{overflow-wrap:anywhere}button{margin:6px 8px 6px 0}.table-scroll{max-width:100%;overflow:auto}table{min-width:900px;width:100%;border-collapse:collapse}th,td{padding:10px;border-bottom:1px solid #eee;text-align:left;vertical-align:top;white-space:nowrap}td p{min-width:220px;max-width:340px;white-space:normal}td ul{max-width:420px;white-space:normal}dl{display:grid;grid-template-columns:minmax(130px,220px) minmax(0,1fr);gap:8px}dd{margin:0}summary{cursor:pointer}fieldset{display:flex;flex-wrap:wrap;gap:12px;padding:12px}label{display:inline-flex;gap:6px;align-items:center;max-width:100%}.publication-list{padding:0;list-style:none}.publication-list>li{padding:12px;border-bottom:1px solid #eee;min-width:0}.raw-security-records pre{max-height:400px;overflow:auto}output{overflow-wrap:anywhere}</style>
 
 <style scoped src="../styles/admin-controls.css"></style>
 
 <style scoped>
-.collaboration-view>section{padding:20px 0;border-top:1px solid var(--border);scroll-margin-top:16px}.publication-list>li{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;border:1px solid var(--border);border-radius:8px;margin:10px 0;background:var(--subtle)}.publication-list details{flex-basis:100%}.collaboration-view fieldset{background:var(--subtle)}.collaboration-view label{flex-wrap:wrap}.collaboration-view input:not([type=checkbox]){max-width:100%}
+.collaboration-view { min-width: 0; max-width: 100%; }
+.head-text { min-width: 0; }
+.section-nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 0 12px; border-bottom: 1px solid var(--divider); }
+.section-nav a { padding: 4px 10px; border-radius: var(--radius-full); font-size: var(--font-size-sm); color: var(--text-muted); }
+.section-nav a:hover { color: var(--accent); background: var(--accent-weak); }
+.section { margin-top: 20px; scroll-margin-top: 16px; }
+.section-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.section-title { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
+.sub-title { margin: 16px 0 6px; font-size: var(--font-size-md); font-weight: 600; }
+.alert { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; font-size: var(--font-size-md); }
+.alert-icon { flex: none; margin-top: 3px; }
+.hint { margin: 0 0 8px; }
+.muted { color: var(--text-muted); }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); font-size: var(--font-size-sm); }
+.notice { margin: 0 0 8px; }
+.action-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.publication-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+.publication-list > li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+.publication-list > li.is-selected { border-color: var(--accent-border); background: var(--accent-weak); box-shadow: inset 3px 0 0 var(--accent); }
+.publication-pick { font-weight: 600; }
+.publication-time { color: var(--text-muted); font-size: var(--font-size-sm); }
+.publication-details { flex: 1 1 260px; margin: 0; border: 0; background: transparent; padding: 0; }
+.publication-details > summary { font-size: var(--font-size-sm); }
+.digest { display: block; margin: 6px 0; overflow-wrap: anywhere; }
+.selected-panel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider); }
+.selected-panel > h4 { margin: 0 0 6px; font-size: var(--font-size-md); }
+.reason { margin: 4px 0 0; font-size: var(--font-size-sm); color: var(--text-muted); }
+.grant-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field-label { font-size: var(--font-size-sm); font-weight: 600; color: var(--text-secondary); }
+.field.check { flex-direction: row; align-items: center; gap: 6px; }
+.field input,
+.field select { min-width: 160px; }
+.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 12px 0; padding: 12px; background: var(--subtle); }
+.one-time { margin: 12px 0; padding: 12px; border: 1px solid var(--warn-border); border-radius: var(--radius-md); background: var(--warn-weak); }
+.one-time p { margin: 0 0 4px; }
+.one-time-note { font-weight: 600; color: var(--warn); }
+.secret { display: block; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); font-family: var(--font-mono); overflow-wrap: anywhere; }
+.mock-section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--divider); }
+.meta-line { margin: 0 0 6px; font-variant-numeric: tabular-nums; }
+.audit-domain { margin-top: 12px; }
+.detail-cell { min-width: 240px; max-width: 420px; white-space: normal; }
+.detail-cell p { margin: 0 0 4px; }
+.location-list { margin: 0 0 6px; padding-left: 16px; }
+.location-list code { overflow-wrap: anywhere; }
+.raw-security-records pre { max-height: 400px; overflow: auto; }
+.range-cell { white-space: normal; max-width: 320px; }
+.constraint { margin: 4px 0 0; font-size: var(--font-size-sm); color: var(--text-muted); white-space: normal; }
+.identity-details { margin-top: 12px; }
+.lineage { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.lineage li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.table-scroll { max-width: 100%; overflow: auto; }
+table { width: 100%; min-width: 900px; border-collapse: separate; border-spacing: 0; }
+thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 30px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+tbody th,
+tbody td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--divider);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+tbody th[scope="row"] { font-weight: 600; }
+tbody th[scope="row"] small { display: block; margin-top: 2px; font-weight: 400; color: var(--text-muted); }
+tbody tr:hover > th,
+tbody tr:hover > td { background: var(--hover); }
+tbody tr:last-child > th,
+tbody tr:last-child > td { border-bottom: 0; }
+.resource-metadata { min-width: 1180px; }
+.resource-metadata tbody td:nth-child(6) { white-space: normal; max-width: 220px; }
+.resource-metadata .constraint { min-width: 260px; }
 </style>

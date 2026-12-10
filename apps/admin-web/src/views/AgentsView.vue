@@ -1,9 +1,16 @@
 <script setup lang="ts">
+/**
+ * 代理节点视图（front-rebuild 表现层重做）：页面骨架 = 标题 + 范围说明 + 重新加载 → 错误/校验/冲突
+ * 三条既有 alert 通道 → 平台分支（节点清单 + 搜索筛选 + 节点详情：可用状态胶囊、应用状态、部署上限、
+ * 运行身份折叠区、配置表、授权与登记）或工作区分支（分配代理 + 工作区执行策略表）。业务行为与请求契约
+ * 不变：草稿、锁定条件、保存/撤销时序、错误与校验文案通道全部沿用既有 store 与 api 辅助。
+ */
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { defaultAgentConfig, defaultPolicyConfig, displayValue, wireValue, fieldUnit, readableTime, validationMessage, type AgentPatch, type PolicyPatch } from "../api/agents.js";
 import type { AgentsStore } from "../stores/agents.js";
 import StressCapacityView from '../components/StressCapacityView.vue';
+import { CloseCircleOutlined, InboxOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons-vue";
 const props = defineProps<{ agents: AgentsStore; platform: boolean; workspaceId?: string }>();
 const { t } = useI18n();
 const draft = ref<Record<string,string|number>>({}), policyDraft = ref<Record<string,string|number>>({});
@@ -15,6 +22,16 @@ const agentFields = Object.keys(defaultAgentConfig) as (keyof typeof defaultAgen
 const policyFields = Object.keys(defaultPolicyConfig) as (keyof typeof defaultPolicyConfig)[];
 const locked = computed(()=>!props.platform || props.agents.busy || props.agents.conflict);
 const allocationLocked=computed(()=>props.agents.busy||props.agents.conflict||props.agents.allocationStatus!=="ready"||props.agents.allocationWorkspaceId!==props.workspaceId||props.agents.allocationAgentId!==allocationAgent.value);
+
+// —— 筛选（纯展示层：不发请求、不改 store；空值时清除按钮禁用）——
+const nodeKeyword = ref(""), projectKeyword = ref("");
+const nodeFiltering = computed(()=>nodeKeyword.value.trim()!=="");
+const projectFiltering = computed(()=>projectKeyword.value.trim()!=="");
+const visibleNodes = computed(()=>{const q=nodeKeyword.value.trim().toLowerCase();if(q==="")return props.agents.nodes;return props.agents.nodes.filter(n=>n.name.toLowerCase().includes(q)||n.id.toLowerCase().includes(q));});
+const visibleProjects = computed(()=>{const q=projectKeyword.value.trim().toLowerCase();if(q==="")return props.agents.projects;return props.agents.projects.filter(p=>p.name.toLowerCase().includes(q)||p.id.toLowerCase().includes(q));});
+function clearNodeFilter(){nodeKeyword.value="";}
+function clearProjectFilter(){projectKeyword.value="";}
+
 watch(()=>props.agents.node, node=>{
   draft.value = node ? Object.fromEntries(Object.entries(node.config).map(([k,v])=>[k,displayValue(k,v)])) : {};
   nodeName.value=node?.name??""; accepting.value=node?.acceptingJobs??true;queue.value=node?.agentPolicy.maxQueuedJobs??100;revokeConfirmed.value=false;
@@ -45,90 +62,522 @@ function refresh(){
   else if(props.agents.node)void props.agents.selectNode(props.agents.node.id);
   else void props.agents.refreshNodes();
 }
+/** 可用状态胶囊色调（纯展示；判定仍用原枚举）。 */
+function availabilityTone(value:string){return value==="available"?"pill-pass":value==="revoked"?"pill-fail":value==="runtime-missing"?"pill-warn":"pill-info";}
+function applicationTone(value:string){return value==="applied"?"pill-pass":value==="pending"?"pill-warn":"pill-fail";}
 </script>
 <template>
   <section class="admin-page agents-view" data-testid="agents-view">
-    <h2>{{ t(workspaceId ? "agents.workspaceTitle" : "agents.title") }}</h2>
-    <p>{{ t("agents.scopeHint") }}</p>
-    <p v-if="agents.error" role="alert">{{ agents.error }}</p>
-    <ul v-if="agents.validationIssues.length" role="alert"><li v-for="(issue,index) in agents.validationIssues" :key="index">{{validationMessage(issue,t)}}</li></ul>
-    <p v-if="agents.conflict" role="alert">{{ t("agents.conflict") }}</p>
-    <button @click="refresh">{{ t("agents.reload") }}</button>
-    <template v-if="workspaceId">
-      <h3>{{ t("agents.allocations") }}</h3>
-      <label>{{ t("agents.agent") }} <select v-model="allocationAgent"><option value="">{{ t("agents.choose") }}</option><option v-for="n in agents.available" :key="n.id" :value="n.id">{{ n.name }} · {{ n.id }}</option></select></label>
-      <div v-if="allocationAgent" class="checks">
-        <p v-if="agents.allocationStatus==='loading'">{{t('agents.allocationLoading')}}</p>
-        <p v-if="agents.allocationStatus==='failed'">{{t('agents.allocationFailed')}} <button @click="agents.loadAllocation(workspaceId,allocationAgent)">{{t('agents.reload')}}</button></p>
-        <label v-for="p in agents.projects" :key="p.id"><input type="checkbox" v-model="allocationIds" :value="p.id" :disabled="allocationLocked" />{{ p.name }} · {{ p.id }}</label>
-        <button :disabled="allocationLocked" @click="agents.allocate(workspaceId,allocationAgent,allocationIds)">{{ t("agents.saveAllocation") }}</button>
+    <div class="page-head">
+      <div class="page-head-text">
+        <h2 class="page-title">{{ t(workspaceId ? "agents.workspaceTitle" : "agents.title") }}</h2>
+        <p class="page-sub">{{ t("agents.scopeHint") }}</p>
       </div>
-      <h3>{{ t("agents.workspacePolicy") }}</h3>
-      <p>{{ t("agents.inheritHint") }}</p>
-      <p>{{ t('agents.stressBudgetHint') }}</p>
-      <form v-if="agents.workspace" @submit.prevent="saveWorkspace">
-        <div class="table-scroll"><table><thead><tr><th>{{ t("agents.field") }}</th><th>{{ t("agents.default") }}</th><th>{{ t("agents.effective") }}</th><th>{{ t("agents.source") }}</th><th>{{ t("agents.override") }}</th></tr></thead>
-          <tbody><tr v-for="key in policyFields" :key="key"><th>{{ t(`agents.fields.${key}`) }} ({{ t(`agents.units.${fieldUnit(key)}`) }})</th><td>{{ displayValue(key,defaultPolicyConfig[key]) }}</td><td>{{ displayValue(key,agents.workspace.policy[key]) }}</td><td>{{ t(`agents.sources.${agents.workspace.sources[`policy.${key}`]??'default'}`) }}</td><td><input type="number" step="any" :value="policyDraft[key]" @input="policyDraft[key]=($event.target as HTMLInputElement).value" :aria-label="t(`agents.fields.${key}`)" :disabled="agents.busy||agents.conflict" /></td></tr></tbody></table></div>
-        <p>{{ t("agents.savedVersion") }}: {{ agents.workspace.configVersion }} · {{ t("agents.policyVersion") }}: {{ agents.workspace.policyVersion }}</p>
-        <label><input type="checkbox" v-model="queueNever" :disabled="agents.busy||agents.conflict" />{{t('agents.queueNever')}}</label>
-        <p>{{t('agents.retentionHint')}}</p>
-        <button :disabled="agents.busy||agents.conflict">{{ t("agents.savePolicy") }}</button>
-      </form>
+      <div class="page-actions">
+        <button type="button" class="reload-action" @click="refresh">
+          <ReloadOutlined />
+          <span>{{ t("agents.reload") }}</span>
+        </button>
+      </div>
+    </div>
+
+    <p v-if="agents.error" class="page-alert" role="alert">{{ agents.error }}</p>
+    <ul v-if="agents.validationIssues.length" class="page-alert issue-list" role="alert"><li v-for="(issue,index) in agents.validationIssues" :key="index">{{validationMessage(issue,t)}}</li></ul>
+    <p v-if="agents.conflict" class="page-alert" role="alert">{{ t("agents.conflict") }}</p>
+
+    <template v-if="workspaceId">
+      <section class="section">
+        <div class="section-head">
+          <h3 class="section-title">{{ t("agents.allocations") }}</h3>
+        </div>
+        <label class="form-field alloc-select">
+          <span class="form-label">{{ t("agents.agent") }}</span>
+          <select v-model="allocationAgent"><option value="">{{ t("agents.choose") }}</option><option v-for="n in agents.available" :key="n.id" :value="n.id">{{ n.name }} · {{ n.id }}</option></select>
+        </label>
+        <div v-if="allocationAgent" class="alloc-body">
+          <p v-if="agents.allocationStatus==='loading'" class="hint" role="status">{{t('agents.allocationLoading')}}</p>
+          <p v-if="agents.allocationStatus==='failed'" class="form-error">{{t('agents.allocationFailed')}} <button type="button" @click="agents.loadAllocation(workspaceId,allocationAgent)">{{t('agents.reload')}}</button></p>
+          <div class="filter-bar">
+            <label class="filter-search">
+              <SearchOutlined class="filter-icon" aria-hidden="true" />
+              <input v-model="projectKeyword" :placeholder="t('agents.searchPlaceholder')" :aria-label="t('agents.searchPlaceholder')" data-testid="agents-project-search" />
+            </label>
+            <button type="button" class="filter-clear" :disabled="!projectFiltering" data-testid="agents-project-filter-clear" @click="clearProjectFilter">
+              <CloseCircleOutlined />
+              <span>{{ t("agents.clearSearch") }}</span>
+            </button>
+            <span class="filter-count num">{{ t("agents.resultCount", { shown: visibleProjects.length, total: agents.projects.length }) }}</span>
+          </div>
+          <div class="checks">
+            <label v-for="p in visibleProjects" :key="p.id"><input type="checkbox" v-model="allocationIds" :value="p.id" :disabled="allocationLocked" />{{ p.name }} · {{ p.id }}</label>
+            <p v-if="!visibleProjects.length" class="empty-inline">{{ projectFiltering ? t("agents.noResults") : t("agents.choose") }}</p>
+          </div>
+          <button class="primary-action" :disabled="allocationLocked" @click="agents.allocate(workspaceId,allocationAgent,allocationIds)">{{ t("agents.saveAllocation") }}</button>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h3 class="section-title">{{ t("agents.workspacePolicy") }}</h3>
+        </div>
+        <p class="hint">{{ t("agents.inheritHint") }}</p>
+        <p class="hint">{{ t('agents.stressBudgetHint') }}</p>
+        <form v-if="agents.workspace" class="policy-form" @submit.prevent="saveWorkspace">
+          <div class="table-scroll"><table><thead><tr><th>{{ t("agents.field") }}</th><th>{{ t("agents.default") }}</th><th>{{ t("agents.effective") }}</th><th>{{ t("agents.source") }}</th><th>{{ t("agents.override") }}</th></tr></thead>
+            <tbody><tr v-for="key in policyFields" :key="key"><th scope="row">{{ t(`agents.fields.${key}`) }} ({{ t(`agents.units.${fieldUnit(key)}`) }})</th><td>{{ displayValue(key,defaultPolicyConfig[key]) }}</td><td>{{ displayValue(key,agents.workspace.policy[key]) }}</td><td>{{ t(`agents.sources.${agents.workspace.sources[`policy.${key}`]??'default'}`) }}</td><td><input type="number" step="any" :value="policyDraft[key]" @input="policyDraft[key]=($event.target as HTMLInputElement).value" :aria-label="t(`agents.fields.${key}`)" :disabled="agents.busy||agents.conflict" /></td></tr></tbody></table></div>
+          <p class="version-line num">{{ t("agents.savedVersion") }}: {{ agents.workspace.configVersion }} · {{ t("agents.policyVersion") }}: {{ agents.workspace.policyVersion }}</p>
+          <label class="switch"><input type="checkbox" v-model="queueNever" :disabled="agents.busy||agents.conflict" /><span>{{t('agents.queueNever')}}</span></label>
+          <p class="hint">{{t('agents.retentionHint')}}</p>
+          <div class="form-actions"><button class="primary-action" :disabled="agents.busy||agents.conflict">{{ t("agents.savePolicy") }}</button></div>
+        </form>
+        <p v-else-if="!agents.error" class="loading-line" role="status">{{ t("agents.loading") }}</p>
+      </section>
     </template>
+
     <template v-else>
-      <form v-if="platform" class="toolbar" @submit.prevent="agents.createNode(createName)"><label>{{ t("agents.name") }} <input required maxlength="128" v-model="createName" /></label><button :disabled="agents.busy">{{ t("agents.create") }}</button></form>
+      <form v-if="platform" class="toolbar create-node" @submit.prevent="agents.createNode(createName)">
+        <label class="form-field create-field"><span class="form-label">{{ t("agents.name") }}</span><input required maxlength="128" v-model="createName" /></label>
+        <button :disabled="agents.busy">{{ t("agents.create") }}</button>
+      </form>
       <div class="node-layout">
-        <nav :aria-label="t('agents.title')"><button v-for="n in agents.nodes" :key="n.id" :aria-pressed="agents.node?.id===n.id" :title="n.name" @click="platform&&agents.selectNode(n.id)">{{ n.name }} · {{ n.id }}<span v-if="n.revoked"> · {{ t("agents.availability.revoked") }}</span></button></nav>
+        <nav class="node-nav" :aria-label="t('agents.title')">
+          <label class="filter-search node-filter">
+            <SearchOutlined class="filter-icon" aria-hidden="true" />
+            <input v-model="nodeKeyword" :placeholder="t('agents.searchPlaceholder')" :aria-label="t('agents.searchPlaceholder')" data-testid="agents-node-search" />
+          </label>
+          <button v-for="n in visibleNodes" :key="n.id" class="node-item" :aria-pressed="agents.node?.id===n.id" :title="n.name" @click="platform&&agents.selectNode(n.id)">
+            <span class="node-item-name">{{ n.name }}</span>
+            <span class="node-item-id mono">{{ n.id }}</span>
+            <span v-if="n.revoked" class="pill pill-fail">{{ t("agents.availability.revoked") }}</span>
+          </button>
+          <p v-if="agents.loading && !agents.nodes.length" class="empty-inline" role="status">{{ t("agents.loading") }}</p>
+          <p v-else-if="!visibleNodes.length" class="empty-inline">{{ nodeFiltering ? t("agents.noResults") : t("agents.choose") }}</p>
+        </nav>
         <div v-if="agents.node" class="node-detail">
+          <div class="node-head">
+            <h3 class="section-title">{{ agents.node.name }}</h3>
+            <span class="pill" :class="availabilityTone(agents.node.availability)">{{ t(`agents.availability.${agents.node.availability}`) }}</span>
+            <span class="pill" :class="applicationTone(agents.node.status)">{{ t(`agents.application.${agents.node.status}`) }}</span>
+            <span class="hint">{{ t("agents.lastSeen") }}: {{ readableTime(agents.node.lastSeenAt) }}</span>
+          </div>
           <StressCapacityView v-if="agents.node.stressCapacity" :capacity="agents.node.stressCapacity" />
-          <p>{{ t(`agents.availability.${agents.node.availability}`) }} · {{ t("agents.lastSeen") }}: {{ readableTime(agents.node.lastSeenAt) }}</p>
-          <p data-testid="agent-application">{{ t(`agents.application.${agents.node.status}`) }} · {{ t("agents.savedVersion") }}: {{ agents.node.configVersion }} · {{ t("agents.appliedVersion") }}: {{ agents.node.appliedConfigVersion }}<span v-if="agents.node.runtime"> · {{ t("agents.runtimeAppliedVersion") }}: {{ agents.node.runtime.configuration.appliedConfigVersion }}</span></p>
-          <p>{{ t("agents.pending") }}: {{ agents.node.pendingFields.map(k=>t(`agents.fields.${k}`)).join('、')||t('agents.none') }} · {{ t("agents.restart") }}: {{ agents.node.restartRequiredFields.map(k=>t(`agents.fields.${k}`)).join('、')||t('agents.none') }}</p>
-          <p>{{ t("agents.applicationHint") }}</p>
-          <p>{{t('agents.deploymentCeiling')}}: {{agents.node.deployment.maxAgentConcurrentJobs}} · {{t('agents.externalMemory')}}: {{agents.node.deployment.agentMemoryLimitBytes===null?t('agents.notConfigured'):displayValue('agentMemoryLimitBytes',agents.node.deployment.agentMemoryLimitBytes)+' MiB'}} · {{t('agents.externalCpu')}}: {{agents.node.deployment.agentCpuLimit??t('agents.notConfigured')}}</p>
+          <p data-testid="agent-application" class="application-line num">{{ t(`agents.application.${agents.node.status}`) }} · {{ t("agents.savedVersion") }}: {{ agents.node.configVersion }} · {{ t("agents.appliedVersion") }}: {{ agents.node.appliedConfigVersion }}<span v-if="agents.node.runtime"> · {{ t("agents.runtimeAppliedVersion") }}: {{ agents.node.runtime.configuration.appliedConfigVersion }}</span></p>
+          <p class="hint">{{ t("agents.pending") }}: {{ agents.node.pendingFields.map(k=>t(`agents.fields.${k}`)).join('、')||t('agents.none') }} · {{ t("agents.restart") }}: {{ agents.node.restartRequiredFields.map(k=>t(`agents.fields.${k}`)).join('、')||t('agents.none') }}</p>
+          <p class="hint">{{ t("agents.applicationHint") }}</p>
+          <p class="hint num">{{t('agents.deploymentCeiling')}}: {{agents.node.deployment.maxAgentConcurrentJobs}} · {{t('agents.externalMemory')}}: {{agents.node.deployment.agentMemoryLimitBytes===null?t('agents.notConfigured'):displayValue('agentMemoryLimitBytes',agents.node.deployment.agentMemoryLimitBytes)+' MiB'}} · {{t('agents.externalCpu')}}: {{agents.node.deployment.agentCpuLimit??t('agents.notConfigured')}}</p>
           <div v-if="agents.node.runtime" class="runtime">
             <p>Node {{ agents.node.runtime.nodeVersion }} · V8 {{ agents.node.runtime.v8Version }} · {{ t("agents.protocol") }} {{ agents.node.runtime.protocolVersion }}</p>
             <p>{{ t("agents.capabilities") }}: {{ agents.node.runtime.capabilities.join(', ') }}</p>
-            <details><summary>{{ t("agents.runtimeIdentity") }} · Core {{ agents.node.runtime.coreBuildId.slice(0,12) }}</summary><dl><dt>Core</dt><dd>{{ agents.node.runtime.coreBuildId }}</dd><dt>{{ t("agents.scriptApi") }}</dt><dd>{{ agents.node.runtime.scriptApiId }}</dd><dt>{{ t("agents.compatibility") }}</dt><dd>{{ agents.node.runtime.runtimeCompatibilityId }}</dd></dl></details>
+            <details><summary>{{ t("agents.runtimeIdentity") }} · Core {{ agents.node.runtime.coreBuildId.slice(0,12) }}</summary><dl class="kv"><dt>Core</dt><dd class="mono">{{ agents.node.runtime.coreBuildId }}</dd><dt>{{ t("agents.scriptApi") }}</dt><dd class="mono">{{ agents.node.runtime.scriptApiId }}</dd><dt>{{ t("agents.compatibility") }}</dt><dd class="mono">{{ agents.node.runtime.runtimeCompatibilityId }}</dd></dl></details>
           </div>
-          <form @submit.prevent="saveNode">
-            <label>{{ t("agents.name") }} <input v-model="nodeName" :disabled="locked" required maxlength="128" /></label>
-            <label><input type="checkbox" v-model="accepting" :disabled="locked" />{{ t("agents.accepting") }}</label>
-            <p v-if="!platform">{{ t("agents.platformOnly") }}</p>
-            <p>{{ t('agents.stressBudgetHint') }}</p>
+          <form class="node-form" @submit.prevent="saveNode">
+            <div class="node-form-head">
+              <label class="form-field node-name-field"><span class="form-label">{{ t("agents.name") }}</span><input v-model="nodeName" :disabled="locked" required maxlength="128" /></label>
+              <label class="switch"><input type="checkbox" v-model="accepting" :disabled="locked" /><span>{{ t("agents.accepting") }}</span></label>
+            </div>
+            <p v-if="!platform" class="notice-readonly">{{ t("agents.platformOnly") }}</p>
+            <p class="hint">{{ t('agents.stressBudgetHint') }}</p>
             <div class="table-scroll"><table><thead><tr><th>{{ t("agents.field") }}</th><th>{{ t("agents.default") }}</th><th>{{ t("agents.effective") }}</th><th>{{ t("agents.source") }}</th><th>{{ t("agents.edit") }}</th></tr></thead>
-              <tbody><tr v-for="key in agentFields" :key="key"><th>{{ t(`agents.fields.${key}`) }} {{key==='scriptMode'?'':`(${t(`agents.units.${fieldUnit(key)}`)})`}}</th><td>{{ key==='scriptMode'?t(`agents.scriptModes.${defaultAgentConfig[key]}`):displayValue(key,defaultAgentConfig[key]) }}</td><td>{{ key==='scriptMode'?t(`agents.scriptModes.${agents.node.config[key]}`):displayValue(key,nodeEffective(key)) }}</td><td>{{ t(`agents.sources.${agents.node.sources[key]??'default'}`) }}</td><td>
+              <tbody><tr v-for="key in agentFields" :key="key"><th scope="row">{{ t(`agents.fields.${key}`) }} {{key==='scriptMode'?'':`(${t(`agents.units.${fieldUnit(key)}`)})`}}</th><td>{{ key==='scriptMode'?t(`agents.scriptModes.${defaultAgentConfig[key]}`):displayValue(key,defaultAgentConfig[key]) }}</td><td>{{ key==='scriptMode'?t(`agents.scriptModes.${agents.node.config[key]}`):displayValue(key,nodeEffective(key)) }}</td><td>{{ t(`agents.sources.${agents.node.sources[key]??'default'}`) }}</td><td>
 <select v-if="key==='scriptMode'" v-model="draft[key]" :disabled="locked" :aria-label="t(`agents.fields.${key}`)"><option value="deny">{{ t('agents.scriptModes.deny') }}</option><option value="trusted-core">{{ t('agents.scriptModes.trusted-core') }}</option></select>
                 <input v-else type="number" step="any" required :value="draft[key]" @input="draft[key]=($event.target as HTMLInputElement).value" :disabled="locked" :aria-label="t(`agents.fields.${key}`)" :data-testid="key==='maxConcurrentJobs'?'agent-concurrency':undefined" />
               </td></tr></tbody></table></div>
-            <label>{{ t("agents.agentQueue") }} ({{ t('agents.units.count') }}) <input type="number" min="1" step="1" required v-model.number="queue" :disabled="locked" /></label>
-            <p>{{ t("agents.trustedRisk") }}</p>
-            <ul v-if="agents.node.restrictions.length"><li v-for="r in agents.node.restrictions" :key="r.field">{{ t(`agents.fields.${r.field.split('.').pop()}`) }}: {{ displayValue(r.field.split('.').pop()!,r.effectiveValue) }} · {{ t("agents.restrictedBy") }} {{ t(`agents.fields.${r.reason.split('.').pop()}`) }}</li></ul>
-            <button class="primary-action" data-testid="agent-save" :disabled="locked">{{ t("agents.save") }}</button>
+            <label class="form-field queue-field"><span class="form-label">{{ t("agents.agentQueue") }} ({{ t('agents.units.count') }})</span><input type="number" min="1" step="1" required v-model.number="queue" :disabled="locked" /></label>
+            <p class="hint">{{ t("agents.trustedRisk") }}</p>
+            <ul v-if="agents.node.restrictions.length" class="restrictions"><li v-for="r in agents.node.restrictions" :key="r.field">{{ t(`agents.fields.${r.field.split('.').pop()}`) }}: {{ displayValue(r.field.split('.').pop()!,r.effectiveValue) }} · {{ t("agents.restrictedBy") }} {{ t(`agents.fields.${r.reason.split('.').pop()}`) }}</li></ul>
+            <div class="form-actions"><button class="primary-action" data-testid="agent-save" :disabled="locked">{{ t("agents.save") }}</button></div>
           </form>
           <template v-if="platform">
-            <h3>{{ t("agents.workspaceGrants") }}</h3>
-            <p>{{ t("agents.grantsHint") }}</p>
-            <div class="checks"><label v-for="w in agents.directory" :key="w.id"><input type="checkbox" v-model="grantIds" :value="w.id" :disabled="agents.busy" />{{ w.name }} · {{ w.id }}</label></div>
-            <button :disabled="agents.busy||agents.conflict" @click="agents.saveGrants(agents.node.id,grantIds)">{{ t("agents.saveGrants") }}</button>
-            <h3>{{ t("agents.registration") }}</h3>
-            <button :disabled="agents.busy||agents.node.revoked" @click="agents.issueEnrollment(agents.node.id)">{{ t("agents.issueEnrollment") }}</button>
-            <div v-if="agents.enrollment"><p>{{ t("agents.enrollmentHint") }} · {{ t("agents.expires") }} {{ readableTime(agents.enrollment.expiresAt) }}</p><output class="token">{{ agents.enrollment.enrollmentToken }}</output><button @click="agents.enrollment=null">{{ t('agents.hideEnrollment') }}</button></div>
-            <label><input type="checkbox" v-model="revokeConfirmed" />{{ t("agents.revokeConfirm") }}</label>
-            <button :disabled="!revokeConfirmed||agents.busy||agents.node.revoked" @click="agents.revoke(agents.node.id)">{{ t("agents.revoke") }}</button>
+            <section class="section">
+              <div class="section-head"><h3 class="section-title">{{ t("agents.workspaceGrants") }}</h3></div>
+              <p class="hint">{{ t("agents.grantsHint") }}</p>
+              <div class="checks"><label v-for="w in agents.directory" :key="w.id"><input type="checkbox" v-model="grantIds" :value="w.id" :disabled="agents.busy" />{{ w.name }} · {{ w.id }}</label></div>
+              <div class="form-actions"><button :disabled="agents.busy||agents.conflict" @click="agents.saveGrants(agents.node.id,grantIds)">{{ t("agents.saveGrants") }}</button></div>
+            </section>
+            <section class="section">
+              <div class="section-head"><h3 class="section-title">{{ t("agents.registration") }}</h3></div>
+              <div class="form-actions"><button :disabled="agents.busy||agents.node.revoked" @click="agents.issueEnrollment(agents.node.id)">{{ t("agents.issueEnrollment") }}</button></div>
+              <div v-if="agents.enrollment" class="enrollment"><p class="hint">{{ t("agents.enrollmentHint") }} · {{ t("agents.expires") }} {{ readableTime(agents.enrollment.expiresAt) }}</p><output class="token mono">{{ agents.enrollment.enrollmentToken }}</output><button type="button" @click="agents.enrollment=null">{{ t('agents.hideEnrollment') }}</button></div>
+              <label class="switch"><input type="checkbox" v-model="revokeConfirmed" /><span>{{ t("agents.revokeConfirm") }}</span></label>
+              <div class="form-actions"><button class="danger-action" :disabled="!revokeConfirmed||agents.busy||agents.node.revoked" @click="agents.revoke(agents.node.id)">{{ t("agents.revoke") }}</button></div>
+            </section>
           </template>
         </div>
-        <p v-else>{{ t("agents.choose") }}</p>
+        <p v-else class="empty-state node-empty"><InboxOutlined class="empty-icon" aria-hidden="true" /><span class="empty-title">{{ t("agents.choose") }}</span></p>
       </div>
     </template>
   </section>
 </template>
-<style scoped>
-.agents-view {max-width:1500px} h2{margin-top:0} p,li{line-height:1.65} .toolbar,label{display:flex;align-items:center;gap:8px;margin:10px 0;flex-wrap:wrap} button,input,select{font:inherit;padding:6px 10px}button{cursor:pointer}button:disabled{cursor:default}.node-layout{display:grid;grid-template-columns:minmax(160px,220px) minmax(0,1fr);gap:20px;margin-top:16px}nav{display:flex;flex-direction:column;gap:8px;max-height:70vh;overflow:auto}nav button{text-align:left;overflow-wrap:anywhere}.node-detail{min-width:0}.table-scroll{max-height:52vh;overflow:auto;margin:12px 0;background:white;border:1px solid #ddd}table{border-collapse:collapse;min-width:790px;width:100%}th,td{padding:9px 12px;text-align:left;border-bottom:1px solid #eee;white-space:nowrap}thead{position:sticky;top:0;background:#fafafa}td input{width:140px}dd{overflow-wrap:anywhere}.checks{max-height:260px;overflow:auto}.token{display:block;overflow-wrap:anywhere;padding:12px;background:#fff7e6}[role=alert]{color:#a8071a}details{margin:12px 0}@media(max-width:850px){.node-layout{grid-template-columns:1fr}nav{max-height:150px}}
-</style>
 
 <style scoped src="../styles/admin-controls.css"></style>
 
 <style scoped>
-.node-layout{align-items:start}nav{background:var(--subtle);padding:10px;border:1px solid var(--border);border-radius:8px}nav button[aria-pressed="true"]{background:var(--active-weak);color:var(--accent);border-color:var(--accent);font-weight:600}.node-detail>form{padding:16px;border:1px solid var(--border);border-radius:8px;margin:20px 0}.runtime{padding:12px 16px;border:1px solid var(--border);border-radius:8px;background:var(--subtle)}.table-scroll{max-height:55vh}.checks{padding:4px 12px;background:var(--subtle);border-radius:8px}select{max-width:100%}
+.agents-view {
+  max-width: 1500px;
+  min-width: 0;
+}
+
+.page-head-text {
+  min-width: 0;
+}
+
+.page-alert {
+  margin: 0 0 12px;
+}
+
+.issue-list {
+  padding-left: 28px;
+}
+
+.reload-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hint {
+  margin: 0 0 6px;
+}
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.filter-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: min(320px, 100%);
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--control-bg);
+  transition: border-color var(--dur-fast) var(--ease-std);
+}
+
+.filter-search:focus-within {
+  border-color: var(--accent);
+}
+
+.filter-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+}
+
+.filter-search input:not([class*="ant-"]) {
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+}
+
+.filter-search input:not([class*="ant-"]):hover {
+  border: 0;
+}
+
+.filter-search input:focus-visible {
+  outline: none;
+}
+
+.filter-icon {
+  color: var(--text-subtle);
+}
+
+.filter-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-count {
+  margin-left: auto;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.alloc-select {
+  max-width: 420px;
+}
+
+.alloc-body {
+  margin-top: 12px;
+}
+
+.checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 12px;
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.checks label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.empty-inline {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.loading-line {
+  margin: 8px 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.create-node {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.create-field {
+  min-width: 220px;
+}
+
+.node-layout {
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  margin-top: 12px;
+}
+
+.node-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 10px;
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.node-filter {
+  width: 100%;
+  margin-bottom: 4px;
+}
+
+.node-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-left: 3px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.node-item:not(:disabled):hover {
+  border-color: transparent;
+  background: var(--hover);
+  color: var(--text);
+}
+
+.node-item[aria-pressed="true"] {
+  background: var(--accent-weak);
+  border-left-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.node-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-item-id {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.node-detail {
+  min-width: 0;
+}
+
+.node-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.application-line {
+  margin: 0 0 6px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.runtime {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+}
+
+.runtime p {
+  margin: 0 0 6px;
+}
+
+.node-form,
+.policy-form {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.node-form-head {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.node-name-field {
+  min-width: 240px;
+}
+
+.queue-field {
+  max-width: 260px;
+  margin-top: 12px;
+}
+
+.notice-readonly {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.table-scroll {
+  max-height: 55vh;
+  overflow: auto;
+  margin: 12px 0;
+}
+
+.table-scroll table {
+  min-width: 790px;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.table-scroll th,
+.table-scroll td {
+  padding: 5px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--divider);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.table-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.table-scroll tbody tr:hover > :is(th, td) {
+  background: var(--hover);
+}
+
+.table-scroll td input {
+  width: 140px;
+}
+
+.version-line {
+  margin: 0 0 8px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.restrictions {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.enrollment {
+  margin: 12px 0;
+}
+
+.token {
+  display: block;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-weak);
+  overflow-wrap: anywhere;
+}
+
+.node-empty {
+  margin: 0;
+}
+
+.empty-icon {
+  font-size: 22px;
+  color: var(--text-subtle);
+}
+
+@media (max-width: 850px) {
+  .node-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .node-nav {
+    max-height: 200px;
+  }
+}
 </style>

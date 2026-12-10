@@ -1,20 +1,17 @@
 <script setup lang="ts">
 /**
- * 组织管理视图（任务 6，规格 2026-09-08 §4 消费面）：左分组清单（名称 + isDefault「默认」标记 +
- * 点击选中；默认组改名/删除按钮前端提前禁用——服务端 400 default_group_immutable 兜底双保险）+
- * 右项目卡片网格（按选中分组过滤；卡片沿桌面端 ProjectCard 设计思路自建简版——确定性色块头像 +
- * 项目名，不跨包引依赖）。操作全部走受控 a-modal（UsersView/ConnectionPanel 先例）：建分组/
- * 分组改名/删分组确认（group_not_empty 409 确认窗内就近上屏不关窗）、建项目（groupId 预选当前
- * 选中分组）/项目改名/移动（改选目标分组）/删项目确认。权限面：页面所有成员可读（清单端点成员
- * 可读），新建/改名/移动/删除操作按钮按 workspaces.current.myRole ∈ {OWNER, ADMIN} 显隐——
- * 服务端 guard.requireAdmin 为准（403 forbidden）。本地校验：名称 1-64 非空白（服务端
- * @NotBlank @Size(max=64) 同口径）；api 错误通道：error=清单拉取（页顶）、actionError=弹窗内
- * （打开任一弹窗即复位）。组件内零工厂调用：org/workspaces 经路由 props 注入。
+ * 组织管理视图（front-rebuild 表现层重做）：页面骨架 = 标题 + 描述 + 主动作（新建分组；新建项目为次要）
+ * → 筛选条（当前分组内按项目名搜索，无筛选时清除按钮禁用）→ 左分组清单（默认标记、项目数、改名/删除
+ * 悬停或聚焦才出现且默认组禁用）+ 右项目卡片网格（按选中分组与搜索词过滤）→ 空态区分「无数据」与
+ * 「筛选无结果」。业务行为与请求契约不变：清单随路由参数重拉；操作全部走既有受控 a-modal；权限面仍是
+ * 页面所有成员可读、新建/改名/移动/删除按 myRole ∈ {OWNER, ADMIN} 显隐。组件内零工厂调用：org/workspaces
+ * 经路由 props 注入。
  */
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
-import { Alert as AAlert, Button as AButton, Input as AInput, Modal as AModal, Select as ASelect, Tag as ATag } from "ant-design-vue";
+import { Alert as AAlert, Button as AButton, Input as AInput, Modal as AModal, Select as ASelect } from "ant-design-vue";
+import { CloseCircleOutlined, DeleteOutlined, EditOutlined, InboxOutlined, LockOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from "@ant-design/icons-vue";
 import type { AdminGroup, AdminProject } from "../api/contract.js";
 import type { OrgStore } from "../stores/org.js";
 import type { WorkspacesStore } from "../stores/workspaces.js";
@@ -61,7 +58,26 @@ watch(
 );
 
 const selectedGroup = computed(() => props.org.groups.find((g) => g.id === selectedGroupId.value) ?? null);
-const filteredProjects = computed(() => props.org.projects.filter((p) => p.groupId === selectedGroupId.value));
+const groupProjects = computed(() => props.org.projects.filter((p) => p.groupId === selectedGroupId.value));
+
+// —— 筛选（纯展示层：不发请求、不改 store；空值时清除按钮禁用）——
+const keyword = ref("");
+const filtering = computed(() => keyword.value.trim() !== "");
+const filteredProjects = computed(() => {
+  const q = keyword.value.trim().toLowerCase();
+  if (q === "") return groupProjects.value;
+  return groupProjects.value.filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q));
+});
+function clearFilters(): void {
+  keyword.value = "";
+}
+
+/** 每分组项目数（纯展示；分组行尾计数）。 */
+const projectCountByGroup = computed(() => {
+  const counts = new Map<string, number>();
+  for (const p of props.org.projects) counts.set(p.groupId, (counts.get(p.groupId) ?? 0) + 1);
+  return counts;
+});
 
 /** 分组下拉选项（建项目/移动项目共用）。 */
 const groupOptions = computed(() => props.org.groups.map((g) => ({ value: g.id, label: g.name })));
@@ -74,12 +90,12 @@ function nameValidationError(name: string): string | null {
   return null;
 }
 
-/** 确定性色块头像（桌面端 ProjectCard 同思路：按 id 哈希取色，纯 CSS 零素材）。 */
-const AVATAR_COLORS = ["#5b8ff9", "#5ad8a6", "#f6bd16", "#e8684a", "#6dc8ec", "#9270ca", "#ff9d4d", "#f08bb4"];
-function avatarColor(id: string): string {
+/** 确定性头像色调（桌面端 ProjectCard 同思路：按 id 哈希取色；只消费语义令牌，不写死颜色）。 */
+const AVATAR_TONES = ["accent", "pass", "warn", "info", "fail"];
+function avatarTone(id: string): string {
   let h = 0;
   for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return AVATAR_COLORS[h % AVATAR_COLORS.length]!;
+  return AVATAR_TONES[h % AVATAR_TONES.length]!;
 }
 
 // —— 建分组（受控 a-modal）——
@@ -249,18 +265,27 @@ async function onProjectDelete(): Promise<void> {
 
 <template>
   <div class="admin-page org-view" data-testid="org-view">
-    <div class="org-toolbar">
-      <h2 class="org-title">{{ t("org.title") }}</h2>
-      <div v-if="canManage" class="org-toolbar-actions">
-        <a-button data-testid="org-project-create" @click="openProjectCreate">{{ t("org.createProject") }}</a-button>
-        <a-button type="primary" data-testid="org-group-create" @click="openGroupCreate">{{ t("org.createGroup") }}</a-button>
+    <div class="page-head">
+      <div class="page-head-text">
+        <h2 class="page-title">{{ t("org.title") }}</h2>
+        <p class="page-sub">{{ t("org.subtitle") }}</p>
+      </div>
+      <div v-if="canManage" class="page-actions">
+        <a-button data-testid="org-project-create" @click="openProjectCreate">
+          <template #icon><PlusOutlined /></template>
+          {{ t("org.createProject") }}
+        </a-button>
+        <a-button type="primary" data-testid="org-group-create" @click="openGroupCreate">
+          <template #icon><PlusOutlined /></template>
+          {{ t("org.createGroup") }}
+        </a-button>
       </div>
     </div>
 
     <!-- api 错误通道（清单拉取；弹窗动作错误另有就近呈现） -->
     <a-alert
       v-if="org.error"
-      class="org-api-error"
+      class="page-alert"
       type="error"
       show-icon
       :message="t('org.error')"
@@ -268,10 +293,36 @@ async function onProjectDelete(): Promise<void> {
       data-testid="org-error"
     />
 
+    <!-- 权限面：页面所有成员可读，操作按钮按角色显隐（服务端 guard 为准） -->
+    <div v-if="!canManage" class="notice-readonly" data-testid="org-readonly">
+      <LockOutlined aria-hidden="true" />
+      <span>{{ t("org.readOnly") }}</span>
+    </div>
+
+    <div class="filter-bar">
+      <a-input
+        v-model:value="keyword"
+        class="filter-search"
+        :placeholder="t('org.searchPlaceholder')"
+        :aria-label="t('org.searchPlaceholder')"
+        data-testid="org-project-search"
+      >
+        <template #prefix><SearchOutlined class="filter-icon" /></template>
+      </a-input>
+      <button type="button" class="filter-clear" :disabled="!filtering" data-testid="org-filter-clear" @click="clearFilters">
+        <CloseCircleOutlined />
+        <span>{{ t("org.clearSearch") }}</span>
+      </button>
+      <span class="filter-count num">{{ t("org.resultCount", { shown: filteredProjects.length, total: groupProjects.length }) }}</span>
+    </div>
+
     <div class="org-panes">
       <!-- 左：分组清单 -->
       <div class="org-groups" data-testid="org-groups-panel">
-        <h3 class="pane-title">{{ t("org.groupsTitle") }}</h3>
+        <div class="pane-head">
+          <h3 class="pane-title">{{ t("org.groupsTitle") }}</h3>
+          <span class="pane-count num">{{ org.groups.length }}</span>
+        </div>
         <div
           v-for="g in org.groups"
           :key="g.id"
@@ -281,35 +332,47 @@ async function onProjectDelete(): Promise<void> {
           @click="selectedGroupId = g.id"
         >
           <button class="group-name" type="button" :title="g.name" :aria-pressed="g.id === selectedGroupId" @click="selectedGroupId = g.id">{{ g.name }}</button>
-          <a-tag v-if="g.isDefault" color="blue" class="group-default-tag" :data-testid="`org-group-default-${g.id}`">
+          <span v-if="g.isDefault" class="pill pill-info group-default-tag" :data-testid="`org-group-default-${g.id}`">
             {{ t("org.defaultTag") }}
-          </a-tag>
-          <span v-if="canManage" class="group-actions" @click.stop>
+          </span>
+          <span class="group-count num" :title="t('org.projectCount', { count: projectCountByGroup.get(g.id) ?? 0 })">{{ projectCountByGroup.get(g.id) ?? 0 }}</span>
+          <span v-if="canManage" class="group-actions group-actions--reveal" @click.stop>
             <a-button size="small" :data-testid="`org-group-rename-${g.id}`" :disabled="g.isDefault" @click="openGroupRename(g)">
+              <template #icon><EditOutlined /></template>
               {{ t("org.renameAction") }}
             </a-button>
             <a-button size="small" danger :data-testid="`org-group-delete-${g.id}`" :disabled="g.isDefault" @click="openGroupDelete(g)">
+              <template #icon><DeleteOutlined /></template>
               {{ t("org.deleteAction") }}
             </a-button>
           </span>
         </div>
-        <div v-if="org.groups.length === 0 && !org.loading" class="pane-empty" data-testid="org-groups-empty">
-          {{ t("org.emptyGroups") }}
+        <div v-if="org.groups.length === 0 && !org.loading" class="empty-state pane-empty" data-testid="org-groups-empty">
+          <InboxOutlined class="empty-icon" aria-hidden="true" />
+          <div class="empty-title">{{ t("org.emptyGroups") }}</div>
+          <a-button v-if="canManage" @click="openGroupCreate">{{ t("org.createGroup") }}</a-button>
         </div>
+        <p v-else-if="org.loading && !org.groups.length" class="loading-line" role="status">{{ t("org.loading") }}</p>
       </div>
 
-      <!-- 右：项目卡片网格（按选中分组过滤） -->
+      <!-- 右：项目卡片网格（按选中分组与搜索词过滤） -->
       <div class="org-projects" data-testid="org-projects-panel">
-        <h3 class="pane-title">
-          {{ selectedGroup ? selectedGroup.name : t("org.projectsTitle") }}
-        </h3>
-        <div v-if="filteredProjects.length === 0 && !org.loading" class="pane-empty" data-testid="org-projects-empty">
-          {{ t("org.emptyProjects") }}
+        <div class="pane-head">
+          <h3 class="pane-title">{{ selectedGroup ? selectedGroup.name : t("org.projectsTitle") }}</h3>
+          <span class="pane-count num">{{ filteredProjects.length }}</span>
         </div>
+        <div v-if="filteredProjects.length === 0 && !org.loading" class="empty-state pane-empty" data-testid="org-projects-empty">
+          <InboxOutlined class="empty-icon" aria-hidden="true" />
+          <div class="empty-title">{{ filtering ? t("org.noResults") : t("org.emptyProjects") }}</div>
+          <div v-if="filtering" class="empty-desc">{{ t("org.noResultsHint") }}</div>
+          <a-button v-if="filtering" @click="clearFilters">{{ t("org.clearSearch") }}</a-button>
+          <a-button v-else-if="canManage" @click="openProjectCreate">{{ t("org.createProject") }}</a-button>
+        </div>
+        <p v-else-if="org.loading && !filteredProjects.length" class="loading-line" role="status">{{ t("org.loading") }}</p>
         <div v-else class="cards">
           <div v-for="p in filteredProjects" :key="p.id" class="project-card" :data-testid="`org-project-card-${p.id}`">
             <div class="card-heading">
-              <span class="avatar" :style="{ background: avatarColor(p.id) }">{{ (p.name || "?").slice(0, 1) }}</span>
+              <span class="avatar" :class="`tone-${avatarTone(p.id)}`" aria-hidden="true">{{ (p.name || "?").slice(0, 1) }}</span>
               <span class="card-name" :title="p.name">{{ p.name }}</span>
             </div>
             <div class="card-actions">
@@ -318,17 +381,20 @@ async function onProjectDelete(): Promise<void> {
               <a-button v-if="agents" size="small" :data-testid="`org-project-execution-${p.id}`" @click="openExecution(p.id)">{{ t('agents.projectTitle') }}</a-button>
               <a-button v-if="scheduling" size="small" :data-testid="`org-project-schedule-policy-${p.id}`" @click="router.push({name:'project-schedule-policy',params:{id:workspaceId,projectId:p.id}})">{{t('scheduling.projectPolicyTitle')}}</a-button>
               <a-button v-if="scheduling" size="small" :data-testid="`org-project-schedule-grants-${p.id}`" @click="router.push({name:'project-schedule-grants',params:{id:workspaceId,projectId:p.id}})">{{t('scheduling.grantsTitle')}}</a-button>
-              <template v-if="canManage">
-                <a-button size="small" :data-testid="`org-project-rename-${p.id}`" @click="openProjectRename(p)">
-                  {{ t("org.renameAction") }}
-                </a-button>
-                <a-button size="small" :data-testid="`org-project-move-${p.id}`" @click="openProjectMove(p)">
-                  {{ t("org.moveAction") }}
-                </a-button>
-                <a-button size="small" danger :data-testid="`org-project-delete-${p.id}`" @click="openProjectDelete(p)">
-                  {{ t("org.deleteAction") }}
-                </a-button>
-              </template>
+            </div>
+            <div v-if="canManage" class="card-actions card-actions--manage">
+              <a-button size="small" :data-testid="`org-project-rename-${p.id}`" @click="openProjectRename(p)">
+                <template #icon><EditOutlined /></template>
+                {{ t("org.renameAction") }}
+              </a-button>
+              <a-button size="small" :data-testid="`org-project-move-${p.id}`" @click="openProjectMove(p)">
+                <template #icon><SwapOutlined /></template>
+                {{ t("org.moveAction") }}
+              </a-button>
+              <a-button size="small" danger :data-testid="`org-project-delete-${p.id}`" @click="openProjectDelete(p)">
+                <template #icon><DeleteOutlined /></template>
+                {{ t("org.deleteAction") }}
+              </a-button>
             </div>
           </div>
         </div>
@@ -338,22 +404,27 @@ async function onProjectDelete(): Promise<void> {
     <ProjectAgentsView v-if="agents&&executionProject" :key="workspaceId+':'+executionProject" :agents="agents" :workspace-id="workspaceId" :project-id="executionProject" :agent-id="executionAgent" />
     <!-- 建分组 -->
     <a-modal centered :style="{maxWidth: 'calc(100vw - 24px)'}" :body-style="{maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto'}" v-if="groupCreateOpen" :open="groupCreateOpen" :title="t('org.groupCreateTitle')" data-testid="org-group-create-modal" @cancel="groupCreateOpen = false">
-      <a-input
-        v-model:value="groupCreateName"
-        data-testid="org-group-create-name"
-        :placeholder="t('org.namePlaceholder')"
-        @press-enter="onGroupCreate"
-      />
-      <div v-if="groupCreateError" class="form-error" data-testid="org-group-create-error">{{ groupCreateError }}</div>
-      <a-alert
-        v-if="org.actionError"
-        class="modal-api-error"
-        type="error"
-        show-icon
-        :message="t('org.error')"
-        :description="org.actionError"
-        data-testid="org-group-create-api-error"
-      />
+      <div class="form-stack">
+        <label class="form-field">
+          <span class="form-label">{{ t("org.namePlaceholder") }}</span>
+          <a-input
+            v-model:value="groupCreateName"
+            data-testid="org-group-create-name"
+            :placeholder="t('org.namePlaceholder')"
+            @press-enter="onGroupCreate"
+          />
+        </label>
+        <div v-if="groupCreateError" class="form-error" data-testid="org-group-create-error">{{ groupCreateError }}</div>
+        <a-alert
+          v-if="org.actionError"
+          class="modal-api-error"
+          type="error"
+          show-icon
+          :message="t('org.error')"
+          :description="org.actionError"
+          data-testid="org-group-create-api-error"
+        />
+      </div>
       <template #footer>
         <a-button data-testid="org-group-create-cancel" @click="groupCreateOpen = false">{{ t("common.cancel") }}</a-button>
         <a-button type="primary" :loading="org.submitting" data-testid="org-group-create-save" @click="onGroupCreate">
@@ -364,22 +435,27 @@ async function onProjectDelete(): Promise<void> {
 
     <!-- 分组改名（受控） -->
     <a-modal centered :style="{maxWidth: 'calc(100vw - 24px)'}" :body-style="{maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto'}" v-if="renameGroupTarget !== null" :open="true" :title="t('org.groupRenameTitle')" data-testid="org-group-rename-modal" @cancel="cancelGroupRename">
-      <a-input
-        v-model:value="groupRenameName"
-        data-testid="org-group-rename-name"
-        :placeholder="t('org.namePlaceholder')"
-        @press-enter="onGroupRename"
-      />
-      <div v-if="groupRenameError" class="form-error" data-testid="org-group-rename-error">{{ groupRenameError }}</div>
-      <a-alert
-        v-if="org.actionError"
-        class="modal-api-error"
-        type="error"
-        show-icon
-        :message="t('org.error')"
-        :description="org.actionError"
-        data-testid="org-group-rename-api-error"
-      />
+      <div class="form-stack">
+        <label class="form-field">
+          <span class="form-label">{{ t("org.namePlaceholder") }}</span>
+          <a-input
+            v-model:value="groupRenameName"
+            data-testid="org-group-rename-name"
+            :placeholder="t('org.namePlaceholder')"
+            @press-enter="onGroupRename"
+          />
+        </label>
+        <div v-if="groupRenameError" class="form-error" data-testid="org-group-rename-error">{{ groupRenameError }}</div>
+        <a-alert
+          v-if="org.actionError"
+          class="modal-api-error"
+          type="error"
+          show-icon
+          :message="t('org.error')"
+          :description="org.actionError"
+          data-testid="org-group-rename-api-error"
+        />
+      </div>
       <template #footer>
         <a-button data-testid="org-group-rename-cancel" @click="cancelGroupRename">{{ t("common.cancel") }}</a-button>
         <a-button type="primary" :loading="org.submitting" data-testid="org-group-rename-save" @click="onGroupRename">
@@ -390,16 +466,18 @@ async function onProjectDelete(): Promise<void> {
 
     <!-- 删分组（受控确认） -->
     <a-modal centered :style="{maxWidth: 'calc(100vw - 24px)'}" :body-style="{maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto'}" v-if="deleteGroupTarget !== null" :open="true" :title="t('org.groupDeleteTitle')" data-testid="org-group-delete-modal" @cancel="cancelGroupDelete">
-      <p class="delete-hint" data-testid="org-group-delete-hint">{{ t("org.groupDeleteHint", { name: deleteGroupTarget.name }) }}</p>
-      <a-alert
-        v-if="org.actionError"
-        class="modal-api-error"
-        type="error"
-        show-icon
-        :message="t('org.error')"
-        :description="org.actionError"
-        data-testid="org-group-delete-api-error"
-      />
+      <div class="form-stack">
+        <p class="delete-hint" data-testid="org-group-delete-hint">{{ t("org.groupDeleteHint", { name: deleteGroupTarget.name }) }}</p>
+        <a-alert
+          v-if="org.actionError"
+          class="modal-api-error"
+          type="error"
+          show-icon
+          :message="t('org.error')"
+          :description="org.actionError"
+          data-testid="org-group-delete-api-error"
+        />
+      </div>
       <template #footer>
         <a-button data-testid="org-group-delete-cancel" @click="cancelGroupDelete">{{ t("common.cancel") }}</a-button>
         <a-button danger type="primary" :loading="org.busyId === deleteGroupTarget.id" data-testid="org-group-delete-confirm" @click="onGroupDelete">
@@ -410,30 +488,37 @@ async function onProjectDelete(): Promise<void> {
 
     <!-- 建项目（groupId 预选当前选中分组） -->
     <a-modal centered :style="{maxWidth: 'calc(100vw - 24px)'}" :body-style="{maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto'}" v-if="projectCreateOpen" :open="projectCreateOpen" :title="t('org.projectCreateTitle')" data-testid="org-project-create-modal" @cancel="projectCreateOpen = false">
-      <a-select
-        v-model:value="projectCreateGroupId"
-        class="group-select"
-        :options="groupOptions"
-        :placeholder="t('org.groupPlaceholder')"
-        data-testid="org-project-create-group"
-      />
-      <a-input
-        v-model:value="projectCreateName"
-        class="form-gap"
-        data-testid="org-project-create-name"
-        :placeholder="t('org.namePlaceholder')"
-        @press-enter="onProjectCreate"
-      />
-      <div v-if="projectCreateError" class="form-error" data-testid="org-project-create-error">{{ projectCreateError }}</div>
-      <a-alert
-        v-if="org.actionError"
-        class="modal-api-error"
-        type="error"
-        show-icon
-        :message="t('org.error')"
-        :description="org.actionError"
-        data-testid="org-project-create-api-error"
-      />
+      <div class="form-stack">
+        <label class="form-field">
+          <span class="form-label">{{ t("org.groupPlaceholder") }}</span>
+          <a-select
+            v-model:value="projectCreateGroupId"
+            class="group-select"
+            :options="groupOptions"
+            :placeholder="t('org.groupPlaceholder')"
+            data-testid="org-project-create-group"
+          />
+        </label>
+        <label class="form-field">
+          <span class="form-label">{{ t("org.namePlaceholder") }}</span>
+          <a-input
+            v-model:value="projectCreateName"
+            data-testid="org-project-create-name"
+            :placeholder="t('org.namePlaceholder')"
+            @press-enter="onProjectCreate"
+          />
+        </label>
+        <div v-if="projectCreateError" class="form-error" data-testid="org-project-create-error">{{ projectCreateError }}</div>
+        <a-alert
+          v-if="org.actionError"
+          class="modal-api-error"
+          type="error"
+          show-icon
+          :message="t('org.error')"
+          :description="org.actionError"
+          data-testid="org-project-create-api-error"
+        />
+      </div>
       <template #footer>
         <a-button data-testid="org-project-create-cancel" @click="projectCreateOpen = false">{{ t("common.cancel") }}</a-button>
         <a-button type="primary" :loading="org.submitting" data-testid="org-project-create-save" @click="onProjectCreate">
@@ -444,22 +529,27 @@ async function onProjectDelete(): Promise<void> {
 
     <!-- 项目改名（受控） -->
     <a-modal centered :style="{maxWidth: 'calc(100vw - 24px)'}" :body-style="{maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto'}" v-if="renameProjectTarget !== null" :open="true" :title="t('org.projectRenameTitle')" data-testid="org-project-rename-modal" @cancel="cancelProjectRename">
-      <a-input
-        v-model:value="projectRenameName"
-        data-testid="org-project-rename-name"
-        :placeholder="t('org.namePlaceholder')"
-        @press-enter="onProjectRename"
-      />
-      <div v-if="projectRenameError" class="form-error" data-testid="org-project-rename-error">{{ projectRenameError }}</div>
-      <a-alert
-        v-if="org.actionError"
-        class="modal-api-error"
-        type="error"
-        show-icon
-        :message="t('org.error')"
-        :description="org.actionError"
-        data-testid="org-project-rename-api-error"
-      />
+      <div class="form-stack">
+        <label class="form-field">
+          <span class="form-label">{{ t("org.namePlaceholder") }}</span>
+          <a-input
+            v-model:value="projectRenameName"
+            data-testid="org-project-rename-name"
+            :placeholder="t('org.namePlaceholder')"
+            @press-enter="onProjectRename"
+          />
+        </label>
+        <div v-if="projectRenameError" class="form-error" data-testid="org-project-rename-error">{{ projectRenameError }}</div>
+        <a-alert
+          v-if="org.actionError"
+          class="modal-api-error"
+          type="error"
+          show-icon
+          :message="t('org.error')"
+          :description="org.actionError"
+          data-testid="org-project-rename-api-error"
+        />
+      </div>
       <template #footer>
         <a-button data-testid="org-project-rename-cancel" @click="cancelProjectRename">{{ t("common.cancel") }}</a-button>
         <a-button type="primary" :loading="org.submitting" data-testid="org-project-rename-save" @click="onProjectRename">
@@ -470,23 +560,28 @@ async function onProjectDelete(): Promise<void> {
 
     <!-- 移动项目（受控；预选现分组） -->
     <a-modal centered :style="{maxWidth: 'calc(100vw - 24px)'}" :body-style="{maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto'}" v-if="moveProjectTarget !== null" :open="true" :title="t('org.projectMoveTitle')" data-testid="org-project-move-modal" @cancel="cancelProjectMove">
-      <p class="delete-hint">{{ t("org.projectMoveHint", { name: moveProjectTarget.name }) }}</p>
-      <a-select
-        v-model:value="projectMoveGroupId"
-        class="group-select"
-        :options="groupOptions"
-        :placeholder="t('org.groupPlaceholder')"
-        data-testid="org-project-move-group"
-      />
-      <a-alert
-        v-if="org.actionError"
-        class="modal-api-error"
-        type="error"
-        show-icon
-        :message="t('org.error')"
-        :description="org.actionError"
-        data-testid="org-project-move-api-error"
-      />
+      <div class="form-stack">
+        <p class="delete-hint">{{ t("org.projectMoveHint", { name: moveProjectTarget.name }) }}</p>
+        <label class="form-field">
+          <span class="form-label">{{ t("org.groupPlaceholder") }}</span>
+          <a-select
+            v-model:value="projectMoveGroupId"
+            class="group-select"
+            :options="groupOptions"
+            :placeholder="t('org.groupPlaceholder')"
+            data-testid="org-project-move-group"
+          />
+        </label>
+        <a-alert
+          v-if="org.actionError"
+          class="modal-api-error"
+          type="error"
+          show-icon
+          :message="t('org.error')"
+          :description="org.actionError"
+          data-testid="org-project-move-api-error"
+        />
+      </div>
       <template #footer>
         <a-button data-testid="org-project-move-cancel" @click="cancelProjectMove">{{ t("common.cancel") }}</a-button>
         <a-button type="primary" :loading="org.submitting" data-testid="org-project-move-save" @click="onProjectMove">
@@ -497,16 +592,18 @@ async function onProjectDelete(): Promise<void> {
 
     <!-- 删项目（受控确认） -->
     <a-modal centered :style="{maxWidth: 'calc(100vw - 24px)'}" :body-style="{maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto'}" v-if="deleteProjectTarget !== null" :open="true" :title="t('org.projectDeleteTitle')" data-testid="org-project-delete-modal" @cancel="cancelProjectDelete">
-      <p class="delete-hint" data-testid="org-project-delete-hint">{{ t("org.projectDeleteHint", { name: deleteProjectTarget.name }) }}</p>
-      <a-alert
-        v-if="org.actionError"
-        class="modal-api-error"
-        type="error"
-        show-icon
-        :message="t('org.error')"
-        :description="org.actionError"
-        data-testid="org-project-delete-api-error"
-      />
+      <div class="form-stack">
+        <p class="delete-hint" data-testid="org-project-delete-hint">{{ t("org.projectDeleteHint", { name: deleteProjectTarget.name }) }}</p>
+        <a-alert
+          v-if="org.actionError"
+          class="modal-api-error"
+          type="error"
+          show-icon
+          :message="t('org.error')"
+          :description="org.actionError"
+          data-testid="org-project-delete-api-error"
+        />
+      </div>
       <template #footer>
         <a-button data-testid="org-project-delete-cancel" @click="cancelProjectDelete">{{ t("common.cancel") }}</a-button>
         <a-button danger type="primary" :loading="org.busyId === deleteProjectTarget.id" data-testid="org-project-delete-confirm" @click="onProjectDelete">
@@ -517,161 +614,318 @@ async function onProjectDelete(): Promise<void> {
   </div>
 </template>
 
+<style scoped src="../styles/admin-controls.css"></style>
+
 <style scoped>
-.org-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.org-title {
-  margin: 0;
-  font-size: 16px;
-}
-.org-toolbar-actions {
-  display: flex;
-  gap: 8px;
-}
-.org-api-error {
-  margin-bottom: 16px;
-}
-.org-panes {
-  display: flex;
-  gap: 16px;
-  align-items: flex-start;
-}
-.org-groups {
-  width: 320px;
-  flex: none;
-  background: #fff;
-  border: 1px solid #f0f0f0;
-  border-radius: 8px;
-  padding: 12px;
-}
-.org-projects {
-  flex: 1;
+.page-head-text {
   min-width: 0;
 }
-.pane-title {
-  margin: 0 0 8px;
-  font-size: 14px;
+
+.page-alert {
+  margin-bottom: 12px;
 }
+
+.notice-readonly {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.filter-search {
+  width: min(300px, 100%);
+}
+
+.filter-icon {
+  color: var(--text-subtle);
+}
+
+.filter-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-count {
+  margin-left: auto;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.org-panes {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.org-groups {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 12px;
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.org-projects {
+  min-width: 0;
+}
+
+.pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pane-title {
+  margin: 0;
+  font-size: var(--font-size-lg);
+  overflow-wrap: anywhere;
+}
+
+.pane-count {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
 .group-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px;
-  border-radius: 6px;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border-left: 3px solid transparent;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-std);
 }
+
 .group-row:hover {
-  background: #f5f5f5;
+  background: var(--hover);
 }
+
 .group-row.active {
-  background: #e6f4ff;
+  background: var(--accent-weak);
+  border-left-color: var(--accent);
 }
-.group-name {
+
+button.group-name {
   flex: 1;
-  min-width: 0;
+  min-width: 100px;
+  min-height: 24px;
+  padding: 2px 4px;
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.group-default-tag {
-  margin-inline-end: 0;
+
+button.group-name:not(:disabled):hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent);
 }
+
+.group-row.active .group-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.group-default-tag {
+  flex: none;
+}
+
+.group-count {
+  flex: none;
+  min-width: 20px;
+  text-align: right;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
 .group-actions {
   display: flex;
   gap: 4px;
+  margin-left: auto;
 }
+
+.group-actions--reveal {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-std);
+}
+
+.group-row:hover .group-actions--reveal,
+.group-row:focus-within .group-actions--reveal {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .group-actions--reveal {
+    opacity: 1;
+  }
+}
+
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
   gap: 12px;
 }
+
 .project-card {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid #f0f0f0;
-  border-radius: 8px;
-  background: #fff;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
+  transition: box-shadow var(--dur-base) var(--ease-std), border-color var(--dur-base) var(--ease-std);
 }
+
+.project-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
 .card-heading {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
+
 .avatar {
   flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
-  color: #fff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  background: var(--accent-weak);
+  color: var(--accent);
 }
+
+.avatar.tone-pass {
+  background: var(--pass-weak);
+  color: var(--pass);
+}
+
+.avatar.tone-warn {
+  background: var(--warn-weak);
+  color: var(--warn);
+}
+
+.avatar.tone-info {
+  background: var(--info-weak);
+  color: var(--info);
+}
+
+.avatar.tone-fail {
+  background: var(--fail-weak);
+  color: var(--fail);
+}
+
 .card-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--font-size-md);
+  font-weight: 600;
 }
+
 .card-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 8px;
 }
+
+.card-actions--manage {
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+
 .card-actions :deep(.ant-btn) {
   max-width: 100%;
   height: auto;
   white-space: normal;
   text-align: start;
 }
+
 .pane-empty {
-  color: #999;
-  font-size: 13px;
-  padding: 8px 0;
+  padding: 24px 16px;
 }
+
+.loading-line {
+  margin: 0;
+  padding: 8px 4px;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.empty-icon {
+  font-size: 22px;
+  color: var(--text-subtle);
+}
+
 .group-select {
   width: 100%;
 }
-.form-gap {
-  margin-top: 8px;
-}
-.form-error {
-  margin-top: 8px;
-  color: #cf1322;
-  font-size: 12px;
-}
+
 .modal-api-error {
-  margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--font-size-sm);
 }
+
 .delete-hint {
-  margin: 0 0 8px;
-  font-size: 13px;
+  margin: 0;
+  font-size: var(--font-size-md);
+  color: var(--text-secondary);
 }
-</style>
 
-<style scoped src="../styles/admin-controls.css"></style>
+.org-view > .project-agents {
+  margin-top: 24px;
+}
 
-<style scoped>
-.org-toolbar,.org-toolbar-actions { flex-wrap: wrap; gap: 10px; }
-.org-title { font-size: 21px; }.org-panes { display: grid; grid-template-columns: minmax(220px,300px) minmax(0,1fr); }
-.org-groups { box-sizing: border-box; width: auto; background: var(--subtle); border-color: var(--border); }
-.group-row { flex-wrap: wrap; gap: 6px; }.group-row:hover { background: var(--panel); }.group-row.active { background: var(--active-weak); }
-button.group-name { text-align: left; background: transparent; border-color: transparent; padding: 4px; min-width: 100px; }
-.group-actions { margin-left: auto; }.group-row.active .group-name { color: var(--accent); font-weight: 600; }
-.cards { grid-template-columns: repeat(auto-fill,minmax(min(290px,100%),1fr)); }.project-card { border-color: var(--border); padding: 16px; gap: 14px; }
-.card-name { font-weight: 600; }.card-actions { gap: 8px; }.pane-title { overflow-wrap: anywhere; }
-.org-view > .project-agents { margin-top: 24px; }
-@media(max-width:1000px){.org-panes{grid-template-columns:1fr}.org-groups{max-height:260px;overflow:auto}}
+@media (max-width: 1000px) {
+  .org-panes {
+    grid-template-columns: 1fr;
+  }
+
+  .org-groups {
+    max-height: 260px;
+    overflow: auto;
+  }
+}
 </style>

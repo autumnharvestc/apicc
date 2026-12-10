@@ -222,7 +222,8 @@
     "confirmedWaiting":"Save confirmed; other attempts are still settling. The original operation remains locked.", "confirmedReload":"Save confirmed. Explicitly reload and compare the current policy; an old response does not overwrite the current view.",
     "policyTitle":"Layered sync policy", "accessTitle":"Synchronization", "loading":"Loading current authority and policy…", "clientEditor":"Maintain source URLs, Git refs, schedules and diff decisions in the client project.", "parameter":"Parameter", "default":"Default", "saved":"Saved at this scope", "parent":"Workspace saved constraints", "effective":"Effective", "source":"Effective source", "range":"Allowed range", "ceiling":"Deployment ceiling (read only)", "draft":"Draft", "inherit":"Inherited (not explicitly saved)", "explicit":"Explicitly saved", "notApplicable":"Not applicable", "noEffective":"No effective value", "invalidState":"Invalid policy", "notConfigured":"No additional ceiling", "keep":"Keep current value", "inheritAction":"Restore inheritance", "pendingReset":"Pending removal of this override", "version":"Version", "workspaceRevision":"Workspace version", "nextCheck":"Changes apply to the next check admission. Started checks retain their fixed policy.", "deploymentReadOnly":"Deployment constraints are read only and configured by the server administrator", "wire":"RPC envelope limit", "reserve":"Envelope reserve", "retentionHint":"History entry limits apply per source. Large content follows retention windows and protected references; total content bytes remain subject to project/global storage quotas. Permanent lightweight receipts support idempotent reconciliation and do not retain large content forever. Git disk thresholds are sampled, not a guarantee of zero overshoot.", "draftHint":"Empty drafts keep the current value. Restoring inheritance requires an explicit save. Base units must remain integers; the server rechecks parent, deployment and budget constraints.", "readOnly":"Current authority permits reading policy only.", "save":"Save changes explicitly", "reload":"Reload and compare the draft", "retryOriginal":"Retry the original policy operation", "units":{"milliseconds":"seconds","bytes":"MiB","days":"days","count":"items"}, "sources":{"default":"Default","workspace":"Workspace","project":"Project","deployment":"Deployment"},
     "fields":{"connectTimeoutMs":"Connection deadline","urlDeadlineMs":"URL check deadline","gitDeadlineMs":"Git check deadline","maxAttempts":"Total attempts","maxSourceBytes":"Source text byte limit","maxCompareInputBytes":"Comparison input byte limit","maxCompareOutputBytes":"Comparison output byte limit","maxNormalizeDepth":"Maximum normalization depth","maxNormalizeNodes":"Maximum normalization nodes","gitDiskThresholdBytes":"Sampled Git disk threshold","projectConcurrency":"Project concurrency","hostConcurrency":"Host concurrency","candidateTtlMs":"Candidate retention deadline","historyRetentionDays":"History large content retention","historyMaxEntries":"History entries (per source)"},
-    "errors":{"SYNC_POLICY_INVALID":"Saved values conflict with the current parent, deployment or budget constraints. Repair them before starting new checks; no effective policy is available while invalid.","SYNC_POLICY_REVISION_CHANGED":"The version changed. The draft is preserved. Reload, compare and explicitly save again.","forbidden":"Current permission does not allow this action.","project_forbidden":"Current project permission does not allow this action.","unauthorized":"The session expired. Sign in again.","contentUnreadable":"No project content read permission. Management catalogue access does not grant content access.","number":"Enter a value within the allowed range that converts exactly to integer base units.","unknown":"The save result is unknown. Editing is locked; explicitly retry only the original operation and request.","other":"Loading failed. Reload and check the current session and permission."}
+    "errors":{"SYNC_POLICY_INVALID":"Saved values conflict with the current parent, deployment or budget constraints. Repair them before starting new checks; no effective policy is available while invalid.","SYNC_POLICY_REVISION_CHANGED":"The version changed. The draft is preserved. Reload, compare and explicitly save again.","forbidden":"Current permission does not allow this action.","project_forbidden":"Current project permission does not allow this action.","unauthorized":"The session expired. Sign in again.","contentUnreadable":"No project content read permission. Management catalogue access does not grant content access.","number":"Enter a value within the allowed range that converts exactly to integer base units.","unknown":"The save result is unknown. Editing is locked; explicitly retry only the original operation and request.","other":"Loading failed. Reload and check the current session and permission."},
+    "locked": "Editing locked"
   },
   "collaboration": {
     "accessObservations":"Access observations", "accessObservationStates":{"bounded":"Only finite authenticated public view/download facts within the retention period are retained; this is not a complete access count.","disabled":"Access detail retention is disabled; this does not prove no visits. Management audit remains enabled.","observations-missing":"Public-access observation gaps occurred process-wide since startup and may involve this scope; neither zero visits nor a precise loss count can be inferred."},
@@ -278,9 +279,18 @@
     "policyTitle":"Scheduling policy","version":"Version","workspace":"Workspace","project":"Project","default":"Default","deployment":"Deployment limit","parameter":"Parameter","workspaceExplicit":"Workspace explicit","projectExplicit":"Project explicit","effective":"Effective","source":"Source","inherited":"Inherit parent","applies":"Applies to new admissions; lower quotas do not delete plans or stop started tasks. The minimum interval is checked on create, update and enable. Retention only clears ended details without active references.",
     "units":{"seconds":"seconds","days":"days","count":"items","kib":"KiB (1024 bytes)","percent":"%"},
     "values":{"skip":"Skip","catch-up-one":"Catch up once","queue-one":"Queue once"},
-    "fields":{"maxSchedules":"Schedule limit","minIntervalMs":"Minimum interval","lateToleranceMs":"Late tolerance","misfire":"Misfire policy","catchupWindowMs":"Catch-up lookback","overlap":"Overlap policy","queueTimeoutMs":"Default queue timeout","maxQueueTimeoutMs":"Maximum queue timeout","maxPendingDeliveries":"Pending delivery limit","historyRetentionDays":"Trigger history retention","notificationRetentionDays":"Notification detail retention","requestTimeoutMs":"Total request timeout","retryMinMs":"Minimum retry delay","retryMaxMs":"Maximum retry delay","deliveryTtlMs":"Total delivery lifetime","maxAttempts":"Maximum attempts","jitterRatio":"Retry jitter ratio","maxPayloadBytes":"Payload ceiling","maxResponseBytes":"Response read ceiling"}
+    "fields":{"maxSchedules":"Schedule limit","minIntervalMs":"Minimum interval","lateToleranceMs":"Late tolerance","misfire":"Misfire policy","catchupWindowMs":"Catch-up lookback","overlap":"Overlap policy","queueTimeoutMs":"Default queue timeout","maxQueueTimeoutMs":"Maximum queue timeout","maxPendingDeliveries":"Pending delivery limit","historyRetentionDays":"Trigger history retention","notificationRetentionDays":"Notification detail retention","requestTimeoutMs":"Total request timeout","retryMinMs":"Minimum retry delay","retryMaxMs":"Maximum retry delay","deliveryTtlMs":"Total delivery lifetime","maxAttempts":"Maximum attempts","jitterRatio":"Retry jitter ratio","maxPayloadBytes":"Payload ceiling","maxResponseBytes":"Response read ceiling"},
+    "memberFilter": "Search member name, account or ID",
+    "noFilterMatch": "No matching members. Adjust the search text.",
+    "clearFilter": "Clear filter",
+    "channelSearchPlaceholder": "Search channel name or ID",
+    "clearChannelSearch": "Clear filter",
+    "channelCount": "Showing {shown} of {total} channels",
+    "channelsLoading": "Loading notification channels…",
+    "noChannelResults": "No matching channels",
+    "noChannelResultsHint": "Adjust the keyword or clear the filter."
   },
-  "stressCapacity":{"title":"Current resource occupancy","draining":"Over-limit draining","drainHint":"Blocks new admission only; active jobs are not terminated.","within":"Within limit","dimension":"Resource","quantity":"Used / Limit","state":"Capacity state","dimensions":{"jobs":"Stress jobs","processes":"Execution processes","vus":"VUs","requestConcurrency":"Request concurrency","maxRps":"Request rate","metricMemoryBytes":"Numeric memory"},"units":{"jobs":"jobs","processes":"execution processes","vus":"VUs","requestConcurrency":"requests","maxRps":"requests/s","metricMemoryBytes":"MiB"}},
+  "stressCapacity":{"title":"Current resource occupancy","draining":"Over-limit draining","drainHint":"Blocks new admission only; active jobs are not terminated.","within":"Within limit","dimension":"Resource","quantity":"Used / Limit","state":"Capacity state","dimensions":{"jobs":"Stress jobs","processes":"Execution processes","vus":"VUs","requestConcurrency":"Request concurrency","maxRps":"Request rate","metricMemoryBytes":"Numeric memory"},"units":{"jobs":"jobs","processes":"execution processes","vus":"VUs","requestConcurrency":"requests","maxRps":"requests/s","metricMemoryBytes":"MiB"}, "usage": "Usage" },
   "agents": {
     "stressBudgetHint": "Zero stress job slots pauses new stress tasks. Numeric memory is not an RSS hard limit; policy memory is per execution process and failure samples are per entire task.",
     "allocationLoading": "Reading current allocation. Editing and saving are disabled until it completes.",
@@ -476,8 +486,14 @@
       "caseEvidenceBytes": "Case evidence budget",
       "reportBytes": "Report budget",
       "workflowMetadataBytes": "Workflow metadata budget",
-      "resultRetentionDays": "Result retention"
-    }
+      "resultRetentionDays": "Result retention",
+      "maxAgentConcurrentJobs": "Deployment concurrency ceiling"
+    },
+    "searchPlaceholder": "Search name or ID",
+    "clearSearch": "Clear filter",
+    "resultCount": "Showing {shown} of {total} projects",
+    "noResults": "No matches",
+    "loading": "Loading agent data…"
   },
   "app": {
     "title": "Admin Console"
@@ -486,7 +502,8 @@
     "cancel": "Cancel",
     "leaveUnsaved": "Discard unsaved changes and leave?",
     "leaveUnconfirmed": "The save result is unconfirmed. Read and verify the current state before creating again. Leave this page?",
-    "waitForSave": "Saving. Wait for the result before leaving."
+    "waitForSave": "Saving. Wait for the result before leaving.",
+    "saving": "Saving…"
   },
   "login": {
     "tabLogin": "Sign in",
@@ -503,6 +520,7 @@
     "submitLogin": "Sign in",
     "submitRegister": "Create account",
     "registerOk": "Registered. Sign in to continue",
+    "subtitle": "Sign in to manage workspaces, members and project access",
     "failed": "Request failed"
   },
   "nav": {
@@ -514,7 +532,12 @@
     "members": "Members",
     "acl": "Project ACL",
     "org": "Organization",
-    "users": "Users"
+    "users": "Users",
+    "groupWorkspace": "Workspace",
+    "groupSettings": "Workspace settings",
+    "groupPlatform": "Platform",
+    "currentWorkspace": "Current workspace",
+    "noWorkspace": "No workspace selected"
   },
   "org": {
     "title": "Organization",
@@ -547,7 +570,16 @@
     "confirmDelete": "Delete",
     "emptyGroups": "No groups yet",
     "emptyProjects": "No projects in this group",
-    "error": "Request failed"
+    "error": "Request failed",
+    "subtitle": "Manage groups and projects; readable by all members, while creating, renaming, moving and deleting require OWNER or ADMIN.",
+    "readOnly": "Read-only for your role: creating, renaming, moving and deleting require OWNER or ADMIN.",
+    "loading": "Loading groups and projects…",
+    "searchPlaceholder": "Search project name or ID in the current group",
+    "clearSearch": "Clear filters",
+    "resultCount": "Showing {shown} of {total} projects",
+    "projectCount": "{count} projects",
+    "noResults": "No matching projects",
+    "noResultsHint": "Adjust the keyword or clear the filters."
   },
   "members": {
     "title": "Members",
@@ -565,7 +597,16 @@
     "transferTitle": "Transfer ownership (irreversible)",
     "transferHint": "Making {user} the OWNER will demote you to ADMIN. This cannot be undone. Type \"{name}\" to confirm.",
     "transferConfirm": "Transfer ownership",
-    "error": "Request failed"
+    "error": "Request failed",
+    "subtitle": "Manage workspace members, roles and collaboration capabilities; the OWNER row cannot be re-roled or removed directly.",
+    "colAccess": "Access revision and current role",
+    "filterPlaceholder": "Filter members by display name or username",
+    "clearFilter": "Clear filter",
+    "resultCount": "Showing {shown} of {total} members",
+    "noResults": "No matching members",
+    "noResultsHint": "Adjust the keyword or clear the filters.",
+    "empty": "No members in this workspace yet",
+    "emptyHint": "Use \"Add member\" above to search by username and pick a role."
   },
   "acl": {
     "title": "Project ACL",
@@ -601,7 +642,17 @@
     "deleteHint": "Deleting removes the workspace together with all of its content and cannot be undone. Type \"{name}\" to confirm.",
     "deleteNamePlaceholder": "Type the workspace name to confirm",
     "deleteConfirm": "Delete workspace",
-    "error": "Request failed"
+    "error": "Request failed",
+    "subtitle": "Manage workspaces; select one to open its members, organization and project settings.",
+    "searchPlaceholder": "Search workspace name or ID",
+    "roleAll": "All roles",
+    "clearSearch": "Clear filters",
+    "resultCount": "Showing {shown} of {total} workspaces",
+    "noResults": "No matching workspaces",
+    "noResultsHint": "Adjust the keyword or clear the filters.",
+    "empty": "No workspaces yet",
+    "emptyHint": "Create the first workspace to manage members, groups and projects.",
+    "selectHint": "Select a workspace by clicking its name; its management entries then appear in the sidebar."
   },
   "users": {
     "title": "Users",
@@ -623,6 +674,16 @@
     "newPassword": "New password (min 8 characters)",
     "submitCreate": "Create",
     "submitReset": "Reset",
-    "error": "Request failed"
+    "error": "Request failed",
+    "subtitle": "Manage platform accounts: create, reset password, disable and enable.",
+    "searchPlaceholder": "Search username or display name",
+    "roleAll": "All roles",
+    "statusAll": "All statuses",
+    "clearSearch": "Clear filters",
+    "resultCount": "Showing {shown} of {total} accounts",
+    "noResults": "No matching accounts",
+    "noResultsHint": "Adjust the keyword or clear the filters.",
+    "empty": "No accounts yet",
+    "emptyHint": "Create the first account to reset its password and disable or enable it here."
   }
 }

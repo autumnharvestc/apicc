@@ -1,16 +1,15 @@
 <script setup lang="ts">
 /**
- * 用户管理视图（任务 5，超管专属）：a-table 清单（username/displayName/平台角色 a-tag 色分/状态
- * a-tag/createdAt + 操作列：重置密码、停用|启用）；创建 a-modal（username/password/displayName，
- * 本地校验同注册口径——用户名 3-32 [a-zA-Z0-9_-]、密码 ≥8、显示名称 1-32 非空白，client 校验为
- * 第二道防线；api 错误在 Modal 内就近呈现、失败不关窗）；重置密码受控 a-modal（newPassword ≥8，
- * 成功关窗）。停用/启用为行内直接动作（成功后清单自动刷新——disabled 状态随行切换按钮；api 错误
- * 走页顶 error 通道）。错误通道按呈现面拆分（workspaces store 先例）：error=清单/行内动作、
- * actionError=弹窗内。组件内零工厂调用：users 经路由 props 注入。
+ * 用户管理视图（front-rebuild 表现层重做，超管专属）：页面骨架 = 标题 + 描述 + 主动作（新建账号）
+ * → 筛选条（用户名/显示名称搜索 + 平台角色 + 状态筛选，无筛选时清除按钮禁用）→ 清单表格（用户名等宽、
+ * 角色与状态胶囊、创建时间完整值、行内动作悬停/聚焦才出现）→ 计数。业务行为与请求契约不变：挂载拉清单；
+ * 创建 a-modal（本地校验同注册口径）；重置密码受控 a-modal；停用/启用为行内直接动作。错误通道按呈现面
+ * 拆分：error=清单/行内动作、actionError=弹窗内。组件内零工厂调用：users 经路由 props 注入。
  */
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { Alert as AAlert, Button as AButton, Input as AInput, Modal as AModal, Table as ATable, Tag as ATag } from "ant-design-vue";
+import { Alert as AAlert, Button as AButton, Input as AInput, Modal as AModal, Table as ATable } from "ant-design-vue";
+import { CheckCircleOutlined, CloseCircleOutlined, InboxOutlined, KeyOutlined, PlusOutlined, SearchOutlined, StopOutlined } from "@ant-design/icons-vue";
 import type { AdminAccount } from "../api/contract.js";
 import type { UsersStore } from "../stores/users.js";
 import { validNewPassword } from '../api/password.js';
@@ -26,14 +25,36 @@ onMounted(() => {
 const columns = computed(() => [
   { title: t("users.colUsername"), dataIndex: "username", key: "username" },
   { title: t("users.colDisplayName"), dataIndex: "displayName", key: "displayName" },
-  { title: t("users.colRole"), dataIndex: "role", key: "role" },
-  { title: t("users.colStatus"), key: "status" },
-  { title: t("users.colCreatedAt"), dataIndex: "createdAt", key: "createdAt" },
-  { title: t("users.colActions"), key: "actions" },
+  { title: t("users.colRole"), dataIndex: "role", key: "role", width: 200 },
+  { title: t("users.colStatus"), key: "status", width: 110 },
+  { title: t("users.colCreatedAt"), dataIndex: "createdAt", key: "createdAt", width: 220 },
+  { title: t("users.colActions"), key: "actions", width: 240, align: "right" as const },
 ]);
 
-/** a-tag 色分（显示本地化说明和原枚举代码，提交值不变）。 */
-const ROLE_COLORS: Record<string, string> = { SUPERADMIN: "red", USER: "geekblue" };
+// —— 筛选（纯展示层：不发请求、不改 store；空值时清除按钮禁用）——
+const keyword = ref("");
+const roleFilter = ref<"" | "SUPERADMIN" | "USER">("");
+const statusFilter = ref<"" | "active" | "disabled">("");
+const ROLE_FILTERS: Array<"SUPERADMIN" | "USER"> = ["SUPERADMIN", "USER"];
+const filtering = computed(() => keyword.value.trim() !== "" || roleFilter.value !== "" || statusFilter.value !== "");
+const filteredItems = computed(() => {
+  const q = keyword.value.trim().toLowerCase();
+  return props.users.items.filter((row) => {
+    if (roleFilter.value !== "" && row.role !== roleFilter.value) return false;
+    if (statusFilter.value === "active" && row.disabled) return false;
+    if (statusFilter.value === "disabled" && !row.disabled) return false;
+    if (q !== "" && !row.username.toLowerCase().includes(q) && !row.displayName.toLowerCase().includes(q)) return false;
+    return true;
+  });
+});
+function clearFilters(): void {
+  keyword.value = "";
+  roleFilter.value = "";
+  statusFilter.value = "";
+}
+
+/** 平台角色胶囊配色（纯展示；提交值与判定仍用原枚举）。 */
+const ROLE_PILL: Record<string, string> = { SUPERADMIN: "pill-accent", USER: "" };
 
 // —— 创建账号（a-modal，本地校验同注册口径）——
 const createOpen = ref(false);
@@ -104,15 +125,23 @@ async function onReset(): Promise<void> {
 
 <template>
   <div class="admin-page users-view" data-testid="users-view">
-    <div class="users-toolbar">
-      <h2 class="users-title">{{ t("users.title") }}</h2>
-      <a-button type="primary" data-testid="users-create" @click="openCreate">{{ t("users.create") }}</a-button>
+    <div class="page-head">
+      <div class="page-head-text">
+        <h2 class="page-title">{{ t("users.title") }}</h2>
+        <p class="page-sub">{{ t("users.subtitle") }}</p>
+      </div>
+      <div class="page-actions">
+        <a-button type="primary" data-testid="users-create" @click="openCreate">
+          <template #icon><PlusOutlined /></template>
+          {{ t("users.create") }}
+        </a-button>
+      </div>
     </div>
 
     <!-- api 错误通道（清单/行内动作共享 store.error；弹窗内另有就近呈现） -->
     <a-alert
       v-if="users.error"
-      class="users-api-error"
+      class="page-alert"
       type="error"
       show-icon
       :message="t('users.error')"
@@ -120,31 +149,83 @@ async function onReset(): Promise<void> {
       data-testid="users-error"
     />
 
+    <div class="filter-bar">
+      <a-input
+        v-model:value="keyword"
+        class="filter-search"
+        :placeholder="t('users.searchPlaceholder')"
+        :aria-label="t('users.searchPlaceholder')"
+        data-testid="users-search"
+      >
+        <template #prefix><SearchOutlined class="filter-icon" /></template>
+      </a-input>
+      <label class="filter-select">
+        <span class="filter-label">{{ t("users.colRole") }}</span>
+        <select v-model="roleFilter" :aria-label="t('users.colRole')" data-testid="users-role-filter">
+          <option value="">{{ t("users.roleAll") }}</option>
+          <option v-for="role in ROLE_FILTERS" :key="role" :value="role">{{ roleLabel(role) }}</option>
+        </select>
+      </label>
+      <label class="filter-select">
+        <span class="filter-label">{{ t("users.colStatus") }}</span>
+        <select v-model="statusFilter" :aria-label="t('users.colStatus')" data-testid="users-status-filter">
+          <option value="">{{ t("users.statusAll") }}</option>
+          <option value="active">{{ t("users.statusActive") }}</option>
+          <option value="disabled">{{ t("users.statusDisabled") }}</option>
+        </select>
+      </label>
+      <button type="button" class="filter-clear" :disabled="!filtering" data-testid="users-filter-clear" @click="clearFilters">
+        <CloseCircleOutlined />
+        <span>{{ t("users.clearSearch") }}</span>
+      </button>
+      <span class="filter-count num">{{ t("users.resultCount", { shown: filteredItems.length, total: users.items.length }) }}</span>
+    </div>
+
     <a-table
       :columns="columns"
-      :data-source="users.items"
+      :data-source="filteredItems"
       row-key="id"
       :pagination="false"
-      :scroll="{x:900}"
+      :scroll="{ x: 900 }"
       :loading="users.loading"
       data-testid="users-table"
     >
+      <template #emptyText>
+        <div class="empty-state">
+          <InboxOutlined class="empty-icon" aria-hidden="true" />
+          <div class="empty-title">{{ filtering ? t("users.noResults") : t("users.empty") }}</div>
+          <div class="empty-desc">{{ filtering ? t("users.noResultsHint") : t("users.emptyHint") }}</div>
+          <a-button v-if="filtering" @click="clearFilters">{{ t("users.clearSearch") }}</a-button>
+          <a-button v-else @click="openCreate">{{ t("users.create") }}</a-button>
+        </div>
+      </template>
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'role'">
-          <a-tag :color="ROLE_COLORS[record.role as string]">{{ roleLabel(record.role) }}</a-tag>
+        <template v-if="column.key === 'username'">
+          <span class="mono" :title="record.username">{{ record.username }}</span>
+        </template>
+        <template v-else-if="column.key === 'displayName'">
+          <span class="cell-text" :title="record.displayName">{{ record.displayName }}</span>
+        </template>
+        <template v-else-if="column.key === 'role'">
+          <span class="pill" :class="ROLE_PILL[record.role as string]">{{ roleLabel(record.role) }}</span>
         </template>
         <template v-else-if="column.key === 'status'">
-          <a-tag v-if="record.disabled" color="red">{{ t("users.statusDisabled") }}</a-tag>
-          <a-tag v-else color="green">{{ t("users.statusActive") }}</a-tag>
+          <span class="pill" :class="record.disabled ? 'pill-fail' : 'pill-pass'">
+            {{ record.disabled ? t("users.statusDisabled") : t("users.statusActive") }}
+          </span>
+        </template>
+        <template v-else-if="column.key === 'createdAt'">
+          <span class="mono num" :title="record.createdAt">{{ record.createdAt }}</span>
         </template>
         <template v-else-if="column.key === 'actions'">
-          <div class="row-actions">
+          <div class="row-actions row-actions--reveal">
             <a-button
               size="small"
               :loading="users.busyId === record.id"
               :data-testid="`user-reset-${record.id}`"
               @click="openReset(record as AdminAccount)"
             >
+              <template #icon><KeyOutlined /></template>
               {{ t("users.resetPassword") }}
             </a-button>
             <a-button
@@ -155,6 +236,7 @@ async function onReset(): Promise<void> {
               :data-testid="`user-disable-${record.id}`"
               @click="props.users.setDisabled(record.id, true)"
             >
+              <template #icon><StopOutlined /></template>
               {{ t("users.disable") }}
             </a-button>
             <a-button
@@ -164,6 +246,7 @@ async function onReset(): Promise<void> {
               :data-testid="`user-enable-${record.id}`"
               @click="props.users.setDisabled(record.id, false)"
             >
+              <template #icon><CheckCircleOutlined /></template>
               {{ t("users.enable") }}
             </a-button>
           </div>
@@ -173,36 +256,45 @@ async function onReset(): Promise<void> {
 
     <!-- 创建账号 -->
     <a-modal centered :style="{maxWidth: 'calc(100vw - 24px)'}" :body-style="{maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto'}" v-if="createOpen" :open="createOpen" :title="t('users.createTitle')" data-testid="users-create-modal" @cancel="createOpen = false">
-      <a-input
-        v-model:value="createUsername"
-        data-testid="users-form-username"
-        :placeholder="t('login.username')"
-        @press-enter="onCreate"
-      />
-      <a-input
-        v-model:value="createPassword"
-        class="form-gap"
-        data-testid="users-form-password"
-        :placeholder="t('login.password')"
-        @press-enter="onCreate"
-      />
-      <a-input
-        v-model:value="createDisplayName"
-        class="form-gap"
-        data-testid="users-form-display"
-        :placeholder="t('login.displayName')"
-        @press-enter="onCreate"
-      />
-      <div v-if="createError" class="form-error" data-testid="users-form-error">{{ createError }}</div>
-      <a-alert
-        v-if="users.actionError"
-        class="modal-api-error"
-        type="error"
-        show-icon
-        :message="t('users.error')"
-        :description="users.actionError"
-        data-testid="users-form-api-error"
-      />
+      <div class="form-stack">
+        <label class="form-field">
+          <span class="form-label">{{ t("login.username") }}</span>
+          <a-input
+            v-model:value="createUsername"
+            data-testid="users-form-username"
+            :placeholder="t('login.username')"
+            @press-enter="onCreate"
+          />
+        </label>
+        <label class="form-field">
+          <span class="form-label">{{ t("login.password") }}</span>
+          <a-input
+            v-model:value="createPassword"
+            data-testid="users-form-password"
+            :placeholder="t('login.password')"
+            @press-enter="onCreate"
+          />
+        </label>
+        <label class="form-field">
+          <span class="form-label">{{ t("login.displayName") }}</span>
+          <a-input
+            v-model:value="createDisplayName"
+            data-testid="users-form-display"
+            :placeholder="t('login.displayName')"
+            @press-enter="onCreate"
+          />
+        </label>
+        <div v-if="createError" class="form-error" data-testid="users-form-error">{{ createError }}</div>
+        <a-alert
+          v-if="users.actionError"
+          class="modal-api-error"
+          type="error"
+          show-icon
+          :message="t('users.error')"
+          :description="users.actionError"
+          data-testid="users-form-api-error"
+        />
+      </div>
       <template #footer>
         <a-button data-testid="users-form-cancel" @click="createOpen = false">{{ t("common.cancel") }}</a-button>
         <a-button type="primary" :loading="users.submitting" data-testid="users-form-save" @click="onCreate">
@@ -213,23 +305,28 @@ async function onReset(): Promise<void> {
 
     <!-- 重置密码（受控） -->
     <a-modal centered :style="{maxWidth: 'calc(100vw - 24px)'}" :body-style="{maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto'}" v-if="resetTarget !== null" :open="true" :title="t('users.resetTitle', { user: resetTarget.displayName })" data-testid="users-reset-modal" @cancel="cancelReset">
-      <p class="reset-hint" data-testid="users-reset-hint">{{ t("users.resetHint", { user: resetTarget.username }) }}</p>
-      <a-input
-        v-model:value="resetPassword"
-        data-testid="users-reset-password"
-        :placeholder="t('users.newPassword')"
-        @press-enter="onReset"
-      />
-      <div v-if="resetError" class="form-error" data-testid="users-reset-error">{{ resetError }}</div>
-      <a-alert
-        v-if="users.actionError"
-        class="modal-api-error"
-        type="error"
-        show-icon
-        :message="t('users.error')"
-        :description="users.actionError"
-        data-testid="users-reset-api-error"
-      />
+      <div class="form-stack">
+        <p class="reset-hint" data-testid="users-reset-hint">{{ t("users.resetHint", { user: resetTarget.username }) }}</p>
+        <label class="form-field">
+          <span class="form-label">{{ t("users.newPassword") }}</span>
+          <a-input
+            v-model:value="resetPassword"
+            data-testid="users-reset-password"
+            :placeholder="t('users.newPassword')"
+            @press-enter="onReset"
+          />
+        </label>
+        <div v-if="resetError" class="form-error" data-testid="users-reset-error">{{ resetError }}</div>
+        <a-alert
+          v-if="users.actionError"
+          class="modal-api-error"
+          type="error"
+          show-icon
+          :message="t('users.error')"
+          :description="users.actionError"
+          data-testid="users-reset-api-error"
+        />
+      </div>
       <template #footer>
         <a-button data-testid="users-reset-cancel" @click="cancelReset">{{ t("common.cancel") }}</a-button>
         <a-button
@@ -245,45 +342,112 @@ async function onReset(): Promise<void> {
   </div>
 </template>
 
-<style scoped>
-.users-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.users-title {
-  margin: 0;
-  font-size: 16px;
-}
-.users-api-error {
-  margin-bottom: 16px;
-}
-.row-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.form-gap {
-  margin-top: 8px;
-}
-.form-error {
-  margin-top: 8px;
-  color: #cf1322;
-  font-size: 12px;
-}
-.modal-api-error {
-  margin-top: 8px;
-  font-size: 12px;
-}
-.reset-hint {
-  margin: 0 0 8px;
-  font-size: 13px;
-}
-</style>
-
 <style scoped src="../styles/admin-controls.css"></style>
 
 <style scoped>
-.users-toolbar{flex-wrap:wrap;gap:12px}.users-title{font-size:21px}.row-actions{flex-wrap:wrap}.users-view :deep(th){white-space:nowrap}.users-view :deep(td){overflow-wrap:anywhere}
+.page-head-text {
+  min-width: 0;
+}
+
+.page-alert {
+  margin-bottom: 12px;
+}
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.filter-search {
+  width: min(280px, 100%);
+}
+
+.filter-icon {
+  color: var(--text-subtle);
+}
+
+.filter-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.filter-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.filter-select select {
+  min-width: 150px;
+}
+
+.filter-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-count {
+  margin-left: auto;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.users-view :deep(.ant-table-wrapper) {
+  min-width: 0;
+}
+
+.users-view :deep(.ant-table-thead > tr > th) {
+  white-space: nowrap;
+}
+
+.users-view :deep(.ant-table-tbody > tr > td) {
+  padding: 5px 14px;
+}
+
+.cell-text {
+  display: block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-actions--reveal {
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-std);
+}
+
+:deep(.ant-table-tbody > tr:hover) .row-actions--reveal,
+:deep(.ant-table-tbody > tr:focus-within) .row-actions--reveal {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .row-actions--reveal {
+    opacity: 1;
+  }
+}
+
+.empty-icon {
+  font-size: 22px;
+  color: var(--text-subtle);
+}
+
+.modal-api-error {
+  font-size: var(--font-size-sm);
+}
+
+.reset-hint {
+  margin: 0;
+  font-size: var(--font-size-md);
+  color: var(--text-secondary);
+}
 </style>

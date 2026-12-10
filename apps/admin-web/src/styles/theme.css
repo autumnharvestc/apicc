@@ -1,19 +1,263 @@
-/* F8 visual foundation. Native business forms are migrated page by page. */
+/* ==========================================================================
+   apicc 管理控制台设计令牌（front-rebuild）
+   与桌面客户端同一套调色板与语义：靛蓝强调、灰画布 + 白卡片、细阴影。
+   旧变量名（--bg / --panel / --subtle / --border / --text / --text-muted /
+   --accent / --active-weak）全部保留并重新映射，存量视图无需改引用。
+   控制台只提供亮色主题，令牌按亮色取值。
+   ========================================================================== */
+
 :root {
-  --bg: #ffffff;
-  --panel: #f4f6f9;
-  --subtle: #f8fafc;
-  --border: #e1e7ef;
-  --text: #192538;
-  --text-muted: #617089;
-  --accent: #315fe9;
-  --active-weak: #edf2ff;
-  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color-scheme: light;
+
+  /* —— 调色板：中性 —— */
+  --neutral-0: #ffffff;
+  --neutral-25: #fcfcfd;
+  --neutral-50: #f7f8fa;
+  --neutral-100: #eff1f5;
+  --neutral-200: #e3e6ec;
+  --neutral-300: #cdd2db;
+  --neutral-400: #97a0b0;
+  --neutral-500: #667085;
+  --neutral-600: #4a5465;
+  --neutral-700: #333c4c;
+  --neutral-800: #1e2633;
+  --neutral-900: #121821;
+
+  /* —— 调色板：品牌 —— */
+  --brand-50: #eef1ff;
+  --brand-100: #e1e6ff;
+  --brand-200: #c8d0ff;
+  --brand-300: #a5b1fd;
+  --brand-400: #8290fb;
+  --brand-500: #6370f6;
+  --brand-600: #4b55e6;
+  --brand-700: #3b42c2;
+
+  /* —— 调色板：语义 —— */
+  --green-50: #e8f7ee;
+  --green-100: #cfefdc;
+  --green-600: #0c8040;
+  --red-50: #fdeeed;
+  --red-100: #fbd9d7;
+  --red-600: #c9302f;
+  --amber-50: #fef5e3;
+  --amber-100: #fde7bd;
+  --amber-600: #c47a05;
+  --amber-700: #9a5f05;
+  --blue-50: #eaf1ff;
+  --blue-100: #d3e1ff;
+  --blue-600: #2f4fc0;
+
+  /* —— 语义：表面与描边 —— */
+  --bg: var(--neutral-0);
+  --panel: var(--neutral-50);
+  --subtle: var(--neutral-50);
+  --sunken: var(--neutral-100);
+  --border: var(--neutral-200);
+  --border-strong: var(--neutral-300);
+  --divider: var(--neutral-100);
+
+  /* —— 语义：文字 —— */
+  --text: var(--neutral-900);
+  --text-secondary: var(--neutral-600);
+  --text-muted: var(--neutral-500);
+  --text-subtle: var(--neutral-400);
+
+  /* —— 语义：强调与状态 —— */
+  --accent: var(--brand-600);
+  --accent-hover: var(--brand-700);
+  --accent-weak: var(--brand-50);
+  --accent-border: var(--brand-200);
+  --on-accent: #ffffff;
+  --active-weak: var(--brand-50);
+  --hover: rgb(18 24 33 / 4.5%);
+  --active: rgb(18 24 33 / 8%);
+  --focus-ring: rgb(75 85 230 / 20%);
+  --control-bg: var(--neutral-0);
+  --pass: var(--green-600);
+  --pass-weak: var(--green-50);
+  --pass-border: var(--green-100);
+  --fail: var(--red-600);
+  --fail-weak: var(--red-50);
+  --fail-border: var(--red-100);
+  --warn: var(--amber-700);
+  --warn-weak: var(--amber-50);
+  --warn-border: var(--amber-100);
+  --info: var(--blue-600);
+  --info-weak: var(--blue-50);
+  --info-border: var(--blue-100);
+
+  /* —— 形状 —— */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 999px;
+  --control-radius: var(--radius-sm);
+
+  /* —— 阴影 —— */
+  --shadow-xs: 0 1px 2px rgb(18 24 33 / 5%);
+  --shadow-sm: 0 1px 2px rgb(18 24 33 / 6%), 0 2px 6px rgb(18 24 33 / 4%);
+  --shadow-md: 0 4px 12px -2px rgb(18 24 33 / 10%), 0 2px 4px -2px rgb(18 24 33 / 6%);
+  --shadow-lg: 0 16px 40px -8px rgb(18 24 33 / 18%), 0 4px 12px -4px rgb(18 24 33 / 8%);
+
+  /* —— 字体 —— */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", "SF Mono", Consolas, "Liberation Mono", "Noto Sans Mono CJK SC", monospace;
+  --ui-font: var(--font-sans);
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-md: 13px;
+  --font-size-lg: 15px;
+  --font-size-xl: 18px;
+  --font-size-2xl: 22px;
+
+  /* —— 尺寸与动效 —— */
+  --control-height: 32px;
+  --row-height: 34px;
+  --ease-std: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 110ms;
+  --dur-base: 180ms;
 }
-body { margin: 0; background: var(--panel); color: var(--text); font-family: var(--ui-font); }
+
+body {
+  margin: 0;
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--ui-font);
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--brand-100);
+  color: var(--text);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--neutral-300) transparent;
+}
+
 :where(button, input, select, textarea, summary, a[href]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-body { font-size: 13px; line-height: 1.5; }
+:where(h1, h2, h3, h4) {
+  color: var(--text);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+:where(code, kbd, pre, samp) {
+  font-family: var(--font-mono);
+}
+
+/* —— Ant Design 对齐（只做与令牌一致的微调，不改组件结构） —— */
+.ant-btn {
+  font-weight: 500;
+}
+
+.ant-btn-primary {
+  box-shadow: 0 1px 2px rgb(59 66 194 / 28%);
+}
+
+.ant-btn-default {
+  box-shadow: var(--shadow-xs);
+}
+
+.ant-btn-sm {
+  font-size: var(--font-size-sm);
+}
+
+.ant-input,
+.ant-input-affix-wrapper,
+.ant-select-selector,
+.ant-picker {
+  border-radius: var(--control-radius);
+}
+
+.ant-modal .ant-modal-content {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.ant-modal .ant-modal-header {
+  margin-bottom: 16px;
+}
+
+.ant-modal .ant-modal-title {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+}
+
+.ant-card {
+  border-radius: var(--radius-lg);
+  border-color: var(--border);
+}
+
+.ant-card .ant-card-head {
+  border-bottom-color: var(--divider);
+}
+
+.ant-card .ant-card-head-title {
+  font-weight: 600;
+}
+
+.ant-tag {
+  border-radius: var(--radius-full);
+}
+
+.ant-alert {
+  border-radius: var(--radius-md);
+}
+
+.ant-empty-description {
+  color: var(--text-muted);
+}
+
+.ant-pagination .ant-pagination-item {
+  border-radius: var(--radius-sm);
+}
+
+.ant-menu-inline .ant-menu-item {
+  border-radius: var(--radius-sm);
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th {
+  background: var(--subtle);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  padding: 10px 14px;
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th::before {
+  display: none;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr:hover > td {
+  background: var(--hover);
+}
+
+.ant-table-wrapper .ant-table-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

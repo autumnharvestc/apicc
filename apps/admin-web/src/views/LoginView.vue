@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { validNewPassword } from '../api/password.js';
 /**
- * 登录/注册视图（M4-A 任务 2，规格 D5①/D8）：a-card 居中 + 登录/注册 a-tabs。
+ * 登录/注册视图（front-rebuild 重做表现层）：品牌头 + 登录/注册 a-tabs。
  * 本地校验先行（裁定 D：登录=必填；注册=用户名 3-32 [a-zA-Z0-9_-]、密码 ≥8、显示名称
  * 1-32 非空白——对齐契约 AdminRegisterInputSchema，client 校验为第二道防线），本地校验
  * 错误走 formError 直呈表单、不经 store.error 通道；api 失败经 session.error 上屏（a-alert）。
@@ -13,6 +13,7 @@ import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { Alert as AAlert, Button as AButton, Card as ACard, Input as AInput, Tabs as ATabs } from "ant-design-vue";
+import { ApiOutlined } from "@ant-design/icons-vue";
 import type { SessionStore } from "../stores/session.js";
 
 const ATabPane = ATabs.TabPane;
@@ -96,24 +97,35 @@ async function onRegister() {
 
 <template>
   <div class="login-page">
-    <a-card class="login-card" :title="t('app.title')" data-testid="login-card">
+    <a-card class="login-card" data-testid="login-card">
+      <template #title>
+        <div class="login-brand">
+          <span class="login-mark" aria-hidden="true"><ApiOutlined /></span>
+          <span class="login-title">{{ t("app.title") }}</span>
+        </div>
+      </template>
+      <p class="login-sub">{{ t("login.subtitle") }}</p>
       <a-tabs v-model:active-key="mode">
         <a-tab-pane key="login">
           <template #tab><span data-testid="login-tab">{{ t("login.tabLogin") }}</span></template>
           <div class="auth-form" data-testid="login-form">
-            <a-input
-              v-model:value="username"
-              data-testid="login-username"
-              :placeholder="t('login.username')"
-              @press-enter="onLogin"
-            />
-            <a-input
-              v-model:value="password"
-              data-testid="login-password"
-              type="password"
-              :placeholder="t('login.password')"
-              @press-enter="onLogin"
-            />
+            <label class="auth-field">
+              <span class="auth-label">{{ t("login.username") }}</span>
+              <a-input
+                v-model:value="username"
+                data-testid="login-username"
+                @press-enter="onLogin"
+              />
+            </label>
+            <label class="auth-field">
+              <span class="auth-label">{{ t("login.password") }}</span>
+              <a-input
+                v-model:value="password"
+                data-testid="login-password"
+                type="password"
+                @press-enter="onLogin"
+              />
+            </label>
             <a-button type="primary" block :loading="session.submitting" data-testid="login-submit" @click="onLogin">
               {{ t("login.submitLogin") }}
             </a-button>
@@ -122,15 +134,23 @@ async function onRegister() {
         <a-tab-pane v-if="allowRegistration" key="register">
           <template #tab><span data-testid="register-tab">{{ t("login.tabRegister") }}</span></template>
           <div class="auth-form" data-testid="register-form">
-            <a-input v-model:value="username" data-testid="register-username" :placeholder="t('login.username')" />
-            <a-input v-model:value="displayName" data-testid="register-display-name" :placeholder="t('login.displayName')" />
-            <a-input
-              v-model:value="password"
-              data-testid="register-password"
-              type="password"
-              :placeholder="t('login.password')"
-              @press-enter="onRegister"
-            />
+            <label class="auth-field">
+              <span class="auth-label">{{ t("login.username") }}</span>
+              <a-input v-model:value="username" data-testid="register-username" />
+            </label>
+            <label class="auth-field">
+              <span class="auth-label">{{ t("login.displayName") }}</span>
+              <a-input v-model:value="displayName" data-testid="register-display-name" />
+            </label>
+            <label class="auth-field">
+              <span class="auth-label">{{ t("login.password") }}</span>
+              <a-input
+                v-model:value="password"
+                data-testid="register-password"
+                type="password"
+                @press-enter="onRegister"
+              />
+            </label>
             <a-button type="primary" block :loading="session.submitting" data-testid="register-submit" @click="onRegister">
               {{ t("login.submitRegister") }}
             </a-button>
@@ -159,33 +179,128 @@ async function onRegister() {
   display: flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
+  padding: 24px;
+  background: linear-gradient(180deg, var(--accent-weak) 0%, var(--panel) 360px);
 }
+
 .login-card {
-  width: 360px;
+  width: min(400px, 100%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
 }
+
+.login-card :deep(.ant-card-head) {
+  border-bottom: 0;
+  padding: 24px 24px 0;
+  min-height: 0;
+}
+
+.login-card :deep(.ant-card-body) {
+  padding: 12px 24px 24px;
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.login-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 16px;
+}
+
+.login-title {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+}
+
+.login-sub {
+  margin: 0 0 12px;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.login-card :deep(.ant-tabs-nav::before) {
+  border-bottom: 0;
+}
+
+.login-card :deep(.ant-tabs-tab) {
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  color: var(--text-muted);
+}
+
+.login-card :deep(.ant-tabs-tab:hover) {
+  color: var(--text);
+}
+
+.login-card :deep(.ant-tabs-tab-active) {
+  background: var(--accent-weak);
+}
+
+.login-card :deep(.ant-tabs-tab-active .ant-tabs-tab-btn) {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.login-card :deep(.ant-tabs-ink-bar) {
+  display: none;
+}
+
+.login-card :deep(.ant-tabs-tab + .ant-tabs-tab) {
+  margin-left: 4px;
+}
+
 .auth-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
+
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.auth-label {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
 .notice {
   margin-top: 12px;
-  color: #389e0d;
-  font-size: 12px;
+  color: var(--pass);
+  font-size: var(--font-size-sm);
 }
+
 .form-error {
   margin-top: 12px;
-  color: #cf1322;
-  font-size: 12px;
+  color: var(--fail);
+  font-size: var(--font-size-sm);
 }
+
 .api-error {
   margin-top: 12px;
-  font-size: 12px;
+  font-size: var(--font-size-sm);
 }
-</style>
 
-<style scoped>
-.login-page{box-sizing:border-box;padding:24px;background:radial-gradient(ellipse at top,#eaf0ff,transparent 65%),var(--panel)}
-.login-card{width:min(400px,100%);border:1px solid var(--border);border-radius:14px;box-shadow:0 16px 48px #1925380d}.auth-form{gap:16px}
-@media(max-height:500px){.login-page{align-items:flex-start}}
+@media (max-height: 500px) {
+  .login-page {
+    align-items: flex-start;
+  }
+}
 </style>
