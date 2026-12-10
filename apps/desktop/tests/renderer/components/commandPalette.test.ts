@@ -3,7 +3,8 @@
 import { describe, expect, it, beforeAll, afterEach } from "vitest";
 import { mount, enableAutoUnmount } from "@vue/test-utils";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
-import CommandPalette, { type PaletteCommand } from "../../../src/renderer/src/components/CommandPalette.vue";
+import CommandPalette from "../../../src/renderer/src/components/CommandPalette.vue";
+import type { PaletteCommand } from "../../../src/renderer/src/components/commandPalette.js";
 
 beforeAll(() => { localStorage.setItem("apicc.locale", "zh-CN"); });
 enableAutoUnmount(afterEach);

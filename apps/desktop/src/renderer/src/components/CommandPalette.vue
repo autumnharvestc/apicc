@@ -1,20 +1,8 @@
-<script lang="ts">
-/** 命令面板条目：由组合根按当前上下文生成，组件只负责过滤、键盘导航与执行。 */
-export interface PaletteCommand {
-  id: string;
-  label: string;
-  group: string;
-  hint?: string;
-  shortcut?: string;
-  keywords?: string;
-  disabled?: boolean;
-}
-</script>
-
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { SearchOutlined } from "@ant-design/icons-vue";
+import type { PaletteCommand } from "./commandPalette.js";
 
 const props = defineProps<{ open: boolean; commands: PaletteCommand[] }>();
 const emit = defineEmits<{ close: []; run: [id: string] }>();
