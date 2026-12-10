@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
@@ -14,8 +14,18 @@ import TestSidebar from "../../../src/renderer/src/components/TestSidebar.vue";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";
 enableAutoUnmount(afterEach);
 
+/** testingCenter() 每次调用都在临时目录建真实工作区夹具：用例结束后删除（只删临时目录内的路径）。 */
+const testingCenterRoots: string[] = [];
+afterEach(() => {
+  for (const root of testingCenterRoots.splice(0)) {
+    if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error("Unsafe fixture cleanup");
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
+});
+
 async function testingCenter(stressClient?: NonNullable<Parameters<typeof createMemoryApi>[0]>["stressClient"]) {
   const root = mkdtempSync(join(tmpdir(), "apicc-testing-center-"));
+  testingCenterRoots.push(root);
   const api = createMemoryApi({ root, stressClient });
   const fixture = await contractAssetFixture(api, root);
   const confirmDiscard = vi.fn(() => true);

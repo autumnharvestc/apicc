@@ -14,6 +14,9 @@
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { legacyStressRun } from "../../helpers/legacyStress.js";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { reactive } from "vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
@@ -47,7 +50,7 @@ import type { ApiccApi, RunSummaryDTO, StressRunInput, StressRunOutput, StressRu
 import type { ApiLocator, ProjectLocator, WorkflowLocator } from "../../../src/shared/locations.js";
 import type { LocalGroupTreeNodeDTO, TreeNodeDTO } from "../../../src/shared/tree-dto.js";
 
-const stressStoreRoot = "C:/apicc-stress-store-tests";
+const stressStoreRoot = join(tmpdir(), "apicc-stress-store-tests");
 const stressStoreLocator: ApiLocator = {
   workspaceId: "00000000-0000-4000-8000-000000000021",
   groupId: "00000000-0000-4000-8000-000000000022",
@@ -83,6 +86,15 @@ beforeAll(() => {
 
 // a-modal 传送门内容随组件卸载移除：每条用例后自动卸载，防止跨用例 body 残留。
 enableAutoUnmount(afterEach);
+
+/** mountStress 注入 root 后 seedWorkspace 会在该路径落盘真实工作区夹具：改用临时目录，并在用例结束后删除（只删临时目录内的路径）。 */
+const stressFixtureRoots: string[] = [];
+afterEach(() => {
+  for (const root of stressFixtureRoots.splice(0)) {
+    if (!resolve(root).startsWith(resolve(tmpdir()) + sep)) throw new Error("Unsafe fixture cleanup");
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
+});
 
 /** body 作用域查询：a-modal（ConfirmDialog）传送门渲染在 document.body（见文件头说明）。 */
 function bodyFind(testid: string): DOMWrapper<Element> | null {
@@ -2363,7 +2375,8 @@ function makeReport(overrides: Partial<StressReport> = {}): StressReport {
  * cases/envs 按「props 直接传列表」契约下发。种子：两用例（冒烟 + 第二用例）与环境 dev。
  */
 async function mountStress(props: Record<string, unknown> = {}, storeDeps: { trustOrigin?: (locator: ProjectLocator, origin: string) => Promise<void> } = {}) {
-  const root = `C:/apicc-stress-${randomUUID()}`;
+  const root = mkdtempSync(join(tmpdir(), "apicc-stress-"));
+  stressFixtureRoots.push(root);
   const api = createMemoryApi({ root });
   api.seedWorkspace();
   await api.wsOpen(root);

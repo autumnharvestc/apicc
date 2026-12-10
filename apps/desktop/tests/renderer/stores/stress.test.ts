@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { legacyStressRun } from "../../helpers/legacyStress.js";
 import type { LegacyStressRunInput, StressRunError } from "../../../src/shared/types.js";
 import { createStressStore } from "../../../src/renderer/src/stores/stress.js";
@@ -9,7 +11,7 @@ import { StressPlanSchema } from "@apicc/core/schema";
 import { createStressRunInvoker, type StressProgressDTO, type StressRunResult } from "../../../src/shared/types.js";
 import { stressV2Report } from "../../helpers/stressV2.js";
 
-const root = "C:/apicc-task10b-stress";
+const root = join(tmpdir(), "apicc-task10b-stress");
 const apiLocator: ApiLocator = {
   workspaceId: "00000000-0000-4000-8000-000000000001",
   groupId: "00000000-0000-4000-8000-000000000002",

@@ -187,10 +187,16 @@ export const ONLINE_SEED_PROJECT_ID = "300";
  */
 type MemoryManagedClient = ProtocolClient & { close(): Promise<void> };
 
+/** 默认临时根登记到全局表（含种子落盘进度），由测试层 setup 在每个测试文件结束后统一清理（tests/setup-memory-temp-roots.ts）。 */
+type OwnedTempRoot = { root: string; readonly pending: Promise<unknown> | null };
+const ownedTempRoots: OwnedTempRoot[] = ((globalThis as { __apiccMemoryTempRoots?: OwnedTempRoot[] }).__apiccMemoryTempRoots ??= []);
+
 export function createMemoryApi(options?: { root?: string; stressClient?: MemoryManagedClient; storage?: StorageAdapter; secretStore?: SecretStore }): ApiccApi & { seedWorkspace(): void; problems: LoadProblem[]; setImportPreviewCandidate(token: string, project: ContractProject): void; importApplyCalls: ReadonlyArray<{ mode: "project"; groupId: string; name: string } | { mode: "module"; projectId: string; name: string }>; designExportCalls: ReadonlyArray<{ file: string; content: string }>; aiSaveConfigCalls: ReadonlyArray<AiSaveConfigInput> } {
   // 默认每实例独立临时目录（?? 短路：注入 options.root 时不会创建临时目录），
   // 避免固定共享路径的多实例互相污染与并行测试并发写。
-  let root = options?.root ?? mkdtempSync(join(tmpdir(), "apicc-memory-"));
+  const owned: OwnedTempRoot | null = options?.root ? null : { root: mkdtempSync(join(tmpdir(), "apicc-memory-")), get pending() { return pendingSeed; } };
+  if (owned) ownedTempRoots.push(owned);
+  let root = options?.root ?? owned!.root;
   let openedRoot: string | null = null;
   const session = createSession({ storage: options?.storage });
   let seeded = false;

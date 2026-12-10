@@ -92,7 +92,7 @@ beforeAll(async () => {
     }),
   });
   window.localStorage.setItem("apicc.locale", "zh-CN");
-  root = `C:/apicc-task10b-${randomUUID()}`;
+  root = join(tmpdir(), `apicc-task10b-${randomUUID()}`);
   fixture = await contractAssetEditorFixture(undefined, root);
 });
 
@@ -107,7 +107,7 @@ afterEach(() => {
 
 describe("Contract asset editor", () => {
   it("R7 restores the saved absence of a parameter value after typing and clearing", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-r7-parameter-baseline-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-r7-parameter-baseline-${randomUUID()}`));
     const imported = await current.api.apiGet(current.apiLocator);
     const request = imported.api.contract.request;
     const binding = request.query[0];
@@ -126,7 +126,7 @@ describe("Contract asset editor", () => {
   });
 
   it("R7 restores absent values by binding identity in Debug and Design and advances each successful save baseline", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-r7-parameter-saves-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-r7-parameter-saves-${randomUUID()}`));
     const imported = await current.api.apiGet(current.apiLocator);
     const request = imported.api.contract.request;
     const parameter = current.components.find((item) => item.kind === "parameter");
@@ -195,7 +195,7 @@ describe("Contract asset editor", () => {
   });
 
   it("saves a request-only draft from the dedicated editor action", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-task5-request-draft-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-task5-request-draft-${randomUUID()}`));
     const editor = await createEditor(current);
     const debug = useDebugStore(current.api, editor, () => ({ root: current.root, readOnly: false }));
     const wrapper = await mountRequestEditor(editor, current, undefined, debug);
@@ -249,7 +249,7 @@ describe("Contract asset editor", () => {
   });
 
   it("edits inline parameter schema and required at all four locations and persists them", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-task10b-parameters-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-task10b-parameters-${randomUUID()}`));
     const editor = await createEditor(current);
     const wrapper = await mountRequestEditor(editor, current);
     const request = editor.api!.contract.request;
@@ -300,7 +300,7 @@ describe("Contract asset editor", () => {
   });
 
   it("removes urlencoded fields and creates and edits a multipart file entry through persistence", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-task10b-form-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-task10b-form-${randomUUID()}`));
     const editor = await createEditor(current);
     const request = editor.api!.contract.request;
     if (request.protocol !== "http") throw new Error("Seed API must use HTTP for form editing");
@@ -348,7 +348,7 @@ describe("Contract asset editor", () => {
   });
 
   it("edits all eight HTTP body variants through controls and saves, closes, and reopens each", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-task10b-eight-bodies-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-task10b-eight-bodies-${randomUUID()}`));
     const editor = await createEditor(current);
     let wrapper = await mountRequestEditor(editor, current);
     const values: Record<string, object> = {
@@ -407,7 +407,7 @@ describe("Contract asset editor", () => {
   });
 
   it("I12: continuous response-header typing keeps stable row identity, focus, and saved values across reorder", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-task10b-response-headers-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-task10b-response-headers-${randomUUID()}`));
     const responseAsset = current.components.find((component) => component.kind === "response");
     if (!responseAsset || responseAsset.kind !== "response") throw new Error("Response component fixture missing");
     const responseLocator = { ...current.projectLocator, componentKind: "response" as const, componentId: responseAsset.id };
@@ -528,7 +528,7 @@ describe("Contract asset editor", () => {
   });
 
   it("keeps a referenced response read-only and saves shared response edits only in the asset owner UI", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-task10b-shared-response-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-task10b-shared-response-${randomUUID()}`));
     const responseAsset = current.components.find((component) => component.kind === "response");
     if (!responseAsset || responseAsset.kind !== "response") throw new Error("Response component fixture missing");
     const responseLocator = { ...current.projectLocator, componentKind: "response" as const, componentId: responseAsset.id };
@@ -598,7 +598,7 @@ describe("Contract asset editor", () => {
   });
 
   it("edits boolean and schema-valued additionalProperties and persists the nested schema", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-task10b-additional-schema-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-task10b-additional-schema-${randomUUID()}`));
     const editor = await createEditor(current);
     const request = editor.api!.contract.request;
     if (request.protocol !== "http") throw new Error("Seed API must use HTTP for schema editing");
@@ -727,7 +727,7 @@ describe("Contract asset editor", () => {
   });
 
   it("preserves asset drafts across refresh and blocks an external same-ID replacement until it is acknowledged", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-r7-asset-refresh-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-r7-asset-refresh-${randomUUID()}`));
     const editor = await createEditor(current);
     const wrapper = await mountRequestEditor(editor, current);
     const assets = wrapper.props("assets") as ReturnType<typeof useAssetsStore>;
@@ -757,7 +757,7 @@ describe("Contract asset editor", () => {
   });
 
   it("creates, edits, and reopens models and all four component kinds through the mounted asset manager", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-task10b-assets-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-task10b-assets-${randomUUID()}`));
     const editor = await createEditor(current);
     const wrapper = await mountRequestEditor(editor, current);
     await wrapper.get('[data-testid="assets-panel"] summary').trigger("click");
@@ -1019,7 +1019,7 @@ describe("Contract asset editor", () => {
   });
 
   it("round-trips HTTP, WebSocket, and SOAP drafts through the real editor without losing legal payloads", async () => {
-    const current = await contractAssetEditorFixture(undefined, `C:/apicc-task10b-protocol-reopen-${randomUUID()}`);
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-task10b-protocol-reopen-${randomUUID()}`));
     const editor = await createEditor(current);
     let wrapper = await mountRequestEditor(editor, current);
     const currentRequest = () => editor.api!.contract.request;

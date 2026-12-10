@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";
 import type { ApiccApi } from "../../../src/shared/types.js";
 import type { WorkspaceObservationResult } from "../../../src/shared/workspace-refresh.js";
-import { contractAssetFixture } from "../helpers/contract-assets.js";
+import { contractAssetFixture, CONTRACT_ASSETS_ROOT } from "../helpers/contract-assets.js";
 
 describe("workspace store", () => {
   it("observes a changed project without applying it, and passes the approved revision to refresh", async () => {
@@ -68,7 +68,7 @@ describe("workspace store", () => {
     const store = useWorkspaceStore(api);
     expect(store.opened).toBe(false);
 
-    await store.open("C:/apicc-contract-assets");
+    await store.open(CONTRACT_ASSETS_ROOT);
 
     expect(store.opened).toBe(true);
     expect(store.name).toBe(tree.label);
@@ -87,7 +87,7 @@ describe("workspace store", () => {
     } as ApiccApi;
     const store = useWorkspaceStore(readonlyApi);
 
-    await store.open("C:/apicc-contract-assets");
+    await store.open(CONTRACT_ASSETS_ROOT);
 
     expect(store.problems).toHaveLength(1);
     expect(store.readOnly).toBe(true);
@@ -97,7 +97,7 @@ describe("workspace store", () => {
   it("项目策略保存规范化去重且禁用 origin 优先", async () => {
     const { api, projectLocator, project } = await contractAssetFixture();
     const store = useWorkspaceStore(api);
-    await store.open("C:/apicc-contract-assets");
+    await store.open(CONTRACT_ASSETS_ROOT);
 
     const saved = await store.saveStressPolicy(projectLocator, {
       trustedOrigins: ["HTTPS://Example.COM:443/", "https://example.com"],
@@ -116,7 +116,7 @@ describe("workspace store", () => {
   it("API 所属项目按完整 locator 且恰好唯一：未命中/碰撞均拒绝", async () => {
     const { api, tree, apiLocator, projectLocator } = await contractAssetFixture();
     const store = useWorkspaceStore(api);
-    await store.open("C:/apicc-contract-assets");
+    await store.open(CONTRACT_ASSETS_ROOT);
 
     expect(store.projectLocatorForApi({ ...apiLocator, apiId: "00000000-0000-4000-8000-000000000001" })).toBeNull();
     expect(store.projectLocatorForApi(apiLocator)).toEqual(projectLocator);

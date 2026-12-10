@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ContractWorkspaceSchema, fileStorage } from "@apicc/core";
 import type { CreateComponentInput, CreateModelInput } from "../../../src/shared/types.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
@@ -6,6 +8,10 @@ import type { ApiLocator, ProjectLocator } from "../../../src/shared/locations.j
 import type { LocalApiTreeNodeDTO, LocalCollectionTreeNodeDTO, LocalGroupTreeNodeDTO, LocalProjectTreeNodeDTO, LocalRootTreeNodeDTO } from "../../../src/shared/tree-dto.js";
 
 export type ContractMemoryApi = ReturnType<typeof createMemoryApi>;
+
+/** 夹具逻辑根：仅作路径标识（wsOpen 走内存回退），统一落在临时目录而非盘根，避免任何落盘写到 C:\ 根。 */
+export const CONTRACT_ASSETS_ROOT = join(tmpdir(), "apicc-contract-assets");
+export const CONTRACT_EDITOR_ASSETS_ROOT = join(tmpdir(), "apicc-contract-editor-assets");
 
 export interface ContractAssetFixture {
   api: ContractMemoryApi;
@@ -28,7 +34,7 @@ export interface ContractAssetEditorFixture extends ContractAssetFixture {
 /** Shared legal contract workspace fixture for the renderer memory and store tests. */
 export async function contractAssetFixture(
   api: ContractMemoryApi = createMemoryApi(),
-  root = "C:/apicc-contract-assets",
+  root = CONTRACT_ASSETS_ROOT,
 ): Promise<ContractAssetFixture> {
   api.seedWorkspace();
   await api.wsOpen(root);
@@ -64,7 +70,7 @@ export async function contractAssetFixture(
 /** One integrated editor fixture: two APIs, one model, four typed components, and persisted references. */
 export async function contractAssetEditorFixture(
   api: ContractMemoryApi = createMemoryApi(),
-  root = "C:/apicc-contract-editor-assets",
+  root = CONTRACT_EDITOR_ASSETS_ROOT,
 ): Promise<ContractAssetEditorFixture> {
   const fixture = await contractAssetFixture(api, root);
   const second = await api.nodeCreate({
