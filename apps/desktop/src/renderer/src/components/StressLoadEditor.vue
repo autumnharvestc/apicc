@@ -25,6 +25,10 @@ watch(() => props.plan, (plan) => {
   for (const role of roles) { rows[role] = toRows(plan.lifecycle?.[role]?.inputs); const step = plan.lifecycle?.[role]; maps[role] = Object.entries(step && 'outputs' in step ? step.outputs ?? {} : {}).map(([source, target]) => ({ source, target })); }
 }, { immediate: true });
 const referenceValid = computed(() => (props.plan.target.kind !== 'workflow' || props.workflows.some(w => props.plan.target.kind === 'workflow' && w.id === props.plan.target.workflowId)) && roles.every(role => !props.plan.lifecycle?.[role] || props.workflows.some(w => w.id === props.plan.lifecycle?.[role]?.workflowId)) && (!props.plan.environmentId || props.envs.some(e => e.id === props.plan.environmentId)));
+watch(() => props.plan.target, target => {
+  rows.target = toRows(target.kind === "workflow" ? target.inputs : undefined);
+  delete errors.target;
+});
 const validation = computed(() => StressPlanSchema.safeParse(props.plan));
 const valid = computed(() => validation.value.success && referenceValid.value && !Object.values(errors).some(Boolean));
 watch(valid, value => emit('valid', value), { immediate: true });

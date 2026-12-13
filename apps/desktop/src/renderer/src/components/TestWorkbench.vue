@@ -8,7 +8,7 @@ const props = defineProps<{ pane: Page; online?: boolean; readOnly?: boolean }>(
 defineEmits<{ "update:pane": [page: Page] }>();
 const { t } = useI18n();
 const pages = computed<Page[]>(() => props.online
-  ? ["api-cases", "suites", "datasets", "stress"] : ["api-cases", "scenario", "suites", "datasets"]);
+  ? ["api-cases", "suites", "datasets", "stress"] : ["api-cases", "scenario", "suites", "datasets", "stress"]);
 const labels = { "api-cases": "test.apiCases", scenario: "test.scenarios", suites: "testing.suites", datasets: "testing.datasets", stress: "testPresentation.stressPlan" };
 </script>
 <template>

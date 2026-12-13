@@ -95,6 +95,7 @@ function sessionFor(context: StressContext, locator: ApiLocator): PendingStressC
 export function createStressStore(deps: {
   api: ApiccApi;
   getContext: () => StressContext;
+  projectEnvironment?: () => string | null;
   trustOrigin?: (locator: ProjectLocator, origin: string) => Promise<void>;
 }) {
   const { api } = deps;
@@ -145,6 +146,13 @@ export function createStressStore(deps: {
       planSaveRequest: 0,
     }),
     getters: {
+      unsavedPlans(): Array<{ key: string; name: string }> {
+        const owner = this.planOwner;
+        if (!owner) return [];
+        return Object.entries(this.planDrafts)
+          .filter(([, draft]) => !draft.persisted && ownerKey(draft.root, draft.scope) === ownerKey(owner.root, owner.scope))
+          .map(([key, draft]) => ({ key, name: key === this.planDraftKey ? this.planName : draft.name }));
+      },
       planDirty(): boolean {
         const draft = this.planDrafts[this.planDraftKey];
         return !!this.plan && !!draft && !samePlanValue({ name: this.planName, plan: this.plan }, draft.baseline);
@@ -173,13 +181,22 @@ export function createStressStore(deps: {
         }
         draft = this.planDrafts[key]!;
         draft.name = this.planName; draft.plan = this.plan;
+        for (const [target, previous] of Object.entries(this.planTargetIndex)) {
+          if (previous === key) delete this.planTargetIndex[target];
+        }
         this.planTargetIndex[JSON.stringify([ownerKey(owner.root, owner.scope), stressTargetIdentity(this.plan.target)])] = key;
         return this.planDrafts[key]!;
+      },
+      reopenDraft(key: string) {
+        if (this.running || this.planSaving || this.planDeleting || !this.unsavedPlans.some(item => item.key === key)) return;
+        this.rememberPlan();
+        this.planReadRequest++;
+        this.selectPlanDraft(key);
       },
       selectPlanDraft(key: string) {
         const draft = this.planDrafts[key]; if (!draft) return;
         this.planDraftKey = key; this.plan = draft.plan; this.planName = draft.name; this.savedPlanId = draft.savedId;
-        this.planTargetIndex[JSON.stringify([ownerKey(draft.root, draft.scope), stressTargetIdentity(draft.plan.target)])] = key;
+        this.rememberPlan();
         this.denyPlanTarget();
       },
       newPlan(target?: StressTarget) {
@@ -229,6 +246,18 @@ export function createStressStore(deps: {
         return !!owner && generation === this.generation && !!scope && c.root === owner.root
           && !!this.planOwner && ownerKey(c.root, scope) === ownerKey(owner.root, owner.scope)
           && ownerKey(this.planOwner.root, this.planOwner.scope) === ownerKey(owner.root, owner.scope);
+      },
+      async openLibrary(scope: ProjectLocator, retainedKey = "") {
+        const root = deps.getContext().root;
+        const current = contextScope();
+        if (!root || !current || ownerKey(root, scope) !== ownerKey(root, current)) return;
+        if (!this.planCurrent()) {
+          this.clear();
+          this.planOwner = { root, scope: clone(scope) };
+          const draft = this.planDrafts[retainedKey];
+          if (draft && ownerKey(root, scope) === ownerKey(draft.root, draft.scope)) this.selectPlanDraft(retainedKey);
+        }
+        await this.loadPlans();
       },
       async openWorkbench(scope: ProjectLocator, target: StressTarget) {
         const root = deps.getContext().root;
@@ -354,6 +383,10 @@ export function createStressStore(deps: {
         if (!selected || !owner || !this.planCurrent(owner, generation)) return;
         const plan = StressPlanSchema.parse(clone(retry && this.planConfirmation ? this.planConfirmation.plan : selected));
         this.planReadRequest++;
+        if (!retry && !saved && !plan.environmentId) {
+          const environmentId = deps.projectEnvironment?.();
+          if (environmentId) plan.environmentId = environmentId;
+        }
         if (!retry) this.planConfirmedOrigins = [];
         this.planPendingOrigin = null; this.planConfirmation = null;
         const run: PlanRun = { invocationId: crypto.randomUUID(), root: owner.root, hostRoot: null, scope: clone(owner.scope), target: clone(plan.target), generation, runId: null, hostGeneration: null, cancelled: false, stopping: null };

@@ -13,7 +13,9 @@ import type { StressTarget, StressTargetPolicy, SavedStressPlan } from "@apicc/c
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import { createStressFormDefaults, type createStressStore } from "../stores/stress.js";
 import StressReportView from "./StressReportView.vue";
-import StressLoadEditor from "./StressLoadEditor.vue";
+import StressPlanHeading from './StressPlanHeading.vue';
+import StressPlanConfig from "./StressPlanConfig.vue";
+import { stressKey, type StressChoice } from "../execution/stressTargets.js";
 
 /**
  * 压测面板（M2-D3 任务 2，裁定 B；front-rebuild 表现层重做）：工作台（计划列表 + 配置 / 报告
@@ -28,6 +30,10 @@ const props = defineProps<{
   stress: ReturnType<typeof createStressStore>;
   apiLocator?: ApiLocator | null;
   projectLocator?: ProjectLocator | null;
+  targets?: StressChoice[];
+  catalogReady?: boolean;
+  projectEnvironmentId?: string | null;
+  backPane?: string;
   workflows?: Array<{ id: string; name: string }>;
   cases: Array<{ id: string; name: string }>;
   envs: Array<{ id: string; name: string }>;
@@ -44,11 +50,32 @@ import type { LocalRunRecordTarget } from "../execution/localLaunch.js";
 import { useLaunchMessages } from "../execution/launchMessages.js";
 import { apiSessionKey, projectSessionKey } from "../stores/localIdentity.js";
 import { recordTime } from "../execution/recordMessages.js";
-const emit = defineEmits<{ "open-run-record": [target: LocalRunRecordTarget] }>();
+const emit = defineEmits<{ back: []; cases: []; "open-run-record": [target: LocalRunRecordTarget] }>();
 const launchLabel = useLaunchMessages();
 const { t,te,locale } = useI18n();
 const pane = ref<'configuration' | 'report'>('configuration');
-const filter = ref('');
+const filter = ref("");
+const planSearch = ref("");
+const visiblePlans = computed(() => props.stress.plans.filter(item => item.name.toLocaleLowerCase().includes(planSearch.value.trim().toLocaleLowerCase())));
+const targetAvailable = computed(() => {
+  const target = props.stress.plan?.target;
+  return !props.targets || !!target && props.targets.some(row => stressKey(row.target) === stressKey(target));
+});
+const effectiveEnvironment = computed(() => props.stress.plan?.environmentId ?? props.projectEnvironmentId);
+const environmentMissing = computed(() => !!effectiveEnvironment.value && !props.envs.some(env => env.id === effectiveEnvironment.value));
+function editTarget(target: StressTarget) {
+  if (!props.stress.plan || props.stress.running || props.readOnly) return;
+  props.stress.plan.target = target;
+  props.stress.rememberPlan();
+}
+function editEnvironment(id: string) {
+  if (!props.stress.plan || props.stress.running || props.readOnly) return;
+  if (id) props.stress.plan.environmentId = id;
+  else delete props.stress.plan.environmentId;
+}
+watch(() => props.stress.plan, () => {
+  if (props.stress.planPendingOrigin && !props.stress.planConfirmation?.saved) props.stress.denyPlanTarget();
+}, { deep: true, flush: "sync" });
 const valid = ref(false);
 const workbench = computed(() => !!props.projectLocator && !!props.stress.planOwner);
 const record = computed<LocalRunRecordTarget | undefined>(() => {
@@ -67,7 +94,10 @@ const record = computed<LocalRunRecordTarget | undefined>(() => {
 const history = computed(() => props.stress.history.filter(row => `${row.file} ${row.startedAt}`.toLowerCase().includes(filter.value.toLowerCase())));
 function targetName(target?: StressTarget): string {
   if (!target) return t('stress.workbench.report');
+  const match = props.targets?.find(row => stressKey(row.target) === stressKey(target));
+  if (match) return match.label;
   if (target.kind === 'workflow') return props.workflows?.find(item => item.id === target.workflowId)?.name ?? t('localStressDraft.workflowTarget');
+  if (props.apiLocator?.apiId !== target.apiId || props.apiLocator.collectionId !== target.collectionId) return t("localStressDraft.caseTarget");
   return props.cases.find(item => item.id === target.caseId)?.name ?? t('localStressDraft.caseTarget');
 }
 const targetTitle = computed(() => targetName(props.stress.plan?.target));
@@ -90,7 +120,10 @@ const planStateTone = computed(() => {
 const verdictTone = (verdict?: string) => verdict === 'passed' ? 'ok' : verdict === 'failed' ? 'fail' : verdict === 'incomplete' ? 'warn' : 'muted';
 async function perform(action: () => Promise<unknown>) { try { await action(); } catch (e) { props.reportError(e); } }
 function newPlan() {
-  props.stress.newPlan(); pane.value = 'configuration';
+  if (props.readOnly || props.stress.running || props.stress.planSaving || props.stress.planDeleting) return;
+  const target = targetAvailable.value ? props.stress.plan?.target : undefined;
+  props.stress.newPlan(target ?? props.targets?.[0]?.target);
+  pane.value = "configuration";
 }
 async function removePlan(saved: SavedStressPlan) {
   const owner = props.stress.planOwner;
@@ -177,36 +210,62 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
 
 <template>
   <section v-if="workbench" class="stress-workbench" data-testid="stress-workbench">
-    <header class="workbench-head">
-      <h3>{{ t('stress.workbench.title') }}</h3>
-      <span class="target-name" :title="targetIdentity">{{ targetTitle }}</span>
-      <span class="plan-state" :class="'tone-' + planStateTone" data-testid="stress-plan-state">{{ t(`stress.workbench.state.${stress.planState}`) }}</span>
-    </header>
-    <div class="workbench-body">
-      <aside class="workbench-nav">
-        <div class="nav-title"><span><PlusOutlined class="nav-icon" />{{ t('stress.workbench.plans') }}</span><button class="icon-action" :title="t('stress.workbench.new')" :aria-label="t('stress.workbench.new')" :disabled="stress.running" @click="newPlan">＋</button></div>
-        <div v-for="saved in stress.plans" :key="saved.id" class="nav-row" :class="{selected:saved.id === stress.savedPlanId}"><button class="name-action" :title="saved.name" :disabled="stress.running" @click="perform(async () => { await stress.openPlan(saved.id); pane = 'configuration'; })">{{ saved.name }}</button><button class="icon-action" :data-testid="'stress-plan-delete-' + saved.id" :title="t('stress.workbench.remove')" :aria-label="t('stress.workbench.remove')" :disabled="readOnly || stress.running || stress.planSaving" @click="perform(() => removePlan(saved))">×</button></div>
-        <div class="nav-title"><span><HistoryOutlined class="nav-icon" />{{ t('stress.workbench.results') }}</span><button class="icon-action" :title="t('stress.workbench.refresh')" :aria-label="t('stress.workbench.refresh')" @click="perform(() => stress.loadStressHistory())"><ReloadOutlined class="nav-icon" /></button></div>
-        <p class="history-note">{{ t('stress.workbench.provenHistory') }}</p>
+    <div class="workbench-body stress-layout">
+      <aside class="workbench-nav plan-list">
+        <header class="card-head">
+          <h2>{{ t('testPresentation.stressPlan') }}</h2>
+          <button class="btn-primary" data-testid="stress-plan-new" :disabled="readOnly || stress.running || stress.planSaving || stress.planDeleting || targets?.length === 0" @click="newPlan">
+            <PlusOutlined /> {{ t('testAssets.new') }}
+          </button>
+        </header>
+        <input class="search" v-model="planSearch" :placeholder="t('testAssets.searchPlans')" :aria-label="t('testAssets.searchPlans')" />
+        <p v-if="catalogReady === false" role="status">{{ t('projectTools.loadingAssets') }}</p>
+        <template v-else-if="targets?.length === 0">
+          <p class="empty-reason" data-testid="stress-no-targets">{{ t('onlineStressDraft.noTargets') }}</p>
+          <button type="button" data-testid="stress-to-cases" @click="emit('cases')">{{ t('test.apiCases') }}</button>
+        </template>
+        <div class="plans">
+          <button v-for="draft in stress.unsavedPlans" :key="draft.key" class="plan-row" :aria-current="draft.key === stress.planDraftKey ? 'true' : undefined"
+            :disabled="stress.running || stress.planSaving || stress.planDeleting" @click="stress.reopenDraft(draft.key); pane='configuration'">
+            <span class="plan-name">{{ draft.name || t('stress.workbench.new') }}</span>
+            <span class="save-state">{{ t('localStressDraft.unsaved') }}</span>
+          </button>
+          <div v-for="saved in visiblePlans" :key="saved.id" class="nav-row" :class="{selected:saved.id === stress.savedPlanId}">
+            <button class="name-action" :title="saved.name" :data-plan-id="saved.id" :disabled="stress.running || stress.planDeleting"
+              @click="perform(async () => { await stress.openPlan(saved.id); pane = 'configuration'; })">{{ saved.name }}</button>
+            <button class="icon-action" :data-testid="'stress-plan-delete-' + saved.id" :title="t('stress.workbench.remove')" :aria-label="t('stress.workbench.remove')"
+              :disabled="readOnly || stress.running || stress.planSaving || stress.planDeleting" @click="perform(() => removePlan(saved))">×</button>
+          </div>
+        </div>
+        <div class="nav-title"><span :title="t('stress.workbench.provenHistory')"><HistoryOutlined class="nav-icon" />{{ t('stress.workbench.results') }}</span><button class="icon-action" :title="t('stress.workbench.refresh')" :aria-label="t('stress.workbench.refresh')" @click="perform(() => stress.loadStressHistory())"><ReloadOutlined class="nav-icon" /></button></div>
         <input v-model="filter" class="history-filter" :placeholder="t('stress.workbench.filter')" data-testid="stress-history-filter" />
         <button v-for="row in history" :key="row.file" class="history-action" :class="{selected:row.file === stress.planFile}" :title="row.file" @click="perform(async () => { await stress.openStressReport(row.file); pane = 'report'; })"><span>{{ targetName(row.target) }}</span><small>{{ historyTime(row.startedAt) }} · <span class="mini-pill" :class="'tone-' + verdictTone(row.verdict)">{{ row.verdict ? t('stress.workbench.verdict.' + row.verdict) : t('stress.workbench.notCollected') }}</span> · RPS {{ row.rps === null ? '—' : Math.round(row.rps * 100) / 100 }}</small></button>
       </aside>
-      <div class="workbench-main">
-        <nav class="pane-tabs"><button :class="{selected:pane === 'configuration'}" @click="pane = 'configuration'">{{ t('stress.workbench.configuration') }}</button><button :class="{selected:pane === 'report'}" @click="pane = 'report'">{{ t('stress.workbench.report') }}</button></nav>
+      <div class="workbench-main asset-detail">
+        <nav class="pane-tabs">
+          <button v-if="backPane" type="button" data-testid="test-back-to-cases" @click="emit('back')">‹ {{ t(backPane === 'scenario' ? 'test.scenarios' : backPane === 'datasets' ? 'testing.datasets' : backPane === 'suites' ? 'testing.suites' : 'test.apiCases') }}</button><button :class="{selected:pane === 'configuration'}" @click="pane = 'configuration'">{{ t('stress.workbench.configuration') }}</button><button :class="{selected:pane === 'report'}" @click="pane = 'report'">{{ t('stress.workbench.report') }}</button></nav>
         <div class="workbench-scroll">
           <div v-if="pane === 'configuration' && stress.plan" class="plan-config">
-            <header class="plan-head">
-              <label class="plan-name"><span class="field-label">{{ t('stress.workbench.name') }}</span><input v-model="stress.planName" :disabled="stress.running || stress.planDeleting" maxlength="200" data-testid="stress-plan-name" /></label>
-              <div class="plan-actions">
-                <span class="save-state" role="status">{{ t(stress.planSaving ? 'localStressDraft.saving' : stress.planDirty ? 'localStressDraft.unsaved' : stress.savedPlanId ? 'localStressDraft.saved' : 'localStressDraft.unsaved') }}</span>
-                <button class="action-primary" :disabled="readOnly || stress.running || stress.planSaving || stress.planDeleting || stress.planConflict || !valid || !stress.planName.trim()" data-testid="stress-plan-save" @click="perform(() => stress.savePlan())">{{ t('stress.workbench.save') }}</button>
-                <button :disabled="stress.running || stress.planSaving || stress.planDeleting" data-testid="stress-plan-cancel" @click="stress.discardPlan()">{{ t('localStressDraft.cancel') }}</button>
-              </div>
-            </header>
+            <StressPlanHeading v-model="stress.planName" :dirty="!stress.savedPlanId || stress.planDirty || stress.planConflict"
+              :read-only="readOnly" :disabled="stress.running || stress.planDeleting" :saving="stress.planSaving"
+              :can-save="!stress.planConflict && targetAvailable && valid"
+              @save="perform(() => stress.savePlan())" @cancel="stress.discardPlan()" />
             <p v-if="stress.planConflict" role="alert" class="error">{{ t('localStressDraft.externalChanged') }}</p>
-            <StressLoadEditor :plan="stress.plan" :disabled="stress.running || stress.planDeleting" :workflows="workflows ?? []" :envs="envs" @valid="valid = $event" />
+            <StressPlanConfig :plan="stress.plan" :targets="targets" :environment-id="projectEnvironmentId"
+              :disabled="!!readOnly || stress.running || stress.planDeleting" :workflows="workflows ?? []" :envs="envs"
+              @target="editTarget" @environment="editEnvironment" @valid="valid = $event" />
+            <section class="form-card">
+              <div class="section-heading"><h3>{{ t('testAssets.thisRun') }}</h3></div>
+              <div class="fact-grid">
+                <div class="fact"><span class="fact-label">{{ t('onlineExecution.location') }}</span><strong>{{ t('onlineExecution.local') }}</strong></div>
+                <div class="fact"><span class="fact-label">{{ t('onlineExecution.environment') }}</span><strong>{{ envs.find(env => env.id === effectiveEnvironment)?.name ?? t(environmentMissing ? 'environmentShortcut.unavailable' : 'onlineExecution.baseEnvironment') }}</strong></div>
+              </div>
+            </section>
           </div>
-          <p v-else-if="pane === 'configuration'">{{ t('localStressDraft.pick') }}</p>
+          <div v-else-if="pane === 'configuration'" class="empty-state">
+            <FileTextOutlined /><h2>{{ t('testAssets.pickPlan') }}</h2>
+            <p v-if="stress.plans.length || targets?.length">{{ t(stress.plans.length || readOnly ? 'testAssets.choosePlan' : 'testAssets.newPlanHint') }}</p>
+          </div>
           <template v-else>
             <div class="report-toolbar">
               <div class="baseline-tools">
@@ -242,14 +301,15 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <p v-if="stress.planFile" class="file-line" :title="stress.planFile">{{ stress.planFile }}</p>
           </template>
         </div>
-        <footer class="run-controls">
-          <div class="run-status">
-            <p v-if="stress.running" class="run-hint">{{ t('stress.workbench.progressOnly') }}</p>
-            <p v-if="stress.progress" class="run-progress" data-testid="stress-plan-progress">{{ stress.progress.phase ?? 'preparing' }} / {{ stress.progress.stageId ?? '—' }} · VU {{ stress.progress.activeVus }} · {{ t('stress.workbench.iterations') }} {{ stress.progress.startedIterations }}/{{ stress.progress.completedIterations }} · dropped {{ stress.progress.droppedIterations }}</p>
+        <footer v-if="(pane === 'configuration' && stress.plan) || stress.running || stress.error || (stress.planPendingOrigin && !stress.planConfirmation?.saved)" class="run-controls">
+          <span class="target-name" :title="targetIdentity">{{ targetTitle }}</span>
+          <span class="plan-state" :class="'tone-' + planStateTone" data-testid="stress-plan-state">{{ t('stress.workbench.state.' + stress.planState) }}</span>
+          <div v-if="stress.running" class="run-information">
+            <p v-if="stress.progress" class="run-progress" data-testid="stress-plan-progress">VU {{ stress.progress.activeVus }} · {{ t('stress.workbench.iterations') }} {{ stress.progress.startedIterations }}/{{ stress.progress.completedIterations }} · {{ t('stressPresentation.dropped') }} {{ stress.progress.droppedIterations }}</p>
           </div>
           <div class="run-actions">
-            <button class="action-primary" :disabled="stress.running || stress.planSaving || stress.planDeleting || stress.planConflict || !stress.plan || !valid" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t('stress.start') }}</button>
-            <button class="action-danger" :disabled="!stress.running || stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button>
+            <button class="action-primary" :disabled="stress.running || stress.planSaving || stress.planDeleting || stress.planConflict || !stress.plan || !valid || !targetAvailable || environmentMissing || !!stress.planPendingOrigin" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t('testAssets.startStress') }}</button>
+            <button v-if="stress.running" class="action-danger" :disabled="stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button>
           </div>
           <div v-if="stress.planPendingOrigin && !stress.planConfirmation?.saved" class="target-confirmation"><p>{{ t('stress.targetConfirmation',{origin:stress.planPendingOrigin}) }}</p><p>{{ t('stress.targetConfirmationRisk') }}</p><button :disabled="stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(false))">{{ t('stress.confirmOnce') }}</button><button :disabled="readOnly || stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(true))">{{ t('stress.trustProject') }}</button><button @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button></div>
           <p v-if="stress.error" class="error" role="alert">{{ stress.error }}</p>
@@ -371,24 +431,28 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
   </section>
 </template>
 
+<style scoped src="../styles/testing-assets.css"></style>
+<style scoped src="../styles/stress-plans.css"></style>
 <style scoped>
 .stress-workbench { display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;overflow:hidden!important;font-size:13px; }
-.workbench-head { display:flex;align-items:center;gap:12px;padding:8px 12px;flex:none;border-bottom:1px solid var(--border);background:var(--bg); }
-.workbench-head h3 { margin:0;font-size:14px;font-weight:600;white-space:nowrap; }
-.target-name { flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted); }
+.target-name { flex:1;min-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted); }
 .plan-state { flex:none;display:inline-flex;align-items:center;padding:2px 10px;border-radius:var(--radius-full,999px);font-size:11px;font-weight:600;border:1px solid var(--border);background:var(--subtle);color:var(--text-muted); }
 .plan-state.tone-ok { background:var(--pass-weak);border-color:var(--pass-border);color:var(--pass); }
 .plan-state.tone-fail { background:var(--fail-weak);border-color:var(--fail-border);color:var(--fail); }
 .plan-state.tone-warn { background:var(--warn-weak);border-color:var(--warn-border);color:var(--warn); }
 .plan-state.tone-info { background:var(--info-weak);border-color:var(--info-border);color:var(--info); }
-.workbench-body { display:flex;flex:1;min-height:0;overflow:hidden; }
-.workbench-nav { width:230px;max-width:32%;flex:none;overflow:auto;padding:8px;border-right:1px solid var(--border);background:var(--bg); }
+.workbench-nav { overflow:auto; }
+.workbench-nav > * { flex-shrink:0; }
+.workbench-nav .plans { flex:0 0 auto; }
+.workbench-main.asset-detail { padding:0; gap:0; }
+.workbench-main .pane-tabs { overflow:auto; }
+.pane-tabs button { flex-shrink:0; }
 .nav-title { display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:600;font-size:11px;color:var(--text-muted);text-transform:none;margin:10px 0 4px; }
 .nav-title > span { display:inline-flex;align-items:center;gap:5px; }
 .nav-icon { font-size:12px;color:var(--text-subtle); }
 .nav-row { display:flex;min-width:0;align-items:center;height:30px;border-radius:var(--radius-sm,6px); }
 .nav-row:hover { background:var(--hover); }
-.nav-row.selected { background:var(--accent-weak);box-shadow:inset 3px 0 0 var(--accent); }
+.nav-row.selected { background:var(--accent-weak);border:1px solid var(--accent-border);color:var(--accent);font-weight:600; }
 .name-action { flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;min-width:0;background:transparent;border:0;box-shadow:none;padding:4px 6px;min-height:24px;border-radius:var(--radius-xs,4px); }
 .name-action:hover:not(:disabled) { background:transparent;border:0;color:var(--accent);box-shadow:none; }
 .icon-action { width:26px;height:26px;flex:none;opacity:0;display:inline-flex;align-items:center;justify-content:center;padding:0;min-height:26px;background:transparent;border:1px solid transparent;box-shadow:none;color:var(--text-muted); }
@@ -398,12 +462,11 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
 .history-action:hover { background:var(--hover);border-color:var(--border); }
 .history-action.selected { background:var(--accent-weak);border-color:var(--accent-border);color:var(--accent); }
 .history-action span,.history-action small { display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-.history-action small { font-size:11px;color:var(--text-muted);display:flex;align-items:center;gap:4px; }
-.mini-pill { display:inline-flex;align-items:center;padding:0 6px;border-radius:var(--radius-full,999px);font-size:10px;font-weight:600;background:var(--subtle);border:1px solid var(--border);color:var(--text-muted); }
+.history-action small { font-size:11px;color:var(--text-muted);display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;white-space:normal; }
+.mini-pill { flex:none;display:inline-flex;align-items:center;padding:0 6px;border-radius:var(--radius-full,999px);font-size:10px;font-weight:600;background:var(--subtle);border:1px solid var(--border);color:var(--text-muted); }
 .mini-pill.tone-ok { background:var(--pass-weak);border-color:var(--pass-border);color:var(--pass); }
 .mini-pill.tone-fail { background:var(--fail-weak);border-color:var(--fail-border);color:var(--fail); }
 .mini-pill.tone-warn { background:var(--warn-weak);border-color:var(--warn-border);color:var(--warn); }
-.history-note { margin:4px 0 6px;font-size:11px;color:var(--text-subtle); }
 .history-filter { width:100%;box-sizing:border-box;margin-bottom:6px; }
 .workbench-main { display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden; }
 .pane-tabs { display:flex;gap:4px;flex:none;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--bg); }
@@ -411,11 +474,8 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
 .pane-tabs button:hover:not(:disabled) { background:var(--hover);border-color:transparent;color:var(--text); }
 .pane-tabs button.selected { background:var(--bg);border-color:var(--border);box-shadow:var(--shadow-xs);color:var(--accent);font-weight:600; }
 .workbench-scroll { flex:1;min-height:0;overflow:auto;padding:12px; }
-.plan-config { max-width:760px;display:flex;flex-direction:column;gap:12px; }
-.plan-head { display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap; }
-.plan-name { display:flex;flex-direction:column;gap:4px;flex:1;min-width:200px; }
+.plan-config { min-width:0;display:flex;flex-direction:column;gap:12px; }
 .field-label { font-size:11px;color:var(--text-muted); }
-.plan-actions { display:flex;align-items:center;gap:8px; }
 .save-state { font-size:11px;color:var(--text-muted); }
 .report-toolbar { display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--divider); }
 .baseline-tools { display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap; }
@@ -438,9 +498,8 @@ tbody tr:last-child td { border-bottom:0; }
 .empty-state { display:flex;flex-direction:column;align-items:center;gap:6px;padding:28px 16px;border:1px dashed var(--border);border-radius:var(--radius-lg,12px);color:var(--text-muted); }
 .empty-icon { font-size:22px;color:var(--text-subtle); }
 .empty-state p { margin:0;font-size:12px; }
-.run-controls { flex:none;max-height:35%;overflow:auto;border-top:1px solid var(--border);padding:10px 12px;background:var(--bg);display:flex;flex-direction:column;gap:8px; }
-.run-status { display:flex;flex-direction:column;gap:4px; }
-.run-hint { margin:0;font-size:12px;color:var(--text-muted); }
+.run-controls { flex:none;max-height:35%;overflow:auto;border-top:1px solid var(--border);padding:10px 12px;background:var(--bg);display:flex;flex-wrap:wrap;align-items:center;gap:8px; }
+.run-controls .target-confirmation, .run-controls .error { flex-basis:100%; }
 .run-progress { margin:0;font-size:12px;color:var(--text-secondary);font-variant-numeric:tabular-nums; }
 .run-actions { display:flex;align-items:center;gap:8px; }
 .action-primary { background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:500;min-height:30px;padding:4px 18px; }

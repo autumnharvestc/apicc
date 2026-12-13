@@ -4221,6 +4221,32 @@ describe("App 测试模块装配（M9-D）", () => {
     }
   });
 
+  it("直接打开压测计划：不依赖接口编辑页，同一目标的两个草稿可以分别恢复和取消", async () => {
+    const wrapper = await mountApp();
+    await openLocalDir(wrapper);
+    await wrapper.get('[data-testid="rail-test"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="test-tab-stress"]').trigger("click");
+    const create = '[data-testid="stress-plan-new"]', name = '[data-testid="stress-plan-name"]';
+    await vi.waitFor(() => expect(wrapper.get(create).attributes("disabled")).toBeUndefined());
+    for (const text of ["第一份", "第二份"]) {
+      await wrapper.get(create).trigger("click");
+      await wrapper.get(name).setValue(text);
+    }
+    const first = wrapper.findAll(".plan-row").find(row => row.text().includes("第一份"));
+    expect(first).toBeDefined();
+    await first!.trigger("click");
+    expect(wrapper.get<HTMLInputElement>(name).element.value).toBe("第一份");
+    await wrapper.get('[data-testid="stress-plan-cancel"]').trigger("click");
+    expect(wrapper.find(name).exists()).toBe(false);
+    const second = wrapper.findAll(".plan-row").find(row => row.text().includes("第二份"));
+    expect(second).toBeDefined();
+    await second!.trigger("click");
+    expect(wrapper.get<HTMLInputElement>(name).element.value).toBe("第二份");
+    await wrapper.get('[data-testid="stress-plan-cancel"]').trigger("click");
+    expect(wrapper.find(name).exists()).toBe(false);
+  });
+
   it("用例行「压测」：内嵌 StressPanel 渲染并绑定当前接口（apiId/cases/envs 预选该用例）", async () => {
     failingApi.nodeCreate = realNodeCreate;
     try {

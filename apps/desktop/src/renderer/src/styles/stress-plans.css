@@ -1,0 +1,50 @@
+.stress-layout { padding: 0; box-sizing: border-box; min-height: 0; min-width: 0; display: grid; grid-template-columns: minmax(200px, 26%) minmax(0, 1fr); gap: 12px; overflow: hidden; height: 100%; }
+.plan-list { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 8px; padding: 12px 14px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow-xs); }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card-head h2 { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
+.plan-list .search { width: 100%; }
+.plans { overflow: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
+.plan-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 8px; text-align: start; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; overflow: hidden; }
+.plan-row:hover { background: var(--hover); }
+.plan-row[aria-current] { background: var(--accent-weak); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
+.plan-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.list-empty { margin: 0; padding: 8px 2px; font-size: var(--font-size-sm); }
+.asset-detail { overflow: auto; min-height: 0; }
+.asset-detail > * { flex-shrink: 0; }
+.asset-detail > .empty-state { flex: 1; }
+.asset-heading h2 { margin: 0; }
+.form-card { display: flex; flex-direction: column; gap: 10px; }
+.section-heading h3 { margin: 0; font-size: var(--font-size-sm); font-weight: 600; color: var(--text); }
+.field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px 16px; align-items: start; }
+.field-grid > .field-error { grid-column: 1 / -1; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field-label { color: var(--text-muted); font-size: var(--font-size-sm); }
+.field input, .field select { width: 100%; max-width: 100%; min-width: 0; }
+.field-error { margin: 0; color: var(--fail); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.fact-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 8px 16px; }
+.fact { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--subtle); }
+.fact-label { color: var(--text-muted); font-size: var(--font-size-sm); }
+.fact strong { font-weight: 600; overflow-wrap: anywhere; }
+.run-actions { display: flex; gap: 8px; align-items: center; margin-top: 2px; flex-wrap: wrap; }
+.run-status { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--divider); padding-top: 10px; }
+.admission { margin: 0; }
+.admission .table-scroll { max-height: 220px; }
+.admission p { margin: 4px 0; font-size: var(--font-size-sm); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+.btn-primary:disabled { background: var(--accent); border-color: var(--accent); color: var(--on-accent); opacity: .5; }
+.btn-secondary { background: var(--control-bg); }
+.btn-danger { color: var(--fail); border-color: var(--fail-border); background: var(--fail-weak); }
+.btn-danger:hover:not(:disabled) { color: var(--fail); border-color: var(--fail); background: var(--fail-weak); }
+.empty-state { border: 0; background: transparent; }
+.empty-state .anticon { font-size: 30px; color: var(--text-subtle); }
+@container (max-width: 650px) { .stress-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 38%) minmax(0, 1fr); } }
+
+.stress-layout { min-width: 0; min-height: 0; flex: 1; }
+.plan-list .search { min-width: 0; box-sizing: border-box; }
+.plan-row { flex-shrink: 0; }
+.plan-list .plans:empty { flex: none; }
+.plan-list .empty-reason { font-size: var(--font-size-sm); color: var(--text-muted); }
+.stress-layout .asset-heading { flex-wrap: wrap; }
+.stress-layout .asset-heading h2 { overflow-wrap: anywhere; }
+.stress-layout .run-actions { flex-wrap: wrap; }

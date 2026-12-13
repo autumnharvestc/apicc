@@ -13,11 +13,12 @@ import OnlineExecutionDetails from '../../../src/renderer/src/components/online/
 import OnlineExecutionPanel from '../../../src/renderer/src/components/online/OnlineExecutionPanel.vue';
 import { defaultAgentConfig,defaultPolicyConfig,ProjectExecutionAgentsSchema } from '@apicc/execution/contract';
 enableAutoUnmount(afterEach);
-function panelFixture(port: Parameters<typeof createOnlineExecutionStore>[0]) {
+function panelFixture(port: Parameters<typeof createOnlineExecutionStore>[0], empty = false) {
   const store = createOnlineExecutionStore(port);
   const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
   project.workflows = [{ id: '00000000-0000-4000-8000-000000000091', name: 'Scenario', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
   project.stressPlans = [{ formatVersion: 1, id: 'saved', name: 'Saved scenario', updatedAt: 0, plan: StressPlanSchema.parse({ formatVersion: 1, target: { kind: 'workflow', workflowId: project.workflows[0]!.id }, load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 1 } }) }];
+  if (empty) { project.workflows = []; project.collections = []; project.stressPlans = []; }
   const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
   store.activate(context); store.setVisible(true); store.project = project; store.saved = JSON.stringify(project);
   store.view = { project, problems: [], assets: { ...context.scope, format: 'contract-files-v1', contractProjectId: project.id, version: '1', manifestHash: 'a'.repeat(64), files: [] } };
@@ -25,6 +26,50 @@ function panelFixture(port: Parameters<typeof createOnlineExecutionStore>[0]) {
   return { store, i18n, view: mount(OnlineStressPanel, { props: { execution: store }, global: { plugins: [i18n] } }) };
 }
 describe('online stress plan entry', () => {
+  it('explains an empty project and offers a path to case creation without sending anything', async () => {
+    const f = panelFixture({ onlineExecution: async () => { throw Error('unexpected request'); } }, true);
+    try {
+      await flushPromises();
+      expect(f.view.get('[data-testid="online-stress-new"]').attributes('disabled')).toBeDefined();
+      expect(f.view.get('[data-testid="stress-no-targets"]').text()).toBe(f.i18n.global.t('onlineStressDraft.noTargets'));
+      await f.view.get('[data-testid="stress-to-cases"]').trigger('click');
+      expect(f.view.emitted('cases')).toHaveLength(1);
+    } finally { f.store.setVisible(false); }
+  });
+
+  it('cancels a saved edit or a new plan and clears target authorization', async () => {
+    const f = panelFixture({ onlineExecution: async () => { throw Error('unexpected request'); } });
+    try {
+      await f.view.get('[data-plan-id="saved"]').trigger('click');
+      await f.view.get('[data-testid="online-stress-origins"]').setValue('http://127.0.0.1:8123');
+      await f.view.get('[data-testid="online-stress-confirm"]').trigger('click');
+      await f.view.get('.basic-load input').setValue('2');
+      await f.view.get('[data-testid="online-stress-cancel"]').trigger('click');
+      expect(f.view.get<HTMLInputElement>('.basic-load input').element.value).toBe('1');
+      expect(f.store.stressConfirmedOrigins).toEqual([]);
+      expect(f.view.get<HTMLInputElement>('[data-testid="online-stress-origins"]').element.value).toBe('');
+      await f.view.get('[data-testid="online-stress-new"]').trigger('click');
+      await f.view.get('[data-testid="online-stress-cancel"]').trigger('click');
+      expect(f.view.find('[data-testid="online-stress-run"]').exists()).toBe(false);
+      expect(f.store.project!.stressPlans).toHaveLength(1);
+    } finally { f.store.setVisible(false); }
+  });
+
+  it('presents local cancellation as a status with no IPC exception text', async () => {
+    const f = panelFixture({ onlineExecution: async () => {
+      throw new Error("Error invoking remote method 'online:execution': Error: local-run-cancelled");
+    } });
+    try {
+      await f.view.get('[data-plan-id="saved"]').trigger('click');
+      await f.view.get('[data-testid="online-stress-origins"]').setValue('http://127.0.0.1:8123');
+      await f.view.get('[data-testid="online-stress-confirm"]').trigger('click');
+      await f.view.get('[data-testid="online-stress-run"]').trigger('click');
+      await flushPromises();
+      expect(f.view.findAll('[role="status"]').filter(el => el.text() === f.i18n.global.t('runRecords.cancelledLocal'))).toHaveLength(1);
+      expect(f.view.text()).not.toContain('local-run-cancelled');
+    } finally { f.store.setVisible(false); }
+  });
+
   it('audit repair keeps post-submit edits dirty after the save receipt and saves them on the next submission', async () => {
     let finish!: () => void;
     const gate = new Promise<void>(done => { finish = done; });
@@ -36,8 +81,6 @@ describe('online stress plan entry', () => {
     } });
     try {
       await f.view.get('[data-plan-id="saved"]').trigger('click');
-      await f.view.get('[data-testid="stress-plan-more"]').trigger('click'); await flushPromises();
-      await new DOMWrapper(document.body).findAll('[data-menu-owner="stress-plan-more"] [role="menuitem"]').find(item => item.text() === f.i18n.global.t('testAssets.editName'))!.trigger('click');
       const name = f.view.get<HTMLInputElement>('[data-testid="online-stress-name"]');
       await name.setValue('Submitted name');
       await f.view.get('[data-testid="online-stress-save"]').trigger('click'); await flushPromises();

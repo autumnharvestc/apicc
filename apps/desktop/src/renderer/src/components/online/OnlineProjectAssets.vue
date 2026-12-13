@@ -53,10 +53,12 @@ async function changeTestPage(page: TestingPane | "stress") {
   const owner = position.value;
   if (pane.value === "stress" && stressPanel.value?.confirmLeave() === false) return;
   if ((pane.value === "datasets" || pane.value === "suites") && !await props.adapter.testing.leave()) return;
-  if (owner === position.value) pane.value = page === "api-cases" ? "cases" : page;
+  if (owner !== position.value) return;
+  if (pane.value === "stress" && stressPanel.value?.dirtyStressPlanId) stressPanel.value.cancelPlan();
+  pane.value = page === "api-cases" ? "cases" : page;
 }
 const selectedApi = computed({ get: () => position.value.onlineCaseApi, set: value => { position.value.onlineCaseApi = value; } });
-const stressVisited = ref(false);
+const stressVisited = ref(pane.value === "stress");
 const stressShortcut = ref<StressTarget>();
 const stressPanel = ref<InstanceType<typeof OnlineStressPanel>>();
 const assetsPanel = ref<InstanceType<typeof ProjectAssetsPanel>>();
@@ -123,6 +125,7 @@ function issueText(code: string) {
   const session = onlineSessionErrorKey(code);
   if (session) return t(session);
   const reason = code.split("Error: ").at(-1)?.trim() ?? code;
+  if (reason === "local-run-cancelled") return t("runRecords.cancelledLocal");
   const [key, ...context] = reason.split(/[:\s]+/);
   const translation = key === "invalid-core-output" ? "onlineExecution.invalidOutput" : `onlineExecution.reasons.${key}`;
   return te(translation) ? [t(translation), ...context].join(" ") : code;
@@ -627,13 +630,13 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             :external-case-run="externalCaseRun" :open-external-record="openCaseRecord"
             :case-available="caseAvailable" :case-unavailable="caseUnavailable" :interface-loading="!!pendingApi" :external-run="runCase" :external-run-issue="businessRunIssue" :stress-disabled="readOnly || adapter.editor.dirty || execution.running"
             :external-suite-preview="suitePreview" :external-suite-run="suiteRun" :suite-environment-id="execution.environmentId" :suggest-cases="ai ? () => ai!.fetchSuggestions() : undefined" @stress="stressCase" />
-          <OnlineStressPanel ref="stressPanel" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @record="id => action(() => showBusinessRecord(id))" />
+          <OnlineStressPanel ref="stressPanel" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @cases="changeTestPage('api-cases')" @record="id => action(() => showBusinessRecord(id))" />
         </TestWorkbench>
         <div v-if="['wf','test'].includes(moduleView) && businessSubmission && !caseReceipt" class="toolbar" role="status">
           <span v-if="businessSubmission.pending" class="pill pill-warn">{{ t('projectWorkbench.waiting') }}</span>
           <button class="ghost" @click="action(() => showBusinessRecord(businessSubmission!.runId))">{{ t("projectWorkbench.viewRun") }}</button>
         </div>
-        <p v-if="['wf','test'].includes(moduleView) && execution.error" class="feedback" role="alert">{{ issueText(execution.error) }}</p>
+        <p v-if="['wf','test'].includes(moduleView) && execution.error && !(moduleView === 'test' && testPage === 'stress' && stressPanel?.displayedError === execution.error)" class="feedback" role="alert">{{ issueText(execution.error) }}</p>
 
         <a-modal v-if="materialsOpen" :open="materialsOpen" :footer="null" :title="t('onlineExecution.panes.materials')" @cancel="emit('close-materials')">
           <section class="materials">

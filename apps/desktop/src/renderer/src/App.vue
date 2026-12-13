@@ -242,6 +242,7 @@ const workflowDesign = useWorkflowDesignStore(localApi, localContext);
 const stress = createStressStore({
   api: apicc,
   getContext: () => ({ root: workspace.root, locator: editor.locator, projectLocator: !isHome.value && !onlineMode.value ? selectedProjectLocator.value : null }),
+  projectEnvironment: () => projectEnvironmentId.value,
   trustOrigin: (locator, origin) => workspace.trustStressOrigin(locator, origin).then(() => undefined),
 });
 // —— 在线 store（M3-B 任务 2 装配）：同一组合根一次性创建；挂载后对上次激活的服务器
@@ -1103,6 +1104,7 @@ function finishDiskConflictResolution(accepted: boolean) {
 const activeDiskConflict = computed<DiskDraftConflict | null>(() => {
   if (isHome.value || onlineMode.value) return null;
   if (view.value === "wf" && workflowDesign.root === workspace.root) return workflowDesign.diskConflict;
+  if (view.value === "test" && position.value.localStressOpen) return null;
   if (view.value === "test" && (moduleMemory.test.pane === "datasets" || moduleMemory.test.pane === "suites")) return testing.diskConflict;
   if (!editor.activeKey) return null;
   const key = editor.activeKey;
@@ -1626,8 +1628,20 @@ watch(() => JSON.stringify([projectTransitionPending.value, workspace.hasPending
     || (!context && !!testing.diskConflict)) return;
   void testing.activate(context?.root ?? '', !onlineMode.value ? context?.locator ?? null : null, workspace.readOnly, true).catch(reportError);
 });
-async function onTestPane(pane: TestingPane) {
-  if (pane !== moduleMemory.test.pane && !(await testing.leave())) return;
+async function onTestPane(pane: TestingPane | "stress") {
+  const owner = position.value;
+  if (pane === "stress" && testStressOpen.value) return;
+  const intent = ++testStressIntent;
+  if (pane !== moduleMemory.test.pane && !testStressOpen.value && !(await testing.leave())) return;
+  if (owner !== position.value || intent !== testStressIntent || view.value !== "test") return;
+  if (pane === "stress") {
+    const project = selectedProjectLocator.value;
+    if (!project || onlineMode.value) return;
+    testStressOpen.value = true;
+    await openStressLibrary(project);
+    return;
+  }
+  testStressOpen.value = false;
   moduleMemory.test.pane = pane; moduleMemory.touch();
   if ((pane === 'datasets' || pane === 'suites') && testing.current && !testing.dirty) await testing.refresh().catch(reportError);
 }
@@ -2057,7 +2071,43 @@ async function openRelatedOnlineProject(workspaceId: string, projectId: string):
 }
 
 // —— 测试模块（M11）：压测上下文 + 场景清单 + 侧栏选接口载入编辑器 ——
-const testStressOpen = ref(false);
+const testStressOpen = computed({
+  get: () => position.value.localStressOpen,
+  set: open => { position.value.localStressOpen = open; },
+});
+const localStressTargets = computed<import("./execution/stressTargets.js").StressChoice[]>(() => {
+  const project = selectedProjectLocator.value && workspace.findProject(selectedProjectLocator.value);
+  if (!project || !testing.current || !testing.view) return [];
+  const http = new Set<string>();
+  function walk(nodes: LocalTreeNodeDTO[]) {
+    for (const node of nodes) {
+      if (node.kind === "api" && node.protocol === "http") http.add(node.locator.apiId);
+      if (node.kind === "collection" || node.kind === "folder") walk(node.children);
+    }
+  }
+  walk(project.children);
+  return [
+    ...project.workflows.map(row => ({ label: t("stress.workbench.workflow") + " · " + row.name,
+      target: { kind: "workflow" as const, workflowId: row.id } })),
+    ...testing.view.cases.filter(row => http.has(row.locator.apiId)).map(row => ({
+      label: [row.modulePath, row.apiName, row.caseName ?? row.name].filter(Boolean).join(" / "),
+      target: { kind: "case" as const, collectionId: row.locator.collectionId, apiId: row.locator.apiId, caseId: row.caseId },
+    })),
+  ];
+});
+async function openStressLibrary(project: ProjectLocator) {
+  const owner = position.value;
+  try {
+    await Promise.all([stress.openLibrary(project, owner.localStressDraft), testing.refresh()]);
+  } catch (error) { if (owner === position.value) reportError(error); }
+}
+watch(() => stress.planDraftKey, key => {
+  if (stress.planCurrent() && !onlineMode.value && !isHome.value) position.value.localStressDraft = key;
+}, { flush: "sync" });
+watch(projectEnvironmentId, () => {
+  if (!stress.plan?.environmentId && !stress.planConfirmation?.saved) stress.denyPlanTarget();
+});
+
 let testStressIntent = 0;
 const testApiLoad = ref<{ key: string; loading: boolean; error: string }>();
 const testApiTarget = computed(() => {
@@ -2081,13 +2131,16 @@ watch([testApiTarget, view, () => moduleMemory.test.pane], () => {
   if (!target || apiSessionKey(workspace.root, target) !== testApiLoad.value?.key) testApiLoad.value = undefined;
 }, { flush: "sync" });
 watch(() => JSON.stringify([workspace.root, isHome.value, onlineMode.value, selectedProjectLocator.value]), () => {
-  stress.clear(); testStressOpen.value = false;
+  stress.clear();
+  if (testStressOpen.value && !onlineMode.value && !isHome.value && selectedProjectLocator.value) {
+    void openStressLibrary(selectedProjectLocator.value);
+  }
 });
 
 async function onTestStress(caseId: string) {
   const locator = testApiTarget.value;
   const project = selectedProjectContext.value;
-  if (!testApiReady.value || !locator || !project) return;
+  if (stress.running || !testApiReady.value || !locator || !project) return;
   const intent = ++testStressIntent;
   const targetKey = apiSessionKey(project.root, locator);
   const environment = projectEnvironmentId.value;
@@ -2095,7 +2148,10 @@ async function onTestStress(caseId: string) {
   stress.form.caseId = caseId;
   stress.form.envName = projectEnvironmentName.value ?? null;
   try {
-    await stress.openWorkbench(project.locator, { kind: 'case', collectionId: locator.collectionId, apiId: locator.apiId, caseId });
+    await Promise.all([
+      stress.openWorkbench(project.locator, { kind: 'case', collectionId: locator.collectionId, apiId: locator.apiId, caseId }),
+      testing.refresh(),
+    ]);
     const plan = stress.plan;
     const planned = plan?.target;
     if (!plan || intent !== testStressIntent || view.value !== "test" || !testApiReady.value || targetKey !== editor.activeKey
@@ -2106,10 +2162,11 @@ async function onTestStress(caseId: string) {
 }
 async function onTestWorkflowStress(locator: WorkflowLocator) {
   const scope = selectedProjectLocator.value;
-  if (!scope || !sameProjectLocator(scope, locator)) return;
+  if (stress.running || !scope || !sameProjectLocator(scope, locator)) return;
+  const owner = position.value, from = view.value, intent = ++testStressIntent;
   try {
     await stress.openWorkbench(scope, { kind: 'workflow', workflowId: locator.workflowId });
-    if (!stress.planOwner || !sameProjectLocator(scope, selectedProjectLocator.value ?? locator)) return;
+    if (position.value !== owner || view.value !== from || testStressIntent !== intent || !stress.planOwner || !stress.planCurrent()) return;
     view.value = 'test'; testStressOpen.value = true;
   } catch (e) { reportError(e); }
 }
@@ -2138,7 +2195,7 @@ function selectModule(next: SwitchView) {
   if (next === "api") {
     const tab = requestTabs.tabs[position.value.apiRequestId];
     if (tab?.root === context.root && sameProjectLocator(tab.project, context.locator)) void activateRequestTab(tab.tabId, false, isCurrent).catch(reportError);
-  } else if (next === "test" && moduleMemory.test.pane === "api-cases" && moduleMemory.test.apiLocator && !testApiReady.value) {
+  } else if (next === "test" && !testStressOpen.value && moduleMemory.test.pane === "api-cases" && moduleMemory.test.apiLocator && !testApiReady.value) {
     onTestPickApi(moduleMemory.test.apiLocator);
   }
 }
@@ -2909,8 +2966,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
             @collaboration="chooseCollaborationTarget"
           />
           <!-- 测试模块（M11）：侧栏导航 + 主区用例面板/压测上下文 -->
-          <TestWorkbench v-else-if="view === 'test'" :pane="moduleMemory.test.pane" :read-only="workspace.readOnly || !!testing.view?.readOnly" @update:pane="page => page !== 'stress' && onTestPane(page)">
-            <template #navigation>
+          <TestWorkbench v-else-if="view === 'test'" :pane="testStressOpen ? 'stress' : moduleMemory.test.pane" :read-only="workspace.readOnly || !!testing.view?.readOnly" @update:pane="onTestPane">
+            <template v-if="!testStressOpen" #navigation>
           <TestSidebar
             :workspace="workspace"
             :active-project-locator="selectedProjectLocator"
@@ -2924,12 +2981,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
             @stress-workflow="onTestWorkflowStress"
           />
             </template>
-            <template v-if="testStressOpen && stress.planOwner">
-              <div class="api-head">
-                <a-button size="small" data-testid="test-back-to-cases" @click="testStressOpen = false">{{ t("test.backToCases") }}</a-button>
-                <a-tag color="orange">{{ t("test.stressContext") }}</a-tag>
-              </div>
-              <StressPanel
+            <template v-if="testStressOpen">
+              <StressPanel v-if="stress.planOwner && stress.planCurrent()"
+                :targets="localStressTargets" :project-environment-id="projectEnvironmentId"
+                :catalog-ready="testing.current" :back-pane="moduleMemory.test.pane"
+                @back="testStressOpen = false" @cases="onTestPane('api-cases')"
                 @open-run-record="openLocalRunRecord"
                 :ai="ai"
                 class="panel-view"
