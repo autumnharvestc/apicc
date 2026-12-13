@@ -267,7 +267,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
               :can-save="!stress.planConflict && targetAvailable && valid"
               @save="perform(() => stress.savePlan())" @cancel="stress.discardPlan()" />
             <p v-if="stress.planConflict" role="alert" class="error">{{ t('stressTrust.changed') }}
-              <button v-if="!readOnly" @click="stress.copyConflict()">{{ t('stressTrust.copy') }}</button>
+              <button v-if="!readOnly" :disabled="stress.planDrafts[stress.planDraftKey]?.incomplete" @click="stress.copyConflict()">{{ t('stressTrust.copy') }}</button>
             </p>
             <StressPlanConfig :key="stress.planDraftKey" :plan="stress.plan" :new-plan="!stress.savedPlanId"
               @editing-invalid="stress.markPlanIncomplete($event)" :targets="targets" :environment-id="projectEnvironmentId"

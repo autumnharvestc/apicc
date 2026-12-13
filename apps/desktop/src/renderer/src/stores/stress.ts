@@ -143,6 +143,7 @@ export function createStressStore(deps: {
       historyRequest: 0,
       comparisonRequest: 0,
       planReadRequest: 0,
+      planListRequest: 0,
       planSaveRequest: 0,
     }),
     getters: {
@@ -150,7 +151,7 @@ export function createStressStore(deps: {
         const owner = this.planOwner;
         if (!owner) return [];
         return Object.entries(this.planDrafts)
-          .filter(([, draft]) => !draft.persisted && ownerKey(draft.root, draft.scope) === ownerKey(owner.root, owner.scope))
+          .filter(([, draft]) => (!draft.persisted || draft.deleted) && ownerKey(draft.root, draft.scope) === ownerKey(owner.root, owner.scope))
           .map(([key, draft]) => ({ key, name: key === this.planDraftKey ? this.planName : draft.name }));
       },
       planDirty(): boolean {
@@ -286,8 +287,27 @@ export function createStressStore(deps: {
       async loadPlans() {
         const owner = this.planOwner, generation = this.generation;
         if (!this.planCurrent(owner, generation) || !owner) return;
+        const request = ++this.planListRequest;
         const values = await api.stressPlansList(clone(owner.scope));
-        if (this.planCurrent(owner, generation)) this.plans = values;
+        if (request !== this.planListRequest || !this.planCurrent(owner, generation)) return;
+        const current = new Map(values.map(row => [row.id, row]));
+        for (const [key, draft] of Object.entries(this.planDrafts)) {
+          if (!draft.savedId || draft.saving || ownerKey(draft.root, draft.scope) !== ownerKey(owner.root, owner.scope)) continue;
+          const row = current.get(draft.savedId);
+          // A stale selection must remain reachable even after the backing file vanishes.
+          if (!row) {
+            if (this.plans.some(p => p.id === draft.savedId) || draft.incomplete || !samePlanValue(draft, draft.baseline)) {
+              draft.deleted = true;
+              delete draft.remote;
+            }
+          } else {
+            delete draft.deleted;
+            if (samePlanValue(row, draft.baseline)) delete draft.remote;
+            else draft.remote = clone({ name: row.name, plan: row.plan });
+          }
+          if ((draft.deleted || draft.remote) && this.planDraftKey === key) this.denyPlanTarget();
+        }
+        this.plans = values;
       },
       async openPlan(id: string) {
         const owner = this.planOwner, generation = this.generation;
@@ -335,7 +355,7 @@ export function createStressStore(deps: {
         } finally { draft.saving = false; }
       },
       copyConflict() {
-        if (!this.planConflict || !this.plan || this.planSaving || this.running || this.planDeleting) return;
+        if (!this.planConflict || !this.plan || this.planDrafts[this.planDraftKey]?.incomplete || this.planSaving || this.running || this.planDeleting) return;
         const copy = clone({ name: this.planName, plan: this.plan });
         this.discardPlan();
         this.newPlan(copy.plan.target);
@@ -347,7 +367,11 @@ export function createStressStore(deps: {
         const owner = this.planOwner, generation = this.generation;
         if (this.running || !owner || !this.planCurrent(owner, generation) || Object.values(this.planDrafts).some(draft => draft.savedId === id && draft.saving && ownerKey(draft.root, draft.scope) === ownerKey(owner.root, owner.scope))) return;
         const key = JSON.stringify([ownerKey(owner.root, owner.scope), "saved", id]); if (this.planRemovals[key]) return;
-        const baseline = observed ?? this.planDrafts[key]?.baseline ?? this.plans.find(row => row.id === id);
+        const draft = this.planDrafts[key];
+        if (draft && (draft.remote || draft.deleted || (observed && !samePlanValue(observed, draft.baseline)))) {
+          throw new Error("stress-plan-conflict");
+        }
+        const baseline = draft?.baseline ?? observed ?? this.plans.find(row => row.id === id);
         if (!baseline) return;
         this.planRemovals[key] = true;
         try { await api.stressPlansRemove(clone(owner.scope), id, clone({ name: baseline.name, plan: baseline.plan }));

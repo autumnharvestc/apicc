@@ -184,3 +184,31 @@ it.each(['changed', 'deleted'])('protects stale drafts on save, including %s pla
   expect(store.planConflict).toBe(false);
   expect(store.hasDraft(f.root, f.projectLocator)).toBe(true);
 });
+
+it('retains a parked draft after deletion and refuses to delete a newer listed version', async () => {
+  const f = await contractAssetFixture();
+  let items = [saved('A'), saved('B')];
+  f.api.stressPlansGet = async (_scope, id) => items.find(row => row.id === id) ?? null;
+  f.api.stressPlansList = async () => items;
+  const remove = vi.fn(async () => saved('A'));
+  f.api.stressPlansRemove = remove;
+  const store = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
+  await store.openLibrary(f.projectLocator);
+  await store.openPlan('A');
+  store.planName = 'Local edit';
+  await store.openPlan('B');
+  items = [saved('A'), saved('B')];
+  items[0]!.plan.termination.maxIterations = 12;
+  await store.loadPlans();
+  await expect(store.removePlan('A', items[0])).rejects.toThrow('stress-plan-conflict');
+  expect(remove).not.toHaveBeenCalled();
+  items = [saved('B')];
+  await store.loadPlans();
+  const retained = store.unsavedPlans.find(row => row.name === 'Local edit');
+  expect(retained).toBeDefined();
+  store.reopenDraft(retained!.key);
+  expect(store.planConflict).toBe(true);
+  store.copyConflict();
+  expect(store.planName).toBe('Local edit');
+  expect(store.plan?.termination.maxIterations).toBe(10);
+});
