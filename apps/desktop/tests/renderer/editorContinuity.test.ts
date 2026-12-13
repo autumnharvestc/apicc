@@ -16,7 +16,7 @@ beforeAll(() => {
 
 it('selecting a valid online draft save target must not permanently disable Save', async () => {
   const target = { kind: 'container', collectionId: crypto.randomUUID(), folderIds: [] };
-  const draft = reactive({ name: 'Audit draft', request: { protocol: 'http', method: 'GET', baseUrl: '', path: '/', pathParams: [], query: [], headers: [], cookies: [], auth: { kind: 'none' }, body: { kind: 'none' } }, responses: [], target, busy: false, error: '', pending: null, needsTarget: false });
+  const draft = reactive({ name: 'Audit draft', request: { protocol: 'http', method: 'GET', baseUrl: '', path: '/', pathParams: [], query: [], headers: [], cookies: [], auth: { kind: 'none' }, body: { kind: 'none' } }, responses: [], target, busy: false, error: '', pending: null as unknown, needsTarget: false });
   const online = reactive({ activeBaseUrl: 'https://audit.invalid', user: { id: 'audit' }, activeWorkspaceId: null, editorPath: '', editorApi: null, execution: { project: { models: [], components: [] } }, saving: false });
   const { i18n } = createI18nInstance();
   const wrapper = mount(OnlineApiEditor, { props: { online: online as any, draft: draft as any, draftWritable: true, targets: [{ target: target as any, label: 'Audit module' }] }, global: { plugins: [i18n] } });
@@ -32,7 +32,22 @@ it('selecting a valid online draft save target must not permanently disable Save
   await flushPromises();
   expect(draft.target).toEqual(target);
   expect(draft.needsTarget).toBe(false);
-  expect(wrapper.get('[data-testid="online-save-btn"]').attributes('disabled')).toBeUndefined();
+  const save = '[data-testid="online-save-btn"]';
+  expect(wrapper.get(save).attributes('disabled')).toBeUndefined();
+  await wrapper.get(save).trigger('click');
+  expect(wrapper.emitted('save-draft')).toHaveLength(1);
+  draft.busy = true;
+  await flushPromises();
+  expect(wrapper.find(save).exists()).toBe(false);
+  draft.busy = false;
+  draft.pending = { intent: 'pending-verification' };
+  await flushPromises();
+  expect(wrapper.find(save).exists()).toBe(false);
+  expect(wrapper.get('[data-testid="online-draft-verify"]').attributes('disabled')).toBeUndefined();
+  draft.pending = null;
+  await wrapper.setProps({ draftWritable: false });
+  expect(wrapper.find(save).exists()).toBe(false);
+  expect(wrapper.emitted('save-draft')).toHaveLength(1);
 });
 
 async function responseFixture() {
