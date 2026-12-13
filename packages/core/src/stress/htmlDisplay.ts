@@ -35,6 +35,7 @@ const codes: Record<string, readonly [string, string]> = {
   setup: ["运行准备", "Run setup"], "vu-setup": ["VU 准备", "VU setup"], vuSetup: ["VU 准备", "VU setup"], warmup: ["预热", "Warmup"], measurement: ["正式测量", "Measurement"],
   drain: ["排空在途执行", "Drain in-flight execution"], "vu-teardown": ["VU 收尾", "VU teardown"], vuTeardown: ["VU 收尾", "VU teardown"], teardown: ["运行收尾", "Run teardown"],
   execution: ["执行", "Execution"], metrics: ["指标", "Metrics"], load: ["负载", "Load"],
+  "data-exhausted": ["数据行已耗尽，提前停发", "Data exhausted, launches stopped early"],
   "auto-stop": ["保护性停发", "Automatic stop"], cancelled: ["用户取消", "Cancelled"], "drain-timeout": ["排空超时", "Drain timeout"], "warmup-drain-timeout": ["预热排空超时", "Warmup drain timeout"],
   "setup-failed": ["运行准备失败", "Run setup failed"], "vu-setup-failed": ["VU 准备失败", "VU setup failed"], "teardown-failed": ["运行收尾失败", "Run teardown failed"], "vu-teardown-failed": ["VU 收尾失败", "VU teardown failed"],
   "worker-missing": ["缺少工作进程", "Worker missing"], "worker-failed": ["工作进程失败", "Worker failed"], "worker-incompatible": ["工作进程不兼容", "Worker incompatible"],
@@ -57,7 +58,7 @@ export function code(value: string): string {
 /** Cells are already escaped text or locally generated HTML, never raw report values. */
 export const table = (headers: string[], rows: string[][]): string => rows.length ? `<div class="table-scroll"><table><thead><tr>${headers.map(v => `<th>${v}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : `<p>${text("没有记录", "No records")}</p>`;
 const fieldNames: Record<string, readonly [string, string]> = {
-  projectId: ["项目 ID", "Project ID"], definitionRevision: ["定义指纹", "Definition fingerprint"], runId: ["运行 ID", "Run ID"], target: ["目标", "Target"], kind: ["类型", "Kind"], workflowId: ["工作流 ID", "Workflow ID"], collectionId: ["集合 ID", "Collection ID"], folderIds: ["目录 ID", "Folder IDs"], apiId: ["接口 ID", "API ID"], caseId: ["用例 ID", "Case ID"], environmentId: ["环境 ID", "Environment ID"],
+  projectId: ["项目 ID", "Project ID"], definitionRevision: ["定义指纹", "Definition fingerprint"], runId: ["运行 ID", "Run ID"], targetLabel: ["压测目标", "Load target"], target: ["目标", "Target"], kind: ["类型", "Kind"], workflowId: ["工作流 ID", "Workflow ID"], collectionId: ["集合 ID", "Collection ID"], folderIds: ["目录 ID", "Folder IDs"], apiId: ["接口 ID", "API ID"], caseId: ["用例 ID", "Case ID"], environmentId: ["环境 ID", "Environment ID"],
   dataIdentity: ["数据身份", "Data identity"], digest: ["数据摘要", "Data digest"], datasetIds: ["数据集 ID", "Dataset IDs"], inputs: ["输入参数", "Inputs"], outputs: ["输出映射", "Output mappings"],
   load: ["负载模型", "Load model"], vus: ["VU 数", "VUs"], rate: ["迭代启动数/秒", "Iteration starts/s"], executor: ["执行器", "Executor"], startTarget: ["初始目标", "Initial target"], stages: ["阶段", "Stages"], id: ["ID", "ID"], durationMs: ["时长", "Duration"], targetValue: ["目标值", "Target value"],
   maxVus: ["VU 容量", "VU capacity"], termination: ["终止条件", "Termination"], maxIterations: ["最大逻辑迭代", "Maximum logical iterations"], warmupMs: ["预热", "Warmup"], thinkTimeMs: ["思考时间", "Think time"], pacingMs: ["节奏间隔", "Pacing"], gracefulStopMs: ["排空宽限", "Graceful stop"],

@@ -52,6 +52,25 @@ function fixture(workerCount = 1, workflow = false, slow = false, isolation?: "n
   return { project, plan, prepared };
 }
 const credentialBindings = { versions: { [ids.credential]: "1" }, resolve: () => "credential-private" };
+it("routes mixed scenarios across two real workers and reconciles workflow rows separately", async () => {
+  const before = seen.length;
+  const { project, plan } = fixture(2);
+  plan.scenarios = [{ name: "lookup", weight: 3, target: plan.target },
+    { name: "checkout", weight: 1, target: { kind: "workflow", workflowId: ids.workflow } }];
+  const prepared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "stress", plan }, profile: "no-script",
+    stressRun: { workerCount: 2, confirmedTargetOrigins: [] } });
+  const data = await prepareTestData(prepared.snapshot, testDataSelectionsForRequests(prepared.snapshot, prepared.selections, prepared.environmentId), { workspaceRoot: process.cwd() });
+  const output = await invokeExecution(prepared, { credentialBindings, preparedTestData: data }, { stress: { workers: {
+    count: 2, timeoutMs: 15000,
+    configuration: { project, plan, data, token: "credential-private", credentialVersions: credentialBindings.versions, requestSettings: prepared.requestSettings },
+    argsFor: identity => [fileURLToPath(new URL("./fixtures/stress-worker.mjs", import.meta.url)), identity.runId, identity.workerId],
+  } } });
+  expect(output).toMatchObject({ kind: "stress", result: { iterations: { completed: 4 }, requests: { completed: 5 },
+    distributed: { workers: 2, dataComplete: true }, verdict: { passed: true },
+    scenarios: [{ name: "lookup", passed: 3 }, { name: "checkout", passed: 1 }] } });
+  expect(seen.slice(before)).toHaveLength(5);
+  expect(JSON.stringify(output)).not.toMatch(/credential-private|cookie-private-/);
+});
 async function callWorkers(workerCount: number, workflow = false, slow = false, asymmetric = false, signal?: AbortSignal) {
   const traceVu = !workflow && !slow;
   const { project, plan, prepared } = fixture(workerCount, workflow, slow, traceVu ? asymmetric ? "asymmetric" : "natural" : undefined);
@@ -174,6 +193,7 @@ it("retains started facts from a real remote VU setup before measurement begins"
 it("reprojects each worker's failure body with markers learned only by the other process", async () => {
   unionPorts.clear(); const { project, plan } = fixture(2); plan.termination.maxIterations = 2;
   project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.contract.request.path = "/union/{{row}}";
+  project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.contract.metadata.name = "Check worker-private-two";
   const prepared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "stress", plan }, profile: "no-script", stressRun: { workerCount: 2, confirmedTargetOrigins: [] } });
   const data = await prepareTestData(prepared.snapshot, testDataSelectionsForRequests(prepared.snapshot, prepared.selections), { workspaceRoot: process.cwd() });
   const value = await invokeExecution(prepared, { credentialBindings, preparedTestData: data }, { stress: { workers: { count: 2, timeoutMs: 15000,
@@ -182,6 +202,8 @@ it("reprojects each worker's failure body with markers learned only by the other
   expect([...unionPorts.values()].sort()).toEqual(["worker-private-one", "worker-private-two"]);
   if (value.kind !== "stress") throw new Error("Expected a v2 stress report");
   expect(value.result.failureEvidence).toHaveLength(2);
+  expect(value.result.endpoints).toMatchObject([{ label: "Check [REDACTED]", requests: { eligibleCompleted: 2, failed: 2 },
+    errors: [{ kind: "http", status: 500, count: 2, sample: { iteration: expect.any(Number) } }] }]);
   expect(value.result.failureEvidence!.map(sample => sample.response?.body.text)).toEqual(["[REDACTED] [REDACTED]", "[REDACTED] [REDACTED]"]);
   expect(JSON.stringify(value)).not.toMatch(/worker-private-one|worker-private-two|credential-private/);
 });

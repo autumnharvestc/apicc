@@ -188,7 +188,7 @@ const messages = computed(() => {
   if (validation.value.success) return [];
   return validation.value.error.issues.map(issue => {
     const [field, key, , sub] = issue.path.map(String);
-    if (field === "scenarios" && props.compact) return "";
+    if (props.compact && (field === "scenarios" || (field === "dataAllocation" && issue.message.includes("direct case")))) return "";
     if (field === "load") {
       if (issue.message.includes("Arrival slot integral")) return local("tooMany");
       if (props.plan.load.kind === "constant-vus") return targetExceedsPool.value ? "" : local("range");

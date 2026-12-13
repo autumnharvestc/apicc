@@ -1,5 +1,7 @@
 import type { DeepReadonly, ProjectSnapshot } from "../assets/snapshot.js";
 import type { ArrivalPolicy } from "./arrivalPolicy.js";
+import { bindAllocation, checkAllocationTargets, type BoundAllocation } from "./dataAllocation.js";
+import { endpointKey, MAX_ENDPOINTS, type EndpointCounts } from "./endpointSchema.js";
 import type { ProjectExecutionRun } from "../runner/runner.js";
 import { compileWorkflowPlan, validateWorkflowPlanData, validateWorkflowRunOptions, workflowPlanRequests, type CompiledWorkflowPlan, type WorkflowPlanRequestSelection } from "../workflow/plan.js";
 import type { PreparedCaseSelection } from "../testing/dataModel.js";
@@ -31,7 +33,7 @@ export interface CompiledStressPlan {
   readonly workflowPlans: readonly CompiledWorkflowPlan[];
   readonly schedule: StressSchedule; readonly metricPlan: StressMetricPlan;
 }
-export interface PreparedStressExecution { readonly compiled: CompiledStressPlan; readonly run: ProjectExecutionRun }
+export interface PreparedStressExecution { readonly compiled: CompiledStressPlan; readonly run: ProjectExecutionRun; readonly allocation?: BoundAllocation }
 const owners = new WeakMap<CompiledStressPlan, ProjectSnapshot>();
 const preparedOwners = new WeakSet<PreparedStressExecution>();
 function freeze<T>(value: T): T {
@@ -64,22 +66,25 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
     return compiled;
   };
   let rootParallelism = 1;
-  if (plan.target.kind === "case") {
-    const target = plan.target; const location = findProjectApi(snapshot.project, target.apiId);
-    if (!location || location.collection.id !== target.collectionId) throw new Error("Stress case target is outside the project collection");
-    const environment = resolveExecutionEnvironment(snapshot.project, location.collection.id, plan.environmentId);
-    const cases = selectEffectiveCases(location.api.cases, environment.chain, target.caseId);
-    if (cases.length !== 1) throw new Error("Stress case target is missing or ambiguous");
-    const selected = cases[0]!;
-    const selection: WorkflowPlanRequestSelection = { asset: location.api, testCase: selected, collectionId: location.collection.id,
-      folderIds: location.folders.map((folder) => folder.id), apiId: target.apiId, caseId: selected.id, scope: selected.scope };
-    targets.push({ role: "target", requests: [selection], dataSelections: [{ locator: {
-      collectionId: selection.collectionId, folderIds: [...selection.folderIds], apiId: selection.apiId, caseId: selection.caseId, scope: selection.scope,
-    } }] });
-  } else {
-    const compiled = addWorkflow("target", plan.target.workflowId);
-    const root = compiled.workflows.find((workflow) => workflow.id === compiled.rootWorkflowId)!;
-    rootParallelism = root.executionVersion === 2 ? root.limits.maxConcurrency : 1;
+  for (const target of plan.scenarios?.map(s => s.target) ?? [plan.target]) {
+    if (target.kind === "case") {
+      const location = findProjectApi(snapshot.project, target.apiId);
+      if (!location || location.collection.id !== target.collectionId) throw new Error("Stress case target is outside the project collection");
+      const environment = resolveExecutionEnvironment(snapshot.project, location.collection.id, plan.environmentId);
+      const cases = selectEffectiveCases(location.api.cases, environment.chain, target.caseId);
+      if (cases.length !== 1) throw new Error("Stress case target is missing or ambiguous");
+      const selected = cases[0]!;
+      const selection: WorkflowPlanRequestSelection = { asset: location.api, testCase: selected, collectionId: location.collection.id,
+        folderIds: location.folders.map((folder) => folder.id), apiId: target.apiId, caseId: selected.id, scope: selected.scope };
+      targets.push({ role: "target", requests: [selection], dataSelections: [{ locator: {
+        collectionId: selection.collectionId, folderIds: [...selection.folderIds], apiId: selection.apiId, caseId: selection.caseId, scope: selection.scope,
+      } }] });
+    } else {
+      const compiled = addWorkflow("target", target.workflowId);
+      const root = compiled.workflows.find((workflow) => workflow.id === compiled.rootWorkflowId)!;
+      if (plan.scenarios) validateWorkflowRunOptions(root, target.inputs === undefined ? {} : { inputs: target.inputs });
+      if (root.executionVersion === 2) rootParallelism = Math.max(rootParallelism, root.limits.maxConcurrency);
+    }
   }
   for (const role of ["setup", "vuSetup", "vuTeardown", "teardown"] as const) {
     const step = plan.lifecycle?.[role];
@@ -93,7 +98,7 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
       if (new Set(Object.values(mapping)).size !== Object.values(mapping).length) throw new Error("Lifecycle output mapping has duplicate input destinations");
     }
   }
-  if (plan.target.kind === "workflow") {
+  if (!plan.scenarios && plan.target.kind === "workflow") {
     const root = workflowPlans[0]!.workflows.find((workflow) => workflow.id === workflowPlans[0]!.rootWorkflowId)!;
     const mappings = [plan.lifecycle?.setup?.outputs ?? {}, plan.lifecycle?.vuSetup?.outputs ?? {}];
     const supplied = { ...(plan.target.inputs ?? {}) };
@@ -103,6 +108,7 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
     }
     validateWorkflowRunOptions(root, root.executionVersion === 2 ? { inputs: supplied } : plan.target.inputs === undefined ? {} : { inputs: plan.target.inputs });
   }
+  checkAllocationTargets(snapshot, plan, targets);
   const snapshotPolicy = snapshot.project.stressPolicy;
   const policy = normalizeStressPolicy({ ...snapshotPolicy, trustedOrigins: [...(snapshotPolicy.trustedOrigins ?? [])], deniedOrigins: [...(snapshotPolicy.deniedOrigins ?? [])] });
   const defaultConcurrency = Math.min(1000, plan.maxVus * rootParallelism);
@@ -124,6 +130,11 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
     const key = JSON.stringify([workflow.id, node.id]); nodes.set(key, { workflowId: workflow.id, nodeId: node.id, key });
   }
   const metricPlan: StressMetricPlan = {
+    ...(plan.scenarios && plan.partition && { partition: { count: plan.partition.count, index: plan.partition.index } }),
+    ...(plan.scenarios && { scenarios: plan.scenarios.map(({ name, weight }) => ({ name, weight })) }),
+    // Workers must agree which APIs enter the overflow group even when execution order varies.
+    stableEndpointKeys: [...new Set(targets.filter(target => target.role === "target").flatMap(target =>
+      target.requests.map(request => endpointKey(request.collectionId, request.apiId))))].sort().slice(0, MAX_ENDPOINTS),
     stableNodeKeys: [...nodes.values()].sort((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0).slice(0, 512),
     histogram: { minValueMs: 0.001, gamma: 1.01, bucketCount: 4608, exactLimit: 256 },
     timeline: { initialBucketWidthMs: 1000, maxBuckets: 120 }, node: { maxKeys: 512, otherKey: "other" }, error: { maxKeys: 128, otherKey: "other" },
@@ -156,7 +167,8 @@ export function bindPreparedStressExecution(compiled: CompiledStressPlan, input:
   for (const ref of collectCredentialRefsForRequests(snapshot.project, requests)) input.credentialBindings.resolve(ref);
   const run: ProjectExecutionRun = Object.freeze({ snapshot, credentialBindings: input.credentialBindings,
     ...(input.network === undefined ? {} : { network: input.network }), preparedTestData });
-  const prepared = Object.freeze({ compiled, run }); preparedOwners.add(prepared); return prepared;
+  const allocation = bindAllocation(compiled, snapshot, preparedTestData);
+  const prepared = Object.freeze({ compiled, run, ...(allocation && { allocation }) }); preparedOwners.add(prepared); return prepared;
 }
 /** Runtime entrypoints reject caller-fabricated prepared handles before starting any work. */
 export function assertPreparedStressExecution(prepared: PreparedStressExecution): void {
@@ -164,6 +176,7 @@ export function assertPreparedStressExecution(prepared: PreparedStressExecution)
 }
 
 export interface StressIterationContext {
+  readonly allocatedRow?: number;
   readonly runId: string; readonly vuId: string; readonly iterationId: string; readonly stageId: string | null;
   readonly phase: StressPhase; readonly scheduledOffsetMs: number; readonly signal: AbortSignal;
   /** Legacy opaque admission stops when the launch window closes; real in-flight hops drain normally. */
@@ -189,7 +202,7 @@ export type StressMetricEvent = StressMetricEventIdentity & (
   | { readonly kind: "iteration"; readonly started: number; readonly passed: number; readonly failed: number; readonly aborted: number; readonly dropped: number;
       readonly durationMs: number | null; readonly startDelayMs: number | null }
 );
-export type StressStopReason = "duration" | "iteration-budget" | "auto-stop" | "user" | "root-abort" | "drain-timeout" | "setup-failed" | "execution-failed";
+export type StressStopReason = "duration" | "iteration-budget" | "data-exhausted" | "auto-stop" | "user" | "root-abort" | "drain-timeout" | "setup-failed" | "execution-failed";
 export interface StressVuSession {
   execute(context: StressIterationContext): Promise<StressIterationResult>;
   close(options: { readonly reason: StressStopReason; readonly signal: AbortSignal; readonly allowNetworkCleanup: boolean }): Promise<void>;
@@ -236,6 +249,7 @@ export interface StressExecutionDeps {
 }
 /** Host wiring only; never stored in the pure schedule or serialized to a worker. */
 export interface StressHostExecutionConfig {
+  readonly allocation?: BoundAllocation;
   readonly targetInputs?: Readonly<Record<string, JsonValue>>;
   readonly lifecycle?: DeepReadonly<StressPlan["lifecycle"]>;
   readonly thresholds?: Readonly<StressThresholds>;
@@ -278,6 +292,7 @@ export interface StressObservationSnapshot extends StressObservationCounts {
 }
 /** Host-only bounded numeric merge state. Workers use observations scope; coordinator owns iteration/load counts. */
 export interface StressAggregateSnapshot {
+  readonly endpoints: readonly (EndpointCounts & { readonly requestLatency: StressHistogramSnapshot })[];
   readonly formatVersion: 1; readonly runId: string; readonly sourceId: string; readonly sequence: number;
   readonly histogramVersion: 1; readonly metricPlan: StressMetricPlan;
   readonly scope: "all" | "observations"; readonly observations: StressObservationSnapshot;
@@ -306,7 +321,8 @@ export interface StressFinishContext {
   /** E supplies the maximum real worker anchor uncertainty; omission is for local execution only. */
   readonly timelineUncertaintyMs?: number;
 }
-export type StressMetricsSummary = DeepReadonly<Pick<StressReportV2,
+export type StressMetricsSummary = DeepReadonly<Pick<StressReportV2, "scenarios" |
+  "endpoints" |
   "totalRequests" | "ok" | "failed" | "durationMs" | "rps" | "latency" | "statusDist" | "errorKinds" | "startedAt" | "finishedAt" |
   "failures" | "eligibleFailureCounts" | "scriptLatency" | "iterationLatency" | "verdict" | "iterations" | "caseRows" | "requests" |
   "httpExchanges" | "phases" | "timeline" | "nodes" | "load" | "statistics" | "lifecycle" | "completeness">>;

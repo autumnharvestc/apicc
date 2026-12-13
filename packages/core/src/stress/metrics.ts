@@ -1,4 +1,7 @@
+import { stressScenarioIndex } from "./scenarios.js";
 import { z } from "zod";
+import { endpointCounts, endpointKey, MAX_ENDPOINTS, validEndpointTotals } from "./endpointSchema.js";
+import { createEndpointMetrics, endpointBytes } from "./endpointMetrics.js";
 import type { StressAccumulator, StressAggregateSnapshot, StressFinishContext, StressMetricEvent, StressObservationCounts, StressMetricsSummary, StressHistogramSnapshot } from "./execution.js";
 import type { StressMetricPlan, StressPhase } from "./plan.js";
 import { StressMetricBudgetsSchema } from "./plan.js";
@@ -31,6 +34,7 @@ const bucketSchema = z.object({ startOffsetMs: ms, observations: countsSchema, r
 const nodeSchema = z.object({ key: z.string(), visits: count, passed: count, failed: count, aborted: count, skipped: count, observations: countsSchema, requestLatency: histogramSchema, nodeLatency: histogramSchema }).strict();
 const iterationSchema = z.object({ planned: count, started: count, passed: count, failed: count, aborted: count, dropped: count, latency: histogramSchema, startDelay: histogramSchema }).strict();
 const snapshotSchema = z.object({ formatVersion: z.literal(1), histogramVersion: z.literal(1), runId: z.string().min(1), sourceId: z.string().min(1), sequence: count.positive(), scope: z.enum(["all", "observations"]),
+  endpoints: z.array(endpointCounts.extend({ requestLatency: histogramSchema })).max(MAX_ENDPOINTS + 1),
   metricPlan: z.unknown(), observations: observationSchema, iterations: iterationSchema.nullable(), phases: z.array(phaseSchema).max(69), timeline: z.object({ bucketWidthMs: ms.min(1000), buckets: z.array(bucketSchema).max(120) }).strict(),
   nodes: z.array(nodeSchema).max(513), numericBytes: count, incompleteReasons: z.array(StressCompletenessReasonSchema).max(32) }).strict();
 type Counts = { caseRows: { total: number; ok: number; failed: number; failures: number[] }; eligibleFailureCounts: number[]; requests: { started: number; completed: number; eligibleCompleted: number; failed: number }; httpExchanges: { started: number; completed: number }; statusCounts: Map<string, number>; errorCounts: Map<string, number> };
@@ -63,6 +67,12 @@ export function createStressAccumulator(input: StressMetricPlan, runId: string, 
   const freshCounts = (): Counts => { reserve(184); return { caseRows: { total: 0, ok: 0, failed: 0, failures: [0, 0, 0, 0, 0, 0, 0] }, eligibleFailureCounts: [0, 0, 0, 0, 0, 0, 0], requests: { started: 0, completed: 0, eligibleCompleted: 0, failed: 0 }, httpExchanges: { started: 0, completed: 0 }, statusCounts: new Map(), errorCounts: new Map() }; };
   const observation = { ...freshCounts(), requestLatency: hist(), scriptLatency: hist(), caseLatency: hist() };
   const iterations = { planned: 0, started: 0, passed: 0, failed: 0, aborted: 0, dropped: 0, latency: hist(), startDelay: hist() };
+  // Only the coordinator owns launches and terminal outcomes. Worker snapshots
+  // contribute protocol observations, never their own iteration populations.
+  const scenarios = scope === "all" ? plan.scenarios?.map(({ name }) => {
+    reserve(32);
+    return { name, started: 0, passed: 0, failed: 0, aborted: 0, latency: hist() };
+  }) : undefined;
   const phases = new Map<string, Phase>(), buckets = new Map<number, Bucket>(), nodes = new Map<string, Node>();
   const nodeKeys = new Map(plan.stableNodeKeys.map((n) => [n.key, n])); const sources = new Set<string>(); let width = 1000;
   const safeAdd = (a: number, b: number) => { const n = a + b; if (!Number.isSafeInteger(n) || n < 0) fail("snapshot-invalid"); return n; };
@@ -74,6 +84,7 @@ export function createStressAccumulator(input: StressMetricPlan, runId: string, 
   };
   const add = (h: StressHistogram, n: number) => histogramChange(h, () => h.add(n));
   const mergeHist = (h: StressHistogram, s: StressHistogramSnapshot) => histogramChange(h, () => h.merge(s));
+  const endpoints = createEndpointMetrics(plan, { reserve, hist, add, mergeHist });
   const bump = (map: Map<string, number>, key: string, n = 1) => {
     const selected = map.has(key) || (key !== "other" && map.size - Number(map.has("other")) < 128) ? key : "other";
     if (!map.has(selected)) reserve(8); map.set(selected, safeAdd(map.get(selected) ?? 0, n));
@@ -138,7 +149,13 @@ export function createStressAccumulator(input: StressMetricPlan, runId: string, 
       if (formal(event.phase)) {
         const terminal = event.passed + event.failed + event.aborted;
         if (terminal > 1 || event.started > 1 || (event.durationMs !== null && terminal !== 1) || (event.startDelayMs !== null && event.started !== 1) || iterations.passed + iterations.failed + iterations.aborted + terminal > iterations.started + event.started) fail("snapshot-invalid");
+        const row = scenarios && (terminal || event.started) ? scenarios[stressScenarioIndex(plan.scenarios!, event.iterationId!, plan.partition)] : undefined;
+        if (row) {
+          if (row.passed + row.failed + row.aborted + terminal > row.started + event.started) fail("snapshot-invalid");
+          for (const k of ["started", "passed", "failed", "aborted"] as const) row[k] = safeAdd(row[k], event[k]);
+        }
         for (const k of ["started", "passed", "failed", "aborted", "dropped"] as const) iterations[k] = safeAdd(iterations[k], event[k]);
+        if (row && event.durationMs !== null) add(row.latency, event.durationMs);
         iterations.planned = safeAdd(iterations.started, iterations.dropped); if (event.durationMs !== null) add(iterations.latency, event.durationMs); if (event.startDelayMs !== null) add(iterations.startDelay, event.startDelayMs);
       } return;
     } else fail("snapshot-invalid");
@@ -147,18 +164,25 @@ export function createStressAccumulator(input: StressMetricPlan, runId: string, 
     if (event.kind !== "node") { const bucket = timelineAt(event.atMs); applyCounts(bucket.observations, event); applyCounts(source(bucket, event.phase, event.stageId).observations, event); if (eligible(event)) add(bucket.requestLatency, event.requestTimeMs); }
     if (!formal(event.phase)) return;
     applyCounts(observation, event, true);
+    if (event.kind === "case") endpoints.observe(event, eligible(event));
     if (event.kind === "case") { if (eligible(event)) add(observation.requestLatency, event.requestTimeMs); add(observation.scriptLatency, event.scriptTimeMs); add(observation.caseLatency, event.iterationTimeMs); }
     if (event.kind === "node" || event.nodeKey !== null) { const item = node(event.nodeKey!); applyCounts(item.observations, event); if (eligible(event)) add(item.requestLatency, event.requestTimeMs); if (event.kind === "node") { item.visits = safeAdd(item.visits, 1); if (event.state !== "noop") item[event.state] = safeAdd(item[event.state], 1); add(item.nodeLatency, event.durationMs); } }
   };
   const snapshot = (): StressAggregateSnapshot => ({ formatVersion: 1, histogramVersion: 1, metricPlan: structuredClone(plan), runId, sourceId, sequence: ++sequence, scope,
+    endpoints: endpoints.snapshot(),
     observations: { ...snapCounts(observation), requestLatency: observation.requestLatency.snapshot(), scriptLatency: observation.scriptLatency.snapshot(), caseLatency: observation.caseLatency.snapshot() },
     iterations: scope === "observations" ? null : { ...iterations, latency: iterations.latency.snapshot(), startDelay: iterations.startDelay.snapshot() }, phases: [...phases.values()].map((p) => ({ ...p, observations: snapCounts(p.observations), requestLatency: p.requestLatency.snapshot() })),
     timeline: { bucketWidthMs: width, buckets: [...buckets.values()].sort((a, b) => a.startOffsetMs - b.startOffsetMs).map((b) => ({ ...b, observations: snapCounts(b.observations), requestLatency: b.requestLatency.snapshot(), sources: [...b.sources.values()].map((s) => ({ ...s, observations: snapCounts(s.observations) })) })) },
     nodes: [...nodes.values()].map((n) => ({ ...n, observations: snapCounts(n.observations), requestLatency: n.requestLatency.snapshot(), nodeLatency: n.nodeLatency.snapshot() })), numericBytes: bytes, incompleteReasons: [...reasons] });
   const merge = (s: StressAggregateSnapshot): void => {
     if (!snapshotSchema.safeParse(s).success) fail("snapshot-invalid");
-    if (s.runId !== runId || s.sourceId === sourceId || canonical(s.metricPlan) !== config || (s.scope === "observations") !== (s.iterations === null) || (scope === "observations" && s.iterations)) fail("snapshot-invalid");
+    if (s.runId !== runId || s.sourceId === sourceId || canonical(s.metricPlan) !== config || (s.scope === "observations") !== (s.iterations === null) || ((scope === "observations" || scenarios) && s.iterations)) fail("snapshot-invalid");
     if (sources.has(s.sourceId)) fail("snapshot-duplicate");
+    if (!validEndpointTotals(s.endpoints, s.observations.requests, s.observations.caseRows.failed,
+      failureObject(s.observations.caseRows.failures), failureObject(s.observations.eligibleFailureCounts), plan.evidence.maxSamples)
+      || s.endpoints.some(row => row.requestLatency.count !== row.requests.eligibleCompleted
+        || (row.apiId !== null && plan.stableEndpointKeys && !plan.stableEndpointKeys.includes(endpointKey(row.collectionId, row.apiId)))))
+      fail("snapshot-invalid");
     const unique = <T>(v: readonly T[], key: (v: T) => string | number) => new Set(v.map(key)).size === v.length;
     if (!Number.isInteger(Math.log2(s.timeline.bucketWidthMs / 1000)) || !unique(s.phases, (p) => keyFor(p.phase, p.stageId)) || !unique(s.nodes, (n) => n.key) || !unique(s.timeline.buckets, (b) => b.startOffsetMs)
       || s.nodes.some((n) => n.key !== "other" && !nodeKeys.has(n.key)) || s.phases.some((p) => (!formal(p.phase) && p.stageId !== null) || p.firstObservedOffsetMs === null || p.lastObservedOffsetMs === null || p.firstObservedOffsetMs > p.lastObservedOffsetMs)
@@ -169,6 +193,7 @@ export function createStressAccumulator(input: StressMetricPlan, runId: string, 
     const histogramBytes = (h: StressHistogramSnapshot) => 64 + 8 * ((h.exact?.length ?? 0) + h.buckets.length);
     let incoming = 256 + countsBytes(s.observations) + histogramBytes(s.observations.requestLatency) + histogramBytes(s.observations.scriptLatency) + histogramBytes(s.observations.caseLatency);
     if (s.iterations) incoming += histogramBytes(s.iterations.latency) + histogramBytes(s.iterations.startDelay);
+    incoming += s.endpoints.reduce((n, row) => n + endpointBytes(row) + histogramBytes(row.requestLatency), 0);
     incoming += s.phases.reduce((n, p) => n + 16 + countsBytes(p.observations) + histogramBytes(p.requestLatency), 0) + s.nodes.reduce((n, v) => n + 40 + countsBytes(v.observations) + histogramBytes(v.requestLatency) + histogramBytes(v.nodeLatency), 0)
       + s.timeline.buckets.reduce((n, b) => n + 8 + countsBytes(b.observations) + histogramBytes(b.requestLatency) + b.sources.reduce((v, src) => v + countsBytes(src.observations), 0), 0);
     if (incoming > plan.memory.maxNumericBytes) fail("metrics-budget-exhausted");
@@ -198,9 +223,11 @@ export function createStressAccumulator(input: StressMetricPlan, runId: string, 
       finally { bytes -= scratchBytes; }
     };
     if (!requestDistributionsMatch(s.timeline.buckets.map((b) => b.requestLatency), s.phases.map((p) => p.requestLatency))
+      || !requestDistributionsMatch(s.endpoints.map(row => row.requestLatency), [s.observations.requestLatency])
       || !requestDistributionsMatch(s.phases.filter((p) => formal(p.phase)).map((p) => p.requestLatency), [s.observations.requestLatency])) fail("snapshot-invalid");
     if (s.observations.httpExchanges.completed > s.observations.httpExchanges.started || s.observations.caseRows.total > Number.MAX_SAFE_INTEGER - observation.caseRows.total || s.observations.httpExchanges.started > Number.MAX_SAFE_INTEGER - observation.httpExchanges.started) fail("snapshot-invalid");
     sources.add(s.sourceId); reserve(8); s.incompleteReasons.forEach((r) => reasons.add(r));
+    endpoints.merge(s.endpoints);
     mergeCounts(observation, s.observations); mergeHist(observation.requestLatency, s.observations.requestLatency); mergeHist(observation.scriptLatency, s.observations.scriptLatency); mergeHist(observation.caseLatency, s.observations.caseLatency);
     if (s.iterations) { for (const k of ["planned", "started", "passed", "failed", "aborted", "dropped"] as const) iterations[k] = safeAdd(iterations[k], s.iterations[k]); mergeHist(iterations.latency, s.iterations.latency); mergeHist(iterations.startDelay, s.iterations.startDelay); }
     for (const p of s.phases) { const target = freshPhase(p.phase, p.stageId); mergeCounts(target.observations, p.observations); mergeHist(target.requestLatency, p.requestLatency); target.firstObservedOffsetMs = Math.min(target.firstObservedOffsetMs ?? p.firstObservedOffsetMs!, p.firstObservedOffsetMs!); target.lastObservedOffsetMs = Math.max(target.lastObservedOffsetMs ?? p.lastObservedOffsetMs!, p.lastObservedOffsetMs!); }
@@ -254,6 +281,8 @@ export function createStressAccumulator(input: StressMetricPlan, runId: string, 
     }
     const lastCovered = Math.max(context.measurementEndOffsetMs ?? 0, ...windows.map((w) => w.endOffsetMs));
     return { ...publicCounts(observation), totalRequests: observation.caseRows.total, ok: observation.caseRows.ok, failed: observation.caseRows.failed, durationMs, rps, latency, scriptLatency: metric(observation.scriptLatency), iterationLatency: metric(observation.caseLatency), failures: failureObject(observation.caseRows.failures), eligibleFailureCounts: failureObject(observation.eligibleFailureCounts), statusDist: Object.fromEntries(observation.statusCounts), errorKinds: Object.fromEntries(observation.errorCounts), startedAt: context.startedAt, finishedAt: context.finishedAt,
+      ...(scenarios && { scenarios: scenarios.map(row => ({ ...row, latency: metric(row.latency) })) }),
+      ...(!unavailable && { endpoints: endpoints.finish(metric) }),
       verdict: { passed: status === "passed", status, violations }, iterations: { planned: context.plannedIterations, started: iterations.started, completed: iterations.passed + iterations.failed, passed: iterations.passed, failed: iterations.failed, aborted: iterations.aborted, dropped: iterations.dropped, latency: metric(iterations.latency), startDelay: metric(iterations.startDelay) }, phases: phaseSummary,
       timeline: { bucketWidthMs: width, aligned: !reasons.has("timeline-unaligned"), uncertaintyMs, buckets: [...buckets.values()].sort((a, b) => a.startOffsetMs - b.startOffsetMs).map((b) => { const endOffsetMs = Math.max(b.startOffsetMs, Math.min(b.startOffsetMs + width, lastCovered)); return { ...peaks.get(b.startOffsetMs), startOffsetMs: b.startOffsetMs, endOffsetMs,
         rps: activityOnly.has(b.startOffsetMs) ? { availability: "unavailable" as const, reason: "not-collected" as const } : measuredRate(b.observations.requests.eligibleCompleted, endOffsetMs - b.startOffsetMs), ...publicCounts(b.observations), latency: metric(b.requestLatency), sources: [...b.sources.values()].map((s) => ({ phase: s.phase, stageId: s.stageId, ...publicCounts(s.observations) })) }; }) },

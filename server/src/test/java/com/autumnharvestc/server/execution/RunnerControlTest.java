@@ -17,14 +17,16 @@ class RunnerControlTest extends StressJobsFixture {
         var f=configured();String job=claimStress(f,"missing-start-binding");send(f,message(job,"accepted","accept-missing-binding")).andExpect(status().isOk());
         send(f,start(job)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("prepared_inputs_mismatch"));assertThat(jobRepo.require(Long.valueOf(job),false).permitId()).isNull();
     }
-    @Test void persistsAutoStopInFinalProgress()throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"auto-stop","data-exhausted"})
+    void persistsAutoStopInFinalProgress(String reason)throws Exception {
         var f=configured();String job=claimStress(f,"protected-progress");
         var last=stressProgress(job,1,4);last.put("state","finished");
         var ok=Map.of("complete",true,"reasons",List.of());
-        last.put("completeness",Map.of("execution",ok,"metrics",ok,"load",Map.of("complete",false,"reasons",List.of("auto-stop"))));
+        last.put("completeness",Map.of("execution",ok,"metrics",ok,"load",Map.of("complete",false,"reasons",List.of(reason))));
         send(f,last).andExpect(status().isOk());
         member(f,get("/api/v1/jobs/"+job),Map.of()).andExpect(status().isOk())
-            .andExpect(jsonPath("$.progress.completeness.load.reasons[0]").value("auto-stop"))
+            .andExpect(jsonPath("$.progress.completeness.load.reasons[0]").value(reason))
             .andExpect(jsonPath("$.stressTrial").doesNotExist());
     }
     @Test void persistsCumulativeStressProgressAsStatusMetadata()throws Exception {

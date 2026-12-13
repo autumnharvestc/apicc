@@ -5,10 +5,13 @@ import { useI18n } from "vue-i18n";
 import { Table as ATable } from "ant-design-vue";
 import { AlertOutlined, CheckCircleOutlined, InfoCircleOutlined, MinusCircleOutlined } from "@ant-design/icons-vue";
 import type { DesktopStressReport } from "../../../shared/types.js";
-import type { StressReportV2, StressLatencyMetric, StressNumericMetric, StressExecutionSummary } from "@apicc/core";
+import type { StressTarget, StressReportV2, StressLatencyMetric, StressNumericMetric, StressExecutionSummary } from "@apicc/core";
 import { stressArrivalWindowNotices } from "@apicc/core/schema";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
 import StressTrendView from "./StressTrendView.vue";
+import StressDataAllocation from "./StressDataAllocation.vue";
+import { stressScenarioMessages } from "./stressScenarioMessages.js";
+import StressEndpointView from "./StressEndpointView.vue";
 import StressExecutionSummaryView from './StressExecutionSummaryView.vue';
 import { stressSafetyCodeText } from '@apicc/core/stress/html';
 
@@ -31,6 +34,8 @@ function analyzeReport() {
     isCurrent: () => props.report === displayed && JSON.stringify([props.source, props.reportRef, props.baselineRef]) === key });
 }
 const { t, te, locale } = useI18n();
+const scenarioTarget = (target: StressTarget) => target.kind === "workflow" ? target.workflowId : target.caseId;
+const { t: scenarioText } = useI18n({ useScope: "local", messages: stressScenarioMessages });
 const code=(value:string|undefined)=>value===undefined?t('stressPresentation.notCollected'):te(`stressFinal.codes.${value}`)?t(`stressFinal.codes.${value}`):te(`stressPresentation.codes.${value}`)?t(`stressPresentation.codes.${value}`):te(`stressPresentation.states.${value}`)?t(`stressPresentation.states.${value}`):te(`stressTrust.${value}`)?t(`stressTrust.${value}`):te(`stress.failure.${value}`)?t(`stress.failure.${value}`):value;
 function time(value: number) { return recordTime(value, locale.value) ?? t('stressPresentation.timeOutOfRange'); }
 const v2 = computed(() => props.report && 'formatVersion' in props.report ? props.report : null);
@@ -310,6 +315,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         <span v-if="v2.load.plannedDurationMs != null">{{ t("stressTrust.planned") }} {{ v2.load.plannedDurationMs }} ms</span>
         <strong v-if="earlyLimit" class="coverage-warning">{{ t("stressTrust.early") }}</strong>
       </div>
+      <StressDataAllocation v-if="v2?.load.dataAllocation" :plan="v2.plan" :usage="v2.load.dataAllocation" />
       <div class="bottleneck" data-testid="stress-bottleneck">
         <span class="bottleneck-title">{{ t('stressPresentation.bottleneck') }}</span>
         <ul :data-testid="v2 && (v2.load.saturated || v2.generator?.saturated || v2.iterations.dropped) ? 'stress-generator-saturated' : undefined">
@@ -327,8 +333,8 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
     <template v-if="v2">
       <header class="report-heading">
         <p class="identity">
-          <span class="identity-label">{{ t(v2.target.kind==='workflow'?'stress.workbench.workflow':'stress.case') }}</span>
-          <strong>{{ v2.targetLabel || (v2.target.kind === 'workflow' ? v2.target.workflowId : v2.target.caseId) }}</strong>
+          <span class="identity-label">{{ v2.scenarios ? scenarioText('title') : t(v2.target.kind==='workflow'?'stress.workbench.workflow':'stress.case') }}</span>
+          <strong>{{ v2.scenarios ? scenarioText("count", { n: v2.scenarios.length }) : v2.targetLabel || (v2.target.kind === 'workflow' ? v2.target.workflowId : v2.target.caseId) }}</strong>
           <span v-if="execution || source?.kind === 'local'">{{ t(execution?.location === 'agent' ? 'onlineExecution.agent' : 'onlineExecution.local') }}</span>
           <button type="button" class="copy-run" :title="v2.runId" data-testid="copy-stress-id" @click="copyRunId">
             {{ t(copyState === 'copied' ? 'stressProtection.copied' : 'stressProtection.copyRunId') }}
@@ -358,12 +364,31 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         </section>
       </div>
       <p class="population-note">{{t('stressPresentation.lifecyclePopulation')}}</p>
+      <section v-if="v2.scenarios && v2.plan.scenarios" class="fact-section">
+        <h4>{{ scenarioText('title') }}</h4>
+        <p>{{ scenarioText('denominator') }}</p>
+        <div class="table-scroll" tabindex="0" :aria-label="scenarioText('title')">
+          <table data-testid="stress-scenario-results"><thead><tr>
+            <th>{{ scenarioText('name') }}</th><th>{{ scenarioText('target') }}</th><th>{{ scenarioText('weight') }}</th>
+            <th>{{ scenarioText('share') }}</th>
+            <th v-for="key in ['started','passed','failed','aborted']" :key="key">{{ t('stressPresentation.' + key) }}</th>
+            <th>{{ scenarioText('p95') }}</th>
+          </tr></thead><tbody><tr v-for="(row,i) in v2.scenarios" :key="row.name">
+            <td class="business-id">{{ row.name }}</td>
+            <td class="business-id">{{ t(v2.plan.scenarios[i]!.target.kind === 'workflow' ? 'stress.workbench.workflow' : 'stress.case') }} · {{ row.targetLabel || scenarioTarget(v2.plan.scenarios[i]!.target) }}</td>
+            <td>{{ v2.plan.scenarios[i]!.weight }}</td>
+            <td>{{ v2.iterations.started ? fmtRps(row.started * 100 / v2.iterations.started) + '%' : code('no-data') }}</td>
+            <td>{{ row.started }}</td><td>{{ row.passed }}</td><td>{{ row.failed }}</td><td>{{ row.aborted }}</td><td>{{ latencyMetric(row.latency) }}</td>
+          </tr></tbody></table>
+        </div>
+      </section>
       <section class="fact-section">
         <h4>{{t('stress.workbench.capacity')}}</h4>
         <p>{{ t('stressTrust.vuCap') }} {{ v2.load.maxVus }} · {{ t('stressTrust.requestCap') }} {{ v2.load.maxRequestConcurrency }} {{t('stressPresentation.requestUnit')}} · {{ t('stress.maxRps') }} {{ v2.load.effectiveMaxRps === undefined ? t('stressPresentation.notCollected') : v2.load.effectiveMaxRps === null ? t('stressPresentation.noRpsLimit') : v2.load.effectiveMaxRps+' '+t('stressPresentation.rpsUnit') }} · {{ t('stress.workbench.arrivalRate') }} {{ arrivalMetric(v2.load.targetArrivalRate) }} · {{ t('stress.workbench.actualStartRate') }} {{ arrivalMetric(v2.load.actualStartRate) }}</p>
         <p>{{ t('stress.workbench.measurement') }} {{ fmtValue(v2.load.measurementDurationMs) }} ms · {{t('stressPresentation.drain')}} {{ fmtValue(v2.load.drainDurationMs) }} ms · {{t('stressPresentation.policyWait')}} {{ fmtValue(v2.load.policyLimitedMs) }} ms</p>
         <p v-for="notice in stressArrivalWindowNotices(v2)" :key="notice.code" data-testid="stress-arrival-window-notice">{{ t(`stress.workbench.arrivalWindow.${notice.code}`) }}</p>
       </section>
+      <StressEndpointView :key="v2.runId" :rows="v2.endpoints" :code="code" />
       <details v-if="v2.nodes.length" open><summary>{{ t('stress.workbench.nodes') }} ({{ v2.nodes.length }})</summary><p class="section-hint">{{ t('stress.workbench.otherHint') }}</p>
         <div class="table-scroll" tabindex="0" :aria-label="t('stress.workbench.nodes')"><table data-testid="stress-nodes"><thead><tr>
           <th>{{ t('stress.workbench.node') }}</th><th>{{t('stressReportUi.visits')}}</th><th>{{t('stressPresentation.passed')}}</th><th>{{t('stressPresentation.failed')}}</th><th>{{t('stressPresentation.aborted')}}</th><th>{{t('stressReportUi.skipped')}}</th><th>{{t('stressReportUi.eligibleRequests')}}</th><th>{{t('stressReportUi.failedRequests')}}</th><th>HTTP p95</th><th>{{ t('stress.workbench.node') }} p95</th>
@@ -402,6 +427,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 
     <template v-else-if="report">
       <p class="legacy-note">{{ t("stress.workbench.legacy") }}</p>
+      <StressEndpointView :rows="report.endpoints" :code="code" />
       <div v-if="report.generator?.saturated" class="saturated-warning" data-testid="stress-generator-saturated">{{ t("stress.generatorSaturated") }}</div>
       <details data-testid="stress-evidence"><summary>{{t('stressReportUi.evidence')}}<span v-if="evidenceItems"> ({{evidenceItems.length}})</span></summary><p class="section-hint">{{t('stressReportUi.evidenceHint')}}</p><p v-if="!evidenceItems">{{t('stressPresentation.notCollected')}}</p><p v-else-if="!evidenceItems.length">{{t('stressReportUi.noEvidence')}}</p><CaseEvidencePanel v-for="(evidence,index) in evidenceItems" :key="index" :evidence="evidence" /></details>
       <div v-if="violationRows.length" class="violations" data-testid="stress-violations">

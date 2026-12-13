@@ -275,6 +275,11 @@ function redactStressOutput<T extends StressReport | StressReportV2>(raw: T, bou
   const redactSafety = (safety: NonNullable<StressReport["safety"]>) => ({ ...safety, unavailableReason: safety.unavailableReason === undefined ? undefined : text(safety.unavailableReason), targetOrigins: safety.targetOrigins.map((target) => ({ ...target,
     origin: text(target.origin), appliedPolicy: target.appliedPolicy && { ...target.appliedPolicy, trustedOrigins: collection(target.appliedPolicy.trustedOrigins), deniedOrigins: collection(target.appliedPolicy.deniedOrigins) } })) });
   if (safe.generator) safe.generator = redactGenerator(safe.generator);
+  for (const row of safe.endpoints ?? []) {
+    if (row.label === undefined) continue;
+    if (boundary.businessUnavailable) delete row.label;
+    else row.label = text(row.label);
+  }
   if (safe.safety) safe.safety = redactSafety(safe.safety);
   if (safe.distributed && "perShard" in safe.distributed) safe.distributed = { ...safe.distributed, perShard: safe.distributed.perShard.map((shard) => ({ ...shard, generator: redactGenerator(shard.generator), safety: shard.safety && redactSafety(shard.safety) })),
     shardErrors: safe.distributed.shardErrors?.map((shard) => ({ ...shard, error: text(shard.error) })) };
@@ -291,6 +296,18 @@ function redactStressOutput<T extends StressReport | StressReportV2>(raw: T, bou
     };
     if (report.target.kind === "workflow") projectInputs(report.target);
     if (report.plan.target.kind === "workflow") projectInputs(report.plan.target);
+    if (report.plan.scenarios && report.scenarios) {
+      // Keep the two projections aligned even if redaction collapses names.
+      const names = report.plan.scenarios.map(s => boundary.businessUnavailable ? "" : text(s.name).trim());
+      const hidden = names.some(n => !n || n.length > 80) || new Set(names).size !== names.length;
+      for (const [i, scenario] of report.plan.scenarios.entries()) {
+        const row = report.scenarios[i]!;
+        scenario.name = row.name = hidden ? "#" + (i + 1) : names[i]!;
+        if (boundary.businessUnavailable) delete row.targetLabel;
+        else if (row.targetLabel) row.targetLabel = text(row.targetLabel);
+        if (scenario.target.kind === "workflow") projectInputs(scenario.target);
+      }
+    }
     for (const role of ["setup", "vuSetup", "vuTeardown", "teardown"] as const) {
       const step = report.plan.lifecycle?.[role]; if (step) projectInputs(step);
     }

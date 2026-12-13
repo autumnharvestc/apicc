@@ -41,11 +41,13 @@ export function compareStressReports(base: ReadableStressReport, candidate: Read
       warmupMs: r.plan.warmupMs, thinkTimeMs: r.plan.thinkTimeMs, pacingMs: r.plan.pacingMs, gracefulStopMs: r.plan.gracefulStopMs,
       maxRequestConcurrency: r.plan.maxRequestConcurrency ?? null, maxRps: r.plan.maxRps ?? null,
       effectiveConcurrency: r.load.maxRequestConcurrency, effectiveMaxRps: r.load.effectiveMaxRps ?? null, lifecycle: r.plan.lifecycle ?? null, thresholds: r.plan.thresholds ?? null });
-    if (stable(base.target) !== stable(candidate.target)) mismatches.push("target");
+    if (stable(base.target) !== stable(candidate.target) || stable(base.plan.scenarios) !== stable(candidate.plan.scenarios)) mismatches.push("target");
     if (base.environmentId !== candidate.environmentId) mismatches.push("environment");
     if (stable(loadConfig(base)) !== stable(loadConfig(candidate))) mismatches.push("load");
     if ((base.connectionMode ?? base.plan.connectionMode) !== (candidate.connectionMode ?? candidate.plan.connectionMode)) mismatches.push("connection");
-    if (stable({ ...base.dataIdentity, datasetIds: [...base.dataIdentity.datasetIds].sort(), policy: base.plan.dataPolicy }) !== stable({ ...candidate.dataIdentity, datasetIds: [...candidate.dataIdentity.datasetIds].sort(), policy: candidate.plan.dataPolicy })) mismatches.push("data");
+    const dataConfig = (r: StressReportV2) => ({ ...r.dataIdentity, datasetIds: [...r.dataIdentity.datasetIds].sort(),
+      policy: r.plan.dataPolicy, allocation: r.plan.dataAllocation, partition: r.plan.partition && [r.plan.partition.index, r.plan.partition.count] });
+    if (stable(dataConfig(base)) !== stable(dataConfig(candidate))) mismatches.push("data");
     const precision = (r: StressReportV2) => ({ ...r.statistics, underflow: undefined, overflow: undefined });
     if (stable(precision(base)) !== stable(precision(candidate))) mismatches.push("statistics");
   } else {

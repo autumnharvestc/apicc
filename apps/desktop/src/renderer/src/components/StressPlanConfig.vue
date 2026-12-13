@@ -4,6 +4,8 @@ import { useI18n } from "vue-i18n";
 import type { StressPlan, StressTarget } from "@apicc/core";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
 import StressLoadEditor from "./StressLoadEditor.vue";
+import StressScenarioEditor from "./StressScenarioEditor.vue";
+import StressDataAllocation from "./StressDataAllocation.vue";
 import { stressLoadMessages } from "./stressLoadMessages.js";
 
 const props = defineProps<{
@@ -32,9 +34,11 @@ const inputNames = computed(() => props.plan.target.kind === "workflow" ? Object
 const previous = ref<{ target: StressTarget; replacement: StressTarget }>();
 const editorValid = ref(false);
 const unfinished = ref(false);
-const editingInvalid = computed(() => unfinished.value || !!pendingTarget.value);
+const scenarioInvalid = ref(false);
+const allocationInvalid = ref(false);
+const editingInvalid = computed(() => unfinished.value || !!pendingTarget.value || scenarioInvalid.value);
 watch(editingInvalid, value => emit("editing-invalid", value), { immediate: true });
-watch(() => editorValid.value && !pendingTarget.value, value => emit("valid", value), { immediate: true });
+watch(() => editorValid.value && !pendingTarget.value && !scenarioInvalid.value && !allocationInvalid.value, value => emit("valid", value), { immediate: true });
 function selectTarget(key: string) {
   const choice = props.targets?.find(item => stressKey(item.target) === key);
   if (!choice || props.disabled || unfinished.value) return;
@@ -79,7 +83,8 @@ watch(() => props.plan.load.kind, kind => { if (kind === "stages") expanded.valu
     <div class="fields">
       <label v-if="targets">{{ t("onlineStressDraft.target") }}
         <select :value="pendingTarget ? pendingKey : stressKey(plan.target)" :disabled="disabled || editingInvalid" :data-testid="prefix + 'target'" @change="selectTarget(($event.target as HTMLSelectElement).value)">
-          <option v-for="item in targets" :key="stressKey(item.target)" :value="stressKey(item.target)" :title="item.label">{{ item.label }}</option>
+          <option v-for="item in targets" :key="stressKey(item.target)" :value="stressKey(item.target)" :title="item.label"
+            :disabled="plan.scenarios?.slice(1).some(s => stressKey(s.target) === stressKey(item.target))">{{ item.label }}</option>
           <option v-if="targetMissing" disabled :value="stressKey(plan.target)">{{ t("testAssets.targetMissing") }}</option>
         </select>
       </label>
@@ -100,6 +105,8 @@ watch(() => props.plan.load.kind, kind => { if (kind === "stages") expanded.valu
     </div>
     <button v-else-if="previous && !inputNames.length" class="undo" type="button" data-testid="stress-target-undo" :disabled="disabled || editingInvalid" @click="undoTarget">{{ local('undo') }}</button>
     <p v-if="targetMissing" role="alert">{{ t("testAssets.targetMissing") }}</p>
+    <StressScenarioEditor v-if="targets" :plan="plan" :targets="targets" :disabled="disabled || !!pendingTarget" @invalid="scenarioInvalid = $event" />
+    <StressDataAllocation :plan="plan" :targets="targets" :disabled="disabled || !!pendingTarget" :prefix="prefix" @invalid="allocationInvalid = $event" />
     <p v-if="environmentMissing || (!plan.environmentId && environmentId && !envs.some(env => env.id === environmentId))" role="alert">{{ t("environmentShortcut.unavailable") }}</p>
     <StressLoadEditor compact :expanded="expanded" :plan="plan" :new-plan="newPlan" :vu-limit="vuLimit" :disabled="disabled || !!pendingTarget"
       :workflows="workflows" :envs="envs" @valid="editorValid = $event" @editing-invalid="unfinished = $event" />

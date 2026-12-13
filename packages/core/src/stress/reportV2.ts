@@ -1,24 +1,21 @@
+import { sameStressTarget } from "./scenarios.js";
 import { z } from "zod";
+import { StressLatencyMetricSchema, StressRequestsSchema, unavailable, validEndpointTotals } from "./endpointSchema.js";
+export { StressLatencyMetricSchema, StressRequestsSchema, StressUnavailableReasonSchema } from "./endpointSchema.js";
 import { StressFailureCountsSchema, StressReportSchema, StressReportWireSchema, StressStatisticsSchema } from "./model.js";
 import { StressPlanSchema, StressPlanWireSchema, StressTargetSchema } from "./plan.js";
 
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const ms = z.number().finite().nonnegative();
 export const StressPhaseSchema = z.enum(["setup", "vu-setup", "warmup", "measurement", "drain", "vu-teardown", "teardown"]);
-export const StressUnavailableReasonSchema = z.enum(["no-data", "incomplete", "budget-exhausted", "overflow", "unaligned", "not-collected", "legacy"]);
 export const StressCompletenessReasonSchema = z.enum([
-  "auto-stop", "cancelled", "drain-timeout", "warmup-drain-timeout", "setup-failed", "vu-setup-failed", "teardown-failed", "vu-teardown-failed",
+  "auto-stop", "data-exhausted", "cancelled", "drain-timeout", "warmup-drain-timeout", "setup-failed", "vu-setup-failed", "teardown-failed", "vu-teardown-failed",
   "worker-missing", "worker-failed", "worker-incompatible", "snapshot-missing", "snapshot-duplicate", "snapshot-invalid",
   "metrics-budget-exhausted", "histogram-overflow", "timeline-unaligned", "phase-window-missing", "dropped", "no-data", "policy-limited", "resource-saturated", "execution-failed",
 ]);
-const unavailable = z.object({ availability: z.literal("unavailable"), reason: StressUnavailableReasonSchema }).strict();
 export const StressNumericMetricSchema = z.discriminatedUnion("availability", [
   z.object({ availability: z.literal("available"), value: ms }).strict(), unavailable,
 ]);
-export const StressLatencyMetricSchema = z.discriminatedUnion("availability", [
-  z.object({ availability: z.literal("available"), value: StressReportSchema.shape.latency }).strict(), unavailable,
-]);
-export const StressRequestsSchema = z.object({ started: count, completed: count, eligibleCompleted: count, failed: count }).strict();
 export const StressHttpExchangesSchema = z.object({ started: count, completed: count }).strict();
 export const StressCaseRowsSchema = z.object({ total: count, ok: count, failed: count, failures: StressFailureCountsSchema }).strict();
 export const StressIterationsSchema = z.object({ planned: count, started: count, completed: count, passed: count, failed: count, aborted: count, dropped: count,
@@ -48,12 +45,15 @@ export const StressNodeSummarySchema = z.object({ key: z.string(), workflowId: z
 export const StressLoadSummarySchema = z.object({
   ...measuredConcurrency,
   trial: z.literal(true).optional(),
+  dataAllocation: z.object({ availableRows: count.min(1), distinctRows: count,
+    exhaustedAt: z.object({ phase: z.enum(["warmup", "measurement"]), scenario: count.max(15).optional() }).strict().optional(),
+    warmupAssignments: count, measurementAssignments: count }).strict().optional(),
   protection: z.object({
     reason: z.enum(["iteration-failure", "iteration-p95", "dropped", "coordinator-cpu"]),
     limit: ms, observed: ms, samples: count, consecutiveWindows: count.min(1), elapsedMs: ms,
   }).strict().optional(),
-  launchStopReason: z.enum(["duration", "iteration-budget"]).optional(),
-  stopReason: z.enum(["duration", "iteration-budget", "auto-stop", "user", "root-abort", "drain-timeout", "setup-failed", "execution-failed"]).optional(),
+  launchStopReason: z.enum(["duration", "iteration-budget", "data-exhausted"]).optional(),
+  stopReason: z.enum(["duration", "iteration-budget", "data-exhausted", "auto-stop", "user", "root-abort", "drain-timeout", "setup-failed", "execution-failed"]).optional(),
   plannedDurationMs: ms.nullable(), measurementDurationMs: ms, drainDurationMs: ms,
   policyLimitedMs: ms, saturated: z.boolean(), maxVus: count.min(1), maxRequestConcurrency: count.min(1),
   targetArrivalRate: StressNumericMetricSchema.optional(), actualStartRate: StressNumericMetricSchema.optional(),
@@ -67,6 +67,8 @@ export const StressVerdictV2Schema = StressReportSchema.shape.verdict.unwrap().e
 /** Producer schema: every F6 count and integrity dimension is explicit, never synthesized for history. */
 export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps: true, scriptLatency: true, iterationLatency: true, verdict: true, distributed: true }).extend({
   formatVersion: z.literal(2), runId: z.string().min(1), projectId: z.string().min(1), definitionRevision: z.string().min(1),
+  scenarios: z.array(z.object({ name: z.string().min(1).max(80), targetLabel: z.string().optional(), started: count, passed: count, failed: count, aborted: count,
+    latency: StressLatencyMetricSchema }).strict()).min(2).max(16).optional(),
   plan: StressPlanSchema, target: StressTargetSchema, targetLabel: z.string().optional(), environmentId: z.string().nullable(),
   dataIdentity: z.object({ digest: z.string().nullable(), datasetIds: z.array(z.string()) }).strict(),
   rps: StressNumericMetricSchema, latency: StressLatencyMetricSchema, scriptLatency: StressLatencyMetricSchema, iterationLatency: StressLatencyMetricSchema,
@@ -79,15 +81,49 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
   distributed: z.object({ protocolVersion: z.literal(3), workers: count.min(1), dataComplete: z.boolean(), timeAligned: z.boolean() }).strict().optional(),
 }).strict().superRefine((report, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
+  if (report.endpoints && (!validEndpointTotals(report.endpoints, report.requests, report.caseRows.failed, report.caseRows.failures, report.eligibleFailureCounts)
+    || report.endpoints.some(row => !row.requests.eligibleCompleted && row.latency.availability === "available")))
+    issue(["endpoints"], "Endpoint counts must match formal requests and case failures");
   if (report.totalRequests !== report.caseRows.total || report.ok !== report.caseRows.ok || report.failed !== report.caseRows.failed || report.caseRows.total !== report.caseRows.ok + report.caseRows.failed) issue(["caseRows"], "Legacy totals are case-row counts");
   if (report.requests.completed > report.requests.started || report.requests.eligibleCompleted > report.requests.completed || report.requests.failed > report.requests.eligibleCompleted) issue(["requests"], "Invalid protocol attempt qualification counts");
   if (report.httpExchanges.completed > report.httpExchanges.started) issue(["httpExchanges"], "Completed hops exceed started hops");
   const iterations = report.iterations;
+  if (report.plan.scenarios?.length !== report.scenarios?.length) issue(["scenarios"], "Scenario definitions and observations must correspond");
+  if (report.scenarios) {
+    if (!sameStressTarget(report.target, report.plan.target)) issue(["target"], "Scenario report target must match the plan");
+    for (const [i, row] of report.scenarios.entries()) {
+      const terminals = row.passed + row.failed + row.aborted;
+      if (row.name !== report.plan.scenarios?.[i]?.name || terminals > row.started ||
+          (terminals === 0 && row.latency.availability === "available") ||
+          (terminals > 0 && report.completeness.metrics.complete && row.latency.availability !== "available"))
+        issue(["scenarios", i], "Invalid scenario identity, counts or latency");
+    }
+    for (const key of ["started", "passed", "failed", "aborted"] as const)
+      if (report.scenarios.reduce((sum, row) => sum + row[key], 0) !== iterations[key]) issue(["scenarios"], "Scenario totals must match iterations");
+  }
   if (iterations.completed !== iterations.passed + iterations.failed || iterations.completed + iterations.aborted > iterations.started || iterations.started + iterations.dropped > iterations.planned) issue(["iterations"], "Invalid iteration count conservation");
   if (iterations.completed + iterations.aborted < iterations.started && (report.completeness.execution.complete || report.verdict.passed)) issue(["completeness", "execution"], "Complete execution requires a conclusion for every started iteration");
   if (report.requests.eligibleCompleted === 0 && (report.rps.availability !== "unavailable" || report.latency.availability !== "unavailable")) issue(["requests"], "No eligible requests requires unavailable request metrics");
   if (report.verdict.passed !== (report.verdict.status === "passed")) issue(["verdict"], "Verdict status and passed disagree");
   const guarded = report.completeness.load.reasons.includes("auto-stop");
+  const allocation = report.load.dataAllocation;
+  const assigned = report.scenarios?.reduce((sum, s, i) =>
+    sum + (report.plan.scenarios?.[i]?.target.kind === "case" ? s.started : 0), 0) ?? iterations.started;
+  if (!!allocation !== !!report.plan.dataAllocation || (allocation && (
+    allocation.distinctRows > allocation.availableRows ||
+    allocation.distinctRows > allocation.measurementAssignments + allocation.warmupAssignments ||
+    (!report.plan.warmupMs && allocation.warmupAssignments > 0) ||
+    allocation.measurementAssignments !== assigned)))
+    issue(["load", "dataAllocation"], "Inconsistent data allocation counts");
+  const exhausted = report.completeness.load.reasons.includes("data-exhausted");
+  const exhaustedAt = allocation?.exhaustedAt;
+  if (!!exhaustedAt !== exhausted || (exhaustedAt && (
+    (exhaustedAt.phase === "warmup" && (!report.plan.warmupMs || iterations.started)) ||
+    (exhaustedAt.scenario === undefined ? !!report.plan.scenarios : report.plan.scenarios?.[exhaustedAt.scenario]?.target.kind !== "case"))))
+    issue(["load", "dataAllocation", "exhaustedAt"], "Invalid data exhaustion phase or scenario");
+  if ((exhausted || report.load.launchStopReason === "data-exhausted" || report.load.stopReason === "data-exhausted") &&
+    (!exhausted || report.plan.dataAllocation?.exhaustion !== "stop" || report.load.launchStopReason !== "data-exhausted"))
+    issue(["load", "dataAllocation"], "Data exhaustion requires a stop policy and incomplete load");
   if ((report.load.stopReason === "auto-stop" || report.load.protection || guarded) &&
       (!report.load.protection || !guarded || report.completeness.load.complete))
     issue(["load", "protection"], "Automatic stop requires a trigger and incomplete load marked auto-stop");
@@ -95,7 +131,8 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
   if (report.phases.some((phase) => phase.durationMs === null) && (report.completeness.metrics.complete || !report.completeness.metrics.reasons.includes("phase-window-missing"))) issue(["phases"], "Missing phase coverage requires phase-window-missing metrics reason");
   const lifecycleFailed = report.lifecycle.some((step) => step.state === "failed" || step.state === "aborted");
   // Formal totals cover measurement/drain only; workflow recovery may retain failed attempts.
-  const failedCase = report.plan.target.kind === "case" && report.caseRows.failed > 0;
+  const caseOnly = report.plan.scenarios?.every(s => s.target.kind === "case") ?? report.plan.target.kind === "case";
+  const failedCase = caseOnly && report.caseRows.failed > 0;
   const distributedUnaligned = report.distributed?.timeAligned === false;
   if (distributedUnaligned && (report.timeline.aligned || report.completeness.metrics.complete || !report.completeness.metrics.reasons.includes("timeline-unaligned"))) issue(["distributed", "timeAligned"], "Unaligned workers require an unaligned timeline and incomplete metrics with timeline-unaligned reason");
   if (report.verdict.passed && (incomplete || lifecycleFailed || failedCase || iterations.failed > 0 || iterations.aborted > 0 || iterations.dropped > 0 || report.requests.eligibleCompleted === 0 || report.incomplete || report.verdict.violations.length > 0 || report.distributed?.dataComplete === false || distributedUnaligned || report.latency.availability !== "available" || report.rps.availability !== "available" || !report.timeline.aligned)) issue(["verdict"], "Incomplete, failed, dropped, aborted, or no-data runs cannot pass");

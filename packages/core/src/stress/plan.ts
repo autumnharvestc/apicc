@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { JsonValueSchema, StringRecordSchema } from "../contract/schemaNode.js";
 import type { DeepReadonly } from "../assets/snapshot.js";
+import { sameStressTarget } from "./scenarios.js";
 
 const count = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const nonnegative = z.number().finite().nonnegative();
@@ -30,6 +31,9 @@ export const StressStopPolicySchema = z.object({
 }).strict();
 export const StressPlanWireSchema = z.object({
   formatVersion: z.literal(1), target: StressTargetSchema, load: StressLoadSchema,
+  scenarios: z.array(z.object({ name: name.max(80), weight: count.max(100), target: StressTargetSchema }).strict()).min(2).max(16).optional(),
+  /** Derived at dispatch, never persisted as an editable plan. */
+  partition: z.object({ id: z.string().uuid(), index: z.number().int().min(0).max(7), count: count.min(2).max(8) }).strict().optional(),
   maxVus: count.max(1000).default(1),
   termination: z.object({ durationMs: duration.optional(), maxIterations: count.optional() }).strict().default({}),
   warmupMs: boundedDelay.default(0), thinkTimeMs: boundedDelay.default(0), pacingMs: boundedDelay.default(0),
@@ -39,11 +43,30 @@ export const StressPlanWireSchema = z.object({
   thresholds: z.object({ maxErrorRate: z.number().finite().min(0).max(1).optional(),
     maxAssertionFailureRate: z.number().finite().min(0).max(1).optional(), maxP95Ms: nonnegative.optional(), minRps: nonnegative.optional() }).strict().optional(),
   stopPolicy: StressStopPolicySchema.optional(),
+  dataAllocation: z.object({ mode: z.enum(["global", "per-vu"]), exhaustion: z.enum(["stop", "cycle"]) }).strict().optional(),
   lifecycle: StressLifecycleSchema.optional(), dataPolicy: z.enum(["vu-round-robin", "node-selection"]).optional(),
 }).strict();
 export const StressPlanSchema = StressPlanWireSchema.superRefine((plan, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
   const load = plan.load;
+  if (plan.dataAllocation) {
+    if (plan.dataPolicy !== undefined) issue(["dataAllocation"], "Choose either data allocation or the legacy data policy");
+    if (!(plan.scenarios ?? [plan]).some(item => item.target.kind === "case"))
+      issue(["dataAllocation"], "Data allocation requires a direct case target");
+  }
+  if (plan.scenarios) {
+    const scenarios = plan.scenarios;
+    if (scenarios.some(s => s.name.trim() !== s.name) || new Set(scenarios.map(s => s.name)).size !== scenarios.length)
+      issue(["scenarios"], "Scenario names must be trimmed and unique");
+    if (!scenarios[0] || !sameStressTarget(plan.target, scenarios[0].target))
+      issue(["scenarios", 0], "First scenario must match the primary target");
+    const ids = scenarios.map(({ target }) => target.kind === "workflow" ? JSON.stringify([target.workflowId])
+      : JSON.stringify([target.collectionId, target.apiId, target.caseId]));
+    if (new Set(ids).size !== ids.length) issue(["scenarios"], "Scenario targets must be unique");
+    if (plan.dataPolicy || [plan.lifecycle?.setup, plan.lifecycle?.vuSetup].some(s => Object.keys(s?.outputs ?? {}).length))
+      issue(["scenarios"], "Mixed scenarios require no legacy data policy and no setup output mappings");
+  }
+  if (plan.partition && plan.partition.index >= plan.partition.count) issue(["partition"], "Invalid stress partition index");
   const policy = plan.stopPolicy;
   if (policy && [policy.maxFailureRate, policy.maxP95Ms, policy.maxDropRate, policy.maxCpuPercent].every(v => v === undefined))
     issue(["stopPolicy"], "Choose at least one automatic stop rule");
@@ -73,7 +96,7 @@ export const StressPlanSchema = StressPlanWireSchema.superRefine((plan, ctx) => 
   if (plan.dataPolicy !== undefined && plan.dataPolicy !== (plan.target.kind === "case" ? "vu-round-robin" : "node-selection")) issue(["dataPolicy"], "Data policy must match the target kind");
 }).meta({ apiccJsonWireSchema: StressPlanWireSchema });
 export const SavedStressPlanSchema = z.object({ formatVersion: z.literal(1), id: name, name,
-  updatedAt: z.number().finite().nonnegative(), plan: StressPlanSchema }).strict();
+  updatedAt: z.number().finite().nonnegative(), plan: StressPlanSchema.refine(plan => !plan.partition, { message: "Execution partitions cannot be saved", path: ["partition"] }) }).strict();
 export type StressPlan = z.infer<typeof StressPlanSchema>;
 export type SavedStressPlan = z.infer<typeof SavedStressPlanSchema>;
 export type StressTarget = z.infer<typeof StressTargetSchema>;
@@ -91,6 +114,9 @@ export const StressMetricBudgetsSchema = z.object({
     && (value.workflowMetadataBytes === undefined || value.workflowMetadataBytes <= value.reportBytes), "Invalid stress evidence budget hierarchy"),
 }).strict();
 export interface StressMetricPlan {
+  readonly partition?: { readonly count: number; readonly index: number };
+  readonly stableEndpointKeys?: readonly string[];
+  readonly scenarios?: readonly { readonly name: string; readonly weight: number }[];
   readonly stableNodeKeys: readonly { readonly workflowId: string; readonly nodeId: string; readonly key: string }[];
   readonly histogram: { readonly minValueMs: 0.001; readonly gamma: 1.01; readonly bucketCount: 4608; readonly exactLimit: 256 };
   readonly timeline: { readonly initialBucketWidthMs: 1000; readonly maxBuckets: 120 };
