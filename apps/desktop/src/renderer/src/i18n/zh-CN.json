@@ -33,6 +33,7 @@
     "bypass": "无有效样本"
   },
   "stressTrust": {
+    "data-exhausted": "数据行已耗尽，提前停发",
     "auto-stop": "自动停发",
     "trial": "单次试跑", "retry": "动态目标在运行中解析，确认后将从头重试。请核对先前操作，避免重复写入。", "capped": "达到次数上限",
     "peakActiveVus": "活跃用户峰值",

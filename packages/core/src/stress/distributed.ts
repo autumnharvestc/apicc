@@ -149,7 +149,8 @@ export async function createLocalStressWorkerDeps(schedule: StressSchedule, opti
       return { async execute(context) {
         vu.iteration = context.iterationId; vu.stage = context.stageId; vu.notBeforeMs = host.observation().atMs;
         const cancel = () => { void state.peer.request({ type: "stop" }).catch(() => {}); }; context.signal.addEventListener("abort", cancel, { once: true });
-        try { return z.object({ state: z.enum(["passed", "failed", "aborted"]), durationMs: z.number().finite().nonnegative() }).strict().parse(await state.peer.request({ type: "execute", vuId, iterationId: context.iterationId, stageId: context.stageId, phase: context.phase, scheduledOffsetMs: context.scheduledOffsetMs })); }
+        try { return z.object({ state: z.enum(["passed", "failed", "aborted"]), durationMs: z.number().finite().nonnegative() }).strict().parse(await state.peer.request({ type: "execute", vuId, iterationId: context.iterationId, stageId: context.stageId, phase: context.phase, scheduledOffsetMs: context.scheduledOffsetMs,
+          ...(context.allocatedRow !== undefined && { allocatedRow: context.allocatedRow }) })); }
         finally { context.signal.removeEventListener("abort", cancel); vu.iteration = null; vu.stage = null; }
       }, async close(closeOptions) {
         try {

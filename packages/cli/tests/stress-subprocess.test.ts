@@ -82,6 +82,7 @@ let baseUrl = "";
 let receivedRequests = 0;
 let lastAuthorization: string | undefined;
 const soapConnections: number[] = [];
+const allocatedPaths: string[] = [];
 /** 本文件各用例创建的临时工作区根（afterAll 统一清理）。 */
 const tempRoots: string[] = [];
 const retainedRoots = new Set<string>();
@@ -95,6 +96,7 @@ beforeAll(async () => {
   // 端口动态，故每用例独立建工作区。
   server = createServer((req, res) => {
     receivedRequests += 1;
+    if (req.url?.startsWith("/allocated/")) allocatedPaths.push(req.url);
     lastAuthorization = req.headers.authorization;
     if (req.url === "/soap") { soapConnections.push(req.socket.remotePort!); res.setHeader("content-type", "text/xml"); res.end("<Envelope><Body>ok</Body></Envelope>"); return; }
     res.setHeader("content-type", "application/json");
@@ -277,6 +279,25 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
     expect(result.code, result.stderr).toBe(0); expect(soapConnections).toHaveLength(8); expect(new Set(soapConnections).size).toBe(8);
     expect(readLastReport(join(root, ".apicc", "runs"))).toMatchObject({ totalRequests: 8, ok: 8, connectionMode: "fresh" });
   });
+  it("allocates each prepared dataset row exactly once across two real worker processes", async () => {
+    const root = await makeWorkspace("allocated"), state = await fileStorage.load(root);
+    const project = state.workspace.groups[0]!.projects[0]!, api = project.collections[0]!.apis[0]!;
+    const datasetId = "00000000-0000-4000-8000-000000000091";
+    const seats = ["one", "two", "three", "four", "five"];
+    project.datasets = [{ formatVersion: 1, id: datasetId, name: "Seats", columns: ["seat"], rows: seats.map(seat => ({ seat })) }];
+    api.contract.request.path = "/allocated/{{seat}}";
+    api.cases[0]!.dataDriver = { kind: "dataset", datasetId };
+    await fileStorage.save(root, state.workspace, { expectedRevision: state.revision, deletions: [] });
+    const dir = join(root, ".apicc", "runs"), planFile = join(root, ".apicc", "allocation-plan.json");
+    writeFileSync(planFile, JSON.stringify({ formatVersion: 1, target: { kind: "case", collectionId: COLLECTION_ID, apiId: OK_API_ID, caseId: OK_CASE_ID },
+      maxVus: 2, load: { kind: "constant-vus", vus: 2 }, termination: { maxIterations: 8 }, dataAllocation: { mode: "global", exhaustion: "stop" } }));
+    allocatedPaths.length = 0;
+    const result = await spawnCli(["run-stress-plan", `groups/${GROUP_ID}/projects/${PROJECT_ID}`, "--plan", planFile, "--shards", "2", "--runs-dir", dir], root);
+    expect(result.code, result.stderr).toBe(1);
+    expect(allocatedPaths.sort(), result.stderr).toEqual(seats.map(seat => "/allocated/" + seat).sort());
+    expect(readLastReport(dir)).toMatchObject({ distributed: { workers: 2 }, iterations: { started: 5, completed: 5, dropped: 0 },
+      load: { stopReason: "data-exhausted", dataAllocation: { measurementAssignments: 5, distinctRows: 5 } } });
+  }, 30_000);
   it("runs strict saved/raw plans with one or two local workers without multiplying the iteration budget", async () => {
     const root = await makeWorkspace("plan"), planDir = mkdtempSync(join(tmpdir(), "apicc-plan-input-")), planFile = join(planDir, "stress-plan.json"); tempRoots.push(planDir);
     const plan = { formatVersion: 1, target: { kind: "case", collectionId: COLLECTION_ID, apiId: OK_API_ID, caseId: OK_CASE_ID }, maxVus: 2,

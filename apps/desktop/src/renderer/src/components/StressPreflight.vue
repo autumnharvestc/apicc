@@ -27,6 +27,7 @@ const reasons = {
   workflow: ["工作流不可用，请检查引用、节点和子流程", "Check workflow references, nodes and subflows"],
   inputs: ["请检查工作流必填输入和准备、清理映射", "Check required workflow inputs and lifecycle mappings"],
   dataset: ["数据集不存在或有重复引用", "Dataset missing or ambiguous"],
+  allocation: ["请为每个直接压测的用例绑定非空数据源，并与工作流节点分开使用。多机需为每台代理预留至少一行项目数据。", "Bind a nonempty source to every direct case, separate from workflow nodes. Multi-agent runs need at least one project dataset row per agent."],
   protocol: ["主流程、子流程和准备清理流程仅支持 HTTP 请求", "Only HTTP requests are supported, including subflows and lifecycle steps"],
   address: ["请检查接口或环境中的 HTTP(S) 地址", "Check the HTTP(S) address in the API or environment"],
   denied: ["项目策略禁止访问该目标", "Project policy blocks this target"],

@@ -143,6 +143,32 @@ it("maps explicit data policies in both directions when a target change is accep
     expect(f.store.project!.stressPlans![0]!.plan).toMatchObject({target:{kind:"case"},dataPolicy:"vu-round-robin"});
   } finally { f.store.setVisible(false); }
 });
+it("saves one allocated case plan, replacing an explicit legacy policy and keeping the cycle choice", async () => {
+  const project = projectFixture(), collection = project.collections[0]!, api = collection.apis[0]!, item = api.cases[0]!;
+  const datasetId = "00000000-0000-4000-8000-000000000095";
+  project.datasets = [{ id: datasetId, formatVersion: 1, name: "Rows", columns: ["n"], rows: [{ n: 1 }, { n: 2 }] }];
+  item.dataDriver = { kind: "dataset", datasetId };
+  const plan = project.stressPlans![0]!.plan;
+  plan.target = { kind: "case", collectionId: collection.id, apiId: api.contract.id, caseId: item.id };
+  plan.dataPolicy = "vu-round-robin";
+  const f = await fixture(project);
+  try {
+    expect(f.panel.text()).toContain("可用 2 行");
+    await f.input("allocation").setValue("per-vu");
+    await f.input("allocation").setValue("legacy");
+    expect(f.input("save").attributes("disabled")).toBeDefined();
+    await f.input("allocation").setValue("per-vu");
+    await f.input("exhaustion").setValue("cycle");
+    expect(f.panel.text()).toContain("循环后多个 VU 可能使用同一行");
+    await f.click("save");
+    expect(f.calls).toHaveLength(1);
+    const saved = f.store.project!.stressPlans![0]!.plan;
+    expect(saved.dataAllocation).toEqual({ mode: "per-vu", exhaustion: "cycle" });
+    expect(saved.dataPolicy).toBeUndefined();
+    expect(f.input("allocation").element.value).toBe("per-vu");
+    expect(f.input("exhaustion").element.value).toBe("cycle");
+  } finally { f.store.setVisible(false); }
+});
 it("offers rename, draft copy and a cancellable delete pinned to the confirmed version", async () => {
   const f = await fixture();
   try {

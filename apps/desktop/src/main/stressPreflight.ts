@@ -20,6 +20,7 @@ function failure(error: unknown): Failure {
   }
   if (error instanceof StressSafetyError && error.code === "invalid_target_origin") return { ok: false, reason: "address" };
   const message = error instanceof Error ? error.message : "";
+  if (/^Stress data allocation/.test(message)) return { ok: false, reason: "allocation" };
   if (/^Stress case target/.test(message)) return { ok: false, reason: "target" };
   if (/^Stress scenarios require HTTP/.test(message)) return { ok: false, reason: "protocol" };
   if (/^Stress target denied/.test(message)) return { ok: false, reason: "denied" };

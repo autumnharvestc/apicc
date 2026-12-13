@@ -7,6 +7,7 @@ import { arrivalPolicyA, areaAt, type ArrivalSegment as Segment } from "./arriva
 
 import { createStopMonitor } from "./stopPolicy.js";
 import { createStressActivity } from "./activity.js";
+import { createRowAllocator } from "./dataAllocation.js";
 
 interface Vu { id: string; session: StressVuSession; busy: boolean; readyAt: number; stage: string | null; reports: Set<string> }
 function segments(schedule: StressSchedule): Segment[] {
@@ -26,7 +27,8 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
   const windows: NonNullable<StressFinishContext["phaseWindows"]>[number][] = [];
   const completeness: StressCompleteness = { execution: { complete: true, reasons: [] }, metrics: { complete: true, reasons: [] }, load: { complete: true, reasons: [] } };
   let measurementStart: number | null = null, launchEnd: number | null = null, measurementEnd: number | null = null;
-  let launchStopReason: "duration" | "iteration-budget" | undefined;
+  let launchStopReason: "duration" | "iteration-budget" | "data-exhausted" | undefined;
+  const allocator = deps.execution?.allocation && createRowAllocator(deps.execution.allocation);
   let activity: ReturnType<typeof createStressActivity> | undefined;
   let monitor: ReturnType<typeof createStopMonitor> | undefined;
   let protection: ReturnType<ReturnType<typeof createStopMonitor>["check"]>;
@@ -106,9 +108,17 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     return result;
   };
   const launch = (vu: Vu, scheduled: number, stageId: string | null, admissionSignal: AbortSignal) => {
+    const iterationId = String(iterationNumber + 1);
+    const allocatedRow = allocator?.claim(vu.id, iterationId, phase === "warmup");
+    if (allocatedRow === null) {
+      stopReason = launchStopReason = "data-exhausted";
+      mark("load", "data-exhausted");
+      return false;
+    }
+    iterationNumber++;
     const began = now(), sourcePhase = phase; vu.busy = true; vu.stage = stageId;
-    const iterationId = `${++iterationNumber}`;
     const ctx: StressIterationContext = { runId: deps.runId, vuId: vu.id, iterationId, stageId, phase: sourcePhase, scheduledOffsetMs: scheduled - runStart,
+      ...(allocatedRow !== undefined && { allocatedRow }),
       signal: controller.signal, admissionSignal, observation,
       observe: (event) => observe({ ...event, stageId, vuId: vu.id, iterationId }) };
     if (sourcePhase === "measurement") {
@@ -137,6 +147,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
       }
     })();
     active.add(task);
+    return true;
   };
   const parts = segments(schedule), arrival = schedule.load.kind === "constant-arrival" || (schedule.load.kind === "stages" && schedule.load.executor === "arrival");
   const initial = parts[0]!.from;
@@ -171,7 +182,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     // VU cooldown belongs to the session, including across warmup/measurement windows.
     notify("running");
     try {
-      while (!controller.signal.aborted && !fatal) {
+      dispatch: while (!controller.signal.aborted && !fatal) {
         const current = now(), elapsed = current - begin;
         if (current >= end || budget <= 0) { if (!warmup) stopReason = budget <= 0 ? "iteration-budget" : "duration"; break; }
         if (monitor && (protection = monitor.check(current, planned, dropped))) {
@@ -191,11 +202,13 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
           budget -= decision.cursor - slot; slot = decision.cursor; dropArrival(decision.dropped);
           if (decision.current) {
             const { dueMs, stageId } = decision.current;
-            if (!warmup) planned++;
             const vu = vus.find((v) => !v.busy && v.readyAt <= current);
-            if (vu) launch(vu, begin + dueMs, warmup ? null : stageId, admissionController.signal);
+            if (vu) {
+              if (!launch(vu, begin + dueMs, warmup ? null : stageId, admissionController.signal)) break dispatch;
+            }
             else { if (!warmup) { dropped++; mark("load", "dropped"); mark("load", deps.gate.audit?.().policyWaiting ? "policy-limited" : "resource-saturated"); }
               observe({ kind: "iteration", ...observation(), stageId: warmup ? null : stageId, started: 0, passed: 0, failed: 0, aborted: 0, dropped: 1, durationMs: null, startDelayMs: null }); }
+            if (!warmup) planned++;
           }
           next = Math.min(end, begin + decision.nextWakeMs);
         } else {
@@ -203,7 +216,11 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
           const target = Math.floor(segment.from + (segment.to - segment.from) * fraction);
           for (let i = 0; i < Math.min(target, vus.length) && budget > 0; i++) {
             const vu = vus[i]!;
-            if (!vu.busy && vu.readyAt <= current) { if (!warmup) planned++; budget--; launch(vu, current, warmup ? null : segment.id, admissionController.signal); }
+            if (!vu.busy && vu.readyAt <= current) {
+              if (!launch(vu, current, warmup ? null : segment.id, admissionController.signal)) break dispatch;
+              if (!warmup) planned++;
+              budget--;
+            }
           }
           const ready = vus.slice(0, target).filter((v) => !v.busy).map((v) => v.readyAt);
           if (ready.length) next = Math.min(next, ...ready);
@@ -287,7 +304,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     }
     addWindow({ phase: "vu-setup", stageId: null, startOffsetMs: vuSetupBegin, endOffsetMs: offset() }); pendingVuSetupStart = null; notify("ready");
     if (!controller.signal.aborted && !fatal && schedule.warmupMs > 0) await runWindow(true);
-    if (!controller.signal.aborted && !fatal) await runWindow(false);
+    if (!controller.signal.aborted && !fatal && launchStopReason !== "data-exhausted") await runWindow(false);
   } catch { if (!controller.signal.aborted) { stopReason = measurementStart === null ? "setup-failed" : "execution-failed"; fatal = true; mark("execution", stopReason); controller.abort(); } }
   finally {
     if (pendingVuSetupStart !== null) addWindow({ phase: "vu-setup", stageId: null, startOffsetMs: pendingVuSetupStart, endOffsetMs: offset() });
@@ -322,7 +339,8 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     w.phase === "measurement" || w.phase === "drain" ? { ...w, endOffsetMs: Math.min(w.endOffsetMs, cutoff) } : w);
   const summary = deps.metrics.finish({ activity: activity?.snapshot(), startedAt: measurementStart === null ? runWall : runWall + measurementStart, finishedAt: measurementEnd === null ? runWall + (cutoff ?? offset()) : runWall + measurementEnd,
     measurementStartOffsetMs: measurementStart, measurementEndOffsetMs: measurementEnd, stopReason, plannedIterations: planned, lifecycle, completeness, phaseWindows, thresholds: deps.execution?.thresholds, timelineUncertaintyMs: deps.timelineUncertaintyMs?.(),
-    load: { ...activity?.total, stopReason, ...(protection ? { protection } : {}), ...(launchStopReason ? { launchStopReason } : {}), plannedDurationMs: schedule.durationMs, measurementDurationMs, drainDurationMs, policyLimitedMs: Math.max(0, policyWaitEnd - policyWaitBase), saturated: completeness.load.reasons.includes("resource-saturated"), maxVus: schedule.maxVus,
+    load: { ...activity?.total, stopReason, ...(allocator && { dataAllocation: allocator.summary }),
+      ...(protection ? { protection } : {}), ...(launchStopReason ? { launchStopReason } : {}), plannedDurationMs: schedule.durationMs, measurementDurationMs, drainDurationMs, policyLimitedMs: Math.max(0, policyWaitEnd - policyWaitBase), saturated: completeness.load.reasons.includes("resource-saturated"), maxVus: schedule.maxVus,
       maxRequestConcurrency: schedule.effective.maxRequestConcurrency, requestedMaxRequestConcurrency: schedule.requested.maxRequestConcurrency, requestedMaxRps: schedule.requested.maxRps, effectiveMaxRps: schedule.effective.maxRps,
       ...(arrival ? { targetArrivalRate: { availability: "available" as const, value: schedule.durationMs ? areaAt(parts, schedule.durationMs) / (schedule.durationMs / 1000) : initial }, actualStartRate: measurementDurationMs > 0 ? { availability: "available" as const, value: started * 1000 / measurementDurationMs } : { availability: "unavailable" as const, reason: "no-data" as const } } : {}) } });
   notify("finished", summary);

@@ -21,7 +21,7 @@ import type { JsonValue } from "../contract/schemaNode.js";
 export interface StressWorkerSession {
   /** True only when executeCase uses the supplied run gate for every actual hop. */
   readonly gateManaged?: boolean;
-  execute(signal?: AbortSignal): Promise<CaseExecutionResult>;
+  execute(signal?: AbortSignal, allocatedRow?: number): Promise<CaseExecutionResult>;
   close(): Promise<void>;
 }
 
@@ -164,6 +164,7 @@ export function createStressCaseSession(
     confirmedTargetOrigins?: string[];
     authorizeRequest?(request: ExecutableRequest): void | Promise<void>;
     initialInputs?: Readonly<Record<string, string>>;
+    requireAllocation?: boolean;
   },
 ): StressWorkerSession {
   if (!deps.managedClient && !deps.createManagedClient) throw new Error("Stress session requires a managed client or factory");
@@ -207,9 +208,12 @@ export function createStressCaseSession(
 
   return {
     gateManaged: deps.requestGate !== undefined,
-    async execute(signal) {
+    async execute(signal, allocatedRow) {
+      if (!!options.requireAllocation !== (allocatedRow !== undefined) ||
+          (allocatedRow !== undefined && (!Number.isSafeInteger(allocatedRow) || !source?.rows[allocatedRow])))
+        throw new Error("Invalid or missing stress data row allocation");
       client ??= await clientPromise;
-      const rowIndex = cursor++ % rows.length;
+      const rowIndex = allocatedRow ?? (cursor++ % rows.length);
       let safety: CaseExecutionResult["safety"];
       const executionDeps: CaseExecutionDeps = {
         ...deps,
@@ -324,7 +328,7 @@ export function createStressCaseVuSession(target: StressCaseTarget, deps: Stress
       if (current) throw new Error("Stress case VU cannot execute concurrently");
       current = context;
       try {
-        const result = await session.execute(context.signal);
+        const result = await session.execute(context.signal, context.allocatedRow);
         options.evidence.observe(result, { stressRunId: context.runId, vuId: context.vuId, iterationId: context.iterationId, stageId: context.stageId, rowIndex: result.outcome.row });
         const failureKind = result.outcome.passed ? null : result.failureKind ?? result.outcome.failureKind ?? "config";
         observe({ kind: "case", ...identity(), ok: result.outcome.passed, status: result.response?.status ?? 0,

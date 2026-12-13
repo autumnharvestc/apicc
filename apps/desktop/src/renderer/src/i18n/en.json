@@ -33,6 +33,7 @@
     "bypass": "No eligible samples"
   },
   "stressTrust": {
+    "data-exhausted": "Data exhausted, launches stopped early",
     "auto-stop": "Automatic stop",
     "trial": "Trial run", "retry": "Dynamic targets resolve at runtime. Confirming restarts the run. Check for earlier writes before retrying.", "capped": "Iteration limit reached",
     "peakActiveVus": "Peak active VUs",

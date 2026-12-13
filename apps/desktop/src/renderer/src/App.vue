@@ -2126,6 +2126,7 @@ const localStressTargets = computed<import("./execution/stressTargets.js").Stres
     ...project.workflows.map(row => ({ label: t("stress.workbench.workflow") + " · " + row.name,
       target: { kind: "workflow" as const, workflowId: row.id } })),
     ...testing.view.cases.filter(row => http.has(row.locator.apiId)).map(row => ({
+      dataRows: row.dataRows,
       label: [row.modulePath, row.apiName, row.caseName ?? row.name].filter(Boolean).join(" / "),
       target: { kind: "case" as const, collectionId: row.locator.collectionId, apiId: row.locator.apiId, caseId: row.caseId },
     })),

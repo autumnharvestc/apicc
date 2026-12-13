@@ -36,8 +36,14 @@ export interface TestingAssets {
   suites: SuiteAsset[];
   environments: Array<{ id: string; name: string }>;
   collections: Array<{ id: string; name: string }>;
-  cases: Array<{ locator: ApiLocator; caseId: string; name: string; apiName?: string; caseName?: string; modulePath?: string; scopes: string[]; variants?: { scope: string; name: string }[]; tags: string[] }>;
+  cases: Array<{ locator: ApiLocator; caseId: string; name: string; apiName?: string; caseName?: string; modulePath?: string; scopes: string[]; variants?: { scope: string; name: string }[]; tags: string[]; dataRows?: number | "file" }>;
   workflows: Array<{ id: string; name: string; status: string }>;
+}
+export function caseDataRows(project: ContractProject, item: ContractCollection["apis"][number]["cases"][number]) {
+  const driver = item.dataDriver;
+  if (!driver) return 0;
+  if (!("kind" in driver)) return "file" as const;
+  return project.datasets?.find(d => d.id === driver.datasetId)?.rows.length ?? 0;
 }
 export function suiteCaseChoices(project: ContractProject, owner: TestingContext["project"]): TestingAssets["cases"] {
   const cases: TestingAssets["cases"] = [];
@@ -48,12 +54,13 @@ export function suiteCaseChoices(project: ContractProject, owner: TestingContext
         for (const item of asset.cases) {
           const previous = byId.get(item.id);
           if (previous) {
+            if (previous.dataRows !== caseDataRows(project, item)) delete previous.dataRows;
             previous.scopes.push(item.scope);
             previous.variants.push({scope: item.scope, name: item.name});
             continue;
           }
           const apiName = asset.contract.metadata.name;
-          const choice = { locator: { ...owner, collectionId: collection.id, folderIds, apiId: asset.contract.id }, caseId: item.id,
+          const choice = { locator: { ...owner, collectionId: collection.id, folderIds, apiId: asset.contract.id }, caseId: item.id, dataRows: caseDataRows(project, item),
             name: `${apiName} / ${item.name}`, apiName, caseName: item.name, modulePath: names.join(" / "), scopes: [item.scope], variants: [{scope: item.scope, name: item.name}], tags: item.tags ?? [] };
           byId.set(item.id, choice); cases.push(choice);
         }
