@@ -120,6 +120,17 @@ it('ignores a previous project response and shows local and agent record sources
     expect(f.calls).toHaveLength(2);
   }finally{f.stop();}
 });
+it("preserves the cancelled verdict when selecting an earlier successful upload", async()=>{
+  const remote={...job("40"),cancelState:"confirmed" as const,summary:{verdict:"cancelled"}};
+  const f=fixture(async()=>[remote]);
+  try{
+    await f.view.setProps({pane:"records"});await flushPromises();
+    f.execution.resultSelection={kind:"agent",job:remote};
+    f.execution.report={executionId:"41",verdict:"passed",executionFact:"started"};
+    await flushPromises();
+    expect(f.view.get('[data-record="5/40/41"] .verdict').attributes("data-verdict")).toBe("cancelled");
+  }finally{ f.stop(); }
+});
 it('shows the real completed-message timestamp without fetching each archived report or calling it a start time',async()=>{
   const finishedAt='2026-11-23T19:04:10.913Z';
   const remote={...job('40'),summary:{messageId:'completed-41',jobId:'40',executionId:'41',kind:'completed',verdict:'passed',finishedAt,executionReleased:true,evidenceComplete:true}};

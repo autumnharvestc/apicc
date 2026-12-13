@@ -14,6 +14,7 @@ import type { RunRecord } from "../../stores/onlineExecution.js";
 import type { AiStore } from "../../stores/ai.js";
 import { recordTime, useRecordMessages } from "../../execution/recordMessages.js";
 import { jobRecordFacts, shortRecordId } from "../../execution/recordFacts.js";
+import StressFleetStatus from "./StressFleetStatus.vue";
 import RunWorkbench from "../RunWorkbench.vue";
 import OnlineRunLaunch from "./OnlineRunLaunch.vue";
 import { onlineStressMessages } from "./onlineStressMessages.js";
@@ -91,16 +92,18 @@ const rows = computed(() => {
     const report = selectedKey.value === key && full?.reportState === "archived" && e.value.report?.executionId === job.executionId ? e.value.report : undefined;
     const facts = full && jobRecordFacts(full, e.value.view, report);
     const number = "#" + shortRecordId(job.jobId);
-    const recordedAgent = facts?.agentName || receipt?.locationName;
+    const recordedAgent = facts?.agentName || (receipt?.agentRef?.agentId === job.agentId ? receipt?.locationName : undefined);
     const currentAgent = e.value.agents?.agents.find(agent => agent.id === job.agentId);
     const agentName = recordedAgent || (currentAgent ? t("runRecords.currentName", { name: currentAgent.name }) : "#" + shortRecordId(job.agentId));
-    const name = receipt?.target.stressTrial ? receipt.targetName : facts?.targetName || receipt?.targetName;
+    const part=target?.kind==="stress" && target.plan.partition;
+    const label=receipt?.target.stressTrial ? receipt.targetName : facts?.targetName || receipt?.targetName;
+    const name=part ? [label || (locale.value.startsWith("en") ? "Multi-agent run" : "多机压测"),(part.index+1)+"/"+part.count].join(" · ") : label;
     result.push({ key, job, run: receipt, name: full ? name || code(full.task.target.kind) + " " + number : number,
       targetId: facts?.targetId, position: t("onlineExecution.agent") + " · " + agentName, kind: target?.kind,
       trial: receipt?.target.stressTrial || facts?.trial,
       time: facts?.startedAt ?? facts?.finishedAt ?? (full ? receipt?.submittedAt : undefined),
       timeKind: facts?.startedAt !== undefined ? "started" : facts?.finishedAt !== undefined ? "finished" : receipt?.submittedAt ? "submitted" : undefined,
-      state: code(job.state), tone: toneOf(job.state), elapsedMs: elapsedMs(facts?.startedAt, facts?.finishedAt), verdict: report?.verdict ?? (full && typeof full.summary?.verdict === "string" ? full.summary.verdict : undefined) });
+      state: code(job.state), tone: toneOf(job.state), elapsedMs: elapsedMs(facts?.startedAt, facts?.finishedAt), verdict: full && typeof full.summary?.verdict === "string" ? full.summary.verdict : report?.verdict });
   }
   for (const receipt of e.value.submissions) {
     if (receipt.agentRef && !receipt.job) continue;
@@ -116,8 +119,9 @@ const rows = computed(() => {
         local?.kind === "debug" ? debugVerdict(local.result) :
         local ? (local.kind === "suite" ? local.result.suite?.verdict : local.result.verdict) : receipt.localReport?.verdict });
   }
-  e.value.jobs.forEach(job => addJob(job));
-  if (selectedJob.value) addJob(selectedJob.value);
+  const groupReceipt = (job: OnlineJob) => e.value.submissions.find(run => run.fleetJobs?.some(peer => jobKey(peer) === jobKey(job)));
+  e.value.jobs.forEach(job => addJob(job, groupReceipt(job)));
+  if (selectedJob.value) addJob(selectedJob.value, groupReceipt(selectedJob.value));
   return result;
 });
 const selectedRow = computed(() => rows.value.find(row => row.key === selectedKey.value));
@@ -292,7 +296,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
           <td class="record-elapsed num">{{ row.elapsedMs === undefined ? '—' : formatElapsed(row.elapsedMs) }}</td>
           <td><span class="pill" :class="row.tone ? 'pill-' + row.tone : ''">{{ row.state }}</span></td>
           <td><span v-if="row.verdict" class="verdict" :data-verdict="row.verdict">{{ code(row.verdict) }}</span><template v-else>—</template></td>
-          <td class="record-row-actions"><button v-if="row.job?.canCancel && row.job.state !== 'ended'" :disabled="row.job.cancelState === 'requested'" @click.stop="cancelRow(row)">{{ t('onlineExecution.cancel') }}</button>
+          <td class="record-row-actions"><button v-if="row.job?.canCancel && row.job.state !== 'ended'" :disabled="row.job.cancelState === 'requested'" @click.stop="cancelRow(row)">{{ isFullOnlineJob(row.job) && row.job.task.target.kind==='stress' && row.job.task.target.plan.partition ? (locale.startsWith('en') ? 'Stop group' : '停止整组') : t('onlineExecution.cancel') }}</button>
             <button v-else-if="row.run?.runId === e.activeLocalRunId && e.activeLocalRunId" @click.stop="cancelRow(row)">{{ t('onlineExecution.cancel') }}</button>
             <button v-else class="view-record" @click.stop="choose(row)">{{ t('runRecords.details') }}</button></td>
         </tr></tbody>
@@ -306,6 +310,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
         </template>
         <span v-if="selectedRow.verdict" class="verdict" :data-verdict="selectedRow.verdict">{{ code(selectedRow.verdict) }}</span>
         <button class="record-back" @click="returnList">{{ msg("back") }}</button></header>
+      <StressFleetStatus v-if="!hideDetail && selectedJob && pane==='records'" :execution="e" :job="selectedJob" />
       <p v-if="hideDetail || !selected">{{ msg("pick") }}</p><OnlineExecutionPanel v-show="!hideDetail && (selected || e.error)" :execution="e" report-only :ai="ai" @collaboration="emit('collaboration',$event)" />
     </article></div>
     <OnlineSchedulesPanel v-if="pane==='schedules'" :execution="e" :schedules="schedules" :draft-dirty="dirty" @report="scheduleReport" />

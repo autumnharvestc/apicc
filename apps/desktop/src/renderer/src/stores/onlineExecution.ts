@@ -1,3 +1,4 @@
+import { fleetApproval, fleetPassed, partitionStress, prepareFleet, type FleetMeasurement } from "../../../shared/online/stressFleet.js";
 import { reactive, shallowReactive, ref, watch } from "vue";
 import { ClientConfigSchema, ProjectExecutionAgentsSchema, StressRunConfigSchema, resolveStressExecutionConfig, type ProjectExecutionAgents, type TaskTarget, type AssetDelta } from "@apicc/execution/contract";
 import type { ContractProject, SavedStressPlan, StressPlan } from "@apicc/core";
@@ -21,6 +22,20 @@ import { defaultExecutionCacheStorage, readExecutionCachePreferences, OnlineExec
 type ResultSelection = { kind: 'local'; runId: string; environmentId?: string } | { kind: 'agent'; runId: string } | { kind: 'agent'; job: OnlineJob };
 type JobRef = Pick<OnlineJob,'agentId'|'jobId'|'executionId'>;
 function jobReference({ agentId, jobId, executionId }: JobRef): JobRef { return { agentId, jobId, executionId }; }
+// History can outlive the submitting window. Recover only plans whose
+// explicit budgets and invariant fields agree with this exact shard.
+function matchesPlan(actual: StressPlan, saved: StressPlan) {
+  const tag = actual.partition;
+  if (!tag) return sameProjectSaveValue(actual, saved);
+  try {
+    const expected = partitionStress(saved, tag.id, tag.count, {
+      concurrency: saved.maxRequestConcurrency ?? 1000, rps: saved.maxRps ?? 1000,
+    })[tag.index]!;
+    if (saved.maxRequestConcurrency === undefined) expected.maxRequestConcurrency = actual.maxRequestConcurrency;
+    if (saved.maxRps === undefined) expected.maxRps = actual.maxRps;
+    return sameProjectSaveValue(actual, expected);
+  } catch { return false; }
+}
 function submissionKey(target: TaskTarget, planId?: string): string {
   if (target.kind === "workflow") return JSON.stringify(["workflow",target.workflowId]);
   if (target.kind === "suite") return JSON.stringify(["suite",target.suiteId]);
@@ -31,7 +46,7 @@ function submissionKey(target: TaskTarget, planId?: string): string {
   return JSON.stringify([invocation.mode, collectionId, folderIds, apiId,
     ...(invocation.mode === "case" ? [invocation.case.caseId, invocation.case.scope] : [])]);
 }
-export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; stressPlanId?: string; stressVersion?: string; stressTrial?: true; debugRequestLocator?: ApiLocator}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; agentRef?: JobRef; error: string };
+export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; stressPlanId?: string; stressVersion?: string; stressTrial?: true; debugRequestLocator?: ApiLocator}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; fleetJobs?: OnlineJob[]; agentRef?: JobRef; error: string };
 type CachedContext = { context: OnlineExecutionContext; lastUsed: number; payloadBytes?: number; debugKeys: Set<string>;
   pending: Set<string>; uncertain: Map<string, RunRecord>; jobs: Map<string, { jobId: string; executionId: string; agentId: string }>; jobCursor: number };
 export interface OnlineExecutionCacheOptions { storage?: ExecutionCacheStorage | null; now?: () => number; preferences?: OnlineExecutionCachePreferences; confirmNewSubmission?: (runId: string) => boolean }
@@ -76,8 +91,11 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     if (planKey === null) return "";
     const matches = savedProject()?.stressPlans?.filter(item => (id === undefined || item.id === id) && stressPlanKey(item.plan) === planKey);
     if (matches?.length !== 1) return "";
+    let approval = "";
+    try { if (!trial) approval = store.fleetApproval(plan); }
+    catch { return ""; }
     return JSON.stringify([store.context, store.view?.assets.version, store.location, matches[0]!.id, planKey,
-      plan.environmentId ?? store.environmentId, trial, trial ? 1 : store.stressWorkerCount, store.stressConfirmedOrigins]);
+      plan.environmentId ?? store.environmentId, trial, trial ? 1 : store.stressWorkerCount, approval, store.stressConfirmedOrigins]);
   }
   const current = (token: number, context: OnlineExecutionContext) => generation === token && store.visible && key(context) === key(store.context);
   const sameScope = (view: OnlineProjectView, context: OnlineExecutionContext) => view.assets.workspaceId === context.scope.workspaceId
@@ -236,7 +254,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     localPlugins: null as PluginsListResult | null, activeLocalRunId: "",
     cachePreferences: Object.freeze(initialPreferences), cachePreferenceDiagnostic: initial.diagnostic as string | null,
     cacheUsage: { currentContexts: 0, protectedContexts: 0, inactiveContexts: 0, inactivePayloadBytes: 0, overLimit: false },
-    stressConfirmedOrigins: [] as string[], stressWorkerCount: 1,
+    stressConfirmedOrigins: [] as string[], stressWorkerCount: 1, stressPeerIds: [] as string[],
     materialMetadata: null as z.infer<typeof OnlineMaterialsMetadataSchema> | null,
     localOnlyRefIds: [] as string[], materials: { credentials: [] as Array<{ refId: string; version: string }>, attachments: [] as Array<{ refId: string; version: string; hash: string }>, attachmentPaths: {} as Record<string, { refId: string; version: string; hash: string }> },
     get dirty(): boolean { return !!store.project && JSON.stringify(store.project) !== store.saved; },
@@ -288,7 +306,18 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     },
     selectLocation(location: ExecutionLocation) { store.location = plain(location); },
     invalidateStressConfirmation() { stressConfirmation.value = undefined; store.stressConfirmedOrigins = []; },
-    stressLimits(plan: StressPlan) {
+    fleetApproval(plan: StressPlan) {
+      if (!store.agents || store.location.kind!=="agent" || !store.stressPeerIds.length) return "";
+      return fleetApproval(store.agents,[store.location.agentId,...store.stressPeerIds],store.fleetPlans(plan),store.stressWorkerCount);
+    },
+    fleetPlans(plan: StressPlan) {
+      if (!store.stressPeerIds.length) return [];
+      const project = savedProject(), location = store.location;
+      if (!project || !store.agents || location.kind !== "agent") throw new Error("stress-agent-unavailable");
+      return prepareFleet(project,store.agents,[location.agentId,...store.stressPeerIds],plan,
+        "00000000-0000-4000-8000-000000000001",store.stressWorkerCount);
+    },
+    stressLimits(plan: StressPlan, single = false) {
       const location = store.location;
       const agent = location.kind === "agent" ? store.agents?.agents.find(item => item.id === location.agentId) : undefined;
       const policy = agent?.policy ?? store.agents?.policy;
@@ -297,9 +326,11 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const unavailable = location.kind === "agent" && (!agent || agent.availability !== "available" || agent.configuration.status !== "applied"
         || !agent.runtime?.capabilities.includes("task:stress") || !agent.runtime.capabilities.includes("stress:local-workers-v1"));
       const project = savedProject(), projectPolicy = project?.stressPolicy;
-      const target = plan.target;
-      const workflow = target.kind === "workflow" && project?.workflows.find(item => item.id === target.workflowId);
-      const parallelism = workflow && workflow.executionVersion === 2 ? workflow.limits.maxConcurrency : 1;
+      const targets = plan.scenarios?.map(s => s.target) ?? [plan.target];
+      const parallelism = Math.max(...targets.map(target => {
+        const workflow = target.kind === "workflow" && project?.workflows.find(item => item.id === target.workflowId);
+        return workflow && workflow.executionVersion === 2 ? workflow.limits.maxConcurrency : 1;
+      }));
       // Core derives defaults from the workflow. Local execution checks the compiled schedule against
       // policy afterwards, while the agent also caps default reservations at admission.
       const requestBudget = Math.min(policy?.maxStressRequestConcurrency ?? 1000, agent?.stressConfiguration?.agent.maxStressRequestConcurrency ?? 1000);
@@ -308,6 +339,14 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const rpsLimit = plan.maxRps ?? Math.min(projectPolicy?.maxRps ?? Infinity, agent ? rpsBudget : Infinity);
       let exceeded = plan.maxVus > vuLimit || requestLimit > Math.min(requestBudget, projectPolicy?.maxConcurrency ?? 1000)
         || rpsLimit !== Infinity && rpsLimit > Math.min(rpsBudget, projectPolicy?.maxRps ?? Infinity);
+      if (store.stressPeerIds.length && !single) {
+        try {
+          const parts = store.fleetPlans(plan);
+          return { agent, unavailable, workerLimit: Math.min(...parts.map(p=>p.maxVus), policy?.maxStressWorkers ?? 1000),
+            vuLimit: policy?.maxStressVus ?? 1000, requestLimit: parts.reduce((n,p)=>n+p.maxRequestConcurrency!,0),
+            rpsLimit: parts.reduce((n,p)=>n+p.maxRps!,0), exceeded: false };
+        } catch { return {agent, unavailable, workerLimit: 0, vuLimit, requestLimit, rpsLimit, exceeded:true}; }
+      }
       if (agent) {
         try {
           workerLimit = resolveStressExecutionConfig(plan, { workerCount: 1 }, { ...agent.stressConfiguration, policy: agent.policy }).effectiveWorkerLimit;
@@ -319,8 +358,15 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const project = savedProject(), revision = store.view?.assets.version;
       if (!project || !revision || !api.stressPreflight) return { ok: false, reason: "invalid" };
       const environmentId = plan.environmentId ?? store.environmentId;
-      return api.stressPreflight({ kind: "online-snapshot", project: plain(project), revision },
-        plain(environmentId ? { ...plan, environmentId } : plan));
+      const scope = { kind: "online-snapshot" as const, project: plain(project), revision };
+      const check = (part: StressPlan) => api.stressPreflight!(scope, plain(environmentId ? { ...part, environmentId } : part));
+      // All slices have the same source constraints. Check every actual slice and
+      // retain the total plan as the confirmation summary.
+      for (const part of store.fleetPlans(plan)) {
+        const result = await check(part);
+        if (!result.ok) return result;
+      }
+      return check(plan);
     },
     confirmStressOrigins(plan: StressPlan, origins: string[], id?: string, trial = false): number {
       store.invalidateStressConfirmation();
@@ -328,7 +374,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const run = stressRunConfig(trial, origins);
       if (!run.confirmedTargetOrigins.length) throw new Error('stress-confirmation-required');
       if (!stressIntent(plan, id, trial) || store.dirty || store.hasProjectUpdates) throw new Error("save-before-running");
-      const limits = store.stressLimits(trial ? toStressTrial(plan) : plan);
+      const limits = store.stressLimits(trial ? toStressTrial(plan) : plan, trial);
       if (limits.unavailable) throw new Error("stress-agent-unavailable");
       if (limits.exceeded || run.workerCount > limits.workerLimit) throw new Error("stress-capacity-exceeded");
       store.stressConfirmedOrigins = [...run.confirmedTargetOrigins];
@@ -503,15 +549,17 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       if (!current(token, context)) return;
       acceptProjectView(context, view, false);
     },
+    cancellableStressJob(run: RunRecord) {
+      return receiptJobs(run).find(job => job.canCancel && job.state !== "ended" && job.cancelState === "none");
+    },
     stressPlanActive(item: SavedStressPlan): boolean {
       const active = (job: OnlineJob) => job.state !== "ended";
       return store.submissions.some(run => {
         if (run.target.stressPlanId !== item.id) return false;
         if (run.pending) return true;
-        if (!run.job) return false;
-        return active(store.jobs.find(job => sameProjectSaveValue(jobReference(job), run.agentRef)) ?? run.job);
+        return receiptJobs(run).some(active);
       }) || store.jobs.some(job => active(job) && isFullOnlineJob(job) && job.task.target.kind === "stress"
-        && sameProjectSaveValue(job.task.target.plan, isAgentStressTrial(job) ? toStressTrial(item.plan) : item.plan));
+        && matchesPlan(job.task.target.plan, isAgentStressTrial(job) ? toStressTrial(item.plan) : item.plan));
     },
     async writeStressPlan(baseline: SavedStressPlan | undefined, next: SavedStressPlan | undefined, deleteVersion?: string): Promise<void> {
       const id = baseline?.id ?? next?.id, project = savedProject();
@@ -567,7 +615,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       let runTarget = target, savedPlan: SavedStressPlan | undefined;
       if (target.kind === "stress") {
         runTarget = trial ? { ...target, plan: toStressTrial(target.plan) } : target;
-        const limits = store.stressLimits(runTarget.plan);
+        const limits = store.stressLimits(runTarget.plan, trial);
         if (limits.unavailable) throw new Error("stress-agent-unavailable");
         const planKey = stressPlanKey(target.plan);
         if (planKey !== null) savedPlan = savedProject()?.stressPlans?.find(item =>
@@ -588,6 +636,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         return;
       }
       const stress = target.kind === 'stress' ? stressRunConfig(trial, store.stressConfirmedOrigins) : undefined;
+      const peers = stress && !trial ? [...store.stressPeerIds] : [];
       if (stress) store.invalidateStressConfirmation();
       const runId = crypto.randomUUID(); const location = plain(store.location); const sessionKey = JSON.stringify([context, location]);
       const suite = target.kind === 'suite' ? store.project?.suites?.find(item => item.id === target.suiteId) : undefined;
@@ -605,8 +654,18 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       histories.set(key(context), history); store.submissions = history;
       runs.set(key(context), run); chooseRun(run); store.error = ''; publishRun(run);
       try {
-        const raw = await api.onlineExecution({ operation: "run", context, runId, location, target: plain(runTarget), expectedVersion: store.view.assets.version, environmentId: target.kind === 'stress' ? environmentId : store.environmentId, ...(target.kind === 'debug' && debugSessions.has(sessionKey) ? { debugSessionId: debugSessions.get(sessionKey) } : {}), runConfig: stress ? { stress } : {}, materials: { projectId: context.scope.projectId, ...plain(store.materials) }, localOnlyRefIds: [...store.localOnlyRefIds] });
+        const raw = await api.onlineExecution({ operation: "run", context, runId, location, ...(peers.length && target.kind==="stress" ? {peerAgentIds:peers,fleetApproval:store.fleetApproval(target.plan)} : {}), target: plain(runTarget), expectedVersion: store.view.assets.version, environmentId: target.kind === 'stress' ? environmentId : store.environmentId, ...(target.kind === 'debug' && debugSessions.has(sessionKey) ? { debugSessionId: debugSessions.get(sessionKey) } : {}), runConfig: stress ? { stress } : {}, materials: { projectId: context.scope.projectId, ...plain(store.materials) }, localOnlyRefIds: [...store.localOnlyRefIds] });
         if (location.kind === 'local') { const result = OnlineLocalResultSchema.parse(raw); if (result.runId !== runId) throw new Error('fixed-input-mismatch'); run.result = result; if (result.debugSessionId) { debugSessions.set(sessionKey, result.debugSessionId); cached.debugKeys.add(sessionKey); } }
+        else if (peers.length) {
+          const jobs = OnlineJobSchema.array().length(peers.length+1).parse(raw);
+          const ids = [location.agentId,...peers];
+          for (const [i,job] of jobs.entries()) {
+            if (job.agentId !== ids[i]) throw new Error("fixed-input-mismatch");
+            observeJob(context,job);
+          }
+          run.fleetJobs = jobs; run.job = jobs[0]!; run.agentRef = jobReference(run.job);
+          if (key(context) === key(store.context)) store.jobs = [...jobs,...store.jobs.filter(j=>!jobs.some(item=>item.jobId===j.jobId))].slice(0,statusPageSize);
+        }
         else { run.job = OnlineJobSchema.parse(raw); run.agentRef = jobReference(run.job); observeJob(context, run.job); if (isFullOnlineJob(run.job) && run.job.task.debugSessionId) { debugSessions.set(sessionKey, run.job.task.debugSessionId); cached.debugKeys.add(sessionKey); } }
       } catch (error) { const failure = error instanceof z.ZodError && error.issues.some(issue => issue.path.includes('output')) ? new Error('invalid-core-output') : error; run.error = failure instanceof Error ? failure.message : String(failure);
         if (/version_conflict/.test(run.error) && key(context) === key(store.context)) void store.checkForUpdates();
@@ -632,6 +691,11 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
           if (!job) return;
           const scope = onlineJobScope(job);
           if (job.agentId !== run.location.agentId || scope.workspaceId !== context.scope.workspaceId || scope.groupId !== context.scope.groupId || scope.projectId !== context.scope.projectId) throw new Error("fixed-input-mismatch");
+          if (isFullOnlineJob(job) && job.task.target.kind === "stress" && job.task.target.plan.partition) {
+            const siblings = await store.readStressBatch(job.jobId, true);
+            if (!current(token,context) || selection !== store.resultSelection) return;
+            run.fleetJobs = siblings.map(row => row.job);
+          }
           run.job = job; run.agentRef = jobReference(job); run.error = "";
           if (unresolved && cached?.uncertain.get(unresolved[0]) === run) cached.uncertain.delete(unresolved[0]);
           await store.inspect(job); return;
@@ -692,6 +756,61 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         store.report = report;
       }
     },
+    async readStressBatch(id: string, statusOnly = false) {
+      const context = store.context && plain(store.context), token = generation;
+      if (!context || !store.visible) throw new Error("online-project-unavailable");
+      const read = async () => {
+        const jobs = OnlineJobSchema.array().max(8).parse(await api.onlineExecution({operation:"stressBatch", context, jobId:id}));
+        const anchor = jobs.find(job=>job.jobId===id);
+        const group = anchor && isFullOnlineJob(anchor) && anchor.task.target.kind==="stress" ? anchor.task.target.plan.partition : null;
+        if (!group || !anchor || !isFullOnlineJob(anchor)
+          || [jobs.map(j=>j.jobId),jobs.map(j=>j.agentId),jobs.map(j=>j.executionId)].some(ids=>new Set(ids).size!==ids.length))
+          throw new Error("fixed-input-mismatch");
+        const seen = new Set<number>();
+        const result = [];
+        for (const job of jobs) {
+          if (!current(token,context) || !isFullOnlineJob(job) || job.task.target.kind !== "stress"
+            || !sameProjectSaveValue(job.task.scope,context.scope)) throw new Error("fixed-input-mismatch");
+          const tag = job.task.target.plan.partition;
+          if (tag?.id !== group.id || tag.count !== group.count || seen.has(tag.index)
+            || job.task.snapshotId !== anchor.task.snapshotId || job.task.manifestHash !== anchor.task.manifestHash)
+            throw new Error("fixed-input-mismatch");
+          seen.add(tag.index);
+          let measurement: FleetMeasurement | undefined;
+          if (!statusOnly && job.state==="ended" && job.executionReleased && job.reportState==="archived") {
+            let report;
+            try {
+              report = OnlineReportSchema.parse(await api.onlineExecution({operation:"report",context,location:{kind:"agent",agentId:job.agentId},runId:job.jobId}));
+            } catch (error) {
+              if (denied(error)) throw error;
+              result.push({job,index:tag.index,measurement:undefined});
+              continue;
+            }
+            if (report.executionId !== job.executionId) throw new Error("fixed-input-mismatch");
+            if (report.output?.kind==="stress") {
+              const r=report.output.result;
+              if (!sameProjectSaveValue(r.plan.partition,tag)) throw new Error("fixed-input-mismatch");
+              measurement={index:tag.index,requests:r.httpExchanges.completed,failed:r.requests.failed,completed:r.iterations.completed,
+                start:r.startedAt,end:r.finishedAt,passed:!r.incomplete && r.verdict.status==="passed" && fleetPassed(job, report)};
+            }
+          }
+          result.push({job,index:tag.index,measurement});
+        }
+        if (!current(token,context)) throw new Error("online-project-unavailable");
+        const ordered = result.sort((a,b)=>a.index-b.index);
+        const siblings = ordered.map(row => row.job);
+        for (const job of siblings) observeJob(context, job);
+        for (const receipt of store.submissions) {
+          if (siblings.some(job => sameProjectSaveValue(jobReference(job), receipt.agentRef))) receipt.fleetJobs = siblings;
+        }
+        return ordered;
+      };
+      try { return await read(); }
+      catch (error) {
+        if (current(token,context)) clearDeniedHistory(error);
+        throw error;
+      }
+    },
     async cancel(job: OnlineJob) {
       const context = store.context && plain(store.context); if (!context) return;
       const token = generation; const raw = await api.onlineExecution({ operation: "cancel", context, runId: job.jobId, location: { kind: "agent", agentId: job.agentId } });
@@ -699,13 +818,27 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       updateJob(OnlineJobSchema.parse(raw)); schedule();
     },
   });
-  function clearDeniedHistory(error: unknown, ref?: JobRef) {
+  function receiptJobs(run: RunRecord): OnlineJob[] {
+    const prior = run.fleetJobs ?? (run.job ? [run.job] : []);
+    return prior.map(receipt => {
+      const latest = store.jobs.find(job => job.agentId === receipt.agentId
+        && job.jobId === receipt.jobId && job.executionId === receipt.executionId);
+      return !latest || receipt.state === "ended" && latest.state !== "ended" ? receipt : latest;
+    });
+  }
+  function denied(error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    if (!/\b(?:forbidden|unauthorized|job_not_found)\b|HTTP (?:401|403|404)\b/.test(message)) return;
+    return /\b(?:forbidden|unauthorized|job_not_found)\b|HTTP (?:401|403|404)\b/.test(message);
+  }
+  function clearDeniedHistory(error: unknown, ref?: JobRef) {
+    if (!denied(error)) return;
     store.historyRestriction = { job: ref && jobReference(ref) };
     const affected = (job: JobRef) => !ref || ref.jobId === job.jobId && ref.executionId === job.executionId && ref.agentId === job.agentId;
     store.jobs = store.jobs.filter(job => !affected(job));
-    for (const receipt of store.submissions) if (receipt.job && affected(receipt.job)) receipt.job = undefined;
+    for (const receipt of store.submissions) {
+      if (receipt.job && affected(receipt.job)) receipt.job = undefined;
+      if (receipt.fleetJobs?.some(affected)) receipt.fleetJobs = undefined;
+    }
     const selected = store.resultSelection;
     const selectedRef = selected?.kind !== 'agent' ? undefined : 'job' in selected ? selected.job : store.submissions.find(receipt => receipt.runId === selected.runId)?.agentRef;
     if (selectedRef && affected(selectedRef)) {
@@ -721,6 +854,9 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     const same = (previous: OnlineJob) => previous.jobId === job.jobId && previous.executionId === job.executionId;
     const run = store.submissions.find(value => value.agentRef && value.agentRef.jobId === job.jobId && value.agentRef.executionId === job.executionId && value.agentRef.agentId === job.agentId);
     if (run) run.job = job;
+    for (const receipt of store.submissions) {
+      if (receipt.fleetJobs?.some(same)) receipt.fleetJobs = receipt.fleetJobs.map(previous => same(previous) ? job : previous);
+    }
     const selected = store.resultSelection;
     if (selected?.kind === 'agent' && 'job' in selected && same(selected.job)) {
       store.resultSelection = { kind: 'agent', job };
@@ -790,12 +926,16 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     store.error = run.error;
   }
   // Invalidate synchronously so editing a setting and immediately restoring it cannot revive consent.
-  watch([() => store.stressWorkerCount, () => JSON.stringify(store.location), () => store.view?.assets.version,
+  watch([() => JSON.stringify(store.location), () => key(store.context)], () => { store.stressPeerIds = []; }, {flush:"sync"});
+  watch([() => JSON.stringify(store.stressPeerIds), () => store.stressWorkerCount, () => JSON.stringify(store.location), () => store.view?.assets.version,
     () => store.saved, () => store.visible, () => {
       const location = store.location;
       const agent = location.kind === "agent" ? store.agents?.agents.find(item => item.id === location.agentId) : undefined;
       return JSON.stringify([store.agents?.policyVersion, agent?.policyVersion, agent?.configuration.appliedConfigVersion,
-        agent?.availability, agent?.runtime?.sessionId]);
+        agent?.availability, agent?.runtime?.sessionId,store.stressPeerIds.map(id=>{
+          const peer=store.agents?.agents.find(a=>a.id===id);
+          return [peer?.policyVersion,peer?.configuration.appliedConfigVersion,peer?.availability,peer?.runtime?.sessionId];
+        })]);
     }], () => store.invalidateStressConfirmation(), { flush: "sync" });
   watch(() => store.environmentId, () => {
     if (stressConfirmation.value?.inherited) store.invalidateStressConfirmation();

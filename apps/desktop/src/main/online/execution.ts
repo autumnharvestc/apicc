@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fleetApproval, prepareFleet } from "../../shared/online/stressFleet.js";
 import { createHash } from "node:crypto";
 import { createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, testDataSelectionsForRequests, prepareNetworkRun, selectCredentialRequests, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
 import { ProjectAssetsSchema, ExecutionSnapshotSchema, ProjectExecutionAgentsSchema, SubmitJobSchema, PolicyConfigSchema, StressRunConfigSchema, runtimeCompatibilityIdForRuntime, logicalNetworkPath, resolveEffectiveConfig, defaultAgentConfig } from "@apicc/execution/contract";
@@ -57,7 +58,10 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
   const member = createMemberExecutionClient({ ...deps, localStore: getLocalStore });
 
   // Stress retains its desktop process orchestration; ordinary member execution uses the shared client.
-  async function runStress(input: Extract<OnlineExecutionInput,{operation:'run'}>) {
+  async function runStress(input: Extract<OnlineExecutionInput,{operation:'run'}>, batch?: {
+    snapshot: z.infer<typeof ExecutionSnapshotSchema>; view: z.infer<typeof ProjectExecutionAgentsSchema>;
+    collect: (submission: z.infer<typeof SubmitJobSchema>) => void;
+  }) {
     const binding = deps.session.captureExecution(input.context);
     const path = `workspaces/${input.context.scope.workspaceId}/projects/${input.context.scope.projectId}`;
     const assertJob = (job: z.infer<typeof OnlineJobSchema>) => {
@@ -80,7 +84,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           checkAlive();
           if (input.materials.projectId !== input.context.scope.projectId) throw new Error("online-project-scope-mismatch");
           const request = createExecutionRequest(binding, deps.fetch, abort.signal);
-          const view = await request("GET", `${path}/execution-agents`, undefined, ProjectExecutionAgentsSchema);
+          const view = batch?.view ?? await request("GET", `${path}/execution-agents`, undefined, ProjectExecutionAgentsSchema);
           const agentId = input.location.kind === "agent" ? input.location.agentId : undefined;
           const agent = agentId ? view.agents.find(agent => agent.id === agentId) : undefined;
           if (input.location.kind === "agent" && (!agent || agent.availability !== "available" || !agent.runtime || agent.configuration.status !== "applied")) throw new Error("agent-unavailable");
@@ -89,7 +93,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           const effective = resolveEffectiveConfig({ policy, run: input.runConfig });
           // Client preparation is bounded here; this is not the server agent task's deadline.
           deadline = admittedAt + effective.jobTimeoutMs; armDeadline(); checkAlive();
-          const snapshot = await request("POST", `${path}/execution-snapshots`, { expectedVersion: input.expectedVersion }, ExecutionSnapshotSchema);
+          const snapshot = batch?.snapshot ?? await request("POST", `${path}/execution-snapshots`, { expectedVersion: input.expectedVersion }, ExecutionSnapshotSchema);
           checkAlive();
           assertAssetsScope(snapshot.assets, input.context);
           if (snapshot.createdByUserId !== binding.userId || snapshot.assets.version !== input.expectedVersion) throw new Error("fixed-input-mismatch");
@@ -159,6 +163,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
                   const submission = SubmitJobSchema.parse({ intentId: input.runId, agentId: agent.id, snapshotId: snapshot.snapshotId, target: input.target, environmentId: input.environmentId, debugSessionId: input.debugSessionId, runConfig: input.runConfig, materials: fixedMaterials, network: input.network,
                     preparation: { scope: input.context.scope, manifestHash: snapshot.assets.manifestHash, scriptPlanDigest: prepared.scriptPlanDigest, ...(prepared.prepared.stressBinding ? { stressBinding: prepared.prepared.stressBinding } : {}), ...(hasScripts ? { scriptGrantVersion: agent.scriptGrant.version } : {}), scriptRequirements: prepared.scriptRequirements, executionProfile: hasScripts ? "trusted-core-script" : "no-script", dispatchKind: "dedicated-task", requiredCoreBuildId: identity.coreBuildId, requiredCapabilities: prepared.prepared.requiredCapabilities, runtimeCompatibilityId } });
                   binding.assertCurrent(); checkAlive();
+                  if (batch) { batch.collect(submission); return; }
                   return assertJob(await request("POST", `${path}/jobs`, submission, OnlineJobSchema));
                 } finally { credentials.dispose(); }
               }
@@ -374,7 +379,42 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           }
           return member.status(input.context,input.location,input.runId,signal);
         }
+        case "stressBatch": {
+          const jobs=await request("GET","jobs/"+input.jobId+"/stress-batch",undefined,z.array(FullOnlineJobSchema).max(8));
+          if(!jobs.some(job=>job.jobId===input.jobId)) throw new Error("fixed-input-mismatch");
+          return jobs.map(assertJob);
+        }
         case "run": {
+          if (input.target.kind==="stress" && input.target.plan.partition) throw new Error("fleet-incompatible");
+          if (input.peerAgentIds) {
+            if (input.location.kind!=="agent" || input.target.kind!=="stress" || input.runConfig.stress?.trial ||
+                !input.runConfig.stress?.confirmedTargetOrigins.length) throw new Error("fleet-incompatible");
+            const ids=[input.location.agentId,...input.peerAgentIds];
+            const view=await projectAgents();
+            const snapshot=await request("POST",path+"/execution-snapshots",{expectedVersion:input.expectedVersion},ExecutionSnapshotSchema);
+            const {project}=await readOnlineProject(snapshot.assets,input.context);
+            if (!project) throw new Error("online-project-unavailable");
+            const plans=prepareFleet(project,view,ids,input.target.plan,input.runId,input.runConfig.stress.workerCount);
+            if (input.fleetApproval!==fleetApproval(view,ids,plans,input.runConfig.stress.workerCount))
+              throw new Error("stress-confirmation-required");
+            const submissions:z.infer<typeof SubmitJobSchema>[]=[];
+            // Seal materials, capabilities, target origins and snapshot for every peer before submitting any task.
+            for (const [index,plan] of plans.entries()){
+              binding.assertCurrent();
+              await runStress({...input, location:{kind:"agent",agentId:ids[index]!},target:{kind:"stress",plan}},{
+                snapshot,view,collect: job=>submissions.push({...job,intentId:index ? input.runId+"-"+index : input.runId})
+              });
+            }
+            binding.assertCurrent();
+            if (submissions.length!==ids.length) throw new Error("fixed-input-mismatch");
+            const jobs=await request("POST",path+"/stress-batches",submissions,z.array(OnlineJobSchema).length(ids.length));
+            for (const [index,job] of jobs.entries()) {
+              const scope=onlineJobScope(job);
+              if (scope.workspaceId!==input.context.scope.workspaceId || scope.projectId!==input.context.scope.projectId
+                || scope.groupId!==input.context.scope.groupId || job.agentId!==ids[index]) throw new Error("fixed-input-mismatch");
+            }
+            return jobs;
+          }
           if(input.target.kind==='stress')return runStress(input);
           const { operation: _operation, ...memberInput } = input;
           const signal = new AbortController().signal;

@@ -13,6 +13,37 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 function localResult(runId: string): OnlineLocalResult { return { location: { kind: 'local' }, runId, snapshotId: '66', manifestHash: 'a'.repeat(64), runtimeCompatibilityId: 'recorded-local-runtime', scriptTimeoutMs: 3000, output: { kind: 'failure', targetKind: 'workflow', error: 'Safe preparation failure', result: { collectionId: '', collectionName: 'workflow', startedAt: '2026-10-26T16:00:00.000Z', finishedAt: '2026-10-26T16:00:00.001Z', total: 0, passed: 0, failed: 1, cases: [] } } }; }
 function activateRun(store: ReturnType<typeof createOnlineExecutionStore>) { store.activate(context); store.setVisible(true); store.view = { project: null, problems: [], assets: { ...context.scope, format: 'contract-files-v1', contractProjectId: '00000000-0000-4000-8000-000000000018', version: '1', manifestHash: 'a'.repeat(64), files: [] } }; }
 function job(jobId: string, executionId: string): FullOnlineJob { return { jobId, executionId, agentId: '5', state: 'ended', cancelState: 'none', executionReleased: true, reportState: 'archived', task: { protocolVersion: 1, jobId, executionId, scope: context.scope, submittedByUserId: '7', contractProjectId: '00000000-0000-4000-8000-000000000018', snapshotId: '66', manifestHash: 'a'.repeat(64), target: { kind: 'workflow', workflowId }, policyVersion: '0', requiredCoreBuildId: 'b'.repeat(64), scriptPlanDigest: 'c'.repeat(64), executionProfile: 'no-script', runtimeCompatibilityId: 'recorded-agent-runtime', dispatchKind: 'dedicated-task', requiredCapabilities: ['task:workflow'] } }; }
+it("keeps a running peer stoppable and protects the plan when the primary is done and off page", async () => {
+  const first = job("91","101");
+  const second = { ...job("92","102"), agentId: "6", state: "running" as const, canCancel: true, executionReleased: false };
+  const store = createOnlineExecutionStore({ onlineExecution: async () => { throw new Error("HTTP 403"); } }, { storage: null });
+  activateRun(store);
+  const plan = { id: "saved", name: "plan", formatVersion: 1 as const, updatedAt: 0, plan: stressV2Report().plan };
+  const receipt = { context, runId:"group", submittedAt:"", target:{kind:"stress" as const,stressPlanId:"saved"},
+    location:{kind:"agent" as const,agentId:"5"}, pending:false, job:first, fleetJobs:[first,second], error:"" };
+  store.submissions = [receipt];
+  expect(store.stressPlanActive(plan)).toBe(true);
+  expect(store.cancellableStressJob(receipt)?.jobId).toBe("92");
+  await expect(store.readStressBatch("91")).rejects.toThrow();
+  expect(store.submissions[0]?.fleetJobs).toBeUndefined();
+  expect(store.historyRestriction).toBeTruthy();
+  store.setVisible(false);
+});
+it("recognizes a live shard of the saved plan from history after reopening a project", () => {
+  const store = createOnlineExecutionStore({ onlineExecution: async () => [] }, { storage: null });
+  activateRun(store);
+  const original = StressPlanSchema.parse({ formatVersion: 1, target: {kind:"workflow", workflowId:"flow"}, maxVus:5,
+    load:{kind:"constant-vus",vus:4}, termination:{maxIterations:7}, maxRequestConcurrency:6, maxRps:9 });
+  const plan = { id: "saved", name: "plan", formatVersion: 1 as const, updatedAt: 0, plan: original };
+  const peer = job("92","102");
+  peer.state="running"; peer.executionReleased=false;
+  peer.task.target={kind:"stress",plan:{...original,partition:{id:workflowId,index:1,count:2},
+    maxVus:2,load:{kind:"constant-vus",vus:2},termination:{maxIterations:3},maxRequestConcurrency:3,maxRps:4}};
+  store.jobs = [peer];
+  expect(store.stressPlanActive(plan)).toBe(true);
+  expect(store.stressPlanActive({...plan,plan:{...original,termination:{maxIterations:9}}})).toBe(false);
+  store.setVisible(false);
+});
 describe("online project update ownership", () => {
   const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
   const projectView = (version: string, name: string): OnlineProjectView => ({

@@ -5,12 +5,14 @@ import { useI18n } from 'vue-i18n';
 import { runOnlineStress } from '../../execution/launch.js';
 import { sameProjectSaveValue } from '@apicc/core/collaboration/project-save';
 import { StressPlanSchema } from '@apicc/core/schema';
-import type { SavedStressPlan, StressPlan, StressTarget, ContractCollection, ContractFolder } from '@apicc/core';
+import type { SavedStressPlan, StressPlan, StressTarget } from '@apicc/core';
 import type { OnlineExecutionStore } from '../../stores/onlineExecution.js';
 import { useWorkbenchPosition } from '../../stores/workbenchPosition.js';
 import StressPlanHeading from "../StressPlanHeading.vue";
+import StressPlanTransfer from "../StressPlanTransfer.vue";
 import StressPlanConfig from '../StressPlanConfig.vue';
-import { stressKey as targetKey } from '../../execution/stressTargets.js';
+import { effectiveStressChoices, stressCaseChoices, stressKey as targetKey, type StressChoice } from '../../execution/stressTargets.js';
+import { suiteCaseChoices, testingEnvironments } from '../../../../shared/testing.js';
 import OnlineStressPreview from './OnlineStressPreview.vue';
 import { onlineStressMessages } from './onlineStressMessages.js';
 import { onlineSessionErrorKey } from '../../i18n/index.js';
@@ -21,7 +23,7 @@ const linkedRecord = ref("");
 // An explicit history link must never fall back to a different run when its receipt expires.
 const receipt = computed(() => props.execution.submissions.find(item => item.target.stressPlanId === selected.value
   && (!linkedRecord.value || item.runId === linkedRecord.value)));
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { t: local } = useI18n({ useScope: 'local', messages: onlineStressMessages });
 const preview = ref<InstanceType<typeof OnlineStressPreview>>();
 const article = ref<HTMLElement>();
@@ -70,18 +72,14 @@ watch([version, () => props.readOnly], () => {
   props.execution.invalidateStressConfirmation();
 }, { flush: 'sync' });
 watch(search, () => { removing.value = undefined; menu.value = ''; });
-const targets = computed(() => {
+const transferEnvs = computed(() => project.value ? testingEnvironments(project.value) : []);
+const transferTargets = computed(() => {
   const project = props.execution.confirmedProject() ?? props.execution.project;
-  const values: Array<{ label: string; target: StressTarget }> = (project?.workflows ?? []).map(workflow => ({ label: `${t('stress.workbench.workflow')} · ${workflow.name}`, target: { kind: 'workflow', workflowId: workflow.id } }));
-  for (const collection of project?.collections ?? []) {
-    const visit = (container: ContractCollection | ContractFolder) => {
-      for (const asset of container.apis) if (asset.contract.request.protocol === 'http') for (const testCase of asset.cases) values.push({ label: `${collection.name} / ${asset.contract.metadata.name} / ${testCase.name}`, target: { kind: 'case', collectionId: collection.id, apiId: asset.contract.id, caseId: testCase.id } });
-      for (const folder of container.folders) visit(folder);
-    };
-    visit(collection);
-  }
+  const values: StressChoice[] = (project?.workflows ?? []).map(workflow => ({ label: `${t('stress.workbench.workflow')} · ${workflow.name}`, target: { kind: 'workflow', workflowId: workflow.id } }));
+  if (project && props.execution.context) values.push(...stressCaseChoices(suiteCaseChoices(project, props.execution.context.scope)));
   return values;
 });
+const targets = computed(() => effectiveStressChoices(transferTargets.value, transferEnvs.value, plan.value?.environmentId ?? props.execution.environmentId));
 const targetAvailable = computed(() => !!plan.value && targets.value.some(item => targetKey(item.target) === targetKey(plan.value!.target)));
 function newPlan(shortcut?: StressTarget) {
   if (saving.value || props.readOnly || props.execution.running || !confirmLeave()) return;
@@ -153,10 +151,8 @@ const stopTarget = computed(() => {
   const run = receipt.value;
   if (!run || run.target.kind !== 'stress') return null;
   if (run.location.kind === 'local') return run.runId === props.execution.activeStressLocalRunId ? { kind: 'local' as const } : null;
-  const ref = run.agentRef;
-  if (!ref || !run.job) return null;
-  const job = props.execution.jobs.find(item => item.agentId === ref.agentId && item.jobId === ref.jobId && item.executionId === ref.executionId) ?? run.job;
-  return job.canCancel && job.state !== 'ended' && job.cancelState !== 'requested' ? { kind: 'agent' as const, job } : null;
+  const job = props.execution.cancellableStressJob(run);
+  return job ? { kind: 'agent' as const, job } : null;
 });
 const canStop = computed(() => !!stopTarget.value);
 async function action(operation: () => Promise<unknown> | void) { const context = contextVersion, selection = selectionVersion; try { await operation(); } catch (cause) { if (context === contextVersion && selection === selectionVersion) error.value = cause instanceof Error ? cause.message : String(cause); } }
@@ -177,6 +173,16 @@ async function save(mode: 'save' | 'copy' | 'run' = 'save') {
       pick(item.id);
       if (mode === 'run') reviewRun('run');
     }
+  } finally { if (request === saveRequest) saving.value = false; }
+}
+async function importPlan(name: string, plan: StressPlan) {
+  if (!writable.value || dirty.value) throw Error();
+  const request = ++saveRequest;
+  const item: SavedStressPlan = { formatVersion: 1, id: crypto.randomUUID(), name, updatedAt: Date.now(), plan };
+  saving.value = true;
+  try {
+    await props.execution.writeStressPlan(undefined, item);
+    if (request === saveRequest) { search.value = ""; pick(item.id); }
   } finally { if (request === saveRequest) saving.value = false; }
 }
 function editItem(item: SavedStressPlan, duplicate: boolean) {
@@ -235,6 +241,9 @@ async function run() {
         <h2>{{ t('testPresentation.stressPlan') }}</h2>
         <button class="btn-primary" data-testid="online-stress-new" :disabled="readOnly || saving || execution.running || !targets.length" @click="newPlan()"><PlusOutlined /> {{ t('testAssets.new') }}</button>
       </header>
+      <StressPlanTransfer mode="online" :project-name="project?.name" :revision="JSON.stringify([execution.context, version])"
+        :plans="plans" :selected="selected" :targets="transferTargets" :envs="transferEnvs" :environment-id="execution.environmentId"
+        :disabled="!writable" :dirty="dirty" :save="importPlan" />
       <input class="search" v-model="search" :placeholder="t('testAssets.searchPlans')" :aria-label="t('testAssets.searchPlans')"/>
       <div class="plans">
         <div v-if="plan && !saved" class="plan-row" aria-current="true" :title="name">
@@ -287,7 +296,7 @@ async function run() {
         <section class="form-card">
           <div class="section-heading"><h3>{{ t('testAssets.thisRun') }}</h3></div>
           <div class="fact-grid">
-            <div class="fact location-row"><span class="fact-label">{{ t('onlineExecution.location') }}</span><strong>{{ execution.location.kind === 'local' ? t('onlineExecution.local') : agent?.name ?? execution.location.agentId }}</strong></div>
+            <div class="fact location-row"><span class="fact-label">{{ t('onlineExecution.location') }}</span><strong>{{ execution.location.kind === 'local' ? t('onlineExecution.local') : agent?.name ?? execution.location.agentId }}<span v-if="execution.location.kind === 'agent' && execution.stressPeerIds?.length"> + {{ execution.stressPeerIds.length }}</span></strong></div>
             <div class="fact location-row" data-testid="online-stress-effective-environment"><span class="fact-label">{{ t('onlineExecution.environment') }}</span><strong>{{ effectiveEnvironment?.name ?? (effectiveEnvironmentId ? t('environmentShortcut.unavailable') : t('onlineExecution.baseEnvironment')) }}</strong></div>
           </div>
           <details v-if="agent?.stressConfiguration" class="admission fold" data-testid="online-stress-admission">
@@ -305,7 +314,7 @@ async function run() {
             <button v-if="!review" type="button" class="btn-secondary" :disabled="blocked" data-testid="online-stress-trial" @click="reviewRun('trial')">{{ dirty ? local("saveBeforeTrial") : local("reviewTrial") }}</button>
             <button v-if="!review" class="btn-primary" :disabled="!canRun" data-testid="online-stress-run" @click="action(run)">{{ t('testAssets.startStress') }}</button>
             <button v-if="receipt" data-testid="online-stress-record" class="btn-secondary" @click="emit('record', receipt.runId)">{{ receipt.target.stressTrial ? local('trialRecord') : t('projectWorkbench.viewRun') }}</button>
-            <button v-if="canStop" class="btn-danger" data-testid="online-stress-stop" @click="action(stop)">{{ t('stress.stop') }}</button>
+            <button v-if="canStop" class="btn-danger" data-testid="online-stress-stop" @click="action(stop)">{{ receipt?.job && 'task' in receipt.job && receipt.job.task.target.kind==='stress' && receipt.job.task.target.plan.partition ? (locale.startsWith('en') ? 'Stop group' : '停止整组') : t('stress.stop') }}</button>
           </OnlineStressPreview>
         </section>
       </template>

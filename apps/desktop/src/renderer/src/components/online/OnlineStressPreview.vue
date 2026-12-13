@@ -17,7 +17,8 @@ const props = defineProps<{
   busy?: boolean; draft?: boolean; review?: "run" | "trial"; launch?: boolean;
 }>();
 const emit = defineEmits<{ run: []; cancel: []; confirmed: [] }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const en = computed(()=>locale.value.startsWith("en"));
 const { t: local } = useI18n({ useScope: "local", messages: onlineStressMessages });
 const prefix = computed(() => props.launch ? "launch-stress-" : "online-stress-");
 const project = computed(() => props.execution.confirmedProject() ?? props.execution.project);
@@ -26,7 +27,18 @@ const environment = computed(() => project.value?.environments.find(row => row.i
 const trial = computed(() => props.review === "trial");
 const workers = computed(() => trial.value ? 1 : props.execution.stressWorkerCount);
 const executionPlan = computed(() => trial.value ? toStressTrial(props.plan) : props.plan);
-const limits = computed(() => props.execution.stressLimits(executionPlan.value));
+const limits = computed(() => props.execution.stressLimits(executionPlan.value,trial.value));
+const agentIds=computed(()=>props.execution.location.kind==="agent" && !trial.value
+  ? [props.execution.location.agentId,...(props.execution.stressPeerIds ?? [])] : []);
+const candidates=computed(()=>props.execution.agents?.agents.filter(a=>a.id!==agentIds.value[0]) ?? []);
+const fleet=computed(()=> {
+  if (agentIds.value.length < 2) return [];
+  try { return props.execution.fleetPlans(props.plan); } catch { return []; }
+});
+function peer(id:string) {
+  const e=props.execution;
+  e.stressPeerIds=e.stressPeerIds.includes(id) ? e.stressPeerIds.filter(x=>x!==id) : [...e.stressPeerIds,id];
+}
 const origins = ref("");
 const input = ref<HTMLInputElement>();
 const token = ref(0);
@@ -68,10 +80,11 @@ const targets = computed(() => {
       for (const call of workflowCalls(node)) workflow(call.workflowId);
     }
   }
-  const target = props.plan.target;
   try {
-    if (target.kind === "workflow") workflow(target.workflowId);
-    else addCase(target.apiId, target.caseId, target.collectionId);
+    for (const target of props.plan.scenarios?.map(s => s.target) ?? [props.plan.target]) {
+      if (target.kind === "workflow") workflow(target.workflowId);
+      else addCase(target.apiId, target.caseId, target.collectionId);
+    }
     for (const step of Object.values(props.plan.lifecycle ?? {})) workflow(step.workflowId);
   } catch { missing = true; }
   return { resolved: [...resolved], dynamic, missing };
@@ -90,6 +103,12 @@ const issue = computed(() => {
   if (environmentId.value && !environment.value) return t("environmentShortcut.unavailable");
   if (targets.value.missing) return local("missing");
   if (denied.value) return local("denied");
+  if (agentIds.value.length>1 && !fleet.value.length) {
+    const p=props.plan;
+    if(p.load.kind!=="constant-vus" || p.lifecycle?.setup || p.lifecycle?.teardown || p.stopPolicy || p.thresholds?.minRps!==undefined)
+      return en.value ? "Use constant users without global setup, cleanup, automatic stop or minimum RPS." : "多机需要固定用户数，且不含全局准备、全局清理、自动停发或最低吞吐要求。";
+    return en.value ? "Check agent availability and quota. Each agent needs at least one user, one request slot, one iteration and 1 req/s." : "请核对代理状态和资源上限。每台至少需要 1 VU、1 个请求名额、1 次迭代和每秒 1 个请求的额度。";
+  }
   if (exceeded) return local("capacity");
   if (workers.value > workerLimit) return local("workerOverflow", { n: workerLimit });
   const result = StressRunConfigSchema.safeParse({ workerCount: workers.value, confirmedTargetOrigins: entered.value });
@@ -126,8 +145,11 @@ function revoke() {
   token.value = 0;
 }
 watch(origins, revoke, { flush: "sync" });
+watch(()=>JSON.stringify(props.execution.stressPeerIds),()=>{ revoke(); origins.value=""; forgetCheck(); },{flush:"sync"});
+watch([trial,()=>props.planId],()=>{ props.execution.stressPeerIds=[]; },{flush:"sync"});
+onBeforeUnmount(()=>{ props.execution.stressPeerIds=[]; });
 watch([trial, () => props.planId, () => props.execution.context, () => props.execution.view?.assets.version,
-  environmentId, () => JSON.stringify(props.execution.location), () => props.plan.target], () => {
+  environmentId, () => JSON.stringify(props.execution.location), () => props.plan.target, () => JSON.stringify(props.plan.scenarios)], () => {
   revoke(); origins.value = "";
 }, { flush: "sync" });
 onBeforeUnmount(revoke);
@@ -167,8 +189,24 @@ defineExpose({ confirmed, focus: () => input.value?.focus() });
     <p v-if="targets.dynamic">{{ local("dynamic") }}</p>
     <p>{{ local("redirects") }}</p>
     <p v-if="review === 'run'" role="status">{{ local("review") }}</p>
+    <details v-if="agentIds.length && (candidates.length || agentIds.length>1)" class="fleet" :open="agentIds.length>1">
+      <summary>{{ en ? "Multi-agent run" : "多机压测" }} · {{ agentIds.length }} {{ en ? "selected" : "台已选" }}</summary>
+      <div class="choices">
+        <label v-for="item in candidates" :key="item.id">
+          <input type="checkbox" :data-testid="prefix+'peer-'+item.id" :checked="agentIds.includes(item.id)"
+            :disabled="busy || (!agentIds.includes(item.id) && (agentIds.length>=8 || item.availability!=='available' || item.configuration.status!=='applied'))"
+            @change="peer(item.id)" />{{ item.name }}
+        </label>
+        <button v-if="agentIds.length>1" type="button" :disabled="busy" @click="execution.stressPeerIds=[]">{{ en ? "Use primary only" : "仅用当前代理" }}</button>
+      </div>
+      <div v-for="(part,i) in fleet" :key="i" class="share">
+        <b>{{ execution.agents?.agents.find(a=>a.id===agentIds[i])?.name }}</b> · {{ part.load.kind==='constant-vus'?part.load.vus:0 }} VU
+        <span v-if="part.termination.maxIterations"> · {{ part.termination.maxIterations }} {{ en ? "iterations" : "次迭代" }}</span>
+        · {{ en ? "In flight" : "并发上限" }} {{ part.maxRequestConcurrency }} · {{ Number(part.maxRps?.toPrecision(5)) }} {{ t("stressPresentation.rpsUnit") }}
+      </div>
+    </details>
     <div class="fields" :class="{ single: trial }">
-      <label v-if="!trial">{{ local("workerCount") }}
+      <label v-if="!trial">{{ agentIds.length>1 ? (en ? "Workers per agent" : "每台进程数") : local("workerCount") }}
         <input v-model.number="execution.stressWorkerCount" type="number" min="1" :max="limits.workerLimit" :disabled="busy" :data-testid="prefix + 'workers'" />
       </label>
       <label>{{ t("testAssets.origins") }}
@@ -202,4 +240,8 @@ button { cursor: pointer; }
 button:disabled, input:disabled { opacity: .55; cursor: not-allowed; }
 button:hover:not(:disabled), button:focus-visible, input:focus-visible { border-color: var(--accent); }
 .issue { color: var(--fail); }
+.fleet{padding:7px 10px;border:1px solid var(--border);border-radius:var(--radius-sm)}
+summary{cursor:pointer}.share{margin-top:6px;overflow-wrap:anywhere;font-size:var(--font-size-xs)}
+.choices,.choices label{display:flex;align-items:center;gap:6px}.choices{flex-wrap:wrap;column-gap:16px}
+.choices input{width:15px;min-height:15px;margin:0}
 </style>
