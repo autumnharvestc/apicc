@@ -264,6 +264,12 @@ describe('publication and grant management',()=>{
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/grants?')&&command==='rotate'?Response.json({...grants,items:[activeGrant]}):call.method==='DELETE'?new Response(null,{status:204}):call.method==='POST'?Response.json({...activeGrant,key:'one-time-secret'}):undefined);
     if(command==='create')await wrapper.get('[data-testid=grant-duration]').setValue('60000');
     await wrapper.get(`[data-testid=${command==='create'?'grant-create':`grant-${command}-42`}]`).trigger('click');await flushPromises();
+    if (command === 'revoke') {
+      expect(calls.filter(call => call.method !== 'GET')).toHaveLength(0);
+      document.querySelector<HTMLElement>('[data-testid="grant-revoke-confirm"]')!.click();
+      await flushPromises();
+      expect(calls.filter(call => call.method === 'DELETE')).toHaveLength(1);
+    }
     const write=calls.find(c=>c.method!=='GET');
     expect.soft(write?.path).toBe(`/api/v1/workspaces/1/projects/2/collaboration/${command==='create'?'publications/41/grants':command==='rotate'?'grants/42/rotate':'grants/42'}`);
     expect.soft(write?.body).toEqual(command==='create'?{purpose:'call',audience:'external',durationMs:60000,downloadAllowed:false,expectedRevision:3,operationIntent:expect.any(String)}:command==='rotate'?{expectedRevision:2,operationIntent:expect.any(String)}:{expectedRevision:2});
