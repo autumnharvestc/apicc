@@ -531,3 +531,23 @@ describe("main.ts 退出拦截接线（electron mock 冒烟）", () => {
     expect(electronState.quitCalls).toBe(quitCallsBefore + 1);
   });
 });
+
+it('rechecks active local stress runs after the renderer responds, even without dirty files', async () => {
+  const { win, closeListeners, reply } = stubWindow();
+  const blocked = vi.fn(), confirmDiscard = vi.fn(async () => true);
+  let active = false;
+  attachQuitGuard(win, { confirmDiscard, hasActiveStress: () => active, notifyActiveStress: blocked });
+  fireClose(closeListeners);
+  await settle();
+  active = true;
+  reply(false);
+  await settle();
+  expect(blocked).toHaveBeenCalledOnce();
+  expect(win.destroy).not.toHaveBeenCalled();
+  active = false;
+  fireClose(closeListeners);
+  await settle();
+  reply(false);
+  await settle();
+  expect(win.destroy).toHaveBeenCalledOnce();
+});

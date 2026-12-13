@@ -34,6 +34,8 @@ export interface QuitGuardWindow {
 export interface QuitGuardDeps {
   /** 原生确认对话框：true = 确认丢弃退出。 */
   confirmDiscard: () => Promise<boolean>;
+  hasActiveStress?: () => boolean;
+  notifyActiveStress?: () => Promise<void> | void;
   /**
    * 当次 close 是否由 app 退出流程触发（main 传 before-quit 标志位的「读取并复位」）。
    * 取标志位而非 platform 判定：Cmd+Q/app.quit 在任何平台都精确命中；darwin 红点关窗
@@ -86,9 +88,10 @@ export function attachQuitGuard(win: QuitGuardWindow, deps: QuitGuardDeps): void
     guarding = true;
     void (async () => {
       try {
-        let destroy = false;
-        if (!(await askRendererDirty(win))) destroy = true;
-        else if (await deps.confirmDiscard()) destroy = true;
+        const canClose = !deps.hasActiveStress?.() && (!(await askRendererDirty(win)) || await deps.confirmDiscard());
+        // Check again after asynchronous prompts. No await between the last check and destroy.
+        const destroy = canClose && !deps.hasActiveStress?.();
+        if (!destroy && deps.hasActiveStress?.()) await deps.notifyActiveStress?.();
         if (destroy) {
           win.destroy();
           if (deps.shouldQuitAfterClose?.()) deps.quit?.();

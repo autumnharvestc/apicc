@@ -320,5 +320,9 @@ export function createStressControllerWithHost(
     active?.controller.abort();
   }
 
-  return { run, stop, abortActive, isActive: () => active !== null };
+  function isActive(project?: StressStopInput["projectLocator"]) {
+    return !!active && (!project || active.projectLocator.workspaceId === project.workspaceId
+      && active.projectLocator.groupId === project.groupId && active.projectLocator.projectId === project.projectId);
+  }
+  return { run, stop, abortActive, isActive };
 }

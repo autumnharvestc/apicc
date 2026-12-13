@@ -276,6 +276,8 @@ export function createIpcDeps(options: IpcDepsOptions) {
     }
     return synchronization;
   };
+  const removingProjects = new Set<string>();
+  const stressOwnerKey = (project: ProjectLocator) => JSON.stringify([project.workspaceId, project.groupId, project.projectId]);
   const stress = createStressController(session, { registry: () => pluginsRuntime.registry(), onProgress(progress, owner) {
     const sender = owner as { send?: (channel: string, value: unknown) => void; isDestroyed?: () => boolean } | undefined;
     if (sender?.send && !sender.isDestroyed?.()) sender.send(IpcEvent.StressProgress, progress);
@@ -544,7 +546,13 @@ export function createIpcDeps(options: IpcDepsOptions) {
             groupId: node.locator.groupId,
             projectId: node.locator.projectId,
           };
-        await session.deleteNode(node);
+        const keys = removedProjects.map(stressOwnerKey);
+        if (keys.some(key => removingProjects.has(key)) || removedProjects.some(scope => stress.isActive(scope))) {
+          throw new Error("项目正在删除或运行压测，请等待操作完成。");
+        }
+        keys.forEach(key => removingProjects.add(key));
+        try { await session.deleteNode(node); }
+        finally { keys.forEach(key => removingProjects.delete(key)); }
         if (removedProjects.length) {
           await Promise.all(removedProjects.map((locator) => mockManager.stopProject(context.root, locator)));
         } else if (affectedProject) {
@@ -1189,7 +1197,9 @@ export function createIpcDeps(options: IpcDepsOptions) {
       // 部分报告（abort 语义见 stress.ts）。返回前报告已深拷贝（DataCloneError 防御）。
       case IpcChannel.StressRun: {
         try {
-          const out = await stress.run(a[0] as StressRunInput, owner);
+          const input = a[0] as StressRunInput;
+          if (removingProjects.has(stressOwnerKey("kind" in input ? input.projectLocator : input.locator))) throw new Error("正在删除项目，无法启动压测。");
+          const out = await stress.run(input, owner);
           return StressRunResultSchema.parse(out) satisfies StressRunResult;
         } catch (error) {
           if (error instanceof StressSafetyError) {
@@ -1415,5 +1425,5 @@ export function createIpcDeps(options: IpcDepsOptions) {
     }
   }
 
-  return { handle, handleTransport, pluginsRuntime, stopMocks: () => mockManager.stopAll(), stopSynchronization: () => synchronization?.close() ?? Promise.resolve(), stopOnlineExecutions: () => onlineExecution?.close() ?? Promise.resolve() };
+  return { handle, handleTransport, pluginsRuntime, hasActiveStress: () => stress.isActive(), stopMocks: () => mockManager.stopAll(), stopSynchronization: () => synchronization?.close() ?? Promise.resolve(), stopOnlineExecutions: () => onlineExecution?.close() ?? Promise.resolve() };
 }

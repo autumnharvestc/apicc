@@ -26,6 +26,7 @@ process.env.APP_ROOT = join(__dirname);
 // 经此标志补刀 app.quit()（darwin 销毁后无窗不自动 quit，不补刀则应用无窗僵留）。取消/
 // 手动关窗由守卫消费并复位标志，不继承退出意图（darwin 红点关窗保持「无窗驻留」习惯）。
 let quitRequested = false;
+let hasActiveStress = () => false;
 let stopDesktopMocks: (() => Promise<void>) | undefined;
 let mockShutdown: Promise<void> | undefined;
 let bypassNextBeforeQuit = false;
@@ -141,11 +142,17 @@ function createWindow(): BrowserWindow {
   // （点红关窗=同一确认流程）；window-all-closed 既有行为不变（非 darwin 才 quit）。
   // 挂在 createWindow 内：darwin activate 重建的窗口同样被守卫。
   attachQuitGuard(win, {
+    hasActiveStress: () => hasActiveStress(),
+    notifyActiveStress: async () => {
+      await dialog.showMessageBox(win, {
+        type: "info", message: "本机压测正在运行", detail: "请先停止压测或等待运行完成，再退出应用。", buttons: ["返回"],
+      });
+    },
     confirmDiscard: async () => {
       const { response } = await dialog.showMessageBox(win, {
         type: "warning",
         message: "有未保存的修改",
-        detail: "接口/工作流/在线编辑存在未保存的草稿，退出后将丢弃。确定退出吗？",
+        detail: "当前工作区存在未保存的草稿，退出后将丢弃。确定退出吗？",
         buttons: ["丢弃修改并退出", "取消"],
         defaultId: 1,
         cancelId: 1,
@@ -257,6 +264,7 @@ async function startDesktop() {
       ? createDesktopDebugHistoryStore({ privateRoot: join(isolatedRoot, 'history'), partition: 'online' })
       : createDesktopDebugHistoryStore({ appDataDirectory: app.getPath('appData'), partition: 'online' }),
   });
+  hasActiveStress = deps.hasActiveStress;
   stopDesktopMocks = async () => { await Promise.allSettled([deps.stopMocks(), deps.stopOnlineExecutions(), deps.stopSynchronization()]); };
   for (const channel of Object.values(IpcChannel)) {
     // Preserve Electron's actual sender object through this boundary: the debugger binds

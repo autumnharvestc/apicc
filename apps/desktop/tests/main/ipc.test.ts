@@ -1111,6 +1111,9 @@ describe("压测 IPC", () => {
       await received;
       expect(events.length).toBeGreaterThan(0);
       const identity = events[0]!;
+      expect(deps.hasActiveStress()).toBe(true);
+      await expect(deps.handle("node:delete", {}, { kind: "project", locator: project.locator })).rejects.toThrow(/压测/);
+      await expect(deps.handle("node:delete", {}, { kind: "group", locator: group.locator })).rejects.toThrow(/压测/);
       await expect(deps.handle("stress:stop", { sender }, { runId: uuid(999), root: identity.root, projectLocator: project.locator })).rejects.toThrow(/身份不匹配/);
       await expect(deps.handle("stress:stop", { sender: {} }, { runId: identity.runId, root: identity.root, projectLocator: project.locator })).rejects.toThrow(/身份不匹配/);
       expect(events.some((event) => event.state === "finished")).toBe(false);
