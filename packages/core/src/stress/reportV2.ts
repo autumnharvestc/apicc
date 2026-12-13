@@ -67,6 +67,7 @@ export const StressVerdictV2Schema = StressReportSchema.shape.verdict.unwrap().e
 /** Producer schema: every F6 count and integrity dimension is explicit, never synthesized for history. */
 export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps: true, scriptLatency: true, iterationLatency: true, verdict: true, distributed: true }).extend({
   formatVersion: z.literal(2), runId: z.string().min(1), projectId: z.string().min(1), definitionRevision: z.string().min(1),
+  planProjectionDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   scenarios: z.array(z.object({ name: z.string().min(1).max(80), targetLabel: z.string().optional(), started: count, passed: count, failed: count, aborted: count,
     latency: StressLatencyMetricSchema }).strict()).min(2).max(16).optional(),
   plan: StressPlanSchema, target: StressTargetSchema, targetLabel: z.string().optional(), environmentId: z.string().nullable(),
@@ -82,7 +83,8 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
   distributed: z.object({ protocolVersion: z.literal(3), workers: count.min(1), dataComplete: z.boolean(), timeAligned: z.boolean() }).strict().optional(),
 }).strict().superRefine((report, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
-  if (report.endpoints && (!validEndpointTotals(report.endpoints, report.requests, report.caseRows.failed, report.caseRows.failures, report.eligibleFailureCounts)
+  if (report.endpoints && (!validEndpointTotals(report.endpoints, report.requests, report.caseRows.failed, report.caseRows.failures,
+    report.eligibleFailureCounts, report.statusDist, report.errorKinds)
     || report.endpoints.some(row => !row.requests.eligibleCompleted && row.latency.availability === "available")))
     issue(["endpoints"], "Endpoint counts must match formal requests and case failures");
   if (report.totalRequests !== report.caseRows.total || report.ok !== report.caseRows.ok || report.failed !== report.caseRows.failed || report.caseRows.total !== report.caseRows.ok + report.caseRows.failed) issue(["caseRows"], "Legacy totals are case-row counts");

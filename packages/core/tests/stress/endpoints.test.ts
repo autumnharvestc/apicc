@@ -25,6 +25,43 @@ function finish(acc: ReturnType<typeof createStressAccumulator>) {
 }
 
 describe("stress endpoint diagnostics", () => {
+  it("preserves status overflow from another worker and keeps typed HTTP keys across redaction", () => {
+    const source = worker("a");
+    for (let i = 0; i < 129; i++) source.observe(attempt("pay", { status: 400 + i }));
+    const second = worker("b");
+    second.observe(attempt("pay", { status: 528 }));
+    const root = createStressAccumulator(plan, "run");
+    root.merge(second.snapshot()); root.merge(source.snapshot());
+    const report = finish(root);
+    // One key already overflowed in worker A, another when merging behind worker B.
+    expect(report.statusDist.other).toBe(2);
+    expect(report.errorKinds.other).toBe(2);
+    const safe = createExecutionEvidenceCollector({ projectId: "p", definitionRevision: "r" }, ["528"]).projectStressReport(report);
+    expect(safe.errorKinds.HTTP_528).toBe(1);
+    expect(StressReportV2Schema.safeParse(safe).success).toBe(true);
+    const saturated = worker("s");
+    for (let i = 0; i < 128; i++) saturated.observe(attempt("pay", { status: 200 + i, ok: true, failureKind: null }));
+    saturated.observe(attempt("pay"));
+    const overflow = finish(saturated);
+    expect(overflow.statusDist.other).toBe(1);
+    expect(overflow.endpoints![0]!.errors[0]!.status).toBe(503);
+    overflow.statusDist.other = 0;
+    expect(StressReportV2Schema.safeParse(overflow).success).toBe(false);
+  });
+  it("rejects contradictory status and HTTP classification even if another request returned that status", () => {
+    const source = worker("a");
+    source.observe(attempt("pay"));
+    const wrongStatus = source.snapshot();
+    wrongStatus.endpoints[0]!.errors[0]!.status = 200;
+    expect(() => createStressAccumulator(plan, "run").merge(wrongStatus)).toThrow(/snapshot-invalid/);
+    source.observe(attempt("pay", { ok: true, status: 200, failureKind: null }));
+    const wrongHttp = source.snapshot();
+    wrongHttp.endpoints[0]!.errors[0]!.status = 200;
+    expect(() => createStressAccumulator(plan, "run").merge(wrongHttp)).toThrow(/snapshot-invalid/);
+    const report = finish(source);
+    report.endpoints![0]!.errors[0]!.status = 200;
+    expect(StressReportV2Schema.safeParse(report).success).toBe(false);
+  });
   it("merges joint counts and histogram data across workers independently of retained samples", () => {
     const first = worker("a"), second = worker("b");
     first.observe(attempt("pay", { phase: "warmup", requestTimeMs: 5000 }));

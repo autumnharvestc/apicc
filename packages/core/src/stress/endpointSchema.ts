@@ -33,8 +33,22 @@ export type EndpointCounts = z.infer<typeof endpointCounts>;
 export type ErrorCluster = z.infer<typeof cluster>;
 
 type FailureCounts = Partial<Record<ErrorCluster["kind"], number>>;
+// A worker may have folded a status into "other" that another worker listed
+// separately. Spend that overflow at most once, across all endpoint groups.
+function consume(counts: Map<string, number>, key: string, amount: number) {
+  const known = counts.get(key) ?? 0;
+  counts.set(key, Math.max(0, known - amount));
+  if (amount <= known) return true;
+  const left = (counts.get("other") ?? 0) - (amount - known);
+  counts.set("other", left);
+  return left >= 0;
+}
 export function validEndpointTotals(rows: readonly EndpointCounts[], requests: EndpointCounts["requests"], failed: number,
-  failures: FailureCounts, eligibleFailures?: FailureCounts, maxSamples = 20) {
+  failures: FailureCounts, eligibleFailures: FailureCounts | undefined, statusDist: Record<string, number>,
+  errorKinds: Record<string, number>, maxSamples = 20) {
+  const statuses = new Map(Object.entries(statusDist)), errors = new Map(Object.entries(errorKinds));
+  let noStatus = requests.eligibleCompleted - Object.values(statusDist).reduce((sum, n) => sum + n, 0);
+  if (noStatus < 0) return false;
   const keys = new Set<string>();
   const remaining = { ...failures }, eligibleRemaining = { ...eligibleFailures };
   let groups = 0, samples = 0;
@@ -51,6 +65,13 @@ export function validEndpointTotals(rows: readonly EndpointCounts[], requests: E
       if (seen.has(id) || error.requestFailures > error.count || (error.kind === "aborted" && error.requestFailures !== 0)) return false;
       // A limited report can leave failures unclassified, but never invent or reclassify them.
       const kind = error.kind;
+      // Status distribution covers eligible requests only. HTTP error keys
+      // cover every HTTP-failed case, including non-eligible attempts.
+      if (error.status === null) {
+        noStatus -= error.requestFailures;
+        if (noStatus < 0) return false;
+      } else if (!consume(statuses, String(error.status), error.requestFailures)) return false;
+      if (kind === "http" && !consume(errors, error.status === null ? "http" : "HTTP_" + error.status, error.count)) return false;
       remaining[kind] = (remaining[kind] ?? 0) - error.count;
       eligibleRemaining[kind] = (eligibleRemaining[kind] ?? 0) - error.requestFailures;
       if (remaining[kind]! < 0 || (eligibleFailures && eligibleRemaining[kind]! < 0)) return false;

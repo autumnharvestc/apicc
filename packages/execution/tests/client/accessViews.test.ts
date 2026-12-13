@@ -3,12 +3,52 @@ import { OnlineJobSchema, FullOnlineJobSchema } from '../../src/client/memberTyp
 import { createMemberExecutionClient } from '../../src/client/member.js';
 import { ExecutionHttpError } from '../../src/client/http.js';
 import { stressReportFixture } from '../../../core/tests/helpers/stressReport.js';
+import { createExecutionEvidenceCollector } from '@apicc/core';
+import { stressPlanProjectionDigest } from '../../src/host/stressPlanProjection.js';
 
 const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
 const minimum = { jobId: '99', executionId: '100', agentId: '5', state: 'running', cancelState: 'none', executionReleased: false, canCancel: true, view: 'active-status', scope: context.scope };
 const full = { jobId: '99', executionId: '100', agentId: '5', state: 'running', cancelState: 'none', executionReleased: false, reportState: 'none', task: { protocolVersion: 1, jobId: '99', executionId: '100', scope: context.scope, submittedByUserId: '7', contractProjectId: '00000000-0000-4000-8000-000000000018', snapshotId: '66', manifestHash: 'a'.repeat(64), target: { kind: 'workflow', workflowId: '00000000-0000-4000-8000-000000000091' }, policyVersion: '0', requiredCoreBuildId: 'b'.repeat(64), scriptPlanDigest: 'c'.repeat(64), executionProfile: 'no-script', runtimeCompatibilityId: 'recorded-runtime', dispatchKind: 'dedicated-task', requiredCapabilities: ['task:workflow'] } };
 const signal = () => new AbortController().signal;
 describe('F7f minimum/full job contract', () => {
+  it('reads a projected mixed plan without accepting changed fixed inputs or altered report fields', async () => {
+    const raw = stressReportFixture();
+    raw.projectId = full.task.contractProjectId;
+    raw.target = raw.plan.target = { kind: 'workflow', workflowId: 'login', inputs: { role: 'private-one' } };
+    raw.plan.scenarios = [
+      { name: 'private-one', weight: 1, target: raw.target },
+      { name: 'private-two', weight: 1, target: { kind: 'workflow', workflowId: 'shop', inputs: { token: 'private-two' } } },
+    ];
+    raw.scenarios = raw.plan.scenarios.map(({ name }, i) => ({ name, started: i ? 0 : 1, passed: i ? 0 : 1, failed: 0, aborted: 0,
+      latency: i ? { availability: 'unavailable', reason: 'no-data' } : raw.latency }));
+    const result = createExecutionEvidenceCollector({ projectId: raw.projectId, definitionRevision: raw.definitionRevision },
+      ['private-one', 'private-two']).projectStressReport(raw);
+    result.planProjectionDigest = stressPlanProjectionDigest(raw.plan, result);
+    const report = { executionId: '100', verdict: 'passed', output: { kind: 'stress', result } };
+    const task = { ...full.task, target: { kind: 'stress', plan: structuredClone(raw.plan) } };
+    const client = createMemberExecutionClient({ session: { captureExecution: () => ({ serverId: context.serverId, userId: '7', token: async () => 'synthetic-token', assertCurrent() {} }) },
+      fetch: async url => Response.json(String(url).endsWith('/report') ? report : { ...full, task }) });
+    const read = () => client.report(context, { kind: 'agent', agentId: '5' }, '99', signal());
+    try {
+      expect(JSON.stringify(report)).not.toContain('private-');
+      await expect(read()).resolves.toEqual(report);
+      const digest = result.planProjectionDigest;
+      delete result.planProjectionDigest;
+      await expect(read()).rejects.toThrow('fixed-input-mismatch');
+      result.planProjectionDigest = digest;
+      result.plan.scenarios![1]!.name = result.scenarios![1]!.name = "altered";
+      await expect(read()).rejects.toThrow('fixed-input-mismatch');
+      result.plan.scenarios![1]!.name = result.scenarios![1]!.name = "#2";
+      task.target.plan.scenarios![1]!.name = 'private-three';
+      await expect(read()).rejects.toThrow('fixed-input-mismatch');
+      task.target.plan = structuredClone(raw.plan);
+      Object.assign(task.target.plan.scenarios![1]!.target, { inputs: { token: 'private-three' } });
+      await expect(read()).rejects.toThrow('fixed-input-mismatch');
+      task.target.plan = structuredClone(raw.plan);
+      result.plan.scenarios![1]!.weight++;
+      await expect(read()).rejects.toThrow('fixed-input-mismatch');
+    } finally { await client.close(); }
+  });
   it.each(['running', 'ended'])('accepts exact minimum %s status without invented history fields', state => {
     const value = { ...minimum, state };
     expect(OnlineJobSchema.parse(value)).toEqual(value);

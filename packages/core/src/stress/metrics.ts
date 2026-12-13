@@ -179,7 +179,9 @@ export function createStressAccumulator(input: StressMetricPlan, runId: string, 
     if (s.runId !== runId || s.sourceId === sourceId || canonical(s.metricPlan) !== config || (s.scope === "observations") !== (s.iterations === null) || ((scope === "observations" || scenarios) && s.iterations)) fail("snapshot-invalid");
     if (sources.has(s.sourceId)) fail("snapshot-duplicate");
     if (!validEndpointTotals(s.endpoints, s.observations.requests, s.observations.caseRows.failed,
-      failureObject(s.observations.caseRows.failures), failureObject(s.observations.eligibleFailureCounts), plan.evidence.maxSamples)
+      failureObject(s.observations.caseRows.failures), failureObject(s.observations.eligibleFailureCounts),
+      Object.fromEntries(s.observations.statusCounts.map(v => [v.key, v.count])),
+      Object.fromEntries(s.observations.errorCounts.map(v => [v.key, v.count])), plan.evidence.maxSamples)
       || s.endpoints.some(row => row.requestLatency.count !== row.requests.eligibleCompleted
         || (row.apiId !== null && plan.stableEndpointKeys && !plan.stableEndpointKeys.includes(endpointKey(row.collectionId, row.apiId)))))
       fail("snapshot-invalid");

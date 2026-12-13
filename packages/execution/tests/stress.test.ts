@@ -55,7 +55,7 @@ const credentialBindings = { versions: { [ids.credential]: "1" }, resolve: () =>
 it("routes mixed scenarios across two real workers and reconciles workflow rows separately", async () => {
   const before = seen.length;
   const { project, plan } = fixture(2);
-  plan.scenarios = [{ name: "lookup", weight: 3, target: plan.target },
+  plan.scenarios = [{ name: "lookup credential-private", weight: 3, target: plan.target },
     { name: "checkout", weight: 1, target: { kind: "workflow", workflowId: ids.workflow } }];
   const prepared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "stress", plan }, profile: "no-script",
     stressRun: { workerCount: 2, confirmedTargetOrigins: [] } });
@@ -67,7 +67,8 @@ it("routes mixed scenarios across two real workers and reconciles workflow rows 
   } } });
   expect(output).toMatchObject({ kind: "stress", result: { iterations: { completed: 4 }, requests: { completed: 5 },
     distributed: { workers: 2, dataComplete: true }, verdict: { passed: true },
-    scenarios: [{ name: "lookup", passed: 3 }, { name: "checkout", passed: 1 }] } });
+    planProjectionDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    scenarios: [{ name: "lookup [REDACTED]", passed: 3 }, { name: "checkout", passed: 1 }] } });
   expect(seen.slice(before)).toHaveLength(5);
   expect(JSON.stringify(output)).not.toMatch(/credential-private|cookie-private-/);
 });

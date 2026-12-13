@@ -26,6 +26,8 @@ describe('P3b stress presentation', () => {
     report.caseRows = { total: 7, ok: 0, failed: 7, failures: { ...report.caseRows.failures, http: 6, config: 1 } };
     report.failures = report.caseRows.failures;
     report.eligibleFailureCounts = { ...report.caseRows.failures, config: 0 };
+    report.statusDist = { 503: 6 };
+    report.errorKinds = { HTTP_503: 6, config: 1 };
     report.endpoints = [{ collectionId: "cart", apiId: "pay", label: "支付 <order>", latency: report.latency,
       requests: report.requests, caseFailures: 7, ungroupedFailures: 0, errors: [
         { kind: "http", count: 6, requestFailures: 6, status: 503, sample: { atMs: 12, requestTimeMs: 0.125, vu: 1, iteration: 4 } },

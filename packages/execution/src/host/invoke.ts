@@ -5,6 +5,7 @@ import { assertPreparedExecution, type PreparedExecution, type DebugSessionScope
 import { createHostOutput } from "./output.js";
 import { bindPreparedStressExecution, createExecutionEvidenceCollector, type StressReportV2 } from "@apicc/core";
 import { runNodeStressPlan, NodeStressRunError, type NodeStressRunOptions } from "./nodeStressWorker.js";
+import { stressPlanProjectionDigest } from "./stressPlanProjection.js";
 
 export interface ExecutionMaterials { credentialBindings: CredentialBindings; preparedTestData?: PreparedTestData; preparedRequestFiles?: PreparedRequestFiles; network?: PreparedNetworkRun; workspaceRoot?: string; debugSession?: { scope: DebugSessionScope; session: HttpSession } }
 export type InvocationOutput = { kind: "debug"; result: DebugResult } | { kind: "suite"; result: RunResult } | { kind: "workflow"; result: WorkflowRunResult } | { kind: "stress"; result: StressReportV2 } | { kind: "stress-failure"; result?: never; error: string; started: boolean; requests: { started: number; completed: number } } | { kind: "failure"; targetKind: PreparedExecution["target"]["kind"]; result: RunResult; error: string };
@@ -40,6 +41,8 @@ export async function invokeExecution(prepared: PreparedExecution, materials: Ex
       const execution = bindPreparedStressExecution(prepared.stressPlan!, run);
       registry = await (options.registryFactory ?? createExecutionRegistry)({ profile: prepared.profile, scriptTimeoutMs: prepared.scriptTimeoutMs });
       const result = await runNodeStressPlan(execution, { registry, evidence, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings }, { ...options.stress, confirmedTargetOrigins: prepared.stressRunConfig!.confirmedTargetOrigins, signal: options.signal ?? new AbortController().signal });
+      const digest = stressPlanProjectionDigest(execution.compiled.plan, result);
+      if (digest) result.planProjectionDigest = digest;
       return { kind: "stress", result: prepared.stressRunConfig!.trial ? { ...result, load: { ...result.load, trial: true } } : result };
     } catch (error) {
       return { kind: "stress-failure", error: evidence.boundary().redactText(error instanceof Error ? error.message : String(error)), started: error instanceof NodeStressRunError && error.started,

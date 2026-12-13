@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from 'node:util';
+import { stressPlanProjectionDigest } from '../host/stressPlanProjection.js';
 import { StressPlanSchema } from '@apicc/core/schema';
 import { CredentialError, collectNetworkDependencies, decodeContractProjectFiles, createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, testDataSelectionsForRequests, prepareNetworkRun, selectCredentialRequests, createHttpSession, createUserPluginHostFromSnapshot, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
 import { ProjectAssetsSchema, ExecutionSnapshotSchema, ProjectExecutionAgentsSchema, SubmitJobSchema, PolicyConfigSchema, runtimeCompatibilityIdForRuntime, logicalNetworkPath, resolveEffectiveConfig, defaultAgentConfig, type ProjectAssets } from "../contract/index.js";
@@ -311,7 +312,10 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
       if(report.output?.kind==='stress'&&job.task.target.kind==='stress'){
         const environmentId=job.task.target.plan.environmentId??job.task.environmentId;
         const plan=StressPlanSchema.parse({...job.task.target.plan,...(environmentId?{environmentId}:{})});
-        if(report.output.result.projectId!==job.task.contractProjectId||report.output.result.environmentId!==(environmentId??null)||!isDeepStrictEqual(report.output.result.plan,plan)||!isDeepStrictEqual(report.output.result.target,plan.target))throw new Error('fixed-input-mismatch');
+        const result = report.output.result;
+        if (result.projectId !== job.task.contractProjectId || result.environmentId !== (environmentId ?? null)
+          || !isDeepStrictEqual(result.target, result.plan.target)
+          || result.planProjectionDigest !== stressPlanProjectionDigest(plan, result)) throw new Error('fixed-input-mismatch');
       }
       return report;
     },

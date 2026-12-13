@@ -266,7 +266,8 @@ function redactStressOutput<T extends StressReport | StressReportV2>(raw: T, bou
   };
   safe.errorKinds = {};
   for (const [error, count] of Object.entries(raw.errorKinds)) {
-    const fixedCategory = error === "other" || STRESS_FAILURE_KINDS.some((kind) => kind === error);
+    const fixedCategory = error === "other" || STRESS_FAILURE_KINDS.some((kind) => kind === error)
+      || (safe.endpoints !== undefined && /^HTTP_[1-9][0-9]*$/.test(error) && Number.isSafeInteger(Number(error.slice(5))));
     const key = v2 && fixedCategory ? error : text(error);
     Object.defineProperty(safe.errorKinds, key, { value: (Object.hasOwn(safe.errorKinds, key) ? safe.errorKinds[key]! : 0) + count, enumerable: true, configurable: true, writable: true });
   }
