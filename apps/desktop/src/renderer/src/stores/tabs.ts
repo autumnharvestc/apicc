@@ -182,7 +182,8 @@ export interface TabsStoreDeps {
    */
   confirmWorkflowDraft?: () => Promise<boolean>;
   discardWorkflowDraft?: () => void;
-  confirmTestingDraft?: () => boolean | Promise<boolean>;
+  confirmTestingDraft?: () => boolean;
+  onlineProjectSaving?: (tab: OnlineProjectTab) => boolean;
   leaveTestingAfterConfirmation?: () => boolean | Promise<boolean>;
   beginProjectTransition?: () => () => void;
   testingHasDrafts?: (root: string, project: ProjectLocator) => boolean;
@@ -275,6 +276,7 @@ export function createTabsStore(deps: TabsStoreDeps) {
 
       /** 显示主页并使在途项目激活失效；保留签、工作区、编辑器与请求草稿。 */
       activateHome(): void {
+        if (this.activeTab && hasOnlineProjectId(this.activeTab) && deps.confirmTestingDraft?.() === false) return;
         homeNavigation += 1;
         this.activationEpoch += 1;
         this.restoring = false;
@@ -546,10 +548,18 @@ export function createTabsStore(deps: TabsStoreDeps) {
        * 且按钮已过确认弹窗——本动作不再做签级 dirty 确认）：关该工作区全部签并逐签驱逐
        * 项目会话（复用 closeTab 的驱逐与相邻激活编排），其他工作区签不受影响。
        */
-      async closeWorkspaceTabs(ref: WorkspaceRef): Promise<void> {
-        for (const tab of this.tabs.filter((t) => sameWorkspaceRef(t.workspaceRef, ref))) {
+      async closeWorkspaceTabs(ref: WorkspaceRef): Promise<void | false> {
+        const affected = this.tabs.filter(t => sameWorkspaceRef(t.workspaceRef, ref));
+        if (affected.some(tab => this.projectSaving(tab.tabId))) return false;
+        for (const tab of affected) {
           await this.closeTab(tab.tabId);
+          if (this.tabs.some(item => item.tabId === tab.tabId)) return false;
         }
+      },
+
+      projectSaving(tabId: string): boolean {
+        const tab = this.tabs.find(item => item.tabId === tabId);
+        return !!tab && hasOnlineProjectId(tab) && !!deps.onlineProjectSaving?.(tab);
       },
 
       /**
@@ -559,7 +569,7 @@ export function createTabsStore(deps: TabsStoreDeps) {
        */
       async closeTab(tabId: string): Promise<void> {
         const index = this.tabs.findIndex((t) => t.tabId === tabId);
-        if (index < 0 || closingTabs.has(tabId)) return;
+        if (index < 0 || closingTabs.has(tabId) || this.projectSaving(tabId)) return;
         closingTabs.add(tabId);
         const tab = this.tabs[index]!;
         try {

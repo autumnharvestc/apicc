@@ -126,7 +126,7 @@ function reveal(id: string, runId: string) {
   linkedRecord.value = runId;
   return true;
 }
-defineExpose({ confirmLeave, cancelPlan, reveal, dirtyStressPlanId, displayedError: error });
+defineExpose({ confirmLeave, cancelPlan, reveal, dirtyStressPlanId, saving, displayedError: error });
 const agent = computed(() => props.execution.location.kind === 'agent' ? props.execution.agents?.agents.find(row => props.execution.location.kind === 'agent' && row.id === props.execution.location.agentId) : undefined);
 const admissionRows=computed(()=>{const configuration=agent.value?.stressConfiguration;if(!configuration||!agent.value)return [];return [
   {label:t('stressPresentation.requestConcurrency'),scope:t('stressPresentation.agent'),value:configuration.agent.maxStressRequestConcurrency,unit:t('stressPresentation.requestUnit'),source:configuration.sources['agent.maxStressRequestConcurrency']},

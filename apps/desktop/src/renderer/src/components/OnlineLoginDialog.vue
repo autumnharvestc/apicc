@@ -197,6 +197,7 @@ async function onOpenWorkspace(workspaceId: string) {
 // 有草稿先确认（列出有草稿的签，TopBar 退出在线确认同形态），确认后逐工作区关签
 // （closeWorkspaceTabs 逐签驱逐项目会话并同步签表）再 logout；无草稿直接登出。
 const logoutConfirmOpen = ref(false);
+const savingOnline = computed(() => props.tabs.tabs.some(tab => tab.workspaceRef.kind === "online" && props.tabs.projectSaving(tab.tabId)));
 /** 打开确认时快照有草稿的在线签（确认期间签表变化不漂移展示）。 */
 const logoutDraftTabs = ref<ProjectTab[]>([]);
 
@@ -221,9 +222,10 @@ function requestLogout() {
 }
 
 async function doLogout() {
+  if (savingOnline.value) return;
   logoutConfirmOpen.value = false;
   // 逐工作区关签（签级确认不拦——登出确认已覆盖；驱逐各项目会话），再清全部在线会话
-  for (const ref of onlineWorkspaceRefs()) await props.tabs.closeWorkspaceTabs(ref);
+  for (const ref of onlineWorkspaceRefs()) if (await props.tabs.closeWorkspaceTabs(ref) === false) return;
   await props.online.logout();
 }
 
@@ -376,6 +378,7 @@ function onLogoutCancel() {
   <!-- 退出登录草稿确认（终审 Important 2）：a-modal 传送门渲染于 body，列出有草稿的在线签 -->
   <ConfirmDialog
     :open="logoutConfirmOpen"
+    :busy="savingOnline" :busy-message="t('localStressDraft.saving')"
       danger :confirm-text="t('online.logout')"
     :title="t('online.logout')"
     @confirm="onLogoutConfirm"

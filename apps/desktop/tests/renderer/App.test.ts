@@ -47,7 +47,7 @@ import { useDebugStore } from '../../src/renderer/src/stores/debug.js';
 import { useEditorStore } from '../../src/renderer/src/stores/editor.js';
 import { debugHistory as collaborationDebugFixture, runReport as collaborationRunFixture } from '../../../../packages/core/tests/collaboration/fixtures.js';
 import { workspaceFixture } from '../../../../packages/core/tests/helpers/contractFixtures.js';
-import { ApiAssetSchema, ContractProjectSchema, ContractWorkspaceSchema, DebugHistoryRecordSchema } from '@apicc/core/schema';
+import { ApiAssetSchema, ContractProjectSchema, ContractWorkspaceSchema, DebugHistoryRecordSchema, StressPlanSchema } from '@apicc/core/schema';
 import { defaultPolicyConfig, NotificationPageSchema } from '@apicc/execution/contract';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -159,7 +159,7 @@ async function mountApp(attachTo?: HTMLElement, stubs?: Record<string, boolean>)
 }
 
 /** Real contract-file inventory so App activation and the empty-state picker share the actual online editor path. */
-async function mountOnlineRequestApp() {
+async function mountOnlineRequestApp(withStress = false) {
   const names = ['onlineLogin', 'onlineWorkspaceList', 'onlineWorkspaceOpen', 'onlineWorkspaceActivate', 'onlineTreeView', 'onlineExecution'] as const;
   const originals = new Map(names.map(name => [name, failingApi[name]]));
   const rememberedDirectory = localStorage.getItem('apicc.onlineDirectory');
@@ -175,6 +175,12 @@ async function mountOnlineRequestApp() {
   second.contract.metadata.name = 'Second request';
   collection.apis = [first, second]; collection.folders = [];
   project.models = []; project.components = []; project.workflows = [];
+  if (withStress) {
+    const workflowId = '00000000-0000-4000-8000-000000000091';
+    project.workflows = [{ id: workflowId, name:'Scenario',status:'enabled',nodes:[{id:'noop',kind:'noop'}],edges:[] }];
+    project.stressPlans = [{formatVersion:1,id:'saved',name:'Saved',updatedAt:1,plan:StressPlanSchema.parse({formatVersion:1,
+      target:{kind:'workflow',workflowId},load:{kind:'constant-vus',vus:1},termination:{maxIterations:1}})}];
+  }
   const scope = { workspaceId: '11', groupId: '22', projectId: '33' };
   const files = [...encodeContractProjectFiles(project).files].map(([path, content]) => ({ path, content, version: '1', hash: 'a'.repeat(64), size: Buffer.byteLength(content) }));
   const projects = [{ id: scope.projectId, groupId: scope.groupId, name: project.name, myRole: 'EDITOR' as const }];
@@ -1121,6 +1127,76 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(fixture.prepared[0]?.selection.source).toEqual({ kind: 'online', context: JSON.parse(JSON.stringify(online.execution.context)) });
       expect(fixture.prepared[0]?.selection.business).toMatchObject({ purpose: 'case-suggestion', target: { apiId: entry.locator.apiId } });
     } finally { wrapper.unmount(); for (const name of names) Object.assign(failingApi, { [name]: originals.get(name) }); }
+  });
+  it.each(["edit","raw","saving"])("protects online stress %s from Home, project close and application exit", async mode => {
+    const registration = vi.spyOn(failingApi, "onDirtyCheck");
+    const fixture = await mountOnlineRequestApp(true);
+    const {wrapper,tabs,online} = fixture;
+    const dirty = registration.mock.calls.at(-1)![0];
+    registration.mockRestore();
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    let finish: (() => void) | undefined;
+    try {
+      await wrapper.get('[data-testid="rail-test"]').trigger("click"); await flushPromises();
+      await wrapper.get('[data-testid="test-tab-stress"]').trigger("click"); await flushPromises();
+      await wrapper.get('[data-plan-id="saved"]').trigger("click");
+      const id = tabs.activeTabId!;
+      expect(tabs.projectHasDrafts(id)).toBe(false);
+      expect(dirty()).toBe(false);
+      const name = wrapper.get<HTMLInputElement>('[data-testid="online-stress-name"]');
+      if (mode === "raw") {
+        await wrapper.get('[data-testid="online-stress-advanced"]').trigger("click");
+        await wrapper.get('[data-testid="stress-add-input"]').trigger("click");
+        await wrapper.findAll('[data-testid="online-stress-panel"] .input-row input')[1]!.setValue("alpha");
+      } else await name.setValue("Draft");
+      if (mode === "saving") {
+        const port = failingApi.onlineExecution;
+        failingApi.onlineExecution = async input => {
+          if (input.operation !== "saveProject") return port(input);
+          await new Promise<void>(resolve => {finish = resolve;});
+          return {...online.execution.view!,project:input.project,assets:{...online.execution.view!.assets,version:"2"}};
+        };
+        await wrapper.get('[data-testid="online-stress-save"]').trigger("click"); await flushPromises();
+        expect(finish).toBeTypeOf("function");
+        await name.setValue("Saved");
+      }
+      expect.soft(tabs.projectHasDrafts(id)).toBe(true);
+      expect.soft(dirty()).toBe(true);
+      await wrapper.get('[data-testid="topbar-home"]').trigger("click"); await flushPromises();
+      expect(tabs.activeTabId).toBe(id);
+      expect(wrapper.get('[data-testid="online-stress-name"]').element).toBe(name.element);
+      if (mode === "saving") {
+        expect(wrapper.get('[data-testid="tab-close-0"]').attributes("disabled")).toBeDefined();
+        await tabs.closeTab(id);
+        await expect(tabs.closeWorkspaceTabs(tabs.activeTab!.workspaceRef)).resolves.toBe(false);
+        expect(tabs.activeTabId).toBe(id);
+        finish!(); await flushPromises();
+        expect(name.element.value).toBe("Saved");
+        expect(tabs.projectHasDrafts(id)).toBe(true);
+      } else {
+        expect(ask).toHaveBeenCalledOnce();
+        await wrapper.get('[data-testid="tab-close-0"]').trigger("click"); await flushPromises();
+        await expectBody("dialog-cancel").trigger("click"); await flushPromises();
+        expect(tabs.activeTabId).toBe(id);
+        if (mode === "raw") expect(wrapper.findAll<HTMLInputElement>('[data-testid="online-stress-panel"] .input-row input')[1]!.element.value).toBe("alpha");
+      }
+      if (mode === "edit") {
+        await wrapper.get('[data-testid="tab-close-0"]').trigger("click"); await flushPromises();
+        await expectBody("dialog-confirm").trigger("click");
+        await vi.waitFor(() => expect(tabs.tabs).toHaveLength(0));
+      } else if (mode === "raw") {
+        ask.mockReturnValue(true);
+        await wrapper.get('[data-testid="topbar-home"]').trigger("click");
+        expect(ask).toHaveBeenCalledTimes(2);
+      } else {
+        await wrapper.get('[data-testid="online-stress-cancel"]').trigger("click"); await flushPromises();
+        expect(tabs.projectHasDrafts(id)).toBe(false); expect(dirty()).toBe(false);
+        await wrapper.get('[data-testid="topbar-home"]').trigger("click");
+      }
+      await flushPromises();
+      expect(tabs.selectedPage.kind).toBe("home");
+      expect(dirty()).toBe(false);
+    } finally { finish?.(); ask.mockRestore(); fixture.dispose(); }
   });
   it('online request activation selects the first API once, preserves the closed-tab empty state and wires the directory picker', async () => {
     const fixture = await mountOnlineRequestApp();

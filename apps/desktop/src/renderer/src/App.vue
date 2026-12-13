@@ -279,7 +279,8 @@ function chooseCollaborationTarget(source: CollaborationLocalSource) { pendingCo
 async function prepareLocalCollaboration() { const source = pendingCollaborationSource.value!; const context = online.executionContext(collaborationTargetId.value)!; pendingCollaborationSource.value = null; collaboration.visible = true; await collaboration.selectLocal(context, source, t('collaboration.localReport')); }
 async function shareOnlineLocal(value: { context: OnlineExecutionContext; source: CollaborationLocalSource }) { collaboration.visible = true; await collaboration.selectLocal(value.context, value.source, t('collaboration.localReport')); }
 const onlineAssetsView = ref<InstanceType<typeof OnlineProjectAssets>>();
-const onlineProjectAdapter = createOnlineProjectAdapter(online.execution, apicc, () => !online.execution.context || !online.canEdit(`${online.execution.context.scope.projectId}/project.yaml`), () => window.confirm(t('testing.discardConfirm')));
+const onlineProjectAdapter = createOnlineProjectAdapter(online.execution, apicc, () => !online.execution.context || !online.canEdit(`${online.execution.context.scope.projectId}/project.yaml`),
+  () => window.confirm(t('testing.discardConfirm')), () => onlineAssetsView.value?.stressState);
 // —— AI store（M6-C 任务 1 装配）：同一组合根一次性创建；挂载后读持久化配置与 key
 // 状态（init 全程不抛）。对话框/抽屉本体在组合根渲染，接口头部入口按钮只置显隐/拉取。 ——
 const ai = createAiStore({ api: apicc, editor,
@@ -340,6 +341,8 @@ const tabs = createTabsStore({
   },
   onProjectActivated: restoreLastApiForTab,
   confirmTestingDraft: () => onlineAssetsView.value?.confirmLeave() ?? true,
+  onlineProjectSaving: tab => !!onlineProjectAdapter.stressEditor({ ...tab.workspaceRef, projectId: tab.projectId,
+    ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId })?.saving,
   beginProjectTransition: () => {
     projectTransitionCount.value += 1;
     return () => { projectTransitionCount.value -= 1; };
@@ -718,7 +721,7 @@ async function confirmWorkspaceExit() {
   workspaceExitBusy.value = true;
   exitWorkspace.value = null;
   try {
-    await tabs.closeWorkspaceTabs(ref);
+    if (await tabs.closeWorkspaceTabs(ref) === false) return;
     if (online.sessions[ref.workspaceId] === pending.session) await online.closeWorkspace(ref.workspaceId);
   } catch (error) {
     reportError(error);
@@ -1353,6 +1356,8 @@ function onRequestTabCloseCancel() { finishRequestTabClose(false); }
 // 槽 dirty + workflowDesign 单会话 + online 各驻留会话任一缓冲槽 dirty（遍历全表，任务 4
 // 移交口径；判定先例同 editorDirty/projectHasDrafts 的快照比对）。
 function aggregateHasDrafts(): boolean {
+  const stressState = onlineAssetsView.value?.stressState;
+  if (stressState?.dirty || stressState?.saving) return true;
   if (tabs.tabs.some(tab => tabs.projectHasDrafts(tab.tabId))) return true;
   if (onlineDirectory.dirty.value) return true;
   if (testing.dirty) return true;
@@ -3116,6 +3121,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
     <OnlineMigrateDialog :online="online" :api="apicc" :report-error="reportError" :can-migrate="canMigrateWorkspace" />
     <ConfirmDialog
       :open="exitWorkspace !== null"
+      :busy="!!exitWorkspace?.impact.some(tab => tabs.projectSaving(tab.tabId))" :busy-message="t('localStressDraft.saving')"
       danger :confirm-text="t('online.exitOnline')"
       :title="t('online.exitOnline')"
       :error="workspaceActionError ? t(workspaceActionError) : undefined"

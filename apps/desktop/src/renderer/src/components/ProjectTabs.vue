@@ -26,7 +26,7 @@ const narrowTabs = ref(false);
 const showProjectList = computed(() => props.tabs.tabs.length > 0 && (overflow.value || narrowTabs.value));
 const projectOptions = computed(() => props.tabs.tabs.flatMap((tab) => [
   { key: `open:${tab.tabId}`, label: projectTabTitle(tab), checked: tab.tabId === props.tabs.activeTabId },
-  ...(narrowTabs.value ? [{ key: `close:${tab.tabId}`, label: `${t("common.close")} ${projectTabTitle(tab)}` }] : []),
+  ...(narrowTabs.value ? [{ key: `close:${tab.tabId}`, label: `${t("common.close")} ${projectTabTitle(tab)}`, disabled: props.tabs.projectSaving(tab.tabId) }] : []),
 ]));
 
 function updateOverflow() {
@@ -222,6 +222,8 @@ function onCloseCancel() {
         <button
           type="button"
           class="tab-close"
+          :disabled="tabs.projectSaving(tab.tabId)"
+          :title="tabs.projectSaving(tab.tabId) ? t('localStressDraft.saving') : undefined"
           :aria-label="`${t('common.close')} ${tab.projectName}`"
           :data-testid="`tab-close-${index}`"
           @click="requestClose(tab.tabId)"

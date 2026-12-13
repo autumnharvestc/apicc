@@ -29,7 +29,8 @@ import { acceptOnlineApiBaseline, extendOnlineAssetBaseline, rebaseOnlineApiDraf
 /** Reuses the existing business editors. Every mutation is captured against the explicit
  * online scope/version and saved with the atomic assets API. The renderer-only root key
  * distinguishes editor sessions; it is never a filesystem path or an IPC local-session input. */
-export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api: ApiccApi, readOnly: () => boolean, confirmDiscard: () => boolean) {
+export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api: ApiccApi, readOnly: () => boolean, confirmDiscard: () => boolean,
+  stressState?: () => { dirty: boolean; saving: boolean } | undefined) {
   const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   const editorRoot = () => execution.context ? `online:${JSON.stringify(execution.context)}` : "";
   const locator = () => { if (!execution.context || !execution.project) throw new Error("online-project-unavailable"); return { workspaceId: execution.context.scope.workspaceId, groupId: execution.context.scope.groupId, projectId: execution.project.id }; };
@@ -315,7 +316,12 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     return [...scopes].filter(([, { context }]) => context.serverId === tab.baseUrl?.replace(/\/$/, "") + "/api/v1"
       && context.ownerId === tab.ownerId && context.scope.workspaceId === tab.workspaceId && context.scope.projectId === tab.projectId);
   }
+  function stressEditor(tab: TabOwner) {
+    return tabScopes(tab).some(([root]) => root === editorRoot()) ? stressState?.() : undefined;
+  }
   function hasDrafts(tab: TabOwner) {
+    const stress = stressEditor(tab);
+    if (stress?.dirty || stress?.saving) return true;
     return tabScopes(tab).some(([root, { project }]) => hasProjectAssetDrafts(projectAssetDrafts.get(root)) || testing.hasDraft(root, project) || hasEnvironmentDrafts(envs, root, project)
       || workflowDesign.hasParkedDraft(root, project) || workflowDesign.root === root && workflowDesign.dirty
       || Object.entries(editor.sessions).some(([key, s]) => s.root === root && (JSON.stringify(s.api) !== s.snapshot || cases.diskDraftUnits(key, s.generation).length > 0)));
@@ -376,6 +382,6 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   return { bridge, workspace, envs, testing, workflowDesign, wfList, editor, cases, assets,
     get assetDrafts() { return activeAssetDrafts(); },
     discardAssetDrafts: () => discardProjectAssetDrafts(activeAssetDrafts()),
-    locator, editorRoot, apiEntries, readBindingApi, hasDrafts, evictTab, validatePosition,
+    locator, editorRoot, apiEntries, readBindingApi, hasDrafts, stressEditor, evictTab, validatePosition,
     stop: () => { stop(); stopRebase(); projectAssetDrafts.clear(); } };
 }

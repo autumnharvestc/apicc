@@ -62,7 +62,8 @@ const stressVisited = ref(pane.value === "stress");
 const stressShortcut = ref<StressTarget>();
 const stressPanel = ref<InstanceType<typeof OnlineStressPanel>>();
 const assetsPanel = ref<InstanceType<typeof ProjectAssetsPanel>>();
-defineExpose({ confirmLeave: () => stressPanel.value?.confirmLeave() ?? true });
+const stressState = computed(() => ({ dirty: !!stressPanel.value?.dirtyStressPlanId, saving: !!stressPanel.value?.saving }));
+defineExpose({ confirmLeave: () => stressPanel.value?.confirmLeave() ?? true, stressState });
 function closeAssets() {
   if (hasProjectAssetDrafts(props.adapter.assetDrafts) && !window.confirm(t('testing.discardConfirm'))) return;
   if (assetsPanel.value) assetsPanel.value.discardDrafts(); else props.adapter.discardAssetDrafts();
