@@ -90,6 +90,21 @@ async function preparedFixture(baseUrl: string) {
 }
 
 describe("stress workflow host wiring", () => {
+  it.each([true, false])("counts a withdrawn permit as an aborted iteration, not a failed business result (workflow %s)", async workflow => {
+    const prepared = await noScriptFixture(workflow);
+    const evidence = createExecutionEvidenceCollector({ projectId: ids.project, definitionRevision: prepared.compiled.definitionRevision }, []);
+    const host = createPreparedStressHost(prepared, { registry: createPluginRegistry(), evidence });
+    const gate = createStressRequestGate({ clock, maxConcurrency: 1, authorizeRequest() {} });
+    const guard = new AbortController();
+    gate.guardAdmissions!(guard.signal);
+    guard.abort();
+    const report = await runStressPlan(prepared, { ...host, runId: "withdrawn", clock, evidence, gate,
+      metrics: createStressAccumulator(prepared.compiled.metricPlan, "withdrawn"), signal: new AbortController().signal });
+    expect(report.requests.started).toBe(0);
+    expect(report.iterations).toMatchObject({ completed: 0, failed: 0, aborted: 1 });
+    expect(report.verdict.passed).toBe(false);
+  });
+
   it.each([false, true])("executes a prepared HTTP case (engine-free=%s)", async (engineFree) => {
     const prepared = await noScriptFixture();
     const registry = engineFree ? createPluginRegistry() : createDefaultRegistry();

@@ -48,6 +48,19 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
   const runner = new WorkflowRunner({ registry: deps.registry, workspaceRoot: deps.workspaceRoot });
   const begin = host.clock.now();
   const pending = new Set<string>();
+  // A withdrawn gate permit cancels this iteration without aborting sibling HTTP
+  // requests or teardown. The workflow runner otherwise treats a rejected node
+  // as a failed business step, even if no request was admitted.
+  let withdrawn = false;
+  const rejected = (error: unknown): never => {
+    if (error instanceof Error && error.name === "AbortError") withdrawn = true;
+    throw error;
+  };
+  const requestGate: StressLifecycleHostContext["gate"] = {
+    enter: (request, permit) => host.gate.enter(request, permit).catch(rejected),
+    beforeRedirect: (request, permit) => host.gate.beforeRedirect(request, permit).catch(rejected),
+    recordTarget: target => host.gate.recordTarget?.(target),
+  };
   const observe = context?.observe ?? host.observe;
   const stamp = () => ({ ...(context?.observation ?? host.observation)(), stageId: context?.stageId ?? null,
     ...("vuId" in host ? { vuId: String(host.vuId) } : {}), ...(context ? { iterationId: context.iterationId } : {}) });
@@ -64,7 +77,7 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
       httpSession: resources.httpSession,
       resolveSdkProtocol: (request) => withOwner(deps.registry.getSdkProtocol(request)),
       resolveProtocol: (request) => withOwner(deps.registry.getProtocol(request)) ?? (resources.client.canHandle(request) ? resources.client : undefined),
-      beforeSend, requestGate: host.gate, monotonicNow: () => host.clock.now(),
+      beforeSend, requestGate, monotonicNow: () => host.clock.now(),
       observeOutputs: context ? undefined : (value) => { outputs = value; },
       observeHttp(event, identity) {
         const key = JSON.stringify([identity?.nodeVisitId ?? identity?.nodeId, identity?.attempt, event.hopIndex]);
@@ -83,11 +96,11 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
       },
       observeNodeExecution(value) { observe({ kind: "node", ...stamp(), nodeKey: JSON.stringify([value.workflowId, value.nodeId]), state: value.state, durationMs: value.durationMs }); },
     });
-    const state = result.verdict ?? "failed";
+    const state = withdrawn ? "aborted" : result.verdict ?? "failed";
     return { state, durationMs: host.clock.now() - begin, outputs: state === "passed" ? outputs : {},
       ...(state !== "passed" ? { failureKind: state === "aborted" ? "aborted" as const : result.nodeResults.find((node) => node.state === "failed")?.failureKind ?? "config" } : {}) };
   } catch (error) {
-    return { state: signal.aborted ? "aborted" : "failed", durationMs: host.clock.now() - begin, outputs: {}, failureKind: signal.aborted ? "aborted" : "config" };
+    return { state: withdrawn || signal.aborted ? "aborted" : "failed", durationMs: host.clock.now() - begin, outputs: {}, failureKind: withdrawn || signal.aborted ? "aborted" : "config" };
   }
 }
 
