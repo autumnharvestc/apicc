@@ -90,6 +90,24 @@ async function preparedFixture(baseUrl: string) {
 }
 
 describe("stress workflow host wiring", () => {
+  it("preserves a workflow node timeout while queued behind an RPS limit", async () => {
+    const prepared = await noScriptFixture(true, false, project => {
+      project.workflows[0] = WorkflowSchema.parse({ id: "plain", name: "plain", executionVersion: 2, status: "enabled",
+        nodes: [{ id: "first", kind: "request", apiId: ids.contract, caseId: ids.case },
+          { id: "next", kind: "request", apiId: ids.contract, caseId: ids.case, policy: { timeoutMs: 35 } }],
+        edges: [{ id: "edge", from: "first", to: "next" }] });
+    });
+    const evidence = createExecutionEvidenceCollector({ projectId: ids.project, definitionRevision: prepared.compiled.definitionRevision }, []);
+    const host = createPreparedStressHost(prepared, { registry: createPluginRegistry(), evidence,
+      createManagedClient: () => ({ name: "http", canHandle: () => true, async close() {},
+        async execute() { return { status: 200, headers: {}, bodyText: "ok", timeMs: 1 }; } }) });
+    const gate = createStressRequestGate({ clock, maxConcurrency: 1, maxRps: 1, authorizeRequest() {} });
+    const report = await runStressPlan(prepared, { ...host, runId: "timeout", clock, evidence, gate,
+      metrics: createStressAccumulator(prepared.compiled.metricPlan, "timeout"), signal: new AbortController().signal });
+    expect(report.requests.completed).toBe(1);
+    expect(report.iterations).toMatchObject({ failed: 1, aborted: 0 });
+  });
+
   it.each([true, false])("counts a withdrawn permit as an aborted iteration, not a failed business result (workflow %s)", async workflow => {
     const prepared = await noScriptFixture(workflow);
     const evidence = createExecutionEvidenceCollector({ projectId: ids.project, definitionRevision: prepared.compiled.definitionRevision }, []);

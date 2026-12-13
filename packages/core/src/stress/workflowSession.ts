@@ -52,13 +52,14 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
   // requests or teardown. The workflow runner otherwise treats a rejected node
   // as a failed business step, even if no request was admitted.
   let withdrawn = false;
-  const rejected = (error: unknown): never => {
-    if (error instanceof Error && error.name === "AbortError") withdrawn = true;
+  const rejected = (permit: AbortSignal) => (error: unknown): never => {
+    // A node timeout or an any-success sibling cancellation belongs to the workflow.
+    if (!permit.aborted && error instanceof Error && error.name === "AbortError") withdrawn = true;
     throw error;
   };
   const requestGate: StressLifecycleHostContext["gate"] = {
-    enter: (request, permit) => host.gate.enter(request, permit).catch(rejected),
-    beforeRedirect: (request, permit) => host.gate.beforeRedirect(request, permit).catch(rejected),
+    enter: (request, permit) => host.gate.enter(request, permit).catch(rejected(permit)),
+    beforeRedirect: (request, permit) => host.gate.beforeRedirect(request, permit).catch(rejected(permit)),
     recordTarget: target => host.gate.recordTarget?.(target),
   };
   const observe = context?.observe ?? host.observe;
