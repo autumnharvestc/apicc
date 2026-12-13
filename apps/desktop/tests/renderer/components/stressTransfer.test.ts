@@ -11,6 +11,8 @@ import StressPanel from "../../../src/renderer/src/components/StressPanel.vue";
 import OnlineStressPanel from "../../../src/renderer/src/components/online/OnlineStressPanel.vue";
 import StressPlanTransfer from "../../../src/renderer/src/components/StressPlanTransfer.vue";
 import { prepareTransfer, readTransfer, referenceKey, resolveTransfer, transferLimit } from "../../../src/renderer/src/execution/stressTransfer.js";
+import { stressCaseChoices } from "../../../src/renderer/src/execution/stressTargets.js";
+import { suiteCaseChoices, testingEnvironments } from "../../../src/shared/testing.js";
 
 enableAutoUnmount(afterEach);
 const workflow = { kind: "workflow" as const, workflowId: "source-workflow" };
@@ -30,6 +32,54 @@ async function selectFile(view: VueWrapper, data: unknown, size = 512) {
   await flushPromises();
 }
 describe("stress plan transfer", () => {
+  it.each(["local", "online"] as const)("resolves %s base and inherited variants before checking row bindings and protocol", async mode => {
+    const { i18n } = createI18nInstance();
+    i18n.global.locale.value = "zh-CN";
+    const save = vi.fn();
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    project.environments = [{ id: "dev-id", name: "dev" }, { id: "stage-id", name: "stage" }, { id: "child", name: "child", extends: "dev" }]
+      .map(env => ({ ...env, variables: { token: "secret" }, baseUrls: {} }));
+    const envs = testingEnvironments(project);
+    expect(envs[2]).toEqual({ id: "child", name: "child", chain: ["child", "dev"] });
+    const api = project.collections[0]!.apis[0]!;
+    const datasetId = crypto.randomUUID();
+    project.datasets = [{ id: datasetId, formatVersion: 1, name: "Rows", columns: ["n"], rows: [1, 2, 3, 4].map(n => ({ n })) }];
+    api.cases[0]!.name = "Base";
+    api.cases.push({ ...api.cases[0]!, scope: "dev", name: "Dev", dataDriver: { kind: "dataset", datasetId } });
+    const owner = { workspaceId: "11", groupId: "22", projectId: project.id };
+    const targets = stressCaseChoices(suiteCaseChoices(project, owner));
+    expect(targets).toHaveLength(1);
+    const choice = targets[0]!, variants = choice.variants!;
+    const plan = StressPlanSchema.parse({ formatVersion: 1, target: choice.target, dataAllocation: { mode: "global", exhaustion: "stop" },
+      load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } });
+    const transfer = prepareTransfer(mode === "local" ? "online" : "local", { ...source, plan }, []);
+    const view = mount(StressPlanTransfer, { props: { mode, revision: "1", targets, plans: [], envs, environmentId: "child", disabled: false, save }, global: { plugins: [i18n] } });
+    await selectFile(view, transfer);
+    await view.get(id("environment")).setValue("id:dev-id");
+    expect(view.get(id("confirm")).attributes("disabled")).toBeUndefined();
+    expect(view.get(id("target-0")).text()).toContain("Dev");
+    expect(view.text()).toContain("可用 4 行");
+    await view.get(id("environment")).setValue("id:stage-id");
+    expect(view.get(id("confirm")).attributes("disabled")).toBeDefined();
+    expect(view.get(id("target-0")).text()).toContain("Base");
+    await view.get(id("environment")).setValue("follow");
+    await view.get(id("confirm")).trigger("click");
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0]![1].environmentId).toBeUndefined();
+    await view.setProps({ targets: [{ ...choice, dataRows: 4, variants: [variants[1]!] }] });
+    await selectFile(view, transfer);
+    await view.get(id("environment")).setValue("id:stage-id");
+    expect(view.get(id("confirm")).attributes("disabled")).toBeDefined();
+    expect(view.text()).toContain("目标缺失");
+    await view.get(id("environment")).setValue("id:child");
+    expect(view.get(id("confirm")).attributes("disabled")).toBeUndefined();
+    await view.get(id("cancel")).trigger("click");
+    await view.setProps({ targets: [{ ...choice, dataRows: 4, variants: [variants[0]!, { ...variants[1]!, http: false }] }] });
+    await selectFile(view, transfer);
+    await view.get(id("environment")).setValue("id:dev-id");
+    expect(view.get(id("confirm")).attributes("disabled")).toBeDefined();
+    expect(view.text()).toContain("目标缺失");
+  });
   it("remaps every reference by full identity and keeps data semantics without carrying input values", () => {
     const transfer = prepareTransfer("local", source, []);
     expect(JSON.stringify(transfer)).not.toMatch(/secret|old-id|inputs|password/);

@@ -3,6 +3,7 @@ import { DatasetAssetSchema, SuiteAssetSchema } from "@apicc/core/schema";
 import type { ContractProject, ContractCollection, ContractFolder, AssertOperatorDescriptor, DatasetAsset, SuiteAsset, SuitePreview, SuiteRunOverrides, RunResult } from "@apicc/core";
 import { DatasetLocatorSchema, ProjectLocatorSchema, SuiteLocatorSchema } from "./locations.js";
 import type { ApiLocator } from "./locations.js";
+import { resolveExecutionEnvironment } from "@apicc/core/domain/execution-selection";
 
 export type TestingPane = "api-cases" | "scenario" | "datasets" | "suites";
 export const TestingReadInputSchema = z.object({ root: z.string().min(1), project: ProjectLocatorSchema }).strict();
@@ -29,15 +30,24 @@ export type EvidenceInvocation = Omit<z.infer<typeof EvidenceInvocationSchema>, 
 export interface EvidenceTarget { available: boolean; changed: boolean; definitionRevision: string; reason?: string }
 export const DatasetExchangeInputSchema = z.object({ context: TestingContextSchema, format: z.enum(["csv", "json"]), content: z.string().max(10 * 1024 * 1024) }).strict();
 export const DatasetExportInputSchema = z.object({ context: TestingContextSchema, locator: DatasetLocatorSchema, format: z.enum(["csv", "json"]) }).strict();
+export interface TestingEnvironment { id: string; name: string; chain?: readonly string[] | null }
+export interface TestingCaseVariant { scope: string; name: string; dataRows?: number | "file"; http?: boolean }
 export interface TestingAssets {
   context: TestingContext;
   readOnly: boolean;
   datasets: DatasetAsset[];
   suites: SuiteAsset[];
-  environments: Array<{ id: string; name: string }>;
+  environments: TestingEnvironment[];
   collections: Array<{ id: string; name: string }>;
-  cases: Array<{ locator: ApiLocator; caseId: string; name: string; apiName?: string; caseName?: string; modulePath?: string; scopes: string[]; variants?: { scope: string; name: string }[]; tags: string[]; dataRows?: number | "file" }>;
+  cases: Array<{ locator: ApiLocator; caseId: string; name: string; apiName?: string; caseName?: string; modulePath?: string; scopes: string[]; variants?: TestingCaseVariant[]; tags: string[]; dataRows?: number | "file" }>;
   workflows: Array<{ id: string; name: string; status: string }>;
+}
+// Only the inheritance order is needed for case selection. Never send environment values to the picker.
+export function testingEnvironments(project: ContractProject): TestingEnvironment[] {
+  return project.environments.map(({ id, name }) => {
+    try { return { id, name, chain: resolveExecutionEnvironment(project, "", id).chain }; }
+    catch { return { id, name, chain: null }; }
+  });
 }
 export function caseDataRows(project: ContractProject, item: ContractCollection["apis"][number]["cases"][number]) {
   const driver = item.dataDriver;
@@ -50,18 +60,20 @@ export function suiteCaseChoices(project: ContractProject, owner: TestingContext
   for (const collection of project.collections) {
     function visit(container: ContractCollection | ContractFolder, folderIds: string[], names: string[]) {
       for (const asset of container.apis) {
-        const byId = new Map<string, TestingAssets["cases"][number] & { variants: { scope: string; name: string }[] }>();
+        const byId = new Map<string, TestingAssets["cases"][number] & { variants: TestingCaseVariant[] }>();
         for (const item of asset.cases) {
+          const variant = { scope: item.scope, name: item.name, dataRows: caseDataRows(project, item),
+            http: (item.requestOverride ?? asset.contract.request).protocol === "http" };
           const previous = byId.get(item.id);
           if (previous) {
-            if (previous.dataRows !== caseDataRows(project, item)) delete previous.dataRows;
+            if (previous.dataRows !== variant.dataRows) delete previous.dataRows;
             previous.scopes.push(item.scope);
-            previous.variants.push({scope: item.scope, name: item.name});
+            previous.variants.push(variant);
             continue;
           }
           const apiName = asset.contract.metadata.name;
-          const choice = { locator: { ...owner, collectionId: collection.id, folderIds, apiId: asset.contract.id }, caseId: item.id, dataRows: caseDataRows(project, item),
-            name: `${apiName} / ${item.name}`, apiName, caseName: item.name, modulePath: names.join(" / "), scopes: [item.scope], variants: [{scope: item.scope, name: item.name}], tags: item.tags ?? [] };
+          const choice = { locator: { ...owner, collectionId: collection.id, folderIds, apiId: asset.contract.id }, caseId: item.id, dataRows: variant.dataRows,
+            name: `${apiName} / ${item.name}`, apiName, caseName: item.name, modulePath: names.join(" / "), scopes: [item.scope], variants: [variant], tags: item.tags ?? [] };
           byId.set(item.id, choice); cases.push(choice);
         }
       }

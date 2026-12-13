@@ -2,13 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { SavedStressPlan, StressPlan } from "@apicc/core";
-import type { StressChoice } from "../execution/stressTargets.js";
+import type { TestingEnvironment } from "../../../shared/testing.js";
+import { effectiveStressChoices, type StressChoice } from "../execution/stressTargets.js";
 import { prepareTransfer, readTransfer, referenceKey, references, resolveTransfer, transferLimit, type StressTransfer } from "../execution/stressTransfer.js";
 import { stressTransferMessages } from "./stressTransferMessages.js";
 
 const props = defineProps<{
   mode: "local" | "online"; projectName?: string; revision: string;
-  targets: StressChoice[]; envs: { id: string; name: string }[]; environmentId?: string | null;
+  targets: StressChoice[]; envs: TestingEnvironment[]; environmentId?: string | null;
   plans: SavedStressPlan[]; selected?: string | null; disabled: boolean; dirty?: boolean;
   refresh?: () => Promise<void>;
   save: (name: string, plan: StressPlan) => Promise<void>;
@@ -22,14 +23,16 @@ const file = shallowRef<StressTransfer>();
 const saved = computed(() => props.plans.find(item => item.id === props.selected));
 const name = ref(""), environment = ref(""), selections = ref<string[]>([]);
 const collision = computed(() => props.plans.some(item => item.name.trim().toLowerCase() === name.value.trim().toLowerCase()));
-const inherited = computed(() => props.envs.find(env => env.id === props.environmentId)?.name);
+const inherited = computed(() => props.envs.find(env => env.id === props.environmentId && env.chain !== null)?.name);
 const missingEnvironment = computed(() => !!props.environmentId && !inherited.value);
-const choices = computed(() => props.targets.map(choice => ({ ...choice, key: referenceKey(choice.target) })));
+const boundId = computed(() => environment.value.startsWith("id:") ? environment.value.slice(3) : undefined);
+const choices = computed(() => effectiveStressChoices(props.targets, props.envs, boundId.value ?? props.environmentId)
+  .map(choice => ({ ...choice, key: referenceKey(choice.target) })));
+function dataRows(i: number) { return choices.value.find(choice => choice.key === selections.value[i])?.dataRows; }
 const rows = computed(() => file.value ? references(file.value.plan) : []);
 const resolution = computed(() => {
   if (!importing.value || !file.value) return;
-  const id = environment.value === "follow" ? undefined : environment.value.slice(3);
-  return resolveTransfer(file.value, props.targets, selections.value, id);
+  return resolveTransfer(file.value, choices.value, selections.value, boundId.value);
 });
 const blocked = computed(() => props.disabled || props.dirty || busy.value || !file.value || (importing.value
   ? !name.value.trim() || collision.value || !resolution.value?.plan || !environment.value ||
@@ -59,7 +62,7 @@ function close() {
   error.value = "";
 }
 watch(() => JSON.stringify([props.revision, props.selected, saved.value?.updatedAt, props.environmentId,
-  props.envs.map(({ id, name }) => [id, name]), props.targets]),
+  props.envs.map(({ id, name, chain }) => [id, name, chain]), props.targets]),
   () => {
     generation++;
     if (file.value && !busy.value) { file.value = undefined; error.value = "stale"; }
@@ -71,7 +74,7 @@ function preview(transfer?: StressTransfer, failure = "") {
   name.value = transfer?.name ?? "";
   selections.value = rows.value.map(({ target }) => {
     const key = referenceKey(target);
-    return choices.value.filter(item => item.key === key).length === 1 ? key : "";
+    return props.targets.filter(item => referenceKey(item.target) === key).length === 1 ? key : "";
   });
   environment.value = "";
   void nextTick(() => dialog.value?.showModal?.());
@@ -79,7 +82,10 @@ function preview(transfer?: StressTransfer, failure = "") {
 function openExport() {
   if (!saved.value || props.disabled || props.dirty || busy.value) return;
   importing.value = false;
-  try { preview(prepareTransfer(props.mode, saved.value, props.targets)); }
+  try {
+    const source = effectiveStressChoices(props.targets, props.envs, saved.value.plan.environmentId ?? props.environmentId);
+    preview(prepareTransfer(props.mode, saved.value, source));
+  }
   catch { preview(undefined, "failedExport"); }
 }
 async function openImport(event: Event) {
@@ -151,7 +157,7 @@ async function confirm() {
             <select v-model="environment" data-testid="stress-transfer-environment" :disabled="busy">
               <option value="" disabled>{{ msg("select") }}</option>
               <option value="follow" :disabled="missingEnvironment">{{ t("testAssets.followEnvironment", { name: inherited ?? t(missingEnvironment ? "environmentShortcut.unavailable" : "onlineExecution.baseEnvironment") }) }}</option>
-              <option v-for="env in envs" :key="env.id" :value="'id:' + env.id">{{ env.name }}</option>
+              <option v-for="env in envs" :key="env.id" :value="'id:' + env.id" :disabled="env.chain === null">{{ env.name }}</option>
             </select>
           </label>
         </template>
@@ -163,7 +169,7 @@ async function confirm() {
             <option disabled value="">{{ msg("select") }}</option>
             <option v-for="choice in choices.filter(item => item.target.kind === row.target.kind)" :key="choice.key" :value="choice.key">{{ choice.label }}</option>
           </select>
-          <small v-if="importing && file.plan.dataAllocation && choices.find(c => c.key === selections[i])?.dataRows === 'file'">{{ msg("file") }}</small>
+          <small v-if="importing && file.plan.dataAllocation && dataRows(i) !== undefined">{{ dataRows(i) === "file" ? msg("file") : msg("rows", { n: dataRows(i) }) }}</small>
         </label>
         <p v-if="mappings.length">{{ msg("mapping") }} · {{ mappings.join(" / ") }}</p>
       </section>

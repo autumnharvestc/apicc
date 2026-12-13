@@ -18,7 +18,7 @@ import StressPlanTransfer from "./StressPlanTransfer.vue";
 import StressPolicyDialog from "./StressPolicyDialog.vue";
 import StressPlanConfig from "./StressPlanConfig.vue";
 import StressPreflight from "./StressPreflight.vue";
-import { stressKey, type StressChoice } from "../execution/stressTargets.js";
+import { effectiveStressChoices, stressKey, type StressChoice } from "../execution/stressTargets.js";
 
 /**
  * 压测面板（M2-D3 任务 2，裁定 B；front-rebuild 表现层重做）：工作台（计划列表 + 配置 / 报告
@@ -65,9 +65,10 @@ const planSearch = ref("");
 const visiblePlans = computed(() => props.stress.plans.filter(item => item.name.toLocaleLowerCase().includes(planSearch.value.trim().toLocaleLowerCase())));
 const targetAvailable = computed(() => {
   const target = props.stress.plan?.target;
-  return !props.targets || !!target && props.targets.some(row => stressKey(row.target) === stressKey(target));
+  return !activeTargets.value || !!target && activeTargets.value.some(row => stressKey(row.target) === stressKey(target));
 });
 const effectiveEnvironment = computed(() => props.stress.plan?.environmentId ?? props.projectEnvironmentId);
+const activeTargets = computed(() => props.targets && effectiveStressChoices(props.targets, props.envs, effectiveEnvironment.value));
 const environmentMissing = computed(() => !!effectiveEnvironment.value && !props.envs.some(env => env.id === effectiveEnvironment.value));
 function editTarget(target: StressTarget) {
   if (!props.stress.plan || props.stress.running || props.readOnly) return;
@@ -107,7 +108,7 @@ const record = computed<LocalRunRecordTarget | undefined>(() => {
 const history = computed(() => props.stress.history.filter(row => `${row.file} ${row.startedAt} ${row.targetLabel ?? ""}`.toLowerCase().includes(filter.value.toLowerCase())));
 function targetName(target?: StressTarget): string {
   if (!target) return t('stress.workbench.report');
-  const match = props.targets?.find(row => stressKey(row.target) === stressKey(target));
+  const match = activeTargets.value?.find(row => stressKey(row.target) === stressKey(target));
   if (match) return match.label;
   if (target.kind === 'workflow') return props.workflows?.find(item => item.id === target.workflowId)?.name ?? t('localStressDraft.workflowTarget');
   if (props.apiLocator?.apiId !== target.apiId || props.apiLocator.collectionId !== target.collectionId) return t("localStressDraft.caseTarget");
@@ -301,7 +302,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
               <button v-if="!readOnly" :disabled="stress.planDrafts[stress.planDraftKey]?.incomplete" @click="stress.copyConflict()">{{ t('stressTrust.copy') }}</button>
             </p>
             <StressPlanConfig :key="stress.planDraftKey" :plan="stress.plan" :new-plan="!stress.savedPlanId"
-              @editing-invalid="stress.markPlanIncomplete($event)" :targets="targets" :environment-id="projectEnvironmentId"
+              @editing-invalid="stress.markPlanIncomplete($event)" :targets="activeTargets" :environment-id="projectEnvironmentId"
               :disabled="!!readOnly || stress.running || stress.planDeleting" :workflows="workflows ?? []" :envs="envs"
               @target="editTarget" @environment="editEnvironment" @valid="valid = $event" />
             <section class="form-card">

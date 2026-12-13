@@ -2,7 +2,7 @@ import { createExecutionEvidenceCollector, createProjectSnapshot, compileWorkflo
 import { writeRunScope } from "./runs.js";
 import { join } from "node:path";
 import { CollectionRunner, WorkflowRunner, createEventBus, createHttpSession, testDataSelectionsForRequests, resolveExecutionEnvironment, selectEffectiveCases, type CredentialRequestSelection, type RunResult } from "@apicc/core";
-import { EvidenceInvocationSchema, type EvidenceInvocation } from "../shared/testing.js";
+import { EvidenceInvocationSchema, testingEnvironments, type EvidenceInvocation } from "../shared/testing.js";
 import { DatasetExchangeInputSchema, DatasetExportInputSchema, SuiteInvocationSchema, TestingReadInputSchema, suiteCaseChoices, type TestingApi, type TestingAssets, type SuiteInvocation } from "../shared/testing.js";
 import type { createSession } from "./session.js";
 import type { DebugCredentialHost } from "./credentialHost.js";
@@ -26,7 +26,7 @@ export function createTestingController(session: ReturnType<typeof createSession
     const project = found.project;
     const cases = suiteCaseChoices(project, input.project);
     return Promise.resolve(plain({ context: { ...input, revision: session.revision }, readOnly: session.readOnly, datasets: project.datasets ?? [], suites: project.suites ?? [], cases,
-      environments: project.environments.map(({ id, name }) => ({ id, name })), collections: project.collections.map(({ id, name }) => ({ id, name })), workflows: project.workflows.map(({ id, name, status }) => ({ id, name, status })) }));
+      environments: testingEnvironments(project), collections: project.collections.map(({ id, name }) => ({ id, name })), workflows: project.workflows.map(({ id, name, status }) => ({ id, name, status })) }));
   }
   function check(input: SuiteInvocation) {
     session.assertTestingContext(input.context, input.locator);

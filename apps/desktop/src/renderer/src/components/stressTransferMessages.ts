@@ -3,7 +3,7 @@ import { stressLoadMessages } from "./stressLoadMessages.js";
 export const stressTransferMessages = {
   "zh-CN": {
     ...stressLoadMessages["zh-CN"],
-    import: "导入计划", export: "导出计划", exportHint: "选中已保存的计划后导出", select: "请选择",
+    import: "导入计划", export: "导出计划", exportHint: "选中已保存的计划后导出", select: "请选择", rows: "可用 {n} 行",
     importPreview: "预览导入计划", exportPreview: "预览导出计划", download: "下载计划文件",
     local: "本地", online: "在线", destination: "导入到", saveAs: "另存为新计划", save: "另存为", close: "取消",
     scope: "文件只含计划配置、名称和目标引用。环境、数据内容、工作流输入值、凭据和执行授权均不随计划迁移。",
@@ -20,7 +20,7 @@ export const stressTransferMessages = {
   },
   en: {
     ...stressLoadMessages.en,
-    import: "Import plan", export: "Export plan", exportHint: "Select a saved plan to export", select: "Choose…",
+    import: "Import plan", export: "Export plan", exportHint: "Select a saved plan to export", select: "Choose…", rows: "{n} rows available",
     importPreview: "Preview plan import", exportPreview: "Preview plan export", download: "Download plan file",
     local: "Local", online: "Online", destination: "Import into", saveAs: "Save as new plan", save: "Save as", close: "Cancel",
     scope: "Only plan settings, names and target references are transferred. Environments, data rows, workflow input values, credentials and execution approvals are excluded.",

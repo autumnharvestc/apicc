@@ -22,6 +22,7 @@ import {
 import zhCN from "ant-design-vue/es/locale/zh_CN";
 import enUS from "ant-design-vue/es/locale/en_US";
 import { apicc } from "./api";
+import { stressCaseChoices } from "./execution/stressTargets.js";
 import SyncPanel from './components/sync/SyncPanel.vue';
 import { createSynchronizationStore } from './stores/synchronization.js';
 import type { SyncScope } from '../../shared/synchronization.js';
@@ -2114,22 +2115,10 @@ const testStressOpen = computed({
 const localStressTargets = computed<import("./execution/stressTargets.js").StressChoice[]>(() => {
   const project = selectedProjectLocator.value && workspace.findProject(selectedProjectLocator.value);
   if (!project || !testing.current || !testing.view) return [];
-  const http = new Set<string>();
-  function walk(nodes: LocalTreeNodeDTO[]) {
-    for (const node of nodes) {
-      if (node.kind === "api" && node.protocol === "http") http.add(node.locator.apiId);
-      if (node.kind === "collection" || node.kind === "folder") walk(node.children);
-    }
-  }
-  walk(project.children);
   return [
     ...project.workflows.map(row => ({ label: t("stress.workbench.workflow") + " · " + row.name,
       target: { kind: "workflow" as const, workflowId: row.id } })),
-    ...testing.view.cases.filter(row => http.has(row.locator.apiId)).map(row => ({
-      dataRows: row.dataRows,
-      label: [row.modulePath, row.apiName, row.caseName ?? row.name].filter(Boolean).join(" / "),
-      target: { kind: "case" as const, collectionId: row.locator.collectionId, apiId: row.locator.apiId, caseId: row.caseId },
-    })),
+    ...stressCaseChoices(testing.view.cases),
   ];
 });
 async function openStressLibrary(project: ProjectLocator) {
@@ -2240,7 +2229,7 @@ function selectModule(next: SwitchView) {
 const testScenarios = computed(() => {
   return selectedProjectLocator.value ? workspace.findProject(selectedProjectLocator.value)?.workflows ?? [] : [];
 });
-const stressEnvs = computed(() => selectedProjectLocator.value ? workspace.findProject(selectedProjectLocator.value)?.envs ?? [] : []);
+const stressEnvs = computed(() => testing.current && testing.view ? testing.view.environments : []);
 
 const selectedProjectStressPolicy = computed(() => {
   return selectedProjectLocator.value ? workspace.findProject(selectedProjectLocator.value)?.stressPolicy : undefined;
