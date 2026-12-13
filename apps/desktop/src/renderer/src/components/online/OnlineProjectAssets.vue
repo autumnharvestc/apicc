@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, provide, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, provide, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useWorkbenchPosition, workbenchPositionKey } from "../../stores/workbenchPosition.js";
 import type { createOnlineStore } from "../../stores/online.js";
@@ -495,6 +495,13 @@ function openStress(target: StressTarget) {
   pane.value = "stress";
   emit("update:view", "test");
 }
+async function returnToStress(id: string, runId: string) {
+  const context = contextKey.value;
+  await changeTestPage("stress");
+  await nextTick();
+  if (context === contextKey.value && moduleView.value === "run" && pane.value === "stress"
+    && stressPanel.value?.reveal(id, runId)) emit("update:view", "test");
+}
 function openRecords() {
   const record = execution.value.resultSelection;
   position.value.recordListOnly = false; position.value.revealingRecord = !!record;
@@ -679,7 +686,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
         </a-modal>
       </template>
     </template>
-        <OnlineRunRecordsHost v-if="runVisited" v-show="moduleView === 'run' && !!execution.project" :active="moduleView === 'run'" v-model:pane="runPane" :dirty-stress-plan-id="stressPanel?.dirtyStressPlanId" :online="online" :adapter="adapter" :ai="ai" :read-only="readOnly" :report-error="reportError" :open-project="openProject" @collaboration="emit('collaboration-result', $event)" />
+        <OnlineRunRecordsHost v-if="runVisited" v-show="moduleView === 'run' && !!execution.project" :active="moduleView === 'run'" v-model:pane="runPane" :dirty-stress-plan-id="stressPanel?.dirtyStressPlanId" :online="online" :adapter="adapter" :ai="ai" :read-only="readOnly" :report-error="reportError" :open-project="openProject" @collaboration="emit('collaboration-result', $event)" @stress-plan="returnToStress" />
   </section>
 </template>
 <style scoped src="../../styles/online-controls.css"></style>

@@ -1,32 +1,48 @@
 <script setup lang="ts">
 import { FileOutlined, PlusOutlined } from "@ant-design/icons-vue";
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { confirmOnlineStress, runOnlineStress } from '../../execution/launch.js';
-import { ZodError } from 'zod';
+import { runOnlineStress } from '../../execution/launch.js';
+import { sameProjectSaveValue } from '@apicc/core/collaboration/project-save';
 import { StressPlanSchema } from '@apicc/core/schema';
-import type { StressPlan, StressTarget, ContractCollection, ContractFolder } from '@apicc/core';
+import type { SavedStressPlan, StressPlan, StressTarget, ContractCollection, ContractFolder } from '@apicc/core';
 import type { OnlineExecutionStore } from '../../stores/onlineExecution.js';
 import { useWorkbenchPosition } from '../../stores/workbenchPosition.js';
 import StressPlanHeading from "../StressPlanHeading.vue";
 import StressPlanConfig from '../StressPlanConfig.vue';
 import { stressKey as targetKey } from '../../execution/stressTargets.js';
-import {resolveStressExecutionConfig} from '@apicc/execution/contract';
+import OnlineStressPreview from './OnlineStressPreview.vue';
+import { onlineStressMessages } from './onlineStressMessages.js';
 import { onlineSessionErrorKey } from '../../i18n/index.js';
 const props = defineProps<{ execution: OnlineExecutionStore; readOnly?: boolean; shortcut?: StressTarget }>();
 const emit = defineEmits<{ record: [id: string]; cases: [] }>();
 const search = ref("");
 const submitted = computed(() => props.execution.submissions.find(item => item.target.stressPlanId === selected.value));
-const submittedId = computed(() => submitted.value?.runId);
+const linkedRecord = ref("");
+const submittedId = computed(() => props.execution.submissions.find(item => item.target.stressPlanId === selected.value && item.runId === linkedRecord.value)?.runId ?? submitted.value?.runId);
 const { t } = useI18n();
+const { t: local } = useI18n({ useScope: 'local', messages: onlineStressMessages });
+const preview = ref<InstanceType<typeof OnlineStressPreview>>();
+const article = ref<HTMLElement>();
+const menu = ref("");
+const removing = ref<{ item: SavedStressPlan; version: string }>();
+const review = ref(false);
+const editingInvalid = ref(false);
+const baseline = ref<SavedStressPlan>();
+const copy = ref(false);
+const version = computed(() => props.execution.view?.assets.version);
 const position = useWorkbenchPosition(() => JSON.stringify(props.execution.context));
 const selected = ref('');
 
 let contextVersion = 0, selectionVersion = 0, saveRequest = 0;
-watch(selected, () => { selectionVersion++; }, { flush: 'sync' });
-const plans = computed(() => props.execution.project?.stressPlans ?? []);
-const plan = ref<StressPlan | null>(null), name = ref(''), origins = ref(''), error = ref(''), valid = ref(false), saving = ref(false);
-watch(origins, () => props.execution.invalidateStressConfirmation(), { flush: 'sync' });
+watch(selected, () => { selectionVersion++; linkedRecord.value = ''; }, { flush: 'sync' });
+const project = computed(() => props.execution.confirmedProject() ?? props.execution.project);
+const plans = computed(() => project.value?.stressPlans ?? []);
+const plan = ref<StressPlan | null>(null), name = ref(''), error = ref(''), valid = ref(false), saving = ref(false);
+const operationBlocked = computed(() => !!props.readOnly || props.execution.running || saving.value);
+const writeIssue = computed(() => props.execution.hasProjectUpdates ? local('update')
+  : props.execution.dirty || props.execution.directoryDraftConflict ? local('dirty') : '');
+const writable = computed(() => !operationBlocked.value && !writeIssue.value && props.execution.visible && !!version.value && !props.execution.projectAccessLost);
 const saved = computed(() => plans.value.find(item => item.id === selected.value));
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 function choosePlan(id: string) {
@@ -36,12 +52,25 @@ function choosePlan(id: string) {
 function pick(id: string) {
   position.value.onlineStressPlanId = id;
   selected.value = id;
-  plan.value = saved.value ? clone(saved.value.plan) : null; name.value = saved.value?.name ?? ''; origins.value = ''; error.value = '';
+  baseline.value = saved.value && clone(saved.value);
+  plan.value = saved.value ? clone(saved.value.plan) : null; name.value = saved.value?.name ?? '';
+  error.value = ''; editingInvalid.value = false; review.value = false; copy.value = false;
+  menu.value = ''; removing.value = undefined;
   props.execution.invalidateStressConfirmation();
 }
-watch(() => props.execution.context, () => { contextVersion++; saveRequest++; saving.value = false; search.value = ''; selected.value = ''; plan.value = null; name.value = ''; origins.value = ''; error.value = ''; }, { flush: 'sync' });
+watch(() => props.execution.context, () => {
+  contextVersion++; saveRequest++; saving.value = false; search.value = '';
+  selected.value = ''; plan.value = null; name.value = ''; error.value = ''; menu.value = '';
+  baseline.value = removing.value = undefined; editingInvalid.value = false; review.value = false;
+}, { flush: 'sync' });
+onBeforeUnmount(() => { contextVersion++; saveRequest++; });
+watch([version, () => props.readOnly], () => {
+  removing.value = undefined; menu.value = ''; review.value = false;
+  props.execution.invalidateStressConfirmation();
+}, { flush: 'sync' });
+watch(search, () => { removing.value = undefined; menu.value = ''; });
 const targets = computed(() => {
-  const project = props.execution.latestView?.project ?? props.execution.project;
+  const project = props.execution.confirmedProject() ?? props.execution.project;
   const values: Array<{ label: string; target: StressTarget }> = (project?.workflows ?? []).map(workflow => ({ label: `${t('stress.workbench.workflow')} · ${workflow.name}`, target: { kind: 'workflow', workflowId: workflow.id } }));
   for (const collection of project?.collections ?? []) {
     const visit = (container: ContractCollection | ContractFolder) => {
@@ -56,20 +85,27 @@ const targetAvailable = computed(() => !!plan.value && targets.value.some(item =
 function newPlan(shortcut?: StressTarget) {
   if (saving.value || props.readOnly || props.execution.running || !confirmLeave()) return;
   const target = shortcut ? targets.value.find(row => targetKey(row.target) === targetKey(shortcut))?.target : targets.value[0]?.target; if (!target) { error.value = t('onlineStressDraft.noTargets'); return; }
-  props.execution.invalidateStressConfirmation();
-  position.value.onlineStressPlanId = '';
-  selected.value = crypto.randomUUID(); name.value = t('stress.workbench.new'); origins.value = ''; error.value = '';
+  pick('');
+  selected.value = crypto.randomUUID();
   plan.value = StressPlanSchema.parse({ formatVersion: 1, target: clone(target), load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 10 } });
 }
 function target(value: StressTarget) {
-  if (plan.value && !props.readOnly && !props.execution.running) plan.value.target = value;
+  if (!plan.value || props.readOnly || props.execution.running) return;
+  if (plan.value.dataPolicy) plan.value.dataPolicy = value.kind === 'case' ? 'vu-round-robin' : 'node-selection';
+  plan.value.target = value;
 }
-watch(plan, () => props.execution.invalidateStressConfirmation(), { deep: true, flush: "sync" });
+watch([plan, name, editingInvalid], () => {
+  review.value = false;
+  props.execution.invalidateStressConfirmation();
+}, { deep: true, flush: "sync" });
 function cancelPlan() {
   if (saving.value || props.execution.running) return;
   pick(saved.value?.id ?? "");
 }
-const dirty = computed(() => !!plan.value && (!saved.value || name.value !== saved.value.name || JSON.stringify(plan.value) !== JSON.stringify(saved.value.plan)));
+const dirty = computed(() => !!plan.value && (editingInvalid.value || !baseline.value || name.value !== baseline.value.name
+  || !sameProjectSaveValue(plan.value, baseline.value.plan)));
+const conflict = computed(() => dirty.value && !sameProjectSaveValue(saved.value, baseline.value));
+const saveReady = computed(() => writable.value && dirty.value && valid.value && !editingInvalid.value && targetAvailable.value && !!name.value.trim());
 function confirmLeave() {
   if (saving.value) return false;
   if (!dirty.value) return true;
@@ -77,11 +113,20 @@ function confirmLeave() {
 }
 watch(() => props.shortcut, shortcut => { if (shortcut) newPlan(shortcut); }, { immediate: true });
 const dirtyStressPlanId = computed(() => dirty.value ? selected.value : null);
-watch([position, plans], ([memory, items]) => {
+watch([position, plans, dirty, saving], ([memory, items]) => {
+  if (saving.value || !project.value) return;
   const id = memory.onlineStressPlanId;
   if (!plan.value && id && items.some(item => item.id === id)) pick(id);
+  else if (plan.value && !dirty.value && !sameProjectSaveValue(saved.value, baseline.value)) pick(saved.value?.id ?? '');
 }, { immediate: true });
-defineExpose({ confirmLeave, cancelPlan, dirtyStressPlanId, displayedError: error });
+function reveal(id: string, runId: string) {
+  if (!plans.value.some(item => item.id === id) || !props.execution.submissions.some(item => item.runId === runId && item.target.stressPlanId === id)) return false;
+  if (id !== selected.value) choosePlan(id);
+  if (id !== selected.value) return false;
+  linkedRecord.value = runId;
+  return true;
+}
+defineExpose({ confirmLeave, cancelPlan, reveal, dirtyStressPlanId, displayedError: error });
 const agent = computed(() => props.execution.location.kind === 'agent' ? props.execution.agents?.agents.find(row => props.execution.location.kind === 'agent' && row.id === props.execution.location.agentId) : undefined);
 const admissionRows=computed(()=>{const configuration=agent.value?.stressConfiguration;if(!configuration||!agent.value)return [];return [
   {label:t('stressPresentation.requestConcurrency'),scope:t('stressPresentation.agent'),value:configuration.agent.maxStressRequestConcurrency,unit:t('stressPresentation.requestUnit'),source:configuration.sources['agent.maxStressRequestConcurrency']},
@@ -89,24 +134,18 @@ const admissionRows=computed(()=>{const configuration=agent.value?.stressConfigu
   {label:t('stressPresentation.requestConcurrency'),scope:t('stressPresentation.project'),value:agent.value.policy.maxStressRequestConcurrency,unit:t('stressPresentation.requestUnit'),source:configuration.sources['policy.maxStressRequestConcurrency']},
   {label:t('stressPresentation.rps'),scope:t('stressPresentation.project'),value:agent.value.policy.maxStressRps,unit:t('stressPresentation.rpsUnit'),source:configuration.sources['policy.maxStressRps']},
 ];});
-const unavailable = computed(() => props.execution.location.kind === 'agent' && (!agent.value || agent.value.availability !== 'available' || agent.value.configuration.status !== 'applied' || !agent.value.runtime?.capabilities.includes('task:stress') || !agent.value.runtime.capabilities.includes('stress:local-workers-v1')));
-const workerLimit=computed(()=>{
-  if(!plan.value)return undefined;
-  if(!agent.value)return Math.min(props.execution.agents?.policy.maxStressWorkers??1000,plan.value.maxVus);
-  try{return resolveStressExecutionConfig(plan.value,{workerCount:1},{...agent.value.stressConfiguration,policy:agent.value.policy}).effectiveWorkerLimit;}catch{return 0;}
-});
+const vuLimit = computed(() => plan.value ? props.execution.stressLimits(plan.value).vuLimit : undefined);
 const effectiveEnvironmentId = computed(() => plan.value?.environmentId ?? props.execution.environmentId);
-const effectiveEnvironment = computed(() => props.execution.project?.environments.find(env => env.id === effectiveEnvironmentId.value));
-const environmentUnavailable = computed(() => !!effectiveEnvironmentId.value && !effectiveEnvironment.value);
-const confirmed = computed(() => !!plan.value && props.execution.isStressConfirmed(plan.value));
-const canRun = computed(() => !!plan.value && targetAvailable.value && valid.value && (workerLimit.value === undefined || props.execution.stressWorkerCount <= workerLimit.value) && !props.readOnly && !dirty.value && !props.execution.dirty && !props.execution.running && !unavailable.value && !environmentUnavailable.value && !(props.execution.location.kind === 'agent' && props.execution.localOnlyRefIds.length) && confirmed.value);
+const effectiveEnvironment = computed(() => project.value?.environments.find(env => env.id === effectiveEnvironmentId.value));
+const blocked = computed(() => !writable.value || !valid.value || !targetAvailable.value || dirty.value || !!removing.value);
+const canRun = computed(() => !blocked.value && !!preview.value?.confirmed);
 const cancelled = computed(() => error.value.split('Error: ').at(-1)?.trim() === 'local-run-cancelled');
 const errorText = computed(() => {
   if (cancelled.value) return t('runRecords.cancelledLocal');
   const key = onlineSessionErrorKey(error.value);
   if (key) return t(key);
   if (error.value === 'stress-confirmation-required') return t('onlineStress.originsRequired');
-  if (error.value === 'version_conflict') return t('onlineStress.conflict');
+  if (/version_conflict/.test(error.value)) return t('onlineStress.conflict');
   return ['stress-local-budget-exceeded','stress-worker-policy-exceeded','stress-capacity-exceeded'].includes(error.value) ? t(`stressFinal.codes.${error.value}`) : error.value;
 });
 const stopTarget = computed(() => {
@@ -120,25 +159,63 @@ const stopTarget = computed(() => {
 });
 const canStop = computed(() => !!stopTarget.value);
 async function action(operation: () => Promise<unknown> | void) { const context = contextVersion, selection = selectionVersion; try { await operation(); } catch (cause) { if (context === contextVersion && selection === selectionVersion) error.value = cause instanceof Error ? cause.message : String(cause); } }
-async function save() {
-  if (saving.value || !plan.value || !props.execution.project || props.readOnly || props.execution.running || !valid.value || !targetAvailable.value || !name.value.trim()) return;
-  const draft = JSON.stringify({ name: name.value, plan: plan.value });
-  const next = clone(props.execution.project), item = { formatVersion: 1 as const, id: selected.value, name: name.value, updatedAt: Date.now(), plan: StressPlanSchema.parse(clone(plan.value)) };
-  next.stressPlans = [...(next.stressPlans ?? []).filter(row => row.id !== item.id), item];
+async function save(mode: 'save' | 'copy' | 'run' = 'save') {
+  if (!saveReady.value || !plan.value || (mode !== 'copy' && conflict.value)) return;
+  const duplicate = mode === 'copy';
+  const item: SavedStressPlan = { formatVersion: 1, id: duplicate ? crypto.randomUUID() : selected.value,
+    name: name.value.trim(), updatedAt: Date.now(), plan: StressPlanSchema.parse(clone(plan.value)) };
   const owner = contextVersion, selection = selectionVersion, request = ++saveRequest;
-  saving.value = true;
-  try { await props.execution.saveProject(next); if (owner !== contextVersion || selection !== selectionVersion || request !== saveRequest) return; if (saved.value) position.value.onlineStressPlanId = saved.value.id; if (saved.value && draft === JSON.stringify({ name: name.value, plan: plan.value })) { plan.value = clone(saved.value.plan); name.value = saved.value.name; } error.value = ''; }
-  finally { if (request === saveRequest) saving.value = false; }
+  saving.value = true; error.value = '';
+  try {
+    await props.execution.writeStressPlan(duplicate ? undefined : baseline.value, item);
+    if (owner !== contextVersion || selection !== selectionVersion || request !== saveRequest) return;
+    selected.value = item.id;
+    position.value.onlineStressPlanId = item.id;
+    baseline.value = clone(item);
+    if (!editingInvalid.value && item.name === name.value.trim() && sameProjectSaveValue(item.plan, plan.value)) {
+      pick(item.id);
+      review.value = mode === 'run';
+      if (review.value) void nextTick(() => preview.value?.focus());
+    }
+  } finally { if (request === saveRequest) saving.value = false; }
 }
-function confirm() {
-  if (!plan.value || !targetAvailable.value || props.readOnly || dirty.value || !valid.value || props.execution.running) return;
-  try { confirmOnlineStress(props.execution, plan.value, origins.value); error.value = ''; }
-  catch (cause) { if (cause instanceof ZodError) throw new Error(t('onlineStressDraft.invalidRunConfiguration')); throw cause; }
+function editItem(item: SavedStressPlan, duplicate: boolean) {
+  if (operationBlocked.value || ((duplicate || item.id !== selected.value) && !confirmLeave())) return;
+  menu.value = '';
+  if (duplicate) {
+    pick('');
+    copy.value = true;
+    selected.value = crypto.randomUUID();
+    name.value = local("copyName", { name: item.name }).slice(0, 200);
+    plan.value = clone(item.plan);
+  } else if (item.id !== selected.value) pick(item.id);
+  void nextTick(() => {
+    const input = article.value?.querySelector<HTMLInputElement>('[data-testid="online-stress-name"]');
+    input?.focus(); input?.select();
+  });
+}
+function requestDelete(item: SavedStressPlan) {
+  if (!writable.value || !version.value || props.execution.stressPlanActive(item) || dirtyStressPlanId.value === item.id) return;
+  menu.value = '';
+  removing.value = { item: clone(item), version: version.value };
+  props.execution.invalidateStressConfirmation();
+}
+async function remove() {
+  const target = removing.value;
+  if (!target || !writable.value || target.version !== version.value || dirtyStressPlanId.value === target.item.id
+    || props.execution.stressPlanActive(target.item)) return;
+  const request = ++saveRequest;
+  saving.value = true;
+  try {
+    await props.execution.writeStressPlan(target.item, undefined, target.version);
+    if (request === saveRequest) { removing.value = undefined; error.value = ''; }
+  } finally { if (request === saveRequest) saving.value = false; }
 }
 function environment(value: string) { if (!plan.value) return; if (value) plan.value.environmentId = value; else delete plan.value.environmentId; props.execution.invalidateStressConfirmation(); }
 async function stop() { const target = stopTarget.value; if (target?.kind === 'local') await props.execution.cancelLocal(); else if (target?.kind === 'agent') await props.execution.cancel(target.job); }
 async function run() {
   if (!plan.value || !canRun.value) return;
+  linkedRecord.value = '';
   await runOnlineStress(props.execution, plan.value, selected.value);
 }
 </script>
@@ -152,18 +229,35 @@ async function run() {
       <input class="search" v-model="search" :placeholder="t('testAssets.searchPlans')" :aria-label="t('testAssets.searchPlans')"/>
       <div class="plans">
         <div v-if="plan && !saved" class="plan-row" aria-current="true" :title="name">
-          <span class="plan-name">{{ name }}</span>
+          <span class="plan-name">{{ name || t('stress.workbench.new') }}</span>
           <span class="pill pill-warn">{{ t('onlineStressDraft.unsaved') }}</span>
         </div>
-        <button v-for="item in plans.filter(item => item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))" :key="item.id" class="plan-row"
-          :disabled="saving" :title="item.name" :data-plan-id="item.id" :aria-current="selected === item.id ? 'true' : undefined" @click="choosePlan(selected === item.id ? '' : item.id)">
-          <span class="plan-name">{{ item.name }}</span>
-        </button>
+        <div v-for="item in plans.filter(item => item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))" :key="item.id" class="plan-entry" @keydown.esc="menu = ''; removing = undefined">
+          <div class="plan-buttons">
+            <button class="plan-row" :disabled="saving" :title="item.name" :data-plan-id="item.id" :aria-current="selected === item.id ? 'true' : undefined"
+              @click="choosePlan(selected === item.id ? '' : item.id)">
+              <span class="plan-name">{{ item.name }}</span>
+            </button>
+            <button type="button" :data-more-id="item.id" :aria-expanded="menu === item.id" :aria-label="local('more', { name: item.name })"
+              :disabled="operationBlocked" @click="removing = undefined; menu = menu === item.id ? '' : item.id">•••</button>
+          </div>
+          <div v-if="menu === item.id" class="plan-tools">
+            <button data-testid="online-stress-rename" :disabled="operationBlocked" @click="editItem(item, false)">{{ local("rename") }}</button>
+            <button data-testid="online-stress-copy" :disabled="operationBlocked" @click="editItem(item, true)">{{ local("copy") }}</button>
+            <button data-testid="online-stress-delete" class="btn-danger" :disabled="!writable || dirtyStressPlanId === item.id || execution.stressPlanActive(item)" @click="requestDelete(item)">{{ local("remove") }}</button>
+            <span v-if="execution.stressPlanActive(item)">{{ local("active") }}</span>
+          </div>
+          <div v-if="removing?.item.id === item.id" class="plan-tools" data-testid="online-stress-delete-prompt">
+            <span>{{ local("removeTitle", { name: removing.item.name }) }}</span>
+            <button data-testid="online-stress-keep" :disabled="saving" @click="removing = undefined">{{ local("cancel") }}</button>
+            <button data-testid="online-stress-delete-confirm" class="btn-danger" :disabled="!writable || dirtyStressPlanId === item.id || execution.stressPlanActive(item)" @click="action(remove)">{{ local("remove") }}</button>
+          </div>
+        </div>
       </div>
       <p v-if="!targets.length" class="empty-reason" data-testid="stress-no-targets">{{ t('onlineStressDraft.noTargets') }}</p>
       <button v-if="!targets.length" type="button" class="btn-secondary" data-testid="stress-to-cases" @click="emit('cases')">{{ t('test.apiCases') }}</button>
     </aside>
-    <article class="asset-detail">
+    <article ref="article" class="asset-detail">
       <div v-if="!plan" class="empty-state">
         <FileOutlined />
         <h2>{{ t('testAssets.pickPlan') }}</h2>
@@ -172,18 +266,21 @@ async function run() {
       </div>
       <template v-else>
         <StressPlanHeading online v-model="name" :dirty="dirty" :saving="saving" :read-only="readOnly"
-          :disabled="execution.running" :can-save="valid && targetAvailable" @save="action(save)" @cancel="cancelPlan" />
-        <StressPlanConfig online :plan="plan" :targets="targets" :disabled="!!readOnly || execution.running"
-          :environment-id="execution.environmentId" :workflows="execution.project?.workflows ?? []" :envs="execution.project?.environments ?? []"
-          @target="target" @environment="environment" @valid="valid = $event" />
+          :disabled="execution.running" :can-save="saveReady && !conflict" @save="action(() => save())" @cancel="cancelPlan" />
+        <div v-if="conflict" role="alert" class="plan-tools" data-testid="online-stress-conflict">
+          <span>{{ local(saved ? "changed" : "deleted") }}</span>
+          <button data-testid="online-stress-save-as" class="btn-primary" :disabled="!saveReady" @click="action(() => save('copy'))">{{ local("saveAs") }}</button>
+        </div>
+        <p v-if="writeIssue" role="alert" class="field-error">{{ writeIssue }}</p>
+        <StressPlanConfig online :plan="plan" :targets="targets" :disabled="!!readOnly || execution.running" :new-plan="!saved && !baseline && !copy" :vu-limit="vuLimit"
+          :environment-id="execution.environmentId" :workflows="project?.workflows ?? []" :envs="project?.environments ?? []"
+          @target="target" @environment="environment" @valid="valid = $event" @editing-invalid="editingInvalid = $event" />
         <section class="form-card">
           <div class="section-heading"><h3>{{ t('testAssets.thisRun') }}</h3></div>
           <div class="fact-grid">
             <div class="fact location-row"><span class="fact-label">{{ t('onlineExecution.location') }}</span><strong>{{ execution.location.kind === 'local' ? t('onlineExecution.local') : agent?.name ?? execution.location.agentId }}</strong></div>
             <div class="fact location-row" data-testid="online-stress-effective-environment"><span class="fact-label">{{ t('onlineExecution.environment') }}</span><strong>{{ effectiveEnvironment?.name ?? (effectiveEnvironmentId ? t('environmentShortcut.unavailable') : t('onlineExecution.baseEnvironment')) }}</strong></div>
           </div>
-          <p v-if="unavailable" role="alert" class="field-error">{{ t('onlineStress.agentUnavailable') }}</p>
-          <p v-if="execution.location.kind === 'agent' && execution.localOnlyRefIds.length" role="alert" class="field-error">{{ t('onlineStress.localMaterials') }}</p>
           <details v-if="agent?.stressConfiguration" class="admission fold" data-testid="online-stress-admission">
             <summary>{{t('stressPresentation.currentAdmission')}}</summary><p class="muted">{{t('stressPresentation.admissionHint')}}</p>
             <p>{{t('stressPresentation.savedVersion')}} {{agent.configuration.configVersion}} · {{t('stressPresentation.appliedVersion')}} {{agent.configuration.appliedConfigVersion}}</p>
@@ -192,18 +289,15 @@ async function run() {
             <p>{{t('stressPresentation.project')}}: {{agent.policy.maxStressWorkers}} worker/{{t('stressPresentation.jobs')}} · {{agent.policy.maxStressVus}} VU · {{agent.policy.stressMetricMemoryBytes/1048576}} MiB/{{t('stressPresentation.processUnit')}} · {{agent.policy.stressEvidenceMaxSamples}} {{t('stressPresentation.samples')}}/{{t('stressPresentation.jobs')}}</p>
             <p>{{t('stressPresentation.budgetHint')}}</p>
           </details>
-          <div class="field-grid">
-            <label class="field"><span class="field-label">{{ t('testAssets.processes') }}</span><input v-model.number="execution.stressWorkerCount" type="number" min="1" :max="workerLimit" :disabled="execution.running" data-testid="online-stress-workers" /></label>
-            <p v-if="workerLimit!==undefined && execution.stressWorkerCount > workerLimit" role="alert" class="field-error">{{t('stressCapacity.workerIntersection',{count:workerLimit})}}</p>
-            <label class="field"><span class="field-label">{{ t('testAssets.origins') }}</span><input v-model="origins" :title="t('onlineStress.originsHelp')" aria-required="true" data-testid="online-stress-origins" :disabled="execution.running" /></label>
-            <p v-if="errorText" :role="cancelled ? 'status' : 'alert'" :class="cancelled ? 'muted' : 'field-error'">{{ errorText }}</p>
-          </div>
-          <div class="run-actions"><button class="btn-secondary" :disabled="readOnly || dirty || !valid || !targetAvailable || execution.running" data-testid="online-stress-confirm" @click="action(confirm)">{{ t('testAssets.confirmTarget') }}</button>
-            <button class="btn-primary" :disabled="!canRun" data-testid="online-stress-run" @click="action(run)">{{ t('testAssets.startStress') }}</button>
-            <span v-if="confirmed" role="status" class="pill pill-pass">{{ t('onlineStress.confirmed') }}</span></div>
+          <p v-if="errorText" :role="cancelled ? 'status' : 'alert'" :class="cancelled ? 'muted' : 'field-error'">{{ errorText }}</p>
+          <OnlineStressPreview ref="preview" :execution="execution" :plan="plan" :plan-id="selected" :blocked="blocked" :busy="saving"
+            :draft="dirty" :review="review" @confirmed="error = ''" @run="action(run); review = false" @cancel="review = false">
+            <button v-if="dirty && !conflict" class="btn-primary" :disabled="!saveReady" data-testid="online-stress-save-run" @click="action(() => save('run'))">{{ local("saveRun") }}</button>
+            <button v-if="!review" class="btn-primary" :disabled="!canRun" data-testid="online-stress-run" @click="action(run)">{{ t('testAssets.startStress') }}</button>
+          </OnlineStressPreview>
         </section>
         <footer v-if="submittedId || canStop" class="run-status">
-          <button v-if="submittedId" class="btn-secondary" @click="emit('record', submittedId)">{{ t('projectWorkbench.viewRun') }}</button>
+          <button v-if="submittedId" data-testid="online-stress-record" class="btn-secondary" @click="emit('record', submittedId)">{{ t('projectWorkbench.viewRun') }}</button>
           <button v-if="canStop" class="btn-danger" data-testid="online-stress-stop" @click="action(stop)">{{ t('stress.stop') }}</button>
         </footer>
       </template>
@@ -213,3 +307,9 @@ async function run() {
 <style scoped src="../../styles/online-controls.css"></style>
 <style scoped src="../../styles/testing-assets.css"></style>
 <style scoped src="../../styles/stress-plans.css"></style>
+<style scoped>
+.plan-entry { flex: none; min-width: 0; }
+.plan-buttons { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px; }
+.plan-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--font-size-sm); padding: 8px; border-radius: var(--radius-sm); background: var(--subtle); overflow-wrap: anywhere; }
+.plan-tools[role="alert"] { background: var(--warn-weak); }
+</style>

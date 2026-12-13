@@ -16,13 +16,15 @@ import { recordTime, useRecordMessages } from "../../execution/recordMessages.js
 import { jobRecordFacts, shortRecordId } from "../../execution/recordFacts.js";
 import RunWorkbench from "../RunWorkbench.vue";
 import OnlineRunLaunch from "./OnlineRunLaunch.vue";
+import { onlineStressMessages } from "./onlineStressMessages.js";
 import OnlineExecutionPanel from "./OnlineExecutionPanel.vue";
 import OnlineSchedulesPanel from "./OnlineSchedulesPanel.vue";
 import OnlineNotificationsPanel from "./OnlineNotificationsPanel.vue";
 const props = withDefaults(defineProps<{ online: ReturnType<typeof createOnlineStore>; adapter: ReturnType<typeof createOnlineProjectAdapter>;
   ai?: AiStore; readOnly?: boolean; dirtyStressPlanId?: string | null; pane: OnlineRunPane; active?: boolean; reportError: (e: unknown) => void;
   openProject?: (workspaceId: string, projectId: string) => Promise<boolean> }>(), { active: true });
-const emit = defineEmits<{ "update:pane": [pane: OnlineRunPane]; collaboration: [v: {context: OnlineExecutionContext; source: CollaborationLocalSource}] }>();
+const emit = defineEmits<{ "update:pane": [pane: OnlineRunPane]; "stress-plan": [id: string, runId: string]; collaboration: [v: {context: OnlineExecutionContext; source: CollaborationLocalSource}] }>();
+const { t: stressMessage } = useI18n({ useScope: "local", messages: onlineStressMessages });
 const { t, te, locale } = useI18n();
 const msg = useRecordMessages();
 const e = computed(() => props.online.execution), schedules = computed(() => props.online.schedules);
@@ -116,6 +118,8 @@ const rows = computed(() => {
   return result;
 });
 const selectedRow = computed(() => rows.value.find(row => row.key === selectedKey.value));
+const stressReceipt = computed(() => selectedRow.value?.run?.target.kind === "stress" ? selectedRow.value.run : undefined);
+const linkedPlan = computed(() => e.value.confirmedProject()?.stressPlans?.find(plan => plan.id === stressReceipt.value?.target.stressPlanId));
 const selectedLocal = computed(() => {
   const row = selectedRow.value?.run;
   return props.active && props.pane === "records" && !hideDetail.value && row?.location.kind === "local" ? row : undefined;
@@ -292,6 +296,10 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
       </table>
     </aside><article class="record-detail">
       <header v-if="selectedRow && !hideDetail" class="record-heading"><h2 :title="selectedRow.targetId">{{ selectedRow.name }}</h2>
+        <template v-if="stressReceipt">
+          <span v-if="stressReceipt.target.stressVersion">{{ stressMessage("saved", { version: stressReceipt.target.stressVersion }) }}</span>
+          <button v-if="linkedPlan" class="record-back" data-testid="online-record-back-plan" @click="emit('stress-plan', linkedPlan.id, stressReceipt.runId)">{{ stressMessage("back") }}</button>
+        </template>
         <span v-if="selectedRow.verdict" class="verdict" :data-verdict="selectedRow.verdict">{{ code(selectedRow.verdict) }}</span>
         <button class="record-back" @click="returnList">{{ msg("back") }}</button></header>
       <p v-if="hideDetail || !selected">{{ msg("pick") }}</p><OnlineExecutionPanel v-show="!hideDetail && (selected || e.error)" :execution="e" report-only :ai="ai" @collaboration="emit('collaboration',$event)" />
@@ -302,6 +310,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
 </template>
 <style scoped src="../../styles/run-records.css"></style>
 <style scoped>
+.record-detail .record-heading { flex-wrap: wrap; overflow-wrap: anywhere; }
 .return{border:0;background:transparent;padding:7px 10px;cursor:pointer;font:inherit}.return{align-self:flex-start;color:var(--accent)}input[type=number]{max-width:92px}.record-detail :deep(.execution){border:0;padding:8px 2px}.record-actions{align-items:baseline}
 .record-location{display:block;margin-top:3px;color:var(--text-muted);font-size:12px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .record-time-kind{display:inline-block;margin:0 6px 0 0;color:var(--text-muted);font-size:11px;font-weight:600}

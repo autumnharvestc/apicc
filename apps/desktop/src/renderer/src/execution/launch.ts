@@ -37,6 +37,6 @@ export function runOnlineStress(execution: OnlineExecutionStore, plan: StressPla
   return execution.run({ kind: "stress", plan: StressPlanSchema.parse(plan) }, savedPlanId);
 }
 
-export function confirmOnlineStress(execution: OnlineExecutionStore, plan: StressPlan, origins: string) {
-  execution.confirmStressOrigins(StressPlanSchema.parse(plan), origins.split(/[\s,]+/).filter(Boolean));
+export function confirmOnlineStress(execution: OnlineExecutionStore, plan: StressPlan, origins: string, savedPlanId: string) {
+  return execution.confirmStressOrigins(StressPlanSchema.parse(plan), origins.split(/[\s,]+/).filter(Boolean), savedPlanId);
 }

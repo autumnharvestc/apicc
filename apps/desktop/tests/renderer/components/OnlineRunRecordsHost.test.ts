@@ -25,6 +25,27 @@ function fixture(list:(input:Extract<OnlineExecutionInput,{operation:'list'}>)=>
   const view=mount(OnlineRunRecordsHost,{props:{online,adapter,pane:'launch',reportError:vi.fn()},global:{plugins:[i18n],stubs:{OnlineRunLaunch:true,OnlineExecutionPanel:true,OnlineSchedulesPanel:true,OnlineNotificationsPanel:true}}});
   return {view,online,execution,adapter,calls,i18n,stop(){execution.setVisible(false);adapter.stop();}};
 }
+it("links a stress receipt to its exact saved plan and run, keeping the version after a remote deletion", async () => {
+  const f = fixture(async () => []);
+  try {
+    const plan = { formatVersion: 1 as const, target: {kind: "workflow" as const, workflowId: "flow"},
+      maxVus: 1, load: {kind:"constant-vus" as const, vus:1}, termination:{maxIterations:1}, warmupMs:0, thinkTimeMs:0, pacingMs:0, gracefulStopMs:30000, connectionMode:"pooled" as const };
+    f.execution.project!.stressPlans = ["first","second"].map(id => ({formatVersion:1,id,name:"Same",updatedAt:0,plan}));
+    f.execution.saved = JSON.stringify(f.execution.project);
+    f.execution.submissions = [{ context, runId:"receipt", submittedAt:"2026-12-13T04:00:00.000Z",
+      target:{kind:"stress",stressPlanId:"second",stressVersion:"7"}, targetName:"Same",location:{kind:"local"},pending:true,error:"" }];
+    f.execution.resultSelection = {kind:"local",runId:"receipt"};
+    await f.view.setProps({pane:"records"}); await flushPromises();
+    const detail = f.view.get(".record-detail");
+    expect(detail.text()).toContain("已保存版本 7");
+    await detail.get('[data-testid="online-record-back-plan"]').trigger("click");
+    expect(f.view.emitted("stress-plan")?.[0]).toEqual(["second","receipt"]);
+    f.execution.project!.stressPlans.pop();
+    f.execution.saved = JSON.stringify(f.execution.project); await flushPromises();
+    expect(detail.find('[data-testid="online-record-back-plan"]').exists()).toBe(false);
+    expect(detail.text()).toContain("已保存版本 7");
+  } finally { f.stop(); }
+});
 it('discovers new server tasks once when entering or returning to records even while the launch location is local',async()=>{
   let remote:FullOnlineJob[]=[];
   const f=fixture(async()=>remote);
