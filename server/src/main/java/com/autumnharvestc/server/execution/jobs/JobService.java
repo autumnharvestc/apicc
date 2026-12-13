@@ -340,6 +340,7 @@ public class JobService implements AssignedMaterialAuthorizer {
             result.put("scriptTimeoutMs",status.permit().path("effectivePolicy").path("scriptTimeoutMs").longValue());
         if(status.summary()!=null)result.put("summary",status.summary());
         if(status.progress()!=null)result.put("progress",status.progress());
+        if(status.stressTrial())result.put("stressTrial",true);
         if(status.stressMetadata()!=null)result.put("stressMetadata",status.stressMetadata());
         if(status.waitReason()!=null)result.put("capacityWaitReason",status.waitReason());
         var capacityWait=stressResources.waitProjection(status);if(capacityWait!=null)result.put("capacityWait",capacityWait);

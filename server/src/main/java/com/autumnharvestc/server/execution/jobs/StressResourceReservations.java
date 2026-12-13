@@ -31,7 +31,7 @@ public class StressResourceReservations {
         long vus=plan.path("maxVus").asLong(1),processes=workers==1?1:workers+1;
         if(s.runConfig().stress()!=null && s.runConfig().stress().path("trial").asBoolean(false)){
             var end=plan.path("termination");
-            if(workers!=1 || vus!=1 || !plan.path("load").path("kind").asText().equals("constant-vus")
+            if((plan.has("gracefulStopMs") && plan.path("gracefulStopMs").asLong()<=0) || workers!=1 || vus!=1 || !plan.path("load").path("kind").asText().equals("constant-vus")
                 || plan.path("load").path("vus").asLong()!=1 || end.path("maxIterations").asLong()!=1 || end.has("durationMs")
                 || plan.path("warmupMs").asLong()!=0 || plan.path("pacingMs").asLong()!=0 || plan.path("thinkTimeMs").asLong()!=0
                 || plan.has("thresholds") || plan.has("stopPolicy")) mismatch();

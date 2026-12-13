@@ -264,6 +264,21 @@ class ExecutionJobsApiTest extends StressJobsFixture {
             .andExpect(jsonPath("$.agents[0].stressConfiguration.sources['agent.maxStressRps']").value("default"))
             .andExpect(jsonPath("$.agents[0].stressConfiguration.sources['policy.maxStressRps']").value("default"));
     }
+    @Test @SuppressWarnings("unchecked")
+    void identifiesUnclaimedTrialEvenAfterCancellation()throws Exception {
+        var f=configured();var submission=stress(f,"queued-trial");
+        var target=(Map<String,Object>)submission.get("target");var plan=new LinkedHashMap<>((Map<String,Object>)target.get("plan"));
+        plan.put("load",Map.of("kind","constant-vus","vus",1));plan.put("maxVus",1);plan.put("termination",Map.of("maxIterations",1));
+        submission.put("target",Map.of("kind","stress","plan",plan));
+        submission.put("runConfig",Map.of("stress",Map.of("workerCount",1,"trial",true,"confirmedTargetOrigins",List.of("https://example.test"))));
+        var binding=new LinkedHashMap<>((Map<String,Object>)preparation(submission).get("stressBinding"));
+        binding.put("reservation",Map.of("jobs",1,"processes",1,"vus",1,"requestConcurrency",2,"maxRps",1.5,"metricMemoryBytes",1048576));preparation(submission).put("stressBinding",binding);
+        String job=body(member(f,post(f.url()+"/jobs"),submission).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.stressTrial").value(true)).andExpect(jsonPath("$.stressMetadata").doesNotExist())).path("jobId").asText();
+        member(f,post("/api/v1/jobs/"+job+"/cancel"),Map.of()).andExpect(status().isOk());
+        member(f,get("/api/v1/jobs/"+job),Map.of()).andExpect(status().isOk())
+            .andExpect(jsonPath("$.summary.verdict").value("cancelled")).andExpect(jsonPath("$.stressTrial").value(true));
+    }
     @Test void rejectsTrialWithNormalLoad()throws Exception {
         var f=configured();var s=stress(f,"trial-with-normal-load");
         s.put("runConfig",Map.of("stress",Map.of("workerCount",2,"trial",true)));

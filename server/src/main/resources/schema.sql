@@ -391,6 +391,7 @@ CREATE TABLE IF NOT EXISTS execution_stress_reservations (
 CREATE INDEX IF NOT EXISTS execution_stress_agent ON execution_stress_reservations(agent_id);
 ALTER TABLE execution_jobs ADD COLUMN IF NOT EXISTS capacity_wait_reason VARCHAR(64);
 ALTER TABLE execution_jobs ADD COLUMN IF NOT EXISTS stress_metadata_json CLOB;
+ALTER TABLE execution_jobs ADD COLUMN IF NOT EXISTS stress_trial BOOLEAN DEFAULT FALSE NOT NULL;
 ALTER TABLE execution_jobs ADD COLUMN IF NOT EXISTS report_kind VARCHAR(32);
 ALTER TABLE execution_jobs ADD COLUMN IF NOT EXISTS report_verdict VARCHAR(32);
 ALTER TABLE execution_jobs ADD COLUMN IF NOT EXISTS terminal_conclusion VARCHAR(32);

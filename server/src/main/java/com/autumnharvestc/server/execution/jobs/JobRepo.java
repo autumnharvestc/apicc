@@ -27,7 +27,7 @@ public class JobRepo {
         long inputBytes,long resultBytes,OffsetDateTime queueExpiresAt) {}
     public record Status(long id, long execution, long workspace, long project, long agent, long user,
         String state, String cancelState, boolean released, String reportState,
-        JsonNode task, JsonNode progress, JsonNode summary, JsonNode permit,JsonNode stressMetadata,String waitReason,String reportKind,String reportVerdict) {}
+        JsonNode task, JsonNode progress, JsonNode summary, JsonNode permit,boolean stressTrial,JsonNode stressMetadata,String waitReason,String reportKind,String reportVerdict) {}
     private static final String JOB_COLUMNS = """
         id,execution_id,workspace_id,project_id,submitted_by,agent_id,snapshot_id,
         intent_id,intent_hash,submission_json,task_json,inputs_digest,state,accepted,
@@ -37,7 +37,7 @@ public class JobRepo {
         """;
     private static final String STATUS_COLUMNS = """
         id,execution_id,workspace_id,project_id,agent_id,submitted_by,state,cancel_state,
-        execution_released,report_state,task_json,progress_json,summary_json,permit_json,stress_metadata_json,capacity_wait_reason,report_kind,report_verdict
+        execution_released,report_state,task_json,progress_json,summary_json,permit_json,stress_trial,stress_metadata_json,capacity_wait_reason,report_kind,report_verdict
         """;
     private final JdbcTemplate jdbc;private final ObjectMapper json;private final IdGeneration ids;
     public JobRepo(JdbcTemplate jdbc,ObjectMapper json,IdGeneration ids){this.jdbc=jdbc;this.json=json;this.ids=ids;}
@@ -60,7 +60,7 @@ public class JobRepo {
         return new Status(r.getLong("id"), r.getLong("execution_id"), r.getLong("workspace_id"),
             r.getLong("project_id"), r.getLong("agent_id"), r.getLong("submitted_by"), r.getString("state"), r.getString("cancel_state"),
             r.getBoolean("execution_released"), r.getString("report_state"), parse(r.getString("task_json")),
-            parse(r.getString("progress_json")), parse(r.getString("summary_json")), parse(r.getString("permit_json")),parse(r.getString("stress_metadata_json")),r.getString("capacity_wait_reason"),r.getString("report_kind"),r.getString("report_verdict"));
+            parse(r.getString("progress_json")), parse(r.getString("summary_json")), parse(r.getString("permit_json")),r.getBoolean("stress_trial"),parse(r.getString("stress_metadata_json")),r.getString("capacity_wait_reason"),r.getString("report_kind"),r.getString("report_verdict"));
     }
     public Optional<Job> find(long job){return jdbc.query("SELECT "+JOB_COLUMNS+" FROM execution_jobs WHERE id=?",this::row,job).stream().findFirst();}
     public Job require(long job,boolean lock){return jdbc.query("SELECT "+JOB_COLUMNS+" FROM execution_jobs WHERE id=?"+(lock?" FOR UPDATE":""),this::row,job).stream().findFirst().orElseThrow(()->error(NOT_FOUND,"job_not_found","任务不存在"));}
@@ -117,7 +117,12 @@ public class JobRepo {
             }, agent);
         return handles;
     }
-    public void insert(long job,long execution,long ws,long project,long user,long agent,long snapshot,String intent,String intentHash,Object submission,Object task,Object inputs,String digest,OffsetDateTime expires){jdbc.update("INSERT INTO execution_jobs(id,execution_id,workspace_id,project_id,submitted_by,agent_id,snapshot_id,intent_id,intent_hash,submission_json,task_json,inputs_json,inputs_digest,queue_expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",job,execution,ws,project,user,agent,snapshot,intent,intentHash,encode(submission),encode(task),encode(inputs),digest,expires);}
+    public void insert(long job,long execution,long ws,long project,long user,long agent,long snapshot,String intent,String intentHash,JobDtos.Submit submission,Object task,Object inputs,String digest,OffsetDateTime expires){
+        // Keep the status projection independent of the full submission and claim-time runtime metadata.
+        var stress=submission.runConfig().stress();
+        boolean trial=stress!=null && stress.path("trial").asBoolean(false);
+        jdbc.update("INSERT INTO execution_jobs(id,execution_id,workspace_id,project_id,submitted_by,agent_id,snapshot_id,intent_id,intent_hash,submission_json,task_json,inputs_json,inputs_digest,queue_expires_at,stress_trial) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",job,execution,ws,project,user,agent,snapshot,intent,intentHash,encode(submission),encode(task),encode(inputs),digest,expires,trial);
+    }
     public long queuedCount(Long agent,Long project){String sql="SELECT COUNT(*) FROM execution_jobs WHERE state='queued'";var args=new ArrayList<Object>();if(agent!=null){sql+=" AND agent_id=?";args.add(agent);}if(project!=null){sql+=" AND project_id=?";args.add(project);}return count(sql,args.toArray());}
     public long occupied(long agent){return count("SELECT COUNT(*) FROM execution_jobs WHERE agent_id=? AND state IN ('preparing','running') AND execution_released=FALSE",agent);}
     public long sharedOccupied(long agent){return jdbc.query("SELECT task_json FROM execution_jobs WHERE agent_id=? AND state IN ('preparing','running') AND execution_released=FALSE",(r,n)->parse(r.getString(1)),agent).stream().filter(t->t.path("dispatchKind").asText().equals("shared-debug")).count();}

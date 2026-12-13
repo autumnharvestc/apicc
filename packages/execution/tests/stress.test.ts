@@ -219,6 +219,7 @@ it("binds trial intent to one measured iteration and preserves it in the actual 
       { ...single, thresholds: { maxP95Ms: 10 } }, { ...single, thinkTimeMs: 1 }]) {
     expect(() => prepare(invalid)).toThrow(/trial/i);
   }
+  expect(() => prepare({ ...single, gracefulStopMs: 0 })).toThrow(/trial/i);
   expect(() => prepare(single, 2)).toThrow(/trial/i);
   const prepared = prepare(single);
   const data = await prepareTestData(prepared.snapshot, testDataSelectionsForRequests(prepared.snapshot, prepared.selections, prepared.environmentId), { workspaceRoot: process.cwd() });

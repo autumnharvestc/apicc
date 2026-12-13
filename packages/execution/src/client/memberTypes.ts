@@ -13,7 +13,7 @@ export const FullOnlineJobSchema = z.object({ jobId: EntityIdSchema, executionId
   state: z.enum(["queued", "preparing", "running", "ended"]), cancelState: z.enum(["none", "requested", "confirmed"]),
   executionReleased: z.boolean(), reportState: z.enum(["none", "pending", "archived", "expired"]), task: TaskEnvelopeV1Schema,
   reportKind: z.enum(['stress', 'stress-failure', 'stress-fault']).optional(),
-  stressMetadata: StressExecutionMetadataSchema.optional(), capacityWaitReason: z.string().min(1).max(512).optional(),capacityWait:StressCapacityWaitSchema.optional(),
+  stressTrial: z.literal(true).optional(), stressMetadata: StressExecutionMetadataSchema.optional(), capacityWaitReason: z.string().min(1).max(512).optional(),capacityWait:StressCapacityWaitSchema.optional(),
   canCancel: z.boolean().optional(), scriptTimeoutMs: z.number().int().positive().safe().optional(),
   summary: z.record(z.string(), JsonValueSchema).optional(), progress: z.record(z.string(), JsonValueSchema).optional(),
 }).strict();
