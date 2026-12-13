@@ -323,6 +323,7 @@ it("reviews and retries a one-worker trial without changing the saved load, life
     const preview = f.input("preview");
     expect(preview.text()).toContain("已保存版本 1");
     expect(preview.text()).toContain("1 VU · 1 次迭代 · 1 个工作进程");
+    expect(preview.find(field("trial-drain")).exists()).toBe(false);
     expect(preview.text()).toContain("多次请求");
     expect(preview.text()).toContain("准备和清理");
     expect(f.input("confirm-trial").text()).toContain("确认目标并试跑");
@@ -356,6 +357,28 @@ it("reviews and retries a one-worker trial without changing the saved load, life
     expect(f.calls[2]).toMatchObject({target:{plan:original}, runConfig:{stress:{workerCount:3}}});
     expect(f.calls[2]).not.toHaveProperty("runConfig.stress.trial");
     expect(preview.get(field("record")).text()).not.toContain("Trial run");
+  } finally { f.store.setVisible(false); }
+});
+it("explains the trial drain override before authorization while preserving the zero deadline for full runs", async () => {
+  const project = projectFixture();
+  project.stressPlans![0]!.plan.gracefulStopMs = 0;
+  const f = await fixture(project);
+  try {
+    expect(f.panel.find(field("trial-drain")).exists()).toBe(false);
+    await f.click("trial");
+    expect(f.input("trial-drain").text()).toContain("30 秒");
+    expect(f.input("trial-drain").text()).toContain("排空");
+    f.i18n.global.locale.value = "en"; await flushPromises();
+    expect(f.input("trial-drain").text()).toContain("30 seconds");
+    expect(f.calls).toHaveLength(0);
+    await f.input("origins").setValue(origin); await f.click("confirm-trial");
+    await f.click("cancel-run");
+    expect(f.panel.find(field("trial-drain")).exists()).toBe(false);
+    await f.input("origins").setValue(origin); await f.click("confirm"); await f.click("run");
+    expect(f.calls).toMatchObject([
+      {operation:"run",target:{plan:{gracefulStopMs:30000}},runConfig:{stress:{trial:true}}},
+      {operation:"run",target:{plan:{gracefulStopMs:0}}},
+    ]);
   } finally { f.store.setVisible(false); }
 });
 it("admits the temporary load separately and abandons trial review on cancel, edit or saved version change", async () => {

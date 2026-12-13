@@ -282,12 +282,11 @@ describe('online stress plan entry', () => {
     const openReport = report.get('[data-testid="record-open-report"]');
     expect(openReport.isVisible()).toBe(true);
     await openReport.trigger('click');
-    const paragraphs = report.findAll('p').filter(p => p.isVisible()).map(p => p.text());
-    const clock = new Intl.DateTimeFormat('en', {
-      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
-      fractionalSecondDigits: 3, timeZoneName: 'longOffset',
-    });
-    expect(paragraphs).toContain(`Started: ${clock.format(core.startedAt)} · Finished: ${clock.format(core.finishedAt)}`);
+    const times = report.findAll('[data-testid="stress-report"] time').filter(time => time.isVisible());
+    expect(times.map(time => [time.attributes('title'), time.text()])).toEqual([
+      ['0', 'Start time: 01/01/1970, 00:00:00.000 UTC'],
+      ['1000', 'End time: 01/01/1970, 00:00:01.000 UTC'],
+    ]);
     const saved=Object.getOwnPropertyDescriptor(URL,'createObjectURL'),revoke=Object.getOwnPropertyDescriptor(URL,'revokeObjectURL'),click=HTMLAnchorElement.prototype.click;
     let exported:Blob|undefined;Object.defineProperty(URL,'createObjectURL',{configurable:true,value:(value:Blob)=>{exported=value;return 'blob:stress';}});Object.defineProperty(URL,'revokeObjectURL',{configurable:true,value:()=>{}});HTMLAnchorElement.prototype.click=()=>{};
     try {
@@ -387,12 +386,15 @@ describe('online stress plan entry', () => {
       expect(calls.filter(call => call.operation === 'run')).toMatchObject([{ runConfig: { stress: { workerCount: 1, confirmedTargetOrigins: ['http://127.0.0.1:9123'] } } }]);
     } finally { f.store.setVisible(false); }
   });
-  it('enables Stop only for the saved plan that submitted the exact agent job, even when plans have identical definitions', async () => {
+  it('stops only the linked agent trial even after a newer run of the same plan or opening an identical plan', async () => {
     const calls: OnlineExecutionInput[] = [];
     const f = panelFixture({ onlineExecution: async input => {
       calls.push(input);
-      if (input.operation === 'run' || input.operation === 'cancel') return { view:'active-status', scope:input.context.scope,
-        jobId:'701',executionId:'702',agentId:'5',state:'running',executionReleased:false,canCancel:true,cancelState:input.operation==='cancel'?'requested':'none' };
+      if (input.operation === 'run' || input.operation === 'cancel') {
+        const jobId = input.operation === 'run' ? (input.runConfig.stress?.trial ? '701' : '703') : input.runId;
+        return { view:'active-status', scope:input.context.scope, jobId,executionId:String(Number(jobId)+1),agentId:'5',
+          state:'running',executionReleased:false,canCancel:true,cancelState:input.operation==='cancel'?'requested':'none' };
+      }
       return [];
     } });
     const source = f.store.project!.stressPlans![0]!;
@@ -407,11 +409,18 @@ describe('online stress plan entry', () => {
       scriptGrant:{version:'0',scope:'script-version',scripts:[]} }]});
     try {
       f.store.selectLocation({kind:'agent',agentId:'5'});
-      await f.view.get('[data-plan-id="saved"]').trigger('click'); await f.view.get('[data-testid="online-stress-origins"]').setValue('http://127.0.0.1:8123');
+      await f.view.get('[data-plan-id="saved"]').trigger('click');
+      await f.view.get('[data-testid="online-stress-trial"]').trigger('click');
+      await f.view.get('[data-testid="online-stress-origins"]').setValue('http://127.0.0.1:8123');
+      await f.view.get('[data-testid="online-stress-confirm-trial"]').trigger('click'); await flushPromises();
+      const trial = f.store.submissions[0]!;
+      expect(trial.agentRef).toEqual({agentId:'5',jobId:'701',executionId:'702'});
+      await f.view.get('[data-testid="online-stress-cancel-run"]').trigger('click');
+      await f.view.get('[data-testid="online-stress-origins"]').setValue('http://127.0.0.1:8123');
       await f.view.get('[data-testid="online-stress-confirm"]').trigger('click');
-      expect(calls.filter(call => call.operation === 'run')).toHaveLength(0);
+      expect(calls.filter(call => call.operation === 'run')).toHaveLength(1);
       await f.view.get('[data-testid="online-stress-run"]').trigger('click'); await flushPromises();
-      expect(f.store.submissions[0]?.agentRef).toEqual({agentId:'5',jobId:'701',executionId:'702'});
+      expect(f.store.submissions[0]?.agentRef).toEqual({agentId:'5',jobId:'703',executionId:'704'});
       expect(f.store.submissions[0]?.target.stressPlanId).toBe('saved');
       f.view.unmount();
       const reopened = mount(OnlineStressPanel, { props: {execution:f.store}, global:{plugins:[f.i18n]} });
@@ -419,8 +428,15 @@ describe('online stress plan entry', () => {
       expect(reopened.find('[data-testid="online-stress-stop"]').exists()).toBe(false);
       expect(calls.filter(call=>call.operation==='cancel')).toEqual([]);
       await reopened.get('[data-plan-id="saved"]').trigger('click');
+      expect(reopened.vm.reveal('saved',trial.runId)).toBe(true); await flushPromises();
+      await reopened.get('[data-testid="online-stress-record"]').trigger('click');
+      expect(reopened.emitted('record')?.[0]).toEqual([trial.runId]);
       await reopened.get('[data-testid="online-stress-stop"]').trigger('click'); await flushPromises();
       expect(calls.filter(call=>call.operation==='cancel')).toMatchObject([{runId:'701',location:{kind:'agent',agentId:'5'}}]);
+      expect(reopened.find('[data-testid="online-stress-stop"]').exists()).toBe(false);
+      f.store.submissions = f.store.submissions.filter(item => item.runId !== trial.runId); await flushPromises();
+      expect(reopened.find('[data-testid="online-stress-stop"]').exists()).toBe(false);
+      expect(reopened.find('[data-testid="online-stress-record"]').exists()).toBe(false);
     } finally { f.store.setVisible(false); }
   });
   // The editor keeps ownership of its submitted run if history selects another job.

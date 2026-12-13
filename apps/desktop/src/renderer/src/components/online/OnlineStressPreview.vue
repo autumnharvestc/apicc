@@ -23,7 +23,8 @@ const environmentId = computed(() => props.plan.environmentId ?? props.execution
 const environment = computed(() => project.value?.environments.find(row => row.id === environmentId.value));
 const trial = computed(() => props.review === "trial");
 const workers = computed(() => trial.value ? 1 : props.execution.stressWorkerCount);
-const limits = computed(() => props.execution.stressLimits(trial.value ? toStressTrial(props.plan) : props.plan));
+const executionPlan = computed(() => trial.value ? toStressTrial(props.plan) : props.plan);
+const limits = computed(() => props.execution.stressLimits(executionPlan.value));
 const origins = ref("");
 const input = ref<HTMLInputElement>();
 const token = ref(0);
@@ -125,6 +126,7 @@ defineExpose({ confirmed, focus: () => input.value?.focus() });
     <div v-if="trial" class="trial" role="status">
       <strong>{{ local("trialLoad") }}</strong>
       <p>{{ local("trialHint") }}</p>
+      <p v-if="plan.gracefulStopMs === 0" :data-testid="prefix + 'trial-drain'">{{ local("trialDrain", { seconds: executionPlan.gracefulStopMs / 1000 }) }}</p>
     </div>
     <div class="limits">
       <strong>{{ draft ? local("draft") : local("saved", { version: execution.view?.assets.version ?? "—" }) }}</strong>

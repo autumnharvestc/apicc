@@ -48,7 +48,7 @@ it("links a stress receipt to its exact saved plan and run, keeping the version 
     expect(detail.text()).toContain("已保存版本 7");
   } finally { f.stop(); }
 });
-it("distinguishes a remote trial from a saved one-iteration plan without a local receipt", async () => {
+it.each(["queued", "running", "ended"] as const)("distinguishes remote trials from a saved one-iteration plan without a local receipt (%s)", async state => {
   const remote = job("201");
   const f = fixture(async () => [remote]);
   try {
@@ -63,9 +63,11 @@ it("distinguishes a remote trial from a saved one-iteration plan without a local
     remote.task.contractProjectId = project.id;
     remote.task.target = {kind:"stress",plan};
     remote.task.requiredCapabilities = ["task:stress","stress:local-workers-v1"];
-    remote.state = "running"; remote.executionReleased = false; remote.reportState = "none";
+    remote.state = state; remote.executionReleased = state === "ended"; remote.reportState = "none";
+    if (state === "ended") remote.cancelState = "confirmed";
     const reservation = {jobs:1 as const,processes:1,vus:1,requestConcurrency:1,maxRps:1,metricMemoryBytes:67108864};
-    remote.stressMetadata = {trial:true,location:{kind:"agent",agentId:"5"},executor:{id:"5",name:"Agent"},
+    if (state !== "running") remote.stressTrial = true;
+    else remote.stressMetadata = {trial:true,location:{kind:"agent",agentId:"5"},executor:{id:"5",name:"Agent"},
       workerCount:1,processes:1,resources:{requested:reservation,effective:reservation},contentionHints:[],
       runtime:{coreBuildId:"a".repeat(64),scriptApiId:"b".repeat(64),nodeVersion:"22.19.0",v8Version:"12.4",runtimeCompatibilityId:"compatible"},
       status:{preparation:"ready",execution:"running",upload:"pending"}};
@@ -73,7 +75,7 @@ it("distinguishes a remote trial from a saved one-iteration plan without a local
     const row = f.view.get('[data-record="5/201/202"]');
     expect(row.text()).toContain("单次试跑");
     expect(row.text()).not.toContain("Small");
-    expect(f.execution.stressPlanActive(project.stressPlans[0]!)).toBe(true);
+    expect(f.execution.stressPlanActive(project.stressPlans[0]!)).toBe(state !== "ended");
     project.stressPlans.pop();
     f.execution.view = {...f.execution.view!,project}; await flushPromises();
     expect(row.text()).toContain("Large");

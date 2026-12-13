@@ -2,7 +2,7 @@ import { reactive, shallowReactive, ref, watch } from "vue";
 import { ClientConfigSchema, ProjectExecutionAgentsSchema, StressRunConfigSchema, resolveStressExecutionConfig, type ProjectExecutionAgents, type TaskTarget, type AssetDelta } from "@apicc/execution/contract";
 import type { ContractProject, SavedStressPlan, StressPlan } from "@apicc/core";
 import { StressPlanSchema } from "@apicc/core/schema";
-import { debugTargetFacts } from "../execution/recordFacts.js";
+import { debugTargetFacts, isAgentStressTrial } from "../execution/recordFacts.js";
 import type { ApiLocator } from "../../../shared/locations.js";
 import { toStressTrial } from "../../../shared/stressTrial.js";
 import { applyProjectSave, projectSaveDependencies, sameProjectSaveValue, type ProjectSaveConflict, type ProjectSaveIntent } from "@apicc/core/collaboration/project-save";
@@ -503,7 +503,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
         if (!run.job) return false;
         return active(store.jobs.find(job => sameProjectSaveValue(jobReference(job), run.agentRef)) ?? run.job);
       }) || store.jobs.some(job => active(job) && isFullOnlineJob(job) && job.task.target.kind === "stress"
-        && sameProjectSaveValue(job.task.target.plan, job.stressMetadata?.trial ? toStressTrial(item.plan) : item.plan));
+        && sameProjectSaveValue(job.task.target.plan, isAgentStressTrial(job) ? toStressTrial(item.plan) : item.plan));
     },
     async writeStressPlan(baseline: SavedStressPlan | undefined, next: SavedStressPlan | undefined, deleteVersion?: string): Promise<void> {
       const id = baseline?.id ?? next?.id, project = savedProject();

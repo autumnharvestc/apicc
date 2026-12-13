@@ -17,9 +17,10 @@ import { onlineSessionErrorKey } from '../../i18n/index.js';
 const props = defineProps<{ execution: OnlineExecutionStore; readOnly?: boolean; shortcut?: StressTarget }>();
 const emit = defineEmits<{ record: [id: string]; cases: [] }>();
 const search = ref("");
-const submitted = computed(() => props.execution.submissions.find(item => item.target.stressPlanId === selected.value));
 const linkedRecord = ref("");
-const receipt = computed(() => props.execution.submissions.find(item => item.target.stressPlanId === selected.value && item.runId === linkedRecord.value) ?? submitted.value);
+// An explicit history link must never fall back to a different run when its receipt expires.
+const receipt = computed(() => props.execution.submissions.find(item => item.target.stressPlanId === selected.value
+  && (!linkedRecord.value || item.runId === linkedRecord.value)));
 const { t } = useI18n();
 const { t: local } = useI18n({ useScope: 'local', messages: onlineStressMessages });
 const preview = ref<InstanceType<typeof OnlineStressPreview>>();
@@ -149,7 +150,7 @@ const errorText = computed(() => {
   return ['stress-local-budget-exceeded','stress-worker-policy-exceeded','stress-capacity-exceeded'].includes(error.value) ? t(`stressFinal.codes.${error.value}`) : error.value;
 });
 const stopTarget = computed(() => {
-  const run = submitted.value;
+  const run = receipt.value;
   if (!run || run.target.kind !== 'stress') return null;
   if (run.location.kind === 'local') return run.runId === props.execution.activeStressLocalRunId ? { kind: 'local' as const } : null;
   const ref = run.agentRef;

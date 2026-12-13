@@ -83,6 +83,10 @@ function matchesTarget(target: Target, output: Output) {
   return target.kind === output.kind;
 }
 
+export function isAgentStressTrial(job: FullOnlineJob): boolean {
+  return job.task.target.kind === "stress" && !!(job.stressTrial || job.stressMetadata?.trial);
+}
+
 export function jobRecordFacts(job: FullOnlineJob, view: OnlineProjectView | null, report?: OnlineReport | null) {
   const { task } = job, assets = view?.assets;
   const project = assets?.manifestHash === task.manifestHash && assets.contractProjectId === task.contractProjectId
@@ -90,7 +94,7 @@ export function jobRecordFacts(job: FullOnlineJob, view: OnlineProjectView | nul
     && view?.project?.id === task.contractProjectId ? view.project : undefined;
   const archived = report?.executionId === job.executionId && job.reportState === "archived" ? report.output : undefined;
   const output = archived && matchesTarget(task.target,archived) ? archived : undefined;
-  const trial = task.target.kind === "stress" && (job.stressMetadata?.trial || (output?.kind === "stress" && output.result.load.trial));
+  const trial = isAgentStressTrial(job) || (output?.kind === "stress" && output.result.load.trial);
   const target = targetFacts(task, project, output, trial);
   const environment = outputEnvironment(output);
   const environmentId = environment.id ?? (task.target.kind === "stress" ? task.target.plan.environmentId : undefined) ?? task.environmentId;
