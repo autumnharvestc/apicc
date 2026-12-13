@@ -106,6 +106,16 @@ describe("项目代理管理", () => {
     await wrapper.get('[data-testid="script-save"]').trigger('click');await flushPromises();
     expect(agents.grant?.version).toBe('2');expect(agents.grant?.scope).toBe('project');
     await wrapper.get('[data-testid="script-revoke"]').trigger('click');await flushPromises();
+    {
+      await flushPromises();
+      document.querySelector<HTMLElement>('[data-testid="script-revoke-cancel"]')!.click();
+      await flushPromises();
+      expect(agents.grant?.version).toBe('2');
+      await wrapper.get('[data-testid="script-revoke"]').trigger('click');
+      await flushPromises();
+      document.querySelector<HTMLElement>('[data-testid="script-revoke-confirm"]')!.click();
+      await flushPromises();
+    }
     expect(agents.grant?.version).toBe('3');expect(agents.grant?.scope).toBe('script-version');expect(agents.grant?.scripts).toEqual([]);
     i18n.global.locale.value='en';await flushPromises();
     expect(wrapper.text()).toContain('Tasks without scripts need no script approval.');

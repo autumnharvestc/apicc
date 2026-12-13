@@ -192,6 +192,16 @@ describe("UsersView 清单与行内动作（任务 5）", () => {
   it("停用 → POST disable + 清单刷新显示已停用（行内动作切换为启用）；启用 → POST enable", async () => {
     const { wrapper, calls } = await mountUsers(usersHandler());
     await wrapper.find('[data-testid="user-disable-u1"]').trigger("click");
+    {
+      await flushPromises();
+      document.querySelector<HTMLElement>('[data-testid="user-disable-cancel"]')!.click();
+      await flushPromises();
+      expect(wrapper.find('[data-testid="user-disable-u1"]').exists()).toBe(true);
+      await wrapper.get('[data-testid="user-disable-u1"]').trigger('click');
+      await flushPromises();
+      document.querySelector<HTMLElement>('[data-testid="user-disable-confirm"]')!.click();
+      await flushPromises();
+    }
     await flushPromises();
     await flushPromises();
     expect(calls.some((c) => c.method === "POST" && c.url === `${BASE}/admin/users/u1/disable`)).toBe(true);
@@ -255,6 +265,16 @@ describe("UsersView 错误面（上屏不抛出）", () => {
   it("停用失败（cannot_disable_self 模拟）→ 页顶 error 通道上屏、清单不动", async () => {
     const { wrapper, users } = await mountUsers(usersHandler({ onDisable: () => json(400, { code: "cannot_disable_self", message: "不能停用自己" }) }));
     await wrapper.find('[data-testid="user-disable-u1"]').trigger("click");
+    {
+      await flushPromises();
+      document.querySelector<HTMLElement>('[data-testid="user-disable-cancel"]')!.click();
+      await flushPromises();
+      expect(wrapper.find('[data-testid="user-disable-u1"]').exists()).toBe(true);
+      await wrapper.get('[data-testid="user-disable-u1"]').trigger('click');
+      await flushPromises();
+      document.querySelector<HTMLElement>('[data-testid="user-disable-confirm"]')!.click();
+      await flushPromises();
+    }
     await flushPromises();
     await flushPromises();
     expect(users.error).toBe("不能停用自己");

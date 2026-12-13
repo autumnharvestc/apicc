@@ -9,6 +9,7 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { defaultAgentConfig, defaultPolicyConfig, displayValue, wireValue, fieldUnit, readableTime, validationMessage, type AgentPatch, type PolicyPatch } from "../api/agents.js";
 import type { AgentsStore } from "../stores/agents.js";
+import { useAdminFormNavigation } from "../composables/adminFormNavigation.js";
 import StressCapacityView from '../components/StressCapacityView.vue';
 import { CloseCircleOutlined, InboxOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons-vue";
 const props = defineProps<{ agents: AgentsStore; platform: boolean; workspaceId?: string }>();
@@ -29,6 +30,23 @@ const nodeFiltering = computed(()=>nodeKeyword.value.trim()!=="");
 const projectFiltering = computed(()=>projectKeyword.value.trim()!=="");
 const visibleNodes = computed(()=>{const q=nodeKeyword.value.trim().toLowerCase();if(q==="")return props.agents.nodes;return props.agents.nodes.filter(n=>n.name.toLowerCase().includes(q)||n.id.toLowerCase().includes(q));});
 const visibleProjects = computed(()=>{const q=projectKeyword.value.trim().toLowerCase();if(q==="")return props.agents.projects;return props.agents.projects.filter(p=>p.name.toLowerCase().includes(q)||p.id.toLowerCase().includes(q));});
+const { mayLeave } = useAdminFormNavigation({
+  busy: () => props.agents.busy,
+  dirty: () => {
+    const node = props.agents.node;
+    return !!node && props.platform && (
+      nodeName.value !== node.name || accepting.value !== node.acceptingJobs || queue.value !== node.agentPolicy.maxQueuedJobs
+      || agentFields.some(key => String(draft.value[key]) !== String(displayValue(key, node.config[key])))
+      || grantIds.value.length !== props.agents.workspaceIds.length
+      || props.agents.workspaceIds.some(id => !grantIds.value.includes(id))
+    );
+  },
+  message: key => t(key),
+});
+function selectNode(id: string) {
+  if (!props.platform || props.agents.node?.id === id || !mayLeave()) return;
+  void props.agents.selectNode(id);
+}
 function clearNodeFilter(){nodeKeyword.value="";}
 function clearProjectFilter(){projectKeyword.value="";}
 
@@ -58,6 +76,7 @@ async function saveWorkspace(){
 }
 function nodeEffective(key:keyof typeof defaultAgentConfig){return props.agents.node?.restrictions.find(r=>r.field===`agent.${key}`)?.effectiveValue??props.agents.node?.config[key];}
 function refresh(){
+  if(!mayLeave())return;
   if(props.workspaceId){void props.agents.loadWorkspace(props.workspaceId);allocationAgent.value="";}
   else if(props.agents.node)void props.agents.selectNode(props.agents.node.id);
   else void props.agents.refreshNodes();
@@ -135,7 +154,7 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
     </template>
 
     <template v-else>
-      <form v-if="platform" class="toolbar create-node" @submit.prevent="agents.createNode(createName)">
+      <form v-if="platform" class="toolbar create-node" @submit.prevent="mayLeave() && agents.createNode(createName)">
         <label class="form-field create-field"><span class="form-label">{{ t("agents.name") }}</span><input required maxlength="128" v-model="createName" /></label>
         <button :disabled="agents.busy">{{ t("agents.create") }}</button>
       </form>
@@ -145,7 +164,7 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
             <SearchOutlined class="filter-icon" aria-hidden="true" />
             <input v-model="nodeKeyword" :placeholder="t('agents.searchPlaceholder')" :aria-label="t('agents.searchPlaceholder')" data-testid="agents-node-search" />
           </label>
-          <button v-for="n in visibleNodes" :key="n.id" class="node-item" :aria-pressed="agents.node?.id===n.id" :title="n.name" @click="platform&&agents.selectNode(n.id)">
+          <button v-for="n in visibleNodes" :key="n.id" class="node-item" :aria-pressed="agents.node?.id===n.id" :title="n.name" :disabled="agents.busy" @click="selectNode(n.id)">
             <span class="node-item-name">{{ n.name }}</span>
             <span class="node-item-id mono">{{ n.id }}</span>
             <span v-if="n.revoked" class="pill pill-fail">{{ t("agents.availability.revoked") }}</span>
@@ -199,7 +218,7 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
               <div class="form-actions"><button :disabled="agents.busy||agents.node.revoked" @click="agents.issueEnrollment(agents.node.id)">{{ t("agents.issueEnrollment") }}</button></div>
               <div v-if="agents.enrollment" class="enrollment"><p class="hint">{{ t("agents.enrollmentHint") }} · {{ t("agents.expires") }} {{ readableTime(agents.enrollment.expiresAt) }}</p><output class="token mono">{{ agents.enrollment.enrollmentToken }}</output><button type="button" @click="agents.enrollment=null">{{ t('agents.hideEnrollment') }}</button></div>
               <label class="switch"><input type="checkbox" v-model="revokeConfirmed" /><span>{{ t("agents.revokeConfirm") }}</span></label>
-              <div class="form-actions"><button class="danger-action" :disabled="!revokeConfirmed||agents.busy||agents.node.revoked" @click="agents.revoke(agents.node.id)">{{ t("agents.revoke") }}</button></div>
+              <div class="form-actions"><button class="danger-action" :disabled="!revokeConfirmed||agents.busy||agents.node.revoked" @click="mayLeave() && agents.revoke(agents.node.id)">{{ t("agents.revoke") }}</button></div>
             </section>
           </template>
         </div>

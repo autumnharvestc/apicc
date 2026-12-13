@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmChange from "../components/ConfirmChange.vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ExclamationCircleOutlined, LoadingOutlined } from "@ant-design/icons-vue";
@@ -45,7 +46,13 @@ async function saveProject(){
   if(queueNever.value)policy.queueTimeoutMs=null;
   await props.agents.saveProject(props.workspaceId,props.projectId,{agentIds:associated.value,defaultAgentId:defaultAgent.value||null,policy:policy as PolicyPatch});
 }
+const revoking = ref(false);
+watch([scriptAgent, () => props.agents.grant, () => props.workspaceId, () => props.projectId, locked], () => {
+  revoking.value = false;
+}, { flush: "sync" });
 async function saveGrant(revoke=false){
+  if(revoke && !revoking.value)return;
+  revoking.value=false;
   if(locked.value||!scriptAgent.value)return;
   localError.value="";
   if(!revoke&&scope.value==="project"&&!risk.value){localError.value=t("agents.trustConfirmation");return;}
@@ -56,6 +63,9 @@ function agentName(id:string){return props.agents.candidates.find(n=>n.id===id)?
 </script>
 <template>
   <section class="admin-page project-agents" data-testid="project-agents-view">
+    <ConfirmChange v-if="revoking" test-id="script-revoke" :action="t('agents.revokeApproval')"
+      :prompt="t('confirmChange.scripts', { project: projectId, agent: agentName(scriptAgent) + ' · ' + scriptAgent })"
+      @cancel="revoking=false" @confirm="saveGrant(true)" />
     <header class="page-head">
       <div class="head-text">
         <h2 class="page-title">{{t('agents.projectTitle')}} · <span class="mono">{{projectId}}</span></h2>
@@ -273,7 +283,7 @@ function agentName(id:string){return props.agents.candidates.find(n=>n.id===id)?
             <label v-else class="risk"><input type="checkbox" v-model="risk" data-testid="script-risk" :disabled="locked" /><span>{{t('agents.trustConfirmation')}}</span></label>
             <div class="action-bar">
               <button data-testid="script-save" :disabled="locked||(scope==='project'&&!risk)">{{t('agents.saveApproval')}}</button>
-              <button type="button" class="danger-action" data-testid="script-revoke" :disabled="locked" @click="saveGrant(true)">{{t('agents.revokeApproval')}}</button>
+              <button type="button" class="danger-action" data-testid="script-revoke" :disabled="locked" @click="revoking=true">{{t('agents.revokeApproval')}}</button>
             </div>
           </form>
         </template>

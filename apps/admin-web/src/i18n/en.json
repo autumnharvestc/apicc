@@ -1,4 +1,5 @@
 {
+  "confirmChange": {"disable":"Disable account “{user}”?","revoke":"Revoke grant {grant} for publication {publication}?","scripts":"Revoke script approval for project {project} on agent “{agent}”?"},
   "adminRoles": {"OWNER": "Owner (OWNER)", "ADMIN": "Administrator (ADMIN)", "EDITOR": "Editor (EDITOR)", "VIEWER": "Viewer (VIEWER)", "SUPERADMIN": "Platform administrator (SUPERADMIN)", "USER": "User (USER)"},
   "syncStatus": {
     "materials": "Materials and host trust",

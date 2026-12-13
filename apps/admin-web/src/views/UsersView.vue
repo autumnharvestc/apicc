@@ -1,14 +1,15 @@
 <script setup lang="ts">
+import ConfirmChange from "../components/ConfirmChange.vue";
 /**
  * 用户管理视图（front-rebuild 表现层重做，超管专属）：页面骨架 = 标题 + 描述 + 主动作（新建账号）
  * → 筛选条（用户名/显示名称搜索 + 平台角色 + 状态筛选，无筛选时清除按钮禁用）→ 清单表格（用户名等宽、
  * 角色与状态胶囊、创建时间完整值、行内动作悬停/聚焦才出现）→ 计数。业务行为与请求契约不变：挂载拉清单；
- * 创建 a-modal（本地校验同注册口径）；重置密码受控 a-modal；停用/启用为行内直接动作。错误通道按呈现面
+ * 创建 a-modal（本地校验同注册口径）；重置密码受控 a-modal；停用需确认，启用为行内动作。错误通道按呈现面
  * 拆分：error=清单/行内动作、actionError=弹窗内。组件内零工厂调用：users 经路由 props 注入。
  */
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { Alert as AAlert, Button as AButton, Input as AInput, Modal as AModal, Table as ATable } from "ant-design-vue";
+import { Alert as AAlert, Button as AButton, Input as AInput, InputPassword as AInputPassword, Modal as AModal, Table as ATable } from "ant-design-vue";
 import { CheckCircleOutlined, CloseCircleOutlined, InboxOutlined, KeyOutlined, PlusOutlined, SearchOutlined, StopOutlined } from "@ant-design/icons-vue";
 import type { AdminAccount } from "../api/contract.js";
 import type { UsersStore } from "../stores/users.js";
@@ -66,6 +67,20 @@ const createError = ref("");
 /** 注册用户名规则（契约 §3.1：3-32 字符 [a-zA-Z0-9_-]，LoginView 同款）。 */
 const USERNAME_PATTERN = /^[a-zA-Z0-9_-]{3,32}$/;
 
+const disableTarget = ref<AdminAccount | null>(null);
+function confirmDisable() {
+  const target = disableTarget.value;
+  disableTarget.value = null;
+  if (!target || props.users.busyId !== null) return;
+  const current = props.users.items.find(item => item.id === target.id);
+  if (!current || current.disabled || current.revision !== target.revision) return;
+  void props.users.setDisabled(target.id, true);
+}
+function cancelCreate() {
+  createPassword.value = "";
+  createOpen.value = false;
+}
+
 function openCreate(): void {
   createUsername.value = "";
   createPassword.value = "";
@@ -92,7 +107,7 @@ async function onCreate(): Promise<void> {
     return;
   }
   const ok = await props.users.create({ username, password: createPassword.value, displayName: display });
-  if (ok) createOpen.value = false; // store 已自动刷新清单
+  if (ok) cancelCreate(); // store 已自动刷新清单
 }
 
 // —— 重置密码（受控 a-modal）——
@@ -108,6 +123,7 @@ function openReset(record: AdminAccount): void {
 }
 
 function cancelReset(): void {
+  resetPassword.value = "";
   resetTarget.value = null;
 }
 
@@ -234,7 +250,7 @@ async function onReset(): Promise<void> {
               size="small"
               :loading="users.busyId === record.id"
               :data-testid="`user-disable-${record.id}`"
-              @click="props.users.setDisabled(record.id, true)"
+              :disabled="users.busyId !== null" @click="disableTarget = { ...record } as AdminAccount"
             >
               <template #icon><StopOutlined /></template>
               {{ t("users.disable") }}
@@ -254,8 +270,11 @@ async function onReset(): Promise<void> {
       </template>
     </a-table>
 
+    <ConfirmChange v-if="disableTarget" test-id="user-disable" :action="t('users.disable')"
+      :prompt="t('confirmChange.disable', { user: disableTarget.username })"
+      @cancel="disableTarget = null" @confirm="confirmDisable" />
     <!-- 创建账号 -->
-    <a-modal centered :style="{maxWidth: 'calc(100vw - 24px)'}" :body-style="{maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto'}" v-if="createOpen" :open="createOpen" :title="t('users.createTitle')" data-testid="users-create-modal" @cancel="createOpen = false">
+    <a-modal centered :style="{maxWidth: 'calc(100vw - 24px)'}" :body-style="{maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto'}" v-if="createOpen" :open="createOpen" :title="t('users.createTitle')" data-testid="users-create-modal" @cancel="cancelCreate">
       <div class="form-stack">
         <label class="form-field">
           <span class="form-label">{{ t("login.username") }}</span>
@@ -268,7 +287,7 @@ async function onReset(): Promise<void> {
         </label>
         <label class="form-field">
           <span class="form-label">{{ t("login.password") }}</span>
-          <a-input
+          <a-input-password autocomplete="new-password"
             v-model:value="createPassword"
             data-testid="users-form-password"
             :placeholder="t('login.password')"
@@ -296,7 +315,7 @@ async function onReset(): Promise<void> {
         />
       </div>
       <template #footer>
-        <a-button data-testid="users-form-cancel" @click="createOpen = false">{{ t("common.cancel") }}</a-button>
+        <a-button data-testid="users-form-cancel" @click="cancelCreate">{{ t("common.cancel") }}</a-button>
         <a-button type="primary" :loading="users.submitting" data-testid="users-form-save" @click="onCreate">
           {{ t("users.submitCreate") }}
         </a-button>
@@ -309,7 +328,7 @@ async function onReset(): Promise<void> {
         <p class="reset-hint" data-testid="users-reset-hint">{{ t("users.resetHint", { user: resetTarget.username }) }}</p>
         <label class="form-field">
           <span class="form-label">{{ t("users.newPassword") }}</span>
-          <a-input
+          <a-input-password autocomplete="new-password"
             v-model:value="resetPassword"
             data-testid="users-reset-password"
             :placeholder="t('users.newPassword')"

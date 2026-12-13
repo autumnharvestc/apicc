@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmChange from "../components/ConfirmChange.vue";
 import {ref,shallowRef,watch,computed,reactive,onBeforeUnmount} from 'vue';
 import {useI18n} from 'vue-i18n';
 import {ExclamationCircleOutlined} from '@ant-design/icons-vue';
@@ -67,22 +68,91 @@ async function createGrant(){
 }
 async function rotateGrant(row:CollaborationGrant){if(pendingIntents[selectionKey()])return;const key=selectionKey(),generation=selectionGeneration,intent=crypto.randomUUID();pendingIntents[key]=intent;try{const reply=await props.api.rotateGrant(props.scope as AccessScope,row.id,{expectedRevision:row.revision,operationIntent:intent});if(generation!==selectionGeneration)return;delete pendingIntents[key];oneTime.value=reply;grantPage.value=null;refreshNeeded.value=true;}catch(e){if(typeof e==='object'&&e!==null&&'status'in e&&Number(e.status)>=400&&Number(e.status)<500)delete pendingIntents[key];if(generation===selectionGeneration)failure(e);}}
 async function reconcileGrant(){const key=selectionKey(),intent=pendingIntents[key],generation=selectionGeneration;if(!intent)return;try{await props.api.grantOperation(props.scope as AccessScope,intent);if(generation!==selectionGeneration)return;delete pendingIntents[key];oneTime.value=null;reconciled.value=true;refreshNeeded.value=true;error.value='';errorCode.value='';}catch(e){if(generation===selectionGeneration)failure(e);}}
-async function revokeGrant(row:CollaborationGrant){const generation=selectionGeneration;try{await props.api.revokeGrant(props.scope as AccessScope,row.id,row.revision);if(generation!==selectionGeneration)return;oneTime.value=null;grantPage.value=null;refreshNeeded.value=true;}catch(e){if(generation===selectionGeneration)failure(e);}}
-watch(()=>props.scope,()=>{scopeGeneration++;selectionGeneration++;policy.value=null;draft.value={};accessPolicy.value=null;accessDraft.value={};deployment.value=null;access.value=null;publications.value=null;selected.value=null;grantPage.value=null;currentConstraints.value=null;oneTime.value=null;logsPage.value=null;auditPage.value=null;publicationDetails.value=null;error.value='';errorCode.value='';durationEdited.value=false;},{deep:true,flush:'sync'});
+const revokeTarget = ref<CollaborationGrant | null>(null);
+const revoking = ref(false);
+watch(grantPage, () => { revokeTarget.value = null; }, { flush: "sync" });
+async function revokeGrant() {
+  const row = revokeTarget.value;
+  revokeTarget.value = null;
+  if (!row || revoking.value || !grantPage.value?.items.some(item => item.id === row.id && item.revision === row.revision)) return;
+  const generation = selectionGeneration;
+  revoking.value = true;
+  try {
+    await props.api.revokeGrant(props.scope as AccessScope, row.id, row.revision);
+    if (generation !== selectionGeneration) return;
+    oneTime.value = null;
+    grantPage.value = null;
+    refreshNeeded.value = true;
+  } catch (e) {
+    if (generation === selectionGeneration) failure(e);
+  } finally {
+    revoking.value = false;
+  }
+}
+const savingPolicy = ref(false), savingAccess = ref(false);
+let policyRead = 0, accessRead = 0;
+const sections = computed(() => [
+  ...(policy.value ? ['policy'] : []), 'sharing',
+  ...(selected.value?.kind === 'mock' ? ['mock'] : []), 'audit',
+]);
+watch(()=>props.scope,()=>{scopeGeneration++;selectionGeneration++;savingPolicy.value=false;savingAccess.value=false;policy.value=null;draft.value={};accessPolicy.value=null;accessDraft.value={};deployment.value=null;access.value=null;publications.value=null;selected.value=null;grantPage.value=null;currentConstraints.value=null;oneTime.value=null;logsPage.value=null;auditPage.value=null;publicationDetails.value=null;error.value='';errorCode.value='';durationEdited.value=false;},{deep:true,flush:'sync'});
 watch(()=>props.scope,async()=>{if(!props.scope.workspaceId){try{deployment.value=await props.api.deployment();}catch(e){failure(e);}}},{immediate:true,deep:true});
 function display(value:unknown){return value===null||value===''?t('collaboration.unconfigured'):typeof value==='boolean'?t(value?'collaboration.on':'collaboration.off'):String(value);}
 function deploymentValue(code:string){const d=deployment.value!;const values:Record<string,unknown>={'runtime.enabled':d.runtime.enabled,'runtime.endpoint':d.runtime.endpointConfigured,'runtime.authentication':d.runtime.secretConfigured,'runtime.expectedProtocolVersion':d.runtime.expectedProtocolVersion,'runtime.privateNetwork':t('collaboration.notCollected'),'public.enabled':d.publicAccess.enabled,'public.bindAddress':d.publicAccess.bindAddress,'public.port':d.publicAccess.port,'public.baseUrl':d.publicAccess.baseUrl,'public.managementBaseUrl':d.publicAccess.managementBaseUrl};return code in values?display(values[code]):t('collaboration.notCollected');}
-watch(()=>props.scope,async()=>{if(props.scope.workspaceId){try{accessPolicy.value=await props.api.accessPolicy({workspaceId:props.scope.workspaceId,projectId:props.scope.projectId});}catch(e){failure(e);}}},{immediate:true,deep:true});
+watch(()=>props.scope,()=>{if(props.scope.workspaceId)void reloadAccessPolicy();},{immediate:true,deep:true});
 function failure(e:unknown){if(e===staleScope)return;errorCode.value=typeof e==='object'&&e!==null&&'code'in e?String(e.code):'';error.value=e instanceof Error?e.message:String(e);}
 const errorText=computed(()=>te(`collaboration.grantErrors.${errorCode.value}`)?t(`collaboration.grantErrors.${errorCode.value}`):te(`collaboration.errors.${errorCode.value}`)?t(`collaboration.errors.${errorCode.value}`):te(`collaboration.denials.${errorCode.value}`)?t(`collaboration.denials.${errorCode.value}`):error.value);
-async function savePolicy(){
-  if(Object.values(draft.value).some(value=>typeof value==='number'&&!Number.isSafeInteger(value))){errorCode.value='integer_required';return;}
-  try{policy.value=await props.api.savePolicy(props.scope,{expectedRevision:policy.value!.revision,settings:draft.value});draft.value={};error.value='';errorCode.value='';}catch(e){failure(e);}
+// Changes to lists replace the array. Clear only fields which still hold their submitted values.
+function clearSubmitted<T>(current: Record<string, T>, submitted: Record<string, T>) {
+  for (const key of Object.keys(submitted)) {
+    if (Object.is(current[key], submitted[key])) delete current[key];
+  }
 }
-async function reloadPolicy(){try{policy.value=await props.api.policy(props.scope);}catch(e){failure(e);}}
-async function saveAccessPolicy(){try{accessPolicy.value=await props.api.putAccessPolicy(props.scope as AccessScope,{expectedRevision:accessPolicy.value!.revision,defaults:accessDraft.value});accessDraft.value={};}catch(e){failure(e);}}
-async function reloadAccessPolicy(){try{accessPolicy.value=await props.api.accessPolicy(props.scope as AccessScope);}catch(e){failure(e);}}
-watch(()=>props.scope,async()=>{try{policy.value=await props.api.policy(props.scope);}catch(e){failure(e);}},{immediate:true,deep:true});
+async function savePolicy() {
+  if (!policy.value || savingPolicy.value) return;
+  if (Object.values(draft.value).some(value => typeof value === 'number' && !Number.isSafeInteger(value))) {
+    errorCode.value = 'integer_required';
+    return;
+  }
+  const generation = scopeGeneration, settings = { ...draft.value };
+  savingPolicy.value = true;
+  policyRead++;
+  try {
+    policy.value = await props.api.savePolicy(props.scope, { expectedRevision: policy.value.revision, settings });
+    clearSubmitted(draft.value, settings);
+    error.value = errorCode.value = '';
+  } catch (e) { failure(e); }
+  finally { if (generation === scopeGeneration) savingPolicy.value = false; }
+}
+async function reloadPolicy() {
+  if (savingPolicy.value) return;
+  const id = ++policyRead;
+  try {
+    const result = await props.api.policy(props.scope);
+    if (id === policyRead) policy.value = result;
+  } catch (e) { if (id === policyRead) failure(e); }
+}
+async function saveAccessPolicy() {
+  if (!accessPolicy.value || savingAccess.value) return;
+  const generation = scopeGeneration, defaults = { ...accessDraft.value };
+  savingAccess.value = true;
+  accessRead++;
+  try {
+    accessPolicy.value = await props.api.putAccessPolicy(props.scope as AccessScope, { expectedRevision: accessPolicy.value.revision, defaults });
+    clearSubmitted(accessDraft.value, defaults);
+    error.value = errorCode.value = '';
+  } catch (e) { failure(e); }
+  finally { if (generation === scopeGeneration) savingAccess.value = false; }
+}
+async function reloadAccessPolicy() {
+  if (savingAccess.value) return;
+  const id = ++accessRead;
+  try {
+    const result = await props.api.accessPolicy(props.scope as AccessScope);
+    if (id === accessRead) accessPolicy.value = result;
+  } catch (e) { if (id === accessRead) failure(e); }
+}
+watch(() => props.scope, reloadPolicy, { immediate: true, deep: true });
 /** 授权状态与日志命中原因胶囊色（纯展示）：有效 / 命中用通过色，失活 / 撤销 / 到期用失败色，其余用警示或中性。 */
 function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'pill-pass':code==='inactive'||code==='revoked'||code==='expired'?'pill-fail':code==='draining'||code==='CANCELLED'||code==='NO_ROUTE'||code==='NO_RULE_MATCH'||code==='CAPACITY_LIMIT'||code==='DEADLINE_EXCEEDED'?'pill-warn':'';}
 </script>
@@ -100,7 +170,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
     </header>
 
     <nav v-if="scope.projectId" class="section-nav" :aria-label="t('collaboration.title')">
-      <a v-for="section in ['policy','sharing','mock','audit']" :key="section" :href="'#'+section">{{t('collaboration.sections.'+section)}}</a>
+      <a v-for="section in sections" :key="section" :href="'#'+section">{{t('collaboration.sections.'+section)}}</a>
     </nav>
 
     <p v-if="error||errorCode" class="alert" role="alert"><ExclamationCircleOutlined class="alert-icon" /><span>{{errorText}} <span v-if="errorCode">({{errorCode}})</span></span></p>
@@ -110,9 +180,9 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
         <h3 class="section-title">{{t('collaboration.capability')}}</h3>
         <span class="pill">{{t('collaboration.currentRevision')}}: {{accessPolicy.revision}}</span>
       </div>
-      <CollaborationAccessTable :rows="accessPolicy.capabilities" :defaults="accessPolicy.defaults" :draft="accessDraft" @save="saveAccessPolicy"/>
+      <CollaborationAccessTable :rows="accessPolicy.capabilities" :defaults="accessPolicy.defaults" :saving="savingAccess" :draft="accessDraft" @save="saveAccessPolicy"/>
       <div class="action-bar">
-        <button data-testid="capability-reload" @click="reloadAccessPolicy">{{t('collaboration.reload')}}</button>
+        <button data-testid="capability-reload" :disabled="savingAccess" @click="reloadAccessPolicy">{{t('collaboration.reload')}}</button>
       </div>
     </section>
 
@@ -124,8 +194,8 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
       </div>
       <CollaborationPolicyTable :policy="policy" :draft="draft" />
       <div class="action-bar">
-        <button class="primary-action" data-testid="collaboration-policy-save" @click="savePolicy">{{t('collaboration.save')}}</button>
-        <button data-testid="collaboration-policy-reload" @click="reloadPolicy">{{t('collaboration.reload')}}</button>
+        <button class="primary-action" data-testid="collaboration-policy-save" :disabled="savingPolicy" @click="savePolicy">{{t('collaboration.save')}}</button>
+        <button data-testid="collaboration-policy-reload" :disabled="savingPolicy" @click="reloadPolicy">{{t('collaboration.reload')}}</button>
       </div>
 
       <h4 class="sub-title">{{t('collaboration.resources')}}</h4>
@@ -203,6 +273,9 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
       <button v-if="publications?.nextCursor" data-testid="publications-next" @click="loadPublications(publications.nextCursor)">{{t('collaboration.nextPage')}}</button>
 
       <div v-if="selected" class="selected-panel">
+        <ConfirmChange v-if="revokeTarget" test-id="grant-revoke" :action="t('collaboration.revoke')"
+          :prompt="t('confirmChange.revoke', { publication: selected.id, grant: revokeTarget.id })"
+          @cancel="revokeTarget=null" @confirm="revokeGrant" />
         <h4 data-testid="selected-publication">v{{selected.version}} · {{t('collaboration.currentRevision')}} {{selected.revision}}</h4>
         <p class="hint">{{t('collaboration.revokeHint')}}</p>
         <p v-if="refreshNeeded||pendingIntents[selectionKey()]" class="notice" role="status">{{t('collaboration.directoryRefreshNeeded')}}</p>
@@ -231,7 +304,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
                 <td class="num">{{row.revision}} · {{t('collaboration.generation')}} {{row.generation}}</td>
                 <td class="row-actions">
                   <button :data-testid="`grant-rotate-${row.id}`" @click="rotateGrant(row)">{{t('collaboration.rotate')}}</button>
-                  <button class="danger-action" :data-testid="`grant-revoke-${row.id}`" @click="revokeGrant(row)">{{t('collaboration.revoke')}}</button>
+                  <button class="danger-action" :data-testid="`grant-revoke-${row.id}`" :disabled="revoking" @click="revokeTarget = { ...row }">{{t('collaboration.revoke')}}</button>
                 </td>
               </tr>
             </tbody>

@@ -9,7 +9,7 @@
  */
 import type {CapabilityRow,CapabilityMode} from '../api/collaboration.js';
 import {useI18n} from 'vue-i18n';
-const props=defineProps<{rows:CapabilityRow[];draft:Record<string,CapabilityMode>;defaults?:Partial<Record<string,CapabilityMode>>;disabled?:boolean}>();
+const props=defineProps<{rows:CapabilityRow[];draft:Record<string,CapabilityMode>;defaults?:Partial<Record<string,CapabilityMode>>;disabled?:boolean;saving?:boolean}>();
 defineEmits<{save:[]}>();
 const {t,te}=useI18n();
 function label(code:string){const key=`collaboration.accessCodes.${code.replaceAll('.','_')}`;return te(key)?t(key):`${t('collaboration.unknown')} (${code})`;}
@@ -61,7 +61,7 @@ function isDirty(row:CapabilityRow){return props.draft[row.code]!==undefined;}
     </div>
     <div class="access-foot">
       <p class="hint">{{t('collaboration.permissionHint')}}</p>
-      <button :disabled="disabled" class="primary-action" data-testid="capability-save" @click="$emit('save')">{{t('collaboration.save')}}</button>
+      <button :disabled="disabled || saving" class="primary-action" data-testid="capability-save" @click="$emit('save')">{{t('collaboration.save')}}</button>
     </div>
   </div>
 </template>

@@ -88,6 +88,16 @@ describe('publication and grant management',()=>{
       if(call.path.includes('/publications/41/grants?'))return Response.json({...grants,nextCursor:'A-next'});
     });
     await wrapper.get(`[data-testid=${{next:'grants-next',logs:'mock-logs-load',mock:'mock-enable',revoke:'grant-revoke-42',refresh:'grants-refresh'}[command]}]`).trigger('click');await flushPromises();
+    if (command === 'revoke') {
+      await flushPromises();
+      document.querySelector<HTMLElement>('[data-testid="grant-revoke-cancel"]')!.click();
+      await flushPromises();
+      expect(calls.some(call=>call.method==='DELETE')).toBe(false);
+      await wrapper.get('[data-testid="grant-revoke-42"]').trigger('click');
+      await flushPromises();
+      document.querySelector<HTMLElement>('[data-testid="grant-revoke-confirm"]')!.click();
+      await flushPromises();
+    }
     expect(calls.some(call=>command==='next'?call.path.includes('cursor=A-next'):command==='logs'?call.path.includes('/41/mock-logs'):command==='mock'?call.path.endsWith('/41/disable'):command==='revoke'?call.method==='DELETE':call.path.endsWith('/publications/41'))).toBe(true);
     await wrapper.get('[data-testid=publication-select-43]').trigger('click');await flushPromises();expect(wrapper.get('[data-testid=selected-publication]').text()).toContain('当前修订 7');
     if(command==='logs'){await wrapper.get('[data-testid=mock-logs-load]').trigger('click');await flushPromises();expect(wrapper.text()).toContain('/B-visible');}
