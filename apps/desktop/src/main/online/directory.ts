@@ -67,8 +67,8 @@ function deletionReferences(project: ContractProject, target: OnlineDirectoryNod
     }
   }
   for (const saved of project.stressPlans ?? []) {
-    const stress = saved.plan.target;
-    if (stress.kind === "case" && stress.collectionId === target.collectionId && apiIds.has(stress.apiId)) {
+    const targets = saved.plan.scenarios?.map(s => s.target) ?? [saved.plan.target];
+    if (targets.some(stress => stress.kind === "case" && stress.collectionId === target.collectionId && apiIds.has(stress.apiId))) {
       references.push({ kind: "stress-plan", id: saved.id, name: saved.name });
     }
   }

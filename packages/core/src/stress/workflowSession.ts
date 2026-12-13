@@ -1,3 +1,4 @@
+import { stressScenarioIndex } from "./scenarios.js";
 import { WorkflowRunner } from "../workflow/runner.js";
 import { assertPreparedWorkflowExecution, prepareWorkflowExecution, type PreparedWorkflowExecution } from "../workflow/prepared.js";
 import type { PluginRegistry } from "../plugin/registry.js";
@@ -175,7 +176,14 @@ export function createPreparedStressHost(prepared: PreparedStressExecution, deps
     async createVu(vuId, initialInputs, host) {
       if (!host) throw new Error("Prepared stress VU requires a host context");
       const owner = await factory(vuId);
-      let session: StressVuSession | undefined;
+      const sessions: StressVuSession[] = [];
+      const jars: HttpSession[] = [];
+      const dispose = async (options: Parameters<StressVuSession["close"]>[0]) => {
+        const closed = await Promise.allSettled(sessions.map(session => session.close(options)));
+        const released = await Promise.allSettled(jars.map(jar => jar.close()));
+        await owner.close();
+        for (const result of [...closed, ...released]) if (result.status === "rejected") throw result.reason;
+      };
       try {
         let inputs = initialInputs;
         const setup = compiled.plan.lifecycle?.vuSetup;
@@ -184,34 +192,43 @@ export function createPreparedStressHost(prepared: PreparedStressExecution, deps
           inputs = host.reportLifecycle("vuSetup", result);
           if (result.state !== "passed") throw new Error("VU setup failed");
         }
-        const target = compiled.plan.target;
-        if (target.kind === "workflow") {
-          const handle = handles.get(target.workflowId)!;
-          const workflow = handle.plan.workflows.find((flow) => flow.id === target.workflowId)!;
-          validateWorkflowRunOptions(workflow, workflow.executionVersion === 2 ? { inputs } : {});
-          session = createStressWorkflowSession(handle, { ...deps, resources: owner }, { host, initialInputs: inputs, beforeSend: authorize(host) });
-        } else {
-          const engine = deps.registry.getScriptEngine("javascript");
-          session = createStressCaseVuSession({ run, fixedRun: true, collectionId: target.collectionId, apiId: target.apiId, caseId: target.caseId, environmentId: compiled.plan.environmentId }, {
-            managedClient: owner.client, httpSession: owner.httpSession, workspaceRoot: deps.workspaceRoot, requestSettings, resolveProtocol: (request) => deps.registry.getProtocol(request),
-            resolveSdkProtocol: (request) => deps.registry.getSdkProtocol(request),
-            resolveAuth: (type) => deps.registry.getAuth(type), resolveAssert: (op) => deps.registry.getAssert(op), scriptEngine: engine,
-          }, { workerId: Number(vuId), host, evidence: deps.evidence, initialInputs: inputs,
-            concurrency: compiled.schedule.effective.maxRequestConcurrency, maxRps: compiled.schedule.effective.maxRps ?? undefined,
-            confirmedTargetOrigins: options.confirmedTargetOrigins, authorizeRequest: authorize(host) });
+        const createSession = (target: typeof compiled.plan.target, inputs: typeof initialInputs, resources: StressSessionResources): StressVuSession => {
+          if (target.kind === "workflow") {
+            const handle = handles.get(target.workflowId)!;
+            const workflow = handle.plan.workflows.find((flow) => flow.id === target.workflowId)!;
+            validateWorkflowRunOptions(workflow, workflow.executionVersion === 2 ? { inputs } : {});
+            return createStressWorkflowSession(handle, { ...deps, resources }, { host, initialInputs: inputs, beforeSend: authorize(host) });
+          } else {
+            const engine = deps.registry.getScriptEngine("javascript");
+            return createStressCaseVuSession({ run, fixedRun: true, collectionId: target.collectionId, apiId: target.apiId, caseId: target.caseId, environmentId: compiled.plan.environmentId }, {
+              managedClient: resources.client, httpSession: resources.httpSession, workspaceRoot: deps.workspaceRoot, requestSettings, resolveProtocol: (request) => deps.registry.getProtocol(request),
+              resolveSdkProtocol: (request) => deps.registry.getSdkProtocol(request),
+              resolveAuth: (type) => deps.registry.getAuth(type), resolveAssert: (op) => deps.registry.getAssert(op), scriptEngine: engine,
+            }, { workerId: Number(vuId), requireAllocation: !!compiled.plan.dataAllocation, host, evidence: deps.evidence, initialInputs: inputs,
+              concurrency: compiled.schedule.effective.maxRequestConcurrency, maxRps: compiled.schedule.effective.maxRps ?? undefined,
+              confirmedTargetOrigins: options.confirmedTargetOrigins, authorizeRequest: authorize(host) });
+          }
+        };
+        const scenarios = compiled.plan.scenarios;
+        if (!scenarios) sessions.push(createSession(compiled.plan.target, inputs, owner));
+        else for (const { target } of scenarios) {
+          // Reuse the VU's connection pool, but isolate cookies and script state.
+          const httpSession = createHttpSession();
+          jars.push(httpSession);
+          const values = target.kind === "workflow" ? StringRecordSchema(JsonValueSchema).parse(target.inputs ?? {}) : {};
+          sessions.push(createSession(target, values, { client: owner.client, httpSession }));
         }
-        const selectedSession = session;
         let closing: Promise<void> | undefined;
-        return { execute: (context) => selectedSession.execute(context), close(closeOptions) { return closing ??= (async () => {
+        return { execute: (context) => sessions[scenarios ? stressScenarioIndex(scenarios, context.iterationId, compiled.plan.partition) : 0]!.execute(context), close(closeOptions) { return closing ??= (async () => {
           try {
             const step = compiled.plan.lifecycle?.vuTeardown;
             if (step && closeOptions.allowNetworkCleanup && !closeOptions.signal.aborted) {
               const result = await lifecycle(step.workflowId, owner, host, StringRecordSchema(JsonValueSchema).parse(step.inputs ?? {}), closeOptions.signal);
               host.reportLifecycle("vuTeardown", result);
             }
-          } finally { try { await selectedSession.close(closeOptions); } finally { await owner.close(); } }
+          } finally { await dispose(closeOptions); }
         })(); } };
-      } catch (error) { try { await session?.close({ reason: "setup-failed", signal: host.signal, allowNetworkCleanup: false }); } finally { await owner.close(); } throw error; }
+      } catch (error) { await dispose({ reason: "setup-failed", signal: host.signal, allowNetworkCleanup: false }); throw error; }
     },
     async runLifecycle(role, inputs, signal, host) {
       if (!host || (role !== "setup" && role !== "teardown") || runClose) throw new Error("Invalid run lifecycle owner");
