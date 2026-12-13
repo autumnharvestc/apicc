@@ -189,7 +189,7 @@ const LegacyStressRunInputSchema = z.object({
   connectionMode: z.enum(["pooled", "fresh"]).optional(),
   confirmedTargetOrigins: StressOriginListSchema.optional(),
 }).strict();
-const StressRunInputSchema = z.union([LegacyStressRunInputSchema, z.object({ kind: z.literal("plan"), previewRevision: z.string().min(1).optional(), root: z.string().min(1), invocationId: z.string().uuid(), projectLocator: ProjectLocatorSchema, plan: StressPlanSchema, confirmedTargetOrigins: StressOriginListSchema.optional() }).strict()]);
+const StressRunInputSchema = z.union([LegacyStressRunInputSchema, z.object({ kind: z.literal("plan"), trial: z.literal(true).optional(), previewRevision: z.string().min(1).optional(), root: z.string().min(1), invocationId: z.string().uuid(), projectLocator: ProjectLocatorSchema, plan: StressPlanSchema, confirmedTargetOrigins: StressOriginListSchema.optional() }).strict()]);
 const ImportPreviewInputSchema = z.object({ fileName: z.string(), content: z.string() }).strict();
 const ImportPlanInputSchema = z.discriminatedUnion("mode", [
   z.object({ previewToken: z.string().uuid(), mode: z.literal("project"), target: GroupLocatorSchema, name: z.string() }).strict(),

@@ -514,7 +514,7 @@ export function createStressStore(deps: {
             }
             previewRevision = result.revision;
           }
-          const out = await api.stressRun({ kind: "plan", root: run.root, invocationId: run.invocationId, projectLocator: run.scope, plan, previewRevision, ...(this.planConfirmedOrigins.length ? { confirmedTargetOrigins: [...this.planConfirmedOrigins] } : {}) });
+          const out = await api.stressRun({ kind: "plan", root: run.root, invocationId: run.invocationId, projectLocator: run.scope, plan, previewRevision, ...(trial ? { trial: true as const } : {}), ...(this.planConfirmedOrigins.length ? { confirmedTargetOrigins: [...this.planConfirmedOrigins] } : {}) });
           if (!current()) return;
           if (!out.ok) {
             if (out.error.code === "target_confirmation_required" && out.error.targetOrigin && !run.cancelled && (saved || request === this.preflightRequest)) {

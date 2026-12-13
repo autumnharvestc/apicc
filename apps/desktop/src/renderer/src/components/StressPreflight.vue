@@ -13,6 +13,9 @@ const props = defineProps<{
 }>();
 defineEmits<{ check: []; trialRun: [] }>();
 const { locale } = useI18n();
+const trialHint = computed(() => zh.value
+  ? "试跑按 1 VU、1 次迭代执行，含准备和清理，可能发送多个请求。"
+  : "A trial runs one iteration with one VU, including setup and cleanup. It may send multiple requests.");
 const zh = computed(() => locale.value.startsWith("zh"));
 const reasons = {
   environment: ["环境不存在或不可用", "Environment missing or unavailable"],
@@ -38,18 +41,18 @@ function workflowName(id: string) { return props.workflows?.find(item => item.id
       <button type="button" data-testid="stress-preflight" :disabled="checking || disabled" @click="$emit('check')">
         {{ checking ? (zh ? '预检中…' : 'Checking…') : (zh ? '无网络预检' : 'Offline check') }}
       </button>
-      <button type="button" data-testid="stress-trial" :disabled="checking || disabled" @click="$emit('trialRun')">{{ zh ? '单次试跑' : 'Run once' }}</button>
+      <button type="button" data-testid="stress-trial" :title="trialHint" :aria-description="trialHint" :disabled="checking || disabled" @click="$emit('trialRun')">{{ zh ? '单次试跑' : 'Run once' }}</button>
     </template>
-    <span class="hint">{{ zh ? '试跑按 1 VU、1 次迭代执行，含准备和清理，可能发送多个请求。' : 'A trial runs 1 iteration with 1 VU, including setup and cleanup. It may send multiple requests.' }}</span>
+    <span v-if="pending" class="hint">{{ trialHint }}</span>
     <div v-if="result && !pending" class="result" data-testid="stress-preflight-result" role="status">
       <strong v-if="trial">{{ zh ? '试跑 · ' : 'Trial · ' }}</strong>
       <template v-if="result.ok">
         <strong>{{ zh ? '静态检查通过' : 'Static check passed' }}</strong>
         · {{ zh ? '上限' : 'Limit' }} {{ result.maxVus }} VU · {{ zh ? '请求并发上限' : 'Request concurrency limit' }} {{ result.maxRequestConcurrency }}
         · {{ result.maxRps === null ? (zh ? '未设置请求速率上限' : 'No request rate limit') : (zh ? '上限 ' + result.maxRps + ' 请求/秒' : 'Limit ' + result.maxRps + ' requests/s') }}
-        <div>{{ zh ? '静态目标' : 'Static targets' }} · {{ result.origins.join(' · ') || (zh ? '未解析到固定地址' : 'No fixed address resolved') }}</div>
+        <div v-if="result.origins.length">{{ zh ? '静态目标' : 'Static targets' }} · {{ result.origins.join(' · ') || (zh ? '未解析到固定地址' : 'No fixed address resolved') }}</div>
         <span v-if="result.dynamic">{{ zh ? '模板地址待实际请求时确认。' : 'Template addresses require runtime verification. ' }}</span>
-        {{ zh ? '运行时逐跳校验。静态检查不读取凭据或数据文件。' : 'Every hop is checked at runtime. Static checks skip credentials and data files.' }}
+
       </template>
       <strong v-else class="failure">
         {{ zh ? '预检未通过' : 'Check failed' }} ·
@@ -62,9 +65,9 @@ function workflowName(id: string) { return props.workflows?.find(item => item.id
 </template>
 
 <style scoped>
-.preflight { flex:1 1 100%;min-width:0;display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;font-size:12px;line-height:1.5; }
+.preflight { display:contents; font-size:12px; line-height:1.5; }
 .hint { flex:1 1 210px;color:var(--text-muted); }
-.result { flex-basis:100%;overflow-wrap:anywhere; }
+.result { order:2; flex-basis:100%; overflow-wrap:anywhere; background:var(--subtle); padding:8px 10px; border-radius:6px; }
 .failure { color:var(--fail); }
 button { color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:6px;min-height:28px;padding:3px 10px;cursor:pointer; }
 button:hover:not(:disabled) { border-color:var(--accent);color:var(--accent); }

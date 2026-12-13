@@ -262,6 +262,10 @@ export function createStressControllerWithHost(
     if (active) return Promise.reject(new Error("已有压测进行中"));
     if (input.previewRevision && session.revision !== input.previewRevision) throw new Error("run-launch-preview-changed");
     const projectLocator = structuredClone(input.projectLocator), plan = StressPlanSchema.parse(input.plan), confirmedTargetOrigins = [...(input.confirmedTargetOrigins ?? [])];
+    if (input.trial && (plan.load.kind !== "constant-vus" || plan.load.vus !== 1 || plan.maxVus !== 1
+      || plan.termination.maxIterations !== 1 || plan.termination.durationMs != null || plan.warmupMs || plan.thresholds)) {
+      throw new Error("单次试跑仅支持一个用户、一次迭代且不含预热与阈值。");
+    }
     const located = session.locateProject(projectLocator); if (!located || !session.root) throw new Error("未找到压测项目");
     const root = realpathSync(session.root);
     if (realpathSync(input.root) !== root) throw new Error("压测调用 root 不属于当前工作区");
@@ -289,7 +293,8 @@ export function createStressControllerWithHost(
       const host = createPreparedStressHost(execution, { registry, evidence, workspaceRoot: root,
         ...(deps.createManagedClient ? { createManagedClient: (id: string) => deps.createManagedClient!(Number(id), plan.connectionMode) } : {}) }, { confirmedTargetOrigins });
       try {
-        const report = await runStressPlan(execution, { ...host, runId, clock, gate, metrics: createStressAccumulator(compiled.metricPlan, runId), evidence, signal: controller.signal, onProgress });
+        const result = await runStressPlan(execution, { ...host, runId, clock, gate, metrics: createStressAccumulator(compiled.metricPlan, runId), evidence, signal: controller.signal, onProgress });
+        const report = input.trial ? { ...result, load: { ...result.load, trial: true as const } } : result;
         const rejected = gate.audit?.().targetOrigins.find((target) => target.confirmation === "rejected");
         if (rejected) {
           const code = (["invalid_target_origin", "target_confirmation_required", "target_denied", "concurrency_policy_exceeded", "max_rps_policy_exceeded", "invalid_stress_policy"] as const).find((value) => value === rejected.policy);

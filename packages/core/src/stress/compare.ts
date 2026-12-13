@@ -37,7 +37,7 @@ export function compareStressReports(base: ReadableStressReport, candidate: Read
   if ([base, candidate].some(r => r.incomplete || (isStressReportV2(r) &&
     (Object.values(r.completeness).some(p => !p.complete) || ["aborted", "no-data", "incomplete"].includes(r.verdict.status))))) notices.push("incomplete-run");
   if (isStressReportV2(base) && isStressReportV2(candidate)) {
-    const loadConfig = (r: StressReportV2) => ({ load: r.plan.load, maxVus: r.plan.maxVus, termination: r.plan.termination,
+    const loadConfig = (r: StressReportV2) => ({ trial: !!r.load.trial, load: r.plan.load, maxVus: r.plan.maxVus, termination: r.plan.termination,
       warmupMs: r.plan.warmupMs, thinkTimeMs: r.plan.thinkTimeMs, pacingMs: r.plan.pacingMs, gracefulStopMs: r.plan.gracefulStopMs,
       maxRequestConcurrency: r.plan.maxRequestConcurrency ?? null, maxRps: r.plan.maxRps ?? null,
       effectiveConcurrency: r.load.maxRequestConcurrency, effectiveMaxRps: r.load.effectiveMaxRps ?? null, lifecycle: r.plan.lifecycle ?? null, thresholds: r.plan.thresholds ?? null });

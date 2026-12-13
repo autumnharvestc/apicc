@@ -259,7 +259,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
         </div>
         <div class="nav-title"><span :title="t('stress.workbench.provenHistory')"><HistoryOutlined class="nav-icon" />{{ t('stress.workbench.results') }}</span><button class="icon-action" :title="t('stress.workbench.refresh')" :aria-label="t('stress.workbench.refresh')" @click="perform(() => stress.loadStressHistory())"><ReloadOutlined class="nav-icon" /></button></div>
         <input v-model="filter" class="history-filter" :placeholder="t('stress.workbench.filter')" data-testid="stress-history-filter" />
-        <button v-for="row in history" :key="row.file" class="history-action" :class="{selected:row.file === stress.planFile}" :title="row.file" @click="perform(async () => { await stress.openStressReport(row.file); pane = 'report'; })"><span>{{ targetName(row.target) }}</span><small>{{ historyTime(row.startedAt) }} · <span class="mini-pill" :class="'tone-' + verdictTone(row.verdict)">{{ row.verdict ? t('stress.workbench.verdict.' + row.verdict) : t('stress.workbench.notCollected') }}</span> · RPS {{ row.rps === null ? '—' : Math.round(row.rps * 100) / 100 }}</small></button>
+        <button v-for="row in history" :key="row.file" class="history-action" :class="{selected:row.file === stress.planFile}" :title="row.file" @click="perform(async () => { await stress.openStressReport(row.file); pane = 'report'; })"><span><strong v-if="row.trial">{{ t('stressTrust.trial') }} · </strong>{{ targetName(row.target) }}</span><small>{{ historyTime(row.startedAt) }} · <span class="mini-pill" :class="'tone-' + verdictTone(row.verdict)">{{ row.verdict ? t('stress.workbench.verdict.' + row.verdict) : t('stress.workbench.notCollected') }}</span> · RPS {{ row.rps === null ? '—' : Math.round(row.rps * 100) / 100 }}</small></button>
       </aside>
       <div class="workbench-main asset-detail">
         <nav class="pane-tabs">
@@ -332,16 +332,17 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
           <div v-if="stress.running" class="run-information">
             <p v-if="stress.progress" class="run-progress" data-testid="stress-plan-progress">VU {{ stress.progress.activeVus }} · {{ t('stress.workbench.iterations') }} {{ stress.progress.startedIterations }}/{{ stress.progress.completedIterations }} · {{ t('stressPresentation.dropped') }} {{ stress.progress.droppedIterations }}</p>
           </div>
-          <div class="run-actions">
-            <button class="action-primary" :disabled="unavailable || stress.checking" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t(stress.planDirty || !stress.savedPlanId ? 'stressTrust.startDraft' : 'testAssets.startStress') }}</button>
-            <button v-if="stress.running" class="action-danger" :disabled="stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button>
-          </div>
           <StressPreflight v-if="pane === 'configuration' && stress.plan && !stress.planPendingOrigin && !stress.running"
             :disabled="unavailable" :result="stress.preflight" :checking="stress.checking" :trial="stress.preflightTrial" :workflows="workflows"
             @check="perform(() => stress.checkPlan())" @trial-run="perform(() => stress.startPlan(false, undefined, true))" />
+          <div v-show="!stress.planPendingOrigin || stress.running" class="run-actions">
+            <button v-show="!stress.running && !stress.planPendingOrigin" class="action-primary" :disabled="unavailable || stress.checking" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t(stress.planDirty || !stress.savedPlanId ? 'stressTrust.startDraft' : 'testAssets.startStress') }}</button>
+            <button v-if="stress.running" class="action-danger" :disabled="stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button>
+          </div>
           <div v-if="stress.planPendingOrigin && !stress.planConfirmation?.saved" class="target-confirmation">
             <StressPreflight v-if="stress.planConfirmation?.trial" pending disabled trial :checking="false" :result="null" />
             <p>{{ t('stress.targetConfirmation',{origin:stress.planPendingOrigin}) }}</p><p>{{ t('stress.targetConfirmationRisk') }}</p>
+            <p v-if="stress.preflight?.ok && stress.preflight.dynamic">{{ t('stressTrust.retry') }}</p>
             <button v-if="savePolicy" @click="policyOpen = true">{{ t('stress.targetPolicy') }}</button>
             <p v-if="!readOnly">{{ t('stress.trustScope', { project: projectName || stress.planOwner?.scope.projectId }) }}</p>
             <button data-testid="stress-confirm-once" :disabled="stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(false))">{{ t('stress.confirmOnce') }}</button><button :disabled="readOnly || stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(true))">{{ t('stress.trustProject') }}</button><button :disabled="stress.confirmationInFlight" @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button></div>

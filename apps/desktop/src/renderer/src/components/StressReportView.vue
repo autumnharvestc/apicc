@@ -34,6 +34,11 @@ const { t, te, locale } = useI18n();
 const code=(value:string|undefined)=>value===undefined?t('stressPresentation.notCollected'):te(`stressFinal.codes.${value}`)?t(`stressFinal.codes.${value}`):te(`stressPresentation.codes.${value}`)?t(`stressPresentation.codes.${value}`):te(`stressPresentation.states.${value}`)?t(`stressPresentation.states.${value}`):te(`stress.failure.${value}`)?t(`stress.failure.${value}`):value;
 function time(value: number) { return recordTime(value, locale.value) ?? t('stressPresentation.timeOutOfRange'); }
 const v2 = computed(() => props.report && 'formatVersion' in props.report ? props.report : null);
+const earlyLimit = computed(() => {
+  const load = v2.value?.load;
+  return load && (load.launchStopReason ?? load.stopReason) === 'iteration-budget'
+    && load.plannedDurationMs != null && load.measurementDurationMs < load.plannedDurationMs;
+});
 const report = computed(() => props.report && !('formatVersion' in props.report) ? props.report : null);
 const metric = (v: StressNumericMetric | undefined) => v?.availability === 'available' ? fmtRps(v.value) : v?.availability === 'unavailable' ? code(v.reason) : t('stress.workbench.notCollected');
 const arrivalApplicable=computed(()=>v2.value?.plan.load.kind==='constant-arrival'||v2.value?.plan.load.kind==='stages'&&v2.value.plan.load.executor==='arrival');
@@ -239,7 +244,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
   <section v-if="v2 || report" class="stress-report" data-testid="stress-report">
     <section class="conclusion" data-testid="stress-conclusion">
       <header class="conclusion-head">
-        <h4>{{ t('stressPresentation.conclusion') }}</h4>
+        <h4><span v-if="v2?.load.trial">{{ t('stressTrust.trial') }} · </span>{{ t('stressPresentation.conclusion') }}</h4>
         <div class="verdict-wrap">
           <button v-if="ai && source && reportRef" class="analyze-button" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
           <span class="verdict-label">{{ t('stressPresentation.logicalVerdict') }}</span>
@@ -257,8 +262,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         <span>{{ t("stressTrust.stopReason") }} · <strong>{{ v2.load.stopReason ? t("stressTrust." + v2.load.stopReason) : t("stress.workbench.notCollected") }}</strong></span>
         <span>{{ t("stress.workbench.measurement") }} {{ fmtValue(v2.load.measurementDurationMs) }} ms</span>
         <span v-if="v2.load.plannedDurationMs != null">{{ t("stressTrust.planned") }} {{ v2.load.plannedDurationMs }} ms</span>
-        <strong v-if="(v2.load.launchStopReason ?? v2.load.stopReason) === 'iteration-budget' && v2.load.plannedDurationMs != null && v2.load.measurementDurationMs < v2.load.plannedDurationMs"
-          class="tone-warn">{{ t("stressTrust.early") }}</strong>
+        <strong v-if="earlyLimit" class="coverage-warning">{{ t("stressTrust.early") }}</strong>
       </div>
       <div class="bottleneck" data-testid="stress-bottleneck">
         <span class="bottleneck-title">{{ t('stressPresentation.bottleneck') }}</span>
@@ -288,7 +292,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         </p>
       </header>
       <StressExecutionSummaryView v-if="execution" :execution="execution" />
-      <div class="completeness" data-testid="stress-completeness"><p v-for="(part,key) in v2.completeness" :key="key">{{ t(`stress.workbench.${key}`) }}: {{ t(part.complete ? 'stress.workbench.complete' : 'stress.workbench.incomplete') }} <span v-if="part.reasons.length">({{ part.reasons.map(code).join(', ') }})</span></p></div>
+      <div class="completeness" data-testid="stress-completeness"><p v-for="(part,key) in v2.completeness" :key="key">{{ t(`stress.workbench.${key}`) }}: {{ t(key === 'load' && earlyLimit && part.complete ? 'stressTrust.capped' : part.complete ? 'stress.workbench.complete' : 'stress.workbench.incomplete') }} <span v-if="part.reasons.length">({{ part.reasons.map(code).join(', ') }})</span></p></div>
       <StressTrendView :timeline="v2.timeline" :phases="v2.phases" :running="running" />
       <div class="population-grid">
         <section class="population-card">
@@ -466,6 +470,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 .verdict[data-verdict="failed"], .verdict[data-verdict="aborted"] { background: var(--fail-weak); border-color: var(--fail-border); color: var(--fail); }
 .verdict[data-verdict="incomplete"], .verdict[data-verdict="no-data"] { background: var(--warn-weak); border-color: var(--warn-border); color: var(--warn); }
 .stress-report { container-type:inline-size; }
+.coverage-warning { background:var(--warn-weak); color:var(--warn); border-radius:5px; padding:2px 6px; }
 .stop-summary { display:flex; flex-wrap:wrap; gap:6px 18px; margin:12px 0; }
 .metric-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:12px; }
 @container (min-width: 1000px) { .metric-cards {grid-template-columns:repeat(6,minmax(0,1fr));} }

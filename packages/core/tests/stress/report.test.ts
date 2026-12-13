@@ -6,6 +6,12 @@ import { compareStressReports } from "../../src/stress/compare.js";
 import { renderStressHtml } from "../../src/stress/html.js";
 
 describe("stress comparison and offline report", () => {
+  it("marks a trial in offline output and excludes it from an ordinary regression comparison", () => {
+    const trial = report(), baseline = report();
+    Object.assign(trial.load, { trial: true });
+    expect(renderStressHtml(trial)).toContain("单次试跑");
+    expect(compareStressReports(baseline,trial)).toMatchObject({ directlyComparable: false });
+  });
   it("identifies capped measurement windows and reports observed peaks separately from limits", () => {
     const run = report();
     Object.assign(run.load, { peakActiveVus: 1, peakInFlightRequests: 1, stopReason: "iteration-budget", plannedDurationMs: 10000, measurementDurationMs: 950 });
