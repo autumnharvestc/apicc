@@ -4,6 +4,7 @@ import { StressReportV2Schema, type StressReportV2 } from "./reportV2.js";
 import { validateWorkflowRunOptions } from "../workflow/plan.js";
 import { createGeneratorMetricsCollector } from "./generatorMetrics.js";
 import { endpointKey } from "./endpointSchema.js";
+import { stressEnvironmentFingerprint } from "./environmentFingerprint.js";
 import { JsonValueSchema, StringRecordSchema } from "../contract/schemaNode.js";
 
 export async function runStressPlan(prepared: PreparedStressExecution, deps: StressExecutionDeps): Promise<StressReportV2> {
@@ -11,6 +12,7 @@ export async function runStressPlan(prepared: PreparedStressExecution, deps: Str
   const { compiled, run } = prepared;
   deps.evidence.configureStressBudget(compiled.metricPlan.evidence);
   const plan = compiled.plan;
+  const environmentFingerprint = stressEnvironmentFingerprint(run.snapshot, compiled);
   // Keep the target name from the same immutable definition as the actual request.
   const targets = compiled.targets.filter(item => item.role === "target");
   function label(target: typeof plan.target, index: number) {
@@ -35,7 +37,7 @@ export async function runStressPlan(prepared: PreparedStressExecution, deps: Str
   const audit = deps.gate.audit?.();
   report = StressReportV2Schema.parse({ ...summary, formatVersion: 2, runId: deps.runId, projectId: compiled.projectId, definitionRevision: compiled.definitionRevision,
     ...(targetLabel ? { targetLabel } : {}), concurrency: compiled.schedule.maxVus, plan: compiled.plan, target: compiled.plan.target, environmentId: compiled.plan.environmentId ?? null,
-    connectionMode: compiled.plan.connectionMode, thresholds: compiled.plan.thresholds,
+    environmentFingerprint, connectionMode: compiled.plan.connectionMode, thresholds: compiled.plan.thresholds,
     eligibleCompletedAttempts: summary.requests.eligibleCompleted,
     measurementWindow: { startWallMs: summary.startedAt, endWallMs: summary.finishedAt, monotonicDurationMs: summary.durationMs, eligibleCompletedAttempts: summary.requests.eligibleCompleted },
     incomplete: Object.values(summary.completeness).some((part) => !part.complete),

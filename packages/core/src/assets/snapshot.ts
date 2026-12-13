@@ -54,7 +54,7 @@ function collectFolderApis(folder: ContractFolder, assets: ApiAsset[]): void {
   for (const child of folder.folders) collectFolderApis(child, assets);
 }
 
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   return canonicalize(value, new WeakSet<object>(), workflowOptionalFields(value));
 }
 

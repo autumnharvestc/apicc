@@ -31,7 +31,9 @@ function values(report: ReadableStressReport) {
 /** Differences describe candidate minus baseline. Relative differences are fractions, never invented for zero/missing baselines. */
 export function compareStressReports(base: ReadableStressReport, candidate: ReadableStressReport): StressComparison {
   if (base.projectId && candidate.projectId && base.projectId !== candidate.projectId) throw new Error("Cannot compare different projects");
-  const mismatches: StressComparison["mismatches"] = [], notices: StressComparison["notices"] = ["environment-definition-not-compared"];
+  const mismatches: StressComparison["mismatches"] = [], notices: StressComparison["notices"] = [];
+  const environmentKnown = isStressReportV2(base) && isStressReportV2(candidate) && !!base.environmentFingerprint && !!candidate.environmentFingerprint;
+  if (!environmentKnown) notices.push("environment-definition-not-compared");
   if (!base.projectId || !candidate.projectId) mismatches.push("project-identity");
   if (base.definitionRevision !== candidate.definitionRevision) notices.push("revision-changed");
   if ([base, candidate].some(r => r.incomplete || (isStressReportV2(r) &&
@@ -42,7 +44,8 @@ export function compareStressReports(base: ReadableStressReport, candidate: Read
       maxRequestConcurrency: r.plan.maxRequestConcurrency ?? null, maxRps: r.plan.maxRps ?? null,
       effectiveConcurrency: r.load.maxRequestConcurrency, effectiveMaxRps: r.load.effectiveMaxRps ?? null, lifecycle: r.plan.lifecycle ?? null, thresholds: r.plan.thresholds ?? null });
     if (stable(base.target) !== stable(candidate.target) || stable(base.plan.scenarios) !== stable(candidate.plan.scenarios)) mismatches.push("target");
-    if (base.environmentId !== candidate.environmentId) mismatches.push("environment");
+    if (base.environmentId !== candidate.environmentId || (environmentKnown && base.environmentFingerprint !== candidate.environmentFingerprint))
+      mismatches.push("environment");
     if (stable(loadConfig(base)) !== stable(loadConfig(candidate))) mismatches.push("load");
     if ((base.connectionMode ?? base.plan.connectionMode) !== (candidate.connectionMode ?? candidate.plan.connectionMode)) mismatches.push("connection");
     const dataConfig = (r: StressReportV2) => ({ ...r.dataIdentity, datasetIds: [...r.dataIdentity.datasetIds].sort(),
@@ -55,7 +58,7 @@ export function compareStressReports(base: ReadableStressReport, candidate: Read
     if (base.connectionMode !== candidate.connectionMode) mismatches.push("connection");
   }
   const a = values(base), b = values(candidate);
-  return { directlyComparable: mismatches.length === 0 && !notices.includes("incomplete-run"), mismatches, notices, metrics: {
+  return { directlyComparable: environmentKnown && mismatches.length === 0 && !notices.includes("incomplete-run"), mismatches, notices, metrics: {
     rps: difference(a.rps, b.rps), p95Ms: difference(a.p95Ms, b.p95Ms), errorRate: difference(a.errorRate, b.errorRate),
     iterationsCompleted: difference(a.iterationsCompleted, b.iterationsCompleted), iterationP95Ms: difference(a.iterationP95Ms, b.iterationP95Ms), dropped: difference(a.dropped, b.dropped) } };
 }

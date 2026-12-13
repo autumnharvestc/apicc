@@ -214,7 +214,7 @@ describe("stress report facts and approved comparability", () => {
     const candidate = structuredClone(base); candidate.definitionRevision = "new-revision"; candidate.rps = { availability: "available", value: 1.5 };
     input.report = candidate; input.comparison = { baselineReportId: "baseline", baseline: base, judgment: compareStressReports(base, candidate) };
     const preview = prepareAiContext(input);
-    expect(preview.evidence).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "comparison", value: expect.objectContaining({ directlyComparable: true, notices: expect.arrayContaining(["revision-changed", "environment-definition-not-compared"]), metrics: expect.objectContaining({ rps: { base: 1, candidate: 1.5, absolute: 0.5, relative: 0.5 } }) }) })]));
+    expect(preview.evidence).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "comparison", value: expect.objectContaining({ directlyComparable: true, notices: ["revision-changed"], metrics: expect.objectContaining({ rps: { base: 1, candidate: 1.5, absolute: 0.5, relative: 0.5 } }) }) })]));
   });
   it("rejects_noncomparable_pair_even_when_caller_claims_approved", () => {
     const input = reportInput(); const base = stressReportFixture(); base.projectId = ids.project;

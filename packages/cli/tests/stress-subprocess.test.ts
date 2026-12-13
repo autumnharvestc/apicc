@@ -311,6 +311,7 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
       expect(result.code, result.stderr).toBe(0);
       const report = readLastReport(dir);
       expect(report.targetLabel).toBe("api / ok / passes");
+      expect(report.environmentFingerprint).toMatch(/^[a-f0-9]{64}$/);
       expect(report.formatVersion).toBe(2); expect(report.iterations).toMatchObject({ planned: 3, started: 3, completed: 3, dropped: 0 });
       // Both workers share the coordinator's single request permit.
       expect(report.load).toMatchObject({ peakActiveVus: 2, peakInFlightRequests: 1, stopReason: "iteration-budget" });
@@ -324,7 +325,7 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
         const comparison = StressComparisonSchema.parse(JSON.parse(comparisonLine!.slice("基线比较：".length)));
         expect(comparison.directlyComparable).toBe(true);
         expect(Object.keys(comparison.metrics).sort()).toEqual(["dropped", "errorRate", "iterationP95Ms", "iterationsCompleted", "p95Ms", "rps"]);
-        expect(comparison.notices).toContain("environment-definition-not-compared");
+        expect(comparison.notices).not.toContain("environment-definition-not-compared");
         // Core configuration equality does not establish equal execution conditions: this CLI HTML has no execution metadata.
         const comparisonSection = html.match(/<section id="comparison"[^>]*>([\s\S]*?)<\/section>/)?.[1];
         expect(comparisonSection).toBeDefined();
@@ -336,7 +337,8 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
         for (const label of ["Request RPS", "Request p95", "Request error rate", "Completed iterations", "Iteration p95", "Dropped iteration slots"]) {
           expect(metricRows).toContain(`data-en="${label}"`);
         }
-        expect(comparisonSection).toContain("Environment definitions not compared; matching IDs do not prove matching definitions");
+        expect(comparisonSection).not.toContain("Environment definitions not compared");
+        expect(html).toContain("Environment fingerprint");
       }
       baselineFile = join(dir, readdirSync(dir).find((f) => f.endsWith(".json"))!);
     }

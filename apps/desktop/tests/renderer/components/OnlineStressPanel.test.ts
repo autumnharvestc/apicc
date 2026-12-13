@@ -207,15 +207,20 @@ describe('online stress plan entry', () => {
   // I1: rendering only execution-level reasons must lose the Core-only mismatch/notices.
   it('T7 R1 shows Core-only reasons and baseline integrity after a real pin with identical execution metadata',async()=>{
     const f=panelFixture({onlineExecution:async()=>[]});f.i18n.global.locale.value='zh-CN';
-    const base=stressV2Report();base.definitionRevision='baseline-revision';base.completeness.metrics={complete:false,reasons:['worker-missing']};base.verdict={status:'incomplete',passed:false,violations:[]};StressReportV2Schema.parse(base);
+    const base=stressV2Report();base.environmentFingerprint='f'.repeat(64);base.definitionRevision='baseline-revision';base.completeness.metrics={complete:false,reasons:['worker-missing']};base.verdict={status:'incomplete',passed:false,violations:[]};StressReportV2Schema.parse(base);
     const candidate=stressV2Report();candidate.runId='10000000-0000-4000-8000-000000000002';candidate.definitionRevision='candidate-revision';candidate.target={kind:'workflow',workflowId:'candidate-workflow'};candidate.plan.target=candidate.target;candidate.environmentId='00000000-0000-4000-8000-000000000019';candidate.plan.environmentId=candidate.environmentId;StressReportV2Schema.parse(candidate);
     const localStress={workerCount:1,processBudget:1,runtime:{coreBuildId:'a'.repeat(64),scriptApiId:'b'.repeat(64),nodeVersion:'22.19.0',v8Version:'12.4',runtimeCompatibilityId:'compatible'}};
     const result=(report:ReturnType<typeof stressV2Report>)=>OnlineLocalResultSchema.parse(JSON.parse(JSON.stringify({location:{kind:'local'},runId:report.runId,snapshotId:'66',manifestHash:'a'.repeat(64),runtimeCompatibilityId:'compatible',scriptTimeoutMs:3000,localStress,output:{kind:'stress',result:report}})));
     f.store.localResult=result(base);f.store.resultSelection={kind:'local',runId:base.runId};
     const view=mount(OnlineExecutionPanel,{props:{execution:f.store},global:{plugins:[f.i18n]}});
     try {
+      const fingerprint = view.get('[data-testid="stress-environment-fingerprint"]');
+      expect(fingerprint.get('summary').text()).toContain('环境定义指纹 · ffffffff…ffff');
+      expect(fingerprint.attributes('open')).toBeUndefined();
+      expect(fingerprint.get('code').text()).toBe(base.environmentFingerprint);
       await view.get('[data-testid="online-stress-baseline-pin"]').trigger('click');
       f.store.localResult=result(candidate);f.store.resultSelection={kind:'local',runId:candidate.runId,environmentId:candidate.environmentId!};await flushPromises();
+      expect(view.text()).toContain('环境定义指纹 · 未采集');
       const comparison=view.get('[data-testid="online-stress-comparison"]');
       for(const reason of ['执行目标不同','环境不同','定义版本已变化','包含不完整运行'])expect.soft(comparison.text()).toContain(reason);
       expect(comparison.text().split('未比较环境定义；相同 ID 不证明定义一致。')).toHaveLength(2);

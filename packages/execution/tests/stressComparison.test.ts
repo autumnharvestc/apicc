@@ -4,6 +4,17 @@ import { stressReportFixture as stressV2Report } from '../../core/tests/helpers/
 import type { StressExecutionSummary } from '../../core/src/stress/presentation.js';
 const execution:StressExecutionSummary={location:'local',executorId:'local',executorName:'Local',workerCount:1,processBudget:1,runtime:{coreBuildId:'a'.repeat(64),scriptApiId:'b'.repeat(64),nodeVersion:'22.19.0',v8Version:'12.4',runtimeCompatibilityId:'compatible'},limits:{maxVus:1,requestConcurrency:1,maxRps:null}};
 describe('outer stress comparison',()=>{
+  it('requires matching environment fingerprints even when all execution metadata matches',()=>{
+    const report = stressV2Report(), candidate = structuredClone(report);
+    candidate.environmentFingerprint = 'b'.repeat(64);
+    expect(compareStressExecutions({report, execution}, {report:candidate, execution})).toMatchObject({
+      directlyComparable:false, reasons:[], core:{mismatches:['environment'], notices:[]}, metrics:{rps:{absolute:0}},
+    });
+    delete candidate.environmentFingerprint;
+    expect(compareStressExecutions({report, execution}, {report:candidate, execution})).toMatchObject({
+      directlyComparable:false, core:{notices:['environment-definition-not-compared']},
+    });
+  });
   it('T7 distinguishes a known null RPS cap from an uncollected optional historical field',()=>{
     const report=stressV2Report();delete report.load.effectiveMaxRps;
     const summary=summarizeStressExecution({report,local:{workerCount:1,processBudget:1,runtime:execution.runtime}});

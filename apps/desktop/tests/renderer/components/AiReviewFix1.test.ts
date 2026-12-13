@@ -195,6 +195,7 @@ it('T11 fix1 I5 preserves report comparison roles times and safe summaries in pr
   const baseline = stressV2Report(), candidate = stressV2Report();
   for (const [report, completed, date] of [[baseline, 5, '2026-10-30'], [candidate, 8, '2026-10-31']] as const) {
     report.projectId = editor.locator!.projectId; report.plan.termination.maxIterations = 10;
+    report.environmentFingerprint = 'a'.repeat(64);
     report.iterations = { ...report.iterations, planned: 10, started: completed, completed, passed: completed };
     report.startedAt = Date.parse(`${date}T01:02:03.004Z`); report.finishedAt = Date.parse(`${date}T01:02:04.005Z`);
     StressReportV2Schema.parse(report);

@@ -32,6 +32,7 @@ describe("stress comparison and offline report", () => {
   });
   it('T7 exports typed execution facts and an outer comparison warning without hiding Core deltas', () => {
     const base=report(),candidate=report();candidate.requests.failed=1;candidate.completeness.metrics={complete:false,reasons:['worker-missing']};candidate.verdict={status:'incomplete',passed:false,violations:[]};StressReportV2Schema.parse(candidate);
+    delete base.environmentFingerprint; // v2 recorded before the environment fingerprint was introduced
     const comparison=compareStressReports(base,candidate);
     expect(comparison.directlyComparable).toBe(false);
     expect(comparison.metrics.dropped.relative).toBeNull();expect(comparison.notices).toContain('environment-definition-not-compared');
@@ -159,7 +160,9 @@ describe("stress comparison and offline report", () => {
     expect.soft(identityConfig).toContain('定义指纹'); expect.soft(identityConfig).toContain('Definition fingerprint');
     expect.soft(identityConfig).toContain('01234567…cdef');
     expect.soft(identityConfig).toContain(`<code class="fingerprint-full">${fingerprint}</code>`);
-    expect.soft(identityConfig?.match(/<details class="fingerprint">/g) ?? []).toHaveLength(1);
+    expect.soft(identityConfig).toContain('环境定义指纹');
+    expect.soft(identityConfig).toContain(`<code class="fingerprint-full">${value.environmentFingerprint}</code>`);
+    expect.soft(identityConfig?.match(/<details class="fingerprint">/g) ?? []).toHaveLength(2);
     expect(identityConfig).toContain(`<td>${fingerprint}</td>`); // inputs.definitionRevision remains a full business value.
     expect(JSON.stringify(identified)).toBe(identityBefore);
   });

@@ -346,6 +346,11 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
           ·
           <time :title="String(v2.finishedAt)">{{t('stressPresentation.finishedAt')}}: {{time(v2.finishedAt)}}</time>
         </p>
+        <details v-if="v2.environmentFingerprint" class="times business-id" data-testid="stress-environment-fingerprint">
+          <summary>{{ t('stressPresentation.environmentFingerprint') }} · {{ shortRevision(v2.environmentFingerprint) }} · {{ t('stressPresentation.full') }}</summary>
+          <code>{{ v2.environmentFingerprint }}</code>
+        </details>
+        <p v-else class="times">{{ t('stressPresentation.environmentFingerprint') }} · {{ t('stressPresentation.notCollected') }}</p>
       </header>
       <StressExecutionSummaryView v-if="execution" :execution="execution" />
       <div class="completeness" data-testid="stress-completeness"><p v-for="(part,key) in v2.completeness" :key="key">{{ t(`stress.workbench.${key}`) }}: {{ t(key === 'load' && earlyLimit && part.complete ? 'stressTrust.capped' : part.complete ? 'stress.workbench.complete' : 'stress.workbench.incomplete') }} <span v-if="part.reasons.length">({{ part.reasons.map(code).join(', ') }})</span></p></div>

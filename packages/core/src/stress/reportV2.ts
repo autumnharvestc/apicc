@@ -70,6 +70,7 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
   scenarios: z.array(z.object({ name: z.string().min(1).max(80), targetLabel: z.string().optional(), started: count, passed: count, failed: count, aborted: count,
     latency: StressLatencyMetricSchema }).strict()).min(2).max(16).optional(),
   plan: StressPlanSchema, target: StressTargetSchema, targetLabel: z.string().optional(), environmentId: z.string().nullable(),
+  environmentFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   dataIdentity: z.object({ digest: z.string().nullable(), datasetIds: z.array(z.string()) }).strict(),
   rps: StressNumericMetricSchema, latency: StressLatencyMetricSchema, scriptLatency: StressLatencyMetricSchema, iterationLatency: StressLatencyMetricSchema,
   verdict: StressVerdictV2Schema, iterations: StressIterationsSchema, caseRows: StressCaseRowsSchema,

@@ -9,7 +9,7 @@ export function stressReportFixture() {
   const complete = { complete: true, reasons: [] };
   return StressReportV2Schema.parse({ ...old, formatVersion: 2, runId: "run", projectId: "project", definitionRevision: "rev1",
     plan: StressPlanSchema.parse({ formatVersion: 1, target, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } }),
-    target, environmentId: null, dataIdentity: { digest: "data", datasetIds: [] }, rps: { availability: "available", value: 1 },
+    target, environmentId: null, environmentFingerprint: "a".repeat(64), dataIdentity: { digest: "data", datasetIds: [] }, rps: { availability: "available", value: 1 },
     latency, scriptLatency: latency, iterationLatency: latency, verdict: { status: "passed", passed: true, violations: [] },
     iterations: { planned: 1, started: 1, completed: 1, passed: 1, failed: 0, aborted: 0, dropped: 0, latency, startDelay: latency },
     caseRows: { total: 1, ok: 1, failed: 0, failures: old.failures }, requests: { started: 1, completed: 1, eligibleCompleted: 1, failed: 0 },
