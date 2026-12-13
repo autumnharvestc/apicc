@@ -107,8 +107,28 @@ export function createStressRequestGateWithAdmission(options: StressRequestGateO
     try { audit.recordOrigin(new URL(request.url).origin); } catch { /* authorization retains its original URL/protocol semantics */ }
     await options.authorizeRequest(request); checkSignal(signal);
   };
+  let inFlight = 0;
+  const observers = new Set<(count: number) => void>();
+  const changed = () => { for (const fn of observers) fn(inFlight); };
   const gate: StressRequestGate = {
-    async enter(request, signal) { reserve(); try { await authorize(request, signal); return await admission.enter(signal); } finally { waiting--; } },
+    observeInFlight(listener) {
+      observers.add(listener);
+      return () => { observers.delete(listener); };
+    },
+    async enter(request, signal) {
+      reserve();
+      try {
+        await authorize(request, signal);
+        const release = await admission.enter(signal);
+        let open = true;
+        inFlight++; changed();
+        return () => {
+          if (!open) return;
+          open = false;
+          release(); inFlight--; changed();
+        };
+      } finally { waiting--; }
+    },
     async beforeRedirect(request, signal) { reserve(); try { await authorize(request, signal); await admission.beforeHop(signal); } finally { waiting--; } },
     recordTarget: audit.recordTarget,
     audit: () => ({ ...audit.snapshot(), policyLimitedMs: admission.policyLimitedMs(), policyWaiting: admission.policyWaiting() }),

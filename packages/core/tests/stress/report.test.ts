@@ -6,9 +6,18 @@ import { compareStressReports } from "../../src/stress/compare.js";
 import { renderStressHtml } from "../../src/stress/html.js";
 
 describe("stress comparison and offline report", () => {
+  it("identifies capped measurement windows and reports observed peaks separately from limits", () => {
+    const run = report();
+    Object.assign(run.load, { peakActiveVus: 1, peakInFlightRequests: 1, stopReason: "iteration-budget", plannedDurationMs: 10000, measurementDurationMs: 950 });
+    const html = renderStressHtml(run);
+    expect(html).toContain("达到迭代上限");
+    expect(html).toContain("Peak active VUs");
+    expect(html).toContain("提前结束");
+  });
   it('T7 exports typed execution facts and an outer comparison warning without hiding Core deltas', () => {
     const base=report(),candidate=report();candidate.requests.failed=1;candidate.completeness.metrics={complete:false,reasons:['worker-missing']};candidate.verdict={status:'incomplete',passed:false,violations:[]};StressReportV2Schema.parse(candidate);
     const comparison=compareStressReports(base,candidate);
+    expect(comparison.directlyComparable).toBe(false);
     expect(comparison.metrics.dropped.relative).toBeNull();expect(comparison.notices).toContain('environment-definition-not-compared');
     const html=renderStressHtml(candidate,comparison,{execution:{location:'local',executorId:'local',executorName:'Long <script>unsafe</script>',workerCount:1,processBudget:1,runtime:{coreBuildId:'a'.repeat(64),scriptApiId:'b'.repeat(64),nodeVersion:'22.19.0',v8Version:'12.4',runtimeCompatibilityId:'compatible'},limits:{maxVus:1,requestConcurrency:1,maxRps:null}},comparison:{directlyComparable:false,reasons:['location']}});
     const execution=html.match(/<section[^>]*data-section="execution"[\s\S]*?<\/section>/)?.[0];

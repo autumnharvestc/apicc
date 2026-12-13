@@ -5,6 +5,8 @@ import { JsonValueSchema, StringRecordSchema, type JsonValue } from "../contract
 import { StressMetricsError } from "./metrics.js";
 import { arrivalPolicyA, areaAt, type ArrivalSegment as Segment } from "./arrivalPolicy.js";
 
+import { createStressActivity } from "./activity.js";
+
 interface Vu { id: string; session: StressVuSession; busy: boolean; readyAt: number; stage: string | null; reports: Set<string> }
 function segments(schedule: StressSchedule): Segment[] {
   const load = schedule.load;
@@ -23,6 +25,8 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
   const windows: NonNullable<StressFinishContext["phaseWindows"]>[number][] = [];
   const completeness: StressCompleteness = { execution: { complete: true, reasons: [] }, metrics: { complete: true, reasons: [] }, load: { complete: true, reasons: [] } };
   let measurementStart: number | null = null, launchEnd: number | null = null, measurementEnd: number | null = null;
+  let activity: ReturnType<typeof createStressActivity> | undefined;
+  let stopObserving: (() => void) | undefined;
   let acceptedAbortOffset: number | null = null;
   let planned = 0, started = 0, completed = 0, dropped = 0, iterationNumber = 0, fatal = false;
   let pendingVuSetupStart: number | null = null;
@@ -103,7 +107,10 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     const ctx: StressIterationContext = { runId: deps.runId, vuId: vu.id, iterationId, stageId, phase: sourcePhase, scheduledOffsetMs: scheduled - runStart,
       signal: controller.signal, admissionSignal, observation,
       observe: (event) => observe({ ...event, stageId, vuId: vu.id, iterationId }) };
-    if (sourcePhase === "measurement") started++;
+    if (sourcePhase === "measurement") {
+      started++;
+      activity?.vus(began - runStart, active.size + 1);
+    }
     observe({ kind: "iteration", ...observation(), stageId, vuId: vu.id, iterationId, started: 1, passed: 0, failed: 0, aborted: 0, dropped: 0, durationMs: null, startDelayMs: Math.max(0, began - scheduled) });
     let task!: Promise<void>;
     task = (async () => {
@@ -117,7 +124,9 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
         if (!controller.signal.aborted) fail();
       } finally {
         if (sourcePhase === "measurement" && observation().phase === "measurement") measurementCoverageEnds.set(stageId, Math.max(measurementCoverageEnds.get(stageId) ?? 0, offset()));
-        vu.readyAt = now() + Math.max(schedule.thinkTimeMs, schedule.pacingMs - (now() - began), 0); vu.busy = false; active.delete(task); changed();
+        vu.readyAt = now() + Math.max(schedule.thinkTimeMs, schedule.pacingMs - (now() - began), 0); vu.busy = false; active.delete(task);
+        activity?.vus(offset(), active.size);
+        changed();
       }
     })();
     active.add(task);
@@ -138,7 +147,13 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
         observe({ kind: "iteration", ...stamp, stageId: warmup ? null : group.stageId, started: 0, passed: 0, failed: 0, aborted: 0, dropped: group.count, durationMs: null, startDelayMs: null });
       }
     };
-    if (!warmup) { measurementStart = begin - runStart; measurementDeadline = end; policyWaitBase = deps.gate.audit?.().policyLimitedMs ?? 0; }
+    if (!warmup) {
+      measurementStart = begin - runStart;
+      measurementDeadline = end;
+      policyWaitBase = deps.gate.audit?.().policyLimitedMs ?? 0;
+      activity = createStressActivity(measurementStart, !!deps.gate.observeInFlight);
+      stopObserving = deps.gate.observeInFlight?.(count => activity?.requests(offset(), count));
+    }
     // VU cooldown belongs to the session, including across warmup/measurement windows.
     notify("running");
     try {
@@ -253,6 +268,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     if (pendingVuSetupStart !== null) addWindow({ phase: "vu-setup", stageId: null, startOffsetMs: pendingVuSetupStart, endOffsetMs: offset() });
     // Never advertise finished while an uncooperative execution/close still owns resources.
     while (active.size) await wait();
+    stopObserving?.();
     changePhase("vu-teardown"); const begin = offset();
     for (const vu of vus) { try { await vu.session.close({ reason: stopReason, signal: controller.signal, allowNetworkCleanup: !controller.signal.aborted && !deps.signal.aborted }); }
       catch { mark("execution", "vu-teardown-failed"); }
@@ -280,8 +296,13 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     w.phase === "measurement" || w.phase === "drain" ? { ...w, endOffsetMs: Math.min(w.endOffsetMs, cutoff) } : w);
   const result = deps.metrics.finish({ startedAt: measurementStart === null ? runWall : runWall + measurementStart, finishedAt: measurementEnd === null ? runWall + (cutoff ?? offset()) : runWall + measurementEnd,
     measurementStartOffsetMs: measurementStart, measurementEndOffsetMs: measurementEnd, stopReason, plannedIterations: planned, lifecycle, completeness, phaseWindows, thresholds: deps.execution?.thresholds, timelineUncertaintyMs: deps.timelineUncertaintyMs?.(),
-    load: { plannedDurationMs: schedule.durationMs, measurementDurationMs, drainDurationMs, policyLimitedMs: Math.max(0, policyWaitEnd - policyWaitBase), saturated: completeness.load.reasons.includes("resource-saturated"), maxVus: schedule.maxVus,
+    load: { ...activity?.total, stopReason, plannedDurationMs: schedule.durationMs, measurementDurationMs, drainDurationMs, policyLimitedMs: Math.max(0, policyWaitEnd - policyWaitBase), saturated: completeness.load.reasons.includes("resource-saturated"), maxVus: schedule.maxVus,
       maxRequestConcurrency: schedule.effective.maxRequestConcurrency, requestedMaxRequestConcurrency: schedule.requested.maxRequestConcurrency, requestedMaxRps: schedule.requested.maxRps, effectiveMaxRps: schedule.effective.maxRps,
       ...(arrival ? { targetArrivalRate: { availability: "available" as const, value: schedule.durationMs ? areaAt(parts, schedule.durationMs) / (schedule.durationMs / 1000) : initial }, actualStartRate: measurementDurationMs > 0 ? { availability: "available" as const, value: started * 1000 / measurementDurationMs } : { availability: "unavailable" as const, reason: "no-data" as const } } : {}) } });
-  notify("finished", result); return result;
+  const peaks = activity?.snapshot(result.timeline.bucketWidthMs);
+  const summary = peaks ? { ...result, timeline: { ...result.timeline,
+    buckets: result.timeline.buckets.map(b => ({ ...b, ...peaks.get(b.startOffsetMs) })),
+  } } : result;
+  notify("finished", summary);
+  return summary;
 }

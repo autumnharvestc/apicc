@@ -39,6 +39,24 @@ beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date
 afterEach(() => vi.useRealTimers());
 
 describe("unified load scheduling", () => {
+  it("measures activity separately from pool size and admission capacity", async () => {
+    const selected = deps(async () => ({
+      async execute(ctx) {
+        const release = await selected.gate.enter(request, ctx.signal);
+        ctx.observe!({ kind: "http", ...ctx.observation!(), stageId: null, nodeKey: null, started: 1, completed: 0 });
+        try { await clock.sleep(10, ctx.signal); } finally { release(); }
+        return { state: "passed" as const, durationMs: 10 };
+      },
+      async close() {},
+    }));
+    const pending = runStressSchedule(schedule({ load: { kind: "constant-vus", vus: 2 },
+      maxVus: 10, durationMs: 10000, maxIterations: 4 }), selected);
+    await vi.advanceTimersByTimeAsync(11000);
+    const result = await pending;
+    expect(result.load).toMatchObject({ peakActiveVus: 2, peakInFlightRequests: 1, maxVus: 10, stopReason: "iteration-budget" });
+    expect(result.timeline.buckets[0]).toMatchObject({ peakActiveVus: 2, peakInFlightRequests: 1 });
+    expect(result.load.measurementDurationMs).toBeLessThan(10000);
+  });
   it("delivers the captured origin to every VU while clock reads keep advancing", async () => {
     // Reconstructing origin as now()-observation().atMs loses one advancing read on each VU.
     let current = 99;

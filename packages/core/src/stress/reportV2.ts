@@ -39,12 +39,16 @@ export const StressPhaseSummarySchema = StressPhaseSummaryWireSchema.superRefine
 });
 export const StressTimelineSourceSchema = z.object({ phase: StressPhaseSchema, stageId: z.string().nullable(),
   caseRows: StressCaseRowsSchema, requests: StressRequestsSchema, httpExchanges: StressHttpExchangesSchema }).strict();
-export const StressTimelineBucketSchema = z.object({ startOffsetMs: ms, endOffsetMs: ms,
+const measuredConcurrency = { peakActiveVus: count.optional(), peakInFlightRequests: count.optional() };
+export const StressTimelineBucketSchema = z.object({ ...measuredConcurrency, startOffsetMs: ms, endOffsetMs: ms,
   rps: StressNumericMetricSchema, ...observationSummary, sources: z.array(StressTimelineSourceSchema).max(69) }).strict();
 export const StressNodeSummarySchema = z.object({ key: z.string(), workflowId: z.string().nullable(), nodeId: z.string().nullable(), other: z.boolean(),
   visits: count, passed: count, failed: count, aborted: count, skipped: count, requests: StressRequestsSchema,
   requestLatency: StressLatencyMetricSchema, nodeLatency: StressLatencyMetricSchema }).strict();
-export const StressLoadSummarySchema = z.object({ plannedDurationMs: ms.nullable(), measurementDurationMs: ms, drainDurationMs: ms,
+export const StressLoadSummarySchema = z.object({
+  ...measuredConcurrency,
+  stopReason: z.enum(["duration", "iteration-budget", "user", "root-abort", "drain-timeout", "setup-failed", "execution-failed"]).optional(),
+  plannedDurationMs: ms.nullable(), measurementDurationMs: ms, drainDurationMs: ms,
   policyLimitedMs: ms, saturated: z.boolean(), maxVus: count.min(1), maxRequestConcurrency: count.min(1),
   targetArrivalRate: StressNumericMetricSchema.optional(), actualStartRate: StressNumericMetricSchema.optional(),
   requestedMaxRequestConcurrency: count.min(1).nullable().optional(), requestedMaxRps: ms.positive().nullable().optional(), effectiveMaxRps: ms.positive().nullable().optional(),

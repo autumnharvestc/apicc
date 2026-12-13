@@ -112,7 +112,8 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
     const request = getEffectiveCaseRequest(selection.asset, selection.testCase);
     if (request.protocol !== "http") throw new Error("Stress scenarios require HTTP throughout the target and lifecycle closure");
     // Scripts/variables may change the final URL; the request gate reauthorizes every real hop.
-    const selectedBaseUrl = resolveExecutionEnvironment(snapshot.project, selection.collectionId, plan.environmentId).baseUrl ?? request.baseUrl;
+    // Match materializeRequest: a nonempty explicit URL wins, even in a selected environment.
+    const selectedBaseUrl = request.baseUrl || (resolveExecutionEnvironment(snapshot.project, selection.collectionId, plan.environmentId).baseUrl ?? "");
     if (!selectedBaseUrl.includes("{{")) {
       const origin = normalizeStressOrigin(selectedBaseUrl);
       if (policy.deniedOrigins?.includes(origin)) throw new Error("Stress target denied by project policy");
@@ -198,6 +199,8 @@ export interface StressRequestGateOptions {
   readonly authorizeRequest: (finalRequest: ExecutableRequest) => void | Promise<void>;
 }
 export interface StressRequestGate {
+  /** Counts admitted requests, excluding queued clients and rate-limit waiters. */
+  observeInFlight?(listener: (count: number) => void): () => void;
   enter(request: ExecutableRequest, signal: AbortSignal): Promise<() => void>;
   beforeRedirect(request: ExecutableRequest, signal: AbortSignal): Promise<void>;
   readonly recordTarget?: (target: StressSafetyTarget) => void;

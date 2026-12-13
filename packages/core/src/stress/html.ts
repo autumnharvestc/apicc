@@ -98,6 +98,21 @@ export function renderStressHtml(report: ReadableStressReport, comparison?: Stre
   ])}${table([t("完整性维度", "Integrity component"), t("完整", "Complete"), t("原因", "Reasons")], Object.entries(report.completeness).map(([key, p]) => [code(key), yesNo(p.complete), p.reasons.length ? p.reasons.map(code).join(" · ") : t("无", "None")]))}` : `${note("历史记录未采集 F6 迭代/负载/三维完整性，不能由旧 passed 或 incomplete=false 推断完整。", "Historical reports did not collect F6 iteration/load/integrity metrics. Legacy passed or incomplete=false does not prove completeness.")}<p>${t(`旧版不完整标记：${report.incomplete === undefined ? "未记录" : report.incomplete}`, `Legacy incomplete flag: ${report.incomplete === undefined ? "not recorded" : report.incomplete}`)}</p>${table([t("用例行", "Case rows"), t("通过", "Passed"), t("失败", "Failed")], [[String(report.totalRequests), String(report.ok), String(report.failed)]])}`}
   ${report.verdict?.violations.length ? `${heading("阈值与完整性结论", "Threshold and integrity violations")}${table([t("指标", "Metric"), t("实际", "Actual"), t("阈值", "Expected")], report.verdict.violations.map(v => [code(v.metric), v.metric.endsWith("Rate") ? percent(v.actual) : v.metric === "p95" ? ms(v.actual) : num(v.actual), v.metric.endsWith("Rate") ? percent(v.expected) : v.metric === "p95" ? ms(v.expected) : num(v.expected)]))}` : ""}`);
   if (v2) {
+    const load = report.load;
+    const reasons = {
+      "iteration-budget": t("达到迭代上限", "Iteration limit reached"), duration: t("达到计划时长", "Duration reached"),
+      user: t("手动停止", "Stopped by user"), "root-abort": t("任务取消", "Cancelled"),
+      "drain-timeout": t("排空超时", "Drain timeout"), "setup-failed": t("准备失败", "Setup failed"),
+      "execution-failed": t("执行失败", "Execution failed"),
+    };
+    const early = load.stopReason === "iteration-budget" && load.plannedDurationMs !== null && load.measurementDurationMs < load.plannedDurationMs;
+    add("activity", "实际发压", "Observed load", pair([
+      [t("结束原因", "Stop reason"), load.stopReason ? reasons[load.stopReason] : notCollected()],
+      [t("发压时长", "Launch window"), ms(load.measurementDurationMs)],
+      [t("计划时长", "Planned duration"), load.plannedDurationMs === null ? na() : ms(load.plannedDurationMs)],
+      [t("活跃用户峰值", "Peak active VUs"), load.peakActiveVus === undefined ? notCollected() : String(load.peakActiveVus)],
+      [t("在途请求峰值", "Peak in-flight requests"), load.peakInFlightRequests === undefined ? notCollected() : String(load.peakInFlightRequests)],
+    ]) + (early ? note("迭代上限触发，发压提前结束，未覆盖完整计划时长。", "The iteration limit ended the run early. The planned duration was not covered.") : ""));
     const notices = stressArrivalWindowNotices(report);
     if (notices.length) add("arrival", "到达率窗口资格", "Arrival window qualification", notices.map(n => `<p>${t(n.code === "quantization" ? "计划槽少于20个，量化/样本不足；本窗口不能验证5%的启动率精度。" : "窗口不完整、已丢弃或饱和；本窗口不能验证5%的启动率精度。", n.message)}</p>`).join(""));
   }

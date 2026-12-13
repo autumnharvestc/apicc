@@ -152,8 +152,14 @@ describe("stress plans", () => {
     if (request.protocol !== "http") throw new Error("fixture HTTP");
     request.baseUrl = "https://denied.test";
     project.environments[0]!.baseUrls[project.collections[0]!.id] = "https://selected.test";
-    const compiled = compileStressPlan(createProjectSnapshot(project), StressPlanSchema.parse({ ...rawPlan(), environmentId: project.environments[0]!.id,
+    const compile = () => compileStressPlan(createProjectSnapshot(project), StressPlanSchema.parse({ ...rawPlan(), environmentId: project.environments[0]!.id,
       maxVus: 2, load: { kind: "constant-vus", vus: 2 } }));
+    expect(compile).toThrow(/denied/);
+    project.environments[0]!.baseUrls[project.collections[0]!.id] = "https://denied.test";
+    request.baseUrl = "";
+    expect(compile).toThrow(/denied/);
+    request.baseUrl = "https://selected.test";
+    const compiled = compile();
     expect(compiled.schedule.requested).toEqual({ maxRequestConcurrency: null, maxRps: null });
     expect(compiled.schedule.effective).toEqual({ maxRequestConcurrency: 1, maxRps: 5 });
   });

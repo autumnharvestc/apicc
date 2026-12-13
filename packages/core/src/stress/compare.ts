@@ -34,7 +34,8 @@ export function compareStressReports(base: ReadableStressReport, candidate: Read
   const mismatches: StressComparison["mismatches"] = [], notices: StressComparison["notices"] = ["environment-definition-not-compared"];
   if (!base.projectId || !candidate.projectId) mismatches.push("project-identity");
   if (base.definitionRevision !== candidate.definitionRevision) notices.push("revision-changed");
-  if (base.incomplete || candidate.incomplete || [base, candidate].some((r) => isStressReportV2(r) && Object.values(r.completeness).some((p) => !p.complete))) notices.push("incomplete-run");
+  if ([base, candidate].some(r => r.incomplete || (isStressReportV2(r) &&
+    (Object.values(r.completeness).some(p => !p.complete) || ["aborted", "no-data", "incomplete"].includes(r.verdict.status))))) notices.push("incomplete-run");
   if (isStressReportV2(base) && isStressReportV2(candidate)) {
     const loadConfig = (r: StressReportV2) => ({ load: r.plan.load, maxVus: r.plan.maxVus, termination: r.plan.termination,
       warmupMs: r.plan.warmupMs, thinkTimeMs: r.plan.thinkTimeMs, pacingMs: r.plan.pacingMs, gracefulStopMs: r.plan.gracefulStopMs,
@@ -52,7 +53,7 @@ export function compareStressReports(base: ReadableStressReport, candidate: Read
     if (base.connectionMode !== candidate.connectionMode) mismatches.push("connection");
   }
   const a = values(base), b = values(candidate);
-  return { directlyComparable: mismatches.length === 0, mismatches, notices, metrics: {
+  return { directlyComparable: mismatches.length === 0 && !notices.includes("incomplete-run"), mismatches, notices, metrics: {
     rps: difference(a.rps, b.rps), p95Ms: difference(a.p95Ms, b.p95Ms), errorRate: difference(a.errorRate, b.errorRate),
     iterationsCompleted: difference(a.iterationsCompleted, b.iterationsCompleted), iterationP95Ms: difference(a.iterationP95Ms, b.iterationP95Ms), dropped: difference(a.dropped, b.dropped) } };
 }
