@@ -4365,7 +4365,7 @@ describe("App 测试模块装配（M9-D）", () => {
 
 // —— M9-A1：环境管理新建环境后，调试环境选择器（editor.envs）同步刷新 ——
 describe("App 环境联动（M9-A1）", () => {
-  it("环境模块新建环境后，调试选择器可见该环境", async () => {
+  it("环境模块新建环境后，调试选择器可见该环境，压测计划可指定或跟随项目环境", async () => {
     const wrapper = await mountApp();
     await openLocalDir(wrapper);
     await flushPromises();
@@ -4409,7 +4409,16 @@ describe("App 环境联动（M9-A1）", () => {
 
     await wrapper.get('[data-testid="rail-test"]').trigger("click");
     await wrapper.get('[data-testid^="case-stress-"]').trigger("click");
-    await vi.waitFor(() => expect(wrapper.find(`[data-testid="stress-load-editor"] option[value="${prod.id}"]`).exists()).toBe(true));
+    const selectPlanEnv = () => wrapper.get<HTMLSelectElement>('[data-testid="stress-plan-environment"]');
+    await vi.waitFor(() => expect(selectPlanEnv().element.value).toBe(prod.id));
+    expect(selectPlanEnv().element.selectedOptions[0]?.text).toBe("prod");
+
+    const stress = wrapper.getComponent(StressPanel).props("stress");
+    await selectPlanEnv().setValue("");
+    expect(stress.plan!.environmentId).toBeUndefined();
+    expect(selectPlanEnv().element.selectedOptions[0]?.text).toBe("跟随项目（prod）");
+    await selectPlanEnv().setValue(prod.id);
+    expect(stress.plan!.environmentId).toBe(prod.id);
   });
 });
 
