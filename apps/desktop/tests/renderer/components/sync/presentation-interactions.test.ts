@@ -16,6 +16,7 @@ it.each(['zh-CN', 'en'] as const)('distinguishes filtered history and retains ex
   try {
     expect(wrapper.get('p').text()).toBe(language === 'en' ? 'No matching history. Clear the search to show all records.' : '没有匹配的历史。清除搜索可查看全部记录。');
     await wrapper.setProps({ search: '' });
+    expect(wrapper.findAll('button')).toHaveLength(1);
     expect(wrapper.text()).toContain('Member'); expect(wrapper.find('details').attributes('open')).toBeUndefined();
     await wrapper.get('button').trigger('click'); expect(wrapper.emitted('rollback')).toBeUndefined();
     await wrapper.get('.sync-confirm').findAll('button')[1]!.trigger('click'); expect(wrapper.emitted('rollback')).toBeUndefined();

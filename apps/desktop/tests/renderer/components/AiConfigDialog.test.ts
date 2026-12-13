@@ -119,6 +119,17 @@ describe("AiConfigDialog safe settings contract (migrated existing coverage)", (
     expect(expectBody("ai-config-body").text()).toContain("凭据可用");
   });
 
+  it.each(['zh-CN','en'] as const)('keeps numeric guidance and units in %s', async locale => {
+    const { ai } = await mountSafeDialog({ locale });
+    for (const allowed of ['≤100', '≥1', '1–10', '100']) {
+      ai.settingsIssue = { code: 'out-of-range', field: 'timeoutMs', allowed };
+      await flushPromises();
+      const error = expectBody('ai-save-error').text();
+      expect(error).toContain(allowed);
+      expect(error).toMatch(/ms|毫秒/);
+    }
+  });
+
   it("validates required connection fields before sending a save", async () => {
     const { api, read } = await mountSafeDialog();
     const before = read();

@@ -2400,5 +2400,5 @@
     "search": "Search runs",
     "loading": "Loading run records…"
   },
-  "caseResults": {"failures":"Failed {failed} / {total}","row":"Data row {row}","sample":"Execution {row}","missing":"No readable report","loading":"Loading report","incomplete":"Incomplete","skipped":"Skipped","aborted":"Aborted"}
+  "caseResults": {"failures":"Failed checks ({failed})","row":"Data row {row}","sample":"Execution {row}","missing":"No readable report","loading":"Loading report","incomplete":"Incomplete","skipped":"Skipped","aborted":"Aborted"}
 }

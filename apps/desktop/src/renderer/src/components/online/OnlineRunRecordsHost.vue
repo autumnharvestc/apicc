@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { debugVerdict } from "../../execution/debugVerdict.js";
 import { computed, nextTick, onBeforeUnmount, provide, ref, watch } from "vue";
 import { InboxOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
@@ -41,7 +42,7 @@ const selectedKey = computed(() => selectedJob.value ? jobKey(selectedJob.value)
 function code(value?: string) {
   if (!value) return msg("notRecorded");
   if (value === "stress") return t("run.kindStress");
-  for (const ns of ["onlineExecution.states", "stress.workbench.verdict", "executionLabels"]) if (te(ns + "." + value)) return t(ns + "." + value);
+  for (const ns of ["onlineExecution.states", "stress.workbench.verdict", "executionLabels", "caseResults"]) if (te(ns + "." + value)) return t(ns + "." + value);
   return value;
 }
 function go(pane: OnlineRunPane, revealing = false) { workbench.value.revealingRecord = revealing; issue.value = ""; intent++; emit("update:pane", pane); }
@@ -107,7 +108,7 @@ const rows = computed(() => {
       tone:local || receipt.localReport ? "" : receipt.pending ? "accent" : "warn",
       elapsedMs:outputElapsed(local),
       verdict:local?.kind === "failure" || local?.kind === "stress-failure" ? "failed" : local?.kind === "stress" ? local.result.verdict.status :
-        local?.kind === "debug" ? (local.result.error || local.result.failureKind || local.result.run.failed ? "failed" : "passed") :
+        local?.kind === "debug" ? debugVerdict(local.result) :
         local ? (local.kind === "suite" ? local.result.suite?.verdict : local.result.verdict) : receipt.localReport?.verdict });
   }
   e.value.jobs.forEach(job => addJob(job));

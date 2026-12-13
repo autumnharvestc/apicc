@@ -48,6 +48,27 @@ describe('P3 report presentation', () => {
     await wrapper.setProps({ evidence: { ...evidence, identity: { ...evidence.identity, locator: { ...locator, scope: 'base' } } } });
     expect(scopeText()).toBe('Base');
   });
+  it('opens a collapsed workflow group before locating a failure', async () => {
+    const result = base();
+    result.workflow!.entries[0]!.status = 'failed';
+    const { wrapper } = await runView(result);
+    const details = wrapper.get('details.entry-section').element as HTMLDetailsElement;
+    details.open = false;
+    await wrapper.get('[data-testid="run-failure-w0"]').trigger('click');
+    await flushPromises();
+    expect(details.open).toBe(true);
+    expect(wrapper.get('tr.located').text()).toContain('支付节点');
+  });
+
+  it('distinguishes omitted request bytes from an empty body', async () => {
+    const evidence = proof(), i18n = language();
+    evidence.request = { protocol: 'http', url: preview('https://example.test'), headers: preview(''), body: { ...preview(''), omitted: true } };
+    const wrapper = mount(CaseEvidencePanel, { props: { evidence }, global: { plugins: [i18n] } });
+    expect(wrapper.get('[data-testid="request-body-omitted"]').text()).toBe(i18n.global.t('caseEvidence.unavailable'));
+    await wrapper.setProps({ evidence: { ...evidence, request: { ...evidence.request, body: preview('') } } });
+    expect(wrapper.find('[data-testid="request-body-omitted"]').exists()).toBe(false);
+  });
+
   it('shows logical and raw populations separately, readable workflow rows and live language changes', async () => {
     const { wrapper, i18n } = await runView(base());
     expect(wrapper.get('[data-testid="run-logical-summary"]').text()).toContain('共 1 条 · 通过 1 · 失败 0 · 跳过 0');

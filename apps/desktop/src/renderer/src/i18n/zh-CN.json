@@ -2400,5 +2400,5 @@
     "search": "搜索运行记录",
     "loading": "正在读取运行记录…"
   },
-  "caseResults": {"failures":"失败 {failed} / {total}","row":"数据行 {row}","sample":"执行 {row}","missing":"暂无可读报告","loading":"读取报告中","incomplete":"未完整执行","skipped":"已跳过","aborted":"已中止"}
+  "caseResults": {"failures":"失败证据 {failed} 条","row":"数据行 {row}","sample":"执行 {row}","missing":"暂无可读报告","loading":"读取报告中","incomplete":"未完整执行","skipped":"已跳过","aborted":"已中止"}
 }

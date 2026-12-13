@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { debugVerdict } from '../../src/renderer/src/execution/debugVerdict.js';
 import AssertionEditor from '../../src/renderer/src/components/AssertionEditor.vue';
 import TestView from '../../src/renderer/src/components/TestView.vue';
 import RunView from '../../src/renderer/src/components/RunView.vue';
@@ -14,6 +15,17 @@ beforeAll(() => {
 });
 const global = () => ({ plugins: [createI18nInstance().i18n] });
 const assertion = () => ({ id: 'assertion-a', target: 'status', op: 'eq', expected: '200' } as const);
+it.each([
+  [[true, false], 'failed'], [[false, true], 'failed'], [[true, true], 'passed'],
+  [['skip', 'skip'], 'skipped'], [[true, 'skip'], 'incomplete'], [['aborted'], 'aborted'], [[], 'incomplete'],
+] as const)('aggregates every execution outcome %j as %s', (rows, expected) => {
+  const outcomes = Array.from(rows as readonly unknown[], value => ({
+    passed: value === true, skipped: value === 'skip', failureKind: value === 'aborted' ? 'aborted' : undefined,
+  }));
+  expect(debugVerdict({ outcomes, run: { total: outcomes.length, passed: outcomes.filter(row => row.passed).length,
+    failed: 0, skipped: outcomes.filter(row => row.skipped).length } } as Parameters<typeof debugVerdict>[0])).toBe(expected);
+});
+
 it('offers only actions supported by the assertion runtime', () => {
   const view = mount(AssertionEditor, { props: { assertions: [assertion()] }, global: global() });
   expect(view.find('[data-testid="assert-enabled-0"]').exists()).toBe(false);
@@ -40,6 +52,7 @@ it('a later passing data row cannot overwrite an earlier failure for the same as
   expect(view.find('.assertion-diff').exists()).toBe(true);
   expect(view.text()).toContain('503');
   expect(view.text()).toContain('数据行 1');
+  expect(view.text()).toContain('失败证据 1 条');
 });
 it('a compact fingerprint expands to the complete revision', () => {
   const report = stressV2Report();

@@ -128,7 +128,7 @@ function remove(index: number) {
       <p v-if="descriptor(row)?.targets && !descriptor(row)!.targets!.includes(row.target)" role="alert" class="row-error">{{ t('testing.targetUnsupported') }}</p>
       <p v-if="row.op === 'regex'" class="hint">{{ t('testing.regexHint') }}</p>
       <details v-if="resultOf(row)?.failures.length" class="failed-rows" :open="resultOf(row)!.failures.length === 1">
-        <summary>{{ t("caseResults.failures", { failed: resultOf(row)!.failures.length, total: resultOf(row)!.total }) }}</summary>
+        <summary>{{ t("caseResults.failures", { failed: resultOf(row)!.failures.length }) }}</summary>
         <div v-for="(failure, sample) in resultOf(row)!.failures" :key="sample" class="assertion-diff">
           <strong v-if="failure.row != null">{{ t('caseResults.row', { row: failure.row + 1 }) }}</strong>
           <strong v-else-if="failure.sample != null && resultOf(row)!.total > 1">{{ t('caseResults.sample', { row: failure.sample }) }}</strong>

@@ -136,12 +136,16 @@ const displayTab = computed({
   get: () => tab.value === "evidence" && !firstOutcome.value ? "body" : tab.value,
   set: (value: string) => { tab.value = value; },
 });
-const terminalState = computed<"passed" | "failed" | "aborted" | null>(() => {
+const terminalState = computed<ReturnType<typeof debugVerdict> | null>(() => {
   if (legacyResult.value) return legacyResult.value.outcome.passed ? "passed" : "failed";
   const result = debugResult.value;
   if (!result) return null;
-  const verdict = debugVerdict(result);
-  return verdict === "skipped" || verdict === "incomplete" ? null : verdict;
+  return debugVerdict(result);
+});
+const terminalLabel = computed(() => {
+  const verdict = terminalState.value;
+  if (verdict === "skipped" || verdict === "incomplete") return t(`caseResults.${verdict}`);
+  return verdict ? t(`debugLoop.${verdict}`) : t("debugLoop.unknown");
 });
 const terminalError = computed(() => {
   const kind = debugResult.value?.failureKind;
@@ -153,7 +157,7 @@ const compactStatus = computed(() => {
   if (props.sending) return t(props.result ? "responseWorkbench.previous" : "editor.sending");
   if (terminalState.value === "aborted") return t("debugLoop.aborted");
   if (visibleError.value) return visibleError.value;
-  if (terminalState.value) return t(`debugLoop.${terminalState.value}`);
+  if (terminalState.value) return terminalLabel.value;
   if (!props.result) return t("responseWorkbench.noResult");
   return status.value === null ? t("responseWorkbench.noHttpStatus") : "";
 });
@@ -400,7 +404,7 @@ function prettyXml(source: string): string | null {
         <span v-else-if="result" class="notes">{{ t("responseWorkbench.noHttpStatus") }}</span>
         <span v-if="result" class="metric" data-testid="response-time"><span class="metric-label">{{ t("response.time") }}</span><span class="metric-value">{{ responseTimeLabel }}</span></span>
         <span v-if="result" class="metric" :title="bodyBytes === null ? undefined : `${bodyBytes} B`" data-testid="response-size"><span class="metric-label">{{ t("responseWorkbench.size") }}</span><span class="metric-value">{{ bodySize }}</span></span>
-        <span v-if="firstOutcome || debugResult" class="status-pill" :class="outcomeTone" data-testid="response-outcome">{{ terminalState ? t(`debugLoop.${terminalState}`) : t("debugLoop.unknown") }}</span>
+        <span v-if="firstOutcome || debugResult" class="status-pill" :class="outcomeTone" data-testid="response-outcome">{{ terminalLabel }}</span>
         <span v-if="firstOutcome" class="response-case-name" :title="caseName" data-testid="response-case-name">{{ caseName }}</span>
         <button v-if="debugResult && exchanges.length > 1" type="button" class="summary-button" data-testid="exchange-select-label" @click="tab = 'exchanges'">{{ t("debugLoop.exchanges") }} {{ exchangeOrder ?? selectedExchange?.order }}</button>
         </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { debugVerdict } from "../../execution/debugVerdict.js";
 import { computed, ref, watch } from "vue";
 import { LoadingOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
@@ -88,13 +89,13 @@ function analyzeReport() {
     isCurrent: () => selectionKey.value === key && (local.value ?? report.value) === displayed && JSON.stringify(props.execution.context) === sourceKey });
 }
 watch(selectionKey, () => { raw.value = false; reportExpanded.value = false; });
-function label(code: string | undefined) { if (!code) return t('onlineExecution.notCollected'); if(code==='local-run-cancelled')return t('runRecords.cancelledLocal'); if(code==='stress')return t('run.kindStress'); if(te(`stress.workbench.verdict.${code}`))return t(`stress.workbench.verdict.${code}`);if (code === 'expired') return t('onlineExecution.expiredArchive'); const key = `onlineExecution.states.${code}`; const reason = `onlineExecution.reasons.${code}`; const refusal = `startRejectionLabels.${code}`; return te(key) ? t(key) : te(reason) ? t(reason) : te(refusal) ? t(refusal) : te(`stressFinal.codes.${code}`)?t(`stressFinal.codes.${code}`):code; }
+function label(code: string | undefined) { if (!code) return t('onlineExecution.notCollected'); if(code==='local-run-cancelled')return t('runRecords.cancelledLocal'); if (te('caseResults.'+code)) return t('caseResults.'+code); if(code==='stress')return t('run.kindStress'); if(te(`stress.workbench.verdict.${code}`))return t(`stress.workbench.verdict.${code}`);if (code === 'expired') return t('onlineExecution.expiredArchive'); const key = `onlineExecution.states.${code}`; const reason = `onlineExecution.reasons.${code}`; const refusal = `startRejectionLabels.${code}`; return te(key) ? t(key) : te(reason) ? t(reason) : te(refusal) ? t(refusal) : te(`stressFinal.codes.${code}`)?t(`stressFinal.codes.${code}`):code; }
 function capacityReason(reason:string){const key=`stressPresentation.waiting.${reason.startsWith('stress.')?reason.slice(7):''}`;return te(key)?t(key):te(`stressFinal.codes.${reason}`)?t(`stressFinal.codes.${reason}`):reason;}
 function capacityValue(dimension:string,value:number){return dimension==='maxRps'?`${value} ${t('stressPresentation.rpsUnit')}`:dimension==='metricMemoryBytes'?`${Number((value/1048576).toFixed(2))} MiB`:`${value} ${dimension==='processes'?t('stressPresentation.processUnit'):dimension==='requestConcurrency'?t('stressPresentation.requestUnit'):dimension==='jobs'?t('stressPresentation.jobs'):'VU'}`;}
 const logicalVerdict = computed(() => {
   if (report.value) return label(report.value.verdict);
   const value = output.value; if (!value) return label(undefined);
-  if (value.kind === 'debug') return label(value.result.error || value.result.failureKind || value.result.run.failed > 0 ? 'failed' : 'passed');
+  if (value.kind === 'debug') return label(debugVerdict(value.result));
   if (value.kind === 'workflow') return label(value.result.verdict ?? (value.result.failed > 0 ? 'failed' : 'passed'));
   if (value.kind === 'stress') return label(value.result.verdict.status);
   if (value.kind === 'stress-failure') return label('failed');
@@ -128,7 +129,7 @@ const verdictCode = (job: OnlineJob | undefined) => job && isFullOnlineJob(job) 
 const logicalVerdictCode = computed(() => {
   if (report.value) return report.value.verdict;
   const value = output.value; if (!value) return undefined;
-  if (value.kind === "debug") return value.result.error || value.result.failureKind || value.result.run.failed > 0 ? "failed" : "passed";
+  if (value.kind === "debug") return debugVerdict(value.result);
   if (value.kind === "workflow") return value.result.verdict ?? (value.result.failed > 0 ? "failed" : "passed");
   if (value.kind === "stress") return value.result.verdict.status;
   if (value.kind === "stress-failure") return "failed";
