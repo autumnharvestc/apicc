@@ -40,9 +40,9 @@ class ArtifactConcurrencyTest extends ArtifactHttpFixture {
     void publicationCommitRechecksAfterActualPolicyGateWait(String change)throws Exception {
         var f=fixture();var candidate=preview(f,f.owner(),documentRequest(f));String platform=login("admin","admin-pass-2026");long accountRevision=users.stateRevision(Long.parseLong(f.owner().id()));
         var held=new CountDownLatch(1);var release=new CountDownLatch(1);
-        try(var pool=Executors.newFixedThreadPool(2)){
+        try(var gate=new PolicyGateWait(jdbc);var pool=Executors.newFixedThreadPool(2)){
             var blocker=pool.submit(()->new TransactionTemplate(transactions).execute(tx->{
-                jdbc.queryForObject("SELECT id FROM collaboration_policy_gate WHERE id=1 FOR UPDATE",Long.class);held.countDown();
+                gate.hold();held.countDown();
                 try{
                     if(!release.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Publication SQL barrier timed out");
                     // The real mutation joins the holder; its commit also releases the gate.
@@ -50,9 +50,8 @@ class ArtifactConcurrencyTest extends ArtifactHttpFixture {
                 }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new RuntimeException(interrupted);}
                 catch(Exception failure){throw new RuntimeException(failure);}return null;
             }));
-            assertTrue(held.await(5,TimeUnit.SECONDS));var writer=pool.submit(()->request(f.owner().token(),post(collaboration(f)+"/publications"),confirmation(candidate,UUID.randomUUID().toString())).andReturn().getResponse());
-            boolean blocked=false;long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);while(System.nanoTime()<deadline){if(jdbc.queryForObject("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID IS NOT NULL",Integer.class)>0){blocked=true;break;}Thread.sleep(10);}
-            try{assertTrue(blocked,"confirm reached actual blocked policy SQL");if(change.equals("deadline"))artifactTime.advance(60001);}finally{release.countDown();}
+            assertTrue(held.await(5,TimeUnit.SECONDS));var writer=pool.submit(()->gate.write(()->request(f.owner().token(),post(collaboration(f)+"/publications"),confirmation(candidate,UUID.randomUUID().toString())).andReturn().getResponse()));
+            try{assertTrue(gate.awaitBlockedWriter(),"confirm reached actual blocked policy SQL");if(change.equals("deadline"))artifactTime.advance(60001);}finally{release.countDown();}
             blocker.get(5,TimeUnit.SECONDS);
             if(change.equals("disabled"))assertTrue(users.findById(Long.parseLong(f.owner().id())).orElseThrow().disabled(),"holder committed real account revocation before confirm can acquire its gate");
             var response=writer.get(5,TimeUnit.SECONDS);var result=json.readTree(response.getContentAsByteArray());

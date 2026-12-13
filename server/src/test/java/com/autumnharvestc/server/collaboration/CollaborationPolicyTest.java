@@ -396,17 +396,15 @@ class CollaborationPolicyTest extends CollaborationApiFixture {
     @org.springframework.beans.factory.annotation.Autowired org.springframework.transaction.PlatformTransactionManager policyTransactions;
     @Test void policyWriteRechecksAuthorityAfterItsPolicyGateWait()throws Exception {
         var f=writeControl();var locked=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
-        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try(var gate=new PolicyGateWait(jdbc);var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
             var blocker=pool.submit(()->new org.springframework.transaction.support.TransactionTemplate(policyTransactions).execute(tx->{
-                jdbc.queryForObject("SELECT id FROM collaboration_policy_gate WHERE id=1 FOR UPDATE",Long.class);locked.countDown();
+                gate.hold();locked.countDown();
                 try{if(!release.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("Policy lock barrier timed out");acl(f,f.projectAdmin(),"NONE",1);}
                 catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new RuntimeException(interrupted);}catch(Exception failure){throw new RuntimeException(failure);}return null;
             }));
             assertTrue(locked.await(5,java.util.concurrent.TimeUnit.SECONDS),"real policy gate held");
-            var writer=pool.submit(()->request(f.projectAdmin().token(),put(f.scope(true)+"/collaboration/policy"),patch(1,Map.of("maxProjectVersions",800))).andReturn().getResponse().getStatus());
-            boolean blocked=false;long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-            while(System.nanoTime()<deadline) {if(jdbc.queryForObject("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID IS NOT NULL",Integer.class)>0){blocked=true;break;}Thread.sleep(10);}
-            try{assertTrue(blocked,"HTTP writer reached actual blocked policy gate SQL");}finally{release.countDown();}
+            var writer=pool.submit(()->gate.write(()->request(f.projectAdmin().token(),put(f.scope(true)+"/collaboration/policy"),patch(1,Map.of("maxProjectVersions",800))).andReturn().getResponse().getStatus()));
+            try{assertTrue(gate.awaitBlockedWriter(),"HTTP writer reached actual blocked policy gate SQL");}finally{release.countDown();}
             blocker.get(5,java.util.concurrent.TimeUnit.SECONDS);int response=writer.get(5,java.util.concurrent.TimeUnit.SECONDS);
             assertAll(()->assertEquals(403,response,"revocation after wait is authoritative"),()->assertEquals(1,revision(f)),
                 ()->assertEquals(900,row(read(f.owner(),f.scope(true)),"maxProjectVersions").path("local").asLong(-1)));
@@ -465,19 +463,17 @@ class CollaborationPolicyTest extends CollaborationApiFixture {
             if(user.path("id").asText().equals(f.admin().id()))accountRevision=user.path("revision").asLong(-1);
         assertTrue(accountRevision>=0,"real current account revision");long expectedAccountRevision=accountRevision;
         var locked=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
-        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try(var gate=new PolicyGateWait(jdbc);var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
             var blocker=pool.submit(()->new org.springframework.transaction.support.TransactionTemplate(policyTransactions).execute(tx->{
-                jdbc.queryForObject("SELECT id FROM collaboration_policy_gate WHERE id=1 FOR UPDATE",Long.class);locked.countDown();
+                gate.hold();locked.countDown();
                 try{
                     if(!release.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("Policy account barrier timed out");
                     request(platform,post("/api/v1/admin/users/"+f.admin().id()+"/disable"),Map.of("expectedRevision",expectedAccountRevision)).andExpect(status().isNoContent());
                 }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new RuntimeException(interrupted);}catch(Exception failure){throw new RuntimeException(failure);}return null;
             }));
             assertTrue(locked.await(5,java.util.concurrent.TimeUnit.SECONDS));
-            var writer=pool.submit(()->request(f.admin().token(),put(target+"/collaboration/policy"),patch(1,Map.of("maxProjectVersions",800))).andReturn().getResponse());
-            boolean blocked=false;long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-            while(System.nanoTime()<deadline){if(jdbc.queryForObject("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID IS NOT NULL",Integer.class)>0){blocked=true;break;}Thread.sleep(10);}
-            try{assertTrue(blocked,"authenticated writer reached real policy gate SQL wait");}finally{release.countDown();}
+            var writer=pool.submit(()->gate.write(()->request(f.admin().token(),put(target+"/collaboration/policy"),patch(1,Map.of("maxProjectVersions",800))).andReturn().getResponse()));
+            try{assertTrue(gate.awaitBlockedWriter(),"authenticated writer reached real policy gate SQL wait");}finally{release.countDown();}
             blocker.get(5,java.util.concurrent.TimeUnit.SECONDS);
             assertTrue(users.findById(Long.parseLong(f.admin().id())).orElseThrow().disabled(),"holder committed account revocation before writer acquires policy gate");
             var response=writer.get(5,java.util.concurrent.TimeUnit.SECONDS);var result=json.readTree(response.getContentAsByteArray());var after=read(f.owner(),target);
