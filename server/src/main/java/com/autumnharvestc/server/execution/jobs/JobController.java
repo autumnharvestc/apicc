@@ -19,6 +19,21 @@ public class JobController {
         inputValidator.requireValid(body.get("target"),body.get("runConfig"));
         return jobs.submit(caller,ws,project,decode(body,JobDtos.Submit.class));
     }
+    @PostMapping("/workspaces/{ws}/projects/{project}/stress-batches") @ResponseStatus(HttpStatus.CREATED)
+    public List<Map<String,Object>> stressBatch(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,
+            @PathVariable String ws,@PathVariable String project,@RequestBody JsonNode body) {
+        if(!body.isArray() || body.size()<2 || body.size()>8) JobService.bad("多机压测需要 2 到 8 个代理");
+        var parts=new ArrayList<JobDtos.Submit>();
+        for (var item:body) {
+            inputValidator.requireValid(item.get("target"),item.get("runConfig"));
+            parts.add(decode(item,JobDtos.Submit.class));
+        }
+        return jobs.submitBatch(caller,ws,project,parts);
+    }
+    @GetMapping("/jobs/{job}/stress-batch")
+    public List<Map<String,Object>> batch(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,@PathVariable String job) {
+        return jobs.batch(caller,job);
+    }
     @GetMapping("/workspaces/{ws}/projects/{project}/jobs")
     public List<Map<String,Object>> list(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,
         @PathVariable String ws,@PathVariable String project,

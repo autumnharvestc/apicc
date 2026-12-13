@@ -49,7 +49,37 @@ public class JobService implements AssignedMaterialAuthorizer {
     }
     public OffsetDateTime now() { return OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC); }
     public Map<String,Object> submit(UserAccount caller,String ws,String project,JobDtos.Submit request){
+        if(request!=null && request.target()!=null && request.target().path("plan").has("partition"))
+            bad("分片只能作为完整的多机压测提交");
         return submit(caller,ws,project,request,null,null);
+    }
+
+    /** All admissions, reservations and intent bindings commit together. Agent wakeups run after commit. */
+    public List<Map<String,Object>> submitBatch(UserAccount caller,String ws,String project,List<JobDtos.Submit> parts){
+        // requireExecution locks the project. Take every agent lock before the shared policy lock,
+        // even when the confirmed partition order is the reverse of the database IDs.
+        agents.requireExecution(caller,ws,project);
+        if(parts==null || parts.size()<2 || parts.size()>8) bad("多机压测需要 2 到 8 个代理");
+        parts.forEach(this::validate);
+        parts.stream().mapToLong(part -> id(part.agentId())).distinct().sorted().forEach(agent -> nodes.require(agent,true));
+        configs.lockPolicyVersion();
+        StressBatch.validate(parts,configs.policyForProject(id(ws),id(project)));
+        var results=new ArrayList<Map<String,Object>>();
+        for(var item:parts) results.add(submit(caller,ws,project,item,null,null));
+        var root=id((String)results.getFirst().get("jobId"));
+        for(var row:results){
+            long current=id((String)row.get("jobId"));
+            jdbc.update("UPDATE execution_jobs SET stress_batch_root=? WHERE id=? AND stress_batch_root IS NULL",root,current);
+        }
+        return results;
+    }
+    private List<Long> batchIds(long job) {
+        return jdbc.queryForList("SELECT id FROM execution_jobs WHERE stress_batch_root=(SELECT stress_batch_root FROM execution_jobs WHERE id=?) ORDER BY agent_id",Long.class,job);
+    }
+    public List<Map<String,Object>> batch(UserAccount caller,String job){
+        var status=repo.status(id(job));
+        agents.requireCapability(caller,String.valueOf(status.workspace()),String.valueOf(status.project()),Capability.HISTORY_READ);
+        return batchIds(status.id()).stream().map(key -> view(repo.status(key),caller)).toList();
     }
     /** Internal scheduling admission only. No HTTP DTO exposes source identity or the absolute deadline. */
     @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
@@ -123,9 +153,32 @@ public class JobService implements AssignedMaterialAuthorizer {
         Long before = beforeJobId == null ? null : id(beforeJobId);
         return repo.statuses(id(project), limit, before).stream().map(status->view(status,caller)).toList();
     }
-    public Map<String,Object> cancel(UserAccount caller,String job){var j=repo.require(id(job),false);agents.requireExecution(caller,String.valueOf(j.workspace()),String.valueOf(j.project()));nodes.require(j.agent(),true);j=repo.require(j.id(),true);
-        if(!agents.canCancel(caller,String.valueOf(j.workspace()),String.valueOf(j.project()),j.user()))throw error(FORBIDDEN,"forbidden","仅提交者本人或有效项目 OWNER/ADMIN 可取消任务");
-        if(j.state().equals("queued")){end(j,Map.of("verdict","cancelled","executionReleased",true,"evidenceComplete",true,"reasonCode","cancelled-before-assignment"),null,null,true);}else if(!j.state().equals("ended")){repo.requestCancel(j);var command=identity(j,"cancel-"+j.execution(),"cancel");command.put("reason","用户已申请取消");repo.outbox(j.agent(),j.id(),j.execution(),"cancel",(String)command.get("messageId"),command);}wake(j.agent());return view(repo.status(j.id()),caller,true);}
+    public Map<String,Object> cancel(UserAccount caller,String job){
+        var j=repo.require(id(job),false);
+        var ws=String.valueOf(j.workspace()); var project=String.valueOf(j.project());
+        agents.requireExecution(caller,ws,project);
+        if(!agents.canCancel(caller,ws,project,j.user()))throw error(FORBIDDEN,"forbidden","仅提交者本人或有效项目 OWNER/ADMIN 可取消任务");
+        var ids=j.task().path("target").path("plan").has("partition") ? batchIds(j.id()) : List.of(j.id());
+        if(ids.isEmpty())throw error(CONFLICT,"stress_batch_missing","缺少多机任务关联");
+        for(long key:ids) {
+            var part=repo.require(key,false);
+            if(part.project()!=j.project() || part.user()!=j.user() || part.workspace()!=j.workspace()) bad("压测分片归属不一致");
+            nodes.require(part.agent(),true);
+            requestStop(repo.require(key,true));
+        }
+        return view(repo.status(j.id()),caller,true);
+    }
+    private void requestStop(JobRepo.Job j) {
+        if(j.state().equals("queued")){
+            end(j,Map.of("verdict","cancelled","executionReleased",true,"evidenceComplete",true,"reasonCode","cancelled-before-assignment"),null,null,true);
+        } else if(!j.state().equals("ended") && j.cancelState().equals("none")){
+            repo.requestCancel(j);
+            var command=identity(j,"cancel-"+j.execution(),"cancel");
+            command.put("reason","用户已申请取消");
+            repo.outbox(j.agent(),j.id(),j.execution(),"cancel",(String)command.get("messageId"),command);
+        }
+        wake(j.agent());
+    }
     /** Data authority for snapshots/materials. Stopping intake does not revoke an existing assignment. */
     public JobRepo.Job lockAssignment(long agent,long job,long execution,boolean currentExecutionRights){
         return lockAssignment(agent,job,execution,currentExecutionRights,false);
