@@ -97,6 +97,8 @@ it('separates actual peaks, caps, early stop and unmeasured historic samples', (
     expect(view.get('[data-testid="stress-metric-cards"]').text()).toContain('在途请求峰值 1');
     expect(view.get('[data-testid="stress-stop-summary"]').text()).toContain('未覆盖完整计划时长');
     expect(view.get('[data-testid="stress-stop-summary"]').text()).toContain('30000');
+    const summary = view.get('[data-testid="stress-conclusion"]').text();
+    for (const text of ['目标 1 VU', '用户上限 10 VU', '请求并发上限 1']) expect(summary).toContain(text);
     expect(view.get('.report-heading .times').text()).toContain('UTC');
     expect(view.find('[data-testid="stress-nodes"]').exists()).toBe(false);
   } finally { view.unmount(); }
@@ -106,4 +108,13 @@ it('separates actual peaks, caps, early stop and unmeasured historic samples', (
   const legacy = mount(StressReportView, { props: { report: old }, global: { plugins: [i18n] } });
   try { expect(legacy.get('[data-testid="stress-metric-cards"]').text()).toContain('在途请求峰值 未采集'); }
   finally { legacy.unmount(); }
+});
+
+it('shows arrival rate and starts apart from HTTP throughput in the conclusion', () => {
+  const report = stressV2Report();
+  report.plan.load = { kind: 'constant-arrival', rate: 2 };
+  report.load.actualStartRate = { availability: 'available', value: 1.5 };
+  const view = mount(StressReportView, { props: { report }, global: { plugins: [language()] } });
+  const summary = view.get('[data-testid="stress-conclusion"]').text();
+  for (const text of ['目标 2 迭代/秒', '实际启动 1.5 迭代/秒', '请求/秒']) expect(summary).toContain(text);
 });

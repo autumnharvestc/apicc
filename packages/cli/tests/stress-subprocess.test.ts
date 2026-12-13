@@ -290,6 +290,8 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
       expect(result.code, result.stderr).toBe(0);
       const report = readLastReport(dir);
       expect(report.formatVersion).toBe(2); expect(report.iterations).toMatchObject({ planned: 3, started: 3, completed: 3, dropped: 0 });
+      // Both workers share the coordinator's single request permit.
+      expect(report.load).toMatchObject({ peakActiveVus: 2, peakInFlightRequests: 1, stopReason: "iteration-budget" });
       expect(report.requests).toMatchObject({ started: 3, completed: 3, eligibleCompleted: 3, failed: 0 });
       expect(report.latency).toMatchObject({ availability: "available" });
       expect(report.verdict).toMatchObject({ passed: true });

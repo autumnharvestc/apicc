@@ -258,6 +258,14 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
           <span v-if="card.note" class="metric-note">{{ card.note }}</span>
         </div>
       </div>
+      <div v-if="v2" class="load-summary" data-testid="stress-load-facts">
+        <span v-if="v2.plan.load.kind === 'constant-vus'">{{ t("stressTrust.target") }} {{ v2.plan.load.vus }} VU</span>
+        <span v-else-if="v2.plan.load.kind === 'constant-arrival'">{{ t("stressTrust.target") }} {{ v2.plan.load.rate }} {{ t("stressTrust.iterUnit") }}</span>
+        <span v-else>{{ t("stressTrust.stageCount", { n: v2.plan.load.stages.length }) }}</span>
+        <span v-if="arrivalApplicable">{{ t("stressTrust.starts") }} {{ metric(v2.load.actualStartRate) }}{{ v2.load.actualStartRate?.availability === 'available' ? ' ' + t("stressTrust.iterUnit") : '' }}</span>
+        <span>{{ t("stressTrust.vuCap") }} {{ v2.load.maxVus }} VU</span>
+        <span>{{ t("stressTrust.requestCap") }} {{ v2.load.maxRequestConcurrency }}</span>
+      </div>
       <div v-if="v2" class="stop-summary" data-testid="stress-stop-summary">
         <span>{{ t("stressTrust.stopReason") }} · <strong>{{ v2.load.stopReason ? t("stressTrust." + v2.load.stopReason) : t("stress.workbench.notCollected") }}</strong></span>
         <span>{{ t("stress.workbench.measurement") }} {{ fmtValue(v2.load.measurementDurationMs) }} ms</span>
@@ -471,7 +479,8 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 .verdict[data-verdict="incomplete"], .verdict[data-verdict="no-data"] { background: var(--warn-weak); border-color: var(--warn-border); color: var(--warn); }
 .stress-report { container-type:inline-size; }
 .coverage-warning { background:var(--warn-weak); color:var(--warn); border-radius:5px; padding:2px 6px; }
-.stop-summary { display:flex; flex-wrap:wrap; gap:6px 18px; margin:12px 0; }
+.load-summary, .stop-summary { display:flex; flex-wrap:wrap; gap:6px 18px; margin:10px 0; }
+.load-summary { color:var(--text-muted); }
 .metric-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:12px; }
 @container (min-width: 1000px) { .metric-cards {grid-template-columns:repeat(6,minmax(0,1fr));} }
 @container (max-width: 500px) { .metric-cards {grid-template-columns:repeat(2,minmax(0,1fr));} }
