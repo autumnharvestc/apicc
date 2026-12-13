@@ -1,0 +1,38 @@
+import { stressLoadMessages } from "./stressLoadMessages.js";
+
+export const stressTransferMessages = {
+  "zh-CN": {
+    ...stressLoadMessages["zh-CN"],
+    import: "导入计划", export: "导出计划", exportHint: "选中已保存的计划后导出", select: "请选择",
+    importPreview: "预览导入计划", exportPreview: "预览导出计划", download: "下载计划文件",
+    local: "本地", online: "在线", destination: "导入到", saveAs: "另存为新计划", save: "另存为", close: "取消",
+    scope: "文件只含计划配置、名称和目标引用。环境、数据内容、工作流输入值、凭据和执行授权均不随计划迁移。",
+    review: "请核对目标并重新选择环境。运行前请在计划设置中补齐工作流输入，重新确认授权。",
+    omitted: "已排除 {n} 项输入", target: "压测目标", weight: "权重 {n}", mapping: "输出映射",
+    global: "跨 VU 逐次分配", "per-vu": "每个 VU 固定一行", stop: "耗尽停止", cycle: "循环复用",
+    "vu-round-robin": "各 VU 从首行轮转", "node-selection": "工作流节点选取数据", file: "数据文件在执行前核对",
+    collision: "已有同名计划，请改名后另存。原计划将保留。", missing: "目标缺失或不唯一，请重新选择相同类型的目标。",
+    duplicate: "多个场景指向同一目标，请选择不同目标。", unbound: "请为各用例绑定非空数据集或数据文件，或改选其他用例。",
+    invalid: "无法读取该计划。请选择由 APIcc 导出的有效计划文件（最大 1 MiB）。",
+    failed: "未能导入。请检查项目权限和版本后重试。", stale: "项目或计划已更新，请重新预览。",
+    failedExport: "无法导出。请检查计划配置和文件大小（最大 1 MiB）。",
+    draft: "请先保存或取消当前计划的修改。", unknown: "原目标不可用", saving: "保存中…",
+  },
+  en: {
+    ...stressLoadMessages.en,
+    import: "Import plan", export: "Export plan", exportHint: "Select a saved plan to export", select: "Choose…",
+    importPreview: "Preview plan import", exportPreview: "Preview plan export", download: "Download plan file",
+    local: "Local", online: "Online", destination: "Import into", saveAs: "Save as new plan", save: "Save as", close: "Cancel",
+    scope: "Only plan settings, names and target references are transferred. Environments, data rows, workflow input values, credentials and execution approvals are excluded.",
+    review: "Check each target and select an environment. Restore any workflow inputs in the plan editor and confirm authorization before running.",
+    omitted: "Excluded inputs ({n})", target: "Stress target", weight: "Weight {n}", mapping: "Output mappings",
+    global: "Sequential across VUs", "per-vu": "Fixed row per VU", stop: "Stop on exhaustion", cycle: "Cycle rows",
+    "vu-round-robin": "Each VU cycles from row one", "node-selection": "Workflow node selection", file: "File checked before execution",
+    collision: "A plan with this name exists. Enter a different name to keep both.", missing: "A target is missing or ambiguous. Select another target of the same type.",
+    duplicate: "Choose a different target for each scenario.", unbound: "Bind a nonempty dataset or file to each case, or select different cases.",
+    invalid: "Unable to read the plan. Select a valid plan exported by APIcc (up to 1 MiB).",
+    failed: "Import failed. Check project permissions and version, then retry.", stale: "Project or plan changed. Open a new preview.",
+    failedExport: "Unable to export. Check the plan and file size (up to 1 MiB).",
+    draft: "Save or cancel your plan edits first.", unknown: "Original target unavailable", saving: "Saving…",
+  },
+};

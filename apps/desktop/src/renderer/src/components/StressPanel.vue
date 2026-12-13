@@ -14,6 +14,7 @@ import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import { createStressFormDefaults, type createStressStore } from "../stores/stress.js";
 import StressReportView from "./StressReportView.vue";
 import StressPlanHeading from './StressPlanHeading.vue';
+import StressPlanTransfer from "./StressPlanTransfer.vue";
 import StressPolicyDialog from "./StressPolicyDialog.vue";
 import StressPlanConfig from "./StressPlanConfig.vue";
 import StressPreflight from "./StressPreflight.vue";
@@ -137,6 +138,26 @@ function newPlan() {
   props.stress.newPlan(target ?? props.targets?.[0]?.target);
   pane.value = "configuration";
 }
+async function importPlan(name: string, plan: SavedStressPlan["plan"]) {
+  const stress = props.stress;
+  if (props.readOnly || !stress.planCurrent() || stress.running || stress.planSaving || stress.planDeleting) throw Error();
+  const previous = stress.planDraftKey;
+  stress.newPlan(plan.target);
+  const created = stress.planDraftKey;
+  Object.assign(stress.plan!, plan);
+  stress.planName = name;
+  stress.rememberPlan();
+  pane.value = "configuration";
+  planSearch.value = "";
+  try { await stress.savePlan(); }
+  catch (error) {
+    if (stress.planDraftKey === created && !stress.savedPlanId) {
+      stress.discardPlan();
+      if (previous) stress.selectPlanDraft(previous);
+    }
+    throw error;
+  }
+}
 async function removePlan(saved: SavedStressPlan) {
   const owner = props.stress.planOwner;
   if (!owner || props.readOnly || props.stress.running || props.stress.planSaving) return;
@@ -238,6 +259,10 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <PlusOutlined /> {{ t('testAssets.new') }}
           </button>
         </header>
+        <StressPlanTransfer mode="local" :project-name="projectName" :revision="JSON.stringify([stress.planOwner, stress.generation])"
+          :plans="stress.plans" :selected="stress.savedPlanId" :targets="targets ?? []" :envs="envs" :environment-id="projectEnvironmentId"
+          :disabled="!!readOnly || stress.running || stress.planSaving || stress.planDeleting || catalogReady === false"
+          :dirty="stress.planDirty || stress.planConflict" :save="importPlan" :refresh="stress.loadPlans" />
         <input class="search" v-model="planSearch" :placeholder="t('testAssets.searchPlans')" :aria-label="t('testAssets.searchPlans')" />
         <p v-if="catalogReady === false" role="status">{{ t('projectTools.loadingAssets') }}</p>
         <template v-else-if="targets?.length === 0">
