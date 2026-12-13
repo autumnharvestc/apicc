@@ -118,3 +118,25 @@ it('shows arrival rate and starts apart from HTTP throughput in the conclusion',
   const summary = view.get('[data-testid="stress-conclusion"]').text();
   for (const text of ['目标 2 迭代/秒', '实际启动 1.5 迭代/秒', '请求/秒']) expect(summary).toContain(text);
 });
+
+it('replaces the green bottleneck message with measured generator risks and explains short windows', () => {
+  const report = stressV2Report();
+  Object.assign(report, {durationMs: 67, generator: { availability: "partial", saturated: true, reasons: ["cpu"], cpuPercent: 149.35435, limits: { cpuPercent: 90 } }});
+  report.load.effectiveMaxRps = 5;
+  const view = mount(StressReportView, { props: { report }, global: { plugins: [language()] } });
+  const summary = view.get('[data-testid="stress-conclusion"]').text();
+  expect(summary).toContain("CPU");
+  expect(summary).toContain("149.35%");
+  expect(summary).toContain("90%");
+  expect(summary).toContain("不足 1 秒");
+  expect(summary).not.toContain("未发现超标项");
+});
+it('shows the stop trigger without requiring raw data', () => {
+  const report = stressV2Report();
+  report.load.stopReason = "auto-stop";
+  report.load.protection = { reason: "iteration-failure", observed: .75, limit: .3, samples: 20, consecutiveWindows: 2, elapsedMs: 5000 };
+  const view = mount(StressReportView, { props: { report }, global: { plugins: [language()] } });
+  const summary = view.get('[data-testid="stress-conclusion"]').text();
+  for (const text of ["自动停发", "失败率", "75%", "30%", "连续 2"]) expect(summary).toContain(text);
+  expect(summary).not.toContain("未发现超标项");
+});

@@ -1,3 +1,4 @@
+import { toStressTrial } from "../../../shared/stressTrial.js";
 import { createPinia, defineStore } from "pinia";
 import type { StressThresholds } from "@apicc/core";
 import type { StressPreflightResult } from "../../../shared/types.js";
@@ -441,14 +442,7 @@ export function createStressStore(deps: {
         const plan = StressPlanSchema.parse(clone(this.plan));
         const environmentId = plan.environmentId ?? deps.projectEnvironment?.();
         if (environmentId) plan.environmentId = environmentId;
-        if (trial) {
-          plan.load = { kind: "constant-vus", vus: 1 };
-          plan.maxVus = 1;
-          plan.termination = { maxIterations: 1 };
-          plan.warmupMs = plan.thinkTimeMs = plan.pacingMs = 0;
-          delete plan.thresholds;
-        }
-        return plan;
+        return trial ? toStressTrial(plan) : plan;
       },
       async checkPlan() {
         const owner = this.planOwner, generation = this.generation;

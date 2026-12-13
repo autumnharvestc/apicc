@@ -272,15 +272,15 @@ const recordedEnvironment = computed(() => {
     </section>
 
     <section v-if="report || local" class="exec-section" data-testid="online-execution-report">
-      <header class="report-heading"><h4>{{ t("runRecords.caseResults") }}</h4><button v-if="reportOnly" class="exec-button exec-button-quiet" :aria-expanded="reportExpanded" data-testid="record-open-report" @click="reportExpanded = !reportExpanded">{{ t("runRecords.openReport") }}</button></header>
+      <header class="report-heading"><h4>{{ t(stressSelected ? "stressProtection.report" : "runRecords.caseResults") }}</h4><button v-if="reportOnly" class="exec-button exec-button-quiet" :aria-expanded="reportExpanded" data-testid="record-open-report" @click="reportExpanded = !reportExpanded">{{ t("runRecords.openReport") }}</button></header>
       <div v-show="!reportOnly || reportExpanded" class="report-body">
         <div class="exec-actions">
           <button v-if="ai && execution.context && output && output.kind !== 'stress-failure'" class="exec-button" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
           <button v-if="reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.previewPublication') }}</button>
         </div>
-        <section class="report-block">
-          <h5 class="section-title">{{ t('stressPresentation.conclusion') }}</h5>
-          <p class="verdict-line">{{ t('onlineExecution.verdict') }}: {{ logicalVerdict }} · {{ t('onlineExecution.requestFact') }}: {{ requestFact }}</p>
+        <section v-if="!stressReport || report?.reasonCode || (report?.processObservation && !stressSummary)" class="report-block">
+          <h5 v-if="!stressReport" class="section-title">{{ t('stressPresentation.conclusion') }}</h5>
+          <p v-if="!stressReport" class="verdict-line">{{ t('onlineExecution.verdict') }}: {{ logicalVerdict }} · {{ t('onlineExecution.requestFact') }}: {{ requestFact }}</p>
           <p v-if="report?.reasonCode" role="alert">{{ label(report.reasonCode) }}</p>
           <template v-if="output?.kind === 'failure'"><p role="alert">{{ t('onlineExecution.failureReason') }}: {{ output.error }}</p><ul v-if="output.result.warnings?.length" class="warning-list" :aria-label="t('onlineExecution.evidenceWarnings')"><li v-for="(warning, index) in output.result.warnings" :key="index">{{ warning }}</li></ul></template>
           <p v-if="!output">{{ t(stressSelected?'stressPresentation.reportIntegrityUnknown':'onlineExecution.incompleteReport') }}</p>
@@ -303,7 +303,7 @@ const recordedEnvironment = computed(() => {
               <ul class="unit-list"><li v-for="(row, index) in output.result.cases" :key="index" class="unit-row" :data-tone="row.passed ? 'pass' : 'fail'">{{ row.apiName }} / {{ row.caseName }} · {{ label(row.passed ? 'passed' : 'failed') }} · <b class="num">{{ duration(row.durationMs) }} ms</b><span v-if="row.error" class="unit-error">{{ row.error }}</span><CaseEvidencePanel v-if="row.evidence" :evidence="row.evidence" /></li></ul>
             </template>
           </section>
-          <section class="report-block">
+          <section v-if="output.kind !== 'stress'" class="report-block">
             <h5 class="section-title">{{ t('stressReportUi.duration') }}</h5>
             <p class="num">{{ t('onlineExecution.startedAt') }}: {{ date(output.result.startedAt) }} · {{ t('onlineExecution.finishedAt') }}: {{ date(output.result.finishedAt) }}</p>
           </section>

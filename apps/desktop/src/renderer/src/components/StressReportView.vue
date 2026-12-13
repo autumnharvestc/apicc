@@ -220,12 +220,37 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
   const items: BottleneckItem[] = [];
   const r = v2.value;
   if (r) {
+    const hit = r.load.protection;
+    if (hit) {
+      const cpu = hit.reason === "coordinator-cpu", slow = hit.reason === "iteration-p95";
+      const limit = slow ? fmtValue(hit.limit) + " ms" : fmtValue(cpu ? hit.limit : hit.limit * 100) + "%";
+      const actual = fmtValue(cpu ? hit.observed : hit.observed * 100) + "%";
+      const rule = t(cpu ? "stressProtection.cpu" : hit.reason === "dropped" ? "stressProtection.drop" : "stressProtection.fail");
+      const trigger = t(slow ? "stressProtection.p95" : "stressProtection.trigger", { rule, actual, limit, n: hit.consecutiveWindows });
+      items.push({ tone: "warn", text: hit.samples ? trigger + " · " + t("stressProtection.sample", { n: hit.samples }) : trigger });
+    }
+    const generator = r.generator;
+    if (generator?.saturated) {
+      for (const reason of generator.reasons ?? []) {
+        const cpu = reason === "cpu", loop = reason === "event-loop-delay";
+        const unit = cpu ? "%" : loop ? " ms" : "";
+        const value = cpu ? generator.cpuPercent : loop ? generator.eventLoopDelayP95Ms : generator.schedulerBacklogMax;
+        const limit = cpu ? generator.limits?.cpuPercent : loop ? generator.limits?.eventLoopDelayP95Ms : generator.limits?.schedulerBacklog;
+        const label = cpu ? "CPU" : t(loop ? "stressProtection.loop" : "stressProtection.queue");
+        const detail = label + (value === undefined ? "" : " " + fmtValue(value) + unit)
+          + (limit === undefined ? "" : " / " + fmtValue(limit) + unit);
+        items.push({ tone: "warn", text: t("stressProtection.risk", { reason: detail }) });
+      }
+      if (!generator.reasons?.length) items.push({ tone: "warn", text: t("stress.generatorSaturated") });
+    } else if (r.load.saturated) items.push({ tone: "warn", text: t("stress.generatorSaturated") });
     for (const violation of r.verdict.violations) {
       items.push({ tone: "fail", text: `${metricName(violation.metric)} ${thresholdValue(violation.metric, violation.actual)} · ${t("stressPresentation.thresholdExceeded", { expected: thresholdValue(violation.metric, violation.expected) })}` });
     }
     if (r.requests.failed > 0 && !r.verdict.violations.some(item => item.metric === "errorRate")) {
       items.push({ tone: "warn", text: t("stressReportUi.failedRequests") + " " + r.requests.failed });
     }
+    if (!items.length && r.verdict.status !== "passed")
+      items.push({ tone: "warn", text: t(r.verdict.status === "no-data" ? "stressProtection.bypass" : "stressProtection.incomplete") });
     if (r.iterations.dropped > 0) items.push({ tone: "warn", text: `${t("stressPresentation.dropped")} ${r.iterations.dropped}` });
   } else {
     const legacy = report.value;
@@ -263,6 +288,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         <span v-else-if="v2.plan.load.kind === 'constant-arrival'">{{ t("stressTrust.target") }} {{ v2.plan.load.rate }} {{ t("stressTrust.iterUnit") }}</span>
         <span v-else>{{ t("stressTrust.stageCount", { n: v2.plan.load.stages.length }) }}</span>
         <span v-if="arrivalApplicable">{{ t("stressTrust.starts") }} {{ metric(v2.load.actualStartRate) }}{{ v2.load.actualStartRate?.availability === 'available' ? ' ' + t("stressTrust.iterUnit") : '' }}</span>
+        <span v-if="v2.durationMs < 1000 && v2.rps.availability === 'available'">{{ t("stressProtection.short") }}</span>
         <span>{{ t("stressTrust.vuCap") }} {{ v2.load.maxVus }} VU</span>
         <span>{{ t("stressTrust.requestCap") }} {{ v2.load.maxRequestConcurrency }}</span>
       </div>
@@ -274,7 +300,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
       </div>
       <div class="bottleneck" data-testid="stress-bottleneck">
         <span class="bottleneck-title">{{ t('stressPresentation.bottleneck') }}</span>
-        <ul>
+        <ul :data-testid="v2 && (v2.load.saturated || v2.generator?.saturated || v2.iterations.dropped) ? 'stress-generator-saturated' : undefined">
           <li v-for="(item,index) in bottlenecks" :key="index" :class="'tone-' + item.tone">
             <CheckCircleOutlined v-if="item.tone === 'ok'" class="bottleneck-icon" />
             <AlertOutlined v-else-if="item.tone === 'fail'" class="bottleneck-icon" />
@@ -322,7 +348,6 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         <p>{{ t('stress.workbench.measurement') }} {{ fmtValue(v2.load.measurementDurationMs) }} ms · {{t('stressPresentation.drain')}} {{ fmtValue(v2.load.drainDurationMs) }} ms · {{t('stressPresentation.policyWait')}} {{ fmtValue(v2.load.policyLimitedMs) }} ms</p>
         <p v-for="notice in stressArrivalWindowNotices(v2)" :key="notice.code" data-testid="stress-arrival-window-notice">{{ t(`stress.workbench.arrivalWindow.${notice.code}`) }}</p>
       </section>
-      <div v-if="v2.load.saturated || v2.generator?.saturated || v2.iterations.dropped" class="saturated-warning" data-testid="stress-generator-saturated">{{ t('stress.generatorSaturated') }} · {{t('stressPresentation.dropped')}} {{ v2.iterations.dropped }}</div>
       <details v-if="v2.nodes.length" open><summary>{{ t('stress.workbench.nodes') }} ({{ v2.nodes.length }})</summary><p class="section-hint">{{ t('stress.workbench.otherHint') }}</p>
         <div class="table-scroll" tabindex="0" :aria-label="t('stress.workbench.nodes')"><table data-testid="stress-nodes"><thead><tr>
           <th>{{ t('stress.workbench.node') }}</th><th>{{t('stressReportUi.visits')}}</th><th>{{t('stressPresentation.passed')}}</th><th>{{t('stressPresentation.failed')}}</th><th>{{t('stressPresentation.aborted')}}</th><th>{{t('stressReportUi.skipped')}}</th><th>{{t('stressReportUi.eligibleRequests')}}</th><th>{{t('stressReportUi.failedRequests')}}</th><th>HTTP p95</th><th>{{ t('stress.workbench.node') }} p95</th>

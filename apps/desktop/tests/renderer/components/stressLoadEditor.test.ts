@@ -219,3 +219,20 @@ describe("stress plan editor", () => {
     expect(latest("target")).toEqual(target);
   });
 });
+
+it.each([false, true])("saves optional stop rules, distinguishes zero from empty and can remove all rules (%s)", async online => {
+  const { view, plan, control, latest } = form({}, { online });
+  await control("stop-enable").setValue(true);
+  expect(plan.stopPolicy).toMatchObject({ windowSeconds: 5, consecutiveWindows: 2, maxFailureRate: .5 });
+  await control("stop-maxFailureRate").setValue("0");
+  expect(plan.stopPolicy?.maxFailureRate).toBe(0);
+  await control("stop-maxFailureRate").setValue("");
+  expect(latest("editing-invalid")).toBe(true);
+  await control("stop-maxFailureRate").setValue("7.5");
+  expect(plan.stopPolicy?.maxFailureRate).toBe(.075);
+  expect(latest("editing-invalid")).toBe(false);
+  expect(control("load-summary").text()).toContain("自动停发");
+  await control("stop-enable").setValue(false);
+  expect(plan.stopPolicy).toBeUndefined();
+  view.unmount();
+});

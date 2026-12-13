@@ -154,6 +154,29 @@ const referenceValid = computed(() => {
     && roles.every(role => !lifecycle?.[role] || props.workflows.some(w => w.id === lifecycle[role]?.workflowId))
     && (!environmentId || props.envs.some(e => e.id === environmentId));
 });
+const arrivalLoad = computed(() => props.plan.load.kind === "constant-arrival" ||
+  (props.plan.load.kind === "stages" && props.plan.load.executor === "arrival"));
+const stopRules = { maxFailureRate: .5, maxP95Ms: 2000, maxDropRate: .2, maxCpuPercent: 95 };
+type StopRule = keyof typeof stopRules;
+function toggleStop(event: Event) {
+  if ((event.target as HTMLInputElement).checked) {
+    props.plan.stopPolicy = { windowSeconds: 5, consecutiveWindows: 2, minSamples: 20, maxFailureRate: .5 };
+  } else delete props.plan.stopPolicy;
+}
+function toggleRule(key: StopRule, event: Event) {
+  const policy = props.plan.stopPolicy;
+  if (!policy) return;
+  if ((event.target as HTMLInputElement).checked) policy[key] = stopRules[key];
+  else delete policy[key];
+}
+function updateRule(key: StopRule, event: Event) {
+  const field = event.target as HTMLInputElement;
+  if (props.plan.stopPolicy) props.plan.stopPolicy[key] = field.valueAsNumber / (key.endsWith("Rate") ? 100 : 1);
+}
+function stopValue(key: StopRule) {
+  const value = props.plan.stopPolicy?.[key];
+  return value === undefined || !Number.isFinite(value) ? "" : Number((value * (key.endsWith("Rate") ? 100 : 1)).toPrecision(15));
+}
 const validation = computed(() => StressPlanSchema.safeParse(props.plan));
 const unfinishedRows = computed(() => Object.values(errors).some(Boolean));
 const unfinished = computed(() => unfinishedRows.value || invalidCount.value || invalidDuration.value || !!switching.value || !validation.value.success);
@@ -179,6 +202,8 @@ const messages = computed(() => {
       return t("stress.workbench." + label) + " · " + local("range");
     }
     if (field === "maxRps") return t("stress.maxRps") + " · " + local("positive");
+    if (field === "stopPolicy") return key === "maxDropRate" && !arrivalLoad.value
+      ? t("stressProtection.dropOnly") : t("stressProtection.invalid");
     if (field === "thresholds") return t("stress." + key) + " · " + local(key?.endsWith("Rate") ? "percent" : "nonnegative");
     if (field?.endsWith("Ms")) {
       const label = field === "thinkTimeMs" ? "think" : field.slice(0, -2);
@@ -333,6 +358,7 @@ function thresholdValue(key: keyof NonNullable<StressPlan["thresholds"]>) {
     <p v-if="compact && !expanded && unfinishedRows" class="error" role="alert">{{ local('incomplete') }}</p>
     <div v-if="!invalidCount && !invalidDuration && validation.success" class="summary" data-testid="stress-load-summary" aria-live="polite">
       <span>{{ summary.facts }}</span>
+      <span v-if="plan.stopPolicy">{{ t("stressProtection.enabled", { n: plan.stopPolicy.consecutiveWindows, s: plan.stopPolicy.windowSeconds }) }}</span>
       <span v-for="warning in summary.warnings" :key="warning" class="warning">{{ warning }}</span>
       <button v-if="emptyRamp && plan.load.kind === 'stages' && plan.load.stages.length < 32" type="button" data-testid="stress-add-steady" @click="addStage">{{ local('steady') }}</button>
     </div>
@@ -398,6 +424,33 @@ function thresholdValue(key: keyof NonNullable<StressPlan["thresholds"]>) {
         </div>
       </section>
 
+      <section class="group">
+        <h4 class="group-title">
+          <label class="stop-toggle"><input type="checkbox" data-testid="stress-stop-enable" :checked="!!plan.stopPolicy" @change="toggleStop" />{{ t("stressProtection.title") }}</label>
+        </h4>
+        <div v-if="plan.stopPolicy" class="group-body">
+          <div class="stop-fields">
+            <label v-for="key in (['windowSeconds','consecutiveWindows','minSamples'] as const)" :key="key" class="field">
+              <span class="field-label">{{ t('stressProtection.' + key) }}</span>
+              <input v-model.number="plan.stopPolicy[key]" :data-testid="'stress-stop-' + key" type="number" min="1"
+                :max="key === 'windowSeconds' ? 300 : key === 'consecutiveWindows' ? 30 : 1000000" />
+            </label>
+          </div>
+          <div class="stop-fields">
+            <div v-for="(_,key) in stopRules" :key="key" class="field">
+              <label class="stop-toggle field-label">
+                <input type="checkbox" :checked="plan.stopPolicy[key] !== undefined" :data-testid="'stress-enable-' + key"
+                  :disabled="key === 'maxDropRate' && !arrivalLoad && plan.stopPolicy[key] === undefined" @change="toggleRule(key, $event)" />
+                {{ t("stressProtection." + key) }}
+              </label>
+              <input v-if="plan.stopPolicy[key] !== undefined" :aria-label="t('stressProtection.' + key)"
+                :data-testid="'stress-stop-' + key" type="number" :value="stopValue(key)" step="any" min="0"
+                :max="key.endsWith('Rate') ? 100 : key === 'maxCpuPercent' ? 10000 : 604800000" @input="updateRule(key, $event)" />
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section v-if="!compact || !referenceValid || plan.target.kind === 'workflow'" class="group">
         <h4 class="group-title">{{ t('stressPresentation.targetAndEnvironment') }}</h4>
         <div class="group-body">
@@ -446,6 +499,9 @@ function thresholdValue(key: keyof NonNullable<StressPlan["thresholds"]>) {
 .group-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); gap: 10px 16px; padding: 12px; }
 .group-body > .error, .group-body > .hint, .group-body > details, .group-body > .stage-list, .group-body > .dashed-button, .group-body > .sub-title { grid-column: 1 / -1; }
 .field { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+.stop-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;grid-column:1/-1; }
+.stop-toggle { display:inline-flex; gap:6px; align-items:center; }
+.stop-toggle input[type="checkbox"] { width:14px; height:14px; margin:0; accent-color:var(--accent); }
 .field-label { font-size: 11px; color: var(--text-muted); }
 .field input, .field select { width: 100%; max-width: 100%; }
 .stage-list { display: flex; flex-direction: column; gap: 8px; }
