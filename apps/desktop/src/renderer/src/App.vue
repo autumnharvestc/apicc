@@ -799,9 +799,10 @@ const onlineDirectoryTargets = computed(() => onlineSaveTargets(online.execution
   name => t("projectDirectory.defaultTarget", { name })));
 const onlineSavedApiPath = computed(() => onlineApiTitlePath(onlineDirectoryRoot.value, online.editorPath));
 async function activateOnlineRequest(path: string) {
+  const scope = onlineDirectory.key.value;
   onlineDirectory.hideDraft();
   await online.selectNode('api', path);
-  if (online.editorPath === path) showOnlineDirectoryPath(path);
+  if (scope === onlineDirectory.key.value && online.editorPath === path) showOnlineDirectoryPath(path);
 }
 function clearOnlineRequests(scope: string) {
   if (scope !== onlineDirectory.key.value) return;
@@ -2417,11 +2418,25 @@ function openPalette() { paletteOpen.value = true; }
 function closePalette() { paletteOpen.value = false; }
 const { locale: paletteLocale, setLocale: setPaletteLocale } = useLocale();
 
-interface PaletteApiEntry { key: string; label: string; hint: string; keywords: string; locator: ApiLocator }
+type PaletteApiEntry = { key: string; label: string; hint: string; keywords: string }
+  & ({ locator: ApiLocator } | { path: string });
 const paletteApis = computed<PaletteApiEntry[]>(() => {
-  const project = selectedProjectLocator.value ? workspace.findProject(selectedProjectLocator.value) : null;
-  if (!project || isHome.value || onlineMode.value) return [];
+  if (isHome.value || isViewDisabled("api", railGate.value)) return [];
   const entries: PaletteApiEntry[] = [];
+  if (onlineMode.value) {
+    const visit = (node: OnlineTreeNodeDTO, trail: string[]) => {
+      if (node.kind === "api") {
+        entries.push({ key: node.key, label: node.label, hint: node.method ?? "", path: node.id,
+          keywords: [node.method, ...trail].join(" ").trim() });
+      } else {
+        for (const child of node.children ?? []) visit(child, [...trail, node.label]);
+      }
+    };
+    if (onlineDirectoryRoot.value && !onlineRequestActivating.value) visit(onlineDirectoryRoot.value, []);
+    return entries;
+  }
+  const project = selectedProjectLocator.value ? workspace.findProject(selectedProjectLocator.value) : null;
+  if (!project || workspace.hasPendingOpen()) return [];
   const walk = (nodes: LocalTreeNodeDTO[], trail: string[]): void => {
     for (const node of nodes) {
       if (node.kind === "api") {
@@ -2508,9 +2523,20 @@ function runPaletteCommand(id: string) {
   if (id.startsWith("api:")) {
     const api = paletteApis.value.find((entry) => entry.key === id.slice("api:".length));
     if (!api) return;
-    const node = findLocalNodeByKey(localTreeNodeKey({ source: "local", kind: "api", locator: api.locator }));
-    if (node) { selectDirectoryNode(node); sideTree.value?.reveal(api.locator); }
-    void loadApiIntoEditor(api.locator).catch(reportError);
+    if ("path" in api) {
+      view.value = "api";
+      apiSubView.value = "debug";
+      void activateOnlineRequest(api.path).catch(reportError);
+      return;
+    }
+    const root = workspace.root, locator = api.locator;
+    if (!historyProjectIsCurrent(root, locator)) return;
+    const current = () => view.value === "api" && historyProjectIsCurrent(root, locator);
+    view.value = "api";
+    apiSubView.value = "debug";
+    // Use the existing request session, including its in-memory draft and response.
+    void loadApiIntoEditor(locator, current).catch(error => { if (current()) reportError(error); });
+    void nextTick(() => { if (current()) sideTree.value?.reveal(locator); });
     return;
   }
   if (id.startsWith("theme:")) {

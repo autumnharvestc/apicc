@@ -328,7 +328,13 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
           <p>{{ t('stress.generator') }}: {{ v2.generator ? code(v2.generator.availability) : t('stress.workbench.notCollected') }} · CPU {{ v2.generator?.cpuPercent ?? '—' }}% · RSS {{ v2.generator?.rssPeakBytes == null ? t('stressPresentation.notCollected') : v2.generator.rssPeakBytes/1048576+' MiB' }} · {{t('stressPresentation.eventLoop')}} {{ v2.generator?.eventLoopDelayP95Ms ?? '—' }} ms · {{t('stressPresentation.backlog')}} {{ v2.generator?.schedulerBacklogMax ?? '—' }}</p>
         </section>
         <dl class="field-grid">
-          <div><dt>{{t('stressPresentation.fingerprint')}}</dt><dd class="business-id">{{ shortRevision(v2.definitionRevision) }}</dd></div>
+          <div><dt>{{t('stressPresentation.fingerprint')}}</dt><dd class="business-id">
+            <details v-if="v2.definitionRevision.length > 12" data-testid="stress-fingerprint">
+              <summary>{{ shortRevision(v2.definitionRevision) }} · {{ t('stressPresentation.full') }}</summary>
+              <code>{{ v2.definitionRevision }}</code>
+            </details>
+            <template v-else>{{ v2.definitionRevision }}</template>
+          </dd></div>
           <div><dt>{{t('stressPresentation.dataIdentity')}}</dt><dd class="business-id">{{ v2.dataIdentity.digest ?? t('stressPresentation.notCollected') }}</dd></div>
         </dl>
       </details>
@@ -432,6 +438,8 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 .analyze-button { min-height: 28px; }
 .identity { overflow-wrap: anywhere; color: var(--text-muted); font-size: 12px; }
 .identity-label { color: var(--text-subtle); }
+.business-id summary { cursor: pointer; }
+.business-id code { user-select: all; overflow-wrap: anywhere; }
 .identity .business-id { font-family: var(--font-mono); color: var(--text); }
 .run-id { font-family: var(--font-mono); color: var(--text-subtle); }
 .report-heading { padding: 12px 14px; background: var(--subtle); border: 1px solid var(--border); border-radius: var(--radius-lg, 12px); }

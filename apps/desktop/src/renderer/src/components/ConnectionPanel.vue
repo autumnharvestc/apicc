@@ -42,7 +42,7 @@ function statusOf(baseUrl: string): ConnectionStatus {
   const online = props.online;
   if (online.activeBaseUrl !== baseUrl) return "disconnected";
   if (online.restoring) return "connecting";
-  if (online.error) return "error";
+  if (online.loggedIn && online.execution?.connection === "disconnected") return "error";
   return online.loggedIn ? "connected" : "disconnected";
 }
 function statusLabel(baseUrl: string): string {

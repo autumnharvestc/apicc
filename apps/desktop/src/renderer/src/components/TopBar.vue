@@ -174,7 +174,7 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
 .topbar.titlebar-overlay { app-region: drag; -webkit-app-region: drag; }
 .app-icon { display: block; flex: none; width: 24px; height: 24px; border-radius: 6px; }
 .workspace-name {
-  flex: 0 1 auto;
+  flex: 0 1 152px;
   min-width: 0;
   max-width: 200px;
   box-sizing: border-box;

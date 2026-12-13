@@ -91,7 +91,7 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
         <button type="button" data-testid="sync-clear" :disabled="!search" @click="clear">{{ t('sync.clear') }}</button>
         <button type="button" data-testid="sync-refresh" :disabled="store.busy" @click="store.refresh()"><LoadingOutlined v-if="store.busy" /> {{ t('sync.refresh') }}</button>
       </div>
-      <nav :aria-label="t('sync.sectionNavigation')"><a href="#sync-sources" @click.prevent="navigateTo('sync-sources')">{{ t('sync.sources') }}</a><a href="#sync-diff" @click.prevent="navigateTo('sync-diff')">{{ t('sync.diff') }}</a><a href="#sync-history" @click.prevent="navigateTo('sync-history')">{{ t('sync.history') }}</a><a href="#sync-settings" @click.prevent="navigateTo('sync-settings')">{{ t('sync.settings') }}</a></nav>
+      <nav :aria-label="t('sync.sectionNavigation')"><a href="#sync-sources" @click.prevent="navigateTo('sync-sources')">{{ t('sync.sources') }}</a><a v-if="store.candidate" href="#sync-diff" @click.prevent="navigateTo('sync-diff')">{{ t('sync.viewCurrent') }}</a><a href="#sync-history" @click.prevent="navigateTo('sync-history')">{{ t('sync.history') }}</a><a href="#sync-settings" @click.prevent="navigateTo('sync-settings')">{{ t('sync.settings') }}</a></nav>
       <p v-if="store.error" class="sync-alert" role="alert">{{ reason(store.error) }}</p><p v-if="store.persistenceError" class="sync-alert" role="alert">{{ reason(store.persistenceError) }}</p>
     </header>
     <div ref="scrollArea" class="sync-scroll" style="overflow-y:auto">
@@ -139,7 +139,7 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
         <div class="sync-card-actions"><button v-if="!store.receipt" type="button" @click="store.reconcile()">{{ t('sync.reconcile') }}</button></div>
         <p v-if="store.refreshError" class="sync-alert" role="alert">{{ t('sync.refreshFailed') }} {{ reason(store.refreshError) }}</p>
       </section>
-      <div id="sync-history" tabindex="-1"><SyncHistory :entries="store.history" :search="search" :disabled="store.applying || !can('sync.apply')" @rollback="entry => action(() => store.rollback(entry))" @locate="navigateTo('sync-diff')" /></div>
+      <div id="sync-history" tabindex="-1"><SyncHistory :entries="store.history" :search="search" :disabled="store.applying || !can('sync.apply')" @rollback="entry => action(() => store.rollback(entry))" /></div>
       <section>
         <div class="sync-card-head"><h3>{{ t('sync.schedule') }}</h3></div>
         <p class="sync-note">{{ t('sync.scheduleOnlyChecks') }}</p>

@@ -77,11 +77,17 @@ function formatMs(ms: number): string {
   return `${Math.round(ms)}ms`;
 }
 // 摘要里的失败项定位到结果行：滚动到该行并高亮（纯展示反馈，不改业务状态）。
+const root = ref<HTMLElement>();
 const locatedCase = ref(-1);
+watch(() => props.run.result, () => { locatedCase.value = -1; });
 function locateCase(index: number) {
   locatedCase.value = index;
   void nextTick(() => {
-    document.querySelectorAll<HTMLElement>('[data-testid="run-table"] tbody tr')[index]?.scrollIntoView?.({ block: "center" });
+    const row = root.value?.querySelector<HTMLElement>('[data-testid="run-table"] tr.row-located');
+    if (!row) return;
+    row.tabIndex = -1;
+    row.scrollIntoView?.({ block: "center" });
+    row.focus({ preventScroll: true });
   });
 }
 function rowClass(_record: unknown, index: number): string {
@@ -114,7 +120,7 @@ async function selectObservation(record: Record<string, any>) {
 </script>
 
 <template>
-  <section class="run-view" data-testid="run-view">
+  <section ref="root" class="run-view" data-testid="run-view">
     <EmptyState v-if="!workspace.tree || !props.projectLocator" :text="t('run.empty')" />
     <RunWorkbench v-else :pane="pane" @navigate="pane = $event">
       <LocalRunLaunch v-show="pane === 'launch'" v-bind="props" @records="openRecord" @open-debug-record="id => emit('open-debug-record', id)"

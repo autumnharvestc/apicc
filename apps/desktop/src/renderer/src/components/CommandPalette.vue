@@ -74,6 +74,7 @@ function move(step: number) {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "ArrowDown") { event.preventDefault(); move(1); return; }
   if (event.key === "ArrowUp") { event.preventDefault(); move(-1); return; }
   if (event.key === "Home") { event.preventDefault(); activeIndex.value = 0; scrollActiveIntoView(); return; }

@@ -110,7 +110,7 @@ const displayPath = computed(() => props.draft ? activeTarget.value?.label ?? t(
 function selectTarget(key: unknown) {
   if (!props.draft || !writable.value) return;
   props.draft.target = props.targets?.find(row => JSON.stringify(row.target) === key)?.target ?? null;
-  props.draft.needsTarget = true;
+  props.draft.needsTarget = !props.draft.target;
   props.draft.error = "";
 }
 const requestPath = computed({

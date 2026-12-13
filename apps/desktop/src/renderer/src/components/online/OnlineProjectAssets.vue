@@ -339,8 +339,36 @@ const responseOpen = computed({
   get: () => position.value.responseByApi[props.online.editorPath ?? ""] ?? !!debugSelection.value,
   set: value => { if (props.online.editorPath) position.value.responseByApi[props.online.editorPath] = value; },
 });
-const responseError = ref("");
-const agentReport = shallowRef<OnlineReport | null>(null);
+function useAgentResult(enabled: () => boolean, key: () => string, jobRef: typeof debugJob) {
+  const report = shallowRef<OnlineReport | null>(null);
+  const error = ref("");
+  const loading = ref(false);
+  watch([enabled, key, contextKey, () => jobRef.value?.executionId,
+    () => jobRef.value && isFullOnlineJob(jobRef.value) ? jobRef.value.reportState : null], async (_, __, cleanup) => {
+    report.value = null;
+    error.value = "";
+    loading.value = false;
+    const job = jobRef.value, context = execution.value.context;
+    if (!enabled() || !context || !job || !isFullOnlineJob(job) || job.reportState !== "archived") return;
+    let current = true;
+    cleanup(() => { current = false; });
+    loading.value = true;
+    try {
+      const result = await props.adapter.bridge.onlineExecution({ operation: "report", context, location: { kind: "agent", agentId: job.agentId }, runId: job.jobId });
+      if (!current) return;
+      const archived = OnlineReportSchema.parse(result);
+      if (archived.executionId !== job.executionId) throw new Error("fixed-input-mismatch");
+      report.value = archived;
+    } catch (cause) {
+      if (current) error.value = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      if (current) loading.value = false;
+    }
+  }, { immediate: true, flush: "sync" });
+  return { report, error, loading };
+}
+const { report: agentReport, error: responseError } = useAgentResult(
+  () => moduleView.value === "api", () => JSON.stringify([debugPathKey.value, debugSelection.value]), debugJob);
 const debugError = computed(() => {
   const output = debugSubmission.value?.result?.output ?? agentReport.value?.output;
   return responseError.value || debugSubmission.value?.error || (output?.kind === "failure" ? output.error : "");
@@ -349,24 +377,6 @@ const debugOutput = computed(() => {
   const output = debugSubmission.value?.result?.output ?? agentReport.value?.output;
   return output?.kind === "debug" ? output.result : selectedHistoryRecord.value ? historicalResult(selectedHistoryRecord.value) : null;
 });
-watch([moduleView, debugPathKey, debugSelection, () => debugJob.value?.executionId,
-  () => debugJob.value && isFullOnlineJob(debugJob.value) ? debugJob.value.reportState : null], async (_, __, cleanup) => {
-  agentReport.value = null;
-  responseError.value = "";
-  const job = debugJob.value, context = execution.value.context;
-  if (moduleView.value !== "api" || !context || !job || !isFullOnlineJob(job) || job.reportState !== "archived") return;
-  let current = true;
-  cleanup(() => { current = false; });
-  try {
-    const result = await props.adapter.bridge.onlineExecution({ operation: "report", context, location: { kind: "agent", agentId: job.agentId }, runId: job.jobId });
-    if (!current) return;
-    const report = OnlineReportSchema.parse(result);
-    if (report.executionId !== job.executionId) throw new Error("fixed-input-mismatch");
-    agentReport.value = report;
-  } catch (error) {
-    if (current) responseError.value = error instanceof Error ? error.message : String(error);
-  }
-}, { immediate: true, flush: "sync" });
 const canCancelDebug = computed(() => {
   const job = debugJob.value;
   return !!debugSubmission.value && !!debugSelection.value && (execution.value.activeLocalRunId === debugSelection.value ||
@@ -413,6 +423,30 @@ const businessSubmission = computed(() => {
   const id = businessReceipts.get(businessKey.value);
   return id ? execution.value.submissions.find(item => item.runId === id) : undefined;
 });
+const caseReceipt = computed(() => moduleView.value === "test" && pane.value === "cases" && !caseUnavailable.value
+  ? businessSubmission.value : undefined);
+const caseJob = computed(() => {
+  const original = caseReceipt.value?.job;
+  if (!original) return;
+  return execution.value.jobs.find(job => job.jobId === original.jobId && job.executionId === original.executionId) ?? original;
+});
+const caseArchive = useAgentResult(() => !!caseReceipt.value, () => JSON.stringify([businessKey.value, caseReceipt.value?.runId]), caseJob);
+const externalCaseRun = computed<import("../../stores/debug.js").CaseRunRecord | undefined>(() => {
+  const receipt = caseReceipt.value;
+  if (!receipt) return;
+  const output = receipt.result?.output ?? caseArchive.report.value?.output;
+  const error = receipt.error || caseArchive.error.value || (output?.kind === "failure" ? output.error : "");
+  return {
+    environmentName: receipt.environmentName ?? null,
+    pending: !error && (receipt.pending || caseArchive.loading.value || (!!caseJob.value && caseJob.value.state !== "ended" && !output)),
+    result: output?.kind === "debug" ? output.result : null,
+    error: error ? issueText(error) : null,
+  };
+});
+function openCaseRecord() {
+  const receipt = caseReceipt.value;
+  if (receipt) void action(() => showBusinessRecord(receipt.runId));
+}
 async function submitBusiness(start: () => Promise<void>) {
   const owner = businessKey.value, previous = execution.value.resultSelection;
   const pending = start(), selected = execution.value.resultSelection;
@@ -590,11 +624,12 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <TestView v-if="moduleView === 'test' && testPage !== 'stress'" :pane="testPage" :editor="adapter.editor" :cases="adapter.cases"
             :testing="adapter.testing" :ai="ai" :read-only="readOnly" :report-error="reportError"
             :interface-ready="!!selectedApi && selectedApi === JSON.stringify(adapter.editor.locator) && !pendingApi"
+            :external-case-run="externalCaseRun" :open-external-record="openCaseRecord"
             :case-available="caseAvailable" :case-unavailable="caseUnavailable" :interface-loading="!!pendingApi" :external-run="runCase" :external-run-issue="businessRunIssue" :stress-disabled="readOnly || adapter.editor.dirty || execution.running"
             :external-suite-preview="suitePreview" :external-suite-run="suiteRun" :suite-environment-id="execution.environmentId" :suggest-cases="ai ? () => ai!.fetchSuggestions() : undefined" @stress="stressCase" />
           <OnlineStressPanel ref="stressPanel" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @record="id => action(() => showBusinessRecord(id))" />
         </TestWorkbench>
-        <div v-if="['wf','test'].includes(moduleView) && businessSubmission" class="toolbar" role="status">
+        <div v-if="['wf','test'].includes(moduleView) && businessSubmission && !caseReceipt" class="toolbar" role="status">
           <span v-if="businessSubmission.pending" class="pill pill-warn">{{ t('projectWorkbench.waiting') }}</span>
           <button class="ghost" @click="action(() => showBusinessRecord(businessSubmission!.runId))">{{ t("projectWorkbench.viewRun") }}</button>
         </div>

@@ -2050,6 +2050,7 @@
     "emptyDeliveries": "No external delivery records."
   },
   "sync": {
+    "viewCurrent": "View current candidate",
     "sectionNavigation": "Synchronization sections",
     "noMatchingSources": "No matching sources. Clear the search to show all sources.",
     "noMatchingChanges": "No matching changes. Existing decisions are retained.",
@@ -2399,5 +2400,5 @@
     "search": "Search runs",
     "loading": "Loading run records…"
   },
-  "assertions": { "enabledHint": "Marks the assertion as enabled or disabled inside this panel only. It is not written into the case; whether the assertion runs is decided by the core configuration." }
+  "caseResults": {"failures":"Failed {failed} / {total}","row":"Data row {row}","sample":"Execution {row}","missing":"No readable report","loading":"Loading report","incomplete":"Incomplete","skipped":"Skipped","aborted":"Aborted"}
 }

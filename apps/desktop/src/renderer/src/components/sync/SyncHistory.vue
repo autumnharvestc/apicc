@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { AimOutlined, InboxOutlined, RollbackOutlined } from '@ant-design/icons-vue';
+import { InboxOutlined, RollbackOutlined } from '@ant-design/icons-vue';
 import type { SyncHistoryEntry } from '@apicc/core/sync/shared';
 import { utcTime, shortIdentity } from './presentation.js';
 const props = defineProps<{ entries: SyncHistoryEntry[]; search?: string; disabled?: boolean }>();
-const emit = defineEmits<{ rollback: [entry: SyncHistoryEntry]; locate: [entry: SyncHistoryEntry] }>();
+const emit = defineEmits<{ rollback: [entry: SyncHistoryEntry] }>();
 const { t, locale } = useI18n(); const confirming = ref('');
 const kindFilter = ref<'all' | 'apply' | 'rollback'>('all');
 const rows = computed(() => props.entries.filter(h => (kindFilter.value === 'all' || h.operationKind === kindFilter.value) && (!props.search || [h.sourceId, h.actor.name, h.operationKind, h.id].join(' ').toLowerCase().includes(props.search.toLowerCase()))).slice().reverse());
@@ -41,7 +41,6 @@ const count = (value: number) => value.toLocaleString(locale.value);
         </div>
         <div class="sync-row-actions">
           <button type="button" :disabled="disabled" @click="confirming = entry.id"><RollbackOutlined /> {{ t('sync.rollback') }}</button>
-          <button type="button" @click="emit('locate', entry)"><AimOutlined /> {{ t('sync.diff') }}</button>
         </div>
         <details class="sync-advanced"><summary>{{ t('sync.advanced') }}</summary>
           <dl class="sync-key-values">

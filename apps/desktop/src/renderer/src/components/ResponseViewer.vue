@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { debugVerdict } from "../execution/debugVerdict.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Table as ATable, Tag as ATag } from "ant-design-vue";
@@ -33,7 +34,6 @@ const format = computed({
   set: (value: "raw" | "pretty") => { if (props.tabState) props.tabState.responseFormat = value; else localFormat.value = value; },
 });
 const localSearch = ref("");
-const rawDataOpen = ref(false);
 const search = computed({
   get: () => props.tabState?.responseSearch ?? localSearch.value,
   set: (value: string) => { if (props.tabState) props.tabState.responseSearch = value; else localSearch.value = value; },
@@ -86,43 +86,10 @@ const statusTone = computed(() => {
 const outcomeTone = computed(() => terminalState.value === "passed" ? "tone-pass"
   : terminalState.value === "failed" ? "tone-fail"
     : terminalState.value === "aborted" ? "tone-warn" : "tone-neutral");
-const parsedBody = computed<unknown>(() => {
-  const text = responseBodyText.value;
-  if (!text || text === "—") return undefined;
-  try { return JSON.parse(text); } catch { return undefined; }
-});
-function readableValue(value: unknown): string {
-  if (value === null) return "null";
-  if (value === undefined) return "—";
-  if (typeof value === "string") return value.length > 120 ? `${value.slice(0, 120)}…` : value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) return `[${value.length}]`;
-  return `{${Object.keys(value as Record<string, unknown>).length}}`;
-}
-function valueKind(value: unknown): string {
-  if (value === null) return "null";
-  if (Array.isArray(value)) return "array";
-  return typeof value;
-}
-const bodyRows = computed(() => {
-  const parsed = parsedBody.value;
-  if (parsed === undefined) return [];
-  if (parsed === null) return [{ name: "—", value: "null", kind: "null" }];
-  if (Array.isArray(parsed)) return parsed.map((item, index) => ({ name: `#${index + 1}`, value: readableValue(item), kind: valueKind(item) }));
-  if (typeof parsed !== "object") return [{ name: "—", value: readableValue(parsed), kind: valueKind(parsed) }];
-  return Object.entries(parsed as Record<string, unknown>).map(([name, value]) => ({ name, value: readableValue(value), kind: valueKind(value) }));
-});
-const bodyPreview = computed(() => {
-  if (parsedBody.value !== undefined) return "";
-  const text = responseBodyText.value;
-  if (!text || text === "—") return "";
-  return text.length > 400 ? `${text.slice(0, 400)}…` : text;
-});
 const assertionCounts = computed(() => ({
   passed: assertionRows.value.filter((row) => row.pass).length,
   failed: assertionRows.value.filter((row) => !row.pass).length,
 }));
-watch(search, (value) => { if (value) rawDataOpen.value = true; });
 const requestBodyText = computed(() => {
   const body = request.value?.body;
   if (!body || body.kind === "none") return "—";
@@ -173,12 +140,8 @@ const terminalState = computed<"passed" | "failed" | "aborted" | null>(() => {
   if (legacyResult.value) return legacyResult.value.outcome.passed ? "passed" : "failed";
   const result = debugResult.value;
   if (!result) return null;
-  if (result.failureKind === "aborted") return "aborted";
-  if (result.failureKind || result.error || result.run.failed > 0) return "failed";
-  if (result.outcomes.length > 0 && result.outcomes.every((outcome) => outcome.passed || outcome.skipped)) {
-    return result.outcomes.some((outcome) => outcome.passed) ? "passed" : null;
-  }
-  return null;
+  const verdict = debugVerdict(result);
+  return verdict === "skipped" || verdict === "incomplete" ? null : verdict;
 });
 const terminalError = computed(() => {
   const kind = debugResult.value?.failureKind;
@@ -507,34 +470,14 @@ function prettyXml(source: string): string | null {
         </details>
         <a-alert v-if="actionError" class="response-action-error" type="error" :message="actionError" data-testid="response-action-error" />
         <div class="body-pane">
-          <div class="group-card body-summary" data-testid="response-body-summary">
-            <div class="group-header">
-              <h3 class="group-title">{{ t("responseWorkbench.bodySummary") }}</h3>
-              <span class="group-meta">{{ responseContentType || t("debugLoop.unknown") }}</span>
-            </div>
-            <table v-if="bodyRows.length" class="body-fields">
-              <thead><tr><th scope="col">{{ t("requestWorkbench.field") }}</th><th scope="col">{{ t("requestWorkbench.value") }}</th></tr></thead>
-              <tbody>
-                <tr v-for="row in bodyRows" :key="row.name">
-                  <th scope="row">{{ row.name }}</th>
-                  <td :class="`value-${row.kind}`" :title="row.value">{{ row.value }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <p v-else-if="bodyPreview" class="body-preview">{{ bodyPreview }}</p>
-            <p v-else class="notes">{{ t("debugLoop.bodyUnavailable") }}</p>
-          </div>
-          <details class="group-card raw-data" :open="rawDataOpen" data-testid="response-raw-data">
-            <summary class="group-title">{{ t("responseWorkbench.rawData") }} · {{ bodySize }}</summary>
-            <div class="body-scroll" data-testid="response-body-scroll" tabindex="0" :aria-label="t('response.body')">
-              <div class="code-area">
-                <div v-if="lineNumbers <= 1000" class="line-numbers" aria-hidden="true">
-                  <span v-for="line in lineNumbers" :key="line">{{ line }}</span>
-                </div>
-                <pre class="body-code" data-testid="response-body"><template v-if="jsonTokens"><span v-for="(token, index) in jsonTokens" :key="index" :class="token.kind && `json-${token.kind}`">{{ token.value }}</span></template><template v-else>{{ displayBodyText }}</template></pre>
+          <div class="body-scroll" data-testid="response-body-scroll" tabindex="0" :aria-label="t('response.body')">
+            <div class="code-area">
+              <div v-if="lineNumbers <= 1000" class="line-numbers" aria-hidden="true">
+                <span v-for="line in lineNumbers" :key="line">{{ line }}</span>
               </div>
+              <pre class="body-code" data-testid="response-body"><template v-if="jsonTokens"><span v-for="(token, index) in jsonTokens" :key="index" :class="token.kind && `json-${token.kind}`">{{ token.value }}</span></template><template v-else>{{ displayBodyText }}</template></pre>
             </div>
-          </details>
+          </div>
         </div>
       </a-tab-pane>
       <a-tab-pane key="headers">
@@ -707,26 +650,6 @@ function prettyXml(source: string): string | null {
 .body-tools:hover .inline-action, .inline-action:focus-visible { opacity: 1; }
 @media (hover: none) { .inline-action { opacity: 1; } }
 .body-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
-.body-summary { flex: 1 1 auto; min-height: 0; overflow: auto; }
-.body-pane:has(.raw-data[open]) .body-summary { flex: 0 1 auto; max-height: 40%; }
-.body-fields { width: 100%; border-collapse: collapse; font-size: 12px; }
-.body-fields th, .body-fields td { padding: 5px 8px; text-align: start; border-bottom: 1px solid var(--divider); vertical-align: top; }
-.body-fields thead th { background: var(--workbench-form-table-head); color: var(--text-muted); font-size: 11px; font-weight: 600; }
-.body-fields tbody th { color: var(--text); font-family: var(--font-mono); font-weight: 600; overflow-wrap: anywhere; }
-.body-fields tbody td { color: var(--text-secondary); font-family: var(--font-mono); overflow-wrap: anywhere; }
-.body-fields tbody tr:last-child th, .body-fields tbody tr:last-child td { border-bottom: 0; }
-.body-fields .value-number, .body-fields .value-boolean, .body-fields .value-null { color: var(--workbench-json-literal); }
-.body-fields .value-string { color: var(--workbench-json-string); }
-.body-fields .value-object, .body-fields .value-array { color: var(--workbench-json-key); }
-.body-preview { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--workbench-code); color: var(--text-secondary); font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
-.raw-data { flex: 0 0 auto; gap: 0; padding: 0; overflow: hidden; }
-.raw-data[open] { flex: 1 1 auto; min-height: 0; }
-.raw-data > summary { display: flex; flex: none; align-items: center; gap: 6px; padding: 8px 14px; color: var(--text-secondary); cursor: pointer; list-style: none; }
-.raw-data > summary::-webkit-details-marker { display: none; }
-.raw-data > summary::before { content: "\203A"; transition: transform var(--dur-fast) var(--ease-std); }
-.raw-data[open] > summary::before { transform: rotate(90deg); }
-.raw-data > summary:hover { color: var(--text); }
-.raw-data > .body-scroll { flex: 1 1 auto; min-height: 120px; border: 0; border-top: 1px solid var(--divider); border-radius: 0; box-shadow: none; }
 
 /* —— 代码表面 —— */
 .body-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--workbench-code); }

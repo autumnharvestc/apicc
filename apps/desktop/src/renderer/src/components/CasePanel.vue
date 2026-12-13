@@ -37,6 +37,7 @@ const props = defineProps<{
   workbench?: boolean;
   projectEnvironment?: DebugEnvironmentSelection;
   interfacePath?: string;
+  externalCaseRun?: import("../stores/debug.js").CaseRunRecord;
   externalRun?: (identity: CaseIdentity) => Promise<void>;
   externalRunIssue?: string;
   stressDisabled?: boolean;
@@ -100,7 +101,7 @@ const selectedDatasetId = computed(() => {
   const driver = selected.value?.dataDriver;
   return driver && 'kind' in driver ? driver.datasetId : null;
 });
-const selectedRun = computed(() => props.debug && selected.value && props.debug.caseRunFor(props.editor, identityOf(selected.value)));
+const selectedRun = computed(() => selected.value && (props.externalCaseRun ?? props.debug?.caseRunFor(props.editor, identityOf(selected.value))));
 const busy = computed(() => !!(requestTabState.value ? requestTabState.value.sending || requestTabState.value.starting
   : props.debug?.sending || props.debug?.starting));
 const runReason = computed(() => selected.value ? unavailableRunReason(selected.value) : "");
@@ -112,10 +113,12 @@ const saveState = computed(() => {
 });
 // 断言执行结果（只读展示数据）：取自当前用例最近一次运行采集到的证据。
 const assertionResults = computed(() => {
-  const rows: { id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string }[] = [];
-  for (const outcome of selectedRun.value?.result?.outcomes ?? []) {
+  const rows: { row?: number; sample: number; id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string }[] = [];
+  for (const [index, outcome] of (selectedRun.value?.result?.outcomes ?? []).entries()) {
+    if (outcome.caseId && outcome.caseId !== selected.value?.id) continue;
+    if (outcome.apiId && props.editor.locator?.apiId && outcome.apiId !== props.editor.locator.apiId) continue;
     for (const item of outcome.evidence?.assertions ?? []) {
-      rows.push({ id: item.id.text, pass: item.pass, message: item.message.text, actual: item.actual?.text, expected: item.expected?.text, differencePath: item.differencePath?.text });
+      rows.push({ row: outcome.row, sample: index + 1, id: item.id.text, pass: item.pass, message: item.message.text, actual: item.actual?.text, expected: item.expected?.text, differencePath: item.differencePath?.text });
     }
   }
   return rows;
@@ -483,7 +486,7 @@ function removeOp(kind: "pre" | "post", index: number) {
           <h2>{{ selected.name }}</h2>
           <span v-if="saveState" class="status-chip" :class="`is-${saveState.tone}`">{{ saveState.text }}</span>
           <div class="toolbar case-toolbar">
-            <a-button v-if="selectedRun && (selectedRun.result || selectedRun.error)" size="small" data-testid="case-show-result" @click="emit('show-result')">
+            <a-button v-if="selectedRun" size="small" data-testid="case-show-result" @click="emit('show-result')">
               {{ t("testWorkbench.showResult") }}
             </a-button>
             <a-button size="small" :data-testid="`case-run-${selected.id}`" :data-case-id="selected.id"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { debugVerdict } from "../execution/debugVerdict.js";
 import { computed, nextTick, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { useEditorStore } from "../stores/editor.js";
@@ -39,6 +40,8 @@ const props = defineProps<{
   interfaceReady?: boolean;
   interfaceLoading?: boolean;
   interfaceError?: string;
+  externalCaseRun?: import("../stores/debug.js").CaseRunRecord;
+  openExternalRecord?: () => void;
   externalRun?: (identity: import("../stores/cases.js").CaseIdentity) => Promise<void>;
   externalRunIssue?: string;
   stressDisabled?: boolean;
@@ -61,10 +64,13 @@ const requestTabState = computed(() => requestTab.value ? props.debug?.requestTa
 const currentCase = computed(() => {
   const api = props.editor.api;
   const identity = requestTabState.value ? requestTabState.value.selectedCase : props.cases.selectedCase;
-  return api?.cases.find((item) => item.id === identity?.caseId && item.scope === identity.scope) ?? api?.cases[0];
+  if (props.caseUnavailable) return;
+  const visible = api?.cases.filter(c => props.caseAvailable?.({ caseId: c.id, scope: c.scope }) !== false);
+  return visible?.find((item) => item.id === identity?.caseId && item.scope === identity.scope) ?? visible?.[0];
 });
-const run = computed(() => currentCase.value ? props.debug?.caseRunFor(props.editor, { caseId: currentCase.value.id, scope: currentCase.value.scope }) : undefined);
+const run = computed(() => currentCase.value ? props.externalCaseRun ?? props.debug?.caseRunFor(props.editor, { caseId: currentCase.value.id, scope: currentCase.value.scope }) : undefined);
 const record = computed<LocalRunRecordTarget | undefined>(() => {
+  if (props.externalRun) return;
   const session = props.editor.activeKey && props.editor.sessions[props.editor.activeKey];
   const id = run.value?.result?.historyId;
   if (session && id) return { root: session.root, project: session.locator, kind: "debug", id };
@@ -74,25 +80,25 @@ const runError = computed(() => {
   return error && /is not effective in the selected environment|is not the current effective case scope/.test(error)
     ? t("testWorkbench.scopeUnavailable") : error;
 });
-/* 运行状态胶囊：进行中 / 通过 / 失败 / 未运行（纯展示，不改运行时序） */
-const runTone = computed<"info" | "pass" | "fail" | "idle">(() => {
+const verdict = computed(() => {
   const record = run.value;
-  if (!record) return "idle";
-  if (record.pending) return "info";
-  if (record.error) return "fail";
-  const result = record.result;
-  if (!result) return "idle";
-  const caseId = currentCase.value?.id;
-  const outcome = caseId ? result.outcomes.find((item) => item.caseId === caseId) : undefined;
-  if (outcome) return outcome.passed ? "pass" : "fail";
-  if (result.run.total > 0) return result.run.failed > 0 ? "fail" : "pass";
-  return "idle";
+  if (record?.pending) return "running";
+  if (record?.error) return "failed";
+  return record?.result ? debugVerdict(record.result) : "idle";
+});
+const runTone = computed(() => {
+  if (verdict.value === "passed") return "pass";
+  if (verdict.value === "failed") return "fail";
+  return verdict.value === "running" ? "info" : "idle";
 });
 const runStatusLabel = computed(() => {
-  if (runTone.value === "info") return t("testingUi.running");
-  if (runTone.value === "pass") return t("executionLabels.passed");
-  if (runTone.value === "fail") return t("executionLabels.failed");
-  return t("testingUi.notRun");
+  switch (verdict.value) {
+    case "running": return t("testingUi.running");
+    case "passed": return t("executionLabels.passed");
+    case "failed": return t("executionLabels.failed");
+    case "idle": return t(run.value ? "caseResults.missing" : "testingUi.notRun");
+    default: return t("caseResults." + verdict.value);
+  }
 });
 const resultRegion = ref<HTMLElement>();
 
@@ -117,20 +123,21 @@ function showResult() {
       </div>
       <EmptyState v-else-if="interfaceReady === false || !editor.api" :text="t(interfaceLoading ? 'testWorkbench.loadingApi' : 'testPresentation.pickInterface')" />
       <template v-else>
-        <CasePanel workbench :case-available="caseAvailable" :case-unavailable="caseUnavailable" :external-run="externalRun" :external-run-issue="externalRunIssue" :stress-disabled="stressDisabled" :suggest-cases="suggestCases" :project-environment="projectEnvironment" :can-operate="canOperate" :interface-path="interfacePath" :ai="ai" :editor="editor" :cases="cases" :debug="debug" :report-error="reportError" :read-only="readOnly" :operators="testing?.operators" :datasets="testing?.view?.datasets" :refresh-disk="refreshDisk" :refreshing-disk="refreshingDisk" @stress="(caseId: string) => emit('stress', caseId)" @show-result="showResult">
+        <CasePanel workbench :external-case-run="externalCaseRun" :case-available="caseAvailable" :case-unavailable="caseUnavailable" :external-run="externalRun" :external-run-issue="externalRunIssue" :stress-disabled="stressDisabled" :suggest-cases="suggestCases" :project-environment="projectEnvironment" :can-operate="canOperate" :interface-path="interfacePath" :ai="ai" :editor="editor" :cases="cases" :debug="debug" :report-error="reportError" :read-only="readOnly" :operators="testing?.operators" :datasets="testing?.view?.datasets" :refresh-disk="refreshDisk" :refreshing-disk="refreshingDisk" @stress="(caseId: string) => emit('stress', caseId)" @show-result="showResult">
           <template #after-cases>
             <section v-if="run" ref="resultRegion" class="asset-region result-region" data-testid="test-result" tabindex="-1" role="region" :aria-label="t('testWorkbench.result')">
               <div class="region-head">
                 <span class="region-label">{{ t("testWorkbench.result") }}</span>
                 <span class="status-pill" :data-tone="runTone" data-testid="case-run-status">{{ runStatusLabel }}</span>
                 <div class="region-actions">
-                  <button v-if="record" type="button" class="ghost-action" data-testid="case-open-record" @click="emit('open-run-record', record)">{{ label("inspect") }}</button>
+                  <button v-if="openExternalRecord" type="button" class="ghost-action" data-testid="case-open-record" @click="openExternalRecord">{{ t("projectWorkbench.viewRun") }}</button>
+                  <button v-else-if="record" type="button" class="ghost-action" data-testid="case-open-record" @click="emit('open-run-record', record)">{{ label("inspect") }}</button>
                 </div>
               </div>
               <div class="result">
                 <p class="result-environment"><strong>{{ t("testWorkbench.runEnvironment") }}</strong>
                   {{ run.result?.run.envName ?? run.environmentName ?? t("testWorkbench.defaultEnvironment") }}</p>
-                <ResponseViewer :key="run.result?.runId ?? 'pending'" :result="run.result" :sending="run.pending" :error="runError" />
+                <ResponseViewer v-if="run.pending || run.result || runError" :key="run.result?.runId ?? 'pending'" :result="run.result" :sending="run.pending" :error="runError" />
               </div>
             </section>
           </template>

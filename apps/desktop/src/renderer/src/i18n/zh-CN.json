@@ -2050,6 +2050,7 @@
     "emptyDeliveries": "没有外部投递记录。"
   },
   "sync": {
+    "viewCurrent": "查看当前候选",
     "sectionNavigation": "同步页面导航",
     "noMatchingSources": "没有匹配的来源。清除搜索可查看全部来源。",
     "noMatchingChanges": "没有匹配的变更，已有决策仍保留。",
@@ -2399,5 +2400,5 @@
     "search": "搜索运行记录",
     "loading": "正在读取运行记录…"
   },
-  "assertions": { "enabledHint": "仅在本面板标记该断言是否启用；不会写入用例，是否参与执行由内核配置决定。" }
+  "caseResults": {"failures":"失败 {failed} / {total}","row":"数据行 {row}","sample":"执行 {row}","missing":"暂无可读报告","loading":"读取报告中","incomplete":"未完整执行","skipped":"已跳过","aborted":"已中止"}
 }

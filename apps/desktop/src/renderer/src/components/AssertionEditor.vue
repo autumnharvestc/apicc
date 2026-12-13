@@ -8,31 +8,32 @@ import { compileRegex } from "@apicc/core/assert/regex";
 import type { Assertion } from "@apicc/core";
 import type { AssertionOperatorDTO } from "../../../shared/testing.js";
 
-type AssertionResult = { id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string };
+type AssertionResult = { row?: number; sample?: number; id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string };
 
 const props = defineProps<{ assertions: Assertion[]; readOnly?: boolean; operators?: AssertionOperatorDTO[]; workbench?: boolean; results?: AssertionResult[]; canAdd?: boolean }>();
 const emit = defineEmits<{ (e: "validity", message: string): void; (e: "add"): void }>();
 const { t, te } = useI18n();
 const errors = reactive<Record<string, string>>({});
 const parseErrors = reactive<Record<string, string>>({});
-// 面板内的停用标记：只影响本面板呈现，不写入用例（是否参与执行由内核用例配置决定）。
-const stoppedIds = reactive(new Set<string>());
 const operators = computed(() => props.operators ?? Object.entries(builtinAssertDescriptors).map(([op, descriptor]) => ({ op, descriptor })));
 const targets = ["status", "responseTime", "header", "bodyText", "bodyJson", "bodyXml", "cookie"];
 const descriptor = (row: Assertion) => operators.value.find((item) => item.op === row.op)?.descriptor;
 const known = (row: Assertion) => operators.value.some((item) => item.op === row.op);
 const resultMap = computed(() => {
-  const map = new Map<string, AssertionResult>();
-  for (const item of props.results ?? []) map.set(item.id, item);
-  return map;
+  const map = new Map<string, AssertionResult[]>();
+  for (const item of props.results ?? []) {
+    const group = map.get(item.id) ?? [];
+    group.push(item);
+    map.set(item.id, group);
+  }
+  return new Map(Array.from(map, ([id, rows]) => {
+    const failures = rows.filter(item => !item.pass);
+    return [id, { pass: failures.length === 0, failures, total: rows.length }];
+  }));
 });
 const resultOf = (row: Assertion) => resultMap.value.get(row.id);
-const isStopped = (row: Assertion) => stoppedIds.has(row.id);
 const canAdd = computed(() => props.canAdd !== false);
 const hasQualifier = (row: Assertion) => row.target === "header" || row.target === "cookie" || ["bodyJson", "bodyXml"].includes(row.target);
-function toggleStopped(row: Assertion, stopped: boolean) {
-  if (stopped) stoppedIds.add(row.id); else stoppedIds.delete(row.id);
-}
 function operatorLabel(op: string): string {
   const key = `testAssertionOperators.${op}`;
   return props.workbench && te(key) ? t(key) : op;
@@ -91,19 +92,13 @@ function remove(index: number) {
 <template>
   <div class="assertion-editor" :class="{ 'workbench-assertions': workbench }" data-testid="assert-table">
     <div class="assertion-head">
-      <span class="cell-enable"></span>
       <span class="cell-op">{{ t('case.op') }}</span>
       <span class="cell-target">{{ t('case.target') }}</span>
       <span class="cell-expected">{{ t('case.expected') }}</span>
       <span class="cell-result">{{ t('run.result') }}</span>
       <span class="cell-actions"></span>
     </div>
-    <div v-for="(row, index) in assertions" :key="row.id" class="assertion-row" :class="{ 'is-stopped': isStopped(row) }">
-      <div class="cell-enable">
-        <input type="checkbox" class="enable-toggle" :checked="!isStopped(row)" :disabled="readOnly"
-          :title="t('assertions.enabledHint')" :aria-label="t('desktopPresentation.enabled')"
-          :data-testid="`assert-enabled-${index}`" @change="toggleStopped(row, !($event.target as HTMLInputElement).checked)" />
-      </div>
+    <div v-for="(row, index) in assertions" :key="row.id" class="assertion-row">
       <label class="cell-op">
         <span class="field-label">{{ t('case.op') }}</span>
         <a-select :value="row.op" :disabled="readOnly" :options="[...operators, ...(!known(row) ? [{ op: row.op }] : [])].map(item => ({ label: operatorLabel(item.op), value: item.op }))" data-testid="assert-op" @update:value="value => set(row, 'op', value)" />
@@ -123,21 +118,26 @@ function remove(index: number) {
       <div class="cell-actions">
         <a-button class="delete-assertion" size="small" danger type="text" data-testid="assert-delete" :title="t('testPresentation.assertionDelete', { index: index + 1 })" :aria-label="t('testPresentation.assertionDelete', { index: index + 1 })" :disabled="readOnly" @click="remove(index)"><DeleteOutlined /></a-button>
       </div>
-      <div v-if="hasQualifier(row) || isStopped(row)" class="assertion-extra">
+      <div v-if="hasQualifier(row)" class="assertion-extra">
         <label class="qualifier" v-if="row.target === 'header'">{{ t('case.headerName') }}<a-input :value="row.headerName" :disabled="readOnly" data-testid="assert-header-name" @update:value="value => set(row, 'headerName', value)" /></label>
         <label class="qualifier" v-if="row.target === 'cookie'">{{ t('testing.cookieName') }}<a-input :value="row.cookieName" :disabled="readOnly" @update:value="value => set(row, 'cookieName', value)" /></label>
         <label class="qualifier" v-if="['bodyJson','bodyXml'].includes(row.target)">{{ t('case.path') }}<a-input :value="row.path" :disabled="readOnly" data-testid="assert-path" @update:value="value => set(row, 'path', value)" /></label>
-        <span v-if="isStopped(row)" class="stopped-badge">{{ t('desktopPresentation.disabled') }}</span>
       </div>
       <p v-if="!known(row)" role="alert" class="row-error" data-testid="assertion-unknown">{{ t('testing.unknownOperator', { op: row.op }) }}</p>
       <p v-else-if="!descriptor(row)" class="hint">{{ t('testing.manualOperator') }}</p>
       <p v-if="descriptor(row)?.targets && !descriptor(row)!.targets!.includes(row.target)" role="alert" class="row-error">{{ t('testing.targetUnsupported') }}</p>
       <p v-if="row.op === 'regex'" class="hint">{{ t('testing.regexHint') }}</p>
-      <div v-if="resultOf(row) && !resultOf(row)!.pass" class="assertion-diff">
-        <div class="diff-cell"><span class="diff-label">{{ t('caseEvidence.actual') }}</span><code>{{ resultOf(row)!.actual ?? '—' }}</code></div>
-        <div class="diff-cell"><span class="diff-label">{{ t('caseEvidence.expected') }}</span><code>{{ resultOf(row)!.expected ?? '—' }}</code></div>
-        <div v-if="resultOf(row)!.differencePath" class="diff-cell"><span class="diff-label">{{ t('caseEvidence.differencePath') }}</span><code>{{ resultOf(row)!.differencePath }}</code></div>
-      </div>
+      <details v-if="resultOf(row)?.failures.length" class="failed-rows" :open="resultOf(row)!.failures.length === 1">
+        <summary>{{ t("caseResults.failures", { failed: resultOf(row)!.failures.length, total: resultOf(row)!.total }) }}</summary>
+        <div v-for="(failure, sample) in resultOf(row)!.failures" :key="sample" class="assertion-diff">
+          <strong v-if="failure.row != null">{{ t('caseResults.row', { row: failure.row + 1 }) }}</strong>
+          <strong v-else-if="failure.sample != null && resultOf(row)!.total > 1">{{ t('caseResults.sample', { row: failure.sample }) }}</strong>
+          <div class="diff-cell"><span class="diff-label">{{ t('caseEvidence.actual') }}</span><code>{{ failure.actual ?? '—' }}</code></div>
+          <div class="diff-cell"><span class="diff-label">{{ t('caseEvidence.expected') }}</span><code>{{ failure.expected ?? '—' }}</code></div>
+          <div v-if="failure.differencePath" class="diff-cell"><span class="diff-label">{{ t('caseEvidence.differencePath') }}</span><code>{{ failure.differencePath }}</code></div>
+          <span v-if="failure.message">{{ failure.message }}</span>
+        </div>
+      </details>
       <details class="advanced-options"><summary :title="t('testPresentation.advanced')" :aria-label="t('testPresentation.advanced')"><EllipsisOutlined v-if="workbench" /><span v-else>{{ t('testPresentation.advanced') }}</span></summary>
       <label>{{ t('testing.match') }}<select :value="row.match ?? 'first'" :disabled="readOnly" @change="set(row, 'match', ($event.target as HTMLSelectElement).value)"><option value="first">{{ t('testPresentation.first') }}</option><option value="all">{{ t('testPresentation.all') }}</option></select></label>
       <label>{{ t('testing.options') }}<a-input :value="row.options ? JSON.stringify(row.options) : ''" :disabled="readOnly" data-testid="assert-options" @update:value="value => json(row, 'options', value ?? '')" /></label>
@@ -152,19 +152,16 @@ function remove(index: number) {
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
 .assertion-editor { display: flex; flex-direction: column; min-width: 0; }
-.assertion-head, .assertion-row { display: grid; grid-template-columns: 22px minmax(78px,1fr) minmax(86px,1.05fr) minmax(96px,1.45fr) 66px 26px; gap: 6px 8px; align-items: center; }
+.assertion-head, .assertion-row { display: grid; grid-template-columns: minmax(78px,1fr) minmax(86px,1.05fr) minmax(96px,1.45fr) 66px 26px; gap: 6px 8px; align-items: center; }
 .assertion-head { display: none; padding: 0 0 5px; border-bottom: 1px solid var(--border); }
 .assertion-head > span { font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .assertion-row { padding: 9px 0; border-bottom: 1px solid var(--divider); }
 .assertion-row:last-of-type { border-bottom: 0; }
-.assertion-row.is-stopped { opacity: .62; }
-.assertion-row.is-stopped .stopped-badge { opacity: 1; }
-.assertion-row > .cell-enable { grid-column: 1; justify-self: center; }
-.assertion-row > .cell-op { grid-column: 2; }
-.assertion-row > .cell-target { grid-column: 3; }
-.assertion-row > .cell-expected { grid-column: 4; }
-.assertion-row > .cell-result { grid-column: 5; }
-.assertion-row > .cell-actions { grid-column: 6; justify-self: end; }
+.assertion-row > .cell-op { grid-column: 1; }
+.assertion-row > .cell-target { grid-column: 2; }
+.assertion-row > .cell-expected { grid-column: 3; }
+.assertion-row > .cell-result { grid-column: 4; }
+.assertion-row > .cell-actions { grid-column: 5; justify-self: end; }
 .assertion-row > .assertion-extra, .assertion-row > .assertion-diff, .assertion-row > p, .assertion-row > details { grid-column: 1 / -1; }
 label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 label :deep(.ant-select) { width: 100%; }
@@ -172,12 +169,12 @@ label :deep(.ant-select) { width: 100%; }
 .assertion-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .qualifier { flex-direction: row; align-items: center; font-size: 12px; color: var(--text-secondary); }
 .qualifier :deep(input) { width: auto; flex: 1; min-width: 90px; }
-.enable-toggle { margin: 0; }
+.failed-rows { overflow-wrap: anywhere; font-size: 12px; color: var(--fail); }
+.failed-rows summary { cursor: pointer; }
 .result-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-full); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .result-badge.is-pass { color: var(--pass); background: var(--pass-weak); }
 .result-badge.is-fail { color: var(--fail); background: var(--fail-weak); }
 .result-badge.is-idle { color: var(--text-subtle); background: var(--subtle); }
-.stopped-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-full); font-size: 11px; color: var(--text-muted); background: var(--subtle); border: 1px solid var(--border); }
 .assertion-diff { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); gap: 8px 16px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--fail-weak); }
 .diff-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .diff-label { font-size: 11px; font-weight: 600; color: var(--fail); }
@@ -197,6 +194,6 @@ p[role=alert] { color: var(--fail); }
 .workbench-assertions .field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .workbench-assertions .assertion-extra { gap: 6px 14px; }
 @container (max-width: 560px) {
-  .assertion-head, .assertion-row { grid-template-columns: 22px minmax(64px,1fr) minmax(64px,1fr) minmax(64px,1.2fr) 58px 24px; gap: 4px 6px; }
+  .assertion-head, .assertion-row { grid-template-columns: minmax(64px,1fr) minmax(64px,1fr) minmax(64px,1.2fr) 58px 24px; gap: 4px 6px; }
 }
 </style>

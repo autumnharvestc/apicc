@@ -59,6 +59,7 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
           <div class="code-head">{{ t('response.body') }}</div>
           <pre class="mono">{{ evidence.request.body.text }}</pre>
         </div>
+        <p v-if="evidence.request.body.omitted" class="omitted" data-testid="request-body-omitted">{{ t('caseEvidence.unavailable') }}</p>
       </section>
 
       <section v-if="evidence.response" class="timeline-item">

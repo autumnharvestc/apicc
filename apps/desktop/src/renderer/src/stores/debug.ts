@@ -17,7 +17,7 @@ type Editor = ReturnType<typeof useEditorStore>;
 type RunFn = (input: DebugInvocation) => Promise<DebugResult>;
 type StartFn = (onStarted: (runId: string) => boolean) => Promise<DebugResult>;
 type OnRunAccepted = () => void;
-type CaseRunRecord = { tabId?: string; environmentName: string | null; pending: boolean; result: (DebugResult & { historyId?: string }) | null; error: string | null };
+export type CaseRunRecord = { tabId?: string; environmentName: string | null; pending: boolean; result: (DebugResult & { historyId?: string }) | null; error: string | null };
 const maxRetainedCaseRuns = 12;
 type OnRunSettled = (result: DebugResult | null, error: string | null) => void;
 type ResultTarget = { root: string; locator: ApiLocator; generation?: number };

@@ -206,12 +206,14 @@ function profileFormFrom(profile: OAuthProfile): void {
   form.bearerRefId = profile.bearerRef.id;
   form.clientSecretRefId = profile.clientSecretRef?.id ?? randomId();
   form.refreshTokenRefId = profile.refreshTokenRef?.id ?? randomId();
+  revealedSecrets.value = {};
   clientSecretValue.value = "";
   refreshTokenValue.value = "";
 }
 
 function selectProfile(profileId: string): void {
   cancelPendingSession(session.value, activeSessionApi);
+  revealedSecrets.value = {};
   profileSelectionEpoch += 1;
   formBusy.value = false;
   actionBusy.value = false;
@@ -339,6 +341,7 @@ async function saveProfile(): Promise<void> {
         return;
       }
       secretSaved = true;
+      revealedSecrets.value = {};
       clearValue();
     }
     const saved = await context.api.oauthProfileSave(scopedInput(context, {
@@ -448,6 +451,7 @@ async function cancelForPreviousContext(): Promise<void> {
 watch(contextToken, () => {
   void cancelForPreviousContext();
   contextEpoch += 1;
+  revealedSecrets.value = {};
   profileSelectionEpoch += 1;
   profiles.value = [];
   revision.value = "";
@@ -472,6 +476,7 @@ onBeforeUnmount(() => {
   void cancelForPreviousContext();
   componentAlive = false;
   contextEpoch += 1;
+  revealedSecrets.value = {};
   profileSelectionEpoch += 1;
   session.value = null;
   activeSessionApi = null;
