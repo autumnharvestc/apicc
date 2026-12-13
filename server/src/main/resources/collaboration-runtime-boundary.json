@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "coreBuildIdentity": "0e6883de510a33a33ad1dab32c7da50b1c8085d8a254ae9118dbbf529af85e21",
+  "coreBuildIdentity": "15bb1f7f2e0a4b74356ecadf4ccb93261ff3e156138c647f28294b6bdee9b5bf",
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "anyOf": [
@@ -7166,6 +7166,9 @@
           },
           "target": {
             "$ref": "#/$defs/__schema128"
+          },
+          "targetLabel": {
+            "type": "string"
           },
           "environmentId": {
             "type": [

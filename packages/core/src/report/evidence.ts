@@ -280,6 +280,10 @@ function redactStressOutput<T extends StressReport | StressReportV2>(raw: T, bou
     shardErrors: safe.distributed.shardErrors?.map((shard) => ({ ...shard, error: text(shard.error) })) };
   if (v2) {
     const report = safe as StressReportV2;
+    if (report.targetLabel !== undefined) {
+      if (boundary.businessUnavailable) delete report.targetLabel;
+      else report.targetLabel = text(report.targetLabel);
+    }
     // Inputs are business JSON; the surrounding identifiers/enums remain opaque typed metadata.
     const projectInputs = (owner: { inputs?: Record<string, import("../contract/schemaNode.js").JsonValue> }) => {
       if (boundary.businessUnavailable) delete owner.inputs;

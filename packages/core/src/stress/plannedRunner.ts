@@ -10,6 +10,12 @@ export async function runStressPlan(prepared: PreparedStressExecution, deps: Str
   const { compiled, run } = prepared;
   deps.evidence.configureStressBudget(compiled.metricPlan.evidence);
   const plan = compiled.plan;
+  // Keep the target name from the same immutable definition as the actual request.
+  const target = plan.target;
+  const selected = compiled.targets.find(item => item.role === "target")?.requests[0];
+  const targetLabel = target.kind === "workflow" ? run.snapshot.project.workflows.find(item => item.id === target.workflowId)?.name
+    : selected ? [run.snapshot.project.collections.find(item => item.id === target.collectionId)?.name,
+      selected.asset.contract.metadata.name, selected.testCase.name].filter(Boolean).join(" / ") : undefined;
   const targetInputs = StringRecordSchema(JsonValueSchema).parse(plan.target.kind === "workflow" ? plan.target.inputs ?? {} : {});
   const validateTargetInputs = (inputs: Parameters<StressExecutionDeps["createVu"]>[1]) => {
     if (plan.target.kind === "case") { if (Object.values(inputs).some((value) => typeof value !== "string")) throw new Error("Case initial inputs must be strings"); }
@@ -24,7 +30,7 @@ export async function runStressPlan(prepared: PreparedStressExecution, deps: Str
   const summary = await runStressSchedule(compiled.schedule, { ...deps, execution: { targetInputs, lifecycle: plan.lifecycle, thresholds: plan.thresholds, validateTargetInputs } });
   const audit = deps.gate.audit?.();
   report = StressReportV2Schema.parse({ ...summary, formatVersion: 2, runId: deps.runId, projectId: compiled.projectId, definitionRevision: compiled.definitionRevision,
-    concurrency: compiled.schedule.maxVus, plan: compiled.plan, target: compiled.plan.target, environmentId: compiled.plan.environmentId ?? null,
+    ...(targetLabel ? { targetLabel } : {}), concurrency: compiled.schedule.maxVus, plan: compiled.plan, target: compiled.plan.target, environmentId: compiled.plan.environmentId ?? null,
     connectionMode: compiled.plan.connectionMode, thresholds: compiled.plan.thresholds,
     eligibleCompletedAttempts: summary.requests.eligibleCompleted,
     measurementWindow: { startWallMs: summary.startedAt, endWallMs: summary.finishedAt, monotonicDurationMs: summary.durationMs, eligibleCompletedAttempts: summary.requests.eligibleCompleted },

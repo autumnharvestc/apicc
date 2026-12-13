@@ -22,7 +22,7 @@ import { stressSafetyCodeText } from '@apicc/core/stress/html';
 const props = defineProps<{ report: DesktopStressReport | StressReportV2 | null; execution?: StressExecutionSummary;
   ai?: import('../stores/ai.js').AiStore; source?: import('../../../shared/ai/contract.js').AiSourceRef;
   reportRef?: import('../../../shared/ai/contract.js').AiReportRef; baselineRef?: import('../../../shared/ai/contract.js').AiReportRef;
-  running?: boolean; targetLabel?: string }>();
+  running?: boolean }>();
 function analyzeReport() {
   const displayed = props.report, source = props.source, report = props.reportRef, baseline = props.baselineRef;
   if (!displayed || !source || !report || !props.ai) return;
@@ -328,7 +328,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
       <header class="report-heading">
         <p class="identity">
           <span class="identity-label">{{ t(v2.target.kind==='workflow'?'stress.workbench.workflow':'stress.case') }}</span>
-          <strong>{{ targetLabel || (v2.target.kind === 'workflow' ? v2.target.workflowId : v2.target.caseId) }}</strong>
+          <strong>{{ v2.targetLabel || (v2.target.kind === 'workflow' ? v2.target.workflowId : v2.target.caseId) }}</strong>
           <span v-if="execution || source?.kind === 'local'">{{ t(execution?.location === 'agent' ? 'onlineExecution.agent' : 'onlineExecution.local') }}</span>
           <button type="button" class="copy-run" :title="v2.runId" data-testid="copy-stress-id" @click="copyRunId">
             {{ t(copyState === 'copied' ? 'stressProtection.copied' : 'stressProtection.copyRunId') }}

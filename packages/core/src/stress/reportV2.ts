@@ -67,7 +67,7 @@ export const StressVerdictV2Schema = StressReportSchema.shape.verdict.unwrap().e
 /** Producer schema: every F6 count and integrity dimension is explicit, never synthesized for history. */
 export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps: true, scriptLatency: true, iterationLatency: true, verdict: true, distributed: true }).extend({
   formatVersion: z.literal(2), runId: z.string().min(1), projectId: z.string().min(1), definitionRevision: z.string().min(1),
-  plan: StressPlanSchema, target: StressTargetSchema, environmentId: z.string().nullable(),
+  plan: StressPlanSchema, target: StressTargetSchema, targetLabel: z.string().optional(), environmentId: z.string().nullable(),
   dataIdentity: z.object({ digest: z.string().nullable(), datasetIds: z.array(z.string()) }).strict(),
   rps: StressNumericMetricSchema, latency: StressLatencyMetricSchema, scriptLatency: StressLatencyMetricSchema, iterationLatency: StressLatencyMetricSchema,
   verdict: StressVerdictV2Schema, iterations: StressIterationsSchema, caseRows: StressCaseRowsSchema,

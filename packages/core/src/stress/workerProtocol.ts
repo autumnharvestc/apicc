@@ -75,7 +75,7 @@ const envelope = { protocolVersion: z.literal(3), runId: id, workerId: id };
 const frameSchema = z.discriminatedUnion("kind", [
   z.object({ ...envelope, kind: z.literal("request"), id, command: StressWorkerCommandSchema }).strict(),
   z.object({ ...envelope, kind: z.literal("response"), id, ok: z.literal(true), value: z.unknown() }).strict(),
-  z.object({ ...envelope, kind: z.literal("failure"), id, code: z.enum(["worker-failed", "plugin_runtime_mismatch"]) }).strict(),
+  z.object({ ...envelope, kind: z.literal("failure"), id, code: z.enum(["worker-failed", "plugin_runtime_mismatch", "permit-withdrawn"]) }).strict(),
 ]);
 const CHUNK_UNITS = 16384;
 const MAX_CHUNKS = Math.ceil(STRESS_WORKER_SNAPSHOT_BYTES / CHUNK_UNITS);
@@ -90,7 +90,7 @@ export interface StressWorkerPeer {
 export function createStressWorkerPeer(channel: StressWorkerChannel, identity: { runId: string; workerId: string },
   handle: (command: StressWorkerCommand) => Promise<unknown>, onFailure: () => void = () => {}): StressWorkerPeer {
   let serial = 0, transferSerial = 0, lastRequest = 0, failed = false, shutdownAcknowledged = false, shutdownComplete = false;
-  const waiting = new Map<string, { resolve(value: unknown): void; reject(error: Error): void; shutdown: boolean }>();
+  const waiting = new Map<string, { resolve(value: unknown): void; reject(error: Error): void; permit: boolean; shutdown: boolean }>();
   const transfers = new Map<string, { next: number; total: number; bytes: number; actual: number; chunks: string[] }>();
   let transferBytes = 0;
   const failure = () => {
@@ -122,12 +122,18 @@ export function createStressWorkerPeer(channel: StressWorkerChannel, identity: {
         await send({ ...identity, protocolVersion: 3, kind: "response", id: frame.id, ok: true, value });
         if (frame.command.type === "shutdown") { shutdownAcknowledged = true; await channel.finish?.(); shutdownComplete = true; }
       }, async (error: unknown) => {
-        const code = frame.command.type === "prepare" && (error as { code?: unknown } | null)?.code === "plugin_runtime_mismatch" ? "plugin_runtime_mismatch" : "worker-failed";
+        const code = frame.command.type === "request-permit" && (error as { name?: unknown } | null)?.name === "AbortError"
+          ? "permit-withdrawn" : frame.command.type === "prepare" && (error as { code?: unknown } | null)?.code === "plugin_runtime_mismatch" ? "plugin_runtime_mismatch" : "worker-failed";
         if (!failed) await send({ ...identity, protocolVersion: 3, kind: "failure", id: frame.id, code });
       }).catch(failure);
     } else {
       const pending = waiting.get(frame.id); if (!pending) throw new Error("worker-incompatible");
-      if (frame.kind === "failure") { waiting.delete(frame.id); pending.reject(Object.assign(new Error(frame.code), { code: frame.code })); } else {
+      if (frame.kind === "failure") {
+        if (frame.code === "permit-withdrawn" && !pending.permit) throw new Error("worker-incompatible");
+        waiting.delete(frame.id);
+        pending.reject(frame.code === "permit-withdrawn" ? new DOMException("Aborted", "AbortError")
+          : Object.assign(new Error(frame.code), { code: frame.code }));
+      } else {
         if (pending.shutdown) { z.object({ type: z.literal("shutdown") }).strict().parse(frame.value); shutdownAcknowledged = true; }
         waiting.delete(frame.id);
         pending.resolve(frame.value);
@@ -158,7 +164,7 @@ export function createStressWorkerPeer(channel: StressWorkerChannel, identity: {
   return { get failed() { return failed; }, request(command) {
     if (failed || waiting.size >= 32000) return Promise.reject(new Error("worker-failed"));
     return new Promise((resolve, reject) => {
-      const requestId = `${++serial}`; waiting.set(requestId, { resolve, reject, shutdown: command.type === "shutdown" });
+      const requestId = `${++serial}`; waiting.set(requestId, { resolve, reject, permit: command.type === "request-permit", shutdown: command.type === "shutdown" });
       try { void send({ ...identity, protocolVersion: 3, kind: "request", id: requestId, command: StressWorkerCommandSchema.parse(command) }).catch(failure); }
       catch { failure(); }
     });

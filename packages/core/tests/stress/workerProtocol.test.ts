@@ -15,6 +15,18 @@ function channels(): [StressWorkerChannel, StressWorkerChannel] {
 }
 const identity = { runId: "run", workerId: "worker" };
 describe("v3 bounded framing and lifecycle privacy", () => {
+  it.each([true, false])("preserves a withdrawn request permit as cancellation (redirect %s)", async redirect => {
+    const [a, b] = channels();
+    const left = createStressWorkerPeer(a, identity, async () => ({}));
+    const right = createStressWorkerPeer(b, identity, async () => { throw new DOMException("sensitive origin", "AbortError"); });
+    try {
+      await expect(left.request({ type: "request-permit", vuId: "1", requestId: "r", iterationId: "1", redirect,
+        request: { protocol: "http", url: "http://localhost", headers: {}, method: "GET", query: [], auth: { kind: "none" } },
+      })).rejects.toMatchObject({ name: "AbortError", message: "Aborted" });
+      await expect(left.request({ type: "clock" })).rejects.toThrow("worker-failed");
+      expect(left.failed).toBe(false);
+    } finally { await left.close(); await right.close(); }
+  });
   it("finishes the earlier two-chunk request before the following small RPC", async () => {
     const [a, b] = channels(), received: string[] = [];
     const left = createStressWorkerPeer(a, identity, async () => ({}));

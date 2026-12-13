@@ -103,7 +103,7 @@ const record = computed<LocalRunRecordTarget | undefined>(() => {
     return {root: stress.activeRoot, project: props.apiLocator, kind: "archive", id: stress.file};
   }
 });
-const history = computed(() => props.stress.history.filter(row => `${row.file} ${row.startedAt}`.toLowerCase().includes(filter.value.toLowerCase())));
+const history = computed(() => props.stress.history.filter(row => `${row.file} ${row.startedAt} ${row.targetLabel ?? ""}`.toLowerCase().includes(filter.value.toLowerCase())));
 function targetName(target?: StressTarget): string {
   if (!target) return t('stress.workbench.report');
   const match = props.targets?.find(row => stressKey(row.target) === stressKey(target));
@@ -259,7 +259,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
         </div>
         <div class="nav-title"><span :title="t('stress.workbench.provenHistory')"><HistoryOutlined class="nav-icon" />{{ t('stress.workbench.results') }}</span><button class="icon-action" :title="t('stress.workbench.refresh')" :aria-label="t('stress.workbench.refresh')" @click="perform(() => stress.loadStressHistory())"><ReloadOutlined class="nav-icon" /></button></div>
         <input v-model="filter" class="history-filter" :placeholder="t('stress.workbench.filter')" data-testid="stress-history-filter" />
-        <button v-for="row in history" :key="row.file" class="history-action" :class="{selected:row.file === stress.planFile}" :title="row.file" @click="perform(async () => { await stress.openStressReport(row.file); pane = 'report'; })"><span><strong v-if="row.trial">{{ t('stressTrust.trial') }} · </strong>{{ targetName(row.target) }}</span><small>{{ historyTime(row.startedAt) }} · <span class="mini-pill" :class="'tone-' + verdictTone(row.verdict)">{{ row.verdict ? t('stress.workbench.verdict.' + row.verdict) : t('stress.workbench.notCollected') }}</span> · RPS {{ row.rps === null ? '—' : Math.round(row.rps * 100) / 100 }}</small></button>
+        <button v-for="row in history" :key="row.file" class="history-action" :class="{selected:row.file === stress.planFile}" :title="row.file" @click="perform(async () => { await stress.openStressReport(row.file); pane = 'report'; })"><span><strong v-if="row.trial">{{ t('stressTrust.trial') }} · </strong>{{ row.targetLabel || (row.target?.kind === 'workflow' ? row.target.workflowId : row.target?.caseId) || targetName() }}</span><small>{{ historyTime(row.startedAt) }} · <span class="mini-pill" :class="'tone-' + verdictTone(row.verdict)">{{ row.verdict ? t('stress.workbench.verdict.' + row.verdict) : t('stress.workbench.notCollected') }}</span> · RPS {{ row.rps === null ? '—' : Math.round(row.rps * 100) / 100 }}</small></button>
       </aside>
       <div class="workbench-main asset-detail">
         <nav class="pane-tabs">
@@ -294,7 +294,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
           <template v-else>
             <div class="report-toolbar">
               <div class="baseline-tools">
-                <label class="baseline-field"><span class="field-label">{{ t('stress.workbench.baseline') }}</span><select :value="stress.baselineFile ?? ''" data-testid="stress-baseline" @change="perform(() => stress.selectBaseline(($event.target as HTMLSelectElement).value || null))"><option value="">{{ t('stress.workbench.noBaseline') }}</option><option v-for="row in stress.history" :key="row.file" :value="row.file">{{ targetName(row.target) }} · {{ historyTime(row.startedAt) }}</option></select></label>
+                <label class="baseline-field"><span class="field-label">{{ t('stress.workbench.baseline') }}</span><select :value="stress.baselineFile ?? ''" data-testid="stress-baseline" @change="perform(() => stress.selectBaseline(($event.target as HTMLSelectElement).value || null))"><option value="">{{ t('stress.workbench.noBaseline') }}</option><option v-for="row in stress.history" :key="row.file" :value="row.file">{{ row.targetLabel || (row.target?.kind === 'workflow' ? row.target.workflowId : row.target?.caseId) || targetName() }} · {{ historyTime(row.startedAt) }}</option></select></label>
                 <button :disabled="!stress.baselineFile" data-testid="stress-baseline-clear" @click="perform(() => stress.selectBaseline(null))">{{ t('stress.workbench.clearBaseline') }}</button>
               </div>
               <div class="export-tools">
@@ -318,7 +318,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
                 <p class="running-hint">{{ t('stress.workbench.progressOnly') }}</p>
               </div>
             </div>
-            <StressReportView :ai="ai" :running="stress.running" :source="stress.planOwner ? { kind: 'local', project: stress.planOwner.scope } : undefined" :report-ref="stress.planFile ? { kind: 'stress', file: stress.planFile.split(/[\\/]/).at(-1)! } : undefined" :baseline-ref="stress.comparison?.directlyComparable && stress.baselineFile ? { kind: 'stress', file: stress.baselineFile.split(/[\\/]/).at(-1)! } : undefined" :report="stress.planReport" :target-label="stress.planReport && 'formatVersion' in stress.planReport ? targetName(stress.planReport.target) : undefined" />
+            <StressReportView :ai="ai" :running="stress.running" :source="stress.planOwner ? { kind: 'local', project: stress.planOwner.scope } : undefined" :report-ref="stress.planFile ? { kind: 'stress', file: stress.planFile.split(/[\\/]/).at(-1)! } : undefined" :baseline-ref="stress.comparison?.directlyComparable && stress.baselineFile ? { kind: 'stress', file: stress.baselineFile.split(/[\\/]/).at(-1)! } : undefined" :report="stress.planReport" />
             <div v-if="!stress.planReport && !stress.running" class="empty-state" data-testid="stress-no-report">
               <FileTextOutlined class="empty-icon" />
               <p>{{ t('stress.workbench.noReport') }}</p>

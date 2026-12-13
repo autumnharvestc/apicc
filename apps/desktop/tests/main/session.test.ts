@@ -386,6 +386,14 @@ function hangingClient() {
 }
 
 describe("createStressController with formal session assets", () => {
+  it("rejects a zero-drain trial before any execution or cleanup can start", () => {
+    const controller = createStressController(createSession());
+    const plan = StressPlanSchema.parse({ formatVersion: 1, gracefulStopMs: 0,
+      target: { kind: "case", collectionId: apiLocator.collectionId, apiId: apiLocator.apiId, caseId: IDS.sharedCase },
+      load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } });
+    expect(() => controller.run({ kind: "plan", trial: true, plan, projectLocator, root: "", invocationId: uuid(992) })).toThrow(/试跑/);
+  });
+
   const confirmed = ["http://127.0.0.1:1"];
 
   it("uses the user plugin assertion in real Desktop stress and reports its missing-field failure", async () => {

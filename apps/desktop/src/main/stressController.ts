@@ -26,6 +26,7 @@ import type { DebugCredentialHost, PreparedDesktopExecutionRun } from "./credent
 import { createExecutionOutputBoundary, persistExecutionJson } from "./executionOutput.js";
 import { writeStressRunScope } from "./runs.js";
 import type { createSession } from "./session.js";
+import { validStressTrial } from "@apicc/execution/contract";
 import type { StressRunInput, StressRunOutput, LegacyStressRunInput, StressPlanRunInput, AnyStressRunOutput, StressPlanRunOutput, StressStopInput, StressProgressDTO } from "../shared/types.js";
 import { authorizeFixedOrigins, fixedTargets } from "./stressPreflight.js";
 import { stressTargetIdentity } from "../shared/types.js";
@@ -262,9 +263,8 @@ export function createStressControllerWithHost(
     if (active) return Promise.reject(new Error("已有压测进行中"));
     if (input.previewRevision && session.revision !== input.previewRevision) throw new Error("run-launch-preview-changed");
     const projectLocator = structuredClone(input.projectLocator), plan = StressPlanSchema.parse(input.plan), confirmedTargetOrigins = [...(input.confirmedTargetOrigins ?? [])];
-    if (input.trial && (plan.load.kind !== "constant-vus" || plan.load.vus !== 1 || plan.maxVus !== 1
-      || plan.termination.maxIterations !== 1 || plan.termination.durationMs != null || plan.warmupMs || plan.thinkTimeMs || plan.pacingMs || plan.thresholds || plan.stopPolicy)) {
-      throw new Error("单次试跑仅支持一个用户、一次迭代且不含预热与阈值。");
+    if (input.trial && !validStressTrial(plan, 1)) {
+      throw new Error("单次试跑仅支持一个用户、一次迭代，排空时间须大于零，且不含预热、阈值或自动停发规则。");
     }
     const located = session.locateProject(projectLocator); if (!located || !session.root) throw new Error("未找到压测项目");
     const root = realpathSync(session.root);

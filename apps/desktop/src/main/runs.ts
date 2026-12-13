@@ -80,7 +80,7 @@ function summarize(runsDir: string, file: string): RunSummary | null {
 function summarizeStressReport(s: ReadableStressReport, file: string): StressRunSummaryDTO {
   return { kind: "stress", projectId: s.projectId, file, startedAt: new Date(s.startedAt).toISOString(), totalRequests: s.totalRequests, ok: s.ok, failed: s.failed,
     rps: isStressReportV2(s) ? s.rps.availability === "available" ? s.rps.value : null : s.rps,
-    ...(isStressReportV2(s) ? { formatVersion: 2 as const, ...(s.load.trial ? { trial: true as const } : {}), verdict: s.verdict.status, target: s.target, completeness: s.completeness, rpsMetric: s.rps } : {}) };
+    ...(isStressReportV2(s) ? { formatVersion: 2 as const, ...(s.targetLabel ? { targetLabel: s.targetLabel } : {}), ...(s.load.trial ? { trial: true as const } : {}), verdict: s.verdict.status, target: s.target, completeness: s.completeness, rpsMetric: s.rps } : {}) };
 }
 
 /** Project workbench history is derived only from the same proof used by compare/export. */

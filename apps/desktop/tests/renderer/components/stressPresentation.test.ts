@@ -148,7 +148,7 @@ it("shows the business title and offers the exact archived run identity on deman
   const report = stressV2Report(), writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { language: "zh-CN", clipboard: { writeText } });
   try {
-    const view = mount(StressReportView, { props: { report, targetLabel: "订单 / 创建 / 成功" }, global: { plugins: [language()] } });
+    const view = mount(StressReportView, { props: { report: { ...report, targetLabel: "订单 / 创建 / 成功" } }, global: { plugins: [language()] } });
     const title = view.get(".report-heading");
     expect(title.text()).toContain("订单 / 创建 / 成功");
     expect(title.find(".run-id").exists()).toBe(false);

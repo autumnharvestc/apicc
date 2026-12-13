@@ -239,7 +239,7 @@ export interface RunSummaryDTO { archiveProject?: ProjectLocator; archiveDigest?
  * ISO 字符串，与集合行的 startedAt 同口径排序。
  */
 export interface StressRunSummaryDTO { archiveProject?: ProjectLocator; archiveDigest?: string; kind: "stress"; projectId?: string; file: string; startedAt: string; totalRequests: number; ok: number; failed: number; rps: number | null;
-  formatVersion?: 2; trial?: true; verdict?: import("@apicc/core").StressReportV2["verdict"]["status"]; target?: import("@apicc/core").StressTarget; completeness?: import("@apicc/core").StressCompleteness; rpsMetric?: import("@apicc/core").StressNumericMetric }
+  formatVersion?: 2; trial?: true; targetLabel?: string; verdict?: import("@apicc/core").StressReportV2["verdict"]["status"]; target?: import("@apicc/core").StressTarget; completeness?: import("@apicc/core").StressCompleteness; rpsMetric?: import("@apicc/core").StressNumericMetric }
 export type RunSummary = RunSummaryDTO | StressRunSummaryDTO;
 
 /** stress:run 入参：maxIterations/durationMs 至少给其一（都给先到先停），二者可传 null（渲染层「清空」惯例）。 */
@@ -348,7 +348,7 @@ export const StressReportFileSchema = z.string().min(1).max(200).regex(/^[A-Za-z
 export const StressReportDTOSchema = z.object({ kind: z.literal('stress'), report: z.union([StressReportV2Schema, StressReportSchema]) }).strict();
 export const StressRunSummaryDTOSchema = z.object({ kind: z.literal('stress'), projectId: z.string().optional(), file: StressReportFileSchema,
   startedAt: z.string().datetime(), totalRequests: z.number().int().nonnegative(), ok: z.number().int().nonnegative(), failed: z.number().int().nonnegative(), rps: z.number().finite().nonnegative().nullable(),
-  formatVersion: z.literal(2).optional(), trial: z.literal(true).optional(), verdict: StressReportV2Schema.shape.verdict.shape.status.optional(), target: StressReportV2Schema.shape.target.optional(),
+  formatVersion: z.literal(2).optional(), trial: z.literal(true).optional(), targetLabel: z.string().optional(), verdict: StressReportV2Schema.shape.verdict.shape.status.optional(), target: StressReportV2Schema.shape.target.optional(),
   completeness: StressReportV2Schema.shape.completeness.optional(), rpsMetric: StressReportV2Schema.shape.rps.optional() }).strict();
 export const StressPlanBaselineSchema = z.object({ name: z.string(), plan: StressPlanSchema }).strict();
 export type StressPlanBaseline = z.infer<typeof StressPlanBaselineSchema>;

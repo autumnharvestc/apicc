@@ -1214,7 +1214,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
         archiveProject: stressRunOwners.get(file)?.scope,
         archiveDigest: stressRunOwners.has(file) ? onlineHash(JSON.stringify(report)) : undefined,
         rps: isStressReportV2(report) ? report.rps.availability === "available" ? report.rps.value : null : report.rps,
-        ...(isStressReportV2(report) ? { formatVersion: 2 as const, ...(report.load.trial ? { trial: true as const } : {}), verdict: report.verdict.status, target: report.target, completeness: report.completeness, rpsMetric: report.rps } : {}),
+        ...(isStressReportV2(report) ? { formatVersion: 2 as const, ...(report.targetLabel ? { targetLabel: report.targetLabel } : {}), ...(report.load.trial ? { trial: true as const } : {}), verdict: report.verdict.status, target: report.target, completeness: report.completeness, rpsMetric: report.rps } : {}),
       }));
       return [...collectionRows, ...stressRows].sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
     },
@@ -1291,7 +1291,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
           const report = memoryStressReport(scope, file);
           return [{ kind: 'stress' as const, file, projectId: report.projectId, startedAt: new Date(report.startedAt).toISOString(), totalRequests: report.totalRequests, ok: report.ok, failed: report.failed,
             rps: isStressReportV2(report) ? report.rps.availability === 'available' ? report.rps.value : null : report.rps,
-            ...(isStressReportV2(report) ? { formatVersion: 2 as const, ...(report.load.trial ? { trial: true as const } : {}), verdict: report.verdict.status, target: report.target, completeness: report.completeness, rpsMetric: report.rps } : {}) }];
+            ...(isStressReportV2(report) ? { formatVersion: 2 as const, ...(report.targetLabel ? { targetLabel: report.targetLabel } : {}), ...(report.load.trial ? { trial: true as const } : {}), verdict: report.verdict.status, target: report.target, completeness: report.completeness, rpsMetric: report.rps } : {}) }];
         } catch { return []; }
       }).sort((a,b) => a.startedAt < b.startedAt ? 1 : -1);
     },

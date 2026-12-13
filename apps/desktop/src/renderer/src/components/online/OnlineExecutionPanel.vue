@@ -13,7 +13,6 @@ import { jobRecordFacts, outputEnvironment, shortRecordId, workflowFailure } fro
 import ResponseViewer from "../ResponseViewer.vue";
 import WfResultDrawer from "../WfResultDrawer.vue";
 import CaseEvidencePanel from "../CaseEvidencePanel.vue";
-import { findProjectApi } from '@apicc/core/workflow/references';
 import StressReportView from '../StressReportView.vue';
 import { summarizeStressExecution,compareStressExecutions } from '@apicc/execution/client/stressComparison';
 import {renderStressHtml,stressProcessObservationText} from '@apicc/core/stress/html';
@@ -35,16 +34,6 @@ const report = computed(() => {
 });
 const output = computed(() => report.value?.output ?? local.value?.output);
 const stressReport=computed(()=>output.value?.kind==='stress'?output.value.result:undefined);
-const stressTitle = computed(() => {
-  const target = stressReport.value?.target;
-  const project = props.execution.confirmedProject() ?? props.execution.project;
-  if (!target || !project) return;
-  if (target.kind === "workflow") return project.workflows.find(item => item.id === target.workflowId)?.name;
-  const row = findProjectApi(project, target.apiId);
-  if (!row || row.collection.id !== target.collectionId) return;
-  const matches = row.api.cases.filter(item => item.id === target.caseId);
-  if (matches.length === 1) return [row.collection.name, row.api.contract.metadata.name, matches[0]!.name].join(" / ");
-});
 const stressSummary=computed(()=>summarizeStressExecution({report:stressReport.value,agent:!local.value && props.execution.resultSelection?.kind!=='local'?fullSelected.value?.stressMetadata:undefined,local:local.value?.localStress}));
 type JobIdentity = Pick<OnlineJob, 'agentId' | 'jobId' | 'executionId'>;
 const baseline=ref<{report:StressReportV2;execution?:StressExecutionSummary;job?:JobIdentity}|null>(null);
@@ -304,7 +293,7 @@ const recordedEnvironment = computed(() => {
           <section class="report-block">
             <ResponseViewer v-if="output.kind === 'debug'" :result="output.result" />
             <WfResultDrawer v-else-if="output.kind === 'workflow'" :open="true" :result="output.result" embedded />
-            <StressReportView v-else-if="output.kind === 'stress'" :report="output.result" :execution="stressSummary" :target-label="stressTitle" />
+            <StressReportView v-else-if="output.kind === 'stress'" :report="output.result" :execution="stressSummary" />
             <template v-else>
               <h5 class="section-title">{{ t('runRecords.caseResults') }}</h5>
               <p>{{ t('onlineExecution.logicalTotals', units!.summary) }}</p>

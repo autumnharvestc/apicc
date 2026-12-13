@@ -190,6 +190,7 @@ describe("unified load scheduling", () => {
     const resultPromise = runStressPlan(prepared, { ...selected, execution: { targetInputs: { injected: "outside-plan" }, thresholds: { minRps: 9999 } } });
     await vi.advanceTimersByTimeAsync(10); const result = await resultPromise;
     expect(initial).toEqual({});
+    expect(result.targetLabel).toBe([collection.name, api.contract.metadata.name, "case"].join(" / "));
     expect(result).toMatchObject({ formatVersion: 2, projectId: project.id, definitionRevision: snapshot.definitionRevision, iterations: { started: 1, completed: 1 } });
     expect(result.thresholds).toBeUndefined();
   });
