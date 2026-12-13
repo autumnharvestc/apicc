@@ -166,6 +166,8 @@ describe("stress workflow host wiring", () => {
     const report = await runStressPlan(prepared, { ...host, runId: "budget", clock, evidence: boundedEvidence, metrics: createStressAccumulator(prepared.compiled.metricPlan, "budget"),
       signal: new AbortController().signal, gate: createStressRequestGate({ clock, maxConcurrency: 1, authorizeRequest() {} }) });
     expect(report.requests.failed).toBe(4);
+    expect(report.endpoints).toMatchObject([{ apiId: ids.contract, label: expect.any(String), requests: { failed: 4 },
+      errors: [{ kind: "http", status: 503, count: 4, sample: { vu: 1, iteration: 1 } }] }]);
     expect(report.failureEvidence).toHaveLength(2);
     expect(report.failureEvidence!.every(sample => Buffer.byteLength(sample.response!.body.text) <= 64 && sample.response!.body.truncated)).toBe(true);
     expect(Buffer.byteLength(JSON.stringify(report))).toBeLessThanOrEqual(32768);
@@ -184,6 +186,7 @@ describe("stress workflow host wiring", () => {
     const report = await runStressPlan(prepared, { ...host, runId: "settings", clock, evidence, metrics: createStressAccumulator(prepared.compiled.metricPlan, "settings"),
       signal: new AbortController().signal, gate: createStressRequestGate({ clock, maxConcurrency: 1, authorizeRequest() {} }) });
     expect(report.lifecycle.map(step => step.state)).toEqual(["passed", "passed", "passed", "passed"]);
+    expect(report.endpoints).toMatchObject([{ apiId: ids.contract, requests: { eligibleCompleted: 1 }, errors: [] }]);
     expect(report.requests.completed).toBe(1);
     expect(totals).toEqual([1234, 1234, 1234, 1234, 1234]);
   });
@@ -327,6 +330,12 @@ describe("stress workflow host wiring", () => {
       ]);
       expect(events.filter((event) => event.kind === "case")).toHaveLength(10);
       expect(events.filter((event) => event.kind === "case" && !event.ok)).toHaveLength(6);
+      const metrics = createStressAccumulator(prepared.compiled.metricPlan, "run");
+      events.forEach(event => metrics.observe(event));
+      const endpoints = metrics.snapshot().endpoints;
+      expect(endpoints).toHaveLength(2);
+      expect(endpoints.find(row => row.apiId === ids.contract)).toMatchObject({ requests: { eligibleCompleted: 6, failed: 2 } });
+      expect(endpoints.find(row => row.apiId !== ids.contract)).toMatchObject({ requests: { eligibleCompleted: 4, failed: 4 } });
       expect(events.filter((event) => event.kind === "http").reduce((sum, event) => sum + (event.kind === "http" ? event.started : 0), 0)).toBe(10);
       expect(events.filter((event) => event.kind === "http").reduce((sum, event) => sum + (event.kind === "http" ? event.completed : 0), 0)).toBe(10);
       const caseRows = events.filter((event) => event.kind === "case");

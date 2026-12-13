@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { endpointsSchema, latencyValues } from "./endpointSchema.js";
 import type { StressTargetPolicy } from "../domain/model.js";
 import type { CaseFailureKind } from "../runner/caseExecutor.js";
 import type { CaseOutcome } from "../report/types.js";
@@ -156,10 +157,7 @@ export const StressSampleSchema = z.object({
   }
 });
 
-const latencySchema = z.object({
-  min: z.number().finite().nonnegative(), avg: z.number().finite().nonnegative(), max: z.number().finite().nonnegative(),
-  p50: z.number().finite().nonnegative(), p90: z.number().finite().nonnegative(), p95: z.number().finite().nonnegative(), p99: z.number().finite().nonnegative(),
-}).strict();
+const latencySchema = latencyValues;
 
 export const StressFailureCountsSchema = z.object({
   transport: z.number().int().nonnegative(), http: z.number().int().nonnegative(), script: z.number().int().nonnegative(),
@@ -264,6 +262,7 @@ export const StressStatisticsSchema = z.object({
 export type StressStatistics = z.infer<typeof StressStatisticsSchema>;
 
 export const StressReportSchema = z.object({
+  endpoints: endpointsSchema.optional(),
   statistics: StressStatisticsSchema.optional(),
   projectId: z.string().optional(),
   definitionRevision: z.string().optional(),

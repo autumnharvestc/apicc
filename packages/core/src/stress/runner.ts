@@ -147,6 +147,7 @@ export class StressRunner {
       const uniqueTargets = [...safety.targetOrigins, ...gateAudit.targetOrigins].filter((target, index, all) => all.findIndex((candidate) => candidate.origin === target.origin) === index);
       const originOverflow = uniqueTargets.length > 256, targets = uniqueTargets.slice(0, 256);
       report = { concurrency: runOpts.concurrency, totalRequests: summary.totalRequests, ok: summary.ok, failed: summary.failed, durationMs: summary.durationMs,
+        ...(summary.endpoints && { endpoints: summary.endpoints.map(row => ({ ...row, errors: [...row.errors] })) }),
         rps: summary.rps.availability === "available" ? summary.rps.value : 0, latency: summary.latency.availability === "available" ? { ...summary.latency.value } : zero,
         scriptLatency: summary.scriptLatency.availability === "available" ? { ...summary.scriptLatency.value } : zero, iterationLatency: summary.iterationLatency.availability === "available" ? { ...summary.iterationLatency.value } : zero,
         statusDist: { ...summary.statusDist }, errorKinds: this.opts.runSchedule ? { ...summary.errorKinds } : errorKinds, startedAt: summary.startedAt, finishedAt: summary.finishedAt, eligibleCompletedAttempts: summary.requests.eligibleCompleted,

@@ -18,6 +18,35 @@ function language() { const { i18n } = createI18nInstance(); i18n.global.locale.
 const legacy = () => computeReport([{ requestStarted: true, requestCompleted: true, requestTimeMs: 10, status: 200, ok: true }], { concurrency: 1, startedAt: 0, finishedAt: 1000 });
 
 describe('P3b stress presentation', () => {
+  it("shows measured endpoint percentiles and expands localized failure groups independently of evidence samples", async () => {
+    const report = stressV2Report(), i18n = language();
+    report.requests = { started: 6, completed: 6, eligibleCompleted: 6, failed: 6 };
+    report.totalRequests = report.failed = 7;
+    report.ok = 0;
+    report.caseRows = { total: 7, ok: 0, failed: 7, failures: { ...report.caseRows.failures, http: 6, config: 1 } };
+    report.failures = report.caseRows.failures;
+    report.eligibleFailureCounts = { ...report.caseRows.failures, config: 0 };
+    report.endpoints = [{ collectionId: "cart", apiId: "pay", label: "支付 <order>", latency: report.latency,
+      requests: report.requests, caseFailures: 7, ungroupedFailures: 0, errors: [
+        { kind: "http", count: 6, requestFailures: 6, status: 503, sample: { atMs: 12, requestTimeMs: 0.125, vu: 1, iteration: 4 } },
+        { kind: "config", count: 1, requestFailures: 0, status: null },
+      ] }];
+    StressReportV2Schema.parse(report);
+    const view = mount(StressReportView, { props: { report }, global: { plugins: [i18n] } });
+    const section = view.get('[data-testid="stress-endpoints"]');
+    expect(section.text()).toContain("支付 <order>");
+    expect(section.findAll("tbody tr")[0]!.findAll("td").map(cell => cell.text())).toEqual(["6", "6", "6", "7", "10 ms", "10 ms", "10 ms"]);
+    const details = section.get('[data-testid="endpoint-errors"]');
+    expect(details.get("summary").text()).toContain("503");
+    expect(details.attributes("open")).toBeUndefined();
+    await details.get("summary").trigger("click");
+    expect(details.attributes("open")).toBeDefined();
+    for (const fact of ["仅保留 1 条", "0.125 ms", "无状态码", "未保留", "配置"]) expect(details.text()).toContain(fact);
+    i18n.global.locale.value = "en"; await flushPromises();
+    for (const fact of ["Endpoint performance", "Request duration", "No status code", "Only 1 retained", "Not retained"]) expect(section.text()).toContain(fact);
+    await view.setProps({ report: stressV2Report() });
+    expect(section.text()).toContain("Endpoint details not collected");
+  });
   it.each(['legacy', 'v2'] as const)('preserves unknown safety codes even when they collide with status translations in %s', async kind => {
     const report = kind === 'v2' ? stressV2Report() : legacy(), i18n = language();
     report.safety = { availability: 'available', targetOrigins: [{ origin: 'https://literal.test', confirmation: 'http', policy: 'passed' }] };
