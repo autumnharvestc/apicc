@@ -5,6 +5,7 @@ import {TaskWorker} from '../src/debugWorker.js';
 import {ExecutionLedger} from '../src/ledger.js';
 import {stressFixture} from './helpers/stressFixture.js';
 import {readProcessIdentity} from '../src/processIdentity.js';
+import * as processIdentity from '../src/processIdentity.js';
 import {alive} from './helpers/processEvidence.js';
 it('final I2 confirms a real worker exit while its coordinator remains alive and excludes it from the next live peak',async()=>{
   const item=await stressFixture('http://127.0.0.1:1',984),ledger=new ExecutionLedger(undefined,'https://control.test/api/v1','7',item.config);ledger.accept(item.delivery);ledger.observeProcesses('984',3);
@@ -22,4 +23,55 @@ it('final I2 confirms a real worker exit while its coordinator remains alive and
     console.log('actual-owned-live-peak',JSON.stringify({coordinator:worker.child.pid,first,second,firstAbsent:!alive(first.pid),observation:ledger.processObservation('984')}));
     expect.soft(ledger.processObservation('984')).toEqual({completeness:'complete',started:3,exited:1,peak:2});
   }finally{await worker.retire();await running;expect(pids.some(alive)).toBe(false);ledger.close();}
+});
+
+it.each(["subtree check", "repeated notification"])("compacts after a failed exit observation is verified by %s", async route => {
+  const id = "985", serverId = "https://control.test/api/v1";
+  const item = await stressFixture("http://127.0.0.1:1", Number(id), 1);
+  const ledger = new ExecutionLedger(undefined, serverId, "7", item.config);
+  ledger.accept(item.delivery);
+  ledger.observeProcesses(id, 2);
+  const worker = new TaskWorker(item.config, false, item.identity, undefined, {
+    task: item.delivery.task,
+    record: value => ledger.recordProcess(id, value),
+    recordIntent: value => ledger.recordProcessIntent(id, value),
+  });
+  const seen: Array<{ kind: string }> = [];
+  worker.child.on("message", value => seen.push(value as typeof seen[number]));
+  const descendant = () => ledger.intents[0]!.processes?.find(row => row.role === "worker");
+  const inspect = vi.spyOn(processIdentity, "readProcessIdentity");
+  let running: Promise<unknown> | undefined;
+  try {
+    await worker.ready;
+    running = worker.run({ task: item.delivery.task, inputs: item.inputs, materials: item.materials, serverId,
+      minFreeDiskBytes: 1, runtimeCompatibilityId: item.compatibility, appliedAgentConfig: item.config }, {} as never);
+    await vi.waitFor(() => expect(seen.some(row => row.kind === "fixture-invoked")).toBe(true));
+    worker.send({ kind: "fixture-spawn", workerId: "worker-1" });
+    await vi.waitFor(() => expect(seen.some(row => row.kind === "fixture-registered")).toBe(true), { timeout: 5000 });
+    const pid = descendant()!.pid;
+    inspect.mockRejectedValueOnce(new Error("Transient OS identity read failure"));
+    worker.send({ kind: "fixture-exit", workerId: "worker-1" });
+    await vi.waitFor(() => expect(descendant()).toMatchObject({ exited: false, observationUncertain: true }));
+    expect(ledger.processObservation(id)?.exited).toBe(0);
+    expect(alive(pid)).toBe(false);
+    if (route === "repeated notification") {
+      worker.child.emit("message", seen.find(row => row.kind === "stress-process-exit")!);
+      await vi.waitFor(() => expect(descendant()?.exited).toBe(true), { timeout: 5000 });
+    }
+    await worker.retire();
+    expect(descendant()).toMatchObject({ exited: true, observationUncertain: false });
+    expect(ledger.processObservation(id)).toEqual({ completeness: "complete", started: 2, exited: 2, peak: 2 });
+    const { message } = ledger.settle(id, { executionId: id, verdict: "cancelled" });
+    const report = ledger.reports[0]!;
+    expect(ledger.archive(id, { archived: true, reportHash: report.hash, reportBytes: report.bytes })).toBe(true);
+    expect(ledger.intents[0]!.processes).toHaveLength(2);
+    ledger.acknowledge([message.messageId]);
+    expect(ledger.intents[0]!.processes).toBeUndefined();
+    expect(ledger.intents[0]!.processIntents).toBeUndefined();
+  } finally {
+    inspect.mockRestore();
+    await worker.retire();
+    await running;
+    ledger.close();
+  }
 });

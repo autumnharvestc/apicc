@@ -25,9 +25,15 @@
 | 17 | 资产列表显示引用数 | 资产层契约（`modelList` / `componentList` 或新增 `assetReferences`） | 现有 `assets` 契约只有 `deleteAsset` 在删除被拒时返回 `references`，没有列表级引用计数。前端替代：列表行不显示引用数 | 需按资产 ID 提供引用计数（新增接口，或在列表结果附带 `referenceCount`） |
 | 18 | Mock 命中记录的原因码可本地化 | Mock 请求日志契约（`MockRequestLog.reason`） | `reason` 是内部枚举（`matched` / `constructor` / `invalid` 等），主视图只能原样显示。前端替代：命中记录表直接显示原始枚举值 | 需后端给出可本地化原因码映射，或确认一套前端枚举文案 |
 | 19 | Mock 命中记录显示「哪条规则命中」 | Mock 请求日志契约（`ruleId` / `contractId` 的暴露与映射） | 类型里已有 `ruleId` / `contractId`，但契约未在 UI 暴露。前端替代：命中记录只显示路由、状态、耗时与修订号 | 需确认允许展示，并给出规则 ID → 名称的映射 |
-| 20 | runner-agent 归档后账本明细永久不裁剪，导致 e2e 归档等待必然超时 | `apps/runner-agent`（`src/debugWorker.ts`、`src/stressProcessTree.ts`、`src/ledger.ts`）与 CI 失败证据归档（`.github/workflows/ci.yml`） | 不涉及前端；本次仅定位未改代码。详见下文第 20 条：一次身份读取失败被固化为 `observationUncertain=true`，该 execution 永久不可压缩 | 修语义会与 `ledger-compaction.test.ts` 保守断言冲突；或放宽 `e2e-server.test.ts` 的归档等待前提；或只加可观测性与 CI 失败证据归档 |
+| 20 | 压测进程已退出，归档后账本仍保留进程明细 | `apps/runner-agent` | 2026-12-13 单独授权修复。退出通知与进程树复核共用同一判定，核实原进程退出后显式清除本次观测的不确定标记 | 保留未知状态、未确认消息和未归档报告的保护条件，未改压缩规则和 e2e 验收条件 |
 
-## 20. runner-agent 归档后账本明细永久不裁剪（已定位，未修）
+## 20. runner-agent 归档后账本明细永久不裁剪（2026-12-13 已修复）
+
+**处理结果**　`recordVerifiedExit` 只在操作系统身份查询成功后判断原进程是否已退出。确认消失或身份被替换时，在同一笔记录中显式写入 `exited: true` 和 `observationUncertain: false`。账本用字段合并更新，单纯省略后者会保留旧值。写入成功后才更新内存中的退出状态。读取仍失败、原进程仍存活时不确认退出。历史观测不完整的事实继续保留，已经结算且缺乏退出证据的旧记录不自动清理。
+
+**定向验证**　`processObservation.test.ts` 使用真实子进程，仅让首次退出身份读取失败，分别通过进程树复核和再次通知恢复。两条用例在修复前均复现旧标记残留，修复后验证退出计数、归档前后和消息确认前后的明细。另核对真实 SQLite 重开、PID 复用、未知身份、真实压测子树退出和重启不重放。
+
+### 原始故障记录
 
 现象：CI run 48560226611（head `d10c5b3`，attempt 2）在 `apps/runner-agent/tests/e2e-server.test.ts` 的 "keeps Linux stress reservations through controlled derating, cancellation, worker exit and lost report ACK" 失败，报 `Readiness not reached`；最后一次读到的账本 intent 为 `settled: true`、`archived: true`、无 `report`，但 `processes` 与 `processIntents` 三条明细仍在。与本次前端重做无关：`d10c5b3` 只动 `apps/desktop/**` 9 个文件，同一 attempt 桌面端 164 个测试文件全通过，runner-agent 不引用渲染层。
 
@@ -43,12 +49,7 @@
 
 触发条件：取消路径 `cancelGraceMs=200`（`e2e-server.test.ts:102`）到点 `terminate()`（`supervisor.ts:216`），SIGKILL 后退出通知与 `/proc` 读取竞争；`readProcessIdentity` 在 Linux 上只把 ENOENT 与 ESRCH 当作已退出，其它错误（stat 解析失败、`/proc/<pid>/exe` 读取被拒等）都会抛，随即被固化成永久标记。`ledger-compaction.test.ts` 的 "unknown process exit" 用例明确要求这种记录不压缩，说明这是有意的保守语义；`docs/` 此前无相关记载。
 
-修复方向（均超出前端重做范围，需单独授权，本次未实施）：
-
-- 治本（语义）：物理退出已被 `confirmStressProcessTreeExited` 独立确认后清除 `observationUncertain`，或让 `recordDescendantExit` 在读取失败时重试而非永久固化；会与 `ledger-compaction.test.ts` 的保守断言冲突，属产品层决策。
-- 治标（测试前提）：`archivedTree` 不再把「明细被裁剪」当作归档完成的必要条件（CI97 正是把它当验收条件），或超时后输出明确诊断。
-- 可观测性：归档后不可压缩时把阻塞原因写入账本或日志。
-- CI 证据：把 `local/f7b-t11/e2e-*` 与容器内 `execution-ledger.sqlite` 纳入失败归档（当前只上传 3 个文件、2079 字节）。
+后续可在归档等待超时时输出脱敏的阻塞原因。CI 不上传完整账本。
 
 ## 待主会话决策（非内核 / 后端改动）
 

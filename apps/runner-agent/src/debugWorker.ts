@@ -8,8 +8,8 @@ import type { InvocationOutput } from "@apicc/execution/host";
 import type { HttpSession, StressProgress } from "@apicc/core";
 import { equal, type InvocationDTO, type StartPermit } from "./invocationContext.js";
 import type { ChildLease, ExecutionProcess, ExecutionProcessIntent } from "./ledger.js";
-import { readProcessIdentity,sameProcessIdentity, type NativeProcessIdentity } from "./processIdentity.js";
-import { confirmStressProcessTreeExited } from "./stressProcessTree.js";
+import { readProcessIdentity, type NativeProcessIdentity } from "./processIdentity.js";
+import { confirmStressProcessTreeExited, recordVerifiedExit } from "./stressProcessTree.js";
 
 type WorkerReply = { generation: string; kind: string; executionId?: string; scope?: unknown; processId?: string; workerId?: string; runId?: string; epoch?: string; pid?: number; code?: number | null; signal?: string | null; progress?: StressProgress; output?: InvocationOutput; error?: string; reasonCode?: "result-capacity-exceeded"; identity?: BuildIdentity; nodeVersion?: string; v8Version?: string; requestId?: string; operation?: string; sessionHandle?: string; args?: unknown[] };
 export interface StressProcessOwner { task: InvocationDTO["task"]; record(value: ExecutionProcess): void; recordIntent(value: ExecutionProcessIntent): void }
@@ -102,8 +102,7 @@ export class TaskWorker {
     entry.record.code=raw.code;entry.record.signal=raw.signal;
     let current:NativeProcessIdentity|undefined;
     try{current=await readProcessIdentity(entry.record.pid);}catch{entry.record.observationUncertain=true;owner.record(entry.record);return;}
-    // Notification is only a trigger. Only absence or proof that the recorded birth was replaced confirms exit.
-    if(!current||entry.identity&&!sameProcessIdentity(entry.identity,current)||entry.record.birth&&entry.record.birth!==current.birth){entry.record={...entry.record,exited:true};owner.record(entry.record);}
+    recordVerifiedExit(entry, current, value => owner.record(value));
   }
   private registerSpawnIntent(raw: WorkerReply, lease?: ChildLease): void {
     const call = raw.executionId && this.pending.get(raw.executionId);

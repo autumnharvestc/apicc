@@ -2,6 +2,21 @@ import { findStressWorkerProcesses, readProcessIdentity, sameProcessIdentity, st
 import type { ExecutionProcess, ExecutionProcessIntent } from "./ledger.js";
 
 export interface OwnedStressProcess { record: ExecutionProcess; identity?: NativeProcessIdentity }
+
+/** Called only after a successful OS inspection. A previous failed inspection is
+ * superseded by proof of exit, never by the notification itself. */
+export function recordVerifiedExit(entry: OwnedStressProcess, current: NativeProcessIdentity | undefined, record: (value: ExecutionProcess) => void): boolean {
+  const { birth } = entry.record;
+  const replaced = typeof birth === "string" && /^[1-9]\d*$/.test(birth) && current && birth !== current.birth;
+  if (current && !replaced && (!entry.identity || sameProcessIdentity(entry.identity, current))) return false;
+  // Ledger updates merge fields, so omitting the flag would retain a previous true.
+  const exited = { ...entry.record, exited: true, observationUncertain: false,
+    code: entry.record.code ?? null, signal: entry.record.signal ?? null };
+  record(exited);
+  entry.record = exited;
+  return true;
+}
+
 const pause = (signal?: AbortSignal): Promise<void> => new Promise((resolve, reject) => {
   const finish = () => { signal?.removeEventListener("abort", abort); resolve(); };
   const timer = setTimeout(finish, 100);
@@ -29,12 +44,8 @@ export async function confirmStressProcessTreeExited(intents: Iterable<Execution
       signal?.throwIfAborted();
       try {
         const current = await readProcessIdentity(entry.record.pid);
-        const recordedBirthChanged = typeof entry.record.birth === "string" && /^[1-9]\d*$/.test(entry.record.birth) && current && entry.record.birth !== current.birth;
-        if (!current || recordedBirthChanged || entry.identity && !sameProcessIdentity(entry.identity, current)) {
-          const exited = { ...entry.record, exited: true, code: entry.record.code ?? null, signal: entry.record.signal ?? null };
-          record(exited); entry.record = exited; return;
-        }
-        if (entry.identity && sameProcessIdentity(entry.identity, current)) process.kill(entry.record.pid, "SIGKILL");
+        if (recordVerifiedExit(entry, current, record)) return;
+        if (current && entry.identity && sameProcessIdentity(entry.identity, current)) process.kill(entry.record.pid, "SIGKILL");
       } catch { /* Unknown identity never grants kill authority or releases this reservation. */ }
       await pause(signal);
     }
