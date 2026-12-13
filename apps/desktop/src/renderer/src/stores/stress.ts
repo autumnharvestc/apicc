@@ -1,5 +1,6 @@
 import { createPinia, defineStore } from "pinia";
 import type { StressThresholds } from "@apicc/core";
+import type { StressPreflightResult } from "../../../shared/types.js";
 import type { SavedStressPlan, StressPlan, StressTarget, StressComparison, StressReportV2 } from "@apicc/core";
 import { StressPlanSchema } from "@apicc/core/schema";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
@@ -139,7 +140,11 @@ export function createStressStore(deps: {
       comparisonError: null as string | null,
       planConfirmedOrigins: [] as string[],
       planPendingOrigin: null as string | null,
-      planConfirmation: null as { plan: StressPlan; generation: number; saved?: SavedStressLaunch } | null,
+      planConfirmation: null as { plan: StressPlan; generation: number; saved?: SavedStressLaunch; trial?: boolean } | null,
+      preflight: null as StressPreflightResult | null,
+      preflightTrial: false,
+      checking: false,
+      preflightRequest: 0,
       historyRequest: 0,
       comparisonRequest: 0,
       planReadRequest: 0,
@@ -417,8 +422,37 @@ export function createStressStore(deps: {
         if (!owner || !this.planFile || !this.planCurrent(owner)) return;
         return api.stressExport(clone(owner.scope), { file: this.planFile, ...(this.baselineFile ? { baselineFile: this.baselineFile } : {}), format });
       },
-      async startPlan(retry = false, saved?: SavedStressLaunch) {
-        if (this.running || activePlan) return;
+      clearPreflight() {
+        this.preflightRequest++;
+        this.preflight = null;
+        this.checking = false;
+      },
+      capturePlan(trial: boolean) {
+        const plan = StressPlanSchema.parse(clone(this.plan));
+        const environmentId = plan.environmentId ?? deps.projectEnvironment?.();
+        if (environmentId) plan.environmentId = environmentId;
+        if (trial) {
+          plan.load = { kind: "constant-vus", vus: 1 };
+          plan.maxVus = 1;
+          plan.termination = { maxIterations: 1 };
+          plan.warmupMs = plan.thinkTimeMs = plan.pacingMs = 0;
+          delete plan.thresholds;
+        }
+        return plan;
+      },
+      async checkPlan() {
+        const owner = this.planOwner, generation = this.generation;
+        if (this.running || this.checking || !owner || !this.plan || !this.planCurrent(owner, generation)) return;
+        const plan = this.capturePlan(false), request = ++this.preflightRequest;
+        this.checking = true; this.preflight = null; this.preflightTrial = false;
+        try {
+          const result = await api.stressPreflight(clone(owner.scope), plan);
+          if (request === this.preflightRequest && this.planCurrent(owner, generation) && this.plan
+            && sameProjectSaveValue(this.capturePlan(false), plan)) this.preflight = result;
+        } finally { if (request === this.preflightRequest) this.checking = false; }
+      },
+      async startPlan(retry = false, saved?: SavedStressLaunch, trial = false) {
+        if (this.running || activePlan || this.checking || (retry && !this.planConfirmation)) return;
         if (!saved && (this.planDrafts[this.planDraftKey]?.incomplete || this.planSaving || this.planDeleting || this.planConflict)) return;
         if (saved && this.planRemovals[JSON.stringify([ownerKey(saved.root, saved.scope), "saved", saved.id])]) return;
         if (saved) {
@@ -429,12 +463,13 @@ export function createStressStore(deps: {
         const owner = this.planOwner, generation = this.generation;
         const selected = saved?.plan ?? this.plan;
         if (!selected || !owner || !this.planCurrent(owner, generation)) return;
-        const plan = StressPlanSchema.parse(clone(retry && this.planConfirmation ? this.planConfirmation.plan : selected));
+        const pending = retry ? this.planConfirmation : null;
+        if (pending) trial = !!pending.trial;
+        const plan = pending ? clone(pending.plan) : saved ? StressPlanSchema.parse(clone(saved.plan)) : this.capturePlan(trial);
         this.planReadRequest++;
-        if (!retry && !saved && !plan.environmentId) {
-          const environmentId = deps.projectEnvironment?.();
-          if (environmentId) plan.environmentId = environmentId;
-        }
+        this.clearPreflight();
+        const request = this.preflightRequest;
+        this.preflightTrial = trial;
         if (!retry) this.planConfirmedOrigins = [];
         this.planPendingOrigin = null; this.planConfirmation = null;
         const run: PlanRun = { invocationId: crypto.randomUUID(), root: owner.root, hostRoot: null, scope: clone(owner.scope), target: clone(plan.target), generation, runId: null, hostGeneration: null, cancelled: false, stopping: null };
@@ -457,11 +492,20 @@ export function createStressStore(deps: {
           else if (value.state !== "finished") this.planState = value.state === "stopping" ? "stopping" : value.phase === "warmup" ? "warmup" : value.phase === "drain" || value.phase === "vu-teardown" || value.phase === "teardown" ? "draining" : value.state === "running" ? "running" : "preparing";
         });
         try {
-          const out = await api.stressRun({ kind: "plan", root: run.root, invocationId: run.invocationId, projectLocator: run.scope, plan, ...(saved ? { previewRevision: saved.revision } : {}), ...(this.planConfirmedOrigins.length ? { confirmedTargetOrigins: [...this.planConfirmedOrigins] } : {}) });
+          let previewRevision = saved?.revision;
+          if (!saved) {
+            const result = await api.stressPreflight(run.scope, plan);
+            if (!current() || run.cancelled || request !== this.preflightRequest || !this.plan
+              || !sameProjectSaveValue(this.capturePlan(trial), plan)) return;
+            this.preflight = result;
+            if (!result.ok) { this.planConfirmedOrigins = []; return; }
+            previewRevision = result.revision;
+          }
+          const out = await api.stressRun({ kind: "plan", root: run.root, invocationId: run.invocationId, projectLocator: run.scope, plan, previewRevision, ...(this.planConfirmedOrigins.length ? { confirmedTargetOrigins: [...this.planConfirmedOrigins] } : {}) });
           if (!current()) return;
           if (!out.ok) {
-            if (out.error.code === "target_confirmation_required" && out.error.targetOrigin && !run.cancelled) {
-              this.planPendingOrigin = out.error.targetOrigin; this.planConfirmation = { plan, generation, ...(saved ? { saved: clone(saved) } : {}) };
+            if (out.error.code === "target_confirmation_required" && out.error.targetOrigin && !run.cancelled && (saved || request === this.preflightRequest)) {
+              this.planPendingOrigin = out.error.targetOrigin; this.planConfirmation = { plan, generation, trial, ...(saved ? { saved: clone(saved) } : {}) };
             } else { this.error = out.error.message; this.planConfirmedOrigins = []; }
             return;
           }
@@ -480,6 +524,9 @@ export function createStressStore(deps: {
       async confirmPlanTarget(trust: boolean, savedId?: string) {
         const pending = this.planConfirmation, owner = this.planOwner, origin = this.planPendingOrigin;
         if (!pending || pending.saved?.id !== savedId || !origin || !owner || this.confirmationInFlight || !this.planCurrent(owner, pending.generation)) return;
+        if (!pending.saved && (!this.plan || !sameProjectSaveValue(this.capturePlan(!!pending.trial), pending.plan))) {
+          this.denyPlanTarget(); this.clearPreflight(); return;
+        }
         this.confirmationInFlight = true;
         try {
           if (trust) { if (!deps.trustOrigin) throw new Error("缺少项目目标信任持久化能力"); await deps.trustOrigin(clone(owner.scope), origin); }
@@ -652,6 +699,7 @@ export function createStressStore(deps: {
         this.planOwner = null; this.plan = null; this.plans = []; this.savedPlanId = null; this.planName = ""; this.planDraftKey = ""; this.planDefaultTarget = null;
         this.planReport = null; this.planFile = null; this.progress = null; this.planState = activePlan ? "stopping" : "idle";
         this.history = []; this.baselineFile = null; this.comparison = null; this.comparisonError = null;
+        this.clearPreflight();
         this.planPendingOrigin = null; this.planConfirmation = null; this.planConfirmedOrigins = [];
       },
     },

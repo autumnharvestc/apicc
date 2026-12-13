@@ -38,6 +38,7 @@ import { createDebugController } from "./debugController.js";
 import { createDesktopDebugHistoryStore } from "./debugHistory.js";
 import { listRuns, readRun, readScopedStressRun, listScopedStressRuns } from "./runs.js";
 import { createStressPlanRepository } from "./stressPlans.js";
+import { preflightStressPlan } from "./stressPreflight.js";
 import { compareStressReports, renderStressHtml } from "@apicc/core";
 import { createStressController } from "./stress.js";
 import type { createSession } from "./session.js";
@@ -905,6 +906,12 @@ export function createIpcDeps(options: IpcDepsOptions) {
         return readRun(workspaceRunsDir(session.root), file, proof);
       }
       case IpcChannel.StressPlansList: { const scope = a[0] as ProjectLocator; return createStressPlanRepository(stressProject(scope)).list(scope); }
+      case IpcChannel.StressPreflight: {
+        const [scope, plan] = a as IpcArgsMap[typeof IpcChannel.StressPreflight];
+        const located = session.locateProject(scope);
+        if (!located || !session.revision) throw new Error("未找到当前压测项目");
+        return preflightStressPlan(located.project, plan, session.revision);
+      }
       case IpcChannel.StressRunsList: { const [scope] = a as IpcArgsMap[typeof IpcChannel.StressRunsList]; return listScopedStressRuns(stressProject(scope), scope); }
       case IpcChannel.StressRunsGet: { const [scope, file] = a as IpcArgsMap[typeof IpcChannel.StressRunsGet]; return { kind: 'stress' as const, report: readScopedStressRun(stressProject(scope), scope, file) }; }
       case IpcChannel.StressPlansGet: { const [scope, id] = a as IpcArgsMap[typeof IpcChannel.StressPlansGet]; return createStressPlanRepository(stressProject(scope)).get(scope, id); }

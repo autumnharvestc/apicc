@@ -59,6 +59,7 @@ import { createDefaultRegistry } from "@apicc/core";
 import { createTestingController } from "../../../main/testing.js";
 import { createWorkflowController } from "../../../main/workflow.js";
 import { createStressControllerWithHost } from "../../../main/stressController.js";
+import { preflightStressPlan } from "../../../main/stressPreflight.js";
 import { previewDesignDraft } from "../../../main/designPreview.js";
 import type { ApiLocator, ApiParentLocator, CollectionLocator, ComponentLocator, EnvironmentLocator, FolderLocator, GroupLocator, ModelLocator, NodeLocator, ProjectLocator, WorkflowLocator, WorkspaceLocator } from "../../../shared/locations.js";
 import type { MockStatus } from "../../../shared/mock.js";
@@ -1276,6 +1277,12 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
     }),
     onStressProgress(listener: (progress: StressProgressDTO) => void) { stressProgressListeners.add(listener); return () => { stressProgressListeners.delete(listener); }; },
     async stressPlansList(scope) { await ensureReady(); return structuredClone(savedStressPlans.get(stressMemoryScope(scope)) ?? []); },
+    async stressPreflight(scope, plan) {
+      await ensureReady();
+      const located = session.locateProject(scope);
+      if (!located || !session.revision) throw new Error("未找到当前压测项目");
+      return preflightStressPlan(located.project, plan, session.revision);
+    },
     async stressRunsList(scope) {
       await ensureReady(); stressMemoryScope(scope);
       return stressRuns.flatMap(({ file }) => {

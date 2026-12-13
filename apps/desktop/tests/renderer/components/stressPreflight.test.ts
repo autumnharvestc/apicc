@@ -1,0 +1,87 @@
+// @vitest-environment jsdom
+import { mount, flushPromises } from "@vue/test-utils";
+import { expect, it, vi } from "vitest";
+import { createStressStore } from "../../../src/renderer/src/stores/stress.js";
+import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
+import StressPanel from "../../../src/renderer/src/components/StressPanel.vue";
+import { contractAssetFixture } from "../helpers/contract-assets.js";
+import type { StressPlanRunInput } from "../../../src/shared/types.js";
+
+async function workbench() {
+  const f = await contractAssetFixture(), { i18n } = createI18nInstance();
+  i18n.global.locale.value = "zh-CN";
+  const stress = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
+  await stress.openWorkbench(f.projectLocator, { kind: "workflow", workflowId: "login" });
+  Object.assign(stress.plan!, { warmupMs: 50, maxVus: 10, thresholds: { minRps: 9 }, lifecycle: { setup: { workflowId: "init" } } });
+  const view = mount(StressPanel, { props: { stress, projectLocator: f.projectLocator,
+    workflows: [{ id: "login", name: "Login" }, { id: "init", name: "Prepare account" }], cases: [],
+    envs: [{ id: "env", name: "Development" }], reportError: vi.fn() }, global: { plugins: [i18n] } });
+  await flushPromises();
+  const run = vi.fn(async (_input: StressPlanRunInput) => ({ ok: false as const,
+    error: { code: "target_confirmation_required" as const, targetOrigin: "https://request.test", message: "Confirm" } }));
+  f.api.stressRun = vi.fn(async input => { if (!("kind" in input)) throw Error(); return run(input); });
+  return { ...f, view, stress, run, i18n };
+}
+const ok = { ok: true as const, revision: "snapshot", maxVus: 10, maxRequestConcurrency: 3, maxRps: 4, origins: ["https://request.test"], dynamic: true };
+it("shows effective ceilings and unresolved templates without running, invalidating results on change", async () => {
+  const { view, api, run, stress, i18n } = await workbench();
+  try {
+    api.stressPreflight = async () => ok;
+    await view.get('[data-testid="stress-preflight"]').trigger("click"); await flushPromises();
+    expect(run).not.toHaveBeenCalled();
+    const info = view.get('[data-testid="stress-preflight-result"]');
+    expect(info.text()).toContain("https://request.test");
+    expect(info.text()).toContain("请求并发上限 3");
+    expect(info.text()).toContain("4 请求/秒");
+    expect(info.text()).toContain("模板");
+    i18n.global.locale.value = "en"; await flushPromises();
+    expect(info.text()).toContain("4 requests/s");
+    stress.plan!.environmentId = "env"; await flushPromises();
+    expect(view.find('[data-testid="stress-preflight-result"]').exists()).toBe(false);
+    api.stressPreflight = async () => ({ ok: false, reason: "empty", workflowId: "init" });
+    await view.get('[data-testid="stress-plan-start"]').trigger("click"); await flushPromises();
+    expect(run).not.toHaveBeenCalled();
+    expect(view.text()).toContain("Prepare account");
+    expect(view.text()).toContain("no nodes");
+  } finally { view.unmount(); }
+});
+it("preflights the exact one-iteration trial on every confirmation and leaves the original plan intact", async () => {
+  const { view, api, run, stress } = await workbench();
+  try {
+    const original = JSON.stringify(stress.plan);
+    const check = vi.fn(async () => ok);
+    api.stressPreflight = check;
+    await view.get('[data-testid="stress-trial"]').trigger("click"); await flushPromises();
+    expect(run).toHaveBeenCalledTimes(1);
+    const submitted = run.mock.calls[0]![0];
+    expect(submitted.previewRevision).toBe("snapshot");
+    expect(submitted.plan).toMatchObject({ maxVus: 1, load: { kind: "constant-vus", vus: 1 }, warmupMs: 0, lifecycle: stress.plan!.lifecycle });
+    expect(submitted.plan.termination).toEqual({ maxIterations: 1 });
+    expect(submitted.plan.thresholds).toBeUndefined();
+    expect(check).toHaveBeenCalledWith(submitted.projectLocator, submitted.plan);
+    expect(view.get(".target-confirmation").text()).toContain("试跑");
+    await view.get('[data-testid="stress-confirm-once"]').trigger("click"); await flushPromises();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[1]![0]).toMatchObject({ plan: submitted.plan, confirmedTargetOrigins: ["https://request.test"] });
+    expect(JSON.stringify(stress.plan)).toBe(original);
+    stress.denyPlanTarget(); await stress.confirmPlanTarget(false);
+    expect(run).toHaveBeenCalledTimes(2);
+  } finally { view.unmount(); }
+});
+
+it("drops a late check after an environment change and honors stop before dispatch", async () => {
+  const { view, api, run, stress } = await workbench();
+  try {
+    let finish!: () => void;
+    api.stressPreflight = async () => { await new Promise<void>(resolve => { finish = resolve; }); return ok; };
+    const checking = stress.checkPlan();
+    await view.setProps({ projectEnvironmentId: "env" });
+    finish(); await checking;
+    expect(stress.preflight).toBeNull();
+    const start = stress.startPlan();
+    await stress.stopPlan();
+    finish(); await start;
+    expect(run).not.toHaveBeenCalled();
+    expect(stress.running).toBe(false);
+  } finally { view.unmount(); }
+});

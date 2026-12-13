@@ -16,6 +16,7 @@ import StressReportView from "./StressReportView.vue";
 import StressPlanHeading from './StressPlanHeading.vue';
 import StressPolicyDialog from "./StressPolicyDialog.vue";
 import StressPlanConfig from "./StressPlanConfig.vue";
+import StressPreflight from "./StressPreflight.vue";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
 
 /**
@@ -79,10 +80,15 @@ function editEnvironment(id: string) {
   if (id) props.stress.plan.environmentId = id;
   else delete props.stress.plan.environmentId;
 }
-watch(() => props.stress.plan, () => {
+watch([() => props.stress.plan, effectiveEnvironment, () => props.stress.planDraftKey], () => {
+  props.stress.clearPreflight();
   if (props.stress.planPendingOrigin && !props.stress.planConfirmation?.saved) props.stress.denyPlanTarget();
 }, { deep: true, flush: "sync" });
 const valid = ref(false);
+watch(valid, value => { if (!value) props.stress.clearPreflight(); });
+watch(() => props.policy, () => props.stress.clearPreflight(), { deep: true });
+const unavailable = computed(() => !!props.otherRunning || props.stress.running || props.stress.planSaving || props.stress.planDeleting
+  || props.stress.planConflict || !props.stress.plan || !valid.value || !targetAvailable.value || environmentMissing.value || !!props.stress.planPendingOrigin);
 const workbench = computed(() => !!props.projectLocator && !!props.stress.planOwner);
 const record = computed<LocalRunRecordTarget | undefined>(() => {
   const stress = props.stress, project = props.projectLocator;
@@ -327,13 +333,18 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <p v-if="stress.progress" class="run-progress" data-testid="stress-plan-progress">VU {{ stress.progress.activeVus }} · {{ t('stress.workbench.iterations') }} {{ stress.progress.startedIterations }}/{{ stress.progress.completedIterations }} · {{ t('stressPresentation.dropped') }} {{ stress.progress.droppedIterations }}</p>
           </div>
           <div class="run-actions">
-            <button class="action-primary" :disabled="otherRunning || stress.running || stress.planSaving || stress.planDeleting || stress.planConflict || !stress.plan || !valid || !targetAvailable || environmentMissing || !!stress.planPendingOrigin" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t(stress.planDirty || !stress.savedPlanId ? 'stressTrust.startDraft' : 'testAssets.startStress') }}</button>
+            <button class="action-primary" :disabled="unavailable || stress.checking" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t(stress.planDirty || !stress.savedPlanId ? 'stressTrust.startDraft' : 'testAssets.startStress') }}</button>
             <button v-if="stress.running" class="action-danger" :disabled="stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button>
           </div>
-          <div v-if="stress.planPendingOrigin && !stress.planConfirmation?.saved" class="target-confirmation"><p>{{ t('stress.targetConfirmation',{origin:stress.planPendingOrigin}) }}</p><p>{{ t('stress.targetConfirmationRisk') }}</p>
+          <StressPreflight v-if="pane === 'configuration' && stress.plan && !stress.planPendingOrigin && !stress.running"
+            :disabled="unavailable" :result="stress.preflight" :checking="stress.checking" :trial="stress.preflightTrial" :workflows="workflows"
+            @check="perform(() => stress.checkPlan())" @trial-run="perform(() => stress.startPlan(false, undefined, true))" />
+          <div v-if="stress.planPendingOrigin && !stress.planConfirmation?.saved" class="target-confirmation">
+            <StressPreflight v-if="stress.planConfirmation?.trial" pending disabled trial :checking="false" :result="null" />
+            <p>{{ t('stress.targetConfirmation',{origin:stress.planPendingOrigin}) }}</p><p>{{ t('stress.targetConfirmationRisk') }}</p>
             <button v-if="savePolicy" @click="policyOpen = true">{{ t('stress.targetPolicy') }}</button>
             <p v-if="!readOnly">{{ t('stress.trustScope', { project: projectName || stress.planOwner?.scope.projectId }) }}</p>
-            <button :disabled="stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(false))">{{ t('stress.confirmOnce') }}</button><button :disabled="readOnly || stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(true))">{{ t('stress.trustProject') }}</button><button :disabled="stress.confirmationInFlight" @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button></div>
+            <button data-testid="stress-confirm-once" :disabled="stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(false))">{{ t('stress.confirmOnce') }}</button><button :disabled="readOnly || stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(true))">{{ t('stress.trustProject') }}</button><button :disabled="stress.confirmationInFlight" @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button></div>
           <p v-if="stress.error" class="error" role="alert">{{ stress.error }}</p>
         </footer>
       </div>

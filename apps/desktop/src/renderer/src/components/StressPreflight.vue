@@ -1,0 +1,72 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { useI18n } from "vue-i18n";
+import type { StressPreflightResult } from "../../../shared/types.js";
+
+const props = defineProps<{
+  result: StressPreflightResult | null;
+  workflows?: Array<{ id: string; name: string }>;
+  checking: boolean;
+  disabled: boolean;
+  trial: boolean;
+  pending?: boolean;
+}>();
+defineEmits<{ check: []; trialRun: [] }>();
+const { locale } = useI18n();
+const zh = computed(() => locale.value.startsWith("zh"));
+const reasons = {
+  environment: ["环境不存在或不可用", "Environment missing or unavailable"],
+  target: ["找不到适用于当前环境的唯一用例，请检查接口和用例", "Check the API and case. No unique case matches this environment."],
+  draft: ["请先启用工作流", "Enable the workflow first"],
+  empty: ["工作流没有节点", "Workflow has no nodes"],
+  workflow: ["工作流不可用，请检查引用、节点和子流程", "Check workflow references, nodes and subflows"],
+  inputs: ["请检查工作流必填输入和准备、清理映射", "Check required workflow inputs and lifecycle mappings"],
+  dataset: ["数据集不存在或有重复引用", "Dataset missing or ambiguous"],
+  protocol: ["主流程、子流程和准备清理流程仅支持 HTTP 请求", "Only HTTP requests are supported, including subflows and lifecycle steps"],
+  address: ["请检查接口或环境中的 HTTP(S) 地址", "Check the HTTP(S) address in the API or environment"],
+  denied: ["项目策略禁止访问该目标", "Project policy blocks this target"],
+  concurrency: ["请求并发上限超过项目限制", "Request concurrency exceeds the project limit"],
+  rate: ["请求速率上限超过项目限制", "Request rate exceeds the project limit"],
+  invalid: ["请检查项目定义、计划和安全策略", "Check project definitions, plan and safety policy"],
+};
+function workflowName(id: string) { return props.workflows?.find(item => item.id === id)?.name ?? id; }
+</script>
+
+<template>
+  <div class="preflight">
+    <template v-if="!pending">
+      <button type="button" data-testid="stress-preflight" :disabled="checking || disabled" @click="$emit('check')">
+        {{ checking ? (zh ? '预检中…' : 'Checking…') : (zh ? '无网络预检' : 'Offline check') }}
+      </button>
+      <button type="button" data-testid="stress-trial" :disabled="checking || disabled" @click="$emit('trialRun')">{{ zh ? '单次试跑' : 'Run once' }}</button>
+    </template>
+    <span class="hint">{{ zh ? '试跑按 1 VU、1 次迭代执行，含准备和清理，可能发送多个请求。' : 'A trial runs 1 iteration with 1 VU, including setup and cleanup. It may send multiple requests.' }}</span>
+    <div v-if="result && !pending" class="result" data-testid="stress-preflight-result" role="status">
+      <strong v-if="trial">{{ zh ? '试跑 · ' : 'Trial · ' }}</strong>
+      <template v-if="result.ok">
+        <strong>{{ zh ? '静态检查通过' : 'Static check passed' }}</strong>
+        · {{ zh ? '上限' : 'Limit' }} {{ result.maxVus }} VU · {{ zh ? '请求并发上限' : 'Request concurrency limit' }} {{ result.maxRequestConcurrency }}
+        · {{ result.maxRps === null ? (zh ? '未设置请求速率上限' : 'No request rate limit') : (zh ? '上限 ' + result.maxRps + ' 请求/秒' : 'Limit ' + result.maxRps + ' requests/s') }}
+        <div>{{ zh ? '静态目标' : 'Static targets' }} · {{ result.origins.join(' · ') || (zh ? '未解析到固定地址' : 'No fixed address resolved') }}</div>
+        <span v-if="result.dynamic">{{ zh ? '模板地址待实际请求时确认。' : 'Template addresses require runtime verification. ' }}</span>
+        {{ zh ? '运行时逐跳校验。静态检查不读取凭据或数据文件。' : 'Every hop is checked at runtime. Static checks skip credentials and data files.' }}
+      </template>
+      <strong v-else class="failure">
+        {{ zh ? '预检未通过' : 'Check failed' }} ·
+        <template v-if="result.workflowId">{{ workflowName(result.workflowId) }} · </template>
+        <template v-if="result.nodeId">{{ zh ? '节点' : 'Node' }} {{ result.nodeId }} · </template>
+        {{ reasons[result.reason][zh ? 0 : 1] }}
+      </strong>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.preflight { flex:1 1 100%;min-width:0;display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;font-size:12px;line-height:1.5; }
+.hint { flex:1 1 210px;color:var(--text-muted); }
+.result { flex-basis:100%;overflow-wrap:anywhere; }
+.failure { color:var(--fail); }
+button { color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:6px;min-height:28px;padding:3px 10px;cursor:pointer; }
+button:hover:not(:disabled) { border-color:var(--accent);color:var(--accent); }
+button:disabled { opacity:.5;cursor:not-allowed; }
+</style>

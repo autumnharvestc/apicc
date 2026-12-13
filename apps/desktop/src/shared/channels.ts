@@ -95,6 +95,7 @@ export const IpcChannel = {
   WfRun: "wf:run",
   WfCancel: "wf:cancel",
   StressRun: "stress:run",
+  StressPreflight: "stress:preflight",
   StressPlansList: "stress-plans:list",
   StressRunsList: "stress-runs:list",
   StressRunsGet: "stress-runs:get",

@@ -12,6 +12,7 @@ import { createStressRunInvoker, type StressProgressDTO, type StressRunResult } 
 import { stressV2Report } from "../../helpers/stressV2.js";
 
 const root = join(tmpdir(), "apicc-task10b-stress");
+const preflight = async () => ({ ok: true as const, revision: "test", maxVus: 1, maxRequestConcurrency: 1, maxRps: null, origins: [], dynamic: false });
 const apiLocator: ApiLocator = {
   workspaceId: "00000000-0000-4000-8000-000000000001",
   groupId: "00000000-0000-4000-8000-000000000002",
@@ -89,6 +90,7 @@ describe("project stress workbench", () => {
     const lateRead = s.openPlan('late');
     let finish!: (value: StressRunResult) => void;
     f.api.stressRun = createStressRunInvoker(async () => new Promise(resolve => { finish = resolve; }));
+    f.api.stressPreflight = preflight;
     const running = s.startPlan();
     reads[2]!(saved('late')); await lateRead;
     expect(s.running).toBe(true); expect(s.planName).toBe('latest'); expect(s.savedPlanId).toBe('latest');
@@ -102,6 +104,7 @@ describe("project stress workbench", () => {
     const listeners = new Set<(value: StressProgressDTO) => void>();
     const pending: Array<{ input: import('../../../src/shared/types.js').StressPlanRunInput; finish: (out: StressRunResult) => void; promise: Promise<StressRunResult> }> = [];
     const stops: import('../../../src/shared/types.js').StressStopInput[] = [];
+    f.api.stressPreflight = preflight;
     f.api.onStressProgress = listener => { listeners.add(listener); return () => { listeners.delete(listener); }; };
     f.api.stressRun = createStressRunInvoker(async input => {
       if (!('kind' in input)) throw new Error('expected plan');
@@ -113,6 +116,7 @@ describe("project stress workbench", () => {
     const target = { kind: 'workflow' as const, workflowId: 'workflow' };
     await s.openWorkbench(f.projectLocator, target);
     const first = s.startPlan();
+    await Promise.resolve();
     const event = (index: number, runId: string, state: StressProgressDTO['state'] = 'preparing'): StressProgressDTO => ({ invocationId: pending[index]!.input.invocationId, target, runId, sourceRoot: f.root, root: 'C:/canonical-workspace', projectLocator: f.projectLocator, generation: index + 1, state, phase: null, stageId: null, atMs: 0, activeVus: 0, startedIterations: 0, completedIterations: 0, droppedIterations: 0, requests: { started: 0, completed: 0, eligibleCompleted: 0, failed: 0 }, completeness: { execution: { complete: true, reasons: [] }, metrics: { complete: true, reasons: [] }, load: { complete: true, reasons: [] } } });
     const send = (value: StressProgressDTO) => { for (const listener of listeners) listener(value); };
     const old = event(0, '10000000-0000-4000-8000-000000000001');
@@ -123,7 +127,7 @@ describe("project stress workbench", () => {
     const result = stressV2Report(); result.projectId = f.projectLocator.projectId;
     pending[0]!.finish({ ok: true, kind: 'plan', runId: old.runId, report: result }); await first;
     expect(s.running).toBe(false); expect(listeners.size).toBe(0);
-    const second = s.startPlan(); send({ ...old, state: 'finished' }); expect(s.progress).toBeNull(); expect(s.running).toBe(true);
+    const second = s.startPlan(); await Promise.resolve(); send({ ...old, state: 'finished' }); expect(s.progress).toBeNull(); expect(s.running).toBe(true);
     const next = event(1, '10000000-0000-4000-8000-000000000002'); send({ ...next, target: { kind: 'workflow', workflowId: 'other' } }); expect(s.progress).toBeNull();
     send(next); expect(s.progress?.runId).toBe(next.runId);
     context.root = `${f.root}-other`; s.clear(); expect(s.running).toBe(true);

@@ -256,6 +256,21 @@ export interface LegacyStressRunInput {
 }
 export interface StressPlanRunInput { previewRevision?: string; kind: "plan"; root: string; invocationId: string; projectLocator: ProjectLocator; plan: import("@apicc/core").StressPlan; confirmedTargetOrigins?: string[] }
 export type StressRunInput = LegacyStressRunInput | StressPlanRunInput;
+export const StressPreflightSchema = z.discriminatedUnion("ok", [
+  z.object({
+    ok: z.literal(true), revision: z.string().min(1),
+    maxVus: z.number().int().positive(), maxRequestConcurrency: z.number().int().positive(),
+    maxRps: z.number().positive().nullable(), origins: z.array(z.string().refine(value => {
+      try { return /^https?:\/\//.test(value) && new URL(value).origin === value; } catch { return false; }
+    })), dynamic: z.boolean(),
+  }).strict(),
+  z.object({
+    ok: z.literal(false), workflowId: z.string().optional(), nodeId: z.string().optional(),
+    reason: z.enum(["environment", "target", "draft", "empty", "workflow", "inputs", "dataset", "protocol",
+      "address", "denied", "concurrency", "rate", "invalid"]),
+  }).strict(),
+]);
+export type StressPreflightResult = z.infer<typeof StressPreflightSchema>;
 export interface StressStopInput { runId: string; root: string; projectLocator: ProjectLocator }
 export type StressTargetIdentity = { kind: "case"; collectionId: string; apiId: string; caseId: string } | { kind: "workflow"; workflowId: string };
 export function stressTargetIdentity(target: import("@apicc/core").StressTarget): StressTargetIdentity {
@@ -461,6 +476,7 @@ export interface ApiccApi extends TestingApi {
   runsGet(file: string, proof?: ArchiveReadProof): Promise<RunResult | StressReportDTO | null>;
   /** stress:run（M2-D3 任务 1）：main 进程执行压测，返回最终报告 + 落盘文件名；单活动约束（「已有压测进行中」）。 */
   stressRun: ReturnType<typeof createStressRunInvoker>;
+  stressPreflight(scope: ProjectLocator, plan: import("@apicc/core").StressPlan): Promise<StressPreflightResult>;
   stressPlansList(scope: ProjectLocator): Promise<import("@apicc/core").SavedStressPlan[]>;
   stressRunsList(scope: ProjectLocator): Promise<StressRunSummaryDTO[]>;
   stressRunsGet(scope: ProjectLocator, file: string): Promise<StressReportDTO>;
