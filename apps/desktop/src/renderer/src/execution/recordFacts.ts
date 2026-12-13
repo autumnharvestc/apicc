@@ -1,6 +1,7 @@
 import type { ContractCollection, ContractFolder, ContractProject, DebugInvocation, DebugResult } from "@apicc/core";
 import { z } from "zod";
 import type { FullOnlineJob, OnlineLocalResult, OnlineProjectView, OnlineReport } from "../../../shared/online/execution.js";
+import { toStressTrial } from "../../../shared/stressTrial.js";
 import { apiLocatorKey, sameProjectLocator } from "../wf/wfBindings.js";
 
 type Output = OnlineLocalResult["output"];
@@ -18,7 +19,7 @@ export function shortRecordId(value: string) {
   return value.length > 14 ? value.slice(0, 6) + "…" + value.slice(-4) : value;
 }
 
-function targetFacts(task: FullOnlineJob["task"], project?: ContractProject, output?: Output) {
+function targetFacts(task: FullOnlineJob["task"], project?: ContractProject, output?: Output, trial = false) {
   const target = task.target;
   if (target.kind === "workflow") {
     const name = output?.kind === "workflow" && output.result.workflowId === target.workflowId ? output.result.workflowName : undefined;
@@ -29,7 +30,8 @@ function targetFacts(task: FullOnlineJob["task"], project?: ContractProject, out
     return { id: target.suiteId, name: name || project?.suites?.find(s => s.id === target.suiteId)?.name };
   }
   if (target.kind === "stress") {
-    const plans = project?.stressPlans?.filter(item => JSON.stringify(item.plan) === JSON.stringify(target.plan));
+    const submitted = JSON.stringify(target.plan);
+    const plans = project?.stressPlans?.filter(item => JSON.stringify(trial ? toStressTrial(item.plan) : item.plan) === submitted);
     return { name: plans?.length === 1 ? plans[0]?.name : undefined };
   }
   return debugTargetFacts(target.invocation, task.scope, project, output);
@@ -88,13 +90,14 @@ export function jobRecordFacts(job: FullOnlineJob, view: OnlineProjectView | nul
     && view?.project?.id === task.contractProjectId ? view.project : undefined;
   const archived = report?.executionId === job.executionId && job.reportState === "archived" ? report.output : undefined;
   const output = archived && matchesTarget(task.target,archived) ? archived : undefined;
-  const target = targetFacts(task, project, output);
+  const trial = task.target.kind === "stress" && (job.stressMetadata?.trial || (output?.kind === "stress" && output.result.load.trial));
+  const target = targetFacts(task, project, output, trial);
   const environment = outputEnvironment(output);
   const environmentId = environment.id ?? (task.target.kind === "stress" ? task.target.plan.environmentId : undefined) ?? task.environmentId;
   const summary = job.summary;
   const finished = job.state === "ended" && (summary?.jobId === undefined || summary.jobId === job.jobId)
     && (summary?.executionId === undefined || summary.executionId === job.executionId) ? recordedTimestamp.safeParse(summary?.finishedAt) : undefined;
-  return { targetId: target.id, targetName: target.name, environmentId, environmentName: environment.name || project?.environments.find(e => e.id === environmentId)?.name,
+  return { targetId: target.id, targetName: target.name, trial, environmentId, environmentName: environment.name || project?.environments.find(e => e.id === environmentId)?.name,
     agentName: job.stressMetadata?.executor.id === job.agentId ? job.stressMetadata.executor.name : undefined,
     startedAt: output && output.kind !== "stress-failure" ? output.result.startedAt : undefined,
     finishedAt: finished?.success ? finished.data : undefined };

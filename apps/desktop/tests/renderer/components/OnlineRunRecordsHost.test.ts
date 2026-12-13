@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {afterEach,expect,it,vi} from 'vitest';
 import {enableAutoUnmount,flushPromises,mount} from '@vue/test-utils';
-import {ContractWorkspaceSchema} from '@apicc/core/schema';
+import {ContractWorkspaceSchema, StressPlanSchema} from '@apicc/core/schema';
 import {workspaceFixture} from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import {createMemoryApi} from '../../../src/renderer/src/api/memory.js';
 import {createOnlineStore} from '../../../src/renderer/src/stores/online.js';
@@ -33,10 +33,12 @@ it("links a stress receipt to its exact saved plan and run, keeping the version 
     f.execution.project!.stressPlans = ["first","second"].map(id => ({formatVersion:1,id,name:"Same",updatedAt:0,plan}));
     f.execution.saved = JSON.stringify(f.execution.project);
     f.execution.submissions = [{ context, runId:"receipt", submittedAt:"2026-12-13T04:00:00.000Z",
-      target:{kind:"stress",stressPlanId:"second",stressVersion:"7"}, targetName:"Same",location:{kind:"local"},pending:true,error:"" }];
+      target:{kind:"stress",stressPlanId:"second",stressVersion:"7",stressTrial:true}, targetName:"Same",location:{kind:"local"},pending:true,error:"" }];
     f.execution.resultSelection = {kind:"local",runId:"receipt"};
     await f.view.setProps({pane:"records"}); await flushPromises();
     const detail = f.view.get(".record-detail");
+    expect(f.view.get('[data-record="receipt"]').text()).toContain("单次试跑");
+    expect(detail.text()).toContain("单次试跑");
     expect(detail.text()).toContain("已保存版本 7");
     await detail.get('[data-testid="online-record-back-plan"]').trigger("click");
     expect(f.view.emitted("stress-plan")?.[0]).toEqual(["second","receipt"]);
@@ -44,6 +46,37 @@ it("links a stress receipt to its exact saved plan and run, keeping the version 
     f.execution.saved = JSON.stringify(f.execution.project); await flushPromises();
     expect(detail.find('[data-testid="online-record-back-plan"]').exists()).toBe(false);
     expect(detail.text()).toContain("已保存版本 7");
+  } finally { f.stop(); }
+});
+it("distinguishes a remote trial from a saved one-iteration plan without a local receipt", async () => {
+  const remote = job("201");
+  const f = fixture(async () => [remote]);
+  try {
+    const plan = StressPlanSchema.parse({formatVersion:1, target:{kind:"workflow",workflowId:"flow"},
+      load:{kind:"constant-vus",vus:1}, termination:{maxIterations:1}});
+    const project = f.execution.project!;
+    project.stressPlans = [
+      {formatVersion:1,id:"first",name:"Large",updatedAt:0,plan:{...plan,maxVus:4,termination:{maxIterations:20}}},
+      {formatVersion:1,id:"second",name:"Small",updatedAt:0,plan},
+    ];
+    f.execution.saved = JSON.stringify(project);
+    remote.task.contractProjectId = project.id;
+    remote.task.target = {kind:"stress",plan};
+    remote.task.requiredCapabilities = ["task:stress","stress:local-workers-v1"];
+    remote.state = "running"; remote.executionReleased = false; remote.reportState = "none";
+    const reservation = {jobs:1 as const,processes:1,vus:1,requestConcurrency:1,maxRps:1,metricMemoryBytes:67108864};
+    remote.stressMetadata = {trial:true,location:{kind:"agent",agentId:"5"},executor:{id:"5",name:"Agent"},
+      workerCount:1,processes:1,resources:{requested:reservation,effective:reservation},contentionHints:[],
+      runtime:{coreBuildId:"a".repeat(64),scriptApiId:"b".repeat(64),nodeVersion:"22.19.0",v8Version:"12.4",runtimeCompatibilityId:"compatible"},
+      status:{preparation:"ready",execution:"running",upload:"pending"}};
+    await f.view.setProps({pane:"records"}); await flushPromises();
+    const row = f.view.get('[data-record="5/201/202"]');
+    expect(row.text()).toContain("单次试跑");
+    expect(row.text()).not.toContain("Small");
+    expect(f.execution.stressPlanActive(project.stressPlans[0]!)).toBe(true);
+    project.stressPlans.pop();
+    f.execution.view = {...f.execution.view!,project}; await flushPromises();
+    expect(row.text()).toContain("Large");
   } finally { f.stop(); }
 });
 it('discovers new server tasks once when entering or returning to records even while the launch location is local',async()=>{

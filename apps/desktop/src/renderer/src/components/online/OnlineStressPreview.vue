@@ -5,13 +5,14 @@ import type { StressPlan } from "@apicc/core";
 import { findProjectApi, workflowCalls } from "@apicc/core/workflow/references";
 import { resolveExecutionEnvironment, selectEffectiveCases } from "@apicc/core/domain/execution-selection";
 import { StressRunConfigSchema } from "@apicc/execution/contract";
+import { toStressTrial } from "../../../../shared/stressTrial.js";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
 import { confirmOnlineStress } from "../../execution/launch.js";
 import { onlineStressMessages } from "./onlineStressMessages.js";
 
 const props = defineProps<{
   execution: OnlineExecutionStore; plan: StressPlan; planId: string; blocked: boolean;
-  busy?: boolean; draft?: boolean; review?: boolean; launch?: boolean;
+  busy?: boolean; draft?: boolean; review?: "run" | "trial"; launch?: boolean;
 }>();
 const emit = defineEmits<{ run: []; cancel: []; confirmed: [] }>();
 const { t } = useI18n();
@@ -20,7 +21,9 @@ const prefix = computed(() => props.launch ? "launch-stress-" : "online-stress-"
 const project = computed(() => props.execution.confirmedProject() ?? props.execution.project);
 const environmentId = computed(() => props.plan.environmentId ?? props.execution.environmentId);
 const environment = computed(() => project.value?.environments.find(row => row.id === environmentId.value));
-const limits = computed(() => props.execution.stressLimits(props.plan));
+const trial = computed(() => props.review === "trial");
+const workers = computed(() => trial.value ? 1 : props.execution.stressWorkerCount);
+const limits = computed(() => props.execution.stressLimits(trial.value ? toStressTrial(props.plan) : props.plan));
 const origins = ref("");
 const input = ref<HTMLInputElement>();
 const token = ref(0);
@@ -85,28 +88,29 @@ const issue = computed(() => {
   if (targets.value.missing) return local("missing");
   if (denied.value) return local("denied");
   if (exceeded) return local("capacity");
-  if (e.stressWorkerCount > workerLimit) return local("workerOverflow", { n: workerLimit });
-  const result = StressRunConfigSchema.safeParse({ workerCount: e.stressWorkerCount, confirmedTargetOrigins: entered.value });
+  if (workers.value > workerLimit) return local("workerOverflow", { n: workerLimit });
+  const result = StressRunConfigSchema.safeParse({ workerCount: workers.value, confirmedTargetOrigins: entered.value });
   if (!result.success) return t("onlineStressDraft.invalidRunConfiguration");
   if (!entered.value.length) return t("onlineStress.originsRequired");
   if (targets.value.resolved.some(origin => !entered.value.includes(origin))) return local("missingOrigins");
   return "";
 });
 const ready = computed(() => !props.blocked && !busy.value && !issue.value);
-const confirmed = computed(() => ready.value && props.execution.isStressConfirmed(props.plan, props.planId, token.value));
+const ownsConfirmation = () => props.execution.isStressConfirmed(props.plan, props.planId, token.value, trial.value);
+const confirmed = computed(() => ready.value && ownsConfirmation());
 function revoke() {
-  if (token.value && props.execution.isStressConfirmed(props.plan, props.planId, token.value)) props.execution.invalidateStressConfirmation();
+  if (token.value && ownsConfirmation()) props.execution.invalidateStressConfirmation();
   token.value = 0;
 }
 watch(origins, revoke, { flush: "sync" });
-watch([() => props.planId, () => props.execution.context, () => props.execution.view?.assets.version,
+watch([trial, () => props.planId, () => props.execution.context, () => props.execution.view?.assets.version,
   environmentId, () => JSON.stringify(props.execution.location), () => props.plan.target], () => {
   revoke(); origins.value = "";
 }, { flush: "sync" });
 onBeforeUnmount(revoke);
 function confirm() {
   if (!ready.value) return;
-  token.value = confirmOnlineStress(props.execution, props.plan, origins.value, props.planId);
+  token.value = confirmOnlineStress(props.execution, props.plan, origins.value, props.planId, trial.value);
   emit("confirmed");
   if (props.review && confirmed.value) emit("run");
 }
@@ -118,11 +122,15 @@ defineExpose({ confirmed, focus: () => input.value?.focus() });
 </script>
 <template>
   <section class="preview" :data-testid="prefix + 'preview'">
+    <div v-if="trial" class="trial" role="status">
+      <strong>{{ local("trialLoad") }}</strong>
+      <p>{{ local("trialHint") }}</p>
+    </div>
     <div class="limits">
       <strong>{{ draft ? local("draft") : local("saved", { version: execution.view?.assets.version ?? "—" }) }}</strong>
-      <span>{{ local("limit", { n: limits.workerLimit }) }}</span>
-      <span>{{ t("stress.workbench.maxVus") }} {{ plan.maxVus }} VU</span>
-      <span>{{ t("stressPresentation.requestConcurrency") }} ≤ {{ limits.requestLimit }} {{ t("stressPresentation.requestUnit") }}</span>
+      <span v-if="!trial">{{ local("limit", { n: limits.workerLimit }) }}</span>
+      <span v-if="!trial">{{ t("stress.workbench.maxVus") }} {{ plan.maxVus }} VU</span>
+      <span>{{ t("stressPresentation.requestConcurrency") }} ≤ {{ limits.requestLimit }} {{ limits.requestLimit === 1 ? local("requestUnit") : t("stressPresentation.requestUnit") }}</span>
       <span v-if="Number.isFinite(limits.rpsLimit)">{{ t("stressPresentation.rps") }} {{ limits.rpsLimit }} {{ t("stressPresentation.rpsUnit") }}</span>
       <span v-else>{{ t("stressPresentation.noRpsLimit") }}</span>
     </div>
@@ -134,9 +142,9 @@ defineExpose({ confirmed, focus: () => input.value?.focus() });
     <p v-else-if="!targets.dynamic && !targets.missing">{{ local("noRequests") }}</p>
     <p v-if="targets.dynamic">{{ local("dynamic") }}</p>
     <p>{{ local("redirects") }}</p>
-    <p v-if="review" role="status">{{ local("review") }}</p>
-    <div class="fields">
-      <label>{{ local("workerCount") }}
+    <p v-if="review === 'run'" role="status">{{ local("review") }}</p>
+    <div class="fields" :class="{ single: trial }">
+      <label v-if="!trial">{{ local("workerCount") }}
         <input v-model.number="execution.stressWorkerCount" type="number" min="1" :max="limits.workerLimit" :disabled="busy" :data-testid="prefix + 'workers'" />
       </label>
       <label>{{ t("testAssets.origins") }}
@@ -145,10 +153,10 @@ defineExpose({ confirmed, focus: () => input.value?.focus() });
     </div>
     <p v-if="issue && !blocked" role="alert" :class="{ issue: issue !== t('onlineStress.originsRequired') }">{{ issue }}</p>
     <div class="actions">
-      <button type="button" :disabled="!ready" :data-testid="prefix + (review ? 'confirm-run' : 'confirm')" @click="confirm">
-        {{ review ? local("confirmRun") : t("onlineStress.confirm") }}
+      <button type="button" :disabled="!ready" :data-testid="prefix + (trial ? 'confirm-trial' : review ? 'confirm-run' : 'confirm')" @click="confirm">
+        {{ trial ? local("confirmTrial") : review ? local("confirmRun") : t("onlineStress.confirm") }}
       </button>
-      <button v-if="review" type="button" :disabled="busy" :data-testid="prefix + 'cancel-run'" @click="emit('cancel')">{{ local("cancel") }}</button>
+      <button v-if="review" type="button" :disabled="busy" :data-testid="prefix + 'cancel-run'" @click="emit('cancel')">{{ trial ? local('leaveTrial') : local("cancel") }}</button>
       <slot />
       <span v-if="confirmed" role="status" class="pill pill-pass">{{ t("onlineStress.confirmed") }}</span>
     </div>
@@ -160,6 +168,8 @@ label, p { color: var(--text-muted); margin: 0; }
 .actions, .limits, .resolved { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
 .limits { font-size: var(--font-size-xs); }
 .fields { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 3fr); align-items: end; gap: 10px; }
+.fields.single { grid-template-columns: minmax(0, 1fr); }
+.trial { background: var(--warn-weak); padding: 8px 10px; border-radius: var(--radius-sm); line-height: 1.5; }
 ul { margin: 0; padding-inline-start: 18px; max-height: 110px; overflow: auto; }
 input, button { box-sizing: border-box; max-width: 100%; min-width: 0; min-height: 30px; padding: 5px 9px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--control-bg); color: var(--text); font: inherit; }
 button { cursor: pointer; }

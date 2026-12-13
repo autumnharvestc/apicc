@@ -19,14 +19,14 @@ const emit = defineEmits<{ record: [id: string]; cases: [] }>();
 const search = ref("");
 const submitted = computed(() => props.execution.submissions.find(item => item.target.stressPlanId === selected.value));
 const linkedRecord = ref("");
-const submittedId = computed(() => props.execution.submissions.find(item => item.target.stressPlanId === selected.value && item.runId === linkedRecord.value)?.runId ?? submitted.value?.runId);
+const receipt = computed(() => props.execution.submissions.find(item => item.target.stressPlanId === selected.value && item.runId === linkedRecord.value) ?? submitted.value);
 const { t } = useI18n();
 const { t: local } = useI18n({ useScope: 'local', messages: onlineStressMessages });
 const preview = ref<InstanceType<typeof OnlineStressPreview>>();
 const article = ref<HTMLElement>();
 const menu = ref("");
 const removing = ref<{ item: SavedStressPlan; version: string }>();
-const review = ref(false);
+const review = ref<"run" | "trial">();
 const editingInvalid = ref(false);
 const baseline = ref<SavedStressPlan>();
 const copy = ref(false);
@@ -54,18 +54,18 @@ function pick(id: string) {
   selected.value = id;
   baseline.value = saved.value && clone(saved.value);
   plan.value = saved.value ? clone(saved.value.plan) : null; name.value = saved.value?.name ?? '';
-  error.value = ''; editingInvalid.value = false; review.value = false; copy.value = false;
+  error.value = ''; editingInvalid.value = false; review.value = undefined; copy.value = false;
   menu.value = ''; removing.value = undefined;
   props.execution.invalidateStressConfirmation();
 }
 watch(() => props.execution.context, () => {
   contextVersion++; saveRequest++; saving.value = false; search.value = '';
   selected.value = ''; plan.value = null; name.value = ''; error.value = ''; menu.value = '';
-  baseline.value = removing.value = undefined; editingInvalid.value = false; review.value = false;
+  baseline.value = removing.value = undefined; editingInvalid.value = false; review.value = undefined;
 }, { flush: 'sync' });
 onBeforeUnmount(() => { contextVersion++; saveRequest++; });
 watch([version, () => props.readOnly], () => {
-  removing.value = undefined; menu.value = ''; review.value = false;
+  removing.value = undefined; menu.value = ''; review.value = undefined;
   props.execution.invalidateStressConfirmation();
 }, { flush: 'sync' });
 watch(search, () => { removing.value = undefined; menu.value = ''; });
@@ -95,7 +95,7 @@ function target(value: StressTarget) {
   plan.value.target = value;
 }
 watch([plan, name, editingInvalid], () => {
-  review.value = false;
+  review.value = undefined;
   props.execution.invalidateStressConfirmation();
 }, { deep: true, flush: "sync" });
 function cancelPlan() {
@@ -174,8 +174,7 @@ async function save(mode: 'save' | 'copy' | 'run' = 'save') {
     baseline.value = clone(item);
     if (!editingInvalid.value && item.name === name.value.trim() && sameProjectSaveValue(item.plan, plan.value)) {
       pick(item.id);
-      review.value = mode === 'run';
-      if (review.value) void nextTick(() => preview.value?.focus());
+      if (mode === 'run') reviewRun('run');
     }
   } finally { if (request === saveRequest) saving.value = false; }
 }
@@ -197,6 +196,7 @@ function editItem(item: SavedStressPlan, duplicate: boolean) {
 function requestDelete(item: SavedStressPlan) {
   if (!writable.value || !version.value || props.execution.stressPlanActive(item) || dirtyStressPlanId.value === item.id) return;
   menu.value = '';
+  review.value = undefined;
   removing.value = { item: clone(item), version: version.value };
   props.execution.invalidateStressConfirmation();
 }
@@ -213,10 +213,18 @@ async function remove() {
 }
 function environment(value: string) { if (!plan.value) return; if (value) plan.value.environmentId = value; else delete plan.value.environmentId; props.execution.invalidateStressConfirmation(); }
 async function stop() { const target = stopTarget.value; if (target?.kind === 'local') await props.execution.cancelLocal(); else if (target?.kind === 'agent') await props.execution.cancel(target.job); }
+function reviewRun(mode?: "run" | "trial") {
+  props.execution.invalidateStressConfirmation();
+  review.value = mode;
+  if (mode) void nextTick(() => preview.value?.focus());
+}
 async function run() {
   if (!plan.value || !canRun.value) return;
   linkedRecord.value = '';
-  await runOnlineStress(props.execution, plan.value, selected.value);
+  // Keep trials in their own review until dismissed, including after a failed submission.
+  const pending = runOnlineStress(props.execution, plan.value, selected.value, review.value === 'trial');
+  if (review.value === 'run') review.value = undefined;
+  await pending;
 }
 </script>
 <template>
@@ -291,15 +299,14 @@ async function run() {
           </details>
           <p v-if="errorText" :role="cancelled ? 'status' : 'alert'" :class="cancelled ? 'muted' : 'field-error'">{{ errorText }}</p>
           <OnlineStressPreview ref="preview" :execution="execution" :plan="plan" :plan-id="selected" :blocked="blocked" :busy="saving"
-            :draft="dirty" :review="review" @confirmed="error = ''" @run="action(run); review = false" @cancel="review = false">
+            :draft="dirty" :review="review" @confirmed="error = ''" @run="action(run)" @cancel="reviewRun()">
             <button v-if="dirty && !conflict" class="btn-primary" :disabled="!saveReady" data-testid="online-stress-save-run" @click="action(() => save('run'))">{{ local("saveRun") }}</button>
+            <button v-if="!review" type="button" class="btn-secondary" :disabled="blocked" data-testid="online-stress-trial" @click="reviewRun('trial')">{{ dirty ? local("saveBeforeTrial") : local("reviewTrial") }}</button>
             <button v-if="!review" class="btn-primary" :disabled="!canRun" data-testid="online-stress-run" @click="action(run)">{{ t('testAssets.startStress') }}</button>
+            <button v-if="receipt" data-testid="online-stress-record" class="btn-secondary" @click="emit('record', receipt.runId)">{{ receipt.target.stressTrial ? local('trialRecord') : t('projectWorkbench.viewRun') }}</button>
+            <button v-if="canStop" class="btn-danger" data-testid="online-stress-stop" @click="action(stop)">{{ t('stress.stop') }}</button>
           </OnlineStressPreview>
         </section>
-        <footer v-if="submittedId || canStop" class="run-status">
-          <button v-if="submittedId" data-testid="online-stress-record" class="btn-secondary" @click="emit('record', submittedId)">{{ t('projectWorkbench.viewRun') }}</button>
-          <button v-if="canStop" class="btn-danger" data-testid="online-stress-stop" @click="action(stop)">{{ t('stress.stop') }}</button>
-        </footer>
       </template>
     </article>
   </section>

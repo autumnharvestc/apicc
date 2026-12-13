@@ -4,6 +4,7 @@ import type { ContractProject, SavedStressPlan, StressPlan } from "@apicc/core";
 import { StressPlanSchema } from "@apicc/core/schema";
 import { debugTargetFacts } from "../execution/recordFacts.js";
 import type { ApiLocator } from "../../../shared/locations.js";
+import { toStressTrial } from "../../../shared/stressTrial.js";
 import { applyProjectSave, projectSaveDependencies, sameProjectSaveValue, type ProjectSaveConflict, type ProjectSaveIntent } from "@apicc/core/collaboration/project-save";
 import type { PluginsListResult } from "../../../shared/plugins/contract.js";
 import { OnlineProjectViewSchema, OnlineJobSchema, OnlineLocalResultSchema, OnlineReportSchema, OnlineMaterialsMetadataSchema, type OnlineExecutionContext, type ExecutionLocation, type OnlineExecutionPort, type OnlineProjectView, type OnlineJob, type OnlineLocalResult, type OnlineReport } from "../../../shared/online/execution.js";
@@ -29,7 +30,7 @@ function submissionKey(target: TaskTarget, planId?: string): string {
   return JSON.stringify([invocation.mode, collectionId, folderIds, apiId,
     ...(invocation.mode === "case" ? [invocation.case.caseId, invocation.case.scope] : [])]);
 }
-export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; stressPlanId?: string; stressVersion?: string; debugRequestLocator?: ApiLocator}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; agentRef?: JobRef; error: string };
+export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; stressPlanId?: string; stressVersion?: string; stressTrial?: true; debugRequestLocator?: ApiLocator}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; agentRef?: JobRef; error: string };
 type CachedContext = { context: OnlineExecutionContext; lastUsed: number; payloadBytes?: number; debugKeys: Set<string>;
   pending: Set<string>; uncertain: Map<string, RunRecord>; jobs: Map<string, { jobId: string; executionId: string; agentId: string }>; jobCursor: number };
 export interface OnlineExecutionCacheOptions { storage?: ExecutionCacheStorage | null; now?: () => number; preferences?: OnlineExecutionCachePreferences; confirmNewSubmission?: (runId: string) => boolean }
@@ -65,13 +66,17 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
   const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   const editableProject = (value: ContractProject | null): ContractProject | null => value ? reactive(plain(value) as object) as ContractProject : null;
   const stressPlanKey = (plan: StressPlan) => { const parsed = StressPlanSchema.safeParse(plan); return parsed.success ? JSON.stringify(parsed.data) : null; };
-  function stressIntent(plan: StressPlan, id?: string): string {
+  function stressRunConfig(trial: boolean, origins: string[]) {
+    return StressRunConfigSchema.parse({ ...(trial ? { trial: true, workerCount: 1 } : { workerCount: store.stressWorkerCount }),
+      confirmedTargetOrigins: origins });
+  }
+  function stressIntent(plan: StressPlan, id: string | undefined, trial: boolean): string {
     const planKey = stressPlanKey(plan);
     if (planKey === null) return "";
     const matches = savedProject()?.stressPlans?.filter(item => (id === undefined || item.id === id) && stressPlanKey(item.plan) === planKey);
     if (matches?.length !== 1) return "";
     return JSON.stringify([store.context, store.view?.assets.version, store.location, matches[0]!.id, planKey,
-      plan.environmentId ?? store.environmentId, store.stressWorkerCount, store.stressConfirmedOrigins]);
+      plan.environmentId ?? store.environmentId, trial, trial ? 1 : store.stressWorkerCount, store.stressConfirmedOrigins]);
   }
   const current = (token: number, context: OnlineExecutionContext) => generation === token && store.visible && key(context) === key(store.context);
   const sameScope = (view: OnlineProjectView, context: OnlineExecutionContext) => view.assets.workspaceId === context.scope.workspaceId
@@ -309,23 +314,23 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
       }
       return { agent, unavailable, workerLimit, vuLimit, requestLimit, rpsLimit, exceeded };
     },
-    confirmStressOrigins(plan: StressPlan, origins: string[], id?: string): number {
+    confirmStressOrigins(plan: StressPlan, origins: string[], id?: string, trial = false): number {
       store.invalidateStressConfirmation();
       StressPlanSchema.parse(plan);
-      const run = StressRunConfigSchema.parse({ workerCount: store.stressWorkerCount, confirmedTargetOrigins: origins });
+      const run = stressRunConfig(trial, origins);
       if (!run.confirmedTargetOrigins.length) throw new Error('stress-confirmation-required');
-      if (!stressIntent(plan, id) || store.dirty || store.hasProjectUpdates) throw new Error("save-before-running");
-      const limits = store.stressLimits(plan);
+      if (!stressIntent(plan, id, trial) || store.dirty || store.hasProjectUpdates) throw new Error("save-before-running");
+      const limits = store.stressLimits(trial ? toStressTrial(plan) : plan);
       if (limits.unavailable) throw new Error("stress-agent-unavailable");
       if (limits.exceeded || run.workerCount > limits.workerLimit) throw new Error("stress-capacity-exceeded");
       store.stressConfirmedOrigins = [...run.confirmedTargetOrigins];
       const token = ++confirmationSequence;
-      stressConfirmation.value = { intent: stressIntent(plan, id), token, inherited: !plan.environmentId };
+      stressConfirmation.value = { intent: stressIntent(plan, id, trial), token, inherited: !plan.environmentId };
       return token;
     },
-    isStressConfirmed(plan: StressPlan, id?: string, token?: number): boolean {
+    isStressConfirmed(plan: StressPlan, id?: string, token?: number, trial = false): boolean {
       const current = stressConfirmation.value;
-      return !!current && (token === undefined || token === current.token) && current.intent === stressIntent(plan, id);
+      return !!current && (token === undefined || token === current.token) && current.intent === stressIntent(plan, id, trial);
     },
     newDebugSession() { debugSessions.delete(JSON.stringify([store.context, store.location])); },
     openUpdatePreview() {
@@ -498,7 +503,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
         if (!run.job) return false;
         return active(store.jobs.find(job => sameProjectSaveValue(jobReference(job), run.agentRef)) ?? run.job);
       }) || store.jobs.some(job => active(job) && isFullOnlineJob(job) && job.task.target.kind === "stress"
-        && sameProjectSaveValue(job.task.target.plan, item.plan));
+        && sameProjectSaveValue(job.task.target.plan, job.stressMetadata?.trial ? toStressTrial(item.plan) : item.plan));
     },
     async writeStressPlan(baseline: SavedStressPlan | undefined, next: SavedStressPlan | undefined, deleteVersion?: string): Promise<void> {
       const id = baseline?.id ?? next?.id, project = savedProject();
@@ -548,30 +553,33 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
       observeProject(context, result.view);
       return true;
     },
-    async run(target: TaskTarget, savedPlanId?: string) {
+    async run(target: TaskTarget, savedPlanId?: string, trial = false) {
       const context = store.context && plain(store.context); if (!context || !store.view || !store.visible) throw new Error("online-project-unavailable");
-      if (target.kind === "stress" && store.stressLimits(target.plan).unavailable) throw new Error("stress-agent-unavailable");
-      if (target.kind !== "debug" && store.dirty) throw new Error("save-before-running");
-      const planKey = target.kind === 'stress' ? stressPlanKey(target.plan) : null;
-      const savedPlan = target.kind === "stress" && planKey !== null ? store.project?.stressPlans?.find(item =>
-        (savedPlanId === undefined || item.id === savedPlanId) && stressPlanKey(item.plan) === planKey) : undefined;
-      if (target.kind === 'stress' && !savedPlan) throw new Error('save-before-running');
+      // Authorize the exact saved definition. Only admission and execution use the temporary load.
+      let runTarget = target, savedPlan: SavedStressPlan | undefined;
       if (target.kind === "stress") {
-        if (store.hasProjectUpdates || !store.isStressConfirmed(target.plan, savedPlan?.id)) throw new Error("stress-confirmation-required");
-        const limits = store.stressLimits(target.plan);
-        if (limits.exceeded || store.stressWorkerCount > limits.workerLimit) throw new Error("stress-capacity-exceeded");
-      }
+        runTarget = trial ? { ...target, plan: toStressTrial(target.plan) } : target;
+        const limits = store.stressLimits(runTarget.plan);
+        if (limits.unavailable) throw new Error("stress-agent-unavailable");
+        const planKey = stressPlanKey(target.plan);
+        if (planKey !== null) savedPlan = savedProject()?.stressPlans?.find(item =>
+          (savedPlanId === undefined || item.id === savedPlanId) && stressPlanKey(item.plan) === planKey);
+        if (!savedPlan || store.dirty) throw new Error("save-before-running");
+        if (store.hasProjectUpdates || !store.isStressConfirmed(target.plan, savedPlan.id, undefined, trial)) throw new Error("stress-confirmation-required");
+        if (limits.exceeded || (trial ? 1 : store.stressWorkerCount) > limits.workerLimit) throw new Error("stress-capacity-exceeded");
+      } else if (target.kind !== "debug" && store.dirty) throw new Error("save-before-running");
       if (store.location.kind === "agent" && store.localOnlyRefIds.length) throw new Error("local-material-required");
       if (runs.get(key(context))?.pending) throw new Error('online-run-in-progress');
       const cached = retain(context);
       const identity = submissionKey(target, savedPlan?.id);
       const prior = cached.uncertain.get(identity);
       if (prior && !options.confirmNewSubmission?.(prior.runId)) {
+        if (target.kind === "stress") store.invalidateStressConfirmation();
         chooseRun(prior);
         store.error = prior.error;
         return;
       }
-      const stress = target.kind === 'stress' ? StressRunConfigSchema.parse({ workerCount: store.stressWorkerCount, confirmedTargetOrigins: [...store.stressConfirmedOrigins] }) : undefined;
+      const stress = target.kind === 'stress' ? stressRunConfig(trial, store.stressConfirmedOrigins) : undefined;
       if (stress) store.invalidateStressConfirmation();
       const runId = crypto.randomUUID(); const location = plain(store.location); const sessionKey = JSON.stringify([context, location]);
       const suite = target.kind === 'suite' ? store.project?.suites?.find(item => item.id === target.suiteId) : undefined;
@@ -582,14 +590,14 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
       const environmentId = target.kind === 'stress' ? target.plan.environmentId ?? store.environmentId : store.environmentId ?? suite?.environmentId;
       const locationName = location.kind === 'agent' ? store.agents?.agents.find(agent => agent.id === location.agentId)?.name : undefined;
       const environmentName = store.project?.environments.find(env => env.id === environmentId)?.name;
-      const run: RunRecord = shallowReactive({ context, runId, submittedAt: new Date().toISOString(), target: { kind: target.kind, ...(savedPlan ? { stressPlanId: savedPlan.id, stressVersion: store.view.assets.version } : {}), ...(invocation?.mode === 'request' ? {debugRequestLocator: plain(invocation.locator)} : {}) }, targetName, location, locationName, environmentId, environmentName, pending: true, error: '' });
+      const run: RunRecord = shallowReactive({ context, runId, submittedAt: new Date().toISOString(), target: { kind: target.kind, ...(savedPlan ? { stressPlanId: savedPlan.id, stressVersion: store.view.assets.version } : {}), ...(stress?.trial ? { stressTrial: true as const } : {}), ...(invocation?.mode === 'request' ? {debugRequestLocator: plain(invocation.locator)} : {}) }, targetName, location, locationName, environmentId, environmentName, pending: true, error: '' });
       cached.pending.add(runId); cached.payloadBytes = undefined;
       // Bound the desktop results to the same terminal history limit as the execution host.
       const history = [run, ...(histories.get(key(context)) ?? [])].slice(0, 100);
       histories.set(key(context), history); store.submissions = history;
       runs.set(key(context), run); chooseRun(run); store.error = ''; publishRun(run);
       try {
-        const raw = await api.onlineExecution({ operation: "run", context, runId, location, target: plain(target), expectedVersion: store.view.assets.version, environmentId: target.kind === 'stress' ? environmentId : store.environmentId, ...(target.kind === 'debug' && debugSessions.has(sessionKey) ? { debugSessionId: debugSessions.get(sessionKey) } : {}), runConfig: stress ? { stress } : {}, materials: { projectId: context.scope.projectId, ...plain(store.materials) }, localOnlyRefIds: [...store.localOnlyRefIds] });
+        const raw = await api.onlineExecution({ operation: "run", context, runId, location, target: plain(runTarget), expectedVersion: store.view.assets.version, environmentId: target.kind === 'stress' ? environmentId : store.environmentId, ...(target.kind === 'debug' && debugSessions.has(sessionKey) ? { debugSessionId: debugSessions.get(sessionKey) } : {}), runConfig: stress ? { stress } : {}, materials: { projectId: context.scope.projectId, ...plain(store.materials) }, localOnlyRefIds: [...store.localOnlyRefIds] });
         if (location.kind === 'local') { const result = OnlineLocalResultSchema.parse(raw); if (result.runId !== runId) throw new Error('fixed-input-mismatch'); run.result = result; if (result.debugSessionId) { debugSessions.set(sessionKey, result.debugSessionId); cached.debugKeys.add(sessionKey); } }
         else { run.job = OnlineJobSchema.parse(raw); run.agentRef = jobReference(run.job); observeJob(context, run.job); if (isFullOnlineJob(run.job) && run.job.task.debugSessionId) { debugSessions.set(sessionKey, run.job.task.debugSessionId); cached.debugKeys.add(sessionKey); } }
       } catch (error) { const failure = error instanceof z.ZodError && error.issues.some(issue => issue.path.includes('output')) ? new Error('invalid-core-output') : error; run.error = failure instanceof Error ? failure.message : String(failure);

@@ -33,10 +33,10 @@ export function previewOnlineSuite(project: ContractProject, assets: ApiAsset[],
   return resolveSuitePlan({ project, context, definitionRevision: revision }, suiteId, { allowDraft, environmentId });
 }
 
-export function runOnlineStress(execution: OnlineExecutionStore, plan: StressPlan, savedPlanId: string) {
-  return execution.run({ kind: "stress", plan: StressPlanSchema.parse(plan) }, savedPlanId);
+export function runOnlineStress(execution: OnlineExecutionStore, plan: StressPlan, savedPlanId: string, trial = false) {
+  return execution.run({ kind: "stress", plan: StressPlanSchema.parse(plan) }, savedPlanId, trial);
 }
 
-export function confirmOnlineStress(execution: OnlineExecutionStore, plan: StressPlan, origins: string, savedPlanId: string) {
-  return execution.confirmStressOrigins(StressPlanSchema.parse(plan), origins.split(/[\s,]+/).filter(Boolean), savedPlanId);
+export function confirmOnlineStress(execution: OnlineExecutionStore, plan: StressPlan, origins: string, savedPlanId: string, trial = false) {
+  return execution.confirmStressOrigins(StressPlanSchema.parse(plan), origins.split(/[\s,]+/).filter(Boolean), savedPlanId, trial);
 }

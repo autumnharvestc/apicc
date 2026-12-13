@@ -59,7 +59,7 @@ watch(() => schedules.value.paneRequest, request => {
   if (request && props.active && scopesMatch(e.value.context, request.context)) { hideDetail.value = false; emit("update:pane", request.pane); }
 }, { immediate: true, flush: "post" });
 onBeforeUnmount(() => { intent++; });
-type Row = { key: string; job?: OnlineJob; run?: RunRecord; name: string; targetId?: string; position: string; kind?: string; time?: string | number; timeKind?: "started" | "finished" | "submitted"; state: string; tone?: string; verdict?: string; elapsedMs?: number };
+type Row = { key: string; job?: OnlineJob; run?: RunRecord; name: string; targetId?: string; position: string; kind?: string; trial?: boolean; time?: string | number; timeKind?: "started" | "finished" | "submitted"; state: string; tone?: string; verdict?: string; elapsedMs?: number };
 function toneOf(value: string | undefined) {
   if (!value) return "";
   if (["connected","available","applied","passed","released","archived"].includes(value)) return "pass";
@@ -94,8 +94,10 @@ const rows = computed(() => {
     const recordedAgent = facts?.agentName || receipt?.locationName;
     const currentAgent = e.value.agents?.agents.find(agent => agent.id === job.agentId);
     const agentName = recordedAgent || (currentAgent ? t("runRecords.currentName", { name: currentAgent.name }) : "#" + shortRecordId(job.agentId));
-    result.push({ key, job, run: receipt, name: full ? facts?.targetName || receipt?.targetName || code(full.task.target.kind) + " " + number : number,
+    const name = receipt?.target.stressTrial ? receipt.targetName : facts?.targetName || receipt?.targetName;
+    result.push({ key, job, run: receipt, name: full ? name || code(full.task.target.kind) + " " + number : number,
       targetId: facts?.targetId, position: t("onlineExecution.agent") + " · " + agentName, kind: target?.kind,
+      trial: receipt?.target.stressTrial || facts?.trial,
       time: facts?.startedAt ?? facts?.finishedAt ?? (full ? receipt?.submittedAt : undefined),
       timeKind: facts?.startedAt !== undefined ? "started" : facts?.finishedAt !== undefined ? "finished" : receipt?.submittedAt ? "submitted" : undefined,
       state: code(job.state), tone: toneOf(job.state), elapsedMs: elapsedMs(facts?.startedAt, facts?.finishedAt), verdict: report?.verdict ?? (full && typeof full.summary?.verdict === "string" ? full.summary.verdict : undefined) });
@@ -106,6 +108,7 @@ const rows = computed(() => {
     const local = receipt.result?.output;
     const position = receipt.location.kind === "local" ? t("onlineExecution.local") : t("onlineExecution.agent") + " · " + (receipt.locationName || "#" + shortRecordId(receipt.location.agentId));
     result.push({key:receipt.runId,run:receipt,name:receipt.targetName || code(receipt.target.kind) + " #" + shortRecordId(receipt.runId),position,kind:receipt.target.kind,time:receipt.submittedAt,timeKind:"submitted",
+      trial: receipt.target.stressTrial || (local?.kind === "stress" && local.result.load.trial),
       state:local || receipt.localReport ? code("ended") : receipt.pending ? msg("awaiting") : msg("uncertain"),
       tone:local || receipt.localReport ? "" : receipt.pending ? "accent" : "warn",
       elapsedMs:outputElapsed(local),
@@ -284,7 +287,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
       </div>
       <table v-else class="record-table"><thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('runRecords.time') }} · UTC</th><th>{{ t('stressReportUi.duration') }}</th><th>{{ t('runRecords.status') }}</th><th>{{ t('runRecords.conclusion') }}</th><th>{{ t('onlineExecution.actions') }}</th></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.key" class="record-row" :aria-current="row.key===selectedKey" :data-record="row.key" @click="choose(row)">
-          <th scope="row"><button class="record-link" :title="[row.name,row.job?.jobId ?? row.run?.runId,row.targetId].filter(Boolean).join(' · ')" @click.stop="choose(row)">{{ row.name }}</button><span class="record-location" :title="row.position">{{ row.position }}</span></th>
+          <th scope="row"><button class="record-link" :title="[row.name,row.job?.jobId ?? row.run?.runId,row.targetId].filter(Boolean).join(' · ')" @click.stop="choose(row)"><strong v-if="row.trial">{{ t("stressTrust.trial") }} · </strong>{{ row.name }}</button><span class="record-location" :title="row.position">{{ row.position }}</span></th>
           <td class="record-time"><time v-if="row.time !== undefined" :title="recordTime(row.time,locale)" :datetime="String(row.time)"><span v-if="row.timeKind" class="record-time-kind">{{ msg(row.timeKind) }}</span>{{ recordTime(row.time,locale,true) }}</time><template v-else>{{ msg('notRecorded') }}</template></td>
           <td class="record-elapsed num">{{ row.elapsedMs === undefined ? '—' : formatElapsed(row.elapsedMs) }}</td>
           <td><span class="pill" :class="row.tone ? 'pill-' + row.tone : ''">{{ row.state }}</span></td>
@@ -296,6 +299,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
       </table>
     </aside><article class="record-detail">
       <header v-if="selectedRow && !hideDetail" class="record-heading"><h2 :title="selectedRow.targetId">{{ selectedRow.name }}</h2>
+        <span v-if="selectedRow.trial" class="pill pill-warn">{{ t("stressTrust.trial") }}</span>
         <template v-if="stressReceipt">
           <span v-if="stressReceipt.target.stressVersion">{{ stressMessage("saved", { version: stressReceipt.target.stressVersion }) }}</span>
           <button v-if="linkedPlan" class="record-back" data-testid="online-record-back-plan" @click="emit('stress-plan', linkedPlan.id, stressReceipt.runId)">{{ stressMessage("back") }}</button>

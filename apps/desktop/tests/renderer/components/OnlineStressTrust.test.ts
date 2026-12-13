@@ -299,6 +299,103 @@ it("previews effective case and lifecycle origins, marks unknowns and requires e
     expect(run.text()).toContain("redirect");
   } finally { adapter.stop(); f.store.setVisible(false); }
 });
+it("reviews and retries a one-worker trial without changing the saved load, lifecycle, inputs or normal worker count", async () => {
+  const project = projectFixture();
+  const plan = project.stressPlans![0]!.plan;
+  plan.target = {kind:"workflow", workflowId, inputs:{account:"sample"}};
+  plan.lifecycle = {setup:{workflowId}, teardown:{workflowId}};
+  plan.load = {kind:"constant-arrival", rate:2};
+  plan.termination = {durationMs:10000};
+  plan.warmupMs = 1000; plan.thinkTimeMs = 30; plan.pacingMs = 200;
+  plan.thresholds = {maxP95Ms:50};
+  plan.stopPolicy = {windowSeconds:2,consecutiveWindows:3,minSamples:1,maxDropRate:0.2};
+  plan.environmentId = project.environments[0]!.id;
+  const original = structuredClone(plan);
+  const f = await fixture(project);
+  try {
+    await f.input("workers").setValue(3);
+    await f.input("origins").setValue(origin);
+    await f.click("confirm");
+    expect(f.store.isStressConfirmed(original, "A")).toBe(true);
+    await f.click("trial");
+    expect(f.store.stressConfirmedOrigins).toEqual([]);
+    expect(f.panel.find(field("run")).exists()).toBe(false);
+    const preview = f.input("preview");
+    expect(preview.text()).toContain("已保存版本 1");
+    expect(preview.text()).toContain("1 VU · 1 次迭代 · 1 个工作进程");
+    expect(preview.text()).toContain("多次请求");
+    expect(preview.text()).toContain("准备和清理");
+    expect(f.input("confirm-trial").text()).toContain("确认目标并试跑");
+    f.i18n.global.locale.value = "en"; await flushPromises();
+    expect(preview.text()).toContain("1 VU · 1 iteration · 1 worker");
+    expect(preview.findAll(".limits span").map(item => item.text())).toContain("Request concurrency ≤ 1 request");
+    expect(preview.text()).toContain("setup and cleanup");
+    await f.input("origins").setValue(origin);
+    expect(f.calls).toHaveLength(0);
+    await f.click("confirm-trial");
+    expect(f.store.stressConfirmedOrigins).toEqual([]);
+    expect(f.store.submissions[0]?.target).toEqual({kind:"stress",stressPlanId:"A",stressVersion:"1",stressTrial:true});
+    expect(preview.get(field("record")).text()).toContain("Trial run");
+    expect(f.input("confirm-trial").text()).toContain("trial");
+    await f.click("confirm-trial");
+    expect(f.calls).toHaveLength(2);
+    for (const call of f.calls) {
+      expect(call).toMatchObject({operation:"run",expectedVersion:"1",environmentId:original.environmentId,
+        runConfig:{stress:{workerCount:1,trial:true,confirmedTargetOrigins:[origin]}}});
+      if (call.operation !== "run" || call.target.kind !== "stress") throw new Error("expected-stress-run");
+      const {thresholds, stopPolicy, ...retained} = original;
+      expect(call.target.plan).toEqual({...retained,load:{kind:"constant-vus",vus:1},maxVus:1,
+        termination:{maxIterations:1},warmupMs:0,thinkTimeMs:0,pacingMs:0});
+    }
+    await f.click("cancel-run");
+    expect(f.input("workers").element.value).toBe("3");
+    expect(f.input("run").attributes("disabled")).toBeDefined();
+    expect(f.store.project!.stressPlans![0]!.plan).toEqual(original);
+    await f.input("origins").setValue(origin); await f.click("confirm"); await f.click("run");
+    expect(f.calls).toHaveLength(3);
+    expect(f.calls[2]).toMatchObject({target:{plan:original}, runConfig:{stress:{workerCount:3}}});
+    expect(f.calls[2]).not.toHaveProperty("runConfig.stress.trial");
+    expect(preview.get(field("record")).text()).not.toContain("Trial run");
+  } finally { f.store.setVisible(false); }
+});
+it("admits the temporary load separately and abandons trial review on cancel, edit or saved version change", async () => {
+  const f = await fixture();
+  try {
+    f.store.agents = {agents:[],defaultAgentId:null,canManageScripts:false,policyVersion:"1",policy:{...defaultPolicyConfig,maxStressRequestConcurrency:1}};
+    await f.input("origins").setValue(origin);
+    expect(f.input("confirm").attributes("disabled")).toBeDefined();
+    await f.click("trial"); await f.input("origins").setValue(origin);
+    expect(f.input("confirm-trial").attributes("disabled")).toBeUndefined();
+    await f.click("cancel-run");
+    expect(f.input("run").attributes("disabled")).toBeDefined();
+    await f.click("trial"); await f.update(plans => { plans[0]!.name = "Remote A"; });
+    expect(f.panel.find(field("confirm-trial")).exists()).toBe(false);
+    await f.click("trial"); await f.input("name").setValue("Unsaved");
+    expect(f.panel.find(field("confirm-trial")).exists()).toBe(false);
+    expect(f.input("trial").attributes("disabled")).toBeDefined();
+    expect(f.calls).toHaveLength(0);
+  } finally { f.store.setVisible(false); }
+});
+it("never exchanges full and trial consent even if the saved plan already runs once", async () => {
+  const project = projectFixture();
+  const plan = project.stressPlans![0]!.plan;
+  plan.termination = {maxIterations:1}; plan.maxVus = 1;
+  const f = await fixture(project);
+  try {
+    for (const trial of [true,false]) {
+      f.store.confirmStressOrigins(plan, [origin], "A", trial);
+      await expect(f.store.run({kind:"stress",plan}, "A", !trial)).rejects.toThrow("stress-confirmation-required");
+    }
+    const changed = {...plan, termination:{maxIterations:9}};
+    expect(() => f.store.confirmStressOrigins(changed, [origin], "A", true)).toThrow("save-before-running");
+    f.store.confirmStressOrigins(plan, [origin], "A", true);
+    await expect(f.store.run({kind:"stress",plan:changed}, "A", true)).rejects.toThrow("save-before-running");
+    const old = f.store.view!;
+    f.store.view = f.view(project, "2"); f.store.view = old;
+    await expect(f.store.run({kind:"stress",plan}, "A", true)).rejects.toThrow("stress-confirmation-required");
+    expect(f.calls).toHaveLength(0);
+  } finally { f.store.setVisible(false); }
+});
 it("saves a named draft before the explicit final confirmation and links only its run receipt", async () => {
   const f = await fixture();
   try {
