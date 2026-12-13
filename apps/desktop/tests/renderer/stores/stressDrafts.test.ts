@@ -212,3 +212,16 @@ it('retains a parked draft after deletion and refuses to delete a newer listed v
   expect(store.planName).toBe('Local edit');
   expect(store.plan?.termination.maxIterations).toBe(10);
 });
+
+it('never launches a parked saved plan while its raw editor has incomplete values', async () => {
+  const f = await contractAssetFixture();
+  f.api.stressPlansGet = async (_scope,id) => saved(id);
+  const run = vi.spyOn(f.api, 'stressRun');
+  const store = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
+  await store.openLibrary(f.projectLocator);
+  await store.openPlan('A');
+  store.markPlanIncomplete(true);
+  await store.openPlan('B');
+  await store.startPlan(false, { id: 'A', root: f.root, scope: f.projectLocator, revision: 'r1', plan: saved('A').plan });
+  expect(run).not.toHaveBeenCalled();
+});

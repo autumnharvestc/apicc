@@ -105,7 +105,7 @@ export function renderStressHtml(report: ReadableStressReport, comparison?: Stre
       "drain-timeout": t("排空超时", "Drain timeout"), "setup-failed": t("准备失败", "Setup failed"),
       "execution-failed": t("执行失败", "Execution failed"),
     };
-    const early = load.stopReason === "iteration-budget" && load.plannedDurationMs !== null && load.measurementDurationMs < load.plannedDurationMs;
+    const early = (load.launchStopReason ?? load.stopReason) === "iteration-budget" && load.plannedDurationMs !== null && load.measurementDurationMs < load.plannedDurationMs;
     add("activity", "实际发压", "Observed load", pair([
       [t("结束原因", "Stop reason"), load.stopReason ? reasons[load.stopReason] : notCollected()],
       [t("发压时长", "Launch window"), ms(load.measurementDurationMs)],

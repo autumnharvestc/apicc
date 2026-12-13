@@ -42,16 +42,8 @@ export function createStressActivity(start: number, observeRequests: boolean) {
     total,
     vus: (at: number, value: number) => update(at, value, inFlight),
     requests: (at: number, value: number) => update(at, active, value),
-    snapshot(targetWidth: number) {
-      const result = new Map<number, Peak>();
-      if (targetWidth < width) return result; // never assign a coarse peak to a finer interval
-      for (const [index, peak] of buckets) {
-        const offset = Math.floor(index * width / targetWidth) * targetWidth;
-        const dest = result.get(offset) ?? blank();
-        merge(dest, peak.peakActiveVus, peak.peakInFlightRequests ?? 0);
-        result.set(offset, dest);
-      }
-      return result;
+    snapshot() {
+      return { bucketWidthMs: width, buckets: Array.from(buckets, ([index, peak]) => ({ startOffsetMs: index * width, ...peak })) };
     },
   };
 }

@@ -190,6 +190,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           return completion;
   }
   return {
+    hasActiveLocalStress: () => Array.from(localRuns.values()).some(run => !run.settled),
     async close() { closed = true; await member.close(); for (const run of localRuns.values()) run.abort.abort(new Error("local-run-cancelled")); await Promise.allSettled([...localRuns.values()].map(run => run.completion)); localRuns.clear(); },
     async handle(raw: OnlineExecutionInput, trusted: { signal?: AbortSignal } = {}): Promise<unknown> {
       // Material/identity checks deliberately precede any request to the server.

@@ -160,7 +160,7 @@ const reason = computed(() => {
   }
   if (savedPlan.value) {
     if (!StressPlanSchema.safeParse(savedPlan.value.plan).success) return label("invalid-stress");
-    if (props.stress.planCurrent() && props.stress.savedPlanId === selected.value && JSON.stringify(props.stress.plan) !== JSON.stringify(savedPlan.value.plan)) return label("save-before-running");
+    if (props.stress.blockedSavedPlan(selected.value)) return label("save-before-running");
   }
   return "";
 });

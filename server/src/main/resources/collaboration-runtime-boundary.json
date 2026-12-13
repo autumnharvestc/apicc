@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "coreBuildIdentity": "c6e36a7e749c89a556ab7e9a66d0cf60636103ddae2ad4e8dcc7856855f700d5",
+  "coreBuildIdentity": "fb1e8de1c0584e1a12bdc2de2e1a41f709e5e3cb5e86bcc8678ae7ae44d19721",
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "anyOf": [
@@ -8408,6 +8408,13 @@
           "peakInFlightRequests": {
             "$ref": "#/$defs/__schema153"
           },
+          "launchStopReason": {
+            "type": "string",
+            "enum": [
+              "duration",
+              "iteration-budget"
+            ]
+          },
           "stopReason": {
             "type": "string",
             "enum": [
@@ -13956,6 +13963,13 @@
                   },
                   "peakInFlightRequests": {
                     "$ref": "#/$defs/__schema39"
+                  },
+                  "launchStopReason": {
+                    "type": "string",
+                    "enum": [
+                      "duration",
+                      "iteration-budget"
+                    ]
                   },
                   "stopReason": {
                     "type": "string",

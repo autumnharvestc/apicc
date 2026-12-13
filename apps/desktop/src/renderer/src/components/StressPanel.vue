@@ -345,7 +345,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <button v-if="savePolicy" @click="policyOpen = true">{{ t('stress.targetPolicy') }}</button>
             <p v-if="!readOnly">{{ t('stress.trustScope', { project: projectName || stress.planOwner?.scope.projectId }) }}</p>
             <button data-testid="stress-confirm-once" :disabled="stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(false))">{{ t('stress.confirmOnce') }}</button><button :disabled="readOnly || stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(true))">{{ t('stress.trustProject') }}</button><button :disabled="stress.confirmationInFlight" @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button></div>
-          <p v-if="stress.error" class="error" role="alert">{{ stress.error }}</p>
+          <p v-if="stress.error" class="error" role="alert">{{ stress.error === "run-launch-preview-changed" ? launchLabel("preview-changed") : stress.error }}</p>
         </footer>
       </div>
     </div>

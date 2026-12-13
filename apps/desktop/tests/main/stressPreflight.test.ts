@@ -23,13 +23,13 @@ it("preflights the selected snapshot via a strict IPC, exposing only origins and
     return preflightStressPlan(project, plan, "v1");
   } });
   const result = await api.stressPreflight(scope, plan);
-  expect(result).toEqual({ ok: true, revision: "v1", maxVus: 4, maxRequestConcurrency: 2, maxRps: 5,
+  expect(result).toEqual({ ok: true, revision: "v1", definitionKey: expect.stringMatching(/^[a-f0-9]{64}$/), maxVus: 4, maxRequestConcurrency: 2, maxRps: 5,
     origins: ["https://explicit.test"], dynamic: false });
   expect(() => parseIpcArgs(IpcChannel.StressPreflight, [scope, { ...plan, confirmedTargetOrigins: [] }])).toThrow();
   request.baseUrl = "{{private}}";
-  expect(await api.stressPreflight(scope, plan)).toEqual({ ...result, origins: [], dynamic: true });
+  expect(await api.stressPreflight(scope, plan)).toEqual({ ...result, definitionKey: expect.any(String), origins: [], dynamic: true });
   request.baseUrl = "";
-  expect(await api.stressPreflight(scope, plan)).toEqual({ ...result, origins: ["https://second.example.test"] });
+  expect(await api.stressPreflight(scope, plan)).toEqual({ ...result, definitionKey: expect.any(String), origins: ["https://second.example.test"] });
 });
 
 it("reports unusable environments, deleted cases, lifecycle failures and malformed addresses without raw messages", () => {
@@ -46,4 +46,12 @@ it("reports unusable environments, deleted cases, lifecycle failures and malform
   expect(preflightStressPlan(project, plan, "v1")).toEqual({ ok: false, reason: "address" });
   asset.cases = [];
   expect(preflightStressPlan(project, plan, "v1")).toEqual({ ok: false, reason: "target" });
+});
+
+it('requires all statically known origins before any setup or execution starts', async () => {
+  const { authorizeFixedOrigins } = await import('../../src/main/stressPreflight.js');
+  const policy = { trustedOrigins: ['https://first.test'], deniedOrigins: [] };
+  const targets = ['https://first.test', 'https://second.test'];
+  expect(() => authorizeFixedOrigins(targets, policy, [])).toThrow(/second.test/);
+  expect(() => authorizeFixedOrigins(targets, policy, ['https://second.test'])).not.toThrow();
 });

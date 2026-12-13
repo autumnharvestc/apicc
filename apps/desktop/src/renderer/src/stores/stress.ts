@@ -140,7 +140,7 @@ export function createStressStore(deps: {
       comparisonError: null as string | null,
       planConfirmedOrigins: [] as string[],
       planPendingOrigin: null as string | null,
-      planConfirmation: null as { plan: StressPlan; generation: number; saved?: SavedStressLaunch; trial?: boolean } | null,
+      planConfirmation: null as { plan: StressPlan; generation: number; saved?: SavedStressLaunch; trial?: boolean; revision?: string; approvedDefinition?: string } | null,
       preflight: null as StressPreflightResult | null,
       preflightTrial: false,
       checking: false,
@@ -427,6 +427,16 @@ export function createStressStore(deps: {
         this.preflight = null;
         this.checking = false;
       },
+      blockedSavedPlan(id: string) {
+        const owner = this.planOwner;
+        if (!owner) return false;
+        const key = JSON.stringify([ownerKey(owner.root, owner.scope), "saved", id]);
+        const draft = this.planDrafts[key];
+        if (this.planRemovals[key]) return true;
+        if (!draft) return false;
+        const value = key === this.planDraftKey && this.plan ? { name: this.planName, plan: this.plan } : draft;
+        return !!(draft.saving || draft.incomplete || draft.remote || draft.deleted || !samePlanValue(value, draft.baseline));
+      },
       capturePlan(trial: boolean) {
         const plan = StressPlanSchema.parse(clone(this.plan));
         const environmentId = plan.environmentId ?? deps.projectEnvironment?.();
@@ -454,7 +464,7 @@ export function createStressStore(deps: {
       async startPlan(retry = false, saved?: SavedStressLaunch, trial = false) {
         if (this.running || activePlan || this.checking || (retry && !this.planConfirmation)) return;
         if (!saved && (this.planDrafts[this.planDraftKey]?.incomplete || this.planSaving || this.planDeleting || this.planConflict)) return;
-        if (saved && this.planRemovals[JSON.stringify([ownerKey(saved.root, saved.scope), "saved", saved.id])]) return;
+        if (saved && this.blockedSavedPlan(saved.id)) return;
         if (saved) {
           const scope = contextScope(), root = deps.getContext().root;
           if (!scope || ownerKey(root, scope) !== ownerKey(saved.root, saved.scope)) throw new Error("run-launch-preview-changed");
@@ -499,13 +509,16 @@ export function createStressStore(deps: {
               || !sameProjectSaveValue(this.capturePlan(trial), plan)) return;
             this.preflight = result;
             if (!result.ok) { this.planConfirmedOrigins = []; return; }
+            if (pending?.revision && pending.revision !== result.revision && (!pending.approvedDefinition || result.definitionKey !== pending.approvedDefinition)) {
+              this.denyPlanTarget(); this.clearPreflight(); this.error = "run-launch-preview-changed"; return;
+            }
             previewRevision = result.revision;
           }
           const out = await api.stressRun({ kind: "plan", root: run.root, invocationId: run.invocationId, projectLocator: run.scope, plan, previewRevision, ...(this.planConfirmedOrigins.length ? { confirmedTargetOrigins: [...this.planConfirmedOrigins] } : {}) });
           if (!current()) return;
           if (!out.ok) {
             if (out.error.code === "target_confirmation_required" && out.error.targetOrigin && !run.cancelled && (saved || request === this.preflightRequest)) {
-              this.planPendingOrigin = out.error.targetOrigin; this.planConfirmation = { plan, generation, trial, ...(saved ? { saved: clone(saved) } : {}) };
+              this.planPendingOrigin = out.error.targetOrigin; this.planConfirmation = { plan, generation, trial, revision: previewRevision, ...(saved ? { saved: clone(saved) } : {}) };
             } else { this.error = out.error.message; this.planConfirmedOrigins = []; }
             return;
           }
@@ -529,7 +542,18 @@ export function createStressStore(deps: {
         }
         this.confirmationInFlight = true;
         try {
-          if (trust) { if (!deps.trustOrigin) throw new Error("缺少项目目标信任持久化能力"); await deps.trustOrigin(clone(owner.scope), origin); }
+          if (trust) {
+            if (!deps.trustOrigin) throw new Error("缺少项目目标信任持久化能力");
+            if (pending.revision && !pending.saved) {
+              const verified = await api.stressPreflight(clone(owner.scope), clone(pending.plan));
+              if (pending !== this.planConfirmation) return;
+              if (!verified.ok || pending.revision !== verified.revision) {
+                this.denyPlanTarget(); this.clearPreflight(); this.error = "run-launch-preview-changed"; return;
+              }
+              pending.approvedDefinition = verified.definitionKey;
+            }
+            await deps.trustOrigin(clone(owner.scope), origin);
+          }
           if (!this.planCurrent(owner, pending.generation) || pending !== this.planConfirmation) return;
           this.planConfirmedOrigins.push(origin); return await this.startPlan(true, pending.saved);
         } finally { this.confirmationInFlight = false; }

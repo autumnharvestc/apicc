@@ -39,6 +39,40 @@ beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date
 afterEach(() => vi.useRealTimers());
 
 describe("unified load scheduling", () => {
+  it.each([3200, 121000])("records activity across %i ms without inventing HTTP samples", async duration => {
+    const selected = deps(async () => ({
+      async execute(ctx) {
+        const release = await selected.gate.enter(request, ctx.signal);
+        ctx.observe!({ kind: "http", ...ctx.observation!(), stageId: null, nodeKey: null, started: 1, completed: 0 });
+        try { await clock.sleep(duration, ctx.signal); } finally { release(); }
+        return { state: "passed" as const, durationMs: duration };
+      }, async close() {},
+    }));
+    const pending = runStressSchedule(schedule({ load: { kind: "constant-vus", vus: 1 },
+      maxIterations: 1, gracefulStopMs: 150000 }), selected);
+    await vi.advanceTimersByTimeAsync(duration + 50);
+    const report = await pending;
+    expect(report.timeline.buckets.length).toBeGreaterThan(2);
+    expect(report.timeline.buckets.length).toBeLessThanOrEqual(120);
+    expect(report.timeline.buckets[1]).toMatchObject({ peakActiveVus: 1, peakInFlightRequests: 1, rps: { availability: "unavailable" } });
+  });
+
+  it("retains the launch limit even when drain subsequently times out", async () => {
+    const pending = runStressSchedule(schedule({ load: { kind: "constant-vus", vus: 1 }, maxIterations: 1, gracefulStopMs: 5 }),
+      deps(async () => ({ async execute(ctx) { await clock.sleep(1000, ctx.signal); return { state: "passed", durationMs: 1000 }; }, async close() {} })));
+    await vi.advanceTimersByTimeAsync(1100);
+    expect((await pending).load).toMatchObject({ launchStopReason: "iteration-budget", stopReason: "drain-timeout" });
+  });
+
+  it("never loses a gate permit when an activity observer fails", async () => {
+    const gate = createStressRequestGate({ maxConcurrency: 1, clock, authorizeRequest() {} });
+    const seen: number[] = [];
+    gate.observeInFlight!(() => { throw new Error("observer"); });
+    gate.observeInFlight!(n => seen.push(n));
+    for (let i = 0; i < 2; i++) (await gate.enter(request, new AbortController().signal))();
+    expect(seen).toEqual([1, 0, 1, 0]);
+  });
+
   it("measures activity separately from pool size and admission capacity", async () => {
     const selected = deps(async () => ({
       async execute(ctx) {

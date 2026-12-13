@@ -97,6 +97,8 @@ it('separates actual peaks, caps, early stop and unmeasured historic samples', (
     expect(view.get('[data-testid="stress-metric-cards"]').text()).toContain('在途请求峰值 1');
     expect(view.get('[data-testid="stress-stop-summary"]').text()).toContain('未覆盖完整计划时长');
     expect(view.get('[data-testid="stress-stop-summary"]').text()).toContain('30000');
+    expect(view.get('.report-heading .times').text()).toContain('UTC');
+    expect(view.find('[data-testid="stress-nodes"]').exists()).toBe(false);
   } finally { view.unmount(); }
   const old = stressV2Report();
   delete old.load.peakActiveVus;

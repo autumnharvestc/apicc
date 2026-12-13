@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { recordTime } from "../execution/recordMessages.js";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { Table as ATable } from "ant-design-vue";
@@ -31,7 +32,7 @@ function analyzeReport() {
 }
 const { t, te, locale } = useI18n();
 const code=(value:string|undefined)=>value===undefined?t('stressPresentation.notCollected'):te(`stressFinal.codes.${value}`)?t(`stressFinal.codes.${value}`):te(`stressPresentation.codes.${value}`)?t(`stressPresentation.codes.${value}`):te(`stressPresentation.states.${value}`)?t(`stressPresentation.states.${value}`):te(`stress.failure.${value}`)?t(`stress.failure.${value}`):value;
-function time(value:number){return Number.isFinite(new Date(value).getTime())?new Intl.DateTimeFormat(locale.value,{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,timeZoneName:'longOffset'}).format(new Date(value)):t('stressPresentation.timeOutOfRange');}
+function time(value: number) { return recordTime(value, locale.value) ?? t('stressPresentation.timeOutOfRange'); }
 const v2 = computed(() => props.report && 'formatVersion' in props.report ? props.report : null);
 const report = computed(() => props.report && !('formatVersion' in props.report) ? props.report : null);
 const metric = (v: StressNumericMetric | undefined) => v?.availability === 'available' ? fmtRps(v.value) : v?.availability === 'unavailable' ? code(v.reason) : t('stress.workbench.notCollected');
@@ -236,14 +237,11 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 
 <template>
   <section v-if="v2 || report" class="stress-report" data-testid="stress-report">
-    <div class="report-toolbar">
-      <button v-if="ai && source && reportRef" class="analyze-button" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
-    </div>
-
     <section class="conclusion" data-testid="stress-conclusion">
       <header class="conclusion-head">
         <h4>{{ t('stressPresentation.conclusion') }}</h4>
         <div class="verdict-wrap">
+          <button v-if="ai && source && reportRef" class="analyze-button" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
           <span class="verdict-label">{{ t('stressPresentation.logicalVerdict') }}</span>
           <span class="verdict" :data-verdict="verdictStatus" data-testid="stress-verdict">{{ verdictLabel }}</span>
         </div>
@@ -257,9 +255,9 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
       </div>
       <div v-if="v2" class="stop-summary" data-testid="stress-stop-summary">
         <span>{{ t("stressTrust.stopReason") }} · <strong>{{ v2.load.stopReason ? t("stressTrust." + v2.load.stopReason) : t("stress.workbench.notCollected") }}</strong></span>
-        <span>{{ t("stress.workbench.measurement") }} {{ v2.load.measurementDurationMs }} ms</span>
+        <span>{{ t("stress.workbench.measurement") }} {{ fmtValue(v2.load.measurementDurationMs) }} ms</span>
         <span v-if="v2.load.plannedDurationMs != null">{{ t("stressTrust.planned") }} {{ v2.load.plannedDurationMs }} ms</span>
-        <strong v-if="v2.load.stopReason === 'iteration-budget' && v2.load.plannedDurationMs != null && v2.load.measurementDurationMs < v2.load.plannedDurationMs"
+        <strong v-if="(v2.load.launchStopReason ?? v2.load.stopReason) === 'iteration-budget' && v2.load.plannedDurationMs != null && v2.load.measurementDurationMs < v2.load.plannedDurationMs"
           class="tone-warn">{{ t("stressTrust.early") }}</strong>
       </div>
       <div class="bottleneck" data-testid="stress-bottleneck">
@@ -313,12 +311,12 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         <p v-for="notice in stressArrivalWindowNotices(v2)" :key="notice.code" data-testid="stress-arrival-window-notice">{{ t(`stress.workbench.arrivalWindow.${notice.code}`) }}</p>
       </section>
       <div v-if="v2.load.saturated || v2.generator?.saturated || v2.iterations.dropped" class="saturated-warning" data-testid="stress-generator-saturated">{{ t('stress.generatorSaturated') }} · {{t('stressPresentation.dropped')}} {{ v2.iterations.dropped }}</div>
-      <details open><summary>{{ t('stress.workbench.nodes') }} ({{ v2.nodes.length }})</summary><p class="section-hint">{{ t('stress.workbench.otherHint') }}</p>
+      <details v-if="v2.nodes.length" open><summary>{{ t('stress.workbench.nodes') }} ({{ v2.nodes.length }})</summary><p class="section-hint">{{ t('stress.workbench.otherHint') }}</p>
         <div class="table-scroll" tabindex="0" :aria-label="t('stress.workbench.nodes')"><table data-testid="stress-nodes"><thead><tr>
           <th>{{ t('stress.workbench.node') }}</th><th>{{t('stressReportUi.visits')}}</th><th>{{t('stressPresentation.passed')}}</th><th>{{t('stressPresentation.failed')}}</th><th>{{t('stressPresentation.aborted')}}</th><th>{{t('stressReportUi.skipped')}}</th><th>{{t('stressReportUi.eligibleRequests')}}</th><th>{{t('stressReportUi.failedRequests')}}</th><th>HTTP p95</th><th>{{ t('stress.workbench.node') }} p95</th>
         </tr></thead><tbody><tr v-for="node in v2.nodes" :key="node.key">
           <td class="business-id" :title="node.key">{{ node.other ? t('stressReportUi.otherNodes') : `${node.workflowId} / ${node.nodeId}` }}</td><td>{{node.visits}}</td><td>{{node.passed}}</td><td>{{node.failed}}</td><td>{{node.aborted}}</td><td>{{node.skipped}}</td><td>{{node.requests.eligibleCompleted}}</td><td>{{node.requests.failed}}</td><td>{{latencyMetric(node.requestLatency)}}</td><td>{{latencyMetric(node.nodeLatency)}}</td>
-        </tr></tbody></table><p v-if="!v2.nodes.length" class="empty-note">{{t('stressReportUi.noRecords')}}</p></div>
+        </tr></tbody></table></div>
       </details>
       <details><summary>{{ t('stress.workbench.lifecycle') }}</summary><div class="table-scroll" tabindex="0" :aria-label="t('stress.workbench.lifecycle')"><table data-testid="stress-lifecycle"><thead><tr><th>{{t('stressReportUi.role')}}</th><th>{{t('stressReportUi.vu')}}</th><th>{{t('stressReportUi.state')}}</th><th>{{t('stressReportUi.duration')}}</th><th>{{t('stressReportUi.failureKind')}}</th></tr></thead><tbody>
         <tr v-for="(step,index) in v2.lifecycle" :key="index"><td>{{code(step.role)}}</td><td class="business-id">{{step.vuId ?? t('stressPresentation.runLevel')}}</td><td>{{code(step.state)}}</td><td :title="String(step.durationMs)">{{fmtRps(step.durationMs)}} ms</td><td>{{step.failureKind ? code(step.failureKind) : t('stressPresentation.notApplicable')}}</td></tr>
@@ -443,8 +441,9 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 }
 .stress-report p { margin: 6px 0; }
 .stress-report h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text); }
-.report-toolbar { display: flex; justify-content: flex-end; }
-.analyze-button { min-height: 28px; }
+.analyze-button { min-height:28px; padding:3px 10px; border:1px solid var(--border); background:var(--bg); border-radius:6px; font:inherit; color:var(--text); cursor:pointer; }
+.analyze-button:hover:not(:disabled) {color:var(--accent); border-color:var(--accent)}
+.analyze-button:disabled {opacity:.55; cursor:default}
 .identity { overflow-wrap: anywhere; color: var(--text-muted); font-size: 12px; }
 .identity-label { color: var(--text-subtle); }
 .business-id summary { cursor: pointer; }

@@ -25,6 +25,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
   const windows: NonNullable<StressFinishContext["phaseWindows"]>[number][] = [];
   const completeness: StressCompleteness = { execution: { complete: true, reasons: [] }, metrics: { complete: true, reasons: [] }, load: { complete: true, reasons: [] } };
   let measurementStart: number | null = null, launchEnd: number | null = null, measurementEnd: number | null = null;
+  let launchStopReason: "duration" | "iteration-budget" | undefined;
   let activity: ReturnType<typeof createStressActivity> | undefined;
   let stopObserving: (() => void) | undefined;
   let acceptedAbortOffset: number | null = null;
@@ -68,7 +69,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     deps.onProgress?.({ runId: deps.runId, state, phase, stageId, atMs, activeVus: vus.filter((v) => v.busy).length, startedIterations: started, completedIterations: completed, droppedIterations: dropped,
       requests: terminal ? { ...terminal.requests } : numbers.requests, completeness: status });
   };
-  const abort = () => { acceptedAbortOffset ??= offset(); stopReason = "root-abort"; mark("execution", "cancelled"); controller.abort(); changed(); };
+  const abort = () => { acceptedAbortOffset ??= offset(); stopReason = deps.signal.reason === "user" ? "user" : "root-abort"; mark("execution", "cancelled"); controller.abort(); changed(); };
   deps.signal.addEventListener("abort", abort, { once: true }); if (deps.signal.aborted) abort();
   const addWindow = (value: NonNullable<StressFinishContext["phaseWindows"]>[number]) => {
     const old = windows.find((w) => w.phase === value.phase && w.stageId === value.stageId);
@@ -202,6 +203,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     if (warmup) addWindow({ phase: "warmup", stageId: null, startOffsetMs: begin - runStart, endOffsetMs: stoppedAt - runStart });
     else {
       launchEnd = stoppedAt - runStart;
+      if (!controller.signal.aborted && !fatal && (stopReason === "duration" || stopReason === "iteration-budget")) launchStopReason = stopReason;
       for (const s of loadParts) if (begin + s.start <= stoppedAt) addWindow({ phase: "measurement", stageId: s.id, startOffsetMs: begin + s.start - runStart,
         endOffsetMs: Math.max(Math.min(stoppedAt, begin + s.end) - runStart, measurementCoverageEnds.get(s.id) ?? 0) });
       changePhase("drain"); notify("stopping");
@@ -294,15 +296,11 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
   const cutoff = acceptedAbortOffset;
   const phaseWindows = cutoff === null ? windows : windows.filter((w) => (w.phase !== "measurement" && w.phase !== "drain") || w.startOffsetMs <= cutoff).map((w) =>
     w.phase === "measurement" || w.phase === "drain" ? { ...w, endOffsetMs: Math.min(w.endOffsetMs, cutoff) } : w);
-  const result = deps.metrics.finish({ startedAt: measurementStart === null ? runWall : runWall + measurementStart, finishedAt: measurementEnd === null ? runWall + (cutoff ?? offset()) : runWall + measurementEnd,
+  const summary = deps.metrics.finish({ activity: activity?.snapshot(), startedAt: measurementStart === null ? runWall : runWall + measurementStart, finishedAt: measurementEnd === null ? runWall + (cutoff ?? offset()) : runWall + measurementEnd,
     measurementStartOffsetMs: measurementStart, measurementEndOffsetMs: measurementEnd, stopReason, plannedIterations: planned, lifecycle, completeness, phaseWindows, thresholds: deps.execution?.thresholds, timelineUncertaintyMs: deps.timelineUncertaintyMs?.(),
-    load: { ...activity?.total, stopReason, plannedDurationMs: schedule.durationMs, measurementDurationMs, drainDurationMs, policyLimitedMs: Math.max(0, policyWaitEnd - policyWaitBase), saturated: completeness.load.reasons.includes("resource-saturated"), maxVus: schedule.maxVus,
+    load: { ...activity?.total, stopReason, ...(launchStopReason ? { launchStopReason } : {}), plannedDurationMs: schedule.durationMs, measurementDurationMs, drainDurationMs, policyLimitedMs: Math.max(0, policyWaitEnd - policyWaitBase), saturated: completeness.load.reasons.includes("resource-saturated"), maxVus: schedule.maxVus,
       maxRequestConcurrency: schedule.effective.maxRequestConcurrency, requestedMaxRequestConcurrency: schedule.requested.maxRequestConcurrency, requestedMaxRps: schedule.requested.maxRps, effectiveMaxRps: schedule.effective.maxRps,
       ...(arrival ? { targetArrivalRate: { availability: "available" as const, value: schedule.durationMs ? areaAt(parts, schedule.durationMs) / (schedule.durationMs / 1000) : initial }, actualStartRate: measurementDurationMs > 0 ? { availability: "available" as const, value: started * 1000 / measurementDurationMs } : { availability: "unavailable" as const, reason: "no-data" as const } } : {}) } });
-  const peaks = activity?.snapshot(result.timeline.bucketWidthMs);
-  const summary = peaks ? { ...result, timeline: { ...result.timeline,
-    buckets: result.timeline.buckets.map(b => ({ ...b, ...peaks.get(b.startOffsetMs) })),
-  } } : result;
   notify("finished", summary);
   return summary;
 }

@@ -258,7 +258,7 @@ export interface StressPlanRunInput { previewRevision?: string; kind: "plan"; ro
 export type StressRunInput = LegacyStressRunInput | StressPlanRunInput;
 export const StressPreflightSchema = z.discriminatedUnion("ok", [
   z.object({
-    ok: z.literal(true), revision: z.string().min(1),
+    ok: z.literal(true), revision: z.string().min(1), definitionKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     maxVus: z.number().int().positive(), maxRequestConcurrency: z.number().int().positive(),
     maxRps: z.number().positive().nullable(), origins: z.array(z.string().refine(value => {
       try { return /^https?:\/\//.test(value) && new URL(value).origin === value; } catch { return false; }

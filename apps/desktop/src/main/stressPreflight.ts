@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import {
-  compileStressPlan, createProjectSnapshot, getEffectiveCaseRequest, normalizeStressOrigin,
+  assertStressTargetAllowed, compileStressPlan, createProjectSnapshot, getEffectiveCaseRequest, normalizeStressOrigin,
   resolveExecutionEnvironment, StressSafetyError, WorkflowPlanError, type ContractProject, type StressPlan,
 } from "@apicc/core";
 import type { StressPreflightResult } from "../shared/types.js";
@@ -28,6 +29,23 @@ function failure(error: unknown): Failure {
   return { ok: false, reason: "invalid" };
 }
 
+export function fixedTargets(snapshot: ReturnType<typeof createProjectSnapshot>, compiled: ReturnType<typeof compileStressPlan>) {
+  const origins = new Set<string>();
+  let dynamic = false;
+  for (const target of compiled.targets) for (const selection of target.requests) {
+    const request = getEffectiveCaseRequest(selection.asset, selection.testCase);
+    const base = request.baseUrl || resolveExecutionEnvironment(snapshot.project, selection.collectionId, compiled.plan.environmentId).baseUrl || "";
+    if (base.includes("{{")) dynamic = true;
+    else origins.add(normalizeStressOrigin(base));
+  }
+  return { origins: [...origins], dynamic };
+}
+
+export function authorizeFixedOrigins(origins: string[], policy: ContractProject["stressPolicy"], confirmedTargetOrigins: string[]) {
+  // Authorize the whole static closure before opening sessions. Actual requests still pass through the gate.
+  for (const url of origins) assertStressTargetAllowed({ url, policy, confirmedTargetOrigins, concurrency: 1 });
+}
+
 // No runtime host, credentials, dataset reads, script evaluation or transport.
 export function preflightStressPlan(project: ContractProject, plan: StressPlan, revision: string): StressPreflightResult {
   try {
@@ -36,19 +54,17 @@ export function preflightStressPlan(project: ContractProject, plan: StressPlan, 
       return { ok: false, reason: "environment" };
     }
     const compiled = compileStressPlan(snapshot, plan);
-    const origins = new Set<string>();
-    let dynamic = false;
     for (const target of compiled.targets) for (const selection of target.requests) {
       const driver = selection.testCase.dataDriver;
       if (driver && "kind" in driver && snapshot.project.datasets?.filter(item => item.id === driver.datasetId).length !== 1) {
         return { ok: false, reason: "dataset" };
       }
-      const request = getEffectiveCaseRequest(selection.asset, selection.testCase);
-      const base = request.baseUrl || resolveExecutionEnvironment(snapshot.project, selection.collectionId, plan.environmentId).baseUrl || "";
-      if (base.includes("{{")) dynamic = true;
-      else origins.add(normalizeStressOrigin(base));
     }
-    return { ok: true, revision, maxVus: compiled.schedule.maxVus, ...compiled.schedule.effective, origins: [...origins], dynamic };
+    // Persistent approval writes trustedOrigins. Only that permission may change while confirming a run.
+    const definitionKey = createHash("sha256").update(JSON.stringify({
+      ...snapshot.project, stressPolicy: { deniedOrigins: [], ...snapshot.project.stressPolicy, trustedOrigins: [] },
+    })).digest("hex");
+    return { ok: true, revision, definitionKey, maxVus: compiled.schedule.maxVus, ...compiled.schedule.effective, ...fixedTargets(snapshot, compiled) };
   } catch (error) {
     return failure(error);
   }

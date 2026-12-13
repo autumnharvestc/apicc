@@ -461,7 +461,10 @@ describe("online execution main boundary", () => {
       return undefined;
     });
     try {
-      const result = OnlineLocalResultSchema.parse(await f.host.handle({ context, operation: 'run', runId: randomUUID(), location: { kind: 'local' }, target: { kind: 'stress', plan: project.stressPlans![0]!.plan }, expectedVersion: '1', runConfig: { jobTimeoutMs: 15000, stress: { workerCount: 2, confirmedTargetOrigins: [origin] } }, materials: { projectId: '33', credentials: [], attachments: [{ refId: 'rows', version: '1', hash }], attachmentPaths: { 'rows.csv': { refId: 'rows', version: '1', hash } } }, localOnlyRefIds: [], network: { revision: '1', configuration: { formatVersion: 1, profiles: [], environmentSelections: [], projectSelection: { kind: 'direct' } }, selection: { kind: 'direct' } } }));
+      const pendingStress = f.host.handle({ context, operation: 'run', runId: randomUUID(), location: { kind: 'local' }, target: { kind: 'stress', plan: project.stressPlans![0]!.plan }, expectedVersion: '1', runConfig: { jobTimeoutMs: 15000, stress: { workerCount: 2, confirmedTargetOrigins: [origin] } }, materials: { projectId: '33', credentials: [], attachments: [{ refId: 'rows', version: '1', hash }], attachmentPaths: { 'rows.csv': { refId: 'rows', version: '1', hash } } }, localOnlyRefIds: [], network: { revision: '1', configuration: { formatVersion: 1, profiles: [], environmentSelections: [], projectSelection: { kind: 'direct' } }, selection: { kind: 'direct' } } });
+      expect(f.host.hasActiveLocalStress()).toBe(true);
+      const result = OnlineLocalResultSchema.parse(await pendingStress);
+      expect(f.host.hasActiveLocalStress()).toBe(false);
       expect(result.output.kind).toBe('stress'); expect(paths).toHaveLength(4); expect(new Set(paths)).toEqual(new Set(['/alpha', '/beta'])); expect(authorized.every(Boolean)).toBe(true);
       // Final I2: a real owned coordinator plus two leaves must reach the safe local summary after exit.
       expect.soft((result.localStress as unknown as Record<string,unknown>).processObservation).toEqual({completeness:'complete',started:3,exited:3,peak:3});

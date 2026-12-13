@@ -7,10 +7,10 @@ import StressPanel from "../../../src/renderer/src/components/StressPanel.vue";
 import { contractAssetFixture } from "../helpers/contract-assets.js";
 import type { StressPlanRunInput } from "../../../src/shared/types.js";
 
-async function workbench() {
+async function workbench(trustOrigin?: () => Promise<void>) {
   const f = await contractAssetFixture(), { i18n } = createI18nInstance();
   i18n.global.locale.value = "zh-CN";
-  const stress = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
+  const stress = createStressStore({ api: f.api, trustOrigin, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
   await stress.openWorkbench(f.projectLocator, { kind: "workflow", workflowId: "login" });
   Object.assign(stress.plan!, { warmupMs: 50, maxVus: 10, thresholds: { minRps: 9 }, lifecycle: { setup: { workflowId: "init" } } });
   const view = mount(StressPanel, { props: { stress, projectLocator: f.projectLocator,
@@ -83,5 +83,33 @@ it("drops a late check after an environment change and honors stop before dispat
     finish(); await start;
     expect(run).not.toHaveBeenCalled();
     expect(stress.running).toBe(false);
+  } finally { view.unmount(); }
+});
+
+it('requires fresh authorization when the source project changes during confirmation', async () => {
+  const { view, api, run, stress } = await workbench();
+  try {
+    let revision = 'v1';
+    api.stressPreflight = async () => ({ ...ok, revision });
+    await stress.startPlan(false, undefined, true);
+    expect(stress.planPendingOrigin).toBe('https://request.test');
+    revision = 'v2';
+    await stress.confirmPlanTarget(false);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(stress.planConfirmedOrigins).toEqual([]);
+    expect(stress.planPendingOrigin).toBeNull();
+  } finally { view.unmount(); }
+});
+
+it.each([false, true])('allows only a matching definition after a trust write, changed=%s', async changed => {
+  let trusted = false;
+  const { view, api, stress, run } = await workbench(async () => { trusted = true; });
+  try {
+    api.stressPreflight = async () => ({ ...ok, revision: trusted ? "after" : "before",
+      definitionKey: (trusted && changed ? "b" : "a").repeat(64) });
+    await stress.startPlan();
+    await stress.confirmPlanTarget(true);
+    expect(trusted).toBe(true);
+    expect(run).toHaveBeenCalledTimes(changed ? 1 : 2);
   } finally { view.unmount(); }
 });

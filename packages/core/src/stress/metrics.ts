@@ -237,10 +237,26 @@ export function createStressAccumulator(input: StressMetricPlan, runId: string, 
     const { violations } = evaluateStressMetricsThresholds({ requests: observation.requests, eligibleFailureCounts: failureObject(observation.eligibleFailureCounts), latency, rps, failedIterations: iterations.failed }, context.thresholds);
     context.lifecycle.forEach((step) => { if (step.state === "failed" || step.state === "aborted") incomplete("execution", step.role === "vuSetup" ? "vu-setup-failed" : step.role === "vuTeardown" ? "vu-teardown-failed" : step.role === "setup" ? "setup-failed" : "teardown-failed"); });
     const isIncomplete = Object.values(completeness).some((p) => !p.complete), status = completeness.execution.reasons.includes("cancelled") ? "aborted" : !observation.requests.eligibleCompleted ? "no-data" : isIncomplete ? "incomplete" : violations.length ? "failed" : "passed";
+    // Activity may outlast the last completed HTTP sample. Align both series at the coarser resolution.
+    const peaks = new Map<number, { peakActiveVus: number; peakInFlightRequests?: number }>();
+    const activityOnly = new Set<number>();
+    if (context.activity) {
+      while (width < context.activity.bucketWidthMs) coarsen();
+      const observed = new Set([...buckets.values()].map(b => b.startOffsetMs));
+      for (const point of context.activity.buckets) {
+        const at = timelineAt(point.startOffsetMs).startOffsetMs;
+        const peak = peaks.get(at) ?? { peakActiveVus: 0 };
+        peak.peakActiveVus = Math.max(peak.peakActiveVus, point.peakActiveVus);
+        if (point.peakInFlightRequests !== undefined) peak.peakInFlightRequests = Math.max(peak.peakInFlightRequests ?? 0, point.peakInFlightRequests);
+        peaks.set(at, peak);
+        if (!observed.has(at)) activityOnly.add(at);
+      }
+    }
     const lastCovered = Math.max(context.measurementEndOffsetMs ?? 0, ...windows.map((w) => w.endOffsetMs));
     return { ...publicCounts(observation), totalRequests: observation.caseRows.total, ok: observation.caseRows.ok, failed: observation.caseRows.failed, durationMs, rps, latency, scriptLatency: metric(observation.scriptLatency), iterationLatency: metric(observation.caseLatency), failures: failureObject(observation.caseRows.failures), eligibleFailureCounts: failureObject(observation.eligibleFailureCounts), statusDist: Object.fromEntries(observation.statusCounts), errorKinds: Object.fromEntries(observation.errorCounts), startedAt: context.startedAt, finishedAt: context.finishedAt,
       verdict: { passed: status === "passed", status, violations }, iterations: { planned: context.plannedIterations, started: iterations.started, completed: iterations.passed + iterations.failed, passed: iterations.passed, failed: iterations.failed, aborted: iterations.aborted, dropped: iterations.dropped, latency: metric(iterations.latency), startDelay: metric(iterations.startDelay) }, phases: phaseSummary,
-      timeline: { bucketWidthMs: width, aligned: !reasons.has("timeline-unaligned"), uncertaintyMs, buckets: [...buckets.values()].sort((a, b) => a.startOffsetMs - b.startOffsetMs).map((b) => { const endOffsetMs = Math.max(b.startOffsetMs, Math.min(b.startOffsetMs + width, lastCovered)); return { startOffsetMs: b.startOffsetMs, endOffsetMs, rps: measuredRate(b.observations.requests.eligibleCompleted, endOffsetMs - b.startOffsetMs), ...publicCounts(b.observations), latency: metric(b.requestLatency), sources: [...b.sources.values()].map((s) => ({ phase: s.phase, stageId: s.stageId, ...publicCounts(s.observations) })) }; }) },
+      timeline: { bucketWidthMs: width, aligned: !reasons.has("timeline-unaligned"), uncertaintyMs, buckets: [...buckets.values()].sort((a, b) => a.startOffsetMs - b.startOffsetMs).map((b) => { const endOffsetMs = Math.max(b.startOffsetMs, Math.min(b.startOffsetMs + width, lastCovered)); return { ...peaks.get(b.startOffsetMs), startOffsetMs: b.startOffsetMs, endOffsetMs,
+        rps: activityOnly.has(b.startOffsetMs) ? { availability: "unavailable" as const, reason: "not-collected" as const } : measuredRate(b.observations.requests.eligibleCompleted, endOffsetMs - b.startOffsetMs), ...publicCounts(b.observations), latency: metric(b.requestLatency), sources: [...b.sources.values()].map((s) => ({ phase: s.phase, stageId: s.stageId, ...publicCounts(s.observations) })) }; }) },
       nodes: [...nodes.values()].map((n) => ({ key: n.key, workflowId: nodeKeys.get(n.key)?.workflowId ?? null, nodeId: nodeKeys.get(n.key)?.nodeId ?? null, other: n.key === "other", visits: n.visits, passed: n.passed, failed: n.failed, aborted: n.aborted, skipped: n.skipped, requests: { ...n.observations.requests }, requestLatency: metric(n.requestLatency), nodeLatency: metric(n.nodeLatency) })), load: structuredClone(context.load), statistics: summarizeStressHistogramStatistics(liveHistograms), lifecycle: structuredClone(context.lifecycle), completeness };
   };
   return { observe, snapshot, merge, finish, readProgress: () => ({ requests: { ...observation.requests }, incompleteReasons: [...reasons] }) };

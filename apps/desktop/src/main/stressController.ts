@@ -27,6 +27,7 @@ import { createExecutionOutputBoundary, persistExecutionJson } from "./execution
 import { writeStressRunScope } from "./runs.js";
 import type { createSession } from "./session.js";
 import type { StressRunInput, StressRunOutput, LegacyStressRunInput, StressPlanRunInput, AnyStressRunOutput, StressPlanRunOutput, StressStopInput, StressProgressDTO } from "../shared/types.js";
+import { authorizeFixedOrigins, fixedTargets } from "./stressPreflight.js";
 import { stressTargetIdentity } from "../shared/types.js";
 
 type Session = ReturnType<typeof createSession>;
@@ -267,6 +268,7 @@ export function createStressControllerWithHost(
     const snapshot = createProjectSnapshot(located.project), compiled = compileStressPlan(snapshot, plan);
     const controller = new AbortController(), runId = randomUUID(), onProgress = progress(runId, root, projectLocator, owner, { invocationId: input.invocationId, sourceRoot: input.root, target: stressTargetIdentity(plan.target) });
     const finished = Promise.resolve().then(async (): Promise<StressPlanRunOutput> => {
+      authorizeFixedOrigins(fixedTargets(snapshot, compiled).origins, located.project.stressPolicy, confirmedTargetOrigins);
       const selections = compiled.targets.flatMap((target) => [...target.requests]);
       let prepared = await credentials.prepareRunForRequests(projectLocator, snapshot, selections, { workspaceRoot: root, environmentId: plan.environmentId, signal: controller.signal });
       prepared = await prepareDesktopTestData(prepared, selections, root, plan.environmentId);
@@ -278,7 +280,12 @@ export function createStressControllerWithHost(
         const abort = () => { clearTimeout(timer); reject(new DOMException("Aborted", "AbortError")); };
         const timer = setTimeout(() => { signal?.removeEventListener("abort", abort); resolve(); }, Math.min(2147000000, Math.max(1, ms))); signal?.addEventListener("abort", abort, { once: true });
       }); } };
-      const gate = createStressRequestGate({ clock, maxConcurrency: compiled.schedule.effective.maxRequestConcurrency, maxRps: compiled.schedule.effective.maxRps ?? undefined, authorizeRequest() {} });
+      const admission = createStressRequestGate({ clock, maxConcurrency: compiled.schedule.effective.maxRequestConcurrency, maxRps: compiled.schedule.effective.maxRps ?? undefined, authorizeRequest() {} });
+      const gate = { ...admission, recordTarget(target: Parameters<NonNullable<typeof admission.recordTarget>>[0]) {
+        admission.recordTarget?.(target);
+        // Dynamic templates/redirects can only be checked at the first real hop. End this attempt immediately.
+        if (target.confirmation === "rejected") controller.abort();
+      } };
       const host = createPreparedStressHost(execution, { registry, evidence, workspaceRoot: root,
         ...(deps.createManagedClient ? { createManagedClient: (id: string) => deps.createManagedClient!(Number(id), plan.connectionMode) } : {}) }, { confirmedTargetOrigins });
       try {
@@ -312,7 +319,7 @@ export function createStressControllerWithHost(
   async function stop(input?: StressStopInput, owner?: object): Promise<AnyStressRunOutput> {
     if (!active) throw new Error("没有进行中的压测");
     if (active.owner !== owner || input && (active.runId !== input.runId || active.root !== input.root || active.projectLocator.workspaceId !== input.projectLocator.workspaceId || active.projectLocator.groupId !== input.projectLocator.groupId || active.projectLocator.projectId !== input.projectLocator.projectId)) throw new Error("压测运行身份不匹配");
-    active.controller.abort();
+    active.controller.abort("user");
     return active.finished;
   }
 

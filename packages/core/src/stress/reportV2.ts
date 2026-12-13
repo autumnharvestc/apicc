@@ -47,6 +47,7 @@ export const StressNodeSummarySchema = z.object({ key: z.string(), workflowId: z
   requestLatency: StressLatencyMetricSchema, nodeLatency: StressLatencyMetricSchema }).strict();
 export const StressLoadSummarySchema = z.object({
   ...measuredConcurrency,
+  launchStopReason: z.enum(["duration", "iteration-budget"]).optional(),
   stopReason: z.enum(["duration", "iteration-budget", "user", "root-abort", "drain-timeout", "setup-failed", "execution-failed"]).optional(),
   plannedDurationMs: ms.nullable(), measurementDurationMs: ms, drainDurationMs: ms,
   policyLimitedMs: ms, saturated: z.boolean(), maxVus: count.min(1), maxRequestConcurrency: count.min(1),

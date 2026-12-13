@@ -291,6 +291,9 @@ export interface StressAggregateSnapshot {
   readonly numericBytes: number; readonly incompleteReasons: readonly StressCompletenessReason[];
 }
 export interface StressFinishContext {
+  readonly activity?: { readonly bucketWidthMs: number; readonly buckets: readonly {
+    readonly startOffsetMs: number; readonly peakActiveVus: number; readonly peakInFlightRequests?: number;
+  }[] };
   readonly startedAt: number; readonly finishedAt: number;
   readonly measurementStartOffsetMs: number | null; readonly measurementEndOffsetMs: number | null;
   readonly stopReason: StressStopReason; readonly plannedIterations: number;

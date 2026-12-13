@@ -109,7 +109,11 @@ export function createStressRequestGateWithAdmission(options: StressRequestGateO
   };
   let inFlight = 0;
   const observers = new Set<(count: number) => void>();
-  const changed = () => { for (const fn of observers) fn(inFlight); };
+  const changed = () => {
+    for (const fn of observers) {
+      try { fn(inFlight); } catch { observers.delete(fn); } // Observability must never strand an admission permit.
+    }
+  };
   const gate: StressRequestGate = {
     observeInFlight(listener) {
       observers.add(listener);
