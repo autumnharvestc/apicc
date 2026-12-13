@@ -225,6 +225,8 @@ const summary = computed(() => {
   const plan = props.plan, { load } = plan, duration = durationOf(plan);
   const max = plan.termination.maxIterations;
   const facts: string[] = [], warnings: string[] = [];
+  const policy = plan.stopPolicy;
+  let opportunities = max ?? Infinity;
   if (load.kind === "constant-arrival") facts.push(local("rate", { n: load.rate }));
   if (load.kind === "stages") facts.push(local("stageCount", { n: load.stages.length }));
   if (duration != null) facts.push(local("seconds", { n: duration / 1000 }));
@@ -252,11 +254,19 @@ const summary = computed(() => {
     // A trailing zero-rate plateau moves an exact half-slot inside the window.
     const plateau = stages.at(-1)?.target === 0 && stages.at(-2)?.target === 0;
     const slots = plateau ? Math.floor(area + 0.5) : Math.ceil(area - 0.5);
+    opportunities = Math.min(opportunities, slots);
     facts.push(local("slots", { n: slots }));
     if (!slots) warnings.push(local("noSlots"));
     if (max && max <= slots && cutoff != null) warnings.push(local("cutoff", { n: Number(cutoff.toFixed(3)) }));
     if (skipped.length) warnings.push(local("skipped", { ids: skipped.join(", ") }));
   } else if (load.kind === "stages" && load.stages.length > 1 && max) warnings.push(local("partial"));
+  if (policy) {
+    const seconds = policy.windowSeconds * policy.consecutiveWindows;
+    const required = policy.minSamples * policy.consecutiveWindows;
+    if (duration != null && duration <= seconds * 1000) warnings.push(t("stressProtection.tooShort", { seconds }));
+    else if (opportunities < required && (policy.maxFailureRate != null || policy.maxP95Ms != null || policy.maxDropRate != null))
+      warnings.push(t("stressProtection.tooFew", { n: required }));
+  }
   if (emptyRamp.value) warnings.push(local("emptyRamp"));
   return { facts: facts.join(" · "), warnings };
 });

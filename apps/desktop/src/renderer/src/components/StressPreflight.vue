@@ -10,6 +10,7 @@ const props = defineProps<{
   disabled: boolean;
   trial: boolean;
   pending?: boolean;
+  trialDrainOverride?: boolean;
 }>();
 defineEmits<{ check: []; trialRun: [] }>();
 const { locale } = useI18n();
@@ -44,6 +45,7 @@ function workflowName(id: string) { return props.workflows?.find(item => item.id
       <button type="button" data-testid="stress-trial" :title="trialHint" :aria-description="trialHint" :disabled="checking || disabled" @click="$emit('trialRun')">{{ zh ? '单次试跑' : 'Run once' }}</button>
     </template>
     <span v-if="pending" class="hint">{{ trialHint }}</span>
+    <span v-if="trialDrainOverride" class="hint">{{ zh ? "单次试跑允许 30 秒排空，正式计划仍为 0 秒。" : "A trial allows 30 s to drain. The saved plan keeps 0 s." }}</span>
     <div v-if="result && !pending" class="result" data-testid="stress-preflight-result" role="status">
       <strong v-if="trial">{{ zh ? '试跑 · ' : 'Trial · ' }}</strong>
       <template v-if="result.ok">

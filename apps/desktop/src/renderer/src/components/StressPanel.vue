@@ -333,14 +333,14 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <p v-if="stress.progress" class="run-progress" data-testid="stress-plan-progress">VU {{ stress.progress.activeVus }} · {{ t('stress.workbench.iterations') }} {{ stress.progress.startedIterations }}/{{ stress.progress.completedIterations }} · {{ t('stressPresentation.dropped') }} {{ stress.progress.droppedIterations }}</p>
           </div>
           <StressPreflight v-if="pane === 'configuration' && stress.plan && !stress.planPendingOrigin && !stress.running"
-            :disabled="unavailable" :result="stress.preflight" :checking="stress.checking" :trial="stress.preflightTrial" :workflows="workflows"
+            :disabled="unavailable" :result="stress.preflight" :checking="stress.checking" :trial="stress.preflightTrial" :trial-drain-override="stress.plan.gracefulStopMs === 0" :workflows="workflows"
             @check="perform(() => stress.checkPlan())" @trial-run="perform(() => stress.startPlan(false, undefined, true))" />
           <div v-show="!stress.planPendingOrigin || stress.running" class="run-actions">
             <button v-show="!stress.running && !stress.planPendingOrigin" class="action-primary" :disabled="unavailable || stress.checking" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t(stress.planDirty || !stress.savedPlanId ? 'stressTrust.startDraft' : 'testAssets.startStress') }}</button>
             <button v-if="stress.running" class="action-danger" :disabled="stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button>
           </div>
           <div v-if="stress.planPendingOrigin && !stress.planConfirmation?.saved" class="target-confirmation">
-            <StressPreflight v-if="stress.planConfirmation?.trial" pending disabled trial :checking="false" :result="null" />
+            <StressPreflight v-if="stress.planConfirmation?.trial" pending disabled trial :trial-drain-override="stress.plan?.gracefulStopMs === 0" :checking="false" :result="null" />
             <p>{{ t('stress.targetConfirmation',{origin:stress.planPendingOrigin}) }}</p><p>{{ t('stress.targetConfirmationRisk') }}</p>
             <p v-if="stress.preflight?.ok && stress.preflight.dynamic">{{ t('stressTrust.retry') }}</p>
             <button v-if="savePolicy" @click="policyOpen = true">{{ t('stress.targetPolicy') }}</button>

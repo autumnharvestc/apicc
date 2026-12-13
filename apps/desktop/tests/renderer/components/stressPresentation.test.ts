@@ -134,9 +134,12 @@ it('replaces the green bottleneck message with measured generator risks and expl
 it('shows the stop trigger without requiring raw data', () => {
   const report = stressV2Report();
   report.load.stopReason = "auto-stop";
+  report.completeness.load = { complete: false, reasons: ["auto-stop"] };
+  Object.assign(report.verdict, { passed: false, status: "incomplete" });
   report.load.protection = { reason: "iteration-failure", observed: .75, limit: .3, samples: 20, consecutiveWindows: 2, elapsedMs: 5000 };
   const view = mount(StressReportView, { props: { report }, global: { plugins: [language()] } });
   const summary = view.get('[data-testid="stress-conclusion"]').text();
+  expect(view.text()).not.toContain("auto-stop");
   for (const text of ["自动停发", "失败率", "75%", "30%", "连续 2"]) expect(summary).toContain(text);
   expect(summary).not.toContain("未发现超标项");
 });

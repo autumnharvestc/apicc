@@ -31,7 +31,7 @@ function analyzeReport() {
     isCurrent: () => props.report === displayed && JSON.stringify([props.source, props.reportRef, props.baselineRef]) === key });
 }
 const { t, te, locale } = useI18n();
-const code=(value:string|undefined)=>value===undefined?t('stressPresentation.notCollected'):te(`stressFinal.codes.${value}`)?t(`stressFinal.codes.${value}`):te(`stressPresentation.codes.${value}`)?t(`stressPresentation.codes.${value}`):te(`stressPresentation.states.${value}`)?t(`stressPresentation.states.${value}`):te(`stress.failure.${value}`)?t(`stress.failure.${value}`):value;
+const code=(value:string|undefined)=>value===undefined?t('stressPresentation.notCollected'):te(`stressFinal.codes.${value}`)?t(`stressFinal.codes.${value}`):te(`stressPresentation.codes.${value}`)?t(`stressPresentation.codes.${value}`):te(`stressPresentation.states.${value}`)?t(`stressPresentation.states.${value}`):te(`stressTrust.${value}`)?t(`stressTrust.${value}`):te(`stress.failure.${value}`)?t(`stress.failure.${value}`):value;
 function time(value: number) { return recordTime(value, locale.value) ?? t('stressPresentation.timeOutOfRange'); }
 const v2 = computed(() => props.report && 'formatVersion' in props.report ? props.report : null);
 const earlyLimit = computed(() => {

@@ -232,7 +232,19 @@ it.each([false, true])("saves optional stop rules, distinguishes zero from empty
   expect(plan.stopPolicy?.maxFailureRate).toBe(.075);
   expect(latest("editing-invalid")).toBe(false);
   expect(control("load-summary").text()).toContain("自动停发");
+  expect(control("load-summary").text()).toContain("至少 40 次");
+  await control("enable-maxCpuPercent").setValue(true);
+  await control("enable-maxFailureRate").setValue(false);
+  expect(control("load-summary").text()).not.toContain("至少 40 次");
   await control("stop-enable").setValue(false);
   expect(plan.stopPolicy).toBeUndefined();
   view.unmount();
+});
+
+it("warns when even CPU protection cannot observe enough full windows", async () => {
+  const { control } = form({ termination: { durationMs: 10000 } });
+  await control("stop-enable").setValue(true);
+  expect(control("load-summary").text()).toContain("超过 10 秒");
+  await control("duration").setValue("11");
+  expect(control("load-summary").text()).not.toContain("超过 10 秒");
 });

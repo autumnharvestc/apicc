@@ -48,6 +48,7 @@ it("shows effective ceilings and unresolved templates without running, invalidat
 it("preflights the exact one-iteration trial on every confirmation and leaves the original plan intact", async () => {
   const { view, api, run, stress } = await workbench();
   try {
+    stress.plan!.gracefulStopMs = 0;
     const original = JSON.stringify(stress.plan);
     const check = vi.fn(async () => ok);
     api.stressPreflight = check;
@@ -58,6 +59,8 @@ it("preflights the exact one-iteration trial on every confirmation and leaves th
     expect(submitted.plan).toMatchObject({ maxVus: 1, load: { kind: "constant-vus", vus: 1 }, warmupMs: 0, lifecycle: stress.plan!.lifecycle });
     expect(submitted.plan.termination).toEqual({ maxIterations: 1 });
     expect(submitted.plan.thresholds).toBeUndefined();
+    expect(submitted.plan.gracefulStopMs).toBe(30000);
+    expect(view.get(".target-confirmation").text()).toContain("30");
     expect(check).toHaveBeenCalledWith(submitted.projectLocator, submitted.plan);
     expect(view.get(".target-confirmation").text()).toContain("试跑");
     await view.get('[data-testid="stress-confirm-once"]').trigger("click"); await flushPromises();
