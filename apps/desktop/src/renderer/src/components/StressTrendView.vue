@@ -21,12 +21,14 @@ const formatTick = (value: number) => String(Math.round(value * 100) / 100);
 const yFor = (value: number, max: number) => plot.bottom - (plot.bottom - plot.top) * value / max;
 const tickValues = (max: number) => [max, max / 2, 0];
 const sources = (b: StressReportV2["timeline"]["buckets"][number]) => b.sources.map(s => `${code(s.phase)}${s.stageId === null ? "" : ` / ${s.stageId}`}`).join(", ");
-const charts = computed(() => (["rps", "p95"] as const).map(kind => {
+const charts = computed(() => (["rps", "p95", "peakActiveVus", "peakInFlightRequests"] as const).map(kind => {
   const values = buckets.value.map(b => kind === "rps"
     ? b.rps.availability === "available" ? b.rps.value : null
-    : b.latency.availability === "available" ? b.latency.value.p95 : null);
+    : kind === "p95" ? b.latency.availability === "available" ? b.latency.value.p95 : null
+    : b[kind] ?? null);
   const max = Math.max(1, ...values.filter((v): v is number => v !== null));
-  const unit = kind === "rps" ? t("stressPresentation.rpsUnit") : "ms";
+  const unit = kind === "rps" ? t("stressPresentation.rpsUnit") : kind === "p95" ? "ms" : kind === "peakActiveVus" ? "VU" : t("stressPresentation.requestUnit");
+  const title = kind === "rps" ? t("stress.workbench.httpRps") : kind === "p95" ? t("stress.workbench.httpP95") : t("stressTrust." + kind);
   const segments: string[] = [];
   let path = "";
   buckets.value.forEach((b, index) => {
@@ -46,8 +48,8 @@ const charts = computed(() => (["rps", "p95"] as const).map(kind => {
     const text = value === null || value === undefined ? t("stress.workbench.notCollected") : `${formatTick(value)} ${unit}`;
     return { left: x(b.startOffsetMs), width: Math.max(2, x(b.endOffsetMs) - x(b.startOffsetMs)), label: `${b.startOffsetMs}–${b.endOffsetMs} ms · ${sources(b)} · ${text}` };
   });
-  return { kind, max, unit, segments, points, hits };
-}));
+  return { kind, title, max, unit, segments, points, hits };
+}).filter(chart => chart.kind === "rps" || chart.kind === "p95" || chart.points.length > 0));
 </script>
 
 <template>
@@ -76,10 +78,10 @@ const charts = computed(() => (["rps", "p95"] as const).map(kind => {
     <div class="chart-grid">
       <figure v-for="chart in charts" :key="chart.kind" class="chart" :data-chart="chart.kind">
         <figcaption>
-          <span class="chart-title">{{ chart.kind === 'rps' ? t('stress.workbench.httpRps') : t('stress.workbench.httpP95') }}</span>
-          <span class="legend-item"><i class="legend-swatch"></i><span class="legend-text">{{ chart.kind === 'rps' ? t('stressPresentation.metrics.rps') : 'p95' }}</span></span>
+          <span class="chart-title">{{ chart.title }}</span>
+          <span class="legend-item"><i class="legend-swatch"></i><span class="legend-text">{{ chart.kind === 'rps' ? t('stressPresentation.metrics.rps') : chart.kind === 'p95' ? 'p95' : chart.unit }}</span></span>
         </figcaption>
-        <svg viewBox="0 0 800 152" role="img" :aria-label="chart.kind === 'rps' ? t('stress.workbench.httpRps') : t('stress.workbench.httpP95')">
+        <svg viewBox="0 0 800 152" role="img" :aria-label="chart.title">
           <g class="grid-lines">
             <line v-for="tick in tickValues(chart.max)" :key="'grid' + tick" :x1="plot.left" :y1="yFor(tick, chart.max)" :x2="plot.right" :y2="yFor(tick, chart.max)" class="grid" />
           </g>

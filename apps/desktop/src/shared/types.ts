@@ -329,7 +329,12 @@ export const StressRunSummaryDTOSchema = z.object({ kind: z.literal('stress'), p
   startedAt: z.string().datetime(), totalRequests: z.number().int().nonnegative(), ok: z.number().int().nonnegative(), failed: z.number().int().nonnegative(), rps: z.number().finite().nonnegative().nullable(),
   formatVersion: z.literal(2).optional(), verdict: StressReportV2Schema.shape.verdict.shape.status.optional(), target: StressReportV2Schema.shape.target.optional(),
   completeness: StressReportV2Schema.shape.completeness.optional(), rpsMetric: StressReportV2Schema.shape.rps.optional() }).strict();
-export const StressPlanSaveInputSchema = z.object({ id: z.string().uuid().optional(), name: z.string().trim().min(1).max(200), plan: StressPlanSchema }).strict();
+export const StressPlanBaselineSchema = z.object({ name: z.string(), plan: StressPlanSchema }).strict();
+export type StressPlanBaseline = z.infer<typeof StressPlanBaselineSchema>;
+export const StressPlanSaveInputSchema = z.object({
+  id: z.string().uuid().optional(), name: z.string().trim().min(1).max(200), plan: StressPlanSchema,
+  baseline: StressPlanBaselineSchema.optional(),
+}).strict().refine(value => !!value.id === !!value.baseline, "Existing plans require an editing baseline");
 export const StressCompareInputSchema = z.object({ baseFile: StressReportFileSchema, candidateFile: StressReportFileSchema }).strict();
 export const StressExportInputSchema = z.object({ file: StressReportFileSchema, baselineFile: StressReportFileSchema.optional(), format: z.enum(["html", "json"]) }).strict();
 export const StressExportResultSchema = z.object({ saved: z.boolean(), file: z.string() }).strict();
@@ -461,7 +466,7 @@ export interface ApiccApi extends TestingApi {
   stressRunsGet(scope: ProjectLocator, file: string): Promise<StressReportDTO>;
   stressPlansGet(scope: ProjectLocator, id: string): Promise<import("@apicc/core").SavedStressPlan | null>;
   stressPlansSave(scope: ProjectLocator, input: StressPlanSaveInput): Promise<import("@apicc/core").SavedStressPlan>;
-  stressPlansRemove(scope: ProjectLocator, id: string): Promise<import("@apicc/core").SavedStressPlan | null>;
+  stressPlansRemove(scope: ProjectLocator, id: string, baseline: StressPlanBaseline): Promise<import("@apicc/core").SavedStressPlan | null>;
   stressCompare(scope: ProjectLocator, input: StressCompareInput): Promise<import("@apicc/core").StressComparison>;
   stressExport(scope: ProjectLocator, input: StressExportInput): Promise<StressExportResult>;
   /** stress:stop：abort 活动运行（停发新采样、等在途完成），返回部分报告；无活动运行抛「没有进行中的压测」。 */

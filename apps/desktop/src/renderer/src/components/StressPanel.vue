@@ -14,6 +14,7 @@ import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import { createStressFormDefaults, type createStressStore } from "../stores/stress.js";
 import StressReportView from "./StressReportView.vue";
 import StressPlanHeading from './StressPlanHeading.vue';
+import StressPolicyDialog from "./StressPolicyDialog.vue";
 import StressPlanConfig from "./StressPlanConfig.vue";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
 
@@ -45,6 +46,7 @@ const props = defineProps<{
   policy?: StressTargetPolicy;
   savePolicy?: (policy: StressTargetPolicy) => Promise<void>;
   readOnly?: boolean;
+  otherRunning?: boolean;
   ai?: import('../stores/ai.js').AiStore;
 }>();
 import type { LocalRunRecordTarget } from "../execution/localLaunch.js";
@@ -54,7 +56,8 @@ import { recordTime } from "../execution/recordMessages.js";
 const emit = defineEmits<{ back: []; cases: []; "open-run-record": [target: LocalRunRecordTarget] }>();
 const launchLabel = useLaunchMessages();
 const { t,te,locale } = useI18n();
-const pane = ref<'configuration' | 'report'>('configuration');
+const pane = ref<'configuration' | 'report'>(props.stress.planReport ? 'report' : 'configuration');
+const policyOpen = ref(false);
 const filter = ref("");
 const planSearch = ref("");
 const visiblePlans = computed(() => props.stress.plans.filter(item => item.name.toLocaleLowerCase().includes(planSearch.value.trim().toLocaleLowerCase())));
@@ -66,6 +69,8 @@ const effectiveEnvironment = computed(() => props.stress.plan?.environmentId ?? 
 const environmentMissing = computed(() => !!effectiveEnvironment.value && !props.envs.some(env => env.id === effectiveEnvironment.value));
 function editTarget(target: StressTarget) {
   if (!props.stress.plan || props.stress.running || props.readOnly) return;
+  props.stress.denyPlanTarget();
+  if (props.stress.plan.dataPolicy) props.stress.plan.dataPolicy = target.kind === "case" ? "vu-round-robin" : "node-selection";
   props.stress.plan.target = target;
   props.stress.rememberPlan();
 }
@@ -132,7 +137,13 @@ async function removePlan(saved: SavedStressPlan) {
   const captured = { root: owner.root, scope: { ...owner.scope }, id: saved.id, name: saved.name };
   if (!window.confirm(t('tree.deleteConfirm', { name: captured.name }))) return;
   if (!props.stress.planCurrent(captured)) return;
-  await props.stress.removePlan(captured.id);
+  try {
+    await props.stress.removePlan(captured.id, { name: captured.name, plan: saved.plan });
+  } catch (error) {
+    if (!String(error).includes("stress-plan-conflict")) throw error;
+    await props.stress.loadPlans();
+    throw new Error(t('stressTrust.deleteConflict'));
+  }
 }
 watch(() => props.stress.planOwner, owner => { if (owner) void perform(() => props.stress.loadStressHistory()); }, { immediate: true });
 watch(() => props.stress.planReport, report => { if (report) { pane.value = 'report'; void perform(() => props.stress.loadStressHistory()); } });
@@ -195,7 +206,7 @@ async function onStop() {
     props.reportError(e);
   }
 }
-async function savePolicy() {
+async function saveLegacyPolicy() {
   if (props.readOnly || !props.savePolicy) return;
   await props.savePolicy({
     ...policyDraft.value,
@@ -211,6 +222,8 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
 
 <template>
   <section v-if="workbench" class="stress-workbench" data-testid="stress-workbench">
+    <StressPolicyDialog v-if="policyOpen && savePolicy" :policy="policy" :save="savePolicy" :read-only="readOnly"
+      @saved="stress.denyPlanTarget()" @close="policyOpen = false" />
     <div class="workbench-body stress-layout">
       <aside class="workbench-nav plan-list">
         <header class="card-head">
@@ -244,15 +257,20 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
       </aside>
       <div class="workbench-main asset-detail">
         <nav class="pane-tabs">
-          <button v-if="backPane" type="button" data-testid="test-back-to-cases" @click="emit('back')">‹ {{ t(backPane === 'scenario' ? 'test.scenarios' : backPane === 'datasets' ? 'testing.datasets' : backPane === 'suites' ? 'testing.suites' : 'test.apiCases') }}</button><button :class="{selected:pane === 'configuration'}" @click="pane = 'configuration'">{{ t('stress.workbench.configuration') }}</button><button :class="{selected:pane === 'report'}" @click="pane = 'report'">{{ t('stress.workbench.report') }}</button></nav>
+          <button v-if="backPane" type="button" data-testid="test-back-to-cases" @click="emit('back')">‹ {{ t(backPane === 'scenario' ? 'test.scenarios' : backPane === 'datasets' ? 'testing.datasets' : backPane === 'suites' ? 'testing.suites' : 'test.apiCases') }}</button><button :class="{selected:pane === 'configuration'}" @click="pane = 'configuration'">{{ t('stress.workbench.configuration') }}</button><button :class="{selected:pane === 'report'}" @click="pane = 'report'">{{ t('stress.workbench.report') }}</button>
+          <button v-if="savePolicy" style="margin-inline-start:auto" data-testid="stress-policy-open" @click="policyOpen = true">{{ t('stress.targetPolicy') }}</button>
+        </nav>
         <div class="workbench-scroll">
           <div v-if="pane === 'configuration' && stress.plan" class="plan-config">
             <StressPlanHeading v-model="stress.planName" :dirty="!stress.savedPlanId || stress.planDirty || stress.planConflict"
               :read-only="readOnly" :disabled="stress.running || stress.planDeleting" :saving="stress.planSaving"
               :can-save="!stress.planConflict && targetAvailable && valid"
               @save="perform(() => stress.savePlan())" @cancel="stress.discardPlan()" />
-            <p v-if="stress.planConflict" role="alert" class="error">{{ t('localStressDraft.externalChanged') }}</p>
-            <StressPlanConfig :plan="stress.plan" :targets="targets" :environment-id="projectEnvironmentId"
+            <p v-if="stress.planConflict" role="alert" class="error">{{ t('stressTrust.changed') }}
+              <button v-if="!readOnly" @click="stress.copyConflict()">{{ t('stressTrust.copy') }}</button>
+            </p>
+            <StressPlanConfig :key="stress.planDraftKey" :plan="stress.plan" :new-plan="!stress.savedPlanId"
+              @editing-invalid="stress.markPlanIncomplete($event)" :targets="targets" :environment-id="projectEnvironmentId"
               :disabled="!!readOnly || stress.running || stress.planDeleting" :workflows="workflows ?? []" :envs="envs"
               @target="editTarget" @environment="editEnvironment" @valid="valid = $event" />
             <section class="form-card">
@@ -309,10 +327,11 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <p v-if="stress.progress" class="run-progress" data-testid="stress-plan-progress">VU {{ stress.progress.activeVus }} · {{ t('stress.workbench.iterations') }} {{ stress.progress.startedIterations }}/{{ stress.progress.completedIterations }} · {{ t('stressPresentation.dropped') }} {{ stress.progress.droppedIterations }}</p>
           </div>
           <div class="run-actions">
-            <button class="action-primary" :disabled="stress.running || stress.planSaving || stress.planDeleting || stress.planConflict || !stress.plan || !valid || !targetAvailable || environmentMissing || !!stress.planPendingOrigin" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t('testAssets.startStress') }}</button>
+            <button class="action-primary" :disabled="otherRunning || stress.running || stress.planSaving || stress.planDeleting || stress.planConflict || !stress.plan || !valid || !targetAvailable || environmentMissing || !!stress.planPendingOrigin" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t(stress.planDirty || !stress.savedPlanId ? 'stressTrust.startDraft' : 'testAssets.startStress') }}</button>
             <button v-if="stress.running" class="action-danger" :disabled="stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button>
           </div>
           <div v-if="stress.planPendingOrigin && !stress.planConfirmation?.saved" class="target-confirmation"><p>{{ t('stress.targetConfirmation',{origin:stress.planPendingOrigin}) }}</p><p>{{ t('stress.targetConfirmationRisk') }}</p>
+            <button v-if="savePolicy" @click="policyOpen = true">{{ t('stress.targetPolicy') }}</button>
             <p v-if="!readOnly">{{ t('stress.trustScope', { project: projectName || stress.planOwner?.scope.projectId }) }}</p>
             <button :disabled="stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(false))">{{ t('stress.confirmOnce') }}</button><button :disabled="readOnly || stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(true))">{{ t('stress.trustProject') }}</button><button :disabled="stress.confirmationInFlight" @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button></div>
           <p v-if="stress.error" class="error" role="alert">{{ stress.error }}</p>
@@ -399,10 +418,10 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
       <details class="advanced" data-testid="stress-policy">
         <summary>{{ t("stress.targetPolicy") }}</summary>
         <p class="risk">{{ t("stress.targetPolicyRisk") }}</p>
-        <label class="field"><span class="field-label">{{ t("stress.trustedOrigins") }}</span><textarea class="text-control" :disabled="readOnly" :value="(policyDraft.trustedOrigins ?? []).join('\n')" @change="(e) => { if (!readOnly) { policyDraft.trustedOrigins = (e.target as HTMLTextAreaElement).value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean); savePolicy(); } }" /></label>
-        <label class="field"><span class="field-label">{{ t("stress.deniedOrigins") }}</span><textarea class="text-control" :disabled="readOnly" :value="(policyDraft.deniedOrigins ?? []).join('\n')" @change="(e) => { if (!readOnly) { policyDraft.deniedOrigins = (e.target as HTMLTextAreaElement).value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean); savePolicy(); } }" /></label>
-        <label class="field"><span class="field-label">{{ t("stress.maxConcurrency") }}</span><a-input-number :value="policyDraft.maxConcurrency" :disabled="readOnly" :min="1" class="control" @update:value="(v) => { if (!readOnly) { policyDraft.maxConcurrency = (v as number | null) ?? undefined; savePolicy(); } }" /></label>
-        <label class="field"><span class="field-label">{{ t("stress.maxRps") }}</span><a-input-number :value="policyDraft.maxRps" :disabled="readOnly" :min="0.001" class="control" @update:value="(v) => { if (!readOnly) { policyDraft.maxRps = (v as number | null) ?? undefined; savePolicy(); } }" /></label>
+        <label class="field"><span class="field-label">{{ t("stress.trustedOrigins") }}</span><textarea class="text-control" :disabled="readOnly" :value="(policyDraft.trustedOrigins ?? []).join('\n')" @change="(e) => { if (!readOnly) { policyDraft.trustedOrigins = (e.target as HTMLTextAreaElement).value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean); saveLegacyPolicy(); } }" /></label>
+        <label class="field"><span class="field-label">{{ t("stress.deniedOrigins") }}</span><textarea class="text-control" :disabled="readOnly" :value="(policyDraft.deniedOrigins ?? []).join('\n')" @change="(e) => { if (!readOnly) { policyDraft.deniedOrigins = (e.target as HTMLTextAreaElement).value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean); saveLegacyPolicy(); } }" /></label>
+        <label class="field"><span class="field-label">{{ t("stress.maxConcurrency") }}</span><a-input-number :value="policyDraft.maxConcurrency" :disabled="readOnly" :min="1" class="control" @update:value="(v) => { if (!readOnly) { policyDraft.maxConcurrency = (v as number | null) ?? undefined; saveLegacyPolicy(); } }" /></label>
+        <label class="field"><span class="field-label">{{ t("stress.maxRps") }}</span><a-input-number :value="policyDraft.maxRps" :disabled="readOnly" :min="0.001" class="control" @update:value="(v) => { if (!readOnly) { policyDraft.maxRps = (v as number | null) ?? undefined; saveLegacyPolicy(); } }" /></label>
       </details>
       <div v-if="stress.pendingTargetOrigin" class="target-confirmation" data-testid="stress-target-confirmation">
         <p>{{ t("stress.targetConfirmation", { origin: stress.pendingTargetOrigin }) }}</p>

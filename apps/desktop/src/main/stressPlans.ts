@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, readdirSync, mkdirSync, writeFileSync, renameSync, unlinkSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, renameSync, unlinkSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { SavedStressPlanSchema, type SavedStressPlan } from "@apicc/core";
-import { StressPlanSaveInputSchema } from "../shared/types.js";
+import { assertStressPlanBaseline } from "../shared/stressPlanBaseline.js";
+import { StressPlanSaveInputSchema, type StressPlanBaseline } from "../shared/types.js";
 import { ProjectLocatorSchema, type ProjectLocator } from "../shared/locations.js";
 export function stressScopeKey(root: string, scope: ProjectLocator): string {
   const parsed = ProjectLocatorSchema.parse(scope);
@@ -16,7 +17,21 @@ export function atomicStressWrite(path: string, content: string): void {
   finally { try { unlinkSync(temporary); } catch { /* absent after success, or best-effort abandoned temp cleanup */ } }
 }
 export function createStressPlanRepository(root: string) {
-  const directory = (scope: ProjectLocator) => join(root, ".apicc", "stress-plans", stressScopeKey(root, scope));
+  const directory = (scope: ProjectLocator, writing = false) => {
+    const parsed = ProjectLocatorSchema.parse(scope);
+    const parent = join(root, ".apicc", "stress-plans");
+    // Plans travel with a workspace copy. Trust, runtime files and credentials do not move here.
+    const key = createHash("sha256").update(JSON.stringify([parsed.workspaceId, parsed.groupId, parsed.projectId])).digest("hex");
+    const portable = join(parent, key);
+    if (!existsSync(portable)) {
+      const previous = join(parent, stressScopeKey(root, scope));
+      if (existsSync(previous)) {
+        if (!writing) return previous;
+        renameSync(previous, portable);
+      }
+    }
+    return portable;
+  };
   const path = (scope: ProjectLocator, id: string) => join(directory(scope), `${z.string().uuid().parse(id)}.json`);
   function get(scope: ProjectLocator, id: string): SavedStressPlan | null {
     const file = path(scope, id);
@@ -31,10 +46,15 @@ export function createStressPlanRepository(root: string) {
     },
     save(scope: ProjectLocator, value: z.input<typeof StressPlanSaveInputSchema>): SavedStressPlan {
       const input = StressPlanSaveInputSchema.parse(value); const id = input.id ?? randomUUID();
-      if (input.id && !get(scope, id)) throw new Error("Stress plan does not exist in this project");
+      if (input.id) assertStressPlanBaseline(get(scope, id), input.baseline);
       const saved = SavedStressPlanSchema.parse({ formatVersion: 1, id, name: input.name, updatedAt: Date.now(), plan: input.plan });
-      mkdirSync(directory(scope), { recursive: true }); atomicStressWrite(path(scope, id), JSON.stringify(saved, null, 2)); return saved;
+      mkdirSync(directory(scope, true), { recursive: true }); atomicStressWrite(path(scope, id), JSON.stringify(saved, null, 2)); return saved;
     },
-    remove(scope: ProjectLocator, id: string): SavedStressPlan | null { const saved = get(scope, id); if (saved) unlinkSync(path(scope, id)); return saved; },
+    remove(scope: ProjectLocator, id: string, baseline: StressPlanBaseline): SavedStressPlan | null {
+      const saved = get(scope, id);
+      assertStressPlanBaseline(saved, baseline);
+      unlinkSync(path(scope, id));
+      return saved;
+    },
   };
 }

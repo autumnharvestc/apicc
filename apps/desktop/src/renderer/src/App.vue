@@ -5,7 +5,7 @@
 // M8 布局层级改造：九平铺视图收敛为「图标导航栏（ModuleRail）→ 树面板（带模块标题
 // 与搜索）→ 内容区」；接口模块（api）内含子视图页签（调试/设计/用例），调试子视图
 // 保持 main-split 上下结构（editor-pane / 可拖拽分割条 / viewer-pane）。
-import { ref, shallowRef, reactive, computed, provide, watch, onMounted, onBeforeUnmount, nextTick, type ComponentPublicInstance } from "vue";
+import { ref, shallowRef, shallowReactive, reactive, computed, provide, watch, onMounted, onBeforeUnmount, nextTick, type ComponentPublicInstance } from "vue";
 import { newWorkbenchPosition, workbenchPositionKey } from "./stores/workbenchPosition.js";
 import { EllipsisOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
@@ -238,13 +238,29 @@ const moduleImportW = useImportWizardStore(localApi, {
 // —— 工作流设计器 store（M2-B 任务 4 装配）：同一组合根一次性创建 ——
 const wfList = useWfListStore(localApi, localContext);
 const workflowDesign = useWorkflowDesignStore(localApi, localContext);
-// —— 压测 store（M2-D3 任务 3 装配，裁定 A）：同一组合根一次性创建，经 props 下传 ——
-const stress = createStressStore({
-  api: apicc,
-  getContext: () => ({ root: workspace.root, locator: editor.locator, projectLocator: !isHome.value && !onlineMode.value ? selectedProjectLocator.value : null }),
-  projectEnvironment: () => projectEnvironmentId.value,
-  trustOrigin: (locator, origin) => workspace.trustStressOrigin(locator, origin).then(() => undefined),
-});
+// 压测由项目持有。切换视图只改变显示的会话，后台完成的任务仍回到原项目。
+const stressSessions = shallowReactive(new Map<string, ReturnType<typeof createStressStore>>());
+function makeStress(scope: ProjectLocator | null, key = "") {
+  return createStressStore({
+    api: apicc,
+    getContext: () => ({ root: workspace.root, locator: editor.locator, projectLocator: scope }),
+    projectEnvironment: () => localEnvironmentByProject.get(key) ?? null,
+    trustOrigin: (locator, origin) => workspace.trustStressOrigin(locator, origin).then(() => undefined),
+  });
+}
+const idleStress = makeStress(null);
+const stress = shallowRef(idleStress);
+const backgroundStress = computed(() => [...stressSessions.values()].find(item => item.running && item.planOwner));
+async function showBackgroundStress() {
+  const task = backgroundStress.value, owner = task?.planOwner;
+  if (!owner) return;
+  const tab = localTabForProject(owner.root, owner.scope);
+  if (!tab) return;
+  await tabs.activateTab(tab.tabId);
+  if (tabs.activeTab?.tabId !== tab.tabId || stress.value !== task) return;
+  selectModule('test');
+  await onTestPane('stress');
+}
 // —— 在线 store（M3-B 任务 2 装配）：同一组合根一次性创建；挂载后对上次激活的服务器
 // 尝试恢复登录态（裁定 A resume 链路，init 全程不抛）。对话框本体在组合根渲染，
 // 连接管理和服务器行共用在线 store 的账户入口。 ——
@@ -300,7 +316,13 @@ const tabs = createTabsStore({
   workflowDesign,
   requestTabs,
   evictProjectSessions: async (tab) => {
-    if (tab.workspaceRef.kind === 'local' && 'projectLocator' in tab && !stress.evict(tab.workspaceRef.dir, tab.projectLocator, true)) throw new Error(t('localStressDraft.closingBusy'));
+    if (isLocalProjectTab(tab)) {
+      const key = projectSessionKey(tab.workspaceRef.dir, tab.projectLocator);
+      const session = stressSessions.get(key);
+      if (session && !session.evict(tab.workspaceRef.dir, tab.projectLocator, true)) throw new Error(t('localStressDraft.closingBusy'));
+      session?.$dispose();
+      stressSessions.delete(key);
+    }
     positions.delete(tab.tabId);
     if ('projectId' in tab) {
       const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
@@ -322,7 +344,7 @@ const tabs = createTabsStore({
     projectTransitionCount.value += 1;
     return () => { projectTransitionCount.value -= 1; };
   },
-  testingHasDrafts: (root, project) => testing.hasDraft(root, project) || workflowDesign.hasParkedDraft(root, project) || stress.hasDraft(root, project),
+  testingHasDrafts: (root, project) => testing.hasDraft(root, project) || workflowDesign.hasParkedDraft(root, project) || !!stressSessions.get(projectSessionKey(root, project))?.hasDraft(root, project),
   environmentHasDrafts: (root, project, deletedOnly) => hasEnvironmentDrafts(envs, root, project, deletedOnly),
   onlineDirectoryHasDraft: (tab) => {
     const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
@@ -578,6 +600,15 @@ function isLocalProjectTab(tab: ProjectTab | null): tab is Extract<ProjectTab, {
 }
 
 const activeLocalProjectTab = computed(() => isLocalProjectTab(tabs.activeTab) ? tabs.activeTab : null);
+watch(activeLocalProjectTab, tab => {
+  const key = tab && projectSessionKey(tab.workspaceRef.dir, tab.projectLocator);
+  if (key && tab && !stressSessions.has(key)) stressSessions.set(key, makeStress({ ...tab.projectLocator }, key));
+  const next = key ? stressSessions.get(key)! : idleStress;
+  if (next !== stress.value) {
+    stress.value.denyPlanTarget();
+    stress.value = next;
+  }
+}, { immediate: true, flush: "sync" });
 const retainedLocalProjectTab = computed(() => isLocalProjectTab(tabs.contextTab) ? tabs.contextTab : null);
 const isHome = computed(() => tabs.selectedPage.kind === "home");
 const activeOnlineProjectTab = computed(() => {
@@ -2098,14 +2129,14 @@ const localStressTargets = computed<import("./execution/stressTargets.js").Stres
 async function openStressLibrary(project: ProjectLocator) {
   const owner = position.value;
   try {
-    await Promise.all([stress.openLibrary(project, owner.localStressDraft), testing.refresh()]);
+    await Promise.all([stress.value.openLibrary(project, owner.localStressDraft), testing.refresh()]);
   } catch (error) { if (owner === position.value) reportError(error); }
 }
-watch(() => stress.planDraftKey, key => {
-  if (stress.planCurrent() && !onlineMode.value && !isHome.value) position.value.localStressDraft = key;
+watch(() => stress.value.planDraftKey, key => {
+  if (stress.value.planCurrent() && !onlineMode.value && !isHome.value) position.value.localStressDraft = key;
 }, { flush: "sync" });
 watch(projectEnvironmentId, () => {
-  if (!stress.plan?.environmentId && !stress.planConfirmation?.saved) stress.denyPlanTarget();
+  if (!stress.value.plan?.environmentId && !stress.value.planConfirmation?.saved) stress.value.denyPlanTarget();
 });
 
 let testStressIntent = 0;
@@ -2131,7 +2162,6 @@ watch([testApiTarget, view, () => moduleMemory.test.pane], () => {
   if (!target || apiSessionKey(workspace.root, target) !== testApiLoad.value?.key) testApiLoad.value = undefined;
 }, { flush: "sync" });
 watch(() => JSON.stringify([workspace.root, isHome.value, onlineMode.value, selectedProjectLocator.value]), () => {
-  stress.clear();
   if (testStressOpen.value && !onlineMode.value && !isHome.value && selectedProjectLocator.value) {
     void openStressLibrary(selectedProjectLocator.value);
   }
@@ -2140,33 +2170,33 @@ watch(() => JSON.stringify([workspace.root, isHome.value, onlineMode.value, sele
 async function onTestStress(caseId: string) {
   const locator = testApiTarget.value;
   const project = selectedProjectContext.value;
-  if (stress.running || !testApiReady.value || !locator || !project) return;
+  if (stress.value.running || !testApiReady.value || !locator || !project) return;
   const intent = ++testStressIntent;
   const targetKey = apiSessionKey(project.root, locator);
   const environment = projectEnvironmentId.value;
   if (environment && !localEnvironmentOptions.value.some(option => option.key === environment)) { reportError(new Error(t("environmentShortcut.unavailable"))); return; }
-  stress.form.caseId = caseId;
-  stress.form.envName = projectEnvironmentName.value ?? null;
+  stress.value.form.caseId = caseId;
+  stress.value.form.envName = projectEnvironmentName.value ?? null;
   try {
     await Promise.all([
-      stress.openWorkbench(project.locator, { kind: 'case', collectionId: locator.collectionId, apiId: locator.apiId, caseId }),
+      stress.value.openWorkbench(project.locator, { kind: 'case', collectionId: locator.collectionId, apiId: locator.apiId, caseId }),
       testing.refresh(),
     ]);
-    const plan = stress.plan;
+    const plan = stress.value.plan;
     const planned = plan?.target;
     if (!plan || intent !== testStressIntent || view.value !== "test" || !testApiReady.value || targetKey !== editor.activeKey
       || planned?.kind !== "case" || planned.collectionId !== locator.collectionId || planned.apiId !== locator.apiId || planned.caseId !== caseId) return;
-    if (environment && !stress.savedPlanId) plan.environmentId = environment;
-    testStressOpen.value = !!stress.planOwner;
+    if (environment && !stress.value.savedPlanId) plan.environmentId = environment;
+    testStressOpen.value = !!stress.value.planOwner;
   } catch (e) { reportError(e); }
 }
 async function onTestWorkflowStress(locator: WorkflowLocator) {
   const scope = selectedProjectLocator.value;
-  if (stress.running || !scope || !sameProjectLocator(scope, locator)) return;
+  if (stress.value.running || !scope || !sameProjectLocator(scope, locator)) return;
   const owner = position.value, from = view.value, intent = ++testStressIntent;
   try {
-    await stress.openWorkbench(scope, { kind: 'workflow', workflowId: locator.workflowId });
-    if (position.value !== owner || view.value !== from || testStressIntent !== intent || !stress.planOwner || !stress.planCurrent()) return;
+    await stress.value.openWorkbench(scope, { kind: 'workflow', workflowId: locator.workflowId });
+    if (position.value !== owner || view.value !== from || testStressIntent !== intent || !stress.value.planOwner || !stress.value.planCurrent()) return;
     view.value = 'test'; testStressOpen.value = true;
   } catch (e) { reportError(e); }
 }
@@ -2640,6 +2670,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
   <ConfigProvider :locale="antdLocale" :theme="antdThemeConfig" :auto-insert-space-in-button="false">
     <a-layout class="app" data-testid="app-root">
       <TopBar :workspace="workspace" :api="apicc" :online="online" :plugins="plugins" :tabs="tabs" :ai="ai" :report-error="reportError" @open-palette="openPalette" />
+      <button v-if="backgroundStress && (backgroundStress !== stress || view !== 'test' || !testStressOpen)"
+        data-testid="background-stress" class="background-stress" @click="showBackgroundStress().catch(reportError)">
+        {{ t('stressTrust.background', { project: workspace.findProject(backgroundStress.planOwner!.scope)?.label }) }}
+      </button>
       <WorkspaceDiskUpdates v-if="showLocalDiskUpdates" :observation="workspace.diskObservation" :preview="diskUpdatePreview"
         :issue="workspace.diskObservationIssue" :apply-issue="diskUpdateApplyIssue" :applying="diskUpdateApplying" :preview-stale="diskUpdatePreviewStale"
         @review="openDiskUpdatePreview" @apply="applyDiskUpdatePreview" @close="diskUpdatePreview = null" />
@@ -2982,7 +3016,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
           />
             </template>
             <template v-if="testStressOpen">
-              <StressPanel v-if="stress.planOwner && stress.planCurrent()"
+              <StressPanel v-if="stress.planOwner && stress.planCurrent()" :key="activeLocalProjectTab?.tabId"
+                :other-running="!!backgroundStress && backgroundStress !== stress"
                 :project-name="workspace.findProject(stress.planOwner.scope)?.label"
                 :targets="localStressTargets" :project-environment-id="projectEnvironmentId"
                 :catalog-ready="testing.current" :back-pane="moduleMemory.test.pane"
@@ -3125,6 +3160,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
 </template>
 
 <style>
+.background-stress { color: var(--ant-color-primary, #2857d7); background: var(--ant-color-primary-bg, #edf4ff); cursor: pointer; border: none; padding: 5px 12px; }
 .exit-impact { max-height: min(240px, 48vh); overflow: auto; overflow-wrap: anywhere; }
 .online-context-unavailable { padding: 16px; }
 .online-directory-feedback { position: fixed; z-index: 12; inset: auto 16px 12px auto; max-width: min(440px, calc(100vw - 28px)); padding: 10px 14px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md, 8px); box-shadow: var(--shadow-md); }

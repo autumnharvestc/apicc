@@ -38,3 +38,57 @@ it('disables workbench start while its selected plan deletion is pending', async
   try { await flushPromises(); const pending = stress.removePlan(saved.id); await flushPromises(); expect.soft((view.get('[data-testid="stress-plan-start"]').element as HTMLButtonElement).disabled).toBe(true); finish(); await pending; }
   finally { view.unmount(); }
 });
+
+it('keeps unfinished raw fields across a project visit and discards them explicitly', async () => {
+  const f = await contractAssetFixture(), target = { kind: 'workflow' as const, workflowId: 'workflow-one' };
+  const plan = StressPlanSchema.parse({ formatVersion: 1, target, load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 10 } });
+  f.api.stressPlansGet = async () => ({ id: 'one', formatVersion: 1, name: 'Saved', updatedAt: 1, plan });
+  const stress = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
+  await stress.openWorkbench(f.projectLocator, target); await stress.openPlan('one');
+  const show = () => mount(StressPanel, { props: { stress, projectLocator: f.projectLocator, workflows: [{ id: target.workflowId, name: 'Workflow' }], cases: [], envs: [], reportError: vi.fn() }, global: { plugins: [createI18nInstance().i18n] } });
+  const first = show(), field = '[data-testid="stress-iterations"]';
+  await first.get(field).setValue('');
+  await flushPromises();
+  first.unmount();
+  expect(stress.hasDraft(f.root, f.projectLocator)).toBe(true);
+  const next = show();
+  try {
+    await flushPromises();
+    expect(next.get<HTMLInputElement>(field).element.value).toBe('');
+    expect(next.get('[data-testid="stress-plan-start"]').attributes('disabled')).toBeDefined();
+    await next.get('[data-testid="stress-plan-cancel"]').trigger('click');
+    await flushPromises();
+    expect(next.get<HTMLInputElement>(field).element.value).toBe('10');
+    expect(stress.hasDraft(f.root, f.projectLocator)).toBe(false);
+  } finally { next.unmount(); }
+});
+
+it('allows reviewing and revoking trusted targets without a plan, with cancel and read-only protection', async () => {
+  const f = await contractAssetFixture();
+  const stress = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
+  await stress.openLibrary(f.projectLocator);
+  const savePolicy = vi.fn(async () => {});
+  const view = mount(StressPanel, { props: { stress, projectLocator: f.projectLocator, cases: [], envs: [], reportError: vi.fn(),
+    policy: { trustedOrigins: ['https://orders.test'], deniedOrigins: [] }, savePolicy }, global: { plugins: [createI18nInstance().i18n] } });
+  try {
+    const show = async () => view.get('[data-testid="stress-policy-open"]').trigger('click');
+    const field = '[data-testid="stress-policy-trusted"]';
+    await show();
+    await view.get(field).setValue('');
+    await view.get('[data-testid="stress-policy-cancel"]').trigger('click');
+    expect(savePolicy).not.toHaveBeenCalled();
+    await show();
+    expect(view.get<HTMLTextAreaElement>(field).element.value).toBe('https://orders.test');
+    await view.get(field).setValue('');
+    expect(view.get<HTMLTextAreaElement>(field).element.value).toBe('');
+    expect(view.findAll('dialog')).toHaveLength(1);
+    expect(new FormData(view.get<HTMLFormElement>('dialog form').element).get('trusted')).toBe('');
+    await view.get('[data-testid="stress-policy-save"]').trigger('click');
+    await flushPromises();
+    expect(savePolicy).toHaveBeenCalledWith({ trustedOrigins: [], deniedOrigins: [] });
+    await view.setProps({ readOnly: true });
+    await show();
+    expect(view.get(field).attributes('disabled')).toBeDefined();
+    expect(view.find('[data-testid="stress-policy-save"]').exists()).toBe(false);
+  } finally { view.unmount(); }
+});

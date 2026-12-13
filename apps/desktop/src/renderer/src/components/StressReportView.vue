@@ -175,8 +175,10 @@ const v2MetricCards = computed<MetricCard[]>(() => {
     cards.push({ key: "errorRate", label: t("stress.metric.errorRate"), value: t("stress.workbench.notComputable"), tone: "muted" });
   }
   cards.push({
-    key: "concurrency", label: t("stressPresentation.concurrency"), value: String(r.load.maxVus), unit: "VU", tone: "ok",
-    note: `${t("stressPresentation.requestConcurrency")} ${r.load.maxRequestConcurrency}`,
+    key: "concurrency", label: t("stressTrust.peakActiveVus"),
+    value: r.load.peakActiveVus === undefined ? t("stress.workbench.notCollected") : String(r.load.peakActiveVus),
+    unit: r.load.peakActiveVus === undefined ? "" : "VU", tone: "ok",
+    note: t("stressTrust.peakInFlightRequests") + " " + (r.load.peakInFlightRequests ?? t("stress.workbench.notCollected")),
   });
   return cards;
 });
@@ -253,6 +255,13 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
           <span v-if="card.note" class="metric-note">{{ card.note }}</span>
         </div>
       </div>
+      <div v-if="v2" class="stop-summary" data-testid="stress-stop-summary">
+        <span>{{ t("stressTrust.stopReason") }} · <strong>{{ v2.load.stopReason ? t("stressTrust." + v2.load.stopReason) : t("stress.workbench.notCollected") }}</strong></span>
+        <span>{{ t("stress.workbench.measurement") }} {{ v2.load.measurementDurationMs }} ms</span>
+        <span v-if="v2.load.plannedDurationMs != null">{{ t("stressTrust.planned") }} {{ v2.load.plannedDurationMs }} ms</span>
+        <strong v-if="v2.load.stopReason === 'iteration-budget' && v2.load.plannedDurationMs != null && v2.load.measurementDurationMs < v2.load.plannedDurationMs"
+          class="tone-warn">{{ t("stressTrust.early") }}</strong>
+      </div>
       <div class="bottleneck" data-testid="stress-bottleneck">
         <span class="bottleneck-title">{{ t('stressPresentation.bottleneck') }}</span>
         <ul>
@@ -299,7 +308,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
       <p class="population-note">{{t('stressPresentation.lifecyclePopulation')}}</p>
       <section class="fact-section">
         <h4>{{t('stress.workbench.capacity')}}</h4>
-        <p>VU {{ v2.load.maxVus }} · {{ t('stress.workbench.requestConcurrency') }} {{ v2.load.maxRequestConcurrency }} {{t('stressPresentation.requestUnit')}} · {{ t('stress.maxRps') }} {{ v2.load.effectiveMaxRps === undefined ? t('stressPresentation.notCollected') : v2.load.effectiveMaxRps === null ? t('stressPresentation.noRpsLimit') : v2.load.effectiveMaxRps+' '+t('stressPresentation.rpsUnit') }} · {{ t('stress.workbench.arrivalRate') }} {{ arrivalMetric(v2.load.targetArrivalRate) }} · {{ t('stress.workbench.actualStartRate') }} {{ arrivalMetric(v2.load.actualStartRate) }}</p>
+        <p>{{ t('stressTrust.vuCap') }} {{ v2.load.maxVus }} · {{ t('stressTrust.requestCap') }} {{ v2.load.maxRequestConcurrency }} {{t('stressPresentation.requestUnit')}} · {{ t('stress.maxRps') }} {{ v2.load.effectiveMaxRps === undefined ? t('stressPresentation.notCollected') : v2.load.effectiveMaxRps === null ? t('stressPresentation.noRpsLimit') : v2.load.effectiveMaxRps+' '+t('stressPresentation.rpsUnit') }} · {{ t('stress.workbench.arrivalRate') }} {{ arrivalMetric(v2.load.targetArrivalRate) }} · {{ t('stress.workbench.actualStartRate') }} {{ arrivalMetric(v2.load.actualStartRate) }}</p>
         <p>{{ t('stress.workbench.measurement') }} {{ fmtValue(v2.load.measurementDurationMs) }} ms · {{t('stressPresentation.drain')}} {{ fmtValue(v2.load.drainDurationMs) }} ms · {{t('stressPresentation.policyWait')}} {{ fmtValue(v2.load.policyLimitedMs) }} ms</p>
         <p v-for="notice in stressArrivalWindowNotices(v2)" :key="notice.code" data-testid="stress-arrival-window-notice">{{ t(`stress.workbench.arrivalWindow.${notice.code}`) }}</p>
       </section>
@@ -457,7 +466,11 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 .verdict[data-verdict="passed"] { background: var(--pass-weak); border-color: var(--pass-border); color: var(--pass); }
 .verdict[data-verdict="failed"], .verdict[data-verdict="aborted"] { background: var(--fail-weak); border-color: var(--fail-border); color: var(--fail); }
 .verdict[data-verdict="incomplete"], .verdict[data-verdict="no-data"] { background: var(--warn-weak); border-color: var(--warn-border); color: var(--warn); }
-.metric-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 10px; margin-top: 12px; }
+.stress-report { container-type:inline-size; }
+.stop-summary { display:flex; flex-wrap:wrap; gap:6px 18px; margin:12px 0; }
+.metric-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:12px; }
+@container (min-width: 1000px) { .metric-cards {grid-template-columns:repeat(6,minmax(0,1fr));} }
+@container (max-width: 500px) { .metric-cards {grid-template-columns:repeat(2,minmax(0,1fr));} }
 .metric-card { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md, 8px); background: var(--bg); min-width: 0; }
 .metric-label { font-size: 11px; color: var(--text-muted); }
 .metric-value { font-size: 20px; font-weight: 600; line-height: 1.25; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

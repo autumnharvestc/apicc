@@ -27,6 +27,7 @@ import {
   fileStorage,
   readStableContractWorkspace,
   WorkspaceStorageError,
+  withWorkspaceSnapshotLock,
   getSourceApiRevision,
   listContractWorkspaceDefinitionFiles,
   mergedEnvVars,
@@ -756,7 +757,8 @@ export function createSession(options: SessionOptions = {}) {
       const current = requireActive();
       if (current.readOnly) throw new WorkspaceStorageError("read-only", "工作区处于只读模式，不能写入");
       await verifyWorkspaceDirectory(current.directory);
-      return write(current.root);
+      return withWorkspaceSnapshotLock(current.root, async () => write(current.root),
+        () => verifyWorkspaceDirectory(current.directory));
     });
   }
 

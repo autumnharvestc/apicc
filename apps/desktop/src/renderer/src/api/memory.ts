@@ -50,6 +50,7 @@ import {
 import { ContractProjectSchema, emptyNetworkConfiguration, NetworkConfigurationSchema, SavedStressPlanSchema } from "@apicc/core/schema";
 import { localWorkspaceError, type WorkspaceObservationInput, type WorkspaceRefreshInput } from "../../../shared/workspace-refresh.js";
 import { z } from "zod";
+import { assertStressPlanBaseline } from "../../../shared/stressPlanBaseline.js";
 import { StressPlanSaveInputSchema, StressCompareInputSchema, StressExportInputSchema, StressReportFileSchema } from "../../../shared/types.js";
 import { createSession } from "../../../main/session.js";
 import { toTreeNode } from "../../../main/tree.js";
@@ -1290,12 +1291,13 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
     async stressPlansGet(scope, id) { await ensureReady(); z.string().uuid().parse(id); return structuredClone(savedStressPlans.get(stressMemoryScope(scope))?.find((p) => p.id === id) ?? null); },
     async stressPlansSave(scope, value) {
       await ensureReady(); const key = stressMemoryScope(scope, true), input = StressPlanSaveInputSchema.parse(value), current = savedStressPlans.get(key) ?? [];
-      if (input.id && !current.some((p) => p.id === input.id)) throw new Error("Stress plan does not exist in this project");
+      if (input.id) assertStressPlanBaseline(current.find(p => p.id === input.id), input.baseline);
       const saved = SavedStressPlanSchema.parse({ formatVersion: 1, id: input.id ?? randomUUID(), name: input.name, plan: input.plan, updatedAt: Date.now() });
       savedStressPlans.set(key, [saved, ...current.filter((p) => p.id !== saved.id)]); return structuredClone(saved);
     },
-    async stressPlansRemove(scope, id) {
+    async stressPlansRemove(scope, id, baseline) {
       await ensureReady(); z.string().uuid().parse(id); const key = stressMemoryScope(scope, true), current = savedStressPlans.get(key) ?? [], saved = current.find((p) => p.id === id) ?? null;
+      assertStressPlanBaseline(saved, baseline);
       savedStressPlans.set(key, current.filter((p) => p.id !== id)); return structuredClone(saved);
     },
     async stressCompare(scope, value) { await ensureReady(); const input = StressCompareInputSchema.parse(value); return compareStressReports(memoryStressReport(scope, input.baseFile), memoryStressReport(scope, input.candidateFile)); },

@@ -1,5 +1,17 @@
+<script lang="ts">
+// Uncommitted form text belongs to a single in-memory draft. Never serialize it into a plan or run.
+interface PendingLoadEdit {
+  rows: Record<string, { key: string; value: string }[]>;
+  maps: Record<string, { source: string; target: string }[]>;
+  errors: Record<string, boolean>;
+  mode: "count" | "duration" | "either";
+  count: string; seconds: string; defaultCount: boolean; automaticPool: boolean;
+  switching?: Pick<StressPlan, "load" | "termination">;
+}
+const pendingLoadEdits = new WeakMap<StressPlan, PendingLoadEdit>();
+</script>
 <script setup lang="ts">
-import { computed, reactive, ref, shallowRef, watch } from "vue";
+import { computed, reactive, ref, shallowRef, watch, onBeforeUnmount, toRaw } from "vue";
 import { useI18n } from "vue-i18n";
 import { JsonValueSchema, StressPlanSchema } from "@apicc/core/schema";
 import type { JsonValue, StressLifecycleRole, StressPlan } from "@apicc/core";
@@ -117,7 +129,21 @@ watch(() => props.plan, plan => {
     rows[role] = toRows(step?.inputs);
     maps[role] = Object.entries(step && "outputs" in step ? step.outputs ?? {} : {}).map(([source, target]) => ({ source, target }));
   }
+  const edit = pendingLoadEdits.get(toRaw(plan));
+  if (edit) {
+    Object.assign(rows, edit.rows); Object.assign(maps, edit.maps); Object.assign(errors, edit.errors);
+    endMode.value = edit.mode; count.value = edit.count; seconds.value = edit.seconds;
+    defaultCount.value = edit.defaultCount; automaticPool.value = edit.automaticPool;
+    switching.value = edit.switching;
+    pendingLoadEdits.delete(toRaw(plan));
+  }
 }, { immediate: true });
+onBeforeUnmount(() => {
+  if (unfinished.value || props.newPlan) pendingLoadEdits.set(toRaw(props.plan), {
+    rows, maps, errors, mode: endMode.value, count: count.value, seconds: seconds.value,
+    defaultCount: defaultCount.value, automaticPool: automaticPool.value, switching: switching.value,
+  });
+});
 watch(() => props.plan.target, target => {
   rows.target = toRows(target.kind === "workflow" ? target.inputs : undefined);
   delete errors.target;

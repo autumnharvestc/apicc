@@ -320,5 +320,5 @@ export function createStressControllerWithHost(
     active?.controller.abort();
   }
 
-  return { run, stop, abortActive };
+  return { run, stop, abortActive, isActive: () => active !== null };
 }

@@ -102,7 +102,7 @@ describe("memory 替身正式压力控制器入口", () => {
     expect(await api.stressCompare(scope, { baseFile: result.file!, candidateFile: result.file! })).toMatchObject({ directlyComparable: true, metrics: { rps: { absolute: 0 } } });
     expect(await api.stressExport(scope, { file: result.file!, format: "html" })).toMatchObject({ saved: true });
     expect(api.designExportCalls.at(-1)?.content).toContain("Timeline");
-    expect(await api.stressPlansRemove(scope, saved.id)).toEqual(saved); expect(await api.stressPlansList(scope)).toEqual([]);
+    expect(await api.stressPlansRemove(scope, saved.id, { name: saved.name, plan: saved.plan })).toEqual(saved); expect(await api.stressPlansList(scope)).toEqual([]);
     unsubscribe();
   });
   it("Mock 仅仿真 UI 状态，不绑定 HTTP 地址或生成网络日志", async () => {

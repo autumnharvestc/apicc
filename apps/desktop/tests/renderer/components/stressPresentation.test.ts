@@ -87,3 +87,21 @@ describe('P3b stress presentation', () => {
     expect(details.get('summary').text()).toContain('Failure evidence'); expect(details.text()).toContain('No retained failure evidence'); expect(details.text()).not.toContain('失败证据');
   });
 });
+
+it('separates actual peaks, caps, early stop and unmeasured historic samples', () => {
+  const report = stressV2Report(), i18n = language();
+  Object.assign(report.load, { maxVus: 10, peakActiveVus: 2, peakInFlightRequests: 1, stopReason: 'iteration-budget', plannedDurationMs: 30000, measurementDurationMs: 1420 });
+  const view = mount(StressReportView, { props: { report }, global: { plugins: [i18n] } });
+  try {
+    expect(view.get('[data-testid="stress-metric-cards"]').text()).toContain('活跃用户峰值');
+    expect(view.get('[data-testid="stress-metric-cards"]').text()).toContain('在途请求峰值 1');
+    expect(view.get('[data-testid="stress-stop-summary"]').text()).toContain('未覆盖完整计划时长');
+    expect(view.get('[data-testid="stress-stop-summary"]').text()).toContain('30000');
+  } finally { view.unmount(); }
+  const old = stressV2Report();
+  delete old.load.peakActiveVus;
+  delete old.load.peakInFlightRequests;
+  const legacy = mount(StressReportView, { props: { report: old }, global: { plugins: [i18n] } });
+  try { expect(legacy.get('[data-testid="stress-metric-cards"]').text()).toContain('在途请求峰值 未采集'); }
+  finally { legacy.unmount(); }
+});

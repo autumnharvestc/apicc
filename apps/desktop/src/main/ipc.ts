@@ -286,9 +286,9 @@ export function createIpcDeps(options: IpcDepsOptions) {
       await verifyTarget();
       // Keep the earlier local context valid while checking the target.
       // Online workspaces remain independently resident.
+      if (stress.isActive()) throw new Error("压测正在运行，请先停止压测再切换本地工作区。");
       workflowRuns.abortActive();
       testing.abortActive();
-      stress.abortActive();
       if (owner) debug.clearOwner(owner);
       return commit();
     });
@@ -908,10 +908,10 @@ export function createIpcDeps(options: IpcDepsOptions) {
         });
       }
       case IpcChannel.StressPlansRemove: {
-        const [scope, id] = a as IpcArgsMap[typeof IpcChannel.StressPlansRemove];
+        const [scope, id, baseline] = a as IpcArgsMap[typeof IpcChannel.StressPlansRemove];
         return session.writeWorkspaceSidecar((root) => {
           if (!session.locateProject(scope)) throw new Error("未找到当前压测项目");
-          return createStressPlanRepository(root).remove(scope, id);
+          return createStressPlanRepository(root).remove(scope, id, baseline);
         });
       }
       case IpcChannel.StressCompare: {
@@ -1296,11 +1296,10 @@ export function createIpcDeps(options: IpcDepsOptions) {
         return requireOnline().batchPush(a[0] as OnlineFilesBatchInput);
       case IpcChannel.OnlineFileDelete:
         return requireOnline().deleteFile(a[0] as Parameters<OnlineSession["deleteFile"]>[0]);
-      // 在线工作区/迁移频道（M3-B 任务 3）：打开前 abort 活动压测（与 ws:open 同一清理链）。
+      // 打开在线工作区不替换本地会话，保留正在运行的本地压测。
       // 计划 C 任务 1 会话表化：树取回失败仅当表空才回滚（防误关
       // 其他驻留工作区；表非空时半开工作区留表，可显式激活后重试视图）。
       case IpcChannel.OnlineWorkspaceOpen: {
-        stress.abortActive();
         const input = a[0] as OnlineWorkspaceOpenInput;
         const sessionOnline = requireOnline();
         const tableWasEmpty = sessionOnline.residentIds.length === 0;

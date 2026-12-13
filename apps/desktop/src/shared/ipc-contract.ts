@@ -3,7 +3,7 @@ import { z } from "zod";
 import { OnlineExecutionInputSchema } from "./online/execution.js";
 import { CollaborationInputSchema } from './online/collaboration.js';
 import { OnlineSchedulingInputSchema } from './online/scheduling.js';
-import { StressPlanSaveInputSchema, StressCompareInputSchema, StressExportInputSchema, StressReportFileSchema } from "./types.js";
+import { StressPlanBaselineSchema, StressPlanSaveInputSchema, StressCompareInputSchema, StressExportInputSchema, StressReportFileSchema } from "./types.js";
 import { StressPlanSchema } from "@apicc/core/schema";
 import { EvidenceInvocationSchema, TestingContextSchema, TestingReadInputSchema, DatasetSaveInputSchema, SuiteSaveInputSchema, TestingDeleteInputSchema, DatasetExchangeInputSchema, DatasetExportInputSchema, SuiteInvocationSchema } from "./testing.js";
 import {
@@ -336,7 +336,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.StressRunsGet]: z.tuple([ProjectLocatorSchema, StressReportFileSchema]),
   [IpcChannel.StressPlansGet]: z.tuple([ProjectLocatorSchema, z.string().uuid()]),
   [IpcChannel.StressPlansSave]: z.tuple([ProjectLocatorSchema, StressPlanSaveInputSchema]),
-  [IpcChannel.StressPlansRemove]: z.tuple([ProjectLocatorSchema, z.string().uuid()]),
+  [IpcChannel.StressPlansRemove]: z.tuple([ProjectLocatorSchema, z.string().uuid(), StressPlanBaselineSchema]),
   [IpcChannel.StressCompare]: z.tuple([ProjectLocatorSchema, StressCompareInputSchema]),
   [IpcChannel.StressExport]: z.tuple([ProjectLocatorSchema, StressExportInputSchema]),
   [IpcChannel.StressStop]: z.union([z.tuple([]), z.tuple([z.object({ runId: z.string().uuid(), root: z.string().min(1), projectLocator: ProjectLocatorSchema }).strict()])]),

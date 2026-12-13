@@ -150,9 +150,9 @@ it("workspace IPC rejects a known root replaced with an identical physical copy"
     });
     const retained = repository.save(locator, { name: "existing replacement plan", plan });
     await expect(deps.handle(IpcChannel.StressPlansSave, {}, locator, {
-      id: retained.id, name: "stale plan", plan,
+      id: retained.id, name: "stale plan", plan, baseline: { name: retained.name, plan },
     })).rejects.toThrow("工作区目录已被替换");
-    await expect(deps.handle(IpcChannel.StressPlansRemove, {}, locator, retained.id)).rejects.toThrow("工作区目录已被替换");
+    await expect(deps.handle(IpcChannel.StressPlansRemove, {}, locator, retained.id, { name: retained.name, plan })).rejects.toThrow("工作区目录已被替换");
     expect(repository.list(locator)).toEqual([retained]);
     expect(session.captureDraftWriteContext()).toEqual(oldContext);
     expect((await fileStorage.load(root)).workspace.groups[0]!.projects[0]!.variables).not.toHaveProperty("mustNotWrite");

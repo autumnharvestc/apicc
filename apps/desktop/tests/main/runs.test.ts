@@ -215,7 +215,7 @@ describe("IPC run 频道", () => {
     const exporter = createIpcDeps({ session, pickDirectory: async () => dir, saveFile: async (_name, value) => { content = value; return "selected.html"; } });
     expect(await exporter.handle("stress:export", {}, scope, { file: "next.json", baselineFile: "base.json", format: "html" })).toEqual({ saved: true, file: "selected.html" }); expect(content).toContain("Failure evidence");
     expect(await reopened.handle("stress:export", {}, scope, { file: "next.json", format: "json" })).toEqual({ saved: false, file: "" });
-    expect(await deps.handle("stress-plans:remove", {}, scope, saved.id)).toEqual(saved);
+    expect(await deps.handle("stress-plans:remove", {}, scope, saved.id, { name: saved.name, plan: saved.plan })).toEqual(saved);
     writeFileSync(join(runs, 'next.json'), JSON.stringify({ ...value, rps: 60 }));
     await expect(deps.handle('stress-runs:get', {}, scope, 'next.json')).rejects.toThrow(/内容已改变/);
   });

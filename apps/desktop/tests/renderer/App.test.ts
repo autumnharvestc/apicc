@@ -4226,6 +4226,37 @@ describe("App 测试模块装配（M9-D）", () => {
     }
   });
 
+  it("运行压测时回首页保留任务并可返回查看结果", async () => {
+    const original = failingApi.stressRun;
+    let finish: (() => void) | undefined;
+    try {
+      const wrapper = await mountApp();
+      await openLocalDir(wrapper);
+      await wrapper.get('[data-testid="rail-test"]').trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-testid="test-tab-stress"]').trigger("click");
+      const create = '[data-testid="stress-plan-new"]';
+      await vi.waitFor(() => expect(wrapper.get(create).attributes("disabled")).toBeUndefined());
+      await wrapper.get(create).trigger("click");
+      failingApi.stressRun = createStressRunInvoker(async input => {
+        if (!('kind' in input)) throw new Error('expected plan');
+        await new Promise<void>(resolve => { finish = resolve; });
+        const report = stressV2Report();
+        report.projectId = input.projectLocator.projectId; report.target = input.plan.target; report.plan = input.plan;
+        return { ok: true, kind: 'plan', runId: report.runId, report, file: 'stress-x.json' };
+      });
+      await flushPromises();
+      await wrapper.get('[data-testid="stress-plan-start"]').trigger('click');
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      await wrapper.get('.home-tab').trigger('click');
+      await flushPromises();
+      await wrapper.get('[data-testid="background-stress"]').trigger('click');
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="stress-plan-stop"]').attributes('disabled')).toBeUndefined());
+      finish!();
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="stress-report"]').exists()).toBe(true));
+    } finally { finish?.(); failingApi.stressRun = original; }
+  });
+
   it("直接打开压测计划：不依赖接口编辑页，同一目标的两个草稿可以分别恢复和取消", async () => {
     const wrapper = await mountApp();
     await openLocalDir(wrapper);

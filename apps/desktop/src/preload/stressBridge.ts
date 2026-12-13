@@ -2,7 +2,7 @@ import { IpcChannel, IpcEvent } from "../shared/channels.js";
 import { z } from "zod";
 import { StressComparisonSchema } from "@apicc/core/schema";
 import { ProjectLocatorSchema, type ProjectLocator } from "../shared/locations.js";
-import { SavedStressPlanResultSchema, StressPlanSaveInputSchema, StressCompareInputSchema, StressExportInputSchema, StressExportResultSchema, StressReportDTOSchema, StressRunSummaryDTOSchema, StressReportFileSchema, type StressPlanSaveInput, type StressCompareInput, type StressExportInput } from "../shared/types.js";
+import { StressPlanBaselineSchema, type StressPlanBaseline, SavedStressPlanResultSchema, StressPlanSaveInputSchema, StressCompareInputSchema, StressExportInputSchema, StressExportResultSchema, StressReportDTOSchema, StressRunSummaryDTOSchema, StressReportFileSchema, type StressPlanSaveInput, type StressCompareInput, type StressExportInput } from "../shared/types.js";
 import type { IpcChannelName } from "../shared/channels.js";
 import { createStressRunInvoker, StressRunResultSchema, StressProgressDTOSchema, type StressStopInput, type AnyStressRunOutput, type StressProgressDTO } from "../shared/types.js";
 
@@ -20,7 +20,7 @@ export function createStressPreloadApi(ipcRenderer: StressIpcInvoker) {
     async stressRunsGet(scope: ProjectLocator, file: string) { return StressReportDTOSchema.parse(await ipcRenderer.invoke(IpcChannel.StressRunsGet, ProjectLocatorSchema.parse(scope), StressReportFileSchema.parse(file))); },
     async stressPlansGet(scope: ProjectLocator, id: string) { return SavedStressPlanResultSchema.nullable().parse(await ipcRenderer.invoke(IpcChannel.StressPlansGet, ProjectLocatorSchema.parse(scope), z.string().uuid().parse(id))); },
     async stressPlansSave(scope: ProjectLocator, input: StressPlanSaveInput) { return SavedStressPlanResultSchema.parse(await ipcRenderer.invoke(IpcChannel.StressPlansSave, ProjectLocatorSchema.parse(scope), StressPlanSaveInputSchema.parse(input))); },
-    async stressPlansRemove(scope: ProjectLocator, id: string) { return SavedStressPlanResultSchema.nullable().parse(await ipcRenderer.invoke(IpcChannel.StressPlansRemove, ProjectLocatorSchema.parse(scope), z.string().uuid().parse(id))); },
+    async stressPlansRemove(scope: ProjectLocator, id: string, baseline: StressPlanBaseline) { return SavedStressPlanResultSchema.nullable().parse(await ipcRenderer.invoke(IpcChannel.StressPlansRemove, ProjectLocatorSchema.parse(scope), z.string().uuid().parse(id), StressPlanBaselineSchema.parse(baseline))); },
     async stressCompare(scope: ProjectLocator, input: StressCompareInput) { return StressComparisonSchema.parse(await ipcRenderer.invoke(IpcChannel.StressCompare, ProjectLocatorSchema.parse(scope), StressCompareInputSchema.parse(input))); },
     async stressExport(scope: ProjectLocator, input: StressExportInput) { return StressExportResultSchema.parse(await ipcRenderer.invoke(IpcChannel.StressExport, ProjectLocatorSchema.parse(scope), StressExportInputSchema.parse(input))); },
     stressRun: createStressRunInvoker((input) => ipcRenderer.invoke(IpcChannel.StressRun, input)),

@@ -161,3 +161,26 @@ it('clears obsolete remote conflict when the latest version has returned to the 
   await s.openWorkbench(f.projectLocator, target); await s.openPlan('A'); s.planName = 'Local'; remote = 'External'; await s.openPlan('A'); expect(s.planConflict).toBe(true);
   remote = 'A'; await s.openPlan('A'); expect.soft(s.planConflict).toBe(false); s.discardPlan(); expect(s.planName).toBe('A');
 });
+
+it.each(['changed', 'deleted'])('protects stale drafts on save, including %s plans', async state => {
+  const f = await contractAssetFixture();
+  let current: SavedStressPlan | null = saved('A');
+  f.api.stressPlansGet = async () => current;
+  f.api.stressPlansList = async () => current ? [current] : [];
+  const save = vi.fn(async () => { throw new Error('stress-plan-conflict'); });
+  f.api.stressPlansSave = save;
+  const store = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
+  await store.openWorkbench(f.projectLocator, target);
+  await store.openPlan('A');
+  store.planName = 'My work';
+  current = state === 'changed' ? { ...saved('A'), name: 'External' } : null;
+  await store.savePlan();
+  expect(save).toHaveBeenCalledWith(f.projectLocator, expect.objectContaining({ baseline: { name: saved('A').name, plan: saved('A').plan } }));
+  expect(store.planConflict).toBe(true);
+  expect(store.planName).toBe('My work');
+  store.copyConflict();
+  expect(store.savedPlanId).toBeNull();
+  expect(store.planName).toBe('My work');
+  expect(store.planConflict).toBe(false);
+  expect(store.hasDraft(f.root, f.projectLocator)).toBe(true);
+});
