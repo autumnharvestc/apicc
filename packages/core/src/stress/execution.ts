@@ -200,6 +200,8 @@ export interface StressRequestGateOptions {
   readonly authorizeRequest: (finalRequest: ExecutableRequest) => void | Promise<void>;
 }
 export interface StressRequestGate {
+  /** Apply only during guarded measurement and drain. Existing leases and cleanup stay independent. */
+  guardAdmissions?(signal: AbortSignal): () => void;
   /** Counts admitted requests, excluding queued clients and rate-limit waiters. */
   observeInFlight?(listener: (count: number) => void): () => void;
   enter(request: ExecutableRequest, signal: AbortSignal): Promise<() => void>;

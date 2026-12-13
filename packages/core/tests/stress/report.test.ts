@@ -9,6 +9,10 @@ describe("stress comparison and offline report", () => {
   it("includes the protection cause and observed thresholds in offline reports", () => {
     const run = report();
     Object.assign(run.load, { stopReason: "auto-stop", protection: { reason: "iteration-failure", observed: .75, limit: .3, samples: 20, consecutiveWindows: 2, elapsedMs: 5000 } });
+    expect(StressReportV2Schema.safeParse(run).success).toBe(false);
+    run.completeness.load = { complete: false, reasons: ["auto-stop"] };
+    Object.assign(run.verdict, { passed: false, status: "incomplete" });
+    expect(StressReportV2Schema.safeParse(run).success).toBe(true);
     const page = renderStressHtml(run);
     for (const fact of ["自动停发", "迭代失败率", "Iteration failure rate", "75%", "30%"]) expect(page).toContain(fact);
   });

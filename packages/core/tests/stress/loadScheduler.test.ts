@@ -413,6 +413,33 @@ describe("automatic load protection", () => {
     expect(report.iterations.aborted).toBe(0);
     expect(starts.at(-1)).toBeLessThan(4400);
   });
+  it("withdraws queued rate permits and later hops on protection, without cancelling teardown", async () => {
+    const admitted: number[] = [], closed: boolean[] = [];
+    const gate = createStressRequestGate({ clock, maxConcurrency: 2, maxRps: .5, authorizeRequest() {} });
+    const runner = deps(async () => ({
+      async execute(ctx) {
+        try {
+          const release = await gate.enter(request, ctx.signal);
+          admitted.push(clock.now()); release();
+          return { state: "failed" as const, durationMs: 1 };
+        } catch {
+          await expect(gate.beforeRedirect(request, ctx.signal)).rejects.toMatchObject({ name: "AbortError" });
+          return { state: "aborted" as const, durationMs: 1 };
+        }
+      },
+      async close(ctx) {
+        const release = await gate.enter(request, ctx.signal); release();
+        closed.push(ctx.allowNetworkCleanup);
+      },
+    }));
+    const promise = runStressSchedule(schedule({ load: { kind: "constant-vus", vus: 2 }, maxVus: 2, durationMs: 9000,
+      stopPolicy: { ...policy, minSamples: 1, consecutiveWindows: 1 } }), { ...runner, gate });
+    await vi.advanceTimersByTimeAsync(14000);
+    const result = await promise;
+    expect(result.load.stopReason).toBe("auto-stop");
+    expect(admitted).toHaveLength(1);
+    expect(closed).toEqual([true, true]);
+  });
   it("protects an overloaded arrival generator even without completed iterations", async () => {
     const runner = deps(async () => ({ async execute(ctx) {
       await clock.sleep(3100, ctx.signal);

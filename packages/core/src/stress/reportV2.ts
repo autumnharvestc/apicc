@@ -87,6 +87,10 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
   if (iterations.completed + iterations.aborted < iterations.started && (report.completeness.execution.complete || report.verdict.passed)) issue(["completeness", "execution"], "Complete execution requires a conclusion for every started iteration");
   if (report.requests.eligibleCompleted === 0 && (report.rps.availability !== "unavailable" || report.latency.availability !== "unavailable")) issue(["requests"], "No eligible requests requires unavailable request metrics");
   if (report.verdict.passed !== (report.verdict.status === "passed")) issue(["verdict"], "Verdict status and passed disagree");
+  const guarded = report.completeness.load.reasons.includes("auto-stop");
+  if ((report.load.stopReason === "auto-stop" || report.load.protection || guarded) &&
+      (!report.load.protection || !guarded || report.completeness.load.complete))
+    issue(["load", "protection"], "Automatic stop requires a trigger and incomplete load marked auto-stop");
   const incomplete = Object.values(report.completeness).some((part) => !part.complete);
   if (report.phases.some((phase) => phase.durationMs === null) && (report.completeness.metrics.complete || !report.completeness.metrics.reasons.includes("phase-window-missing"))) issue(["phases"], "Missing phase coverage requires phase-window-missing metrics reason");
   const lifecycleFailed = report.lifecycle.some((step) => step.state === "failed" || step.state === "aborted");

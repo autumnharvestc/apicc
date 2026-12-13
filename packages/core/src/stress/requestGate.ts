@@ -114,16 +114,24 @@ export function createStressRequestGateWithAdmission(options: StressRequestGateO
       try { fn(inFlight); } catch { observers.delete(fn); } // Observability must never strand an admission permit.
     }
   };
+  let protection: AbortSignal | undefined;
+  const guarded = (signal: AbortSignal) => protection ? AbortSignal.any([signal, protection]) : signal;
   const gate: StressRequestGate = {
+    guardAdmissions(signal) {
+      protection = signal;
+      return () => { if (protection === signal) protection = undefined; };
+    },
     observeInFlight(listener) {
       observers.add(listener);
       return () => { observers.delete(listener); };
     },
     async enter(request, signal) {
+      signal = guarded(signal);
       reserve();
       try {
         await authorize(request, signal);
         const release = await admission.enter(signal);
+        if (signal.aborted) { release(); throw abortError(); }
         let open = true;
         inFlight++; changed();
         return () => {
@@ -133,7 +141,12 @@ export function createStressRequestGateWithAdmission(options: StressRequestGateO
         };
       } finally { waiting--; }
     },
-    async beforeRedirect(request, signal) { reserve(); try { await authorize(request, signal); await admission.beforeHop(signal); } finally { waiting--; } },
+    async beforeRedirect(request, signal) {
+      signal = guarded(signal);
+      reserve();
+      try { await authorize(request, signal); await admission.beforeHop(signal); checkSignal(signal); }
+      finally { waiting--; }
+    },
     recordTarget: audit.recordTarget,
     audit: () => ({ ...audit.snapshot(), policyLimitedMs: admission.policyLimitedMs(), policyWaiting: admission.policyWaiting() }),
   };

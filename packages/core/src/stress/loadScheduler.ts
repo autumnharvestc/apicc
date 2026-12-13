@@ -141,6 +141,8 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
   const parts = segments(schedule), arrival = schedule.load.kind === "constant-arrival" || (schedule.load.kind === "stages" && schedule.load.executor === "arrival");
   const initial = parts[0]!.from;
   const arrivalPolicy = deps.arrivalPolicy ?? arrivalPolicyA;
+  let revokePermits: AbortController | undefined;
+  let detachGuard: (() => void) | undefined;
   const runWindow = async (warmup: boolean) => {
     changePhase(warmup ? "warmup" : "measurement");
     const begin = now(), duration = warmup ? schedule.warmupMs : schedule.durationMs ?? Infinity, end = begin + duration;
@@ -157,7 +159,11 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     if (!warmup) {
       measurementStart = begin - runStart;
       measurementDeadline = end;
-      if (schedule.stopPolicy) monitor = createStopMonitor(schedule.stopPolicy, begin);
+      if (schedule.stopPolicy) {
+        monitor = createStopMonitor(schedule.stopPolicy, begin);
+        revokePermits = new AbortController();
+        detachGuard = deps.gate.guardAdmissions?.(revokePermits.signal);
+      }
       policyWaitBase = deps.gate.audit?.().policyLimitedMs ?? 0;
       activity = createStressActivity(measurementStart, !!deps.gate.observeInFlight);
       stopObserving = deps.gate.observeInFlight?.(count => activity?.requests(offset(), count));
@@ -172,6 +178,9 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
           stopReason = "auto-stop";
           mark("load", "auto-stop");
           if (protection.reason === "coordinator-cpu") mark("load", "resource-saturated");
+          // Normal duration/iteration limits still allow started workflows to drain.
+          // A protection trip also withdraws queued requests and future hops.
+          revokePermits?.abort();
           admissionController.abort();
           break;
         }
@@ -284,6 +293,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     if (pendingVuSetupStart !== null) addWindow({ phase: "vu-setup", stageId: null, startOffsetMs: pendingVuSetupStart, endOffsetMs: offset() });
     // Never advertise finished while an uncooperative execution/close still owns resources.
     while (active.size) await wait();
+    detachGuard?.();
     stopObserving?.();
     changePhase("vu-teardown"); const begin = offset();
     for (const vu of vus) { try { await vu.session.close({ reason: stopReason, signal: controller.signal, allowNetworkCleanup: !controller.signal.aborted && !deps.signal.aborted }); }
