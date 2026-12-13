@@ -212,8 +212,8 @@ export function createPreparedStressHost(prepared: PreparedStressExecution, deps
         const scenarios = compiled.plan.scenarios;
         if (!scenarios) sessions.push(createSession(compiled.plan.target, inputs, owner));
         else for (const { target } of scenarios) {
-          // Reuse the VU's connection pool, but isolate cookies and script state.
-          const httpSession = createHttpSession();
+          // Inherit login cookies once, then isolate each scenario's cookies and script state.
+          const httpSession = setup ? await owner.httpSession.fork() : createHttpSession();
           jars.push(httpSession);
           const values = target.kind === "workflow" ? StringRecordSchema(JsonValueSchema).parse(target.inputs ?? {}) : {};
           sessions.push(createSession(target, values, { client: owner.client, httpSession }));

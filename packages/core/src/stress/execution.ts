@@ -112,6 +112,14 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
   const snapshotPolicy = snapshot.project.stressPolicy;
   const policy = normalizeStressPolicy({ ...snapshotPolicy, trustedOrigins: [...(snapshotPolicy.trustedOrigins ?? [])], deniedOrigins: [...(snapshotPolicy.deniedOrigins ?? [])] });
   const defaultConcurrency = Math.min(1000, plan.maxVus * rootParallelism);
+  if (plan.partition) {
+    const {index, count} = plan.partition;
+    const share = (limit: number) => Math.floor(limit / count) + Number(index < Math.floor(limit) % count);
+    if (!plan.maxRequestConcurrency || !plan.maxRps || plan.maxRps < 1
+        || plan.maxRequestConcurrency > share(policy.maxConcurrency ?? 1000)
+        || policy.maxRps !== undefined && plan.maxRps > share(policy.maxRps))
+      throw new Error("Stress partition exceeds its share of project policy");
+  }
   if (plan.maxRequestConcurrency !== undefined && policy.maxConcurrency !== undefined && plan.maxRequestConcurrency > policy.maxConcurrency) throw new Error("Stress request concurrency exceeds project policy");
   if (plan.maxRps !== undefined && policy.maxRps !== undefined && plan.maxRps > policy.maxRps) throw new Error("Stress maxRps exceeds project policy");
   for (const target of targets) for (const selection of target.requests) {

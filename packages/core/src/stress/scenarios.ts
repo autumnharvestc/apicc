@@ -2,6 +2,10 @@ import type { DeepReadonly } from "../assets/snapshot.js";
 import type { StressTarget } from "./plan.js";
 
 type Weights = readonly { readonly weight: number }[];
+function gcd(a: number, b: number): number {
+  while (b) [a, b] = [b, a % b];
+  return a;
+}
 const cycles = new WeakMap<Weights, number[]>();
 
 /** Smooth weighted round robin. One bounded cycle per immutable plan. The
@@ -13,13 +17,14 @@ export function stressScenarioIndex(scenarios: Weights, iterationId: string, par
   if (!cycle) {
     if (scenarios.length < 2 || scenarios.length > 16 || scenarios.some(s => !Number.isInteger(s.weight) || s.weight < 1 || s.weight > 100))
       throw new Error("Invalid stress scenario weights");
-    const total = scenarios.reduce((sum, s) => sum + s.weight, 0);
+    const divisor = scenarios.map(s => s.weight).reduce(gcd);
+    const total = scenarios.reduce((sum, s) => sum + s.weight / divisor, 0);
     const credit = scenarios.map(() => 0);
     cycle = [];
     for (let slot = 0; slot < total; slot++) {
       let best = 0;
       for (const [i, scenario] of scenarios.entries()) {
-        credit[i] = credit[i]! + scenario.weight;
+        credit[i] = credit[i]! + scenario.weight / divisor;
         if (credit[i]! > credit[best]!) best = i;
       }
       credit[best] = credit[best]! - total;
@@ -29,7 +34,13 @@ export function stressScenarioIndex(scenarios: Weights, iterationId: string, par
   }
   // Reduce before multiplying to avoid overflow near MAX_SAFE_INTEGER.
   const slot = (ordinal - 1) % cycle.length;
-  return cycle[partition ? (slot * partition.count + partition.index) % cycle.length : slot]!;
+  if (!partition) return cycle[slot]!;
+  // A fixed stride alone pins each machine to one residue class when the
+  // worker count and cycle length have common factors. Rotate lanes after
+  // each such subcycle. Every host then covers the full mix even at different speeds.
+  const a = gcd(cycle.length, partition.count);
+  const lane = (partition.index + Math.floor(slot / (cycle.length / a))) % partition.count;
+  return cycle[(slot * partition.count + lane) % cycle.length]!;
 }
 
 export function sameStressTarget(left: DeepReadonly<StressTarget>, right: DeepReadonly<StressTarget>): boolean {

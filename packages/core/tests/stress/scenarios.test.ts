@@ -32,6 +32,14 @@ describe("weighted scenarios", () => {
     expect(StressPlanSchema.safeParse({ ...plan, lifecycle: { setup: { workflowId: "x", outputs: { a: "b" } } } }).success).toBe(false);
     expect(() => compileStressPlan(createProjectSnapshot(createContractExecutionProject("http://127.0.0.1")), plan)).toThrow();
   });
+  it("does not pin a periodic mix to agents with different speeds", () => {
+    for (const weight of [1, 50, 100]) for (const count of [2, 4, 6]) for (let index=0; index<count; index++) {
+      const weights=[{ weight },{ weight }];
+      const iterations = (index+1)*10;
+      const picks=Array.from({length:iterations},(_,i)=>stressScenarioIndex(weights,String(i+1),{index,count}));
+      expect(picks.filter(i=>i===0)).toHaveLength(iterations/2);
+    }
+  });
   it("uses one smooth deterministic cycle for interleaved agent and worker launches", () => {
     const route = Array.from({ length: 8 }, (_, i) => stressScenarioIndex(plan.scenarios!, String(i + 1)));
     expect(route).toEqual([0, 0, 1, 0, 0, 0, 1, 0]);
@@ -39,7 +47,7 @@ describe("weighted scenarios", () => {
       { count: 3, index: i % 3 })).toBe(route[i]);
     expect(() => stressScenarioIndex(plan.scenarios!, "0")).toThrow();
   });
-  it("executes both targets through one gate, isolates cookies, and reconciles formal results", async () => {
+  it.each([true, false])("isolates cookies after optional setup and reconciles results, setup=%s", async (setup) => {
     const seen: string[] = [], admitted: string[] = [];
     const server = createServer((req, res) => {
       const path = req.url!.split("?")[0]!.slice(1);
@@ -56,8 +64,17 @@ describe("weighted scenarios", () => {
       payment.contract.request.path = "/pay"; project.collections[0]!.apis.push(payment);
       project.workflows = [WorkflowSchema.parse({ id: "pay", name: "Pay", executionVersion: 2, status: "enabled",
         nodes: [{ id: "http", kind: "request", apiId: payment.contract.id, caseId: ids.case }] })];
-      const snapshot = createProjectSnapshot(project), compiled = compileStressPlan(snapshot, plan);
-      expect(compiled.targets).toHaveLength(2);
+      if (setup) {
+        const login = structuredClone(asset);
+        login.contract.id = "10000000-0000-4000-8000-000000000023";
+        login.contract.request.path = "/login";
+        project.collections[0]!.apis.push(login);
+        project.workflows.push(WorkflowSchema.parse({ id: "login", name: "Login", executionVersion: 2, status: "enabled",
+          nodes: [{ id: "login", kind: "request", apiId: login.contract.id, caseId: ids.case }] }));
+      }
+      const snapshot = createProjectSnapshot(project), compiled = compileStressPlan(snapshot,
+        setup ? { ...plan, lifecycle: { vuSetup: { workflowId: "login" } } } : plan);
+      expect(compiled.targets).toHaveLength(setup ? 3 : 2);
       const preparedTestData = await prepareTestData(snapshot, compiled.targets.flatMap(t => [...t.dataSelections]), { workspaceRoot: process.cwd() });
       const prepared = bindPreparedStressExecution(compiled, { snapshot, preparedTestData, credentialBindings: { versions: {}, resolve() { throw new Error("unused"); } } });
       const evidence = createExecutionEvidenceCollector({ projectId: ids.project, definitionRevision: snapshot.definitionRevision }, [], { maxSamples: 20 });
@@ -66,8 +83,10 @@ describe("weighted scenarios", () => {
       const host = createPreparedStressHost(prepared, { registry: createDefaultRegistry(), evidence });
       const report = await runStressPlan(prepared, { ...host, runId: "mixed", clock, gate, evidence,
         metrics: createStressAccumulator(compiled.metricPlan, "mixed"), signal: new AbortController().signal });
-      expect(admitted).toHaveLength(8);
-      expect(seen).toEqual(["query ", "query last=query", "pay ", "query last=query", "query last=query", "query last=query", "pay last=pay", "query last=query"]);
+      expect(admitted).toHaveLength(setup ? 9 : 8);
+      if (setup) expect(seen.shift()).toBe("login ");
+      const initialCookie = setup ? "last=login" : "";
+      expect(seen).toEqual(["query " + initialCookie, "query last=query", "pay " + initialCookie, "query last=query", "query last=query", "query last=query", "pay last=pay", "query last=query"]);
       expect(report.scenarios).toMatchObject([{ name: first.name, started: 6, passed: 6, failed: 0, latency: { availability: "available" } },
         { name: second.name, started: 2, passed: 0, failed: 2, latency: { availability: "available" } }]);
       expect(report.verdict.status).toBe("failed");

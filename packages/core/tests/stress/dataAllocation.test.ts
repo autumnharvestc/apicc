@@ -102,7 +102,7 @@ describe("dataset admission in planned stress runs", () => {
   });
   it("cycles within each agent's slice even for uneven datasets", async () => {
     const runs = await Promise.all([0, 1].map(index => execute({
-      partition: { id: datasetId, index, count: 2 }, dataAllocation: { ...global, exhaustion: "cycle" },
+      maxRequestConcurrency: 1, maxRps: 1, partition: { id: datasetId, index, count: 2 }, dataAllocation: { ...global, exhaustion: "cycle" },
     }, ["a", "b", "c", "d", "e"])));
     expect(runs.map(r => r.seen.map(s => s[1]).sort())).toEqual([["a","a","c","c","e","e"], ["b","b","b","d","d","d"]]);
   });
