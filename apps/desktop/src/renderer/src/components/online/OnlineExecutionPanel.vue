@@ -144,6 +144,8 @@ const recordedAgent = computed(() => {
 });
 const requestFact = computed(() => {
   if (report.value?.executionFact) return label(report.value.executionFact);
+  if (!report.value && fullSelected.value?.reportState === "archived" && fullSelected.value.task.target.kind === "stress")
+    return locale.value.startsWith("en") ? "Open report for details" : "查看报告了解详情";
   const value = output.value;
   if (!value) return msg("notRecorded");
   if (value.kind === "stress-failure") return label(value.started ? "started" : "not-started");

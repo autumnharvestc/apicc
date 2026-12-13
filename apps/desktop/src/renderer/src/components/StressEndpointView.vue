@@ -7,6 +7,14 @@ import { presentEndpoints } from "@apicc/core/stress/html";
 const props = defineProps<{ rows: StressReportV2["endpoints"]; code: (key: string) => string }>();
 const { locale } = useI18n();
 const view = computed(() => presentEndpoints(props.rows, (zh, en) => locale.value.startsWith("zh") ? zh : en, props.code));
+const collisions = computed(() => {
+  const seen = new Set<string>(), names = new Set<string>();
+  for (const row of view.value.items) {
+    if (seen.has(row.name)) names.add(row.name);
+    seen.add(row.name);
+  }
+  return names;
+});
 const breakdowns = computed(() => view.value.items.filter(item => item.warning || item.errors.length));
 </script>
 
@@ -21,17 +29,19 @@ const breakdowns = computed(() => view.value.items.filter(item => item.warning |
           <thead><tr><th v-for="header in view.headers" :key="header" scope="col">{{ header }}</th></tr></thead>
           <tbody>
             <tr v-for="(item, index) in view.items" :key="index">
-              <th scope="row">{{ item.name }}<small v-if="item.identity">{{ item.identity }}</small></th>
+              <th scope="row" :title="item.identity || undefined">
+                {{ item.name }}<small v-if="item.identity && collisions.has(item.name)">{{ item.identity }}</small>
+              </th>
               <td v-for="(value, i) in item.metrics" :key="i">{{ value }}</td>
             </tr>
           </tbody>
         </table>
       </div>
       <details v-for="(item, index) in breakdowns" :key="index" data-testid="endpoint-errors">
-        <summary>
+        <summary :title="item.identity || undefined">
           {{ view.details }} · {{ item.name }}
           <span v-if="item.errors.length">{{ item.errors[0]![0] }} · {{ item.errors[0]![1] }}</span>
-          <small v-if="item.identity">{{ item.identity }}</small>
+          <small v-if="item.identity && collisions.has(item.name)">{{ item.identity }}</small>
           <small v-if="item.warning">{{ item.warning }}</small>
         </summary>
         <div v-if="item.errors.length" class="scroll" tabindex="0" :aria-label="view.details + ' · ' + item.name">

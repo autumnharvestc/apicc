@@ -37,6 +37,8 @@ describe('P3b stress presentation', () => {
     const view = mount(StressReportView, { props: { report }, global: { plugins: [i18n] } });
     const section = view.get('[data-testid="stress-endpoints"]');
     expect(section.text()).toContain("支付 <order>");
+    expect(section.get('tbody th').attributes("title")).toContain("cart / pay");
+    expect(section.get('tbody th').text()).toBe("支付 <order>");
     expect(section.findAll("tbody tr")[0]!.findAll("td").map(cell => cell.text())).toEqual(["6", "6", "6", "7", "10 ms", "10 ms", "10 ms"]);
     const details = section.get('[data-testid="endpoint-errors"]');
     expect(details.get("summary").text()).toContain("503");

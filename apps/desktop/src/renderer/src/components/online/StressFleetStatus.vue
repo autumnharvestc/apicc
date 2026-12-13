@@ -75,6 +75,14 @@ watch([statusChanges,()=>props.job.jobId,()=>props.job.state,()=>isFullOnlineJob
 header,.agents{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header strong{margin-right:auto}
 .metrics { display:flex; flex-wrap:wrap; gap:4px 14px; font-variant-numeric:tabular-nums }
 .metrics span { max-width:100% }
+button {
+  font:inherit; color:var(--text); background:var(--control-bg); border:1px solid var(--border);
+  border-radius:var(--radius-sm, 6px); box-shadow:var(--shadow-xs); min-height:28px; padding:4px 10px; cursor:pointer;
+}
+button:hover:not(:disabled), button[aria-current=true] { color:var(--accent); border-color:var(--accent-border); background:var(--accent-weak) }
+button:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+button:disabled { cursor:default; opacity:.55 }
+button.btn-danger { color:var(--fail); border-color:var(--fail-border); background:var(--fail-weak) }
 button.agent { height:auto; min-height:30px; max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:start }
-button[aria-current=true] { color:var(--accent); border-color:currentColor }
+button[aria-current=true] { border-color:currentColor }
 </style>

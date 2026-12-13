@@ -52,8 +52,8 @@ const reservations = computed(() => ([
     <div class="exec-facts">
       <p>{{ t('stressPresentation.location') }}: <strong>{{ t(execution.location === 'local' ? 'onlineExecution.local' : 'onlineExecution.agent') }}</strong></p>
       <p>{{ t('stressPresentation.executor') }}: <strong>{{ execution.executorName || execution.executorId }}</strong></p>
-      <p>{{ t('stressPresentation.workers') }}: <strong>{{ execution.workerCount }} worker</strong></p>
-      <p>{{ t('stressPresentation.processBudget') }}: <strong>{{ execution.processBudget }} {{ t('stressPresentation.processUnit') }}</strong></p>
+      <p>{{ t('stressPresentation.workers') }}: <strong>{{ execution.workerCount }} {{ locale.startsWith("en") && execution.workerCount !== 1 ? "workers" : "worker" }}</strong></p>
+      <p>{{ t('stressPresentation.processBudget') }}: <strong>{{ execution.processBudget }} {{ locale.startsWith('en') && execution.processBudget === 1 ? 'execution process' : t('stressPresentation.processUnit') }}</strong></p>
     </div>
     <p class="exec-observation">{{ stressProcessObservationText(execution.processObservation, locale) }}</p>
     <p class="exec-note"><InfoCircleOutlined class="note-icon" />{{ t('stressPresentation.recordedSources') }}</p>
@@ -76,8 +76,8 @@ const reservations = computed(() => ([
             <td>{{ row.jobs }}</td>
             <td>{{ row.processes }}</td>
             <td>{{ row.vus }} VU</td>
-            <td>{{ row.requestConcurrency }} {{ t('stressPresentation.requestUnit') }}</td>
-            <td>{{ row.maxRps }} {{ t('stressPresentation.rpsUnit') }}</td>
+            <td>{{ row.requestConcurrency }} {{ locale.startsWith('en') && row.requestConcurrency === 1 ? 'request' : t('stressPresentation.requestUnit') }}</td>
+            <td>{{ row.maxRps }} {{ locale.startsWith('en') && row.maxRps === 1 ? 'request/s' : t('stressPresentation.rpsUnit') }}</td>
             <td>{{ row.memoryMib }} MiB</td>
           </tr>
         </tbody>
