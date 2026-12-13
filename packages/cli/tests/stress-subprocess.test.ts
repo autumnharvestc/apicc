@@ -289,6 +289,7 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
       const result = await spawnCli(["run-stress-plan", `groups/${GROUP_ID}/projects/${PROJECT_ID}`, "--plan", planFile, "--shards", String(shards), "--runs-dir", dir, "--html", htmlFile, ...(baselineFile ? ["--baseline", baselineFile] : [])], root);
       expect(result.code, result.stderr).toBe(0);
       const report = readLastReport(dir);
+      expect(report.targetLabel).toBe("api / ok / passes");
       expect(report.formatVersion).toBe(2); expect(report.iterations).toMatchObject({ planned: 3, started: 3, completed: 3, dropped: 0 });
       // Both workers share the coordinator's single request permit.
       expect(report.load).toMatchObject({ peakActiveVus: 2, peakInFlightRequests: 1, stopReason: "iteration-budget" });
@@ -318,7 +319,7 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
       }
       baselineFile = join(dir, readdirSync(dir).find((f) => f.endsWith(".json"))!);
     }
-  });
+  }, 20_000); // Two CLI bootstraps, worker startup, HTML generation and comparison on Windows.
   it("成功合并：--shards 2 → exit 0，total=8、distributed.shards=2、perShard 各 4，p50 落在 [min,max]", async () => {
     const root = await makeWorkspace("ok");
     const runsDir = join(root, ".apicc", "runs");
