@@ -22,6 +22,12 @@ const lifecycleFields = { workflowId: name, inputs: inputs.optional() };
 const setup = z.object({ ...lifecycleFields, outputs: StringRecordSchema(name).optional() }).strict();
 const teardown = z.object(lifecycleFields).strict();
 export const StressLifecycleSchema = z.object({ setup: setup.optional(), vuSetup: setup.optional(), vuTeardown: teardown.optional(), teardown: teardown.optional() }).strict();
+const rateLimit = z.number().finite().min(0).max(1);
+export const StressStopPolicySchema = z.object({
+  windowSeconds: count.max(300), consecutiveWindows: count.max(30), minSamples: count.max(1_000_000),
+  maxFailureRate: rateLimit.optional(), maxP95Ms: z.number().finite().positive().max(604800000).optional(),
+  maxDropRate: rateLimit.optional(), maxCpuPercent: z.number().finite().positive().max(10000).optional(),
+}).strict();
 export const StressPlanWireSchema = z.object({
   formatVersion: z.literal(1), target: StressTargetSchema, load: StressLoadSchema,
   maxVus: count.max(1000).default(1),
@@ -32,11 +38,17 @@ export const StressPlanWireSchema = z.object({
   environmentId: name.optional(), connectionMode: z.enum(["pooled", "fresh"]).default("pooled"),
   thresholds: z.object({ maxErrorRate: z.number().finite().min(0).max(1).optional(),
     maxAssertionFailureRate: z.number().finite().min(0).max(1).optional(), maxP95Ms: nonnegative.optional(), minRps: nonnegative.optional() }).strict().optional(),
+  stopPolicy: StressStopPolicySchema.optional(),
   lifecycle: StressLifecycleSchema.optional(), dataPolicy: z.enum(["vu-round-robin", "node-selection"]).optional(),
 }).strict();
 export const StressPlanSchema = StressPlanWireSchema.superRefine((plan, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
   const load = plan.load;
+  const policy = plan.stopPolicy;
+  if (policy && [policy.maxFailureRate, policy.maxP95Ms, policy.maxDropRate, policy.maxCpuPercent].every(v => v === undefined))
+    issue(["stopPolicy"], "Choose at least one automatic stop rule");
+  if (policy?.maxDropRate !== undefined && (load.kind === "constant-vus" || (load.kind === "stages" && load.executor === "vus")))
+    issue(["stopPolicy", "maxDropRate"], "Dropped slots apply only to arrival loads");
   if (load.kind === "stages") {
     if (plan.termination.durationMs !== undefined) issue(["termination", "durationMs"], "Stage durations are the only duration source");
     if (load.stages.reduce((sum, stage) => sum + stage.durationMs, 0) > 604800000) issue(["load", "stages"], "Measurement duration exceeds seven days");
@@ -88,6 +100,7 @@ export interface StressMetricPlan {
   readonly memory: { readonly maxNumericBytes: number };
 }
 export interface StressSchedule {
+  readonly stopPolicy?: DeepReadonly<StressPlan["stopPolicy"]>;
   readonly load: DeepReadonly<StressLoad>;
   readonly durationMs: number | null; readonly maxIterations: number | null; readonly maxVus: number;
   readonly warmupMs: number; readonly thinkTimeMs: number; readonly pacingMs: number; readonly gracefulStopMs: number;

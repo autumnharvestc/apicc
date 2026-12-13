@@ -35,7 +35,7 @@ const codes: Record<string, readonly [string, string]> = {
   setup: ["运行准备", "Run setup"], "vu-setup": ["VU 准备", "VU setup"], vuSetup: ["VU 准备", "VU setup"], warmup: ["预热", "Warmup"], measurement: ["正式测量", "Measurement"],
   drain: ["排空在途执行", "Drain in-flight execution"], "vu-teardown": ["VU 收尾", "VU teardown"], vuTeardown: ["VU 收尾", "VU teardown"], teardown: ["运行收尾", "Run teardown"],
   execution: ["执行", "Execution"], metrics: ["指标", "Metrics"], load: ["负载", "Load"],
-  cancelled: ["用户取消", "Cancelled"], "drain-timeout": ["排空超时", "Drain timeout"], "warmup-drain-timeout": ["预热排空超时", "Warmup drain timeout"],
+  "auto-stop": ["保护性停发", "Automatic stop"], cancelled: ["用户取消", "Cancelled"], "drain-timeout": ["排空超时", "Drain timeout"], "warmup-drain-timeout": ["预热排空超时", "Warmup drain timeout"],
   "setup-failed": ["运行准备失败", "Run setup failed"], "vu-setup-failed": ["VU 准备失败", "VU setup failed"], "teardown-failed": ["运行收尾失败", "Run teardown failed"], "vu-teardown-failed": ["VU 收尾失败", "VU teardown failed"],
   "worker-missing": ["缺少工作进程", "Worker missing"], "worker-failed": ["工作进程失败", "Worker failed"], "worker-incompatible": ["工作进程不兼容", "Worker incompatible"],
   "snapshot-missing": ["缺少最终快照", "Final snapshot missing"], "snapshot-duplicate": ["重复快照", "Duplicate snapshot"], "snapshot-invalid": ["快照无效", "Invalid snapshot"],

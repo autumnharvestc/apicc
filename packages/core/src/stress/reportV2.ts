@@ -7,7 +7,7 @@ const ms = z.number().finite().nonnegative();
 export const StressPhaseSchema = z.enum(["setup", "vu-setup", "warmup", "measurement", "drain", "vu-teardown", "teardown"]);
 export const StressUnavailableReasonSchema = z.enum(["no-data", "incomplete", "budget-exhausted", "overflow", "unaligned", "not-collected", "legacy"]);
 export const StressCompletenessReasonSchema = z.enum([
-  "cancelled", "drain-timeout", "warmup-drain-timeout", "setup-failed", "vu-setup-failed", "teardown-failed", "vu-teardown-failed",
+  "auto-stop", "cancelled", "drain-timeout", "warmup-drain-timeout", "setup-failed", "vu-setup-failed", "teardown-failed", "vu-teardown-failed",
   "worker-missing", "worker-failed", "worker-incompatible", "snapshot-missing", "snapshot-duplicate", "snapshot-invalid",
   "metrics-budget-exhausted", "histogram-overflow", "timeline-unaligned", "phase-window-missing", "dropped", "no-data", "policy-limited", "resource-saturated", "execution-failed",
 ]);
@@ -48,8 +48,12 @@ export const StressNodeSummarySchema = z.object({ key: z.string(), workflowId: z
 export const StressLoadSummarySchema = z.object({
   ...measuredConcurrency,
   trial: z.literal(true).optional(),
+  protection: z.object({
+    reason: z.enum(["iteration-failure", "iteration-p95", "dropped", "coordinator-cpu"]),
+    limit: ms, observed: ms, samples: count, consecutiveWindows: count.min(1), elapsedMs: ms,
+  }).strict().optional(),
   launchStopReason: z.enum(["duration", "iteration-budget"]).optional(),
-  stopReason: z.enum(["duration", "iteration-budget", "user", "root-abort", "drain-timeout", "setup-failed", "execution-failed"]).optional(),
+  stopReason: z.enum(["duration", "iteration-budget", "auto-stop", "user", "root-abort", "drain-timeout", "setup-failed", "execution-failed"]).optional(),
   plannedDurationMs: ms.nullable(), measurementDurationMs: ms, drainDurationMs: ms,
   policyLimitedMs: ms, saturated: z.boolean(), maxVus: count.min(1), maxRequestConcurrency: count.min(1),
   targetArrivalRate: StressNumericMetricSchema.optional(), actualStartRate: StressNumericMetricSchema.optional(),

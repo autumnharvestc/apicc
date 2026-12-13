@@ -100,7 +100,7 @@ export function renderStressHtml(report: ReadableStressReport, comparison?: Stre
   if (v2) {
     const load = report.load;
     const reasons = {
-      "iteration-budget": t("达到迭代上限", "Iteration limit reached"), duration: t("达到计划时长", "Duration reached"),
+      "auto-stop": t("保护性停发", "Automatic stop"), "iteration-budget": t("达到迭代上限", "Iteration limit reached"), duration: t("达到计划时长", "Duration reached"),
       user: t("手动停止", "Stopped by user"), "root-abort": t("任务取消", "Cancelled"),
       "drain-timeout": t("排空超时", "Drain timeout"), "setup-failed": t("准备失败", "Setup failed"),
       "execution-failed": t("执行失败", "Execution failed"),
@@ -114,6 +114,30 @@ export function renderStressHtml(report: ReadableStressReport, comparison?: Stre
       [t("活跃用户峰值", "Peak active VUs"), load.peakActiveVus === undefined ? notCollected() : String(load.peakActiveVus)],
       [t("在途请求峰值", "Peak in-flight requests"), load.peakInFlightRequests === undefined ? notCollected() : String(load.peakInFlightRequests)],
     ]) + (early ? note("迭代上限触发，发压提前结束，未覆盖完整计划时长。", "The iteration limit ended the run early. The planned duration was not covered.") : ""));
+    const policy = report.plan.stopPolicy, hit = load.protection;
+    if (policy || hit) {
+      const rows: string[][] = [];
+      if (policy) {
+        rows.push([t("观察窗口", "Window"), ms(policy.windowSeconds * 1000)],
+          [t("每窗最少样本", "Minimum samples per window"), num(policy.minSamples)]);
+        if (policy.maxFailureRate !== undefined) rows.push([t("迭代失败率上限", "Iteration failure rate limit"), percent(policy.maxFailureRate)]);
+        if (policy.maxP95Ms !== undefined) rows.push([t("迭代 P95 上限", "Iteration P95 limit"), ms(policy.maxP95Ms)]);
+        if (policy.maxDropRate !== undefined) rows.push([t("到达丢弃率上限", "Dropped slot rate limit"), percent(policy.maxDropRate)]);
+        if (policy.maxCpuPercent !== undefined) rows.push([t("协调进程 CPU 上限", "Coordinator CPU limit"), num(policy.maxCpuPercent) + "%"]);
+      }
+      rows.push([t("连续窗口数", "Consecutive windows"), num((hit ?? policy)!.consecutiveWindows)]);
+      if (hit) {
+        const causes = { "iteration-failure": t("迭代失败率", "Iteration failure rate"), "iteration-p95": t("迭代 P95", "Iteration P95"),
+          "dropped": t("到达丢弃率", "Dropped slot rate"), "coordinator-cpu": t("协调进程 CPU", "Coordinator CPU") };
+        const cpu = hit.reason === "coordinator-cpu", latency = hit.reason === "iteration-p95";
+        rows.push([t("触发条件", "Trigger"), causes[hit.reason]],
+          [t("阈值", "Limit"), cpu ? num(hit.limit) + "%" : latency ? ms(hit.limit) : percent(hit.limit)],
+          [latency ? t("超时长占比", "Share over latency limit") : t("最后窗口实测", "Last observed window"), cpu ? num(hit.observed) + "%" : percent(hit.observed)],
+          [t("最后窗口时长", "Last window duration"), ms(hit.elapsedMs)]);
+        if (!cpu) rows.push([t("最后窗口样本数", "Last window samples"), num(hit.samples)]);
+      }
+      add("protection", "自动停发", "Automatic stop", pair(rows));
+    }
     const notices = stressArrivalWindowNotices(report);
     if (notices.length) add("arrival", "到达率窗口资格", "Arrival window qualification", notices.map(n => `<p>${t(n.code === "quantization" ? "计划槽少于20个，量化/样本不足；本窗口不能验证5%的启动率精度。" : "窗口不完整、已丢弃或饱和；本窗口不能验证5%的启动率精度。", n.message)}</p>`).join(""));
   }

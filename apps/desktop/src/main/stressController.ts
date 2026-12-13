@@ -263,7 +263,7 @@ export function createStressControllerWithHost(
     if (input.previewRevision && session.revision !== input.previewRevision) throw new Error("run-launch-preview-changed");
     const projectLocator = structuredClone(input.projectLocator), plan = StressPlanSchema.parse(input.plan), confirmedTargetOrigins = [...(input.confirmedTargetOrigins ?? [])];
     if (input.trial && (plan.load.kind !== "constant-vus" || plan.load.vus !== 1 || plan.maxVus !== 1
-      || plan.termination.maxIterations !== 1 || plan.termination.durationMs != null || plan.warmupMs || plan.thresholds)) {
+      || plan.termination.maxIterations !== 1 || plan.termination.durationMs != null || plan.warmupMs || plan.thinkTimeMs || plan.pacingMs || plan.thresholds || plan.stopPolicy)) {
       throw new Error("单次试跑仅支持一个用户、一次迭代且不含预热与阈值。");
     }
     const located = session.locateProject(projectLocator); if (!located || !session.root) throw new Error("未找到压测项目");

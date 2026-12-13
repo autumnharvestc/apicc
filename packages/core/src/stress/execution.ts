@@ -130,6 +130,7 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
     ...budgets,
   };
   const schedule: StressSchedule = {
+    ...(plan.stopPolicy && { stopPolicy: plan.stopPolicy }),
     load: plan.load, durationMs: plan.load.kind === "stages" ? plan.load.stages.reduce((sum, stage) => sum + stage.durationMs, 0) : plan.termination.durationMs ?? null,
     maxIterations: plan.termination.maxIterations ?? null, maxVus: plan.maxVus,
     warmupMs: plan.warmupMs, thinkTimeMs: plan.thinkTimeMs, pacingMs: plan.pacingMs, gracefulStopMs: plan.gracefulStopMs, metricPlan,
@@ -188,7 +189,7 @@ export type StressMetricEvent = StressMetricEventIdentity & (
   | { readonly kind: "iteration"; readonly started: number; readonly passed: number; readonly failed: number; readonly aborted: number; readonly dropped: number;
       readonly durationMs: number | null; readonly startDelayMs: number | null }
 );
-export type StressStopReason = "duration" | "iteration-budget" | "user" | "root-abort" | "drain-timeout" | "setup-failed" | "execution-failed";
+export type StressStopReason = "duration" | "iteration-budget" | "auto-stop" | "user" | "root-abort" | "drain-timeout" | "setup-failed" | "execution-failed";
 export interface StressVuSession {
   execute(context: StressIterationContext): Promise<StressIterationResult>;
   close(options: { readonly reason: StressStopReason; readonly signal: AbortSignal; readonly allowNetworkCleanup: boolean }): Promise<void>;

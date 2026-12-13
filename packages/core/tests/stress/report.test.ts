@@ -6,6 +6,12 @@ import { compareStressReports } from "../../src/stress/compare.js";
 import { renderStressHtml } from "../../src/stress/html.js";
 
 describe("stress comparison and offline report", () => {
+  it("includes the protection cause and observed thresholds in offline reports", () => {
+    const run = report();
+    Object.assign(run.load, { stopReason: "auto-stop", protection: { reason: "iteration-failure", observed: .75, limit: .3, samples: 20, consecutiveWindows: 2, elapsedMs: 5000 } });
+    const page = renderStressHtml(run);
+    for (const fact of ["自动停发", "迭代失败率", "Iteration failure rate", "75%", "30%"]) expect(page).toContain(fact);
+  });
   it("marks a trial in offline output and excludes it from an ordinary regression comparison", () => {
     const trial = report(), baseline = report();
     Object.assign(trial.load, { trial: true });

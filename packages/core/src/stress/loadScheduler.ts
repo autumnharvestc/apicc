@@ -5,6 +5,7 @@ import { JsonValueSchema, StringRecordSchema, type JsonValue } from "../contract
 import { StressMetricsError } from "./metrics.js";
 import { arrivalPolicyA, areaAt, type ArrivalSegment as Segment } from "./arrivalPolicy.js";
 
+import { createStopMonitor } from "./stopPolicy.js";
 import { createStressActivity } from "./activity.js";
 
 interface Vu { id: string; session: StressVuSession; busy: boolean; readyAt: number; stage: string | null; reports: Set<string> }
@@ -27,6 +28,8 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
   let measurementStart: number | null = null, launchEnd: number | null = null, measurementEnd: number | null = null;
   let launchStopReason: "duration" | "iteration-budget" | undefined;
   let activity: ReturnType<typeof createStressActivity> | undefined;
+  let monitor: ReturnType<typeof createStopMonitor> | undefined;
+  let protection: ReturnType<ReturnType<typeof createStopMonitor>["check"]>;
   let stopObserving: (() => void) | undefined;
   let acceptedAbortOffset: number | null = null;
   let planned = 0, started = 0, completed = 0, dropped = 0, iterationNumber = 0, fatal = false;
@@ -119,7 +122,10 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
         const result = await vu.session.execute(ctx);
         const state = result.state;
         observe({ kind: "iteration", ...observation(), stageId, vuId: vu.id, iterationId, started: 0, passed: state === "passed" ? 1 : 0, failed: state === "failed" ? 1 : 0, aborted: state === "aborted" ? 1 : 0, dropped: 0, durationMs: result.durationMs, startDelayMs: null });
-        if (sourcePhase === "measurement" && state !== "aborted") completed++;
+        if (sourcePhase === "measurement" && state !== "aborted") {
+          completed++;
+          if (phase === "measurement") monitor?.complete(state === "failed", result.durationMs);
+        }
       } catch {
         observe({ kind: "iteration", ...observation(), stageId, vuId: vu.id, iterationId, started: 0, passed: 0, failed: 0, aborted: 1, dropped: 0, durationMs: Math.max(0, now() - began), startDelayMs: null });
         if (!controller.signal.aborted) fail();
@@ -151,6 +157,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     if (!warmup) {
       measurementStart = begin - runStart;
       measurementDeadline = end;
+      if (schedule.stopPolicy) monitor = createStopMonitor(schedule.stopPolicy, begin);
       policyWaitBase = deps.gate.audit?.().policyLimitedMs ?? 0;
       activity = createStressActivity(measurementStart, !!deps.gate.observeInFlight);
       stopObserving = deps.gate.observeInFlight?.(count => activity?.requests(offset(), count));
@@ -161,6 +168,13 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
       while (!controller.signal.aborted && !fatal) {
         const current = now(), elapsed = current - begin;
         if (current >= end || budget <= 0) { if (!warmup) stopReason = budget <= 0 ? "iteration-budget" : "duration"; break; }
+        if (monitor && (protection = monitor.check(current, planned, dropped))) {
+          stopReason = "auto-stop";
+          mark("load", "auto-stop");
+          if (protection.reason === "coordinator-cpu") mark("load", "resource-saturated");
+          admissionController.abort();
+          break;
+        }
         const segment = loadParts.find((s) => elapsed < s.end) ?? loadParts.at(-1)!;
         let next = end;
         if (arrival) {
@@ -192,7 +206,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
           next = Math.min(next, begin + segment.end);
         }
         if (budget <= 0) { if (!warmup) stopReason = "iteration-budget"; break; }
-        await wait(next);
+        await wait(monitor ? Math.min(next, monitor.deadline) : next);
       }
     } finally { if (now() >= end || controller.signal.aborted) admissionController.abort(); controller.signal.removeEventListener("abort", onAbort); }
     const stoppedAt = Math.min(now(), end, acceptedAbortOffset === null ? Infinity : runStart + acceptedAbortOffset);
@@ -298,7 +312,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     w.phase === "measurement" || w.phase === "drain" ? { ...w, endOffsetMs: Math.min(w.endOffsetMs, cutoff) } : w);
   const summary = deps.metrics.finish({ activity: activity?.snapshot(), startedAt: measurementStart === null ? runWall : runWall + measurementStart, finishedAt: measurementEnd === null ? runWall + (cutoff ?? offset()) : runWall + measurementEnd,
     measurementStartOffsetMs: measurementStart, measurementEndOffsetMs: measurementEnd, stopReason, plannedIterations: planned, lifecycle, completeness, phaseWindows, thresholds: deps.execution?.thresholds, timelineUncertaintyMs: deps.timelineUncertaintyMs?.(),
-    load: { ...activity?.total, stopReason, ...(launchStopReason ? { launchStopReason } : {}), plannedDurationMs: schedule.durationMs, measurementDurationMs, drainDurationMs, policyLimitedMs: Math.max(0, policyWaitEnd - policyWaitBase), saturated: completeness.load.reasons.includes("resource-saturated"), maxVus: schedule.maxVus,
+    load: { ...activity?.total, stopReason, ...(protection ? { protection } : {}), ...(launchStopReason ? { launchStopReason } : {}), plannedDurationMs: schedule.durationMs, measurementDurationMs, drainDurationMs, policyLimitedMs: Math.max(0, policyWaitEnd - policyWaitBase), saturated: completeness.load.reasons.includes("resource-saturated"), maxVus: schedule.maxVus,
       maxRequestConcurrency: schedule.effective.maxRequestConcurrency, requestedMaxRequestConcurrency: schedule.requested.maxRequestConcurrency, requestedMaxRps: schedule.requested.maxRps, effectiveMaxRps: schedule.effective.maxRps,
       ...(arrival ? { targetArrivalRate: { availability: "available" as const, value: schedule.durationMs ? areaAt(parts, schedule.durationMs) / (schedule.durationMs / 1000) : initial }, actualStartRate: measurementDurationMs > 0 ? { availability: "available" as const, value: started * 1000 / measurementDurationMs } : { availability: "unavailable" as const, reason: "no-data" as const } } : {}) } });
   notify("finished", summary);

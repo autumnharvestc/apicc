@@ -21,7 +21,7 @@ export type StressRunConfig = z.infer<typeof StressRunConfigSchema>;
 export function validStressTrial(plan: z.infer<typeof StressPlanSchema>, workers: number): boolean {
   return workers === 1 && plan.load.kind === "constant-vus" && plan.load.vus === 1 && plan.maxVus === 1
     && plan.termination.maxIterations === 1 && plan.termination.durationMs === undefined
-    && !plan.warmupMs && !plan.thinkTimeMs && !plan.pacingMs && !plan.thresholds;
+    && !plan.warmupMs && !plan.thinkTimeMs && !plan.pacingMs && !plan.thresholds && !plan.stopPolicy;
 }
 export interface StressReservation { jobs: number; processes: number; vus: number; requestConcurrency: number; maxRps: number; metricMemoryBytes: number; }
 export interface StressAdmission {

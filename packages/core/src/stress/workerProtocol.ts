@@ -49,7 +49,7 @@ export const StressWorkerCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("start"), coordinatorNow: n, workerNow: n, uncertaintyMs: n, clockDomain: StressClockDomainSchema.optional() }).strict(),
   z.object({ type: z.literal("create"), vuId: id, inputs, runStart: n }).strict(),
   z.object({ type: z.literal("execute"), vuId: id, iterationId: id, stageId: z.string().nullable(), phase: StressPhaseSchema, scheduledOffsetMs: n }).strict(),
-  z.object({ type: z.literal("close"), vuId: id, reason: z.enum(["duration", "iteration-budget", "user", "root-abort", "drain-timeout", "setup-failed", "execution-failed"]), allowNetworkCleanup: z.boolean() }).strict(),
+  z.object({ type: z.literal("close"), vuId: id, reason: z.enum(["duration", "iteration-budget", "auto-stop", "user", "root-abort", "drain-timeout", "setup-failed", "execution-failed"]), allowNetworkCleanup: z.boolean() }).strict(),
   z.object({ type: z.literal("phase-at"), vuId: id, iterationId: id.nullable(), stageId: z.string().nullable(), atMs: n }).strict(),
   z.object({ type: z.literal("request-permit"), vuId: id, iterationId: id.nullable(), requestId: id, redirect: z.boolean(), request }).strict(),
   z.object({ type: z.literal("release"), vuId: id, requestId: id, leaseId: id }).strict(),

@@ -391,3 +391,35 @@ describe("actual request gate", () => {
     const next = await gate.enter(request, new AbortController().signal); next();
   });
 });
+
+describe("automatic load protection", () => {
+  const policy = { windowSeconds: 1, consecutiveWindows: 2, minSamples: 4, maxFailureRate: .5 };
+  it("requires consecutive measured windows, ignores warmup and drains the last in-flight iteration", async () => {
+    const starts: number[] = [];
+    const runner = deps(async () => ({
+      async execute(ctx) {
+        starts.push(clock.now());
+        await clock.sleep(70, ctx.signal);
+        return { state: "failed" as const, durationMs: 70 };
+      }, async close() {},
+    }));
+    const promise = runStressSchedule(schedule({ stopPolicy: policy, load: { kind: "constant-vus", vus: 1 },
+      warmupMs: 2200, durationMs: 7000 }), runner);
+    await vi.advanceTimersByTimeAsync(10000);
+    const report = await promise;
+    expect(report.load).toMatchObject({ stopReason: "auto-stop", measurementDurationMs: 2000,
+      protection: { reason: "iteration-failure", limit: .5, observed: 1, consecutiveWindows: 2 } });
+    expect(report.completeness.load.complete).toBe(false);
+    expect(report.iterations.aborted).toBe(0);
+    expect(starts.at(-1)).toBeLessThan(4400);
+  });
+  it("protects an overloaded arrival generator even without completed iterations", async () => {
+    const runner = deps(async () => ({ async execute(ctx) {
+      await clock.sleep(3100, ctx.signal);
+      return { state: "passed" as const, durationMs: 3100 };
+    }, async close() {} }));
+    const promise = runStressSchedule(schedule({ stopPolicy: { ...policy, maxDropRate: .2 }, durationMs: 8000 }), runner);
+    await vi.advanceTimersByTimeAsync(12000);
+    expect((await promise).load).toMatchObject({ stopReason: "auto-stop", measurementDurationMs: 2000, protection: { reason: "dropped" } });
+  });
+});
