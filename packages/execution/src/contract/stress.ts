@@ -15,8 +15,14 @@ const OriginSchema = OriginWireSchema.refine(value => {
   try { const url = new URL(value); return (url.protocol === "http:" || url.protocol === "https:") && url.origin === value; }
   catch { return false; }
 }, "expected canonical HTTP(S) origin").meta({ apiccJsonWireSchema: OriginWireSchema });
-export const StressRunConfigSchema = z.object({ workerCount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(1), confirmedTargetOrigins: z.array(OriginSchema).default([]) }).strict();
+export const StressRunConfigSchema = z.object({ trial: z.literal(true).optional(), workerCount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(1), confirmedTargetOrigins: z.array(OriginSchema).default([]) }).strict();
 export type StressRunConfig = z.infer<typeof StressRunConfigSchema>;
+/** Trial is an execution intent. Never use its label to disguise an unrestricted plan. */
+export function validStressTrial(plan: z.infer<typeof StressPlanSchema>, workers: number): boolean {
+  return workers === 1 && plan.load.kind === "constant-vus" && plan.load.vus === 1 && plan.maxVus === 1
+    && plan.termination.maxIterations === 1 && plan.termination.durationMs === undefined
+    && !plan.warmupMs && !plan.thinkTimeMs && !plan.pacingMs && !plan.thresholds;
+}
 export interface StressReservation { jobs: number; processes: number; vus: number; requestConcurrency: number; maxRps: number; metricMemoryBytes: number; }
 export interface StressAdmission {
   stage: "admission-limits"; runConfig: StressRunConfig; effectiveWorkerLimit: number;

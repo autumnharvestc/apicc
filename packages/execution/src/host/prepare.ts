@@ -5,7 +5,7 @@ import { ProjectAssetsSchema, type ProjectAssets, type ScriptRequirement } from 
 import { createHash } from "node:crypto";
 import { decodeContractProjectFiles, createProjectSnapshot, apiCaseFilePath, collectionMetadataFilePath, folderMetadataFilePath, projectDirectoryPath, type ContractFolder } from "@apicc/core";
 import { compileStressPlan, type CompiledStressPlan, type StressCompileOptions } from "@apicc/core";
-import { resolveStressExecutionConfig, StressCompiledBindingSchema, StressRunConfigSchema, type StressAdmissionConfiguration, type StressCompiledBinding, type StressRunConfig } from "../contract/index.js";
+import { validStressTrial, resolveStressExecutionConfig, StressCompiledBindingSchema, StressRunConfigSchema, type StressAdmissionConfiguration, type StressCompiledBinding, type StressRunConfig } from "../contract/index.js";
 
 export interface PreparedProjectFiles {
   readonly prepared: PreparedExecution;
@@ -105,6 +105,7 @@ export function prepareExecution(input: PrepareExecutionInput): PreparedExecutio
   } else if (target.kind === "stress") {
     if (input.environmentId && target.plan.environmentId && input.environmentId !== target.plan.environmentId) throw new Error("Stress environment mismatch");
     stressRunConfig = StressRunConfigSchema.parse(input.stressConfig?.run ?? input.stressRun ?? {});
+    if (stressRunConfig.trial && !validStressTrial(target.plan, stressRunConfig.workerCount)) throw new Error("Invalid stress trial");
     if (stressRunConfig.workerCount > target.plan.maxVus) throw new Error("Stress workers exceed maxVus");
     let compileOptions: StressCompileOptions = { ...input.stressCompileOptions, evidenceLimits: input.evidenceLimits ?? input.stressCompileOptions?.evidenceLimits };
     const configured = input.stressConfig;

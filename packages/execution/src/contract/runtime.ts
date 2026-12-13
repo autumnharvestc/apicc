@@ -13,6 +13,7 @@ export const RuntimeRegistrationResultSchema = z.object({ registered: z.boolean(
 }).strict();
 export type RuntimeRegistration = z.infer<typeof RuntimeRegistrationSchema>;
 export const StressExecutionMetadataSchema = z.object({
+  trial: z.literal(true).optional(),
   location: ExecutionLocationSchema, executor: z.object({ id: OpaqueIdSchema, name: z.string().max(512) }).strict(),
   workerCount: z.number().int().positive().max(1000), processes: z.number().int().positive().max(1001),
   resources: z.object({ requested: StressReservationSchema, effective: StressReservationSchema }).strict(),

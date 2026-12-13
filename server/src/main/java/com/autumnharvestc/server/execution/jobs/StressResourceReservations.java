@@ -29,6 +29,13 @@ public class StressResourceReservations {
         if(s.environmentId()!=null&&plan.has("environmentId")&&!s.environmentId().equals(plan.path("environmentId").asText()))mismatch();
         long workers=s.runConfig().stress()==null?1:s.runConfig().stress().path("workerCount").asLong(1);
         long vus=plan.path("maxVus").asLong(1),processes=workers==1?1:workers+1;
+        if(s.runConfig().stress()!=null && s.runConfig().stress().path("trial").asBoolean(false)){
+            var end=plan.path("termination");
+            if(workers!=1 || vus!=1 || !plan.path("load").path("kind").asText().equals("constant-vus")
+                || plan.path("load").path("vus").asLong()!=1 || end.path("maxIterations").asLong()!=1 || end.has("durationMs")
+                || plan.path("warmupMs").asLong()!=0 || plan.path("pacingMs").asLong()!=0 || plan.path("thinkTimeMs").asLong()!=0
+                || plan.has("thresholds") || plan.has("stopPolicy")) mismatch();
+        }
         if(workers>number(policy,"maxStressWorkers")||workers>vus||vus>Math.min(number(node,"maxStressVus"),number(policy,"maxStressVus"))||processes>number(node,"maxStressProcesses")||number(node,"maxConcurrentStressJobs")==0)mismatch();
         var admission=b.path("admissionLimits");var r=b.path("reservation");
         equal(admission.path("maxVus"),Math.min(number(node,"maxStressVus"),number(policy,"maxStressVus")));
@@ -84,9 +91,10 @@ public class StressResourceReservations {
         var node=configs.agentValues(j.agent());long jobLimit=number(node,"maxConcurrentJobs"),stressJobLimit=number(node,"maxConcurrentStressJobs");
         long activeOtherJobs=jdbc.queryForObject("SELECT COUNT(*) FROM execution_jobs WHERE agent_id=? AND id<>? AND execution_released=FALSE AND state<>'queued' AND state<>'ended'",Long.class,j.agent(),j.id());
         var hints=jobLimit>1||stressJobLimit>1?List.of(Map.of("code","shared-agent-capacity","jobLimit",jobLimit,"stressJobLimit",stressJobLimit,"activeOtherJobs",activeOtherJobs)):List.of();
-        var metadata=Map.of("location",Map.of("kind","agent","agentId",String.valueOf(j.agent())),"executor",fixed.path("stressExecutor"),
+        var metadata=new LinkedHashMap<String,Object>(Map.of("location",Map.of("kind","agent","agentId",String.valueOf(j.agent())),"executor",fixed.path("stressExecutor"),
             "workerCount",j.submission().path("runConfig").path("stress").path("workerCount").asLong(1),"processes",reservation.path("processes"),"resources",Map.of("requested",reservation,"effective",reservation),"runtime",identity,
-            "status",Map.of("preparation","preparing","execution","pending","upload","pending"),"contentionHints",hints);
+            "status",Map.of("preparation","preparing","execution","pending","upload","pending"),"contentionHints",hints));
+        if(j.submission().path("runConfig").path("stress").path("trial").asBoolean(false)) metadata.put("trial",true);
         jdbc.update("UPDATE execution_jobs SET stress_metadata_json=? WHERE id=? AND stress_metadata_json IS NULL",repo.encode(metadata),j.id());
     }
     public void status(JobRepo.Job j,String preparation,String execution,String upload){

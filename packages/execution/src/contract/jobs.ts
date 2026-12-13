@@ -4,7 +4,7 @@ import { ExecutionSnapshotSchema } from "./assets.js";
 import { MaterialSelectionSchema } from "./materials.js";
 import { NetworkConfigurationSchema, NetworkSelectionSchema } from "@apicc/core/schema";
 import { DebugSessionHandleSchema } from "./task.js";
-import { StressCompiledBindingSchema } from "./stress.js";
+import { StressCompiledBindingSchema, validStressTrial } from "./stress.js";
 import { EntityIdSchema, HashSchema, OpaqueIdSchema, ServerProjectScopeSchema, TaskTargetSchema, ScriptRequirementSchema, ExecutionProfileSchema, DispatchKindSchema, checkScriptGrant } from "./task.js";
 
 /** Fixed data-path metadata. Credential values and attachment/report bytes use dedicated APIs. */
@@ -44,6 +44,7 @@ export const SubmitJobSchema = z.object({
     if (value.environmentId !== undefined && value.target.plan.environmentId !== undefined && value.environmentId !== value.target.plan.environmentId) ctx.addIssue({ code: "custom", path: ["environmentId"], message: "stress plan environment conflicts with outer environment" });
     if ((value.runConfig.stress?.workerCount ?? 1) > value.target.plan.maxVus) ctx.addIssue({ code: "custom", path: ["runConfig", "stress", "workerCount"], message: "stress workers exceed plan maxVus" });
     const b = value.preparation.stressBinding, p = value.target.plan, workers = value.runConfig.stress?.workerCount ?? 1;
+    if (value.runConfig.stress?.trial && !validStressTrial(p, workers)) ctx.addIssue({ code: "custom", path: ["runConfig", "stress", "trial"], message: "invalid stress trial" });
     if (!b) ctx.addIssue({ code: "custom", path: ["preparation", "stressBinding"], message: "stress requires a fixed compiled binding" });
     else if (b.reservation.vus !== p.maxVus || b.reservation.processes !== (workers === 1 ? 1 : workers + 1)
       || b.requested.maxRequestConcurrency !== (p.maxRequestConcurrency ?? null) || b.requested.maxRps !== (p.maxRps ?? null)) ctx.addIssue({ code: "custom", path: ["preparation", "stressBinding"], message: "stress binding disagrees with original plan or worker topology" });

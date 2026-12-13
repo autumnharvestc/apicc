@@ -207,3 +207,21 @@ it.each([1, 2])("publishes nonzero cumulative request progress during a real %i 
   expect(value).toMatchObject({ kind: "stress", result: { requests: { started: 12, completed: 12 }, iterations: { completed: 12 } } });
   expect(progress.some(event => event.state === "running" && (event.requests?.completed ?? 0) > 0 && event.requests!.completed < 12)).toBe(true);
 });
+
+it("binds trial intent to one measured iteration and preserves it in the actual host report", async () => {
+  const { project, plan } = fixture();
+  const prepare = (candidate: typeof plan, workerCount = 1) => prepareExecution({
+    snapshot: createProjectSnapshot(project), target: { kind: "stress", plan: candidate }, profile: "no-script",
+    stressRun: { trial: true, workerCount, confirmedTargetOrigins: [baseUrl] },
+  });
+  const single = StressPlanSchema.parse({ ...plan, load: { kind: "constant-vus", vus: 1 }, maxVus: 1, termination: { maxIterations: 1 } });
+  for (const invalid of [plan, { ...single, warmupMs: 1 }, { ...single, termination: { maxIterations: 1, durationMs: 1000 } },
+      { ...single, thresholds: { maxP95Ms: 10 } }, { ...single, thinkTimeMs: 1 }]) {
+    expect(() => prepare(invalid)).toThrow(/trial/i);
+  }
+  expect(() => prepare(single, 2)).toThrow(/trial/i);
+  const prepared = prepare(single);
+  const data = await prepareTestData(prepared.snapshot, testDataSelectionsForRequests(prepared.snapshot, prepared.selections, prepared.environmentId), { workspaceRoot: process.cwd() });
+  const output = await invokeExecution(prepared, { credentialBindings, preparedTestData: data });
+  expect(output).toMatchObject({ kind: "stress", result: { load: { trial: true }, iterations: { completed: 1 } } });
+});

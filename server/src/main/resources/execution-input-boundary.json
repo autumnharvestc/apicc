@@ -1586,6 +1586,10 @@
       "stress": {
         "type": "object",
         "properties": {
+          "trial": {
+            "type": "boolean",
+            "const": true
+          },
           "workerCount": {
             "default": 1,
             "type": "integer",

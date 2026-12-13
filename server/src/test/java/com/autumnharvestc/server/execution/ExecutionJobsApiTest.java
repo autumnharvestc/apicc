@@ -264,6 +264,11 @@ class ExecutionJobsApiTest extends StressJobsFixture {
             .andExpect(jsonPath("$.agents[0].stressConfiguration.sources['agent.maxStressRps']").value("default"))
             .andExpect(jsonPath("$.agents[0].stressConfiguration.sources['policy.maxStressRps']").value("default"));
     }
+    @Test void rejectsTrialWithNormalLoad()throws Exception {
+        var f=configured();var s=stress(f,"trial-with-normal-load");
+        s.put("runConfig",Map.of("stress",Map.of("workerCount",2,"trial",true)));
+        member(f,post(f.url()+"/jobs"),s).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("stress_binding_mismatch"));
+    }
     @Test void fixesExecutorAndClaimRuntimeInIndependentStressMetadata()throws Exception {
         var f=configured();String job=claimStress(f,"fixed-executor");
         var inputs=jobRepo.inputs(Long.valueOf(job));assertThat(inputs.path("stressExecutor").path("id").asText()).isEqualTo(f.agent());assertThat(inputs.path("stressExecutor").path("name").asText()).isEqualTo("task-six");
@@ -303,13 +308,14 @@ class ExecutionJobsApiTest extends StressJobsFixture {
         member(f,get("/api/v1/jobs/"+job),Map.of()).andExpect(status().isOk()).andExpect(jsonPath("$.reportKind").value("stress-failure"));
     }
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"ordinary","wrong-execution","passed-failure","unknown-fact"})
+    @org.junit.jupiter.params.provider.ValueSource(strings={"ordinary","wrong-execution","passed-failure","unknown-fact","wrong-trial"})
     void refusesAgentStressEnvelopesThatContradictTheAssignment(String invalid)throws Exception {
         var f=configured();String job=claimStress(f,"invalid-agent-envelope-"+invalid);
         var body=new LinkedHashMap<String,Object>();body.putAll(Map.of("executionId",execution(job),"verdict","failed","executionFact","not-started","output",Map.of("kind","stress-failure","started",false,"requests",Map.of("started",0,"completed",0),"error","Safe failure")));
         if(invalid.equals("ordinary"))body.put("output",Map.of("kind","suite","result",Map.of("total",0)));
         if(invalid.equals("wrong-execution"))body.put("executionId","999999");
         if(invalid.equals("passed-failure"))body.put("verdict","passed");
+        if(invalid.equals("wrong-trial"))body.put("output",Map.of("kind","stress","result",Map.of("formatVersion",2,"load",Map.of("trial",true))));
         if(invalid.equals("unknown-fact"))body.put("executionFact","untrusted");
         byte[] bytes=json.writeValueAsBytes(body);
         mvc.perform(put("/api/v1/runner/jobs/"+job+"/report").param("executionId",execution(job)).header("Authorization","Bearer "+f.agentToken()).header("X-Report-Hash",Hashes.sha256Hex(bytes)).contentType("application/octet-stream").content(bytes)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("report_type_mismatch"));

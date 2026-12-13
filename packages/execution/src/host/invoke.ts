@@ -39,7 +39,8 @@ export async function invokeExecution(prepared: PreparedExecution, materials: Ex
       if ((options.stress?.workers?.count ?? 1) !== prepared.stressRunConfig!.workerCount) throw new Error("Stress worker host does not match the fixed run configuration");
       const execution = bindPreparedStressExecution(prepared.stressPlan!, run);
       registry = await (options.registryFactory ?? createExecutionRegistry)({ profile: prepared.profile, scriptTimeoutMs: prepared.scriptTimeoutMs });
-      return { kind: "stress", result: await runNodeStressPlan(execution, { registry, evidence, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings }, { ...options.stress, confirmedTargetOrigins: prepared.stressRunConfig!.confirmedTargetOrigins, signal: options.signal ?? new AbortController().signal }) };
+      const result = await runNodeStressPlan(execution, { registry, evidence, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings }, { ...options.stress, confirmedTargetOrigins: prepared.stressRunConfig!.confirmedTargetOrigins, signal: options.signal ?? new AbortController().signal });
+      return { kind: "stress", result: prepared.stressRunConfig!.trial ? { ...result, load: { ...result.load, trial: true } } : result };
     } catch (error) {
       return { kind: "stress-failure", error: evidence.boundary().redactText(error instanceof Error ? error.message : String(error)), started: error instanceof NodeStressRunError && error.started,
         requests: error instanceof NodeStressRunError ? error.requests : { started: 0, completed: 0 } };

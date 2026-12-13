@@ -218,6 +218,10 @@ public class JobService implements AssignedMaterialAuthorizer {
         }
         String kind=report.path("kind").asText();boolean valid=false;
         if(kind.equals("stress"))valid=report.path("result").isObject()&&report.path("result").path("formatVersion").isIntegralNumber()&&report.path("result").path("formatVersion").longValue()==2;
+        if(valid && job.submission().path("runConfig").path("stress").path("trial").asBoolean(false)
+            !=report.path("result").path("load").path("trial").booleanValue()){
+            throw error(BAD_REQUEST,"report_type_mismatch","报告与任务试跑标记不符");
+        }
         if(kind.equals("stress-failure")){
             var requests=report.path("requests");
             valid=report.path("started").isBoolean()&&report.path("error").isTextual()&&reportCount(requests.path("started"))&&reportCount(requests.path("completed"))
