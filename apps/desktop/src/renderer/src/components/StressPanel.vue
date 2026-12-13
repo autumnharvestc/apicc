@@ -318,7 +318,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
                 <p class="running-hint">{{ t('stress.workbench.progressOnly') }}</p>
               </div>
             </div>
-            <StressReportView :ai="ai" :running="stress.running" :source="stress.planOwner ? { kind: 'local', project: stress.planOwner.scope } : undefined" :report-ref="stress.planFile ? { kind: 'stress', file: stress.planFile.split(/[\\/]/).at(-1)! } : undefined" :baseline-ref="stress.comparison?.directlyComparable && stress.baselineFile ? { kind: 'stress', file: stress.baselineFile.split(/[\\/]/).at(-1)! } : undefined" :report="stress.planReport" />
+            <StressReportView :ai="ai" :running="stress.running" :source="stress.planOwner ? { kind: 'local', project: stress.planOwner.scope } : undefined" :report-ref="stress.planFile ? { kind: 'stress', file: stress.planFile.split(/[\\/]/).at(-1)! } : undefined" :baseline-ref="stress.comparison?.directlyComparable && stress.baselineFile ? { kind: 'stress', file: stress.baselineFile.split(/[\\/]/).at(-1)! } : undefined" :report="stress.planReport" :target-label="stress.planReport && 'formatVersion' in stress.planReport ? targetName(stress.planReport.target) : undefined" />
             <div v-if="!stress.planReport && !stress.running" class="empty-state" data-testid="stress-no-report">
               <FileTextOutlined class="empty-icon" />
               <p>{{ t('stress.workbench.noReport') }}</p>

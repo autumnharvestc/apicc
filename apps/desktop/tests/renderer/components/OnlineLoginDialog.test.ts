@@ -201,6 +201,7 @@ describe("OnlineLoginDialog", () => {
     } else restore({ outcome: "restored", user: { id: "1", username: "alice", displayName: "Alice" } });
     await flushPromises();
     expect(expectBody("online-ws-list").text()).toContain("Current target workspace");
+    expect(expectBody("online-ws-list").text()).not.toContain("online.roles.");
   });
 
   it.each(["login", "register", "resume"] as const)("LOGIN-001 ignores a late %s failure after closing and reopening the same target", async (operation) => {

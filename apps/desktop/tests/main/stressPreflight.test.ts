@@ -55,3 +55,17 @@ it('requires all statically known origins before any setup or execution starts',
   expect(() => authorizeFixedOrigins(targets, policy, [])).toThrow(/second.test/);
   expect(() => authorizeFixedOrigins(targets, policy, ['https://second.test'])).not.toThrow();
 });
+
+it("checks an online snapshot through the same strict offline-only IPC without opening a workspace", async () => {
+  const project = fixture();
+  const scope = { kind: "online-snapshot" as const, revision: "7", project };
+  const bridge = createStressPreloadApi({ async invoke(channel, ...args) {
+    expect(channel).toBe(IpcChannel.StressPreflight);
+    const [input, checked] = parseIpcArgs(IpcChannel.StressPreflight, args);
+    if (!("kind" in input)) throw Error("Expected online snapshot");
+    return preflightStressPlan(input.project, checked, input.revision);
+  } });
+  expect(await bridge.stressPreflight(scope, plan)).toMatchObject({ ok: true, revision: "7" });
+  expect(() => parseIpcArgs(IpcChannel.StressPreflight, [{ ...scope, confirmedTargetOrigins: [] }, plan])).toThrow();
+  expect(await bridge.stressPreflight(scope, { ...plan, environmentId: "missing" })).toMatchObject({ ok: false, reason: "environment" });
+});

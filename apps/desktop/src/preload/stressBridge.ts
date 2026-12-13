@@ -1,7 +1,7 @@
 import { IpcChannel, IpcEvent } from "../shared/channels.js";
 import { z } from "zod";
 import { StressComparisonSchema, StressPlanSchema } from "@apicc/core/schema";
-import { StressPreflightSchema } from "../shared/types.js";
+import { StressCheckScopeSchema, StressPreflightSchema, type StressCheckScope } from "../shared/types.js";
 import { ProjectLocatorSchema, type ProjectLocator } from "../shared/locations.js";
 import { StressPlanBaselineSchema, type StressPlanBaseline, SavedStressPlanResultSchema, StressPlanSaveInputSchema, StressCompareInputSchema, StressExportInputSchema, StressExportResultSchema, StressReportDTOSchema, StressRunSummaryDTOSchema, StressReportFileSchema, type StressPlanSaveInput, type StressCompareInput, type StressExportInput } from "../shared/types.js";
 import type { IpcChannelName } from "../shared/channels.js";
@@ -16,8 +16,8 @@ export interface StressIpcInvoker {
 /** The same invoke/clone boundary used by preload, kept pure for an IPC-equivalent test seam. */
 export function createStressPreloadApi(ipcRenderer: StressIpcInvoker) {
   return {
-    async stressPreflight(scope: ProjectLocator, plan: import("@apicc/core").StressPlan) {
-      return StressPreflightSchema.parse(await ipcRenderer.invoke(IpcChannel.StressPreflight, ProjectLocatorSchema.parse(scope), StressPlanSchema.parse(plan)));
+    async stressPreflight(scope: StressCheckScope, plan: import("@apicc/core").StressPlan) {
+      return StressPreflightSchema.parse(await ipcRenderer.invoke(IpcChannel.StressPreflight, StressCheckScopeSchema.parse(scope), StressPlanSchema.parse(plan)));
     },
     async stressPlansList(scope: ProjectLocator) { return z.array(SavedStressPlanResultSchema).parse(await ipcRenderer.invoke(IpcChannel.StressPlansList, ProjectLocatorSchema.parse(scope))); },
     async stressRunsList(scope: ProjectLocator) { return z.array(StressRunSummaryDTOSchema).parse(await ipcRenderer.invoke(IpcChannel.StressRunsList, ProjectLocatorSchema.parse(scope))); },

@@ -1278,6 +1278,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
     onStressProgress(listener: (progress: StressProgressDTO) => void) { stressProgressListeners.add(listener); return () => { stressProgressListeners.delete(listener); }; },
     async stressPlansList(scope) { await ensureReady(); return structuredClone(savedStressPlans.get(stressMemoryScope(scope)) ?? []); },
     async stressPreflight(scope, plan) {
+      if ("kind" in scope) return preflightStressPlan(scope.project, plan, scope.revision);
       await ensureReady();
       const located = session.locateProject(scope);
       if (!located || !session.revision) throw new Error("未找到当前压测项目");

@@ -5,6 +5,8 @@ import type { StressPlan } from "@apicc/core";
 import { findProjectApi, workflowCalls } from "@apicc/core/workflow/references";
 import { resolveExecutionEnvironment, selectEffectiveCases } from "@apicc/core/domain/execution-selection";
 import { StressRunConfigSchema } from "@apicc/execution/contract";
+import StressPreflight from "../StressPreflight.vue";
+import type { StressPreflightResult } from "../../../../shared/types.js";
 import { toStressTrial } from "../../../../shared/stressTrial.js";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
 import { confirmOnlineStress } from "../../execution/launch.js";
@@ -96,7 +98,27 @@ const issue = computed(() => {
   if (targets.value.resolved.some(origin => !entered.value.includes(origin))) return local("missingOrigins");
   return "";
 });
-const ready = computed(() => !props.blocked && !busy.value && !issue.value);
+const checking = ref(false);
+const checked = ref<StressPreflightResult>();
+let checkId = 0;
+function forgetCheck() { ++checkId; checking.value = false; checked.value = undefined; }
+watch([() => props.planId, () => props.plan, () => props.execution.context, () => props.execution.view?.assets.version,
+  environmentId, trial], forgetCheck, { deep: true, flush: "sync" });
+onBeforeUnmount(forgetCheck);
+async function checkPlan() {
+  const id = ++checkId;
+  checking.value = true;
+  checked.value = undefined;
+  try {
+    const result = await props.execution.checkStressPlan(executionPlan.value);
+    if (id === checkId) checked.value = result;
+  } catch {
+    if (id === checkId) checked.value = { ok: false, reason: "invalid" };
+  } finally {
+    if (id === checkId) checking.value = false;
+  }
+}
+const ready = computed(() => !checking.value && checked.value?.ok !== false && !props.blocked && !busy.value && !issue.value);
 const ownsConfirmation = () => props.execution.isStressConfirmed(props.plan, props.planId, token.value, trial.value);
 const confirmed = computed(() => ready.value && ownsConfirmation());
 function revoke() {
@@ -155,6 +177,8 @@ defineExpose({ confirmed, focus: () => input.value?.focus() });
     </div>
     <p v-if="issue && !blocked" role="alert" :class="{ issue: issue !== t('onlineStress.originsRequired') }">{{ issue }}</p>
     <div class="actions">
+      <StressPreflight check-only :checking="checking" :result="checked ?? null" :trial="trial"
+        :disabled="!!busy" :workflows="project?.workflows" @check="checkPlan" />
       <button type="button" :disabled="!ready" :data-testid="prefix + (trial ? 'confirm-trial' : review ? 'confirm-run' : 'confirm')" @click="confirm">
         {{ trial ? local("confirmTrial") : review ? local("confirmRun") : t("onlineStress.confirm") }}
       </button>

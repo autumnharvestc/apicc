@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { vi, afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { computeReport } from '@apicc/core';
 import { StressReportV2Schema, StressReportSchema } from '@apicc/core/schema';
@@ -142,4 +142,19 @@ it('shows the stop trigger without requiring raw data', () => {
   expect(view.text()).not.toContain("auto-stop");
   for (const text of ["自动停发", "失败率", "75%", "30%", "连续 2"]) expect(summary).toContain(text);
   expect(summary).not.toContain("未发现超标项");
+});
+
+it("shows the business title and offers the exact archived run identity on demand", async () => {
+  const report = stressV2Report(), writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { language: "zh-CN", clipboard: { writeText } });
+  try {
+    const view = mount(StressReportView, { props: { report, targetLabel: "订单 / 创建 / 成功" }, global: { plugins: [language()] } });
+    const title = view.get(".report-heading");
+    expect(title.text()).toContain("订单 / 创建 / 成功");
+    expect(title.find(".run-id").exists()).toBe(false);
+    await title.get('[data-testid="copy-stress-id"]').trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith(report.runId);
+    expect(title.text()).toContain("已复制");
+  } finally { vi.unstubAllGlobals(); }
 });

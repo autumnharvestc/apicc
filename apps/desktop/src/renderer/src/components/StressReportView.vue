@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { recordTime } from "../execution/recordMessages.js";
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Table as ATable } from "ant-design-vue";
 import { AlertOutlined, CheckCircleOutlined, InfoCircleOutlined, MinusCircleOutlined } from "@ant-design/icons-vue";
@@ -22,7 +22,7 @@ import { stressSafetyCodeText } from '@apicc/core/stress/html';
 const props = defineProps<{ report: DesktopStressReport | StressReportV2 | null; execution?: StressExecutionSummary;
   ai?: import('../stores/ai.js').AiStore; source?: import('../../../shared/ai/contract.js').AiSourceRef;
   reportRef?: import('../../../shared/ai/contract.js').AiReportRef; baselineRef?: import('../../../shared/ai/contract.js').AiReportRef;
-  running?: boolean }>();
+  running?: boolean; targetLabel?: string }>();
 function analyzeReport() {
   const displayed = props.report, source = props.source, report = props.reportRef, baseline = props.baselineRef;
   if (!displayed || !source || !report || !props.ai) return;
@@ -34,6 +34,18 @@ const { t, te, locale } = useI18n();
 const code=(value:string|undefined)=>value===undefined?t('stressPresentation.notCollected'):te(`stressFinal.codes.${value}`)?t(`stressFinal.codes.${value}`):te(`stressPresentation.codes.${value}`)?t(`stressPresentation.codes.${value}`):te(`stressPresentation.states.${value}`)?t(`stressPresentation.states.${value}`):te(`stressTrust.${value}`)?t(`stressTrust.${value}`):te(`stress.failure.${value}`)?t(`stress.failure.${value}`):value;
 function time(value: number) { return recordTime(value, locale.value) ?? t('stressPresentation.timeOutOfRange'); }
 const v2 = computed(() => props.report && 'formatVersion' in props.report ? props.report : null);
+const copyState = ref<"copied" | "manual">();
+watch(() => v2.value?.runId, () => { copyState.value = undefined; });
+async function copyRunId() {
+  const id = v2.value?.runId;
+  if (!id) return;
+  try {
+    await navigator.clipboard.writeText(id);
+    if (id === v2.value?.runId) copyState.value = "copied";
+  } catch {
+    if (id === v2.value?.runId) copyState.value = "manual";
+  }
+}
 const earlyLimit = computed(() => {
   const load = v2.value?.load;
   return load && (load.launchStopReason ?? load.stopReason) === 'iteration-budget'
@@ -316,8 +328,12 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
       <header class="report-heading">
         <p class="identity">
           <span class="identity-label">{{ t(v2.target.kind==='workflow'?'stress.workbench.workflow':'stress.case') }}</span>
-          <span class="business-id">{{ v2.target.kind === 'workflow' ? v2.target.workflowId : v2.target.caseId }}</span>
-          <span class="run-id">{{ v2.runId }}</span>
+          <strong>{{ targetLabel || (v2.target.kind === 'workflow' ? v2.target.workflowId : v2.target.caseId) }}</strong>
+          <span v-if="execution || source?.kind === 'local'">{{ t(execution?.location === 'agent' ? 'onlineExecution.agent' : 'onlineExecution.local') }}</span>
+          <button type="button" class="copy-run" :title="v2.runId" data-testid="copy-stress-id" @click="copyRunId">
+            {{ t(copyState === 'copied' ? 'stressProtection.copied' : 'stressProtection.copyRunId') }}
+          </button>
+          <code v-if="copyState === 'manual'" class="run-id">{{ v2.runId }}</code>
         </p>
         <p class="times">
           <time :title="String(v2.startedAt)">{{t('stressPresentation.startedAt')}}: {{time(v2.startedAt)}}</time>
@@ -485,8 +501,9 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 .identity-label { color: var(--text-subtle); }
 .business-id summary { cursor: pointer; }
 .business-id code { user-select: all; overflow-wrap: anywhere; }
-.identity .business-id { font-family: var(--font-mono); color: var(--text); }
-.run-id { font-family: var(--font-mono); color: var(--text-subtle); }
+.identity strong { color: var(--text); }
+.copy-run { margin-left: auto; color: var(--accent); cursor: pointer; background: transparent; border: 0; font: inherit; }
+.run-id { user-select: all; font-family: var(--font-mono); }
 .report-heading { padding: 12px 14px; background: var(--subtle); border: 1px solid var(--border); border-radius: var(--radius-lg, 12px); }
 .report-heading .identity { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0; }
 .report-heading .times { margin: 4px 0 0; font-size: 12px; color: var(--text-muted); }

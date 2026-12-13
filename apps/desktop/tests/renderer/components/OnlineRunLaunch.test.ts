@@ -32,7 +32,7 @@ it.each(['selection','remount'] as const)('launches the saved stress environment
     await view.get('[data-testid="launch-kind"]').setValue('stress'); await view.get('[data-testid="launch-target"]').setValue(true); await flushPromises();
     expect(view.get('.launch-preview').text()).toContain('Bound plan environment');
     await view.get('.stress-launch input:not([type=number])').setValue('http://127.0.0.1:8123');
-    await view.get('.stress-launch button').trigger('click'); await flushPromises();
+    await view.get('[data-testid="launch-stress-confirm"]').trigger('click'); await flushPromises();
     expect(view.get('[data-testid="run-btn"]').attributes('disabled')).toBeUndefined();
     if(change==='selection'){
       await view.get('[data-testid="launch-kind"]').setValue('workflow');
@@ -47,7 +47,7 @@ it.each(['selection','remount'] as const)('launches the saved stress environment
     expect(view.get('[data-testid="run-btn"]').attributes('disabled')).toBeDefined();
     expect(requests).toHaveLength(0);
     await view.get('.stress-launch input:not([type=number])').setValue('http://127.0.0.1:8123');
-    await view.get('.stress-launch button').trigger('click'); await flushPromises();
+    await view.get('[data-testid="launch-stress-confirm"]').trigger('click'); await flushPromises();
     await view.get('[data-testid="run-btn"]').trigger('click'); await flushPromises();
     expect(requests).toHaveLength(1); expect(requests[0]).toMatchObject({environmentId:planEnvironment,target:{kind:'stress',plan:{environmentId:planEnvironment}}});
     expect(execution.environmentId).toBe(projectEnvironment);
@@ -136,7 +136,7 @@ it("keeps online selection read-only, preserves the exact dispatched case and on
     await panel.get('[data-testid="launch-target"]').setValue(true); await flushPromises();
     expect(button.attributes("disabled")).toBeDefined();
     const origins = panel.get(".stress-launch input:not([type=number])");
-    await origins.setValue("http://127.0.0.1:8123"); await panel.get(".stress-launch button").trigger("click");
+    await origins.setValue("http://127.0.0.1:8123"); await panel.get('[data-testid="launch-stress-confirm"]').trigger("click");
     expect(button.attributes("disabled")).toBeUndefined();
     await panel.setProps({ dirtyStressPlanId: "saved" });
     expect(button.attributes("disabled")).toBeDefined();

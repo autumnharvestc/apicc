@@ -10,6 +10,7 @@ const props = defineProps<{
   disabled: boolean;
   trial: boolean;
   pending?: boolean;
+  checkOnly?: boolean;
   trialDrainOverride?: boolean;
 }>();
 defineEmits<{ check: []; trialRun: [] }>();
@@ -42,7 +43,7 @@ function workflowName(id: string) { return props.workflows?.find(item => item.id
       <button type="button" data-testid="stress-preflight" :disabled="checking || disabled" @click="$emit('check')">
         {{ checking ? (zh ? '预检中…' : 'Checking…') : (zh ? '无网络预检' : 'Offline check') }}
       </button>
-      <button type="button" data-testid="stress-trial" :title="trialHint" :aria-description="trialHint" :disabled="checking || disabled" @click="$emit('trialRun')">{{ zh ? '单次试跑' : 'Run once' }}</button>
+      <button v-if="!checkOnly" type="button" data-testid="stress-trial" :title="trialHint" :aria-description="trialHint" :disabled="checking || disabled" @click="$emit('trialRun')">{{ zh ? '单次试跑' : 'Run once' }}</button>
     </template>
     <span v-if="pending" class="hint">{{ trialHint }}</span>
     <span v-if="trialDrainOverride" class="hint">{{ zh ? "单次试跑允许 30 秒排空，正式计划仍为 0 秒。" : "A trial allows 30 s to drain. The saved plan keeps 0 s." }}</span>
@@ -50,10 +51,12 @@ function workflowName(id: string) { return props.workflows?.find(item => item.id
       <strong v-if="trial">{{ zh ? '试跑 · ' : 'Trial · ' }}</strong>
       <template v-if="result.ok">
         <strong>{{ zh ? '静态检查通过' : 'Static check passed' }}</strong>
+        <template v-if="!checkOnly">
         · {{ zh ? '上限' : 'Limit' }} {{ result.maxVus }} VU · {{ zh ? '请求并发上限' : 'Request concurrency limit' }} {{ result.maxRequestConcurrency }}
         · {{ result.maxRps === null ? (zh ? '未设置请求速率上限' : 'No request rate limit') : (zh ? '上限 ' + result.maxRps + ' 请求/秒' : 'Limit ' + result.maxRps + ' requests/s') }}
-        <div v-if="result.origins.length">{{ zh ? '静态目标' : 'Static targets' }} · {{ result.origins.join(' · ') || (zh ? '未解析到固定地址' : 'No fixed address resolved') }}</div>
-        <span v-if="result.dynamic">{{ zh ? '模板地址待实际请求时确认。' : 'Template addresses require runtime verification. ' }}</span>
+        </template>
+        <div v-if="result.origins.length && !checkOnly">{{ zh ? '静态目标' : 'Static targets' }} · {{ result.origins.join(' · ') || (zh ? '未解析到固定地址' : 'No fixed address resolved') }}</div>
+        <span v-if="result.dynamic && !checkOnly">{{ zh ? '模板地址待实际请求时确认。' : 'Template addresses require runtime verification. ' }}</span>
 
       </template>
       <strong v-else class="failure">

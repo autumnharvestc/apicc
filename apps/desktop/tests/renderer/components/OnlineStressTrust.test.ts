@@ -31,7 +31,7 @@ async function fixture(project = projectFixture(), gate?: Promise<void>) {
   const calls: OnlineExecutionInput[] = [];
   const view = (value: ContractProject, version: string): OnlineProjectView => ({ project: value, problems: [], assets: {
     ...context.scope, format: "contract-files-v1", contractProjectId: value.id, version, manifestHash: "a".repeat(64), files: [] } });
-  const store = createOnlineExecutionStore({ onlineExecution: async input => {
+  const store = createOnlineExecutionStore({ stressPreflight: createMemoryApi().stressPreflight, onlineExecution: async input => {
     calls.push(input);
     if (input.operation === "saveProject") {
       await gate;
@@ -241,11 +241,11 @@ it("isolates visible target lists and applies the same worker limit and blank-or
     await f.click("confirm");
     expect(f.input("run").attributes("disabled")).toBeUndefined();
     expect(run.get('[data-testid="run-btn"]').attributes("disabled")).toBeDefined();
-    await run.get(".stress-launch button").trigger("click");
+    await run.get('[data-testid="launch-stress-confirm"]').trigger("click");
     expect(f.input("run").attributes("disabled")).toBeDefined();
     expect(run.get('[data-testid="run-btn"]').attributes("disabled")).toBeUndefined();
     f.store.stressWorkerCount = 3; await flushPromises();
-    expect(run.get(".stress-launch button").attributes("disabled")).toBeDefined();
+    expect(run.get('[data-testid="launch-stress-confirm"]').attributes("disabled")).toBeDefined();
     expect(f.input("confirm").attributes("disabled")).toBeDefined();
     await run.get('[data-testid="run-btn"]').trigger("click");
     expect(f.calls).toHaveLength(0);
@@ -455,4 +455,33 @@ it("never authorizes the same plan ID in a second project while a save-and-run r
     expect(f.panel.find(field("confirm-run")).exists()).toBe(false);
     expect(f.calls).toHaveLength(1);
   } finally { finish(); f.store.setVisible(false); }
+});
+
+it("checks the saved online plan without network, mutation or authorization from both launch paths", async () => {
+  const f = await fixture();
+  const before = JSON.stringify(f.store.confirmedProject());
+  await f.panel.get('[data-testid="stress-preflight"]').trigger("click"); await flushPromises();
+  expect(f.panel.get('[data-testid="stress-preflight-result"]').text()).toContain("静态检查通过");
+  expect(f.calls).toHaveLength(0);
+  expect(JSON.stringify(f.store.confirmedProject())).toEqual(before);
+  expect(f.input("run").element.disabled).toBe(true);
+  await f.panel.get('[data-plan-id="B"]').trigger("click"); await flushPromises();
+  expect(f.panel.find('[data-testid="stress-preflight-result"]').exists()).toBe(false);
+  const { run } = await f.launch();
+  await run.get('[data-testid="stress-preflight"]').trigger("click"); await flushPromises();
+  expect(run.get('[data-testid="stress-preflight-result"]').text()).toContain("静态检查通过");
+  expect(f.calls).toHaveLength(0);
+  run.unmount();
+});
+it("discards a late offline failure after selecting a different online plan", async () => {
+  const f = await fixture();
+  let finish!: () => void;
+  vi.spyOn(f.store, "checkStressPlan").mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ok: false, reason: "dataset" });
+  }));
+  await f.panel.get('[data-testid="stress-preflight"]').trigger("click");
+  await f.panel.get('[data-plan-id="B"]').trigger("click"); await flushPromises();
+  finish(); await flushPromises();
+  expect(f.panel.find('[data-testid="stress-preflight-result"]').exists()).toBe(false);
+  expect(f.calls).toHaveLength(0);
 });

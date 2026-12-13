@@ -4,6 +4,7 @@
   "aiDraft": {"confirmDiscard": "放弃未保存的修改？"},
   "mockEditor": {"add": "添加规则", "edit": "编辑", "remove": "删除", "enable": "启用", "disable": "停用", "moveUp": "上移", "moveDown": "下移", "cancel": "取消", "contract": "接口契约", "selectContract": "选择接口", "response": "响应契约", "selectResponse": "选择响应", "mediaType": "内容类型", "status": "状态码（留空继承）", "delay": "延迟（ms）", "source": "响应来源", "example": "响应示例", "selectExample": "选择示例", "literal": "响应正文", "conditions": "匹配条件", "addCondition": "添加条件", "removeCondition": "删除条件", "conditionField": "字段名 / JSON Pointer", "conditionType": "值类型", "conditionValue": "匹配值", "string": "字符串", "number": "数字", "boolean": "布尔值", "null": "空值", "loading": "正在加载契约…", "empty": "项目暂无可用的 HTTP / SOAP 接口", "invalid": "请检查接口、响应、匹配条件和状态码；延迟须为 0–30000 ms。", "catalogFailed": "无法读取接口契约，请重试。", "retry": "重新加载契约", "missing": "引用已不可用，请重新选择。", "unfinished": "规则正在编辑", "advancedLocked": "请先保存或取消当前规则。", "contractInvalid": "请选择当前项目的接口契约。", "responseInvalid": "请选择可用的响应契约及内容类型。", "exampleInvalid": "请选择当前响应内容中的可用示例。", "schemaInvalid": "当前响应没有可生成的 JSON Schema。", "textSchemaInvalid": "按 Schema 生成仅适用于 JSON 响应。", "soapInvalid": "SOAP 仅支持静态 XML / 文本响应。", "exampleTextInvalid": "文本响应的示例必须是字符串。", "statusInvalid": "状态码须为 100–599；default 或通配状态必须填写具体状态码。", "pathInvalid": "条件字段必须是当前接口路由中的路径参数。", "headerInvalid": "请求头名称格式无效。", "pointerInvalid": "正文条件须使用有效 JSON Pointer。", "conditionInvalid": "请检查匹配条件的字段和值类型。", "literalInvalid": "响应正文不是有效的 JSON。", "delayInvalid": "延迟须为 0–30000 ms 的整数。", "identities": "完整身份"},
   "stressProtection": {
+    "copyRunId": "复制运行 ID", "copied": "已复制",
     "tooShort": "自动停发无法触发，测量时长需超过 {seconds} 秒。",
     "tooFew": "样本规则无法触发，至少 {n} 次迭代机会才能覆盖所需窗口。",
     "report": "压测报告",
@@ -1604,6 +1605,7 @@
     "selectedCount": "已选 {count} 项"
   },
   "online": {
+    "roles": { "owner": "所有者", "admin": "管理员", "editor": "编辑成员", "viewer": "只读成员" },
     "conflictReloadFailed": "未能读取对应的远端接口，草稿已保留。",
     "migratePushPick": "选择目录并推送",
     "loginTarget": "登录目标",

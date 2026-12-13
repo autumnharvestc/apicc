@@ -3,7 +3,7 @@ import { z } from "zod";
 import { OnlineExecutionInputSchema } from "./online/execution.js";
 import { CollaborationInputSchema } from './online/collaboration.js';
 import { OnlineSchedulingInputSchema } from './online/scheduling.js';
-import { StressPlanBaselineSchema, StressPlanSaveInputSchema, StressCompareInputSchema, StressExportInputSchema, StressReportFileSchema } from "./types.js";
+import { StressCheckScopeSchema, StressPlanBaselineSchema, StressPlanSaveInputSchema, StressCompareInputSchema, StressExportInputSchema, StressReportFileSchema } from "./types.js";
 import { StressPlanSchema } from "@apicc/core/schema";
 import { EvidenceInvocationSchema, TestingContextSchema, TestingReadInputSchema, DatasetSaveInputSchema, SuiteSaveInputSchema, TestingDeleteInputSchema, DatasetExchangeInputSchema, DatasetExportInputSchema, SuiteInvocationSchema } from "./testing.js";
 import {
@@ -331,7 +331,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.WfRun]: z.tuple([z.object({ previewRevision: z.string().min(1).optional(), locator: WorkflowLocatorSchema, envName: z.string().nullish(), strict: z.boolean().optional(), invocationId: z.string().uuid().optional(), root: z.string().min(1).optional(), inputs: StringRecordSchema(JsonValueSchema).optional() }).strict()]),
   [IpcChannel.WfCancel]: z.tuple([z.object({ locator: WorkflowLocatorSchema, invocationId: z.string().uuid(), root: z.string().min(1) }).strict()]),
   [IpcChannel.StressRun]: z.tuple([StressRunInputSchema]),
-  [IpcChannel.StressPreflight]: z.tuple([ProjectLocatorSchema, StressPlanSchema]),
+  [IpcChannel.StressPreflight]: z.tuple([StressCheckScopeSchema, StressPlanSchema]),
   [IpcChannel.StressPlansList]: z.tuple([ProjectLocatorSchema]),
   [IpcChannel.StressRunsList]: z.tuple([ProjectLocatorSchema]),
   [IpcChannel.StressRunsGet]: z.tuple([ProjectLocatorSchema, StressReportFileSchema]),

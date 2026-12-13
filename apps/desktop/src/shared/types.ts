@@ -52,7 +52,8 @@ import type {
 import type { LocalRootTreeNodeDTO, LocalTreeNodeDTO } from "./tree-dto.js";
 import type { TestingApi } from "./testing.js";
 import type { KeyValuePair } from "@apicc/core";
-import { CurrentStressReportSchema, StressReportSchema, StressPlanSchema, StressReportV2Schema, SavedStressPlanSchema, StressRequestsSchema, StressCompletenessSchema } from "@apicc/core/schema";
+import { ProjectLocatorSchema } from "./locations.js";
+import { ContractProjectSchema, CurrentStressReportSchema, StressReportSchema, StressPlanSchema, StressReportV2Schema, SavedStressPlanSchema, StressRequestsSchema, StressCompletenessSchema } from "@apicc/core/schema";
 import { z } from "zod";
 import type { CredentialMutationResult, CredentialPutInput, CredentialRefInput, CredentialStatusResult } from "./credentials.js";
 import type {
@@ -256,6 +257,11 @@ export interface LegacyStressRunInput {
 }
 export interface StressPlanRunInput { trial?: true; previewRevision?: string; kind: "plan"; root: string; invocationId: string; projectLocator: ProjectLocator; plan: import("@apicc/core").StressPlan; confirmedTargetOrigins?: string[] }
 export type StressRunInput = LegacyStressRunInput | StressPlanRunInput;
+// A client-provided snapshot can only be compiled by the read-only check. It is never a run locator.
+export const StressCheckScopeSchema = z.union([ProjectLocatorSchema,
+  z.object({ kind: z.literal("online-snapshot"), revision: z.string().min(1), project: ContractProjectSchema }).strict(),
+]);
+export type StressCheckScope = z.infer<typeof StressCheckScopeSchema>;
 export const StressPreflightSchema = z.discriminatedUnion("ok", [
   z.object({
     ok: z.literal(true), revision: z.string().min(1), definitionKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
@@ -476,7 +482,7 @@ export interface ApiccApi extends TestingApi {
   runsGet(file: string, proof?: ArchiveReadProof): Promise<RunResult | StressReportDTO | null>;
   /** stress:run（M2-D3 任务 1）：main 进程执行压测，返回最终报告 + 落盘文件名；单活动约束（「已有压测进行中」）。 */
   stressRun: ReturnType<typeof createStressRunInvoker>;
-  stressPreflight(scope: ProjectLocator, plan: import("@apicc/core").StressPlan): Promise<StressPreflightResult>;
+  stressPreflight(scope: StressCheckScope, plan: import("@apicc/core").StressPlan): Promise<StressPreflightResult>;
   stressPlansList(scope: ProjectLocator): Promise<import("@apicc/core").SavedStressPlan[]>;
   stressRunsList(scope: ProjectLocator): Promise<StressRunSummaryDTO[]>;
   stressRunsGet(scope: ProjectLocator, file: string): Promise<StressReportDTO>;

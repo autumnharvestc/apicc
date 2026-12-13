@@ -3,6 +3,7 @@ import { ClientConfigSchema, ProjectExecutionAgentsSchema, StressRunConfigSchema
 import type { ContractProject, SavedStressPlan, StressPlan } from "@apicc/core";
 import { StressPlanSchema } from "@apicc/core/schema";
 import { debugTargetFacts, isAgentStressTrial } from "../execution/recordFacts.js";
+import type { ApiccApi, StressPreflightResult } from "../../../shared/types.js";
 import type { ApiLocator } from "../../../shared/locations.js";
 import { toStressTrial } from "../../../shared/stressTrial.js";
 import { applyProjectSave, projectSaveDependencies, sameProjectSaveValue, type ProjectSaveConflict, type ProjectSaveIntent } from "@apicc/core/collaboration/project-save";
@@ -41,7 +42,7 @@ type SaveRecord = { input: OnlineAssetEditWrite; feedback: OnlineAssetSaveFeedba
   onSaved?: (view: OnlineProjectView) => void; result?: OnlineAssetEditResult };
 type DirectoryFiles = OnlineProjectView["assets"]["files"];
 type ProjectViewCache = { view: OnlineProjectView; latest: OnlineProjectView; project: ContractProject | null; saved: string; directoryFiles: DirectoryFiles; directoryDeletes: string[] };
-export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsList?(): Promise<PluginsListResult> }, options: OnlineExecutionCacheOptions = {}) {
+export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pick<ApiccApi, "stressPreflight">> & { pluginsList?(): Promise<PluginsListResult> }, options: OnlineExecutionCacheOptions = {}) {
   let generation = 0; let timer: ReturnType<typeof setTimeout> | undefined;
   const stressConfirmation = ref<{ intent: string; token: number; inherited: boolean }>();
   let confirmationSequence = 0;
@@ -313,6 +314,13 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & { pluginsL
         } catch { workerLimit = 0; exceeded = true; }
       }
       return { agent, unavailable, workerLimit, vuLimit, requestLimit, rpsLimit, exceeded };
+    },
+    async checkStressPlan(plan: StressPlan): Promise<StressPreflightResult> {
+      const project = savedProject(), revision = store.view?.assets.version;
+      if (!project || !revision || !api.stressPreflight) return { ok: false, reason: "invalid" };
+      const environmentId = plan.environmentId ?? store.environmentId;
+      return api.stressPreflight({ kind: "online-snapshot", project: plain(project), revision },
+        plain(environmentId ? { ...plan, environmentId } : plan));
     },
     confirmStressOrigins(plan: StressPlan, origins: string[], id?: string, trial = false): number {
       store.invalidateStressConfirmation();

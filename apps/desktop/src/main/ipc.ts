@@ -908,6 +908,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
       case IpcChannel.StressPlansList: { const scope = a[0] as ProjectLocator; return createStressPlanRepository(stressProject(scope)).list(scope); }
       case IpcChannel.StressPreflight: {
         const [scope, plan] = a as IpcArgsMap[typeof IpcChannel.StressPreflight];
+        if ("kind" in scope) return preflightStressPlan(scope.project, plan, scope.revision);
         const located = session.locateProject(scope);
         if (!located || !session.revision) throw new Error("未找到当前压测项目");
         return preflightStressPlan(located.project, plan, session.revision);
