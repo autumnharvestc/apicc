@@ -179,7 +179,7 @@ async function removeCredential() {
         <div class="credential-field credential-danger">
           <span class="field-label">{{ t('contract.credentialRemove') }}</span>
           <div class="field-actions">
-            <button type="button" class="danger" data-testid="credential-remove" :disabled="credentialDisabled" @click="removeCredential">{{ t('contract.credentialRemove') }}</button>
+            <button type="button" class="danger" data-testid="credential-remove" :disabled="credentialDisabled" @click="removeCredential" :aria-label="t('contract.credentialRemove')">{{ t('common.delete') }}</button>
           </div>
           <p class="credential-remove-impact" role="note" data-testid="credential-remove-impact">{{ t('contract.credentialRemoveImpact') }}</p>
         </div>

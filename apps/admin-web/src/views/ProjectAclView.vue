@@ -48,7 +48,21 @@ watch(()=>`${workspaceId.value}/${selectedProjectId.value??''}/${resolveId()??''
 const confirmationRoles=ref<Record<string,AdminAclRole>>({});
 const capabilityTarget=ref<string|null>(null);const capabilityDraft=ref<Record<string,CapabilityMode>>({});
 let capabilityEditGeneration=0;watch(capabilityDraft,()=>{capabilityEditGeneration++;},{deep:true,flush:'sync'});
-async function saveCapabilities(){const generation=capabilityEditGeneration;if(await props.workspaces.changeCapabilities({workspaceId:workspaceId.value,projectId:selectedProjectId.value!},capabilityTarget.value!,{...capabilityDraft.value})&&generation===capabilityEditGeneration)capabilityDraft.value={};}
+const pendingCapabilitySaves = ref(new Set<string>());
+const capabilityKey = computed(() => JSON.stringify([workspaceId.value, selectedProjectId.value, capabilityTarget.value]));
+const savingCapabilities = computed(() => pendingCapabilitySaves.value.has(capabilityKey.value));
+async function saveCapabilities() {
+  const user = capabilityTarget.value;
+  if (!user || savingCapabilities.value) return;
+  const key = capabilityKey.value, generation = capabilityEditGeneration;
+  pendingCapabilitySaves.value.add(key);
+  try {
+    const saved = await props.workspaces.changeCapabilities({ workspaceId: workspaceId.value, projectId: selectedProjectId.value! }, user, { ...capabilityDraft.value });
+    if (saved && key === capabilityKey.value && generation === capabilityEditGeneration) capabilityDraft.value = {};
+  } finally {
+    pendingCapabilitySaves.value.delete(key);
+  }
+}
 
 // 路由参数驱动：进页/切工作区 → 拉树（项目清单）+ 拉成员清单（添加行下拉选项源，任务 4 审查
 // 备案 4 口径：依赖选中工作区的数据随路由参数变化重拉）；添加行输入随切换复位（终审顺手⑦，
@@ -247,7 +261,7 @@ async function onAdd(): Promise<void> {
             </div>
             <div class="access-controls">
               <button class="row-action" :data-testid="`acl-capabilities-${record.userId}`" @click="capabilityTarget=record.userId;capabilityDraft={}"><SafetyCertificateOutlined /> {{t('collaboration.capability')}}</button>
-              <button class="row-action" :data-testid="`acl-reload-${record.userId}`" @click="workspaces.refreshAccessMember({workspaceId,projectId:selectedProjectId!},record.userId)"><ReloadOutlined /> {{t('collaboration.reload')}}</button>
+              <button class="row-action" :data-testid="`acl-reload-${record.userId}`" :disabled="savingCapabilities" @click="workspaces.refreshAccessMember({workspaceId,projectId:selectedProjectId!},record.userId)"><ReloadOutlined /> {{t('collaboration.reload')}}</button>
               <span v-if="accessMember(record.userId)" class="access-meta">{{t('collaboration.currentRevision')}}: {{accessMember(record.userId)?.revision}} · {{t('collaboration.currentRole')}}: {{roleLabel(accessMember(record.userId)?.projectOverride??t('collaboration.inherit'))}}</span>
             </div>
           </div>
@@ -260,7 +274,7 @@ async function onAdd(): Promise<void> {
         <h3 class="section-title">{{t('collaboration.capability')}} · <span class="mono">{{capabilityTarget}}</span></h3>
         <span class="pill">{{t('collaboration.currentRevision')}}: {{accessMember(capabilityTarget)?.revision}}</span>
       </div>
-      <CollaborationAccessTable :rows="accessMember(capabilityTarget)!.capabilities" :draft="capabilityDraft" @save="saveCapabilities"/>
+      <CollaborationAccessTable :rows="accessMember(capabilityTarget)!.capabilities" :draft="capabilityDraft" :saving="savingCapabilities" @save="saveCapabilities"/>
       <div class="action-bar">
         <button @click="workspaces.refreshAccessMember({workspaceId,projectId:selectedProjectId!},capabilityTarget)">{{t('collaboration.reload')}}</button>
       </div>
@@ -286,7 +300,7 @@ async function onAdd(): Promise<void> {
         <a-button type="primary" :disabled="!!resolveId()&&!addSubject||addReading" :loading="workspaces.aclSubmitting" data-testid="acl-add-submit" @click="onAdd">
           {{ t("acl.addSubmit") }}
         </a-button>
-        <button v-if="resolveId()" data-testid="acl-add-reload" @click="readAddSubject">{{t('collaboration.reload')}}</button>
+        <button v-if="resolveId()" data-testid="acl-add-reload" @click="readAddSubject">{{t('collaboration.refreshMember')}}</button>
       </div>
       <p v-if="addSubject" class="add-scope" data-testid="acl-add-scope">{{t('collaboration.currentRevision')}}: {{addSubject.revision}} · {{addSubject.member?roleLabel(addSubject.workspaceRole??t('collaboration.noMembership')):t('collaboration.noMembership')}} · {{roleLabel(addSubject.projectOverride??t('collaboration.inherit'))}} · {{overrideLabel(addSubject.overrideState)}}</p>
       <div v-if="addError" class="form-error" data-testid="acl-add-error">{{ addError }}</div>

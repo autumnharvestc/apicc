@@ -30,6 +30,7 @@ const props = defineProps<{
   stress: ReturnType<typeof createStressStore>;
   apiLocator?: ApiLocator | null;
   projectLocator?: ProjectLocator | null;
+  projectName?: string;
   targets?: StressChoice[];
   catalogReady?: boolean;
   projectEnvironmentId?: string | null;
@@ -311,7 +312,9 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <button class="action-primary" :disabled="stress.running || stress.planSaving || stress.planDeleting || stress.planConflict || !stress.plan || !valid || !targetAvailable || environmentMissing || !!stress.planPendingOrigin" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t('testAssets.startStress') }}</button>
             <button v-if="stress.running" class="action-danger" :disabled="stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button>
           </div>
-          <div v-if="stress.planPendingOrigin && !stress.planConfirmation?.saved" class="target-confirmation"><p>{{ t('stress.targetConfirmation',{origin:stress.planPendingOrigin}) }}</p><p>{{ t('stress.targetConfirmationRisk') }}</p><button :disabled="stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(false))">{{ t('stress.confirmOnce') }}</button><button :disabled="readOnly || stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(true))">{{ t('stress.trustProject') }}</button><button @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button></div>
+          <div v-if="stress.planPendingOrigin && !stress.planConfirmation?.saved" class="target-confirmation"><p>{{ t('stress.targetConfirmation',{origin:stress.planPendingOrigin}) }}</p><p>{{ t('stress.targetConfirmationRisk') }}</p>
+            <p v-if="!readOnly">{{ t('stress.trustScope', { project: projectName || stress.planOwner?.scope.projectId }) }}</p>
+            <button :disabled="stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(false))">{{ t('stress.confirmOnce') }}</button><button :disabled="readOnly || stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(true))">{{ t('stress.trustProject') }}</button><button :disabled="stress.confirmationInFlight" @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button></div>
           <p v-if="stress.error" class="error" role="alert">{{ stress.error }}</p>
         </footer>
       </div>
@@ -404,9 +407,10 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
       <div v-if="stress.pendingTargetOrigin" class="target-confirmation" data-testid="stress-target-confirmation">
         <p>{{ t("stress.targetConfirmation", { origin: stress.pendingTargetOrigin }) }}</p>
         <p class="risk">{{ t("stress.targetConfirmationRisk") }}</p>
-        <a-button data-testid="stress-confirm-once" @click="apiLocator && stress.confirmTarget(apiLocator, false)">{{ t("stress.confirmOnce") }}</a-button>
-        <a-button type="primary" data-testid="stress-trust-project" :disabled="readOnly" @click="apiLocator && stress.confirmTarget(apiLocator, true)">{{ t("stress.trustProject") }}</a-button>
-        <a-button @click="stress.denyTarget()">{{ t("stress.denyTarget") }}</a-button>
+        <p v-if="!readOnly">{{ t('stress.trustScope', { project: projectName || projectLocator?.projectId || apiLocator?.projectId }) }}</p>
+        <a-button type="primary" :disabled="stress.confirmationInFlight" data-testid="stress-confirm-once" @click="apiLocator && stress.confirmTarget(apiLocator, false)">{{ t("stress.confirmOnce") }}</a-button>
+        <a-button data-testid="stress-trust-project" :disabled="readOnly || stress.confirmationInFlight" @click="apiLocator && stress.confirmTarget(apiLocator, true)">{{ t("stress.trustProject") }}</a-button>
+        <a-button :disabled="stress.confirmationInFlight" @click="stress.denyTarget()">{{ t("stress.denyTarget") }}</a-button>
       </div>
       <div class="actions">
         <a-button

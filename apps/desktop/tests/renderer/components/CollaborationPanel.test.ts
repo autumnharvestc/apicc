@@ -74,6 +74,7 @@ it.each([['create', 'publication_revision_conflict', '发布副本修订已变�
   const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; await store.loadPublications(); await store.loadGrants('41'); const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('42');
   await view.get('[data-testid="grant-audience"]').setValue('external'); await view.get('[data-testid="grant-duration"]').setValue('120000'); const count = api.calls.length;
   api.override(input => { if (input.operation === `${command}-grant`) throw new Error(code); }); await view.get(`[data-testid="${command}-grant"]`).trigger('click'); await flushPromises();
+  if (command === 'rotate') { document.querySelector<HTMLButtonElement>('[data-testid=dialog-confirm]')!.click(); await flushPromises(); }
   i18n.global.locale.value = 'zh-CN'; await flushPromises(); expect.soft(view.text()).toContain(zh); expect.soft(view.text()).toContain('明确刷新当前修订'); i18n.global.locale.value = 'en'; await flushPromises(); expect.soft(view.text()).toContain(en); expect.soft(view.text()).toContain('explicitly refresh current revisions');
   expect((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('120000'); expect((view.get('[data-testid="grant-audience"]').element as HTMLSelectElement).value).toBe('external'); expect(api.calls.slice(count).map(row => row.operation)).toEqual([`${command}-grant`]);
   await view.get('[data-testid="refresh-collaboration"]').trigger('click'); await flushPromises(); expect(api.calls.slice(count).map(row => row.operation)).toEqual([`${command}-grant`, 'publications', 'grants']); expect((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('120000');
@@ -279,7 +280,27 @@ it.each(['copy', 'rotate', 'revoke'] as const)('performs only the explicit %s ac
   await view.get('[data-testid="load-publications"]').trigger('click'); await flushPromises(); await view.get('[data-testid="manage-grants"]').trigger('click'); await flushPromises();
   expect(view.text()).toContain('42'); const count = api.calls.length;
   await view.get(`[data-testid="${command}-grant"]`).trigger('click'); await flushPromises();
+  if (command !== 'copy') { document.querySelector<HTMLButtonElement>('[data-testid=dialog-confirm]')!.click(); await flushPromises(); }
   expect(api.calls[count]).toEqual({ operation: `${command}-grant`, context, input: command === 'copy' ? { grantId: '42' } : { grantId: '42', expectedRevision: 1 } });
 });
 
 // The project menu and its translated action are exercised through App.test.ts (T9).
+
+it.each(['rotate', 'revoke'] as const)('confirms %s only for the original publication and revision', async command => {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  store.context = context; await store.loadGrants('41');
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } });
+  i18n.global.locale.value = 'zh-CN';
+  const open = async () => { await view.get('[data-testid="'+command+'-grant"]').trigger('click'); await flushPromises(); };
+  const button = (key: string) => document.querySelector<HTMLButtonElement>('[data-testid="dialog-'+key+'"]');
+  const writes = () => api.calls.filter(c => c.operation === command + '-grant');
+  await open(); expect(writes()).toHaveLength(0);
+  expect(button('confirm')?.textContent).toContain(command === 'rotate' ? '轮换密钥' : '撤销授权');
+  button('cancel')!.click(); await flushPromises(); expect(writes()).toHaveLength(0);
+  await open(); const stale = button('confirm')!;
+  store.grants[0]!.revision = 2; await flushPromises(); stale.click(); await flushPromises();
+  expect(button('confirm')).toBeNull(); expect(writes()).toHaveLength(0);
+  await open(); const submit = button('confirm')!; submit.click(); submit.click(); await flushPromises();
+  expect(writes()).toHaveLength(1); expect(writes()[0]).toMatchObject({ input: { grantId: '42', expectedRevision: 2 } });
+  expect(button('confirm')).toBeNull();
+});

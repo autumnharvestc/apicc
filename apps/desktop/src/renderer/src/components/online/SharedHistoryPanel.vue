@@ -59,7 +59,7 @@ const conclusionTone = (code: string | null) => code === 'passed' ? 'pill-pass' 
             <td class="action-cell">
               <div class="row-actions">
                 <button data-testid="history-read" @click="action(() => collaboration.readHistory({id: row.id, source: row.source}))">{{ t('collaboration.readHistory') }}</button>
-                <button data-testid="history-publish" @click="action(() => publish(row))">{{ t('collaboration.publishToProject') }}</button>
+                <button data-testid="history-publish" @click="action(() => publish(row))">{{ t('collaboration.previewPublication') }}</button>
               </div>
             </td>
           </tr>

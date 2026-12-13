@@ -343,7 +343,7 @@ function closeWizard() {
       <div class="actions">
         <a-button data-testid="import-prev" @click="current = 0">{{ t("import.prev") }}</a-button>
         <a-button data-testid="import-cancel" @click="closeWizard">{{ t("common.cancel") }}</a-button>
-        <a-button :disabled="!importW.previewIsCurrent || importW.applying" data-testid="import-build-plan" @click="makeImportPlan">{{ t("import.buildPlan") }}</a-button>
+        <a-button :disabled="!importW.previewIsCurrent || importW.applying" data-testid="import-build-plan" @click="makeImportPlan">{{ t(hasCurrentPlan ? "import.updatePlan" : "import.buildPlan") }}</a-button>
         <a-button
           type="primary"
           :disabled="!hasCurrentPlan || !importW.previewIsCurrent || importW.applying || warnings.some((item) => item.severity === 'error') || (mode === 'module' && !mergeIntoExisting && sourceEnvironmentOptions.length > 1 && sourceEnvironmentOptionToken === undefined) || (warnings.some((item) => item.lossy) && !lossyConfirmed) || (hasOverwrite && !overwriteConfirmed)"

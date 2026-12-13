@@ -61,7 +61,7 @@ function isDirty(row:CapabilityRow){return props.draft[row.code]!==undefined;}
     </div>
     <div class="access-foot">
       <p class="hint">{{t('collaboration.permissionHint')}}</p>
-      <button :disabled="disabled || saving" class="primary-action" data-testid="capability-save" @click="$emit('save')">{{t('collaboration.save')}}</button>
+      <button :disabled="disabled || saving" class="primary-action" data-testid="capability-save" :aria-busy="!!saving" :aria-label="t('collaboration.saveAccessLabel')" @click="$emit('save')">{{ t(saving ? 'common.saving' : 'collaboration.save') }}</button>
     </div>
   </div>
 </template>

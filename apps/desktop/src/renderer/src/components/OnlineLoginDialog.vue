@@ -376,6 +376,7 @@ function onLogoutCancel() {
   <!-- 退出登录草稿确认（终审 Important 2）：a-modal 传送门渲染于 body，列出有草稿的在线签 -->
   <ConfirmDialog
     :open="logoutConfirmOpen"
+      danger :confirm-text="t('online.logout')"
     :title="t('online.logout')"
     @confirm="onLogoutConfirm"
     @cancel="onLogoutCancel"

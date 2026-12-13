@@ -58,7 +58,8 @@ describe("平台节点管理", () => {
     const agents=createAgentsStore({client});const {i18n}=createAdminI18n();
     const wrapper=mount(AgentsView,{attachTo:document.body,props:{agents,platform:false,workspaceId:'1'},global:{plugins:[i18n]}});
     await flushPromises();await wrapper.get('select').setValue('1');await flushPromises();
-    const save=()=>wrapper.findAll('button').find(b=>b.text()==='保存项目分配')!;
+    const save=()=>wrapper.get('[data-testid="agent-save-allocation"]');
+    expect(save().text()).toBe("保存");
     expect(wrapper.get('.checks input').attributes('disabled')).toBeDefined();
     expect(save().attributes('disabled')).toBeDefined();
     expect(await agents.allocate('1','1',[])).toBe(false);expect(writes).toEqual([]);

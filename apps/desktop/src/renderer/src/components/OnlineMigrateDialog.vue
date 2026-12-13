@@ -139,7 +139,7 @@ async function runMigrate(direction: "pull" | "push") {
           :disabled="online.migrating || choosingDirectory"
           @click="runMigrate('push')"
         >
-          {{ t("online.migratePick") }}
+          {{ t("online.migratePushPick") }}
         </a-button>
       </section>
 

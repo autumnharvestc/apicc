@@ -57,7 +57,7 @@ function roleClass(role: string | null) { return role === 'OWNER' || role === 'A
 
     <div v-if="dirty() || scheduling.conflict || scheduling.error === 'schedule-grant-ineligible'" class="recovery">
       <button v-if="dirty()" type="button" :disabled="scheduling.busy" @click="scheduling.grantDraft = [...(scheduling.grants?.userIds ?? [])]">{{ t('common.cancel') }}</button>
-      <button v-if="scheduling.conflict || scheduling.error === 'schedule-grant-ineligible'" type="button" data-testid="grant-reload" @click="scheduling.loadGrantOptions(workspaceId, projectId, true)">
+      <button v-if="scheduling.conflict || scheduling.error === 'schedule-grant-ineligible'" type="button" data-testid="grant-reload" :title="t('scheduling.draftRetained')" @click="scheduling.loadGrantOptions(workspaceId, projectId, true)">
         <ReloadOutlined /> {{ t('scheduling.reload') }}
       </button>
     </div>

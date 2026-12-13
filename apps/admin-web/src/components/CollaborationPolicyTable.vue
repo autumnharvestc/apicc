@@ -79,7 +79,7 @@ function rowState(code:string){return props.draft[code]!==undefined?'is-dirty':'
               <option value="false">{{t('collaboration.off')}}</option>
             </select>
             <input v-else type="number" :disabled="readOnly.has(row.code)" :value="draft[row.code]===undefined?row.local:draft[row.code]" :min="row.minimum??undefined" :max="row.maximum??undefined" :aria-label="t(`collaboration.fields.${row.code}`)" :data-testid="`collaboration-input-${row.code}`" @input="input(row.code,$event)"/>
-            <button v-if="!readOnly.has(row.code)" type="button" class="row-action inherit-action" :data-testid="`collaboration-inherit-${row.code}`" @click="draft[row.code]=null"><RollbackOutlined /> {{t('collaboration.inherit')}}</button>
+            <button v-if="!readOnly.has(row.code)" type="button" class="row-action inherit-action" :data-testid="`collaboration-inherit-${row.code}`" @click="draft[row.code]=null"><RollbackOutlined /> {{t('collaboration.restoreInheritance')}}</button>
             <small v-else class="readonly-note"><LockOutlined /> {{t('collaboration.deploymentOnly')}}</small>
             <small v-if="draft[row.code]!==undefined" class="pending-note">{{t('collaboration.pendingValue')}}: {{value(draft[row.code])}}</small>
           </td>

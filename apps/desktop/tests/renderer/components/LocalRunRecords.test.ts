@@ -68,7 +68,7 @@ it("separates unowned archives, opens the exact saved file, and publishes only t
   expect(view.get(".record-list details").text()).toContain("legacy.json");
   await view.get('[data-file="first.json"]').trigger("click");await flushPromises();
   await view.get('[data-file="second.json"]').trigger("click");await flushPromises();
-  const publish=()=>view.findAll("button").find(button=>button.text()==="发布所选单项到项目");
+  const publish=()=>view.findAll("button").find(button=>button.text()==="发布到项目…");
   expect(publish()).toBeDefined(); await publish()!.trigger("click");
   expect(view.emitted("collaboration")).toEqual([[{kind:"stress",file:"second.json",project}]]);
   expect(readArchive.mock.calls).toEqual([["first.json",{scope:project}],["second.json",{scope:project}]]);

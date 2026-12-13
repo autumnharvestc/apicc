@@ -62,7 +62,7 @@ describe('readable synchronization panel', () => {
     await f.showCandidate('project-a');
     const pending = deferred<void>();
     const action = vi.spyOn(f.store, 'configureTool').mockImplementation(() => pending.promise);
-    const git = f.wrapper.findAll('button').find(button => button.text() === 'Select installed Git')!;
+    const git = f.wrapper.findAll('button').find(button => button.text() === 'Select Git')!;
     await git.trigger('click');
     expect(action).toHaveBeenCalledExactlyOnceWith('git');
     f.unmount();
@@ -119,7 +119,7 @@ describe('readable synchronization panel', () => {
       expect(scheduleSection().findAll('input').map(input => input.element.value)).toEqual(['0 0 * * * *', 'UTC']);
       await f.wrapper.get('[data-testid="sync-check"]').trigger('click'); await f.flush(); expect(f.store.checkStatus?.state).toBe(phase);
       expect(scheduleSection().findAll('input').map(input => input.element.value)).toEqual(['0 0 * * * *', 'UTC']);
-      expect(scheduleSection().text()).toContain('Grant generation'); expect(scheduleSection().text()).toContain('Enable or reauthorize as my current identity');
+      expect(scheduleSection().text()).toContain('Grant generation'); expect(scheduleSection().text()).toContain('Enable schedule');
       expect(f.wrapper.text()).toContain('Latest attempt'); expect(f.wrapper.text()).toContain('2026-11-06 09:06:49.510 UTC'); expect(f.applicationCalls()).toEqual([]); expect(f.scheduleWrites()).toEqual([]);
     } finally { f.unmount(); }
   });
@@ -230,8 +230,9 @@ describe('readable synchronization panel', () => {
   it('consumes finite schedule facts and explicitly authorizes the current actor without guessing a next time', async () => {
     const f = await mountSyncPanel('en'); try { f.store.activate(onlineScope); await f.store.load(); await f.flush(); const text = f.wrapper.text();
       expect(text).toContain('Private server source host'); expect(text).toContain('Captured material rotated or was removed'); expect(text).toContain('Next occurrence: not calculated'); expect(text).toContain('Earlier intervals were skipped'); expect(text).toContain('2026-11-06 16:00:00.123 UTC'); expect(text).toContain('Executed subject');
-      const authorize = f.wrapper.findAll('button').find(button => button.text() === 'Enable or reauthorize as my current identity')!; await authorize.trigger('click'); await f.flush();
+      const authorize = f.wrapper.findAll('button').find(button => button.text() === 'Enable schedule')!; await authorize.trigger('click'); await f.flush();
       expect(f.scheduleWrites()).toHaveLength(1); expect(f.scheduleWrites()[0]).toMatchObject({ operation: 'saveSchedule', expectedSourceRevision: '1', expectedGeneration: '0', enabled: true }); expect(f.store.schedule?.subjectUserId).toBe('7');
+      expect(authorize.text()).toBe('Reauthorize');
     } finally { f.unmount(); }
   });
   it('shows units, effective provenance and invalid-policy repair reasons in the main view', async () => {

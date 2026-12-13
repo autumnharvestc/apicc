@@ -82,7 +82,7 @@ it.each(['pending', 'old-error'])('posterior validates immediate saved-source %s
   const pending = store.selectOnline({ ...input, title: 'New selection' }); expect.soft(store.preview).toBeNull(); expect.soft(store.error).toBe('');
   await expect(store.confirmPublication(oldId)).rejects.toThrow('collaboration-source-changed'); release(server()); await pending; expect(store.preview?.stage).toBe('server'); expect(api.calls.some(call => call.operation === 'confirm-publication')).toBe(false);
 });
-it.each([['zh-CN', '本机产品安全上限，非服务器当前有效值', '成员上传／本机执行声明', '确认上传安全单项'], ['en', 'Local product safety ceilings, not current server limits', 'Member upload / local execution claim', 'Confirm upload of this safe item']] as const)('shows actual %s local candidate facts before any explicit upload', async (locale, ceiling, trust, upload) => {
+it.each([['zh-CN', '本机产品安全上限，非服务器当前有效值', '成员上传／本机执行声明', '上传单项'], ['en', 'Local product safety ceilings, not current server limits', 'Member upload / local execution claim', 'Upload item']] as const)('shows actual %s local candidate facts before any explicit upload', async (locale, ceiling, trust, upload) => {
   const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); i18n.global.locale.value = locale;
   await store.selectLocal(context, source, 'Selected report');
   const view = mount(PublicationPreview, { props: { collaboration: store }, global: { plugins: [i18n] } });
@@ -97,7 +97,7 @@ it.each([['zh-CN', '本机执行', '独立保留', '不包含证据正文', '逻
   for (const text of [location, retention, evidence, logical, rows, failures, context.scope.projectId]) expect.soft(view.text()).toContain(text);
   expect.soft(view.text()).toContain('transport'); expect.soft(view.text()).toContain('1'); expect.soft(view.text()).toContain('2');
 });
-it.each([['zh-CN', '本次服务器限制', '成员上传历史保留', '停用副本保留', '确认发布固定副本'], ['en', 'Server limits for this candidate', 'Member upload history retention', 'Inactive copy retention', 'Confirm fixed-copy publication']] as const)('shows %s captured server facts and a separate publication action', async (locale, limits, uploadRetention, copyRetention, publish) => {
+it.each([['zh-CN', '本次服务器限制', '成员上传历史保留', '停用副本保留', '发布副本'], ['en', 'Server limits for this candidate', 'Member upload history retention', 'Inactive copy retention', 'Publish copy']] as const)('shows %s captured server facts and a separate publication action', async (locale, limits, uploadRetention, copyRetention, publish) => {
   const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); i18n.global.locale.value = locale; store.context = context; store.preview = server() as typeof store.preview;
   const view = mount(PublicationPreview, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('Selected safe report');
   for (const text of [limits, uploadRetention, copyRetention, '604800000 ms', '7776000000 ms', '2592000000 ms', '.123', 'GMT']) expect.soft(view.text()).toContain(text);

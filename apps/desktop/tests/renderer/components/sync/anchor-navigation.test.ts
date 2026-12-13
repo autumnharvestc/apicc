@@ -14,7 +14,7 @@ it('section navigation stays in the panel scroller without fragment-navigation o
   try {
     expect(f.wrapper.find('nav a[href="#sync-diff"]').exists()).toBe(false);
     await f.showCandidate('project-a');
-    expect(f.wrapper.get('nav a[href="#sync-diff"]').text()).toBe('View current candidate');
+    expect(f.wrapper.get('nav a[href="#sync-diff"]').text()).toBe('View changes');
     await f.wrapper.get('[data-testid="sync-edit-source"]').trigger('click');
     await f.wrapper.get('input[type="url"]').setValue('https://source.test/unsaved.yaml');
     expect(f.wrapper.get('#sync-settings').element.isConnected).toBe(true);

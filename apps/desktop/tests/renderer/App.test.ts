@@ -791,13 +791,13 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(start).not.toHaveBeenCalled(); expect(state.selectedEnvironmentId).toBe(previous.id);
       await wrapper.get('[data-testid="request-send-slot"]').trigger("click");
       choice = wrapper.get('[data-testid="request-environment-migration"]');
-      await choice.findAll("button").find(b => b.text().includes("按原请求签环境发送"))!.trigger("click");
+      await choice.findAll("button").find(b => b.text().includes("用原环境发送"))!.trigger("click");
       expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ environmentId: previous.id }));
       await flushPromises();
       state.selectedEnvironmentId = "removed-environment";
       await wrapper.get('[data-testid="request-send-slot"]').trigger("click");
       choice = wrapper.get('[data-testid="request-environment-migration"]');
-      expect(choice.findAll("button").find(b => b.text().includes("按原请求签环境发送"))!.attributes("disabled")).toBeDefined();
+      expect(choice.findAll("button").find(b => b.text().includes("用原环境发送"))!.attributes("disabled")).toBeDefined();
       await choice.get("button:last-child").trigger("click");
       await wrapper.get('[data-testid="request-tab-new-free"]').trigger("click"); await flushPromises();
       const freeEditor = wrapper.getComponent(RequestEditor), freeTab = freeEditor.props("requestTab")!;
@@ -808,7 +808,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await wrapper.get('[data-testid="request-send-slot"]').trigger("click");
       choice = wrapper.get('[data-testid="request-environment-migration"]');
       expect(choice.text()).toContain("无环境");
-      await choice.findAll("button").find(b => b.text().includes("按项目环境发送"))!.trigger("click");
+      await choice.findAll("button").find(b => b.text().includes("用项目环境发送"))!.trigger("click");
       expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "free", environmentId: current.id }));
       await wrapper.get('[data-testid="rail-envs"]').trigger("click");
       expect(wrapper.get('[data-testid="env-panel"]').isVisible()).toBe(true);
@@ -1722,6 +1722,11 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await startDraft();
       await wrapper.get('[data-testid="save-free-btn"]').trigger("click");
       expect(expectBody("free-save-target").text()).toContain("Renamed intake（默认）");
+      expect(expectBody("free-save-submit").text().replace(/\s/g, "")).toBe("保存");
+      expect(bodyFind("free-save-module-name")).toBeNull();
+      await expectBody("free-save-toggle-module").trigger("click");
+      expect(expectBody("free-save-module-name").exists()).toBe(true);
+      await expectBody("free-save-toggle-module").trigger("click");
       await expectBody("free-save-name").setValue("Second API");
       await expectBody("free-save-submit").trigger("click");
       await vi.waitFor(() => expect(collection()?.children).toHaveLength(2));
@@ -2055,7 +2060,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await freeScroll.trigger("scroll");
       expect(freeDebugState.requestScrollTop).toBe(77);
       expect(convertedRequestEditor.find('[data-testid="save-btn"]').exists()).toBe(true);
-      expect(convertedRequestEditor.find('[data-testid="save-feedback"]').text()).toContain("目标模块继承");
+      expect(convertedRequestEditor.find('[data-testid="save-feedback"]').text()).toBe("接口已保存。");
       expect(convertedRequestEditor.find('[data-testid="send-btn"]').exists()).toBe(true);
       expect(convertedRequestEditor.find('[data-testid="debug-case-select"]').exists()).toBe(true);
       const baseCase = editor.api!.cases[0];

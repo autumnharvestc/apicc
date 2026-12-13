@@ -74,6 +74,9 @@ export interface OnlineEditorBuffer {
   version: number;
   snapshot: string;
   loading: boolean;
+  /** 冲突随提交文件驻留，切换页签时不能把迟到的冲突指向另一个接口。 */
+  conflict?: OnlineVersionConflict;
+  conflictReloadFailed?: boolean;
   controlDrafts?: Record<string, AssetControlDraft>;
 }
 
@@ -221,7 +224,6 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       activeWorkspaceId: null as string | null,
       /** 保存与冲突（裁定 C：409 → conflict 状态驱动冲突对话框）。 */
       saving: false,
-      conflict: null as OnlineVersionConflict | null,
       /** 迁移（裁定 D）：单活动护栏 + 分批进度 + 结果清单。 */
       migrating: false,
       migrationProgress: "",
@@ -258,6 +260,12 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       },
       projects(state): OnlineTreeProject[] {
         return activeSessionOf(state)?.projects ?? [];
+      },
+      conflict(state): OnlineVersionConflict | null {
+        return activeBufferOf(state)?.conflict ?? null;
+      },
+      conflictReloadFailed(state): boolean {
+        return !!activeBufferOf(state)?.conflictReloadFailed;
       },
       editorPath(state): string | null {
         return activeBufferOf(state)?.path ?? null;
@@ -598,7 +606,6 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         if (generation !== authenticationGeneration) return;
         this.sessions = {};
         this.activeWorkspaceId = null;
-        this.conflict = null;
         this.migrationResult = null;
         this.migrationProgress = "";
         this.clearLoginState();
@@ -663,7 +670,6 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
             activeEditorPath: this.sessions[ws.id]?.activeEditorPath ?? null,
           };
           this.activeWorkspaceId = ws.id;
-          this.conflict = null;
           this.migrationResult = null;
         } catch (e) {
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
@@ -692,7 +698,6 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           await api.onlineWorkspaceActivate(workspaceId);
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
           this.activeWorkspaceId = workspaceId;
-          this.conflict = null; // 编辑上下文换挡：跨工作区冲突态不残留
         } catch (e) {
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
           this.error = e instanceof Error ? e.message : String(e);
@@ -718,7 +723,6 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         delete this.sessions[target];
         if (this.activeWorkspaceId === target) {
           this.activeWorkspaceId = null;
-          this.conflict = null;
           this.migrationResult = null;
           this.migrationProgress = "";
         }
@@ -774,8 +778,13 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         const ownsSlot = () => this.sessions[wsId] === session && session.buffers[id] === slot
           && (!session.ownerId || session.ownerId === this.user?.id) && (!session.baseUrl || session.baseUrl === this.activeBaseUrl);
         session.activeEditorPath = id;
-        clearAssetControlDrafts(slot, "request");
-        clearAssetControlDrafts(slot, "responses");
+        // 只有完整读取成功后才能放弃原稿，包括尚未写入模型的输入。
+        const acceptFile = () => {
+          clearAssetControlDrafts(slot, "request");
+          clearAssetControlDrafts(slot, "responses");
+          delete slot.conflict;
+          delete slot.conflictReloadFailed;
+        };
         slot.loading = true;
         this.error = null;
         try {
@@ -796,6 +805,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
                 if (session.activeEditorPath === id && !slot.path) session.activeEditorPath = null;
                 return;
               }
+              acceptFile();
               slot.path = id; slot.kind = kind; slot.raw = file.content; slot.version = Number(file.version);
               slot.problems = []; slot.snapshot = destination && kind === "api" ? JSON.stringify(destination.asset) : "";
               slot.api = slot.snapshot ? JSON.parse(slot.snapshot) as ApiAsset : null;
@@ -815,6 +825,14 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
             if (capture?.isCurrent()) this.error = `文件不在可见清单中: ${id}`;
             return;
           }
+          // 冲突覆盖时先校验返回的是原文件的可读接口，失败可原地重试。
+          const replacement = slot.conflict && kind === "api"
+            ? ApiAssetSchema.parse(parseYaml(file.content)) : undefined;
+          if (replacement && (file.path !== id || replacement.contract.id !== slot.api?.contract.id)) {
+            this.error = "online-project-unavailable";
+            return;
+          }
+          acceptFile();
           slot.path = file.path;
           slot.version = file.version;
           slot.raw = file.content;
@@ -827,7 +845,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           }
           slot.kind = "api";
           try {
-            const parsed = ApiAssetSchema.safeParse(parseYaml(file.content));
+            const parsed = replacement ? { success: true, data: replacement } as const : ApiAssetSchema.safeParse(parseYaml(file.content));
             if (parsed.success) {
               slot.api = parsed.data;
               const projectId = id.split("/", 1)[0] ?? "";
@@ -924,10 +942,12 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           });
           if (!isCurrent()) return;
           if (outcome.outcome === "pushed") {
+            delete buffer.conflict;
             buffer.version = outcome.result.version;
             accept(parsed.data);
           } else {
-            this.conflict = outcome.conflict;
+            buffer.conflict = outcome.conflict;
+            delete buffer.conflictReloadFailed;
           }
         } catch (e) {
           if (isCurrent()) this.error = e instanceof Error ? e.message : String(e);
@@ -936,18 +956,22 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         }
       },
 
-      /** 冲突-放弃（裁定 C）：清冲突态，本地编辑缓冲保留（可继续改或手动放弃）。 */
+      /** 仅关闭当前接口的冲突提示，保留草稿。 */
       conflictDiscard(): void {
-        this.conflict = null;
+        const buffer = activeBufferOf(this);
+        if (buffer && !buffer.loading) {
+          delete buffer.conflict;
+          delete buffer.conflictReloadFailed;
+        }
       },
 
-      /** 冲突-拉取覆盖我的（裁定 C）：丢弃本地编辑（对话框选择即确认），强制重取服务端最新并重新渲染（force 绕过已驻留短路）。 */
+      /** 明确选择覆盖才重取冲突文件。请求失败继续保留原稿与冲突。 */
       async conflictPullOverwrite(): Promise<void> {
-        if (!this.conflict || this.activeWorkspaceId === null || !this.editorPath) return;
-        const path = this.editorPath;
-        const kind = this.editorKind ?? "api";
-        this.conflict = null;
-        await this.selectNode(kind, path, { force: true });
+        const buffer = activeBufferOf(this);
+        if (!buffer?.conflict || !buffer.path || buffer.loading || buffer.kind !== "api") return;
+        delete buffer.conflictReloadFailed;
+        await this.selectNode("api", buffer.path, { force: true });
+        if (buffer.conflict) buffer.conflictReloadFailed = true;
       },
 
       /**

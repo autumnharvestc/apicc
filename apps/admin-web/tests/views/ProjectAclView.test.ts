@@ -204,7 +204,14 @@ describe("ProjectAclView 项目选择（裁定 A/C）", () => {
   it('T10 project member capability edit never confirms a pending role',async()=>{
     const {wrapper,calls}=await mountAcl(pendingHandler());expect(wrapper.text()).toContain('待重新确认');
     await wrapper.get('[data-testid=acl-capabilities-u-2]').trigger('click');await flushPromises();const editor=wrapper.get('[data-testid=acl-capability-editor]');
-    await editor.get('[data-testid="capability-input-history.read"]').setValue('deny');await editor.get('[data-testid=capability-save]').trigger('click');await flushPromises();
+    await editor.get('[data-testid="capability-input-history.read"]').setValue('deny');
+    const save = editor.get('[data-testid=capability-save]');
+    expect(save.text()).toBe('保存');
+    const request = save.trigger('click');
+    await save.trigger('click');
+    expect(save.attributes('disabled')).toBeDefined();
+    expect(save.text()).toBe('保存中…');
+    await request;await flushPromises();
     expect(calls.filter(c=>c.method==='PUT').map(c=>({url:c.url,body:c.body}))).toEqual([{url:`${BASE}/workspaces/ws-1/projects/p-1/access-members/u-2`,body:{expectedRevision:8,capabilities:{'history.read':'deny'}}}]);
   });
   it('T10 a new project requires its own new override choice',async()=>{

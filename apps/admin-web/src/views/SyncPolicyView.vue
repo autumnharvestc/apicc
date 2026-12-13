@@ -83,8 +83,8 @@ onBeforeUnmount(() => editor.value.leave());
       </div>
 
       <div class="action-bar">
-        <button v-if="editable" type="button" class="primary-action" data-testid="sync-policy-save" :disabled="locked" @click="save">
-          <SaveOutlined /> {{ t('sync.save') }}
+        <button v-if="editable" type="button" class="primary-action" data-testid="sync-policy-save" :aria-busy="busy" :aria-label="t('sync.savePolicyLabel')" :disabled="locked" @click="save">
+          <SaveOutlined /> {{ t(busy ? 'common.saving' : 'sync.save') }}
         </button>
         <button v-if="editor.dirty" type="button" :disabled="!!pending || busy" @click="editor.discard()">{{ t('common.cancel') }}</button>
         <span v-if="locked" class="pill pill-warn"><LockOutlined /> {{ t('sync.locked') }}</span>

@@ -207,7 +207,7 @@ it('exposes the occurrence table as a labelled keyboard-reachable local scrollin
     expect(region.exists()).toBe(true);
     expect((region.element as HTMLElement).tabIndex).toBe(0);
     expect(region.findAll('thead th')).toHaveLength(8);
-    expect(region.get('[data-testid="schedule-original-report"]').text()).toBe('查看原任务报告');
+    expect(region.get('[data-testid="schedule-original-report"]').text()).toBe('查看任务报告');
     f.i18n.global.locale.value = 'en'; await flushPromises();
     expect(f.view.find('[role="region"][aria-label="Occurrence history"]').exists()).toBe(true);
   } finally { f.execution.setVisible(false); }
@@ -500,7 +500,7 @@ it('saves name and notifications only, preserving the untouched nanosecond rule 
 it('uses only server preview candidates for daily weekly and six-field rules in an explicit zone', async () => {
   const f = projectFixture();
   try {
-    await openSchedules(f); expect(f.view.text()).toContain('服务器预览');
+    await openSchedules(f); expect(f.view.text()).toContain('预览触发时间');
     await f.view.get('[data-testid="schedule-rule-mode"]').setValue('weekly');
     await f.view.get('[data-testid="schedule-weekday"]').setValue('MON');
     await f.view.get('[data-testid="schedule-time"]').setValue('09:30');
@@ -510,7 +510,7 @@ it('uses only server preview candidates for daily weekly and six-field rules in 
     expect(f.view.get('[data-testid="schedule-preview-results"]').text()).toContain('+08:00');
     expect(f.view.get('[data-testid="schedule-preview-results"]').text()).toContain('123');
     expect(f.view.get('[data-testid="schedule-preview-results"]').findAll('li')).toHaveLength(1);
-    f.i18n.global.locale.value = 'en'; await flushPromises(); expect(f.view.text()).toContain('Server preview');
+    f.i18n.global.locale.value = 'en'; await flushPromises(); expect(f.view.text()).toContain('Preview trigger times');
   } finally { f.execution.setVisible(false); }
 });
 
@@ -526,16 +526,42 @@ it('converts editable policy seconds to wire milliseconds and explains missed ov
   } finally { f.execution.setVisible(false); }
 });
 
+it('opens pause options without writing, pauses only once on request and requires fresh confirmation to enable again', async () => {
+  const f = projectFixture(true);
+  try {
+    await inspectSaved(f);
+    await f.view.get('[data-testid="schedule-risk-confirm"]').setValue(true);
+    await f.view.get('[data-testid="schedule-enable"]').trigger('click'); await flushPromises();
+    expect(f.view.find('[data-testid="schedule-enable"]').exists()).toBe(false);
+    await f.view.get('[data-testid="schedule-action-options"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(c => c.operation === 'update')).toHaveLength(1);
+    await f.view.get('[data-testid="schedule-pause"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(c => c.operation === 'update').map(c => c.input)).toEqual([
+      { expectedVersion: '9007199254740995', enabled: true },
+      { expectedVersion: '9007199254740996', enabled: false },
+    ]);
+    expect(f.view.find('[data-testid="schedule-pause"]').exists()).toBe(false);
+    expect(f.view.get('[data-testid="schedule-enable"]').attributes('disabled')).toBeDefined();
+  } finally { f.execution.setVisible(false); }
+});
+
 it('requires explicit risk confirmation before enabling and reauthorization explicitly pauses the new subject', async () => {
   const f = projectFixture(true);
   try {
     await inspectSaved(f); expect(f.view.text()).toContain('启用前确认');
+    const options = f.view.get('[data-testid="schedule-action-options"]');
+    expect(options.text()).toBe('检查启用条件…');
+    await options.trigger('click'); await flushPromises();
+    expect(f.calls.filter(c => c.operation === 'update')).toHaveLength(0);
     expect(f.view.text()).toContain('出站请求');
     expect(f.view.get('[data-testid="schedule-enable"]').attributes('disabled')).toBeDefined();
     await f.view.get('[data-testid="schedule-risk-confirm"]').setValue(true);
     await f.view.get('[data-testid="schedule-enable"]').trigger('click'); await flushPromises();
     expect(f.calls.find(c => c.operation === 'update')!.input).toEqual({ expectedVersion: '9007199254740995', enabled: true });
     expect(f.view.text()).toContain('7 → 7');
+    expect(options.text()).toBe('查看暂停选项…');
+    await options.trigger('click'); await flushPromises();
+    expect(f.calls.filter(c => c.operation === 'update')).toHaveLength(1);
     await f.view.get('[data-testid="schedule-subject-confirm"]').setValue(true);
     await f.view.get('[data-testid="schedule-reauthorize"]').trigger('click'); await flushPromises();
     expect(f.calls.filter(c => c.operation === 'update').at(-1)!.input).toEqual({ expectedVersion: '9007199254740996', reauthorize: true, enabled: false });
@@ -632,7 +658,7 @@ it.each([
 it('pages original occurrences and missed windows independently while retaining prior facts', async () => {
   const f = projectFixture(true); f.historyPaging();
   try {
-    await inspectSaved(f); await f.view.get('[data-testid="schedule-history-open"]').trigger('click'); await flushPromises(); expect(f.view.text()).toContain('更多触发'); expect(f.view.text()).toContain('更多错过窗口');
+    await inspectSaved(f); await f.view.get('[data-testid="schedule-history-open"]').trigger('click'); await flushPromises(); expect(f.view.text()).toContain('更多触发'); expect(f.view.text()).toContain('更多错过记录');
     await f.view.get('[data-testid="schedule-history-more"]').trigger('click'); await flushPromises();
     expect(f.calls.filter(input => input.operation === 'history').at(-1)).toEqual({ operation: 'history', context: f.context, id: '9007199254740993', limit: 25, beforeId: '44' });
     expect(f.online.schedules.history!.missedWindows).toHaveLength(1);
@@ -732,7 +758,7 @@ it('opens the same original job report from schedule history repeatedly without 
   const f = projectFixture(true, false, 'history', 'job-history');
   try {
     await inspectSaved(f); await f.view.get('[data-testid="schedule-history-open"]').trigger('click'); await flushPromises();
-    expect(f.view.get('[data-testid="schedule-history"]').text()).toContain('查看原任务报告');
+    expect(f.view.get('[data-testid="schedule-history"]').text()).toContain('查看任务报告');
     await f.view.get('[data-testid="schedule-original-report"]').trigger('click'); await flushPromises();
     expect(f.view.get('[data-testid="online-execution-report"]').text()).toContain('失败');
     await f.view.findAll('button').find(button => button.text() === '返回原计划')!.trigger('click'); await flushPromises();

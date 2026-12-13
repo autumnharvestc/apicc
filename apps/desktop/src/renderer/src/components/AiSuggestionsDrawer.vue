@@ -58,7 +58,7 @@ function downloadAnalysis() {
     <section v-if="ai.contentChoices && !ai.businessOperationId && !ai.businessResult" class="ai-choices" data-testid="ai-content-choices">
       <h3>{{ t('ai.contentSelection') }}</h3>
       <p class="ai-hint">{{ t('ai.selectionNotice') }}</p>
-      <button v-if="ai.canSelectContentEvidence" type="button" class="ai-btn-ghost" :disabled="ai.suggestLoading" @click="ai.clearContentEvidence()">{{ t('ai.clearEvidence') }}</button>
+      <button v-if="ai.canSelectContentEvidence" type="button" class="ai-btn-ghost" :disabled="ai.suggestLoading" @click="ai.clearContentEvidence()" data-testid="ai-clear-evidence">{{ t('ai.clearEvidence') }}</button>
       <section v-for="section in (ai.canSelectContentEvidence ? ['evidence', 'bodies'] as const : ['bodies'] as const)" :key="section" class="ai-choice-section">
         <h4>{{ t(section === 'evidence' ? 'ai.evidenceSelection' : 'ai.bodySelection') }}</h4>
         <p class="ai-hint ai-num">{{ t('ai.catalogCounts', { total: ai.contentChoices[section].total, selectable: ai.contentChoices[section].selectable, omitted: ai.contentChoices[section].omitted }) }}</p>

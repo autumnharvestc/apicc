@@ -412,7 +412,7 @@ onMounted(() => { void load(); });
             <span class="ns-label">{{ t("networkSettings.proxyPassword") }}</span>
             <input v-model="profileForm.password" type="password" autocomplete="new-password" data-testid="network-proxy-password" />
           </label>
-          <button type="button" class="ns-btn" :disabled="savingFormSecret || readOnly || !profileForm.passwordRefId.trim() || !profileForm.password" data-testid="network-proxy-password-save" @click="saveFormSecret(profileForm.passwordRefId, profileForm.password, 'password')">
+          <button type="button" class="ns-btn" :disabled="savingFormSecret || readOnly || !profileForm.passwordRefId.trim() || !profileForm.password" data-testid="network-proxy-password-save" :aria-label="t('networkSettings.saveProxyPasswordLabel')" @click="saveFormSecret(profileForm.passwordRefId, profileForm.password, 'password')">
             {{ t("networkSettings.saveProxyPassword") }}
           </button>
         </div>
@@ -449,7 +449,7 @@ onMounted(() => { void load(); });
             <span class="ns-label">{{ t("networkSettings.passphrase") }}</span>
             <input v-model="profileForm.clientKeyPassphrase" type="password" autocomplete="new-password" data-testid="network-client-passphrase" />
           </label>
-          <button type="button" class="ns-btn" :disabled="savingFormSecret || readOnly || !profileForm.clientKeyPassphraseRefId.trim() || !profileForm.clientKeyPassphrase" data-testid="network-passphrase-save" @click="saveFormSecret(profileForm.clientKeyPassphraseRefId, profileForm.clientKeyPassphrase, 'passphrase')">
+          <button type="button" class="ns-btn" :disabled="savingFormSecret || readOnly || !profileForm.clientKeyPassphraseRefId.trim() || !profileForm.clientKeyPassphrase" data-testid="network-passphrase-save" :aria-label="t('networkSettings.savePassphraseLabel')" @click="saveFormSecret(profileForm.clientKeyPassphraseRefId, profileForm.clientKeyPassphrase, 'passphrase')">
             {{ t("networkSettings.savePassphrase") }}
           </button>
         </div>
@@ -487,7 +487,7 @@ onMounted(() => { void load(); });
           <span class="ns-label">{{ t("networkSettings.secretRefId") }}</span>
           <input v-model="secretRefId" autocomplete="off" data-testid="network-secret-ref" />
         </label>
-        <button type="button" class="ns-btn primary" :disabled="!secretRefId.trim() || importing || readOnly" data-testid="network-secret-import" @click="importSecret">
+        <button type="button" class="ns-btn primary" :disabled="!secretRefId.trim() || importing || readOnly" data-testid="network-secret-import" :aria-label="t('networkSettings.chooseSecretFileLabel')" @click="importSecret">
           {{ t("networkSettings.chooseSecretFile") }}
         </button>
       </div>

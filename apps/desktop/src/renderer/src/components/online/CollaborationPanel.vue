@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { CollaborationStore } from '../../stores/collaboration.js';
 import { useI18n } from 'vue-i18n';
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, shallowRef } from 'vue';
+import ConfirmDialog from '../ConfirmDialog.vue';
 import { FileTextOutlined, KeyOutlined, SafetyCertificateOutlined } from '@ant-design/icons-vue';
 import { collaborationTime as time, collaborationDuration as formatDuration } from './collaborationPresentation.js';
 import PublicationPreview from './PublicationPreview.vue';
@@ -25,9 +26,44 @@ const accessRole = computed(() => props.collaboration.access?.effectiveRole ?? '
 const targetScope = computed(() => props.collaboration.context ? props.collaboration.context.scope.workspaceId + ' / ' + props.collaboration.context.scope.projectId : '');
 const grantRows = computed(() => props.collaboration.grants);
 const selectedPublication = computed(() => props.collaboration.publications.find(row => row.id === props.collaboration.selectedPublicationId));
+
+type GrantRow = CollaborationStore['grants'][number];
+type GrantAction = 'rotate' | 'revoke';
+const grantTarget = shallowRef<{ command: GrantAction; id: string; revision: number } | null>(null);
+const confirmedRow = computed(() => {
+  const target = grantTarget.value;
+  if (!target || !canManage.value || props.collaboration.grantBusy) return;
+  const row = grantRows.value.find(item => item.id === target.id && item.revision === target.revision);
+  if (!row || row.publicationId !== props.collaboration.selectedPublicationId) return;
+  if (target.command === 'rotate' && (row.state !== 'active' || props.collaboration.grantPending)) return;
+  return row;
+});
+function cancelGrantChange() { grantTarget.value = null; }
+watch([() => props.collaboration.context, () => props.collaboration.selectedPublicationId, grantRows],
+  cancelGrantChange, { flush: 'sync' });
+watch(confirmedRow, row => { if (!row) cancelGrantChange(); }, { flush: 'sync' });
+
+function requestGrantAction(command: GrantAction | 'copy', row: GrantRow) {
+  if (command === 'copy') return action(() => props.collaboration.grantCommand(command, row));
+  grantTarget.value = { command, id: row.id, revision: row.revision };
+  if (!confirmedRow.value) cancelGrantChange();
+}
+
+function confirmGrantChange() {
+  const target = grantTarget.value, row = confirmedRow.value;
+  cancelGrantChange();
+  if (target && row) return action(() => props.collaboration.grantCommand(target.command, row));
+}
 </script>
 <template>
   <section class="collaboration-panel online-surface">
+    <ConfirmDialog v-if="grantTarget && confirmedRow" open danger
+      :title="t(grantTarget.command === 'rotate' ? 'collaboration.confirmRotate' : 'collaboration.confirmRevoke')"
+      :confirm-text="t(grantTarget.command === 'rotate' ? 'collaboration.confirmRotate' : 'collaboration.confirmRevoke')"
+      @cancel="cancelGrantChange" @confirm="confirmGrantChange">
+      <p>{{ t(grantTarget.command === 'rotate' ? 'collaboration.rotatePrompt' : 'collaboration.revokePrompt',
+        { publication: confirmedRow.publicationId, grant: confirmedRow.id }) }}</p>
+    </ConfirmDialog>
     <header class="collaboration-summary card">
       <div class="card-head">
         <h2>{{ t('collaboration.title') }}</h2>
@@ -144,7 +180,7 @@ const selectedPublication = computed(() => props.collaboration.publications.find
               <td class="num-cell">{{ row.revision }}</td>
               <td class="action-cell">
                 <div class="row-actions">
-                  <button v-for="command in (['copy','rotate','revoke'] as const)" :key="command" :class="command === 'revoke' ? 'btn-danger' : ''" :disabled="command !== 'copy' && !canManage || command === 'rotate' && (row.state !== 'active' || collaboration.grantBusy || collaboration.grantPending)" :data-testid="command + '-grant'" @click="action(() => collaboration.grantCommand(command, row))">{{ t('collaboration.' + command) }}</button>
+                  <button v-for="command in (['copy','rotate','revoke'] as const)" :key="command" :class="command === 'revoke' ? 'btn-danger' : ''" :disabled="command !== 'copy' && (!canManage || collaboration.grantBusy) || command === 'rotate' && (row.state !== 'active' || collaboration.grantPending)" :data-testid="command + '-grant'" @click="requestGrantAction(command, row)">{{ t('collaboration.' + command) }}</button>
                 </div>
               </td>
             </tr>

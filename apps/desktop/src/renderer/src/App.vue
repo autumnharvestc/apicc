@@ -2983,6 +2983,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
             </template>
             <template v-if="testStressOpen">
               <StressPanel v-if="stress.planOwner && stress.planCurrent()"
+                :project-name="workspace.findProject(stress.planOwner.scope)?.label"
                 :targets="localStressTargets" :project-environment-id="projectEnvironmentId"
                 :catalog-ready="testing.current" :back-pane="moduleMemory.test.pane"
                 @back="testStressOpen = false" @cases="onTestPane('api-cases')"
@@ -3052,17 +3053,20 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
       <OnlineExecutionDetails v-if="onlineExecutionDetailsOpen && onlineProjectEnvironment" :execution="online.execution"
         :open="onlineExecutionDetailsOpen" @close="onlineExecutionDetailsOpen = false" />
     <!-- 侧树切换工作流的 dirty 丢弃确认（审查 I1）：a-modal 传送门渲染于 body -->
-    <ConfirmDialog :open="!!resolvingDiskConflict" :title="t(resolvingDiskConflict?.reason === 'deleted' ? 'diskRefresh.discardRemoved' : 'diskRefresh.restore')" @confirm="finishDiskConflictResolution(true)" @cancel="finishDiskConflictResolution(false)">
+    <ConfirmDialog :open="!!resolvingDiskConflict"
+      danger :confirm-text="t(resolvingDiskConflict?.reason === 'deleted' ? 'common.discardDraft' : 'common.reloadDiscard')" :title="t(resolvingDiskConflict?.reason === 'deleted' ? 'diskRefresh.discardRemoved' : 'diskRefresh.restore')" @confirm="finishDiskConflictResolution(true)" @cancel="finishDiskConflictResolution(false)">
       <p>{{ t(resolvingDiskConflict?.reason === "deleted" ? "diskRefresh.confirmDiscardRemoved" : "diskRefresh.confirmRestore", { name: resolvingDiskConflict?.name }) }}</p>
     </ConfirmDialog>
     <ConfirmDialog
       :open="wfSwitchConfirmOpen"
+      danger :confirm-text="t('common.discardChanges')"
       :title="t('wf.discardConfirm')"
       @confirm="onWfSwitchConfirm"
       @cancel="onWfSwitchCancel"
     />
     <ConfirmDialog
       :open="requestCloseConfirmOpen"
+      danger :confirm-text="t('common.discardClose')"
       :title="t('requestTabs.closeConfirm')"
       @confirm="onRequestTabCloseConfirm"
       @cancel="onRequestTabCloseCancel"
@@ -3077,6 +3081,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
     <OnlineMigrateDialog :online="online" :api="apicc" :report-error="reportError" :can-migrate="canMigrateWorkspace" />
     <ConfirmDialog
       :open="exitWorkspace !== null"
+      danger :confirm-text="t('online.exitOnline')"
       :title="t('online.exitOnline')"
       :error="workspaceActionError ? t(workspaceActionError) : undefined"
       @confirm="confirmWorkspaceExit"
@@ -3098,7 +3103,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
     <AiConfigDialog :ai="ai" :for-suggestion="aiSettingsForSuggestion" />
     <AiSuggestionsDrawer :ai="ai" :open-case-settings="openSuggestionSettings" />
     <DebugHistory :ai="ai" :open="historyOpen" :api="apicc" :history="debugHistory" :debug="debug" :editor="editor" :project-locator="selectedProjectLocator" :restore-free="restoreFreeHistory" :replay-free="replayFreeHistory" @collaboration="chooseCollaborationTarget" @close="closeDebugHistory" @after-close="restoreHistoryFocus" />
-    <ConfirmDialog :open="!!onlineDirectory.dialog.value" :title="t(onlineDirectory.dialog.value?.action === 'delete' ? 'tree.delete' : onlineDirectory.dialog.value?.action === 'rename' ? 'tree.rename' : onlineDirectory.dialog.value?.action === 'folder' ? 'tree.newFolder' : 'tree.newCollection')"
+    <ConfirmDialog :open="!!onlineDirectory.dialog.value"
+      :danger="onlineDirectory.dialog.value?.action === 'delete'" :confirm-text="t(onlineDirectory.dialog.value?.action === 'delete' ? 'common.delete' : onlineDirectory.dialog.value?.action === 'rename' ? 'common.save' : 'common.create')" :title="t(onlineDirectory.dialog.value?.action === 'delete' ? 'tree.delete' : onlineDirectory.dialog.value?.action === 'rename' ? 'tree.rename' : onlineDirectory.dialog.value?.action === 'folder' ? 'tree.newFolder' : 'tree.newCollection')"
       :input-placeholder="onlineDirectory.dialog.value?.action === 'delete' ? undefined : t('tree.namePlaceholder')" :initial-value="onlineDirectory.dialog.value?.action === 'rename' ? onlineDirectory.dialog.value.node.label : undefined"
       @confirm="confirmOnlineDirectoryDialog" @cancel="cancelOnlineDirectoryDialog">
       <template v-if="onlineDirectory.dialog.value?.action === 'delete'"><p>{{ t('tree.deleteConfirm', { name: onlineDirectory.dialog.value.node.label }) }}</p><p>{{ t('onlineDirectory.deleteImpact') }}</p></template>

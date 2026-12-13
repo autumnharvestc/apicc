@@ -287,9 +287,9 @@ it('final C R73 large real evidence catalog remains open after budget failure an
   await ai.prepareReportAnalysis({ source: { kind: 'local', project: { workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId } }, report: { kind: 'current', expectedReportDigest: 'a'.repeat(64) } });
   expect(ai.drawerOpen).toBe(true); expect(ai.contentChoices!.evidence.selectable).toBeGreaterThan(200); expect(ai.outboundPreview).toBeNull();
   mount(AiSuggestionsDrawer, { props: { ai }, global: { plugins: [createI18nInstance().i18n] } }); await flushPromises();
-  const clear = [...document.body.querySelectorAll('button')].find(button => /清空.*证据|clear.*evidence/i.test(button.textContent ?? ''));
-  expect(clear, 'large catalog needs a reachable clear-evidence action, not hundreds of unchecks').toBeDefined();
-  if (!clear) return;
+  const clear = document.body.querySelector<HTMLButtonElement>('[data-testid="ai-clear-evidence"]')!;
+  expect(clear.textContent?.trim()).toBe('清除选择');
+  expect(clear.disabled).toBe(false);
   await new DOMWrapper(clear).trigger('click'); await flushPromises(); expect(ai.contentEvidenceIds).toEqual([]); expect(ai.outboundPreview).toBeNull();
   await new DOMWrapper(document.body.querySelector<HTMLInputElement>('[data-testid="ai-content-evidence"]')!).setValue(true); await flushPromises();
   await new DOMWrapper(document.body.querySelector('[data-testid="ai-repreview-content"]')!).trigger('click'); await flushPromises();
@@ -318,7 +318,7 @@ it('final B I3 actual report details offer the exact saved case as observation b
       evidence: { identity: { projectId: locator.projectId, definitionRevision: 'fixture-definition', locator: { ...locator, caseId: saved.id, scope: saved.scope } }, state: 'collected', scriptDiagnostics: 'not-collected', truncated: false, response: { status: 503, headers: { text: '', truncated: false }, body: { text: '', truncated: false } } } },
   ], startedAt: '2026-11-01T00:00:00.000Z', finishedAt: '2026-11-01T00:00:01.000Z' };
   await flushPromises();
-  expect(panel.text()).toMatch(/选为断言观测依据|用此观测建议断言/);
+  expect(panel.text()).toMatch(/用作断言依据|用此观测建议断言/);
   expect(started).toEqual([]);
 });
 it.each(['missing', 'missing-scope', 'missing-folderIds'] as const)('final B I3 unlocated report rows have a readable disabled observation entry: %s', async kind => {

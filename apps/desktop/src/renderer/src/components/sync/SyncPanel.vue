@@ -147,6 +147,7 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
         <template v-else-if="store.schedule">
           <div class="sync-schedule-status"><span class="sync-pill" :class="store.schedule.pausedReasonCode ? 'is-warn' : store.schedule.enabled ? 'is-pass' : 'is-muted'">{{ store.schedule.pausedReasonCode ? t('sync.paused') : t(store.schedule.enabled ? 'sync.enabled' : 'sync.disabled') }}</span><span v-if="store.schedule.pausedReasonCode" class="sync-reason">{{ reason(store.schedule.pausedReasonCode) }}</span></div>
           <dl class="sync-key-values"><dt>{{ t('sync.subject') }}</dt><dd>{{ store.schedule.subjectUserId ?? t('sync.notCollected') }}</dd><dt>{{ t('sync.generation') }}</dt><dd class="sync-num">{{ store.schedule.generation }}</dd></dl>
+          <p v-if="store.scope?.kind === 'online' && store.schedule.subjectUserId !== store.scope.context.ownerId" class="sync-note">{{ t('sync.authorizeAs', { id: store.scope.context.ownerId }) }}</p>
           <p class="sync-note">{{ t('sync.nextNotCalculated') }}</p>
           <div class="sync-field-grid">
             <label class="sync-field">{{ t('sync.cron') }}<input v-model="rule.expression" /></label>
@@ -154,7 +155,7 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
             <label class="sync-field">{{ t('sync.overlap') }}<select v-model="rule.dstOverlap"><option value="first">{{ t('sync.first') }}</option><option value="both">{{ t('sync.both') }}</option></select></label>
           </div>
           <div class="sync-card-actions">
-            <button type="button" class="is-primary" :disabled="store.scheduleBusy || !can('sync.manage') || !can('sync.check')" @click="store.saveSchedule(true, { ...rule })">{{ t('sync.authorize') }}</button>
+            <button type="button" class="is-primary" :disabled="store.scheduleBusy || !can('sync.manage') || !can('sync.check')" @click="store.saveSchedule(true, { ...rule })">{{ t(store.schedule.enabled ? 'sync.reauthorize' : 'sync.authorize') }}</button>
             <button type="button" :disabled="store.scheduleBusy || !can('sync.manage') || !can('sync.check')" @click="store.saveSchedule(false, { ...rule })">{{ t('sync.disableSchedule') }}</button>
             <button type="button" @click="action(() => store.previewSchedule({ ...rule }))">{{ t('sync.previewSchedule') }}</button>
           </div>

@@ -513,7 +513,7 @@ describe("F7e T10 batch6 catalog and connection controls", () => {
   // Catches a supplier singleton that overwrites a user's existing connection when adding a second account.
   it("creates a second connection from the same provider with a distinct stable identity only after save", async () => {
     const { read, networkActions } = await mountSafeDialog({ catalog: [T10_PROVIDER], templateSource: { id: T10_PROVIDER.id, revision: 1 } });
-    expect(expectBody("ai-config-body").text()).toContain("从模板新建连接");
+    expect(expectBody("ai-config-body").text()).toContain("从模板新建");
     await expectBody("connection-template").setValue(T10_PROVIDER.id);
     await expectBody("connection-from-template").trigger("click"); await flushPromises();
     expect(read().connections).toHaveLength(1);
@@ -673,7 +673,7 @@ describe("F7e T10 batch7 safeguards and explicit template adoption", () => {
   // Apply is an explicit normal action; conflict policy remains owned by the existing host, with no new UI validator.
   it("requires explicit conflict confirmation before the host applies an imported template", async () => {
     const { read, catalogActions } = await previewTemplateUpdate();
-    expect(expectBody("ai-config-body").text()).toContain("确认应用导入");
+    expect(expectBody("ai-config-body").text()).toContain("应用导入");
     await expectBody("catalog-import-apply").trigger("click"); await flushPromises();
     expect(expectBody("ai-save-error").text()).toContain("冲突");
     expect(read().connections[0]?.baseUrl).toBe("https://models.example.test/gateway/v1");
@@ -689,8 +689,9 @@ describe("F7e T10 batch7 safeguards and explicit template adoption", () => {
     await api.aiCatalogImport({ file: "vendor-update.json", document: { formatVersion: 1, providers: [{ ...T10_PROVIDER, revision: 2, baseUrl: "https://new.example.test/v2" }] }, apply: true, confirmConflicts: true });
     await ai.reloadCatalog(); await flushPromises();
     expect(read().connections[0]?.baseUrl).toBe("https://models.example.test/gateway/v1");
-    expect(expectBody("ai-config-body").text()).toContain("显式采用模板更新");
+    expect(expectBody("connection-template-update").text()).toBe("应用模板更新");
     await expectBody("connection-template-update").trigger("click"); await flushPromises();
+    expect(expectBody("ai-config-body").text()).toContain("重新绑定凭据");
     expect(read().connections[0]?.templateSource?.revision).toBe(1);
     await expectBody("connection-save").trigger("click"); await flushPromises();
     expect(read().connections[0]?.baseUrl).toBe("https://new.example.test/v2");
@@ -731,7 +732,7 @@ describe("F7e T10 batch8 final settings lifecycle safeguards", () => {
     await api.aiSettingsWrite({ operation: "connection", expectedRevision: 1, connection: { ...connection, name: "Externally renamed" } });
     await expectBody("connection-save").trigger("click"); await flushPromises();
     expect(expectBody("ai-save-error").text()).toContain("Settings changed; reload and retry");
-    expect(expectBody("ai-config-body").text()).toContain("Reload settings");
+    expect(expectBody("ai-config-body").text()).toContain("Refresh settings");
     await expectBody("ai-settings-reload").trigger("click"); await flushPromises();
     expect((expectBody("connection-name").element as HTMLInputElement).value).toBe("Externally renamed");
     expect(bodyHas("ai-save-error")).toBe(false);
@@ -746,7 +747,7 @@ describe("F7e T10 batch8 final settings lifecycle safeguards", () => {
       received.push(input);
       return input.operation === "migrate-legacy" ? { status: "confirmation-required", credentialState: "missing" } : write(input);
     };
-    expect(expectBody("ai-config-body").text()).toContain("确认旧地址并迁移旧配置");
+    expect(expectBody("ai-config-body").text()).toContain("迁移旧配置…");
     await expectBody("ai-legacy-migrate").trigger("click"); await flushPromises();
     expect(received).toEqual([{ operation: "migrate-legacy" }]);
     expect(expectBody("ai-config-body").text()).toContain("需要在系统确认窗口确认旧地址");

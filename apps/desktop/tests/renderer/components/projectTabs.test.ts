@@ -292,6 +292,8 @@ describe("ProjectTabs 关签（dirty 确认两分支，不变量 3）", () => {
     expect(tabs.tabs).toHaveLength(2); // 确认前不关
     // a-modal 传送门渲染于 body：ok/cancel 按钮经 okButtonProps/cancelButtonProps 保留 testid
     expect(bodyHas("dialog-confirm")).toBe(true);
+    expect(expectBody("dialog-confirm").text()).toBe("放弃并关闭");
+    expect(expectBody("dialog-confirm").classes()).toContain("ant-btn-dangerous");
     expect(document.body.textContent).toContain("未保存的修改将丢弃");
     // 取消：签保留、活跃不受影响
     await expectBody("dialog-cancel").trigger("click");

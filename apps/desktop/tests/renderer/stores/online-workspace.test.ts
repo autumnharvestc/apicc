@@ -356,6 +356,31 @@ describe("同工作区双项目编辑缓冲（计划 C 任务 4：按 editorPath
     return { ...ctx, wsId };
   }
 
+  it("甲保存迟到的 409 只允许覆盖甲，不得覆盖当前打开的乙", async () => {
+    const { api, store } = await openedTwoProjects();
+    await store.selectNode("api", API_PATH);
+    store.editorApi!.contract.metadata.name = "甲草稿";
+    const conflict = { code: "version_conflict", currentVersion: 9, currentHash: "h9" } as const;
+    let finish!: () => void;
+    api.onlineFilePut = () => new Promise(resolve => {
+      finish = () => resolve({ outcome: "conflict", conflict });
+    });
+    const saving = store.saveApi();
+    await store.selectNode("api", PATH2);
+    store.editorApi!.contract.metadata.name = "乙草稿";
+    finish();
+    await saving;
+    expect(store.conflict).toBeNull();
+    await store.conflictPullOverwrite();
+    expect(store.editorApi?.contract.metadata.name).toBe("乙草稿");
+    await store.selectNode("api", API_PATH);
+    expect(store.conflict).toEqual(conflict);
+    await store.conflictPullOverwrite();
+    expect(store.editorApi?.contract.metadata.name).toBe("示例接口");
+    await store.selectNode("api", PATH2);
+    expect(store.editorApi?.contract.metadata.name).toBe("乙草稿");
+  });
+
   it("双项目各自缓冲：甲项目草稿 → 切乙项目接口互不污染 → 切回甲草稿原样驻留（已驻留路径不重拉）", async () => {
     const { api, store, wsId } = await openedTwoProjects();
     await store.selectNode("api", API_PATH);
@@ -648,13 +673,25 @@ describe("在线接口编辑（步骤 1①②：VIEWER 只读 vs EDITOR 可编�
     store.conflictDiscard();
     expect(store.conflict).toBeNull();
     expect(store.editorApi?.contract.metadata.name).toBe("我的本地编辑");
-    // 拉取覆盖我的：重取服务端最新并重新渲染
+    await store.saveApi();
+    // 用远端版本覆盖草稿，失败不能清空输入，重试成功才丢弃。
     api.onlineFilePut = async () => {
       throw new Error("不应再推送");
     };
-    store.conflict = { code: "version_conflict", currentVersion: 9, currentHash: "h9" };
+    const buffer = store.sessions[store.activeWorkspace!.id]!.buffers[API_PATH]!;
+    buffer.controlDrafts = { "request.http": { value: "未提交输入", error: "" } };
+    const read = api.onlineFilesGet;
+    api.onlineFilesGet = async () => { throw new Error("offline"); };
+    await store.conflictPullOverwrite();
+    expect(store.editorApi?.contract.metadata.name).toBe("我的本地编辑");
+    expect(store.conflictReloadFailed).toBe(true);
+    expect(store.conflict?.currentVersion).toBe(9);
+    expect(buffer.controlDrafts["request.http"]?.value).toBe("未提交输入");
+    api.onlineFilesGet = read;
     await store.conflictPullOverwrite();
     expect(store.conflict).toBeNull();
+    expect(buffer.controlDrafts["request.http"]).toBeUndefined();
+    expect(store.conflictReloadFailed).toBe(false);
     expect(store.editorApi?.contract.metadata.name).toBe("示例接口"); // 服务端内容
     expect(store.editorDirty).toBe(false);
     expect(store.editorVersion).toBe(2);

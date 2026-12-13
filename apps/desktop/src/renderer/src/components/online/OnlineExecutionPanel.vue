@@ -182,7 +182,7 @@ const recordedEnvironment = computed(() => {
 </script>
 <template>
   <section class="execution online-surface" :class="{'record-mode': reportOnly}" data-testid="online-execution-panel">
-    <button v-if="!reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.publishToProject') }}</button>
+    <button v-if="!reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.previewPublication') }}</button>
 
     <div v-if="!reportOnly" class="toolbar">
       <div class="toolbar-fields">
@@ -276,7 +276,7 @@ const recordedEnvironment = computed(() => {
       <div v-show="!reportOnly || reportExpanded" class="report-body">
         <div class="exec-actions">
           <button v-if="ai && execution.context && output && output.kind !== 'stress-failure'" class="exec-button" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
-          <button v-if="reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.publishToProject') }}</button>
+          <button v-if="reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.previewPublication') }}</button>
         </div>
         <section class="report-block">
           <h5 class="section-title">{{ t('stressPresentation.conclusion') }}</h5>

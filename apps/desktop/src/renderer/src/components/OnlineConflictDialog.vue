@@ -6,16 +6,7 @@ import type { createOnlineStore } from "../stores/online.js";
 const ATypographyText = ATypography.Text;
 const ATypographyParagraph = ATypography.Paragraph;
 
-/**
- * 在线推送冲突对话框（M3-B 任务 3，简报裁定 C）：putFile 409 → 冲突态入 store →
- * 本对话框呈现服务端当前版本/hash，两选项：
- * - 「拉取覆盖我的」→ getFiles 重取并重新渲染（对话框选择即丢弃本地编辑的确认）；
- * - 「放弃」→ 仅清冲突态，本地编辑缓冲保留（可继续修改或再推）。
- * a-modal 传送门渲染于 body（测试经 body 作用域查询，先例同 ConfirmDialog）。
- *
- * 表现层（front-rebuild）：标题 + 一句话说明 + 左右对照卡片（本地 / 服务器），
- * 页脚唯一主按钮为「拉取覆盖我的」；「放弃」按危险操作使用 --fail 系，并在正文写明两者后果。
- */
+/** 文件推送冲突时默认保留编辑，仅主动选择危险操作才会覆盖本地草稿。 */
 const props = defineProps<{
   online: ReturnType<typeof createOnlineStore>;
 }>();
@@ -45,12 +36,13 @@ function onDiscard() {
     :title="t('online.conflictTitle')"
     :width="560"
     :closable="false"
-    :keyboard="false"
+    :keyboard="!online.editorLoading"
+    @cancel="onDiscard"
     :mask-closable="false"
     data-testid="online-conflict-dialog"
-
   >
     <div class="conflict-body">
+      <strong v-if="online.editorApi" class="conflict-name">{{ online.editorApi.contract.metadata.name }}</strong>
       <a-typography-paragraph class="conflict-lead" data-testid="online-conflict-text">
         {{ t("online.conflictText", { version: online.conflict.currentVersion }) }}
       </a-typography-paragraph>
@@ -87,11 +79,12 @@ function onDiscard() {
         </section>
       </div>
 
+      <p v-if="online.conflictReloadFailed" role="alert">{{ t("online.conflictReloadFailed") }}</p>
       <p class="conflict-consequence">{{ t("online.conflictConsequence") }}</p>
     </div>
     <template #footer>
-      <a-button danger data-testid="online-conflict-discard" @click="onDiscard">{{ t("online.conflictDiscard") }}</a-button>
-      <a-button type="primary" data-testid="online-conflict-pull" @click="onPullOverwrite">
+      <a-button type="primary" autofocus :disabled="online.editorLoading" data-testid="online-conflict-discard" @click="onDiscard">{{ t("online.conflictDiscard") }}</a-button>
+      <a-button danger :loading="online.editorLoading" data-testid="online-conflict-pull" @click="onPullOverwrite">
         {{ t("online.conflictPull") }}
       </a-button>
     </template>
@@ -101,6 +94,7 @@ function onDiscard() {
 <style scoped>
 .conflict-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .conflict-lead { margin: 0; color: var(--text-secondary); font-size: var(--font-size-md); line-height: 1.6; }
+.conflict-name { overflow-wrap: anywhere; }
 .conflict-compare { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .compare-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
 .compare-server { border-color: var(--warn-border); background: var(--warn-weak); }

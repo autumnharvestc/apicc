@@ -68,13 +68,23 @@ async function createGrant(){
 }
 async function rotateGrant(row:CollaborationGrant){if(pendingIntents[selectionKey()])return;const key=selectionKey(),generation=selectionGeneration,intent=crypto.randomUUID();pendingIntents[key]=intent;try{const reply=await props.api.rotateGrant(props.scope as AccessScope,row.id,{expectedRevision:row.revision,operationIntent:intent});if(generation!==selectionGeneration)return;delete pendingIntents[key];oneTime.value=reply;grantPage.value=null;refreshNeeded.value=true;}catch(e){if(typeof e==='object'&&e!==null&&'status'in e&&Number(e.status)>=400&&Number(e.status)<500)delete pendingIntents[key];if(generation===selectionGeneration)failure(e);}}
 async function reconcileGrant(){const key=selectionKey(),intent=pendingIntents[key],generation=selectionGeneration;if(!intent)return;try{await props.api.grantOperation(props.scope as AccessScope,intent);if(generation!==selectionGeneration)return;delete pendingIntents[key];oneTime.value=null;reconciled.value=true;refreshNeeded.value=true;error.value='';errorCode.value='';}catch(e){if(generation===selectionGeneration)failure(e);}}
-const revokeTarget = ref<CollaborationGrant | null>(null);
+type GrantAction = 'rotate' | 'revoke';
+const grantTarget = shallowRef<{ action: GrantAction; row: CollaborationGrant } | null>(null);
 const revoking = ref(false);
-watch(grantPage, () => { revokeTarget.value = null; }, { flush: "sync" });
-async function revokeGrant() {
-  const row = revokeTarget.value;
-  revokeTarget.value = null;
-  if (!row || revoking.value || !grantPage.value?.items.some(item => item.id === row.id && item.revision === row.revision)) return;
+watch([grantPage, selected], () => { grantTarget.value = null; }, { flush: "sync" });
+
+function askGrantChange(action: GrantAction, row: CollaborationGrant) {
+  if (revoking.value || (action === 'rotate' && pendingIntents[selectionKey()])) return;
+  grantTarget.value = { action, row: { ...row } };
+}
+
+async function confirmGrantChange() {
+  const target = grantTarget.value;
+  grantTarget.value = null;
+  if (!target || revoking.value) return;
+  const { action, row } = target;
+  if (!selected.value || !grantPage.value?.items.some(item => item.id === row.id && item.revision === row.revision)) return;
+  if (action === 'rotate') return rotateGrant(row);
   const generation = selectionGeneration;
   revoking.value = true;
   try {
@@ -194,7 +204,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
       </div>
       <CollaborationPolicyTable :policy="policy" :draft="draft" />
       <div class="action-bar">
-        <button class="primary-action" data-testid="collaboration-policy-save" :disabled="savingPolicy" @click="savePolicy">{{t('collaboration.save')}}</button>
+        <button class="primary-action" data-testid="collaboration-policy-save" :aria-busy="savingPolicy" :aria-label="t('collaboration.savePolicyLabel')" :disabled="savingPolicy" @click="savePolicy">{{ t(savingPolicy ? 'common.saving' : 'collaboration.save') }}</button>
         <button data-testid="collaboration-policy-reload" :disabled="savingPolicy" @click="reloadPolicy">{{t('collaboration.reload')}}</button>
       </div>
 
@@ -270,12 +280,15 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
           </details>
         </li>
       </ul>
+      <span v-if="publications?.nextCursor && !publications.items.length" role="status">{{ t('collaboration.moreAvailable') }}</span>
       <button v-if="publications?.nextCursor" data-testid="publications-next" @click="loadPublications(publications.nextCursor)">{{t('collaboration.nextPage')}}</button>
 
       <div v-if="selected" class="selected-panel">
-        <ConfirmChange v-if="revokeTarget" test-id="grant-revoke" :action="t('collaboration.revoke')"
-          :prompt="t('confirmChange.revoke', { publication: selected.id, grant: revokeTarget.id })"
-          @cancel="revokeTarget=null" @confirm="revokeGrant" />
+        <ConfirmChange v-if="grantTarget" :test-id="'grant-' + grantTarget.action"
+          :action="t(grantTarget.action === 'rotate' ? 'collaboration.confirmRotate' : 'collaboration.confirmRevoke')"
+          :prompt="t(grantTarget.action === 'rotate' ? 'collaboration.rotatePrompt' : 'collaboration.revokePrompt',
+            { publication: selected.id, grant: grantTarget.row.id })"
+          @cancel="grantTarget = null" @confirm="confirmGrantChange" />
         <h4 data-testid="selected-publication">v{{selected.version}} · {{t('collaboration.currentRevision')}} {{selected.revision}}</h4>
         <p class="hint">{{t('collaboration.revokeHint')}}</p>
         <p v-if="refreshNeeded||pendingIntents[selectionKey()]" class="notice" role="status">{{t('collaboration.directoryRefreshNeeded')}}</p>
@@ -303,13 +316,14 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
                 <td class="num">{{time(row.expiresAt)}}</td>
                 <td class="num">{{row.revision}} · {{t('collaboration.generation')}} {{row.generation}}</td>
                 <td class="row-actions">
-                  <button :data-testid="`grant-rotate-${row.id}`" @click="rotateGrant(row)">{{t('collaboration.rotate')}}</button>
-                  <button class="danger-action" :data-testid="`grant-revoke-${row.id}`" :disabled="revoking" @click="revokeTarget = { ...row }">{{t('collaboration.revoke')}}</button>
+                  <button :data-testid="`grant-rotate-${row.id}`" :disabled="revoking || !!pendingIntents[selectionKey()]" @click="askGrantChange('rotate', row)">{{t('collaboration.rotate')}}</button>
+                  <button class="danger-action" :data-testid="`grant-revoke-${row.id}`" :disabled="revoking" @click="askGrantChange('revoke', row)">{{t('collaboration.revoke')}}</button>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
+        <span v-if="grantPage?.nextCursor && !grantPage.items.length" role="status">{{ t('collaboration.moreAvailable') }}</span>
         <button v-if="grantPage?.nextCursor" data-testid="grants-next" @click="nextGrants(grantPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
         <p v-if="grantPage" class="hint">{{t('collaboration.durationHint')}} 60000–{{grantPage.constraints.maxShareDurationMs.value}} {{t('collaboration.units.milliseconds')}} · {{coded('collaboration.sources.',grantPage.constraints.maxShareDurationMs.source)}}</p>
 
@@ -393,6 +407,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
                 </tbody>
               </table>
             </div>
+            <span v-if="logsPage.nextCursor && !logsPage.items.length" role="status">{{ t('collaboration.moreAvailable') }}</span>
             <button v-if="logsPage.nextCursor" data-testid="logs-next" @click="readLogs(logsPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
           </div>
         </section>
@@ -462,6 +477,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
             </table>
           </div>
         </section>
+        <span v-if="auditPage.nextCursor && !auditPage.access.length && !auditPage.execution.length && !auditPage.collaboration.length" role="status">{{ t('collaboration.moreAvailable') }}</span>
         <button v-if="auditPage.nextCursor" data-testid="audit-next" @click="readAudit(auditPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
       </div>
       <details v-if="auditPage" class="raw-security-records" data-testid="audit-raw">

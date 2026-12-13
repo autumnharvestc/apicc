@@ -438,6 +438,7 @@ describe("SideTree", () => {
     // 创建走 ConfirmDialog 复用的输入对话框（a-modal 渲染于 body）
     const input = expectBody("dialog-input");
     await input.setValue("新接口");
+    expect(expectBody("dialog-confirm").text().replace(/\s/g, "")).toBe("创建");
     const create = captureTreeCreate(tree);
     await expectBody("dialog-confirm").trigger("click");
     await create.settle();
@@ -512,6 +513,8 @@ describe("SideTree", () => {
     if (!impactTask) throw new Error("API delete did not perform the real workflow-impact check");
     await impactTask;
     await vi.waitFor(() => expect(bodyHas("dialog-confirm")).toBe(true));
+    expect(expectBody("dialog-confirm").text().replace(/\s/g, "")).toBe("删除");
+    expect(expectBody("dialog-confirm").classes()).toContain("ant-btn-dangerous");
     const originalDelete = tree.deleteNode.bind(tree);
     let deleteTask: ReturnType<typeof originalDelete> | null = null;
     tree.deleteNode = (target, confirm) => {
@@ -716,6 +719,7 @@ describe("SideTree", () => {
       return renameTask;
     };
     try {
+      expect(expectBody("dialog-confirm").text().replace(/\s/g, "")).toBe("保存");
       await expectBody("dialog-confirm").trigger("click");
       if (!renameTask) throw new Error("Rename confirmation did not invoke the real wfRename API");
       await renameTask;
@@ -1888,7 +1892,7 @@ describe("DebugHistory filters", () => {
   it("shows localized captured exchange facts and keeps raw evidence secondary when switching exchanges", async () => {
     const previousLocale = localStorage.getItem("apicc.locale");
     try {
-      for (const [locale, label] of [["zh-CN", "删除记录"], ["en", "Delete record"]] as const) {
+      for (const [locale, label] of [["zh-CN", "删除"], ["en", "Delete"]] as const) {
         localStorage.setItem("apicc.locale", locale);
         const history = reactive({
           filter: { limit: 50, offset: 0 }, items: [], diagnostics: [], error: null, loading: false, nextOffset: null,
@@ -1909,7 +1913,7 @@ describe("DebugHistory filters", () => {
         });
         try {
           await flushPromises();
-          expect(expectBody("debug-history-delete").text()).toBe(label);
+          expect(expectBody("debug-history-delete").text().replace(/\s/g, "")).toBe(label);
           const facts = () => expectBody("debug-history-exchange-facts").text();
           expect(facts()).toContain("GET /orders");
           expect(facts()).toContain("HTTP 503");
@@ -2656,6 +2660,8 @@ describe("StressPanel", () => {
     await flushPromises();
     expect(wrapper.find('[data-testid="stress-target-confirmation"]').text()).toContain("https://example.com");
     expect(wrapper.find('[data-testid="stress-target-confirmation"]').text()).toContain("压测授权");
+    expect(wrapper.get('[data-testid="stress-trust-project"]').text()).toBe('信任目标并运行');
+    expect(wrapper.get('[data-testid="stress-target-confirmation"]').text()).toContain('免于再次确认');
     await wrapper.find('[data-testid="stress-confirm-once"]').trigger("click");
     await flushPromises();
     expect(calls[1]?.confirmedTargetOrigins).toEqual(["https://example.com"]);

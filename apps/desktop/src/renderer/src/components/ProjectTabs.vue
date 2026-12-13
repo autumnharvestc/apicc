@@ -248,6 +248,7 @@ function onCloseCancel() {
     <!-- 关签 dirty 丢弃确认（有草稿才弹）：a-modal 传送门渲染于 body -->
     <ConfirmDialog
       :open="closeConfirmOpen"
+      danger :confirm-text="t('common.discardClose')"
       :title="t('tabs.closeConfirm')"
       @confirm="onCloseConfirm"
       @cancel="onCloseCancel"

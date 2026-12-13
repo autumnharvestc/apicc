@@ -55,7 +55,9 @@ describe('publication and grant management',()=>{
   it.each(['create','rotate'] as const)('I3 discarded %s success retains its original intent for metadata reconciliation',async(command)=>{
     let release!:(response:Response)=>void;const gate=new Promise<Response>(resolve=>{release=resolve;});
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/publications?')?Response.json({items:[{...publication,enabled:true},{...publication,id:'43',version:3,enabled:true}],nextCursor:null}):call.path.includes('/publications/43/grants?')?Response.json({...grants,items:[]}):call.path.includes('/grants?')?Response.json({...grants,items:[activeGrant]}):call.path.includes('/grant-operations/')?Response.json({grantId:command==='create'?'45':'42',command,revision:command==='create'?1:3,generation:command==='create'?1:2,keyObtained:false}):call.method==='POST'?gate:undefined);
-    await wrapper.get(`[data-testid=${command==='create'?'grant-create':'grant-rotate-42'}]`).trigger('click');await flushPromises();const original=calls.find(call=>call.method==='POST')!;expect(original.body).toMatchObject({expectedRevision:command==='create'?3:2,operationIntent:expect.any(String)});
+    await wrapper.get(`[data-testid=${command==='create'?'grant-create':'grant-rotate-42'}]`).trigger('click');await flushPromises();
+    if(command==='rotate'){document.querySelector<HTMLElement>('[data-testid=grant-rotate-confirm]')!.click();await flushPromises();}
+    const original=calls.find(call=>call.method==='POST')!;expect(original.body).toMatchObject({expectedRevision:command==='create'?3:2,operationIntent:expect.any(String)});
     await wrapper.get('[data-testid=publication-select-43]').trigger('click');await flushPromises();await wrapper.get('[data-testid=publication-select-41]').trigger('click');await flushPromises();expect(wrapper.get('[data-testid=selected-publication]').text()).toContain('v2');
     release(Response.json({...activeGrant,id:command==='create'?'45':'42',revision:command==='create'?1:3,generation:command==='create'?1:2,operationIntent:original.body.operationIntent,key:'k'.repeat(43)}));await flushPromises();expect(wrapper.text()).not.toContain('k'.repeat(43));
     expect.soft((wrapper.get('[data-testid=grant-reconcile]').element as HTMLButtonElement).disabled).toBe(false);expect.soft(wrapper.text()).toContain('目录快照已过时');
@@ -70,6 +72,7 @@ describe('publication and grant management',()=>{
   it.each([['grant_revision_conflict','revision conflict'],['collaboration_grant_limit','grant quota'],['grant_inactive','inactive'],['grant_publication_disabled','publication is disabled']] as const)('I5 known %s has a readable English reason and safe next step',async(code,reason)=>{
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/publications?')&&code==='grant_publication_disabled'?Response.json({items:[publication],nextCursor:null}):call.path.includes('/grants?')?Response.json({...grants,items:[activeGrant]}):call.method==='POST'?Response.json({code,message:'授权操作不满足当前条件'},{status:409}):undefined,'en');
     expect(wrapper.find('[data-testid=grant-42]').exists()).toBe(true);await wrapper.get(`[data-testid=${code==='grant_revision_conflict'||code==='grant_inactive'?'grant-rotate-42':'grant-create'}]`).trigger('click');await flushPromises();
+    if(code==='grant_revision_conflict'||code==='grant_inactive'){document.querySelector<HTMLElement>('[data-testid=grant-rotate-confirm]')!.click();await flushPromises();}
     expect.soft(wrapper.get('[role=alert]').text()).toContain(reason);expect.soft(wrapper.get('[role=alert]').text()).toMatch(/Reload|adjust|administrator|new grant/);expect.soft(wrapper.get('[role=alert]').text()).toContain(code);expect(calls.filter(call=>call.method==='POST')).toHaveLength(1);
   });
   it.each(['next','logs','mock','revoke','refresh'] as const)('late %s response stays bound to its original publication selection',async(command)=>{
@@ -264,11 +267,16 @@ describe('publication and grant management',()=>{
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/grants?')&&command==='rotate'?Response.json({...grants,items:[activeGrant]}):call.method==='DELETE'?new Response(null,{status:204}):call.method==='POST'?Response.json({...activeGrant,key:'one-time-secret'}):undefined);
     if(command==='create')await wrapper.get('[data-testid=grant-duration]').setValue('60000');
     await wrapper.get(`[data-testid=${command==='create'?'grant-create':`grant-${command}-42`}]`).trigger('click');await flushPromises();
-    if (command === 'revoke') {
+    if (command !== 'create') {
+      const confirm = () => document.querySelector<HTMLElement>('[data-testid=grant-'+command+'-confirm]');
       expect(calls.filter(call => call.method !== 'GET')).toHaveLength(0);
-      document.querySelector<HTMLElement>('[data-testid="grant-revoke-confirm"]')!.click();
+      document.querySelector<HTMLElement>('[data-testid=grant-'+command+'-cancel]')!.click();
+      await flushPromises(); expect(confirm()).toBeNull();
+      expect(calls.filter(call => call.method !== 'GET')).toHaveLength(0);
+      await wrapper.get('[data-testid=grant-'+command+'-42]').trigger('click');await flushPromises();
+      const submit = confirm()!; submit.click(); submit.click();
       await flushPromises();
-      expect(calls.filter(call => call.method === 'DELETE')).toHaveLength(1);
+      expect(calls.filter(call => call.method !== 'GET')).toHaveLength(1);
     }
     const write=calls.find(c=>c.method!=='GET');
     expect.soft(write?.path).toBe(`/api/v1/workspaces/1/projects/2/collaboration/${command==='create'?'publications/41/grants':command==='rotate'?'grants/42/rotate':'grants/42'}`);

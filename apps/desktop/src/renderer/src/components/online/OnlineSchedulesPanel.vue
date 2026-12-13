@@ -69,7 +69,13 @@ async function openHistory() {
   await props.schedules.loadHistory(); await nextTick();
   historyPanel.value?.scrollIntoView?.({block:"nearest"}); historyPanel.value?.focus({preventScroll:true});
 }
-function showEnable() { if (riskPanel.value) { riskPanel.value.open = true; riskPanel.value.scrollIntoView?.({block:"nearest"}); } }
+function showPlanActions() {
+  const panel = riskPanel.value;
+  if (!panel) return;
+  panel.open = true;
+  panel.querySelector("summary")?.focus({ preventScroll: true });
+  panel.scrollIntoView?.({ block: "nearest" });
+}
 function clearSearch() { search.value = ''; searchInput.value?.focus(); }
 const code = (value: string | null | undefined) => {
   if (value === 'linked-record-unavailable') return t('workbenchPosition.unavailable');
@@ -277,7 +283,7 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
         <section v-if="schedules.previewResult" ref="previewPanel" class="plan-preview" data-testid="schedule-preview-results">
           <p v-if="!schedules.previewResult.candidates.length" role="status">{{ t('scheduleEditor.previewEmpty') }}</p>
           <ol><li v-for="candidate in schedules.previewResult.candidates.slice(0,2)" :key="candidate.plannedAtUtc"><time :title="candidate.plannedAtUtc">{{ candidate.localTime }} {{ candidate.offset }}</time></li></ol>
-          <details v-if="schedules.previewResult.candidates.length > 2"><summary>{{ t('scheduleEditor.preview') }} ({{ schedules.previewResult.candidates.length }})</summary><ol><li v-for="candidate in schedules.previewResult.candidates.slice(2)" :key="candidate.plannedAtUtc"><time :title="candidate.plannedAtUtc">{{ candidate.localTime }} {{ candidate.offset }}</time></li></ol></details>
+          <details v-if="schedules.previewResult.candidates.length > 2"><summary>{{ t('scheduleEditor.previewTitle') }} ({{ schedules.previewResult.candidates.length }})</summary><ol><li v-for="candidate in schedules.previewResult.candidates.slice(2)" :key="candidate.plannedAtUtc"><time :title="candidate.plannedAtUtc">{{ candidate.localTime }} {{ candidate.offset }}</time></li></ol></details>
           <p v-for="notice in schedules.previewResult.notices" :key="notice">{{ code(notice) }}</p></section>
         <details class="plan-options"><summary>{{ t('runRecords.planPolicy') }}</summary>
       <section v-if="schedules.options"><h3>{{ t('schedulePolicy.title') }}</h3><dl><dt>{{ t('schedulePolicy.minInterval') }}</dt><dd>{{ schedules.options.policy.minIntervalMs / 1000 }} {{ t('schedulePolicy.seconds') }} · {{ t('schedulePolicy.sources.' + schedules.options.sources.minIntervalMs) }}</dd><dt>{{ t('schedulePolicy.maxQueue') }}</dt><dd>{{ schedules.options.policy.maxQueueTimeoutMs / 1000 }} {{ t('schedulePolicy.seconds') }} · {{ schedules.options.sources.maxQueueTimeoutMs ? t('schedulePolicy.sources.' + schedules.options.sources.maxQueueTimeoutMs) : t('onlineExecution.notCollected') }}</dd><dt>{{ t('schedulePolicy.maxSchedules') }}</dt><dd>{{ schedules.options.policy.maxSchedules }}</dd><dt>{{ t('schedulePolicy.versions') }}</dt><dd>{{ t('schedulePolicy.sources.workspace') }} {{ schedules.options.policyVersion.workspace }} / {{ t('schedulePolicy.sources.project') }} {{ schedules.options.policyVersion.project }}</dd></dl></section>
@@ -297,7 +303,11 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
       <dl v-if="schedules.selected"><dt>{{ t('scheduleDetails.version') }}</dt><dd>{{ schedules.selected.version }}</dd><dt>{{ t('scheduleDetails.snapshot') }}</dt><dd>{{ schedules.selected.snapshotVersion }}</dd><dt>{{ t('scheduleDetails.fingerprint') }}</dt><dd><span data-testid="schedule-fingerprint" :title="schedules.selected.manifestHash">{{ short(schedules.selected.manifestHash) }}</span><details data-testid="schedule-full-fingerprint"><summary>{{ t('scheduleOriginal.fingerprint') }}</summary><code>{{ schedules.selected.manifestHash }}</code></details></dd></dl>
           <p v-for="reason in reasons" :key="reason">{{ t('scheduling.blocked.' + reason) }}</p>
           </details>
-          <details ref="riskPanel" class="plan-options risk"><summary>{{ t('scheduleEditor.risk') }}</summary><p>{{ schedules.selected.execution.target.kind === 'suite' ? 'suite:' + schedules.selected.execution.target.suiteId : schedules.selected.execution.target.kind === 'workflow' ? 'workflow:' + schedules.selected.execution.target.workflowId : '' }} · {{ schedules.selected.execution.agentId }} · {{ schedules.selected.execution.environmentId || t('onlineExecution.baseEnvironment') }}</p><p>{{ t('scheduleEditor.riskHint') }}</p><p>{{ t('scheduleEditor.scriptRisk') }}</p><label><input v-model="riskConfirmed" type="checkbox" data-testid="schedule-risk-confirm" />{{ t('scheduleEditor.confirmRisk') }}</label><button data-testid="schedule-enable" :disabled="snapshotChanged || !riskConfirmed || !schedules.options?.schedulerAvailable" @click="schedules.update({ enabled: true })">{{ t('scheduleEditor.enable') }}</button><button @click="schedules.update({ enabled: false })">{{ t('scheduleEditor.pause') }}</button>
+          <details ref="riskPanel" class="plan-options risk"><summary>{{ t(schedules.selected.enabled ? 'scheduleEditor.manageStatus' : 'scheduleEditor.risk') }}</summary><p>{{ schedules.selected.execution.target.kind === 'suite' ? 'suite:' + schedules.selected.execution.target.suiteId : schedules.selected.execution.target.kind === 'workflow' ? 'workflow:' + schedules.selected.execution.target.workflowId : '' }} · {{ schedules.selected.execution.agentId }} · {{ schedules.selected.execution.environmentId || t('onlineExecution.baseEnvironment') }}</p>
+          <template v-if="!schedules.selected.enabled">
+            <p>{{ t('scheduleEditor.riskHint') }}</p><p>{{ t('scheduleEditor.scriptRisk') }}</p><label><input v-model="riskConfirmed" type="checkbox" data-testid="schedule-risk-confirm" />{{ t('scheduleEditor.confirmRisk') }}</label><button data-testid="schedule-enable" :disabled="!canManage || schedules.busy || snapshotChanged || !riskConfirmed || !schedules.options?.schedulerAvailable" @click="schedules.update({ enabled: true })">{{ t('scheduleEditor.enable') }}</button>
+          </template>
+          <button v-else data-testid="schedule-pause" :disabled="!canManage || schedules.busy" @click="schedules.update({ enabled: false })">{{ t('scheduleEditor.pause') }}</button>
           <section><h3>{{ t('scheduleEditor.reauthorize') }}</h3><p>{{ schedules.selected.subjectUserId }} → {{ execution.context?.ownerId }}</p><p>{{ t('scheduleEditor.subjectHint') }}</p><label><input v-model="subjectConfirmed" type="checkbox" data-testid="schedule-subject-confirm" />{{ t('scheduleEditor.confirmSubject') }}</label><button data-testid="schedule-reauthorize" :disabled="!subjectConfirmed" @click="schedules.update({ reauthorize: true, enabled: false })">{{ t('scheduleEditor.reauthorize') }}</button></section>
           <section><p>{{ t('scheduleRun.deleteHint') }}</p><label><input v-model="deleteConfirmed" type="checkbox" data-testid="schedule-delete-confirm" />{{ t('scheduleRun.confirmDelete') }}</label><button data-testid="schedule-delete" :disabled="!deleteConfirmed" @click="schedules.remove()">{{ t('scheduleRun.delete') }}</button></section></details>
 
@@ -323,7 +333,7 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
         <button v-if="editorDirty" data-testid="schedule-discard" :disabled="schedules.busy" @click="discardForm">{{ t('common.cancel') }}</button>
         <button v-if="!schedules.selected" class="primary" data-testid="schedule-save" :disabled="!canManage || schedules.busy || reasons.length > 0 || !name || !target || !!workflow && !workflowInputsValid" @click="save">{{ t('scheduling.savePaused') }}</button>
         <template v-else><button data-testid="schedule-update" :disabled="!canManage || schedules.busy || snapshotChanged || draftConflict" @click="action(update)">{{ t('runRecords.saveSettings') }}</button>
-          <button class="primary" :disabled="!canManage || schedules.busy || snapshotChanged" @click="showEnable">{{ schedules.selected.enabled ? t('scheduleEditor.pause') : t('runRecords.enablePlan') }}</button></template>
+          <button class="primary" :disabled="!canManage || schedules.busy || (!schedules.selected.enabled && snapshotChanged)" data-testid="schedule-action-options" @click="showPlanActions">{{ t(schedules.selected.enabled ? 'scheduleEditor.pauseOptions' : 'scheduleEditor.enableOptions') }}</button></template>
       </footer>
       </template>
     </main>

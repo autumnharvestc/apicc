@@ -672,7 +672,8 @@ function rowActions(env: EnvItem) {
         :options="environmentList.map((env) => ({ label: env.name, value: env.id }))"
         :placeholder="t('env.parent')" data-testid="env-parent-select" :disabled="environmentReadOnly" />
     </a-modal>
-    <ConfirmDialog :open="deleteTarget !== null" :title="t('env.deleteConfirm', { name: deleteTarget?.name ?? '' })"
+    <ConfirmDialog :open="deleteTarget !== null"
+      danger :confirm-text="t('common.delete')" :title="t('env.deleteConfirm', { name: deleteTarget?.name ?? '' })"
       @confirm="onDeleteConfirm" @cancel="cancelDelete" />
   </section>
 </template>

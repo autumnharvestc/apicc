@@ -879,6 +879,7 @@ async function onCreateWsConfirm(name: string | null) {
     <!-- 分组/项目命名与删除确认（M10：错误显示在对话框内） -->
     <ConfirmDialog
       :open="dialog.open"
+      :danger="dialog.kind.startsWith('delete-')" :confirm-text="t(dialog.kind.startsWith('delete-') ? 'common.delete' : dialog.kind.startsWith('rename-') ? 'common.save' : 'common.create')"
       :busy="dialog.busy"
       :busy-message="t('home.operationContinues')"
       :title="dialogTitle"
@@ -896,6 +897,7 @@ async function onCreateWsConfirm(name: string | null) {
     <!-- 新建本地目录 -->
     <ConfirmDialog
       :open="wsDialogOpen"
+      :confirm-text="t('common.create')"
       :busy="wsOperation?.busy"
       :busy-message="t('home.operationContinues')"
       :error="wsError"

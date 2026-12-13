@@ -8,7 +8,7 @@ import { Modal as AModal, Input as AInput } from "ant-design-vue";
  * 传 inputPlaceholder 时显示输入框，confirm 回传输入值；否则回传 null（纯确认）。
  * 供重命名/创建/删除确认与 TopBar 新建工作区复用；默认插槽可注入额外正文
  * （SideTree 删除影响清单）。
- * antd 4 落地：a-modal 承载（open/title/okText/cancelText 走 i18n，与原按钮文案一致），
+ * antd 4 落地：a-modal 承载（open/title/okText/cancelText 走 i18n，确认按钮由调用方指明动作和危险状态），
  * 按钮 data-testid 经 okButtonProps/cancelButtonProps 保留在等效触发元素上；
  * 输入框为 a-input（v-model:value），Enter 提交走 @press-enter。
  * antd 4 的 Modal 恒经传送门渲染于 body（getContainer=false 会被 Modal 内部
@@ -19,6 +19,8 @@ import { Modal as AModal, Input as AInput } from "ant-design-vue";
 const props = defineProps<{
   open: boolean;
   title: string;
+  confirmText?: string;
+  danger?: boolean;
   inputPlaceholder?: string;
   initialValue?: string;
   /** 行内错误（M10）：创建/重命名重名等校验失败显示在输入框下方，对话框保持打开。 */
@@ -53,10 +55,10 @@ const cancelButtonProps: Record<string, any> = { "data-testid": "dialog-cancel" 
     v-if="open"
     :open="open"
     :title="title"
-    :ok-text="t('common.confirm')"
+    :ok-text="confirmText ?? t('common.confirm')"
     :cancel-text="t(busy ? 'common.close' : 'common.cancel')"
     :confirm-loading="busy"
-    :ok-button-props="okButtonProps"
+    :ok-button-props="{ ...okButtonProps, danger }"
     :cancel-button-props="cancelButtonProps"
     :width="360"
     data-testid="confirm-dialog"

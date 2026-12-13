@@ -614,7 +614,8 @@ function removeOp(kind: "pre" | "post", index: number) {
       <slot name="after-cases" />
       </div>
       </div>
-      <ConfirmDialog v-if="workbench" :open="deleteTarget !== null" :title="t('testWorkbench.deleteCase', { name: deleteTarget?.name ?? '' })"
+      <ConfirmDialog v-if="workbench" :open="deleteTarget !== null"
+      danger :confirm-text="t('common.delete')" :title="t('testWorkbench.deleteCase', { name: deleteTarget?.name ?? '' })"
         @cancel="finishDelete(false)" @confirm="finishDelete(true)" />
     </template>
   </section>

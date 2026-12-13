@@ -2,7 +2,8 @@
 import { computed, nextTick, ref, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { DeleteOutlined, DownOutlined, EllipsisOutlined, PlusOutlined, SlidersOutlined } from "@ant-design/icons-vue";
-import { Alert as AAlert, Button as AButton, Checkbox as ACheckbox, Input as AInput, Modal as AModal, RadioButton as ARadioButton, RadioGroup as ARadioGroup, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Textarea as ATextarea } from "ant-design-vue";
+import { Alert as AAlert, Button as AButton, Checkbox as ACheckbox, Input as AInput, Modal as AModal, RadioButton as ARadioButton, RadioGroup as ARadioGroup, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Textarea as ATextarea, Tooltip as ATooltip } from "ant-design-vue";
+import { InfoCircleOutlined } from "@ant-design/icons-vue";
 import type { ApiRequest, ComponentAsset, DebugFieldState, ModelAsset, MultipartEntry, ParameterBinding, RequestBody } from "@apicc/core";
 import { CollectionLocatorSchema, FolderLocatorSchema } from "../../../shared/locations.js";
 import type { SchemaNode } from "@apicc/core/schema";
@@ -143,6 +144,7 @@ watch(() => props.diskRefreshEpoch, () => {
   if (saveDiskFailure.value) { saveDiskFailure.value = null; saveError.value = ""; }
 });
 const freeSaveOpen = ref(false);
+const freeModuleOpen = ref(false);
 const freeSaveBusy = ref(false);
 const freeSaveNeedsReload = ref(false);
 const freeSaveName = ref("");
@@ -323,6 +325,7 @@ function openFreeSaveDialog() {
   freeSaveParentKey.value = parent === null ? currentDefault?.key ?? "" : parent ?
     freeSaveParents.value.find((item) => "kind" in item.target && !("folderIds" in parent)
       && item.target.expectedCollectionId === parent.collectionId)?.key ?? JSON.stringify("folderIds" in parent ? FolderLocatorSchema.parse(parent) : CollectionLocatorSchema.parse(parent)) : "";
+  freeModuleOpen.value = !!freeModuleName.value || !props.projectNode?.children.length;
   freeSaveOpen.value = true;
 }
 
@@ -362,6 +365,7 @@ async function onCreateFreeModule() {
     const key = JSON.stringify("folderIds" in locator ? FolderLocatorSchema.parse(locator) : CollectionLocatorSchema.parse(locator));
     freeSaveParentKey.value = key;
     freeModuleName.value = "";
+    freeModuleOpen.value = false;
   } catch (error) {
     if (operation === freeSaveOperation) saveError.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -864,21 +868,34 @@ async function saveRequest(requestOnly: boolean) {
     </header>
 
     <a-modal :open="freeSaveOpen" :title="t('debugLoop.freeSaveTitle')" :confirm-loading="freeSaveBusy" @cancel="closeFreeSaveDialog">
-      <a-input v-model:value="freeSaveName" data-testid="free-save-name" :placeholder="t('debugLoop.freeSaveName')" />
+      <div class="free-save-fields">
+        <label for="free-save-name">{{ t("debugLoop.freeSaveName") }}</label>
+        <a-input id="free-save-name" v-model:value="freeSaveName" data-testid="free-save-name" :disabled="freeSaveBusy" />
+      </div>
       <template v-if="freeSaveParents.length">
-        <a-select :value="freeSaveTargetMissing ? undefined : freeSaveParentKey || undefined" class="free-save-target"
-          :placeholder="t('debugLoop.freeSaveTarget')" :aria-label="t('debugLoop.freeSaveTarget')"
-          :options="freeSaveParents.map((item) => ({ label: item.label, value: item.key, disabled: item.disabled }))"
-          data-testid="free-save-target" @update:value="(value) => { freeSaveParentKey = String(value); saveError = '' }" />
+        <div class="free-save-fields">
+          <span class="free-save-label">{{ t('debugLoop.freeSaveLocation') }}
+            <a-tooltip :title="t('debugLoop.freeSaveInheritanceNote')" :trigger="['hover', 'focus']">
+              <button type="button" class="free-save-help" :aria-label="t('debugLoop.freeSaveInheritanceNote')"><InfoCircleOutlined /></button>
+            </a-tooltip>
+          </span>
+          <a-select :disabled="freeSaveBusy" :value="freeSaveTargetMissing ? undefined : freeSaveParentKey || undefined" class="free-save-target"
+            :placeholder="t('debugLoop.freeSaveTarget')" :aria-label="t('debugLoop.freeSaveTarget')"
+            :options="freeSaveParents.map((item) => ({ label: item.label, value: item.key, disabled: item.disabled }))"
+            data-testid="free-save-target" @update:value="(value) => { freeSaveParentKey = String(value); saveError = '' }" />
+        </div>
         <p v-if="freeSaveTargetMissing" role="alert" data-testid="free-save-target-missing">{{ t('projectDirectory.targetMissing') }}</p>
         <p v-if="freeSaveAmbiguous" role="status">{{ t('projectDirectory.defaultAmbiguous') }}</p>
-        <p class="note">{{ t("debugLoop.freeSaveInheritanceNote") }}</p>
         <a-button v-if="requestTab?.source.kind === 'free' && requestTab.source.saveParent !== undefined && (freeSaveNeedsReload || freeSaveTargetMissing)"
           data-testid="free-save-reload-targets" :loading="freeSaveBusy" @click="reloadSaveTargets">{{ t('projectDirectory.reloadTargets') }}</a-button>
       </template>
       <a-alert v-if="!projectNode?.children.length" type="info" show-icon :message="t('debugLoop.freeSaveNeedsModule')" data-testid="free-save-needs-module" />
-      <div v-if="createFreeModule" class="free-save-new-module">
-        <a-input v-model:value="freeModuleName" data-testid="free-save-module-name" :placeholder="t('debugLoop.freeSaveModuleName')" />
+      <a-button v-if="createFreeModule && projectNode?.children.length" type="link" class="free-save-toggle"
+        data-testid="free-save-toggle-module" :disabled="freeSaveBusy" :aria-expanded="freeModuleOpen" @click="freeModuleOpen = !freeModuleOpen">
+        {{ t(freeModuleOpen ? 'debugLoop.freeSaveCollapseModule' : 'debugLoop.freeSaveNewModule') }}
+      </a-button>
+      <div v-if="createFreeModule && (freeModuleOpen || !projectNode?.children.length)" class="free-save-new-module">
+        <a-input v-model:value="freeModuleName" :aria-label="t('debugLoop.freeSaveModuleName')" :disabled="freeSaveBusy" data-testid="free-save-module-name" :placeholder="t('debugLoop.freeSaveModuleName')" />
         <a-button data-testid="free-save-create-module" :disabled="editor.readOnly || !freeModuleName.trim() || !props.createFreeModule" :loading="freeSaveBusy" @click="onCreateFreeModule">{{ t("debugLoop.freeSaveCreateModule") }}</a-button>
       </div>
       <a-alert v-if="saveError" type="error" show-icon :message="saveError" data-testid="free-save-error" />
@@ -1099,6 +1116,12 @@ async function saveRequest(requestOnly: boolean) {
 </template>
 
 <style scoped>
+.free-save-fields { display: grid; gap: 6px; margin-top: 14px; }
+.free-save-label, .free-save-new-module { display: flex; align-items: center; gap: 8px; }
+.free-save-help { display: inline-flex; padding: 2px; border: 0; background: transparent; color: inherit; cursor: help; }
+.free-save-toggle { margin-top: 4px; padding-inline: 0; }
+.free-save-new-module { margin-top: 8px; }
+.free-save-target { width: 100%; min-width: 0; }
 /* ==========================================================================
    接口调试主界面：请求栏 + 参数/鉴权/请求体分区
    颜色一律取自 styles/theme.css 语义令牌（亮暗双主题通用），不写死色值。

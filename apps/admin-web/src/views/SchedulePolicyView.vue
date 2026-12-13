@@ -61,10 +61,10 @@ function edit(key: string, event: Event) { props.scheduling.policyDraft[key] = (
 
     <div v-if="dirty || scheduling.conflict" class="recovery">
       <button v-if="dirty" type="button" data-testid="policy-discard" :disabled="scheduling.busy" @click="discard">{{ t('common.cancel') }}</button>
-      <button v-if="scheduling.conflict && !platform" type="button" data-testid="policy-reload" @click="scheduling.loadPolicy(workspaceId, projectId, true)">
+      <button v-if="scheduling.conflict && !platform" type="button" data-testid="policy-reload" :title="t('scheduling.draftRetained')" @click="scheduling.loadPolicy(workspaceId, projectId, true)">
         <ReloadOutlined /> {{ t('scheduling.reload') }}
       </button>
-      <button v-if="scheduling.conflict && platform" type="button" data-testid="control-reload" @click="scheduling.loadControl(true)">
+      <button v-if="scheduling.conflict && platform" type="button" data-testid="control-reload" :title="t('scheduling.draftRetained')" @click="scheduling.loadControl(true)">
         <ReloadOutlined /> {{ t('scheduling.reload') }}
       </button>
     </div>

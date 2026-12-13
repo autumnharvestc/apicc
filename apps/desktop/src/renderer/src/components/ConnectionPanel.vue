@@ -195,7 +195,7 @@ function browseConnection(baseUrl: string) {
             {{ t("home.connectionBrowse") }}
           </a-button>
           <a-button size="small" type="text" class="conn-row-action" data-testid="connection-edit" @click="startEdit(p.baseUrl, p.name)">
-            {{ t("home.connectionEdit") }}
+            {{ t("common.edit") }}
           </a-button>
           <a-button size="small" type="text" danger class="conn-row-action" data-testid="connection-delete" @click="requestDelete(p.baseUrl, p.name)">
             {{ t("home.connectionDelete") }}
@@ -216,6 +216,7 @@ function browseConnection(baseUrl: string) {
     <!-- 删除连接二次确认（a-modal 传送门渲染于 body） -->
     <ConfirmDialog
       :open="deleteTarget !== null"
+      danger :confirm-text="t('common.delete')"
       :title="t('home.connectionDeleteTitle')"
       @confirm="confirmDelete"
       @cancel="closeDelete"

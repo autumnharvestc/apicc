@@ -26,7 +26,21 @@ const route = useRoute();
 const router = useRouter();
 const capabilityTarget=ref<string|null>(null);const capabilityDraft=ref<Record<string,CapabilityMode>>({});
 let capabilityEditGeneration=0;watch(capabilityDraft,()=>{capabilityEditGeneration++;},{deep:true,flush:'sync'});
-async function saveCapabilities(){const generation=capabilityEditGeneration;if(await props.workspaces.changeCapabilities({workspaceId:workspaceId.value},capabilityTarget.value!,{...capabilityDraft.value})&&generation===capabilityEditGeneration)capabilityDraft.value={};}
+const pendingCapabilitySaves = ref(new Set<string>());
+const capabilityKey = computed(() => JSON.stringify([workspaceId.value, capabilityTarget.value]));
+const savingCapabilities = computed(() => pendingCapabilitySaves.value.has(capabilityKey.value));
+async function saveCapabilities() {
+  const user = capabilityTarget.value;
+  if (!user || savingCapabilities.value) return;
+  const key = capabilityKey.value, generation = capabilityEditGeneration;
+  pendingCapabilitySaves.value.add(key);
+  try {
+    const saved = await props.workspaces.changeCapabilities({ workspaceId: workspaceId.value }, user, { ...capabilityDraft.value });
+    if (saved && key === capabilityKey.value && generation === capabilityEditGeneration) capabilityDraft.value = {};
+  } finally {
+    pendingCapabilitySaves.value.delete(key);
+  }
+}
 
 /** 路由参数工作区 id（成员页数据寻址）。 */
 const workspaceId = computed(() => (typeof route.params.id === "string" ? route.params.id : ""));
@@ -201,7 +215,7 @@ async function onAdd(): Promise<void> {
         </a-button>
         <button v-if="resolveId()" type="button" class="add-reload" data-testid="members-add-reload" @click="readAddSubject">
           <ReloadOutlined />
-          <span>{{ t('collaboration.reload') }}</span>
+          <span>{{ t('collaboration.refreshMember') }}</span>
         </button>
       </div>
       <p v-if="addSubject" class="scope-line" data-testid="members-add-scope">{{t('collaboration.currentRevision')}}: {{addSubject.revision}} · {{addSubject.member?roleLabel(addSubject.workspaceRole??t('collaboration.noMembership')):t('collaboration.noMembership')}} · {{addSubject.projectOverride??t('collaboration.inherit')}} · {{overrideLabel(addSubject.overrideState)}}</p>
@@ -275,7 +289,7 @@ async function onAdd(): Promise<void> {
                 <template #icon><SafetyCertificateOutlined /></template>
                 {{t('collaboration.capability')}}
               </a-button>
-              <a-button size="small" :data-testid="`members-reload-${record.userId}`" @click="workspaces.refreshAccessMember({workspaceId},record.userId)">
+              <a-button size="small" :data-testid="`members-reload-${record.userId}`" :disabled="savingCapabilities" @click="workspaces.refreshAccessMember({workspaceId},record.userId)">
                 <template #icon><ReloadOutlined /></template>
                 {{t('collaboration.reload')}}
               </a-button>
@@ -316,7 +330,7 @@ async function onAdd(): Promise<void> {
           <span>{{t('collaboration.reload')}}</span>
         </button>
       </div>
-      <CollaborationAccessTable :rows="workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]!.capabilities" :draft="capabilityDraft" @save="saveCapabilities"/>
+      <CollaborationAccessTable :rows="workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]!.capabilities" :draft="capabilityDraft" :saving="savingCapabilities" @save="saveCapabilities"/>
     </section>
 
     <!-- OWNER 转让受控确认（裁定 B）：输入工作区名，明示自身降为 ADMIN 且不可逆 -->

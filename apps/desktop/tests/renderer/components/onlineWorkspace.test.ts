@@ -931,27 +931,35 @@ describe("OnlineApiEditor（裁定 B：api.yaml 级编辑 / 只读 / 坏数据 p
   });
 });
 
-describe("OnlineConflictDialog（裁定 C：409 → 拉取覆盖我的 / 放弃）", () => {
-  it("conflict 置位 → 传送门渲染服务端版本信息；放弃 → 清冲突且保留本地编辑", async () => {
+describe("OnlineConflictDialog（409 → 保留草稿或用远端版本覆盖）", () => {
+  it("conflict 置位 → 传送门渲染服务端版本信息；保留草稿 → 关闭弹窗且保留本地编辑", async () => {
     const f = await fixture();
     await seedValidApi(f);
     await f.online.selectNode("api", API_PATH);
     f.online.editorApi!.contract.metadata.name = "我的本地编辑";
-    f.online.conflict = { code: "version_conflict", currentVersion: 9, currentHash: "h9" };
+    f.api.onlineFilePut = async () => ({ outcome: "conflict", conflict: { code: "version_conflict", currentVersion: 9, currentHash: "h9" } });
+    await f.online.saveApi();
     await f.mount(OnlineConflictDialog);
     expect(expectBody("online-conflict-text").text()).toContain("9");
-    await expectBody("online-conflict-discard").trigger("click");
+    const keep = expectBody("online-conflict-discard");
+    expect(keep.text()).toBe("保留草稿");
+    expect(keep.classes()).toContain("ant-btn-primary");
+    const replace = expectBody("online-conflict-pull");
+    expect(replace.text()).toBe("用远端版本覆盖草稿");
+    expect(replace.classes()).toContain("ant-btn-dangerous");
+    await keep.trigger("click");
     await flushPromises();
     expect(f.online.conflict).toBeNull();
-    expect(f.online.editorApi?.contract.metadata.name).toBe("我的本地编辑"); // 放弃 = 保留缓冲
+    expect(f.online.editorApi?.contract.metadata.name).toBe("我的本地编辑");
   });
 
-  it("拉取覆盖我的 → 重取服务端最新重新渲染（丢弃本地编辑）", async () => {
+  it("用远端版本覆盖草稿 → 重取服务端最新重新渲染（丢弃本地编辑）", async () => {
     const f = await fixture();
     await seedValidApi(f);
     await f.online.selectNode("api", API_PATH);
     f.online.editorApi!.contract.metadata.name = "我的本地编辑";
-    f.online.conflict = { code: "version_conflict", currentVersion: 9, currentHash: "h9" };
+    f.api.onlineFilePut = async () => ({ outcome: "conflict", conflict: { code: "version_conflict", currentVersion: 9, currentHash: "h9" } });
+    await f.online.saveApi();
     await f.mount(OnlineConflictDialog);
     await expectBody("online-conflict-pull").trigger("click");
     await flushPromises();

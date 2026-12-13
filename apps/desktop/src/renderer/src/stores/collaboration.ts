@@ -122,10 +122,11 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
     },
     grantConstraints: null as Extract<CollaborationResult, { stage: 'grants' }>['page']['constraints'] | null,
     async grantCommand(command: 'copy' | 'rotate' | 'revoke', row: Extract<CollaborationResult, { stage: 'grant' }>['grant']) {
-      if (command === 'rotate' && (store.grantBusy || store.grantPending)) return;
+      if (command !== 'copy' && (store.grantBusy || (command === 'rotate' && store.grantPending))) return;
       const token = command === 'rotate' ? grantStamp() : stamp();
       const isCurrent = () => command === 'rotate' ? grantCurrent(token) : current(token);
-      if (command === 'rotate') store.grantBusy = true;
+      const grantOwner = grantStamp();
+      if (command !== 'copy') store.grantBusy = true;
       try {
       const input = command === 'copy' ? { grantId: row.id } : { grantId: row.id, expectedRevision: row.revision };
       const result = await owned({ operation: `${command}-grant`, context: plain(store.context!), input } as CollaborationInput, managementGeneration, isCurrent);
@@ -133,7 +134,7 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       if (store.result.stage === 'grant') store.grants = store.grants.map(value => value.id === row.id ? (store.result as Extract<CollaborationResult, { stage: 'grant' }>).grant : value);
       else if (store.result.stage === 'revoked') { store.grants = []; store.grantsCursor = null; store.grantConstraints = null; store.grantRefreshRequired = true; }
       } catch (error) { if (isCurrent() && errorCode(error) === 'collaboration-grant-pending') store.grantPending = true; throw error; }
-      finally { if (isCurrent() && command === 'rotate') store.grantBusy = false; }
+      finally { if (command !== 'copy' && grantCurrent(grantOwner)) store.grantBusy = false; }
     },
     async setMock(publicationId: string, enabled: boolean, expectedRevision: number) {
       const result = await owned({ operation: 'set-mock', context: plain(store.context!), input: { publicationId, enabled, expectedRevision } }); if (!result) return; store.result = result;

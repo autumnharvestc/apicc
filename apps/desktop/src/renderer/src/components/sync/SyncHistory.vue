@@ -52,8 +52,8 @@ const count = (value: number) => value.toLocaleString(locale.value);
         <div v-if="confirming === entry.id" class="sync-confirm">
           <p>{{ t('sync.rollbackConfirm') }}</p>
           <div class="sync-confirm-actions">
-            <button type="button" class="is-danger" :disabled="disabled" @click="emit('rollback', entry); confirming = ''">{{ t('sync.rollback') }}</button>
-            <button type="button" @click="confirming = ''">{{ t('sync.close') }}</button>
+            <button type="button" class="is-danger" :disabled="disabled" @click="emit('rollback', entry); confirming = ''">{{ t('sync.confirmRollback') }}</button>
+            <button type="button" @click="confirming = ''">{{ t('common.cancel') }}</button>
           </div>
         </div>
       </li>

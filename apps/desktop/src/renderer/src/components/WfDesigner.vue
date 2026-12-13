@@ -839,11 +839,13 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
     </template>
 
     <!-- 离开确认（返回列表/换项目遇 dirty）：确认丢弃后卸载编辑会话 -->
-    <ConfirmDialog :open="confirmOpen" :title="t('wf.discardConfirm')" @confirm="onDiscardConfirm" @cancel="onDiscardCancel" />
+    <ConfirmDialog :open="confirmOpen"
+      danger :confirm-text="t('common.discardChanges')" :title="t('wf.discardConfirm')" @confirm="onDiscardConfirm" @cancel="onDiscardCancel" />
 
     <!-- 列表项删除确认（审查 I3）：确认经 wfList.remove(id, confirm) 放行，取消不动列表 -->
     <ConfirmDialog
       :open="deleteOpen"
+      danger :confirm-text="t('common.delete')"
       :title="t('wf.deleteConfirm', { name: deleteTarget?.name ?? '' })"
       @confirm="onDeleteConfirm"
       @cancel="onDeleteCancel"

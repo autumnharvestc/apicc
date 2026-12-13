@@ -187,7 +187,14 @@ describe('T10 member recovery editing',()=>{
     const {wrapper,calls}=await mountMembers(req=>req.method==='PUT'&&req.url.includes('/access-members/')?json(200,member('u-2',{revision:9})):memberHandler()(req));
     expect(wrapper.text()).toContain('Bob');await wrapper.get('[data-testid=members-capabilities-u-2]').trigger('click');await flushPromises();
     const editor=wrapper.get('[data-testid=member-capability-editor]');expect(editor.text()).toContain('角色下限');
-    await editor.get('[data-testid="capability-input-script.edit"]').setValue('deny');await editor.get('[data-testid=capability-save]').trigger('click');await flushPromises();
+    await editor.get('[data-testid="capability-input-script.edit"]').setValue('deny');
+    const save = editor.get('[data-testid=capability-save]');
+    expect(save.text()).toBe('保存');
+    const request = save.trigger('click');
+    await save.trigger('click');
+    expect(save.attributes('disabled')).toBeDefined();
+    expect(save.text()).toBe('保存中…');
+    await request;await flushPromises();
     expect(calls.filter(c=>c.method==='PUT').map(c=>({url:c.url,body:c.body}))).toEqual([{url:`${BASE}/workspaces/ws-1/access-members/u-2`,body:{expectedRevision:1,capabilities:{'script.edit':'deny'}}}]);
   });
   it('preserves failed role draft and explicitly reads a current comparison without replay',async()=>{

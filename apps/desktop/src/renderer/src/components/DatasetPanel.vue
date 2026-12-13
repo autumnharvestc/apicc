@@ -176,7 +176,7 @@ function download() {
         <textarea v-model="content" :disabled="testing.readOnly" rows="4" data-testid="dataset-import-content" :aria-label="t('testing.importContent')" />
         <button data-testid="dataset-import-preview" :disabled="testing.readOnly" @click="attempt(() => testing.previewImport(format, content))">{{ t('testing.importPreview') }}</button>
         <template v-if="testing.importPreview"><p>{{ t('testing.importRows', { count: testing.importPreview.rows.length }) }}</p><div class="table-scroll import-table"><table data-testid="dataset-import-table"><thead><tr><th>#</th><th v-for="column in testing.importPreview.columns" :key="column">{{ column }}</th></tr></thead><tbody><tr v-for="(row,index) in testing.importPreview.rows.slice(0,100)" :key="index"><th>{{ index + 1 }}</th><td v-for="column in testing.importPreview.columns" :key="column"><code v-if="Object.hasOwn(row, column)">{{ JSON.stringify(row[column]) }}</code><span v-else class="hint">{{ t('testing.missing') }}</span></td></tr></tbody></table></div><button data-testid="dataset-import-apply" :disabled="testing.readOnly" @click="testing.applyImport()">{{ t('testing.applyImport') }}</button></template>
-        <button :disabled="testing.dirty" @click="attempt(exportData)">{{ t('testing.exportPreview') }}</button>
+        <button :title="t('testing.exportSaved')" :disabled="testing.dirty" @click="attempt(exportData)">{{ t('testing.exportPreview') }}</button>
         <p class="hint">{{ t('testing.csvHint') }}</p>
         <template v-if="exported"><textarea :aria-label="t('testingUi.exportContent')" :value="exported.text" readonly rows="4" /><button @click="download">{{ t('testing.download') }}</button></template>
       </details>

@@ -407,6 +407,7 @@ function openManage(node: TreeNodeDTO) {
 
 // —— 对话框（创建/重命名/删除共用一个 ConfirmDialog 实例） ——
 interface DialogState {
+  action?: "delete" | "rename";
   open: boolean;
   title: string;
   placeholder?: string;
@@ -502,6 +503,7 @@ function startRename(node: TreeNodeDTO) {
   const root = props.workspace.root;
   const generation = scopeGeneration;
   openDialog({
+    action: "rename",
     title: t("tree.rename"),
     placeholder: t("tree.namePlaceholder"),
     initialValue: node.label,
@@ -542,6 +544,7 @@ async function startDelete(node: TreeNodeDTO) {
     if (props.workspace.root !== root || generation !== scopeGeneration) return;
   }
   openDialog({
+    action: "delete",
     title: t("tree.deleteConfirm", { name: node.label }),
     impact,
     projectDelete: node.kind === "project",
@@ -573,6 +576,7 @@ function startWorkflowRename(node: TreeNodeDTO) {
   const root = props.workspace.root;
   const generation = scopeGeneration;
   openDialog({
+    action: "rename",
     title: t("tree.rename"),
     placeholder: t("tree.namePlaceholder"),
     initialValue: node.label,
@@ -599,6 +603,7 @@ function startWorkflowDelete(node: TreeNodeDTO) {
   const root = props.workspace.root;
   const generation = scopeGeneration;
   openDialog({
+    action: "delete",
     title: t("wf.deleteConfirm", { name: node.label }),
     run: async () => {
       if (props.workspace.root !== root || generation !== scopeGeneration) return;
@@ -710,6 +715,7 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
     />
     <ConfirmDialog
       :open="dialog.open"
+      :danger="dialog.action === 'delete'" :confirm-text="t(dialog.action === 'delete' ? 'common.delete' : dialog.action === 'rename' ? 'common.save' : 'common.create')"
       :title="dialog.title"
       :input-placeholder="dialog.placeholder"
       :initial-value="dialog.initialValue"

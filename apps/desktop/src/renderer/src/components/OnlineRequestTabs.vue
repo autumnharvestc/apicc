@@ -86,8 +86,10 @@ function methodTone(slot: OnlineEditorBuffer): string {
       </div>
     </div>
     <button type="button" class="request-tab-new" :disabled="!writable" @click="emit('new-request')"><PlusOutlined /> {{ t('requestTabs.newFree') }}</button>
-    <ConfirmDialog :open="!!pendingClose" :title="t('requestTabs.closeConfirm')" @confirm="confirmClose" @cancel="pendingClose = undefined" />
-    <ConfirmDialog :open="!!pendingDraftClose" :title="t('requestTabs.closeConfirm')" @confirm="confirmDraftClose" @cancel="pendingDraftClose = undefined" />
+    <ConfirmDialog :open="!!pendingClose"
+      danger :confirm-text="t('common.discardClose')" :title="t('requestTabs.closeConfirm')" @confirm="confirmClose" @cancel="pendingClose = undefined" />
+    <ConfirmDialog :open="!!pendingDraftClose"
+      danger :confirm-text="t('common.discardClose')" :title="t('requestTabs.closeConfirm')" @confirm="confirmDraftClose" @cancel="pendingDraftClose = undefined" />
   </nav>
 </template>
 

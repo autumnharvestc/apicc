@@ -62,6 +62,14 @@ watch(()=>[props.platform,props.workspaceId] as const,([platform,ws])=>{
   else if(platform){void props.agents.refreshNodes();void props.agents.loadDirectory();}
 },{immediate:true});
 watch(allocationAgent,id=>{if(id&&props.workspaceId)void props.agents.loadAllocation(props.workspaceId,id);});
+type SaveSection = "node" | "policy" | "allocation" | "grants";
+const savingSection = ref<SaveSection | null>(null);
+async function saveSection(section: SaveSection, submit: () => Promise<unknown>) {
+  if (savingSection.value || props.agents.busy || props.agents.conflict) return;
+  savingSection.value = section;
+  try { await submit(); }
+  finally { savingSection.value = null; }
+}
 async function saveNode(){
   const node=props.agents.node;if(!node||locked.value)return;
   const config: Record<string,unknown>={};
@@ -131,7 +139,7 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
             <label v-for="p in visibleProjects" :key="p.id"><input type="checkbox" v-model="allocationIds" :value="p.id" :disabled="allocationLocked" />{{ p.name }} · {{ p.id }}</label>
             <p v-if="!visibleProjects.length" class="empty-inline">{{ projectFiltering ? t("agents.noResults") : t("agents.choose") }}</p>
           </div>
-          <button class="primary-action" :disabled="allocationLocked" @click="agents.allocate(workspaceId,allocationAgent,allocationIds)">{{ t("agents.saveAllocation") }}</button>
+          <button data-testid="agent-save-allocation" :aria-label="t('agents.saveAllocationLabel')" :aria-busy="savingSection === 'allocation'" class="primary-action" :disabled="allocationLocked" @click="saveSection('allocation', () => agents.allocate(workspaceId!,allocationAgent,allocationIds))">{{ t(savingSection === 'allocation' ? "common.saving" : "agents.saveAllocation") }}</button>
         </div>
       </section>
 
@@ -141,13 +149,13 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
         </div>
         <p class="hint">{{ t("agents.inheritHint") }}</p>
         <p class="hint">{{ t('agents.stressBudgetHint') }}</p>
-        <form v-if="agents.workspace" class="policy-form" @submit.prevent="saveWorkspace">
+        <form v-if="agents.workspace" class="policy-form" @submit.prevent="saveSection('policy', saveWorkspace)">
           <div class="table-scroll"><table><thead><tr><th>{{ t("agents.field") }}</th><th>{{ t("agents.default") }}</th><th>{{ t("agents.effective") }}</th><th>{{ t("agents.source") }}</th><th>{{ t("agents.override") }}</th></tr></thead>
             <tbody><tr v-for="key in policyFields" :key="key"><th scope="row">{{ t(`agents.fields.${key}`) }} ({{ t(`agents.units.${fieldUnit(key)}`) }})</th><td>{{ displayValue(key,defaultPolicyConfig[key]) }}</td><td>{{ displayValue(key,agents.workspace.policy[key]) }}</td><td>{{ t(`agents.sources.${agents.workspace.sources[`policy.${key}`]??'default'}`) }}</td><td><input type="number" step="any" :value="policyDraft[key]" @input="policyDraft[key]=($event.target as HTMLInputElement).value" :aria-label="t(`agents.fields.${key}`)" :disabled="agents.busy||agents.conflict" /></td></tr></tbody></table></div>
           <p class="version-line num">{{ t("agents.savedVersion") }}: {{ agents.workspace.configVersion }} · {{ t("agents.policyVersion") }}: {{ agents.workspace.policyVersion }}</p>
           <label class="switch"><input type="checkbox" v-model="queueNever" :disabled="agents.busy||agents.conflict" /><span>{{t('agents.queueNever')}}</span></label>
           <p class="hint">{{t('agents.retentionHint')}}</p>
-          <div class="form-actions"><button class="primary-action" :disabled="agents.busy||agents.conflict">{{ t("agents.savePolicy") }}</button></div>
+          <div class="form-actions"><button data-testid="agent-save-policy" :aria-label="t('agents.savePolicyLabel')" :aria-busy="savingSection === 'policy'" class="primary-action" :disabled="agents.busy||agents.conflict">{{ t(savingSection === 'policy' ? "common.saving" : "agents.savePolicy") }}</button></div>
         </form>
         <p v-else-if="!agents.error" class="loading-line" role="status">{{ t("agents.loading") }}</p>
       </section>
@@ -189,7 +197,7 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
             <p>{{ t("agents.capabilities") }}: {{ agents.node.runtime.capabilities.join(', ') }}</p>
             <details><summary>{{ t("agents.runtimeIdentity") }} · Core {{ agents.node.runtime.coreBuildId.slice(0,12) }}</summary><dl class="kv"><dt>Core</dt><dd class="mono">{{ agents.node.runtime.coreBuildId }}</dd><dt>{{ t("agents.scriptApi") }}</dt><dd class="mono">{{ agents.node.runtime.scriptApiId }}</dd><dt>{{ t("agents.compatibility") }}</dt><dd class="mono">{{ agents.node.runtime.runtimeCompatibilityId }}</dd></dl></details>
           </div>
-          <form class="node-form" @submit.prevent="saveNode">
+          <form class="node-form" @submit.prevent="saveSection('node', saveNode)">
             <div class="node-form-head">
               <label class="form-field node-name-field"><span class="form-label">{{ t("agents.name") }}</span><input v-model="nodeName" :disabled="locked" required maxlength="128" /></label>
               <label class="switch"><input type="checkbox" v-model="accepting" :disabled="locked" /><span>{{ t("agents.accepting") }}</span></label>
@@ -204,14 +212,14 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
             <label class="form-field queue-field"><span class="form-label">{{ t("agents.agentQueue") }} ({{ t('agents.units.count') }})</span><input type="number" min="1" step="1" required v-model.number="queue" :disabled="locked" /></label>
             <p class="hint">{{ t("agents.trustedRisk") }}</p>
             <ul v-if="agents.node.restrictions.length" class="restrictions"><li v-for="r in agents.node.restrictions" :key="r.field">{{ t(`agents.fields.${r.field.split('.').pop()}`) }}: {{ displayValue(r.field.split('.').pop()!,r.effectiveValue) }} · {{ t("agents.restrictedBy") }} {{ t(`agents.fields.${r.reason.split('.').pop()}`) }}</li></ul>
-            <div class="form-actions"><button class="primary-action" data-testid="agent-save" :disabled="locked">{{ t("agents.save") }}</button></div>
+            <div class="form-actions"><button class="primary-action" data-testid="agent-save" :aria-label="t('agents.saveNodeLabel')" :aria-busy="savingSection === 'node'" :disabled="locked">{{ t(savingSection === 'node' ? "common.saving" : "agents.save") }}</button></div>
           </form>
           <template v-if="platform">
             <section class="section">
               <div class="section-head"><h3 class="section-title">{{ t("agents.workspaceGrants") }}</h3></div>
               <p class="hint">{{ t("agents.grantsHint") }}</p>
               <div class="checks"><label v-for="w in agents.directory" :key="w.id"><input type="checkbox" v-model="grantIds" :value="w.id" :disabled="agents.busy" />{{ w.name }} · {{ w.id }}</label></div>
-              <div class="form-actions"><button :disabled="agents.busy||agents.conflict" @click="agents.saveGrants(agents.node.id,grantIds)">{{ t("agents.saveGrants") }}</button></div>
+              <div class="form-actions"><button data-testid="agent-save-grants" :aria-label="t('agents.saveGrantsLabel')" :aria-busy="savingSection === 'grants'" :disabled="agents.busy||agents.conflict" @click="saveSection('grants', () => agents.saveGrants(agents.node!.id,grantIds))">{{ t(savingSection === 'grants' ? "common.saving" : "agents.saveGrants") }}</button></div>
             </section>
             <section class="section">
               <div class="section-head"><h3 class="section-title">{{ t("agents.registration") }}</h3></div>

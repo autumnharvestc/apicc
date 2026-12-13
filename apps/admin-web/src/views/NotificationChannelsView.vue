@@ -48,7 +48,7 @@ function keyTone(state:string){return state==='available'?'pill-pass':state==='u
     <p class="hint">{{t('scheduling.outboundHelp')}}</p>
 
     <p v-if="scheduling.error" class="page-alert" role="alert">{{scheduling.error==='channel_unavailable'?t('scheduling.keyStates.unavailable'):t('scheduling.errors.'+(['forbidden','version_conflict','validation_failed','unauthorized','rotation_confirmation_required'].includes(scheduling.error)?scheduling.error:'other'))}} ({{scheduling.error}})<span v-for="field in scheduling.errorFields" :key="field"> · {{t((['name','url','hmacSecret'].includes(field)?'scheduling.channelFields.':'scheduling.fields.')+field)}}: {{t('scheduling.channelValidationHelp')}}</span></p>
-    <button v-if="scheduling.conflict" type="button" class="conflict-reload" data-testid="channel-reload" @click="scheduling.loadChannels(workspaceId,true)">
+    <button v-if="scheduling.conflict" type="button" class="conflict-reload" data-testid="channel-reload" :title="t('scheduling.draftRetained')" @click="scheduling.loadChannels(workspaceId,true)">
       <ReloadOutlined />
       <span>{{t('scheduling.reload')}}</span>
     </button>

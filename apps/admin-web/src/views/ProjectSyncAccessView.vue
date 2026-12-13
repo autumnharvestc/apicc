@@ -109,7 +109,7 @@ function checkStateClass(state:string){return state==='succeeded'?'pill-pass':st
     <section v-if="policy" class="section">
       <h3 class="section-title">{{t('syncStatus.defaults')}}</h3>
       <p class="hint">{{t('sync.version')}} {{policy.revision}} · {{t('syncStatus.defaultsHint')}}</p>
-      <CollaborationAccessTable :rows="rows" :draft="draft" :defaults="policy.defaults" :disabled="busy||policyLoading||conflict||uncertain" @save="savePolicy" />
+      <CollaborationAccessTable :rows="rows" :saving="busy" :draft="draft" :defaults="policy.defaults" :disabled="busy||policyLoading||conflict||uncertain" @save="savePolicy" />
       <p v-if="uncertain" class="notice" role="status">{{t('syncStatus.unknownAccess')}}</p>
     </section>
     <div v-if="conflict||uncertain||policyNeedsReload" class="action-bar">
