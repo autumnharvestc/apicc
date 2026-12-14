@@ -379,6 +379,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <p v-if="stress.progress" class="run-progress" data-testid="stress-plan-progress">VU {{ stress.progress.activeVus }} · {{ t('stress.workbench.iterations') }} {{ stress.progress.startedIterations }}/{{ stress.progress.completedIterations }} · {{ t('stressPresentation.dropped') }} {{ stress.progress.droppedIterations }}</p>
           </div>
           <StressPreflight v-if="pane !== 'report' && stress.plan && !stress.planPendingOrigin && !stress.running"
+            :phased="!!stress.plan.scenarios?.[0]?.keyFlow"
             :disabled="unavailable" :result="review ? null : stress.preflight" :checking="stress.checking" :trial="stress.preflightTrial" :trial-drain-override="stress.plan.gracefulStopMs === 0" :workflows="workflows"
             @check="perform(() => stress.checkPlan())" @trial-run="review='trial'" />
           <div v-show="!stress.planPendingOrigin || stress.running" class="run-actions">
@@ -386,12 +387,12 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <button v-if="stress.running" class="action-danger" :disabled="stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button>
           </div>
           <div v-if="stress.planPendingOrigin && !stress.planConfirmation?.saved" class="target-confirmation">
-            <StressPreflight v-if="stress.planConfirmation?.trial" pending disabled trial :trial-drain-override="stress.plan?.gracefulStopMs === 0" :checking="false" :result="null" />
+            <StressPreflight v-if="stress.planConfirmation?.trial" :phased="!!stress.plan?.scenarios?.[0]?.keyFlow" pending disabled trial :trial-drain-override="stress.plan?.gracefulStopMs === 0" :checking="false" :result="null" />
             <p>{{ t('stress.targetConfirmation',{origin:stress.planPendingOrigin}) }}</p><p>{{ t('stress.targetConfirmationRisk') }}</p>
             <p v-if="stress.preflight?.ok && stress.preflight.dynamic">{{ t('stressTrust.retry') }}</p>
             <button v-if="savePolicy" @click="policyOpen = true">{{ t('stress.targetPolicy') }}</button>
             <p v-if="!readOnly">{{ t('stress.trustScope', { project: projectName || stress.planOwner?.scope.projectId }) }}</p>
-            <button data-testid="stress-confirm-once" :disabled="stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(false))">{{ t('stress.confirmOnce') }}</button><button :disabled="readOnly || stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(true))">{{ t('stress.trustProject') }}</button><button :disabled="stress.confirmationInFlight" @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button></div>
+            <button data-testid="stress-confirm-once" :disabled="stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(false))">{{ t('stress.confirmOnce') }}</button><button :disabled="readOnly || stress.confirmationInFlight" @click="perform(() => stress.confirmPlanTarget(true))">{{ t('stress.trustProject') }}</button><button data-testid="stress-deny-target" :disabled="stress.confirmationInFlight" @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button></div>
           <p v-if="stress.error" class="error" role="alert">{{ stress.error === "run-launch-preview-changed" ? launchLabel("preview-changed") : stress.error }}</p>
         </footer>
       </div>

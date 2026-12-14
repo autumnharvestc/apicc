@@ -17,7 +17,17 @@ export function toStressTrial(plan: StressPlan, indices?: readonly number[]): St
     gracefulStopMs: plan.gracefulStopMs || 30_000,
     warmupMs: 0, thinkTimeMs: 0, pacingMs: 0,
   };
-  if (rows.length > 1) trial.scenarios = rows;
+  if (plan.scenarios?.[0]?.keyFlow) {
+    if (rows.length !== plan.scenarios.length) throw new Error("invalid-trial-selection");
+    const created = plan.scenarios.filter(s => s.keyFlow?.action === "publish").length;
+    trial.maxVus = rows.length;
+    trial.load = { kind: "constant-vus", vus: rows.length };
+    trial.termination = {};
+    trial.scenarios = plan.scenarios.map(row => ({ ...row, schedule: {
+      load: { kind: "constant-vus", vus: 1 }, maxVus: 1, delayMs: 0,
+      termination: { maxIterations: row.keyFlow?.action === "consume" ? created : 1 },
+    } }));
+  } else if (rows.length > 1) trial.scenarios = rows;
   else delete trial.scenarios;
   if (rows.every(row => row.target.kind === "workflow")) delete trial.dataAllocation;
   delete trial.thresholds;
@@ -28,6 +38,7 @@ export function toStressTrial(plan: StressPlan, indices?: readonly number[]): St
 /** Reconstruct an exact trial projection without confusing a partial run with a full run. */
 export function matchesStressTrial(submitted: StressPlan, original: StressPlan) {
   const wire = (plan: StressPlan) => JSON.stringify(StressPlanSchema.parse(plan));
+  if (original.scenarios?.[0]?.keyFlow) return wire(submitted) === wire(toStressTrial(original));
   const source = original.scenarios ?? [original];
   const indices = (submitted.scenarios ?? [submitted]).map(row =>
     source.findIndex(item => JSON.stringify(item.target) === JSON.stringify(row.target)));

@@ -4,6 +4,50 @@ import { stressKey, type StressChoice } from "./stressTargets.js";
 export type Scenario = NonNullable<StressPlan["scenarios"]>[number];
 export type Schedule = NonNullable<Scenario["schedule"]>;
 export type Lane = Scenario & { schedule: Schedule };
+export type KeyFlow = NonNullable<Scenario["keyFlow"]>;
+export const keyActions = ["publish", "borrow", "consume"] as const;
+export function phaseLabel(flow: KeyFlow, en: boolean, adjacentName?: string) {
+  const action = actionLabel(flow.action, en);
+  return (en ? "Phase " : "阶段 ") + flow.phase + (action === adjacentName ? "" : " · " + action);
+}
+export function measuredOffset(ms: number, en: boolean) {
+  if (ms > 0 && ms < 0.01) return "<0.01 ms";
+  if (ms < 1000) return Number(ms.toFixed(2)) + " ms";
+  return Number((ms / 1000).toFixed(2)) + (en ? " s" : " 秒");
+}
+export function actionLabel(action: KeyFlow["action"], en: boolean) {
+  return en
+    ? { publish: "Create", borrow: "Modify", consume: "Delete" }[action]
+    : { publish: "创建", borrow: "修改", consume: "删除" }[action];
+}
+export function phaseName(action: KeyFlow["action"], en: boolean, others: Scenario[]) {
+  const base = actionLabel(action, en);
+  let name = base;
+  for (let n = 2; others.some((row) => row.name === name); n++) name = base + " (" + n + ")";
+  return name;
+}
+export const phased = (plan: StressPlan) => !!plan.scenarios?.[0]?.keyFlow;
+export function creationLimit(rows: Scenario[]) {
+  return rows.reduce(
+    (sum, row) =>
+      row.keyFlow?.action === "publish" ? sum + (row.schedule?.termination.maxIterations ?? Infinity) : sum,
+    0,
+  );
+}
+// Keep the delete lane last and compact empty phases after moving or removing a lane.
+export function editedLanes(rows: Lane[], index: number, candidate?: Lane) {
+  const result = rows.slice();
+  if (candidate) result[index] = candidate;
+  else result.splice(index, 1);
+  if (!rows[0]?.keyFlow) return result;
+  const order = (row: Lane) => (row.keyFlow!.action === "consume" ? Infinity : row.keyFlow!.phase);
+  result.sort((a, b) => order(a) - order(b));
+  const phases = new Set<number>();
+  return result.map((row) => {
+    phases.add(order(row));
+    return { ...row, keyFlow: { ...row.keyFlow!, phase: phases.size } };
+  });
+}
 export const color = (i: number) =>
   ["#1969f6", "#00af9b", "#8044eb", "#ec8709"][i] ?? `hsl(${(i * 137 + 63) % 360} 65% 47%)`;
 export const independent = (plan: StressPlan) => !!plan.scenarios?.[0]?.schedule;
@@ -53,7 +97,7 @@ export function setLanes(plan: StressPlan, lanes: Lane[]) {
   plan.target = lanes[0]!.target;
   plan.maxVus = cap;
   plan.load = { kind: "constant-vus", vus: cap };
-  plan.termination = end.includes(null) ? {} : { durationMs: Math.max(...(end as number[])) };
+  plan.termination = phased(plan) || end.includes(null) ? {} : { durationMs: Math.max(...(end as number[])) };
   delete plan.dataPolicy;
 }
 export function modeChange(plan: StressPlan, choices?: StressChoice[]) {
@@ -65,6 +109,7 @@ export function modeChange(plan: StressPlan, choices?: StressChoice[]) {
     result.maxVus = first.maxVus;
     result.scenarios!.forEach((row) => {
       delete row.schedule;
+      delete row.keyFlow;
     });
     if (result.scenarios!.length === 1) delete result.scenarios;
   } else {

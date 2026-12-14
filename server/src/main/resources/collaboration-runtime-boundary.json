@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "coreBuildIdentity": "64a88f999f52e460984ea6d8d5aa71588af51e8ea432957b12ac9f6f8c7e0b0f",
+  "coreBuildIdentity": "c0e84f9099074d2774a29bf2612b0437c1e284e8e1c291e1628dad3758714408",
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "anyOf": [
@@ -6958,6 +6958,10 @@
                     "actualStartRate": {
                       "$ref": "#/$defs/__schema137"
                     },
+                    "poolEmpty": {
+                      "type": "boolean",
+                      "const": true
+                    },
                     "stopReason": {
                       "$ref": "#/$defs/__schema139"
                     },
@@ -7066,6 +7070,34 @@
                     },
                     "target": {
                       "$ref": "#/$defs/__schema140"
+                    },
+                    "keyFlow": {
+                      "type": "object",
+                      "properties": {
+                        "phase": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 16
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "publish",
+                            "borrow",
+                            "consume"
+                          ]
+                        },
+                        "variable": {
+                          "type": "string",
+                          "pattern": "^(?!(?:prototype|constructor|__proto__)$)[A-Za-z_][A-Za-z0-9_]{0,63}$"
+                        }
+                      },
+                      "required": [
+                        "phase",
+                        "action",
+                        "variable"
+                      ],
+                      "additionalProperties": false
                     },
                     "schedule": {
                       "type": "object",
@@ -8855,6 +8887,40 @@
           "trial": {
             "type": "boolean",
             "const": true
+          },
+          "keyPool": {
+            "type": "object",
+            "properties": {
+              "published": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "duplicates": {
+                "$ref": "#/$defs/__schema136"
+              },
+              "rejected": {
+                "$ref": "#/$defs/__schema136"
+              },
+              "consumed": {
+                "$ref": "#/$defs/__schema136"
+              },
+              "quarantined": {
+                "$ref": "#/$defs/__schema136"
+              },
+              "remaining": {
+                "$ref": "#/$defs/__schema136"
+              }
+            },
+            "required": [
+              "published",
+              "duplicates",
+              "rejected",
+              "consumed",
+              "quarantined",
+              "remaining"
+            ],
+            "additionalProperties": false
           },
           "dataAllocation": {
             "type": "object",
@@ -14499,6 +14565,40 @@
                   "trial": {
                     "type": "boolean",
                     "const": true
+                  },
+                  "keyPool": {
+                    "type": "object",
+                    "properties": {
+                      "published": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100000
+                      },
+                      "duplicates": {
+                        "$ref": "#/$defs/__schema31"
+                      },
+                      "rejected": {
+                        "$ref": "#/$defs/__schema31"
+                      },
+                      "consumed": {
+                        "$ref": "#/$defs/__schema31"
+                      },
+                      "quarantined": {
+                        "$ref": "#/$defs/__schema31"
+                      },
+                      "remaining": {
+                        "$ref": "#/$defs/__schema31"
+                      }
+                    },
+                    "required": [
+                      "published",
+                      "duplicates",
+                      "rejected",
+                      "consumed",
+                      "quarantined",
+                      "remaining"
+                    ],
+                    "additionalProperties": false
                   },
                   "dataAllocation": {
                     "type": "object",

@@ -272,7 +272,8 @@ export const StressPreflightSchema = z.discriminatedUnion("ok", [
   }).strict(),
   z.object({
     ok: z.literal(false), workflowId: z.string().optional(), nodeId: z.string().optional(),
-    reason: z.enum(["environment", "target", "draft", "empty", "workflow", "inputs", "dataset", "allocation", "protocol",
+    scenario: z.string().max(80).optional(), variable: z.string().max(64).optional(),
+    reason: z.enum(["key-extract", "key-reference", "key-workflow", "key-dataset", "environment", "target", "draft", "empty", "workflow", "inputs", "dataset", "allocation", "protocol",
       "address", "denied", "concurrency", "rate", "invalid"]),
   }).strict(),
 ]);

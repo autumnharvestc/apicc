@@ -44,7 +44,7 @@ export function compareStressReports(base: ReadableStressReport, candidate: Read
       maxRequestConcurrency: r.plan.maxRequestConcurrency ?? null, maxRps: r.plan.maxRps ?? null,
       effectiveConcurrency: r.load.maxRequestConcurrency, effectiveMaxRps: r.load.effectiveMaxRps ?? null, lifecycle: r.plan.lifecycle ?? null, thresholds: r.plan.thresholds ?? null });
     const scenarioTargets = (r: StressReportV2) => r.plan.scenarios?.map(({ name, target, weight }) => ({ name, target, weight }));
-    const scenarioLoads = (r: StressReportV2) => r.plan.scenarios?.[0]?.schedule ? r.plan.scenarios.map(s => s.schedule) : undefined;
+    const scenarioLoads = (r: StressReportV2) => r.plan.scenarios?.[0]?.schedule ? r.plan.scenarios.map(s => [s.schedule, s.keyFlow ?? null]) : undefined;
     if (stable(base.target) !== stable(candidate.target) || stable(scenarioTargets(base)) !== stable(scenarioTargets(candidate))) mismatches.push("target");
     if (base.environmentId !== candidate.environmentId || (environmentKnown && base.environmentFingerprint !== candidate.environmentFingerprint))
       mismatches.push("environment");

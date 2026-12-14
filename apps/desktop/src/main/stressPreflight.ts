@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   assertStressTargetAllowed, compileStressPlan, createProjectSnapshot, getEffectiveCaseRequest, normalizeStressOrigin,
-  resolveExecutionEnvironment, StressSafetyError, WorkflowPlanError, type ContractProject, type StressPlan,
+  resolveExecutionEnvironment, StressKeyConfigurationError, StressSafetyError, WorkflowPlanError, type ContractProject, type StressPlan,
 } from "@apicc/core";
 import type { StressPreflightResult } from "../shared/types.js";
 
@@ -14,6 +14,9 @@ const workflowReasons = new Map<string, Failure["reason"]>([
 
 // Compiler messages can contain a complete URL, input values or schema fragments.
 function failure(error: unknown): Failure {
+  if (error instanceof StressKeyConfigurationError) return {
+    ok: false, reason: error.reason, scenario: error.scenario, variable: error.variable,
+  };
   if (error instanceof WorkflowPlanError) {
     return { ok: false, reason: workflowReasons.get(error.code) ?? "workflow",
       ...(error.workflowId && { workflowId: error.workflowId }), ...(error.nodeId && { nodeId: error.nodeId }) };

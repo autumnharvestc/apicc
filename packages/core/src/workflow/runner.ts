@@ -90,7 +90,7 @@ export interface WorkflowRunnerOptions {
   observeHttp?: (event: HttpHopObservation) => void | Promise<void>;
 }
 
-export interface WorkflowRunOptions extends Pick<RunnerOptions, "beforeSend" | "requestGate" | "resolveProtocol" | "resolveSdkProtocol"> {
+export interface WorkflowRunOptions extends Pick<RunnerOptions, "readonlyInput" | "beforeSend" | "requestGate" | "resolveProtocol" | "resolveSdkProtocol"> {
   requestSettings?: RequestSettingsOverride;
   /** Host monotonic clock, shared with load observations when supplied. */
   monotonicNow?: () => number;
@@ -485,7 +485,7 @@ export async function runSingleNode(
   caseDef: DeepReadonly<TestCase>,
   environmentId: string | undefined,
   bridge: { get(): Record<string, string>; set(v: Record<string, string>): void; extractions: ExtractionRuntimeState },
-  httpOptions: Pick<RunnerOptions, "workspaceRoot" | "httpSession" | "preparedRowIndex" | "observeCaseExecution" | "beforeSend" | "requestGate" | "resolveProtocol" | "resolveSdkProtocol"> & { observeHttp?: (event: HttpHopObservation) => void | Promise<void> },
+  httpOptions: Pick<RunnerOptions, "workspaceRoot" | "httpSession" | "preparedRowIndex" | "observeCaseExecution" | "readonlyInput" | "beforeSend" | "requestGate" | "resolveProtocol" | "resolveSdkProtocol"> & { observeHttp?: (event: HttpHopObservation) => void | Promise<void> },
 ): Promise<{ outcomes: CaseOutcome[]; warnings: string[] }> {
   const apiId = location.api.contract.id;
   // CollectionRunner also has legacy pre-execution diagnostic rows (including rows with
@@ -501,7 +501,7 @@ export async function runSingleNode(
       workspaceRoot: httpOptions.workspaceRoot,
       httpSession: httpOptions.httpSession,
       observeHttp: httpOptions.observeHttp,
-      beforeSend: httpOptions.beforeSend, requestGate: httpOptions.requestGate, resolveProtocol: httpOptions.resolveProtocol, resolveSdkProtocol: httpOptions.resolveSdkProtocol,
+      readonlyInput: httpOptions.readonlyInput, beforeSend: httpOptions.beforeSend, requestGate: httpOptions.requestGate, resolveProtocol: httpOptions.resolveProtocol, resolveSdkProtocol: httpOptions.resolveSdkProtocol,
       preparedRowIndex: httpOptions.preparedRowIndex,
       observeCaseExecution: async (value, identity) => { actual.push(value.outcome); await httpOptions.observeCaseExecution?.(value, identity); },
       caseSelection: { apiId, caseId: caseDef.id, scope: caseDef.scope, folderIds: location.folders.map((folder) => folder.id) },

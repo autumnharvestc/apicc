@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { JsonValueSchema, StringRecordSchema, type JsonValue } from "../contract/schemaNode.js";
 import { createStressAccumulator } from "./metrics.js";
+import { iterationResult } from "./keyBinding.js";
 import { createGeneratorMetricsCollector, type GeneratorMetricsCollector } from "./generatorMetrics.js";
 import type { StressAccumulator, StressClock, StressExecutionDeps, StressIterationContext, StressLifecycleResult, StressMetricEvent, StressRequestGate, StressVuSession } from "./execution.js";
 import type { StressMetricPlan, StressPlan } from "./plan.js";
@@ -118,7 +119,8 @@ export function serveLocalStressWorker(channel: StressWorkerChannel, identity: {
       try {
         const result = await vu.session.execute({ ...identity, ...command, runId: identity.runId, signal: abort.signal,
           observation: () => ({ phase: vu.phase, atMs: Math.max(0, runtime!.clock.now() + delta - runStart!) }) });
-        await flush(); return result;
+        await flush();
+        return iterationResult(result.state, result.durationMs, command.keyBinding, result.publishedKey);
       } finally { vu.busy = false; vu.iterationId = null; vu.stageId = null; }
     }
     if (command.type === "close") {

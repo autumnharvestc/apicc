@@ -45,6 +45,8 @@ export const StressNodeSummarySchema = z.object({ key: z.string(), workflowId: z
 export const StressLoadSummarySchema = z.object({
   ...measuredConcurrency,
   trial: z.literal(true).optional(),
+  keyPool: z.object({ published: count.max(100000), duplicates: count, rejected: count, consumed: count,
+    quarantined: count, remaining: count }).strict().optional(),
   dataAllocation: z.object({ availableRows: count.min(1), distinctRows: count,
     exhaustedAt: z.object({ phase: z.enum(["warmup", "measurement"]), scenario: count.max(15).optional() }).strict().optional(),
     warmupAssignments: count, measurementAssignments: count }).strict().optional(),
@@ -61,6 +63,7 @@ export const StressLoadSummarySchema = z.object({
 }).strict();
 export const StressScenarioObservationSchema = z.object({
   requests: StressRequestsSchema, dropped: count, peakActiveVus: count, actualStartRate: StressNumericMetricSchema,
+  poolEmpty: z.literal(true).optional(),
   stopReason: StressLoadSummarySchema.shape.stopReason.unwrap(),
   /** Launch window and bucket offsets are relative to measurement, excluding setup and warmup. */
   startOffsetMs: ms.nullable(), endOffsetMs: ms.nullable(),
@@ -109,6 +112,7 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
       if (schedule && observed) {
         const { requests, peakActiveVus, startOffsetMs: start, endOffsetMs: end, trend, actualStartRate } = observed;
         const span = start === null || end === null ? 0 : end - start;
+        const flow = report.plan.scenarios?.[i]?.keyFlow;
         const duration = stressScheduleDurationMs(schedule);
         const budget = schedule.termination.maxIterations;
         const slots = row.started + observed.dropped;
@@ -122,9 +126,10 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
             (end !== null && end > report.load.measurementDurationMs + tolerance) ||
             peakActiveVus > Math.min(row.started, schedule.maxVus) || (start === null) !== (end === null) || span < 0 ||
             (start === null && (row.started || observed.dropped || trend.length || requests.started)) ||
-            (start !== null && start !== schedule.delayMs) ||
+            (start !== null && (flow && flow.phase > 1 ? start < schedule.delayMs : start !== schedule.delayMs)) ||
             (duration !== null && span > duration + tolerance) || (budget !== undefined && slots > budget) ||
-            (timed && (duration === null || span < duration - tolerance)) || (counted && slots !== budget) ||
+            (timed && (duration === null || span < duration - tolerance)) || (counted && !observed.poolEmpty && slots !== budget) ||
+            (observed.poolEmpty && (!flow || flow.action === "publish" || !counted)) ||
             (report.verdict.passed && (!row.started || (!timed && !counted))) ||
             (actualStartRate.availability === "available" && (span <= 0 || actualStartRate.value !== row.started * 1000 / span)) ||
             (span > 0 && trend.at(-1)?.endOffsetMs !== end) ||
@@ -155,6 +160,30 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
   if (report.requests.eligibleCompleted === 0 && (report.rps.availability !== "unavailable" || report.latency.availability !== "unavailable")) issue(["requests"], "No eligible requests requires unavailable request metrics");
   if (report.verdict.passed !== (report.verdict.status === "passed")) issue(["verdict"], "Verdict status and passed disagree");
   const guarded = report.completeness.load.reasons.includes("auto-stop");
+  const pool = report.load.keyPool;
+  if (!!pool !== !!report.plan.scenarios?.[0]?.keyFlow) issue(["load", "keyPool"], "Missing or unexpected key pool");
+  if (pool && report.scenarios && report.plan.scenarios) {
+    let successful = 0, created = 0, deleted = 0, isolated = 0, phase = 0, barrier = 0, previousEnd = 0;
+    let origin: number | undefined;
+    for (const [i, row] of report.scenarios.entries()) {
+      const def = report.plan.scenarios[i], flow = def?.keyFlow;
+      if (!flow) continue;
+      if (flow.action === "publish") { successful += row.passed; created += row.started; }
+      else { isolated += row.aborted + row.failed; if (flow.action === "consume") deleted += row.passed; }
+      if (flow.phase !== phase) { phase = flow.phase; barrier = previousEnd; origin = undefined; }
+      const start = row.observation?.startOffsetMs;
+      if (start != null && def?.schedule) {
+        const base = start - def.schedule.delayMs;
+        origin ??= base;
+        if (base + .001 < barrier || Math.abs(base - origin) > .001)
+          issue(["scenarios", i], "Key phases must not overlap and must share a phase origin");
+        previousEnd = Math.max(previousEnd, row.observation?.endOffsetMs ?? 0);
+      }
+    }
+    if (successful !== pool.published || created !== pool.published + pool.duplicates + pool.rejected ||
+        deleted !== pool.consumed || isolated !== pool.quarantined || pool.published !== pool.remaining + pool.quarantined + pool.consumed)
+      issue(["load", "keyPool"], "Inconsistent key pool totals");
+  }
   const allocation = report.load.dataAllocation;
   const assigned = report.scenarios?.reduce((sum, s, i) =>
     sum + (report.plan.scenarios?.[i]?.target.kind === "case" ? s.started : 0), 0) ?? iterations.started;

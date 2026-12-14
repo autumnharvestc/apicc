@@ -8,7 +8,7 @@ import type { PreparedStressExecution, StressAggregateSnapshot, StressExecutionD
 import type { StressSchedule } from "./plan.js";
 import type { StressCompletenessReason, StressReportV2 } from "./reportV2.js";
 import { runStressPlan } from "./plannedRunner.js";
-import { createStressWorkerPeer, sameStressClockDomain, StressClockDomainSchema, type StressClockDomainBinding, type StressWorkerChannel, type StressWorkerPeer } from "./workerProtocol.js";
+import { createStressWorkerPeer, sameStressClockDomain, StressClockDomainSchema, StressWorkerIterationSchema, type StressClockDomainBinding, type StressWorkerChannel, type StressWorkerPeer } from "./workerProtocol.js";
 import { StressWorkerLifecycleSchema, StressWorkerProgressSchema } from "./localWorker.js";
 import type { ExecutableRequest } from "../plugin/types.js";
 
@@ -149,8 +149,14 @@ export async function createLocalStressWorkerDeps(schedule: StressSchedule, opti
       return { async execute(context) {
         vu.iteration = context.iterationId; vu.stage = context.stageId; vu.notBeforeMs = host.observation().atMs;
         const cancel = () => { void state.peer.request({ type: "stop" }).catch(() => {}); }; context.signal.addEventListener("abort", cancel, { once: true });
-        try { return z.object({ state: z.enum(["passed", "failed", "aborted"]), durationMs: z.number().finite().nonnegative() }).strict().parse(await state.peer.request({ type: "execute", vuId, iterationId: context.iterationId, stageId: context.stageId, phase: context.phase, scheduledOffsetMs: context.scheduledOffsetMs,
-          ...(context.allocatedRow !== undefined && { allocatedRow: context.allocatedRow }) })); }
+        try {
+          const result = StressWorkerIterationSchema.parse(await state.peer.request({ type: "execute", vuId, iterationId: context.iterationId,
+            stageId: context.stageId, phase: context.phase, scheduledOffsetMs: context.scheduledOffsetMs,
+            ...(context.keyBinding && { keyBinding: context.keyBinding }),
+            ...(context.allocatedRow !== undefined && { allocatedRow: context.allocatedRow }) }));
+          if (result.publishedKey !== undefined && context.keyBinding?.action !== "publish") throw new Error("worker-incompatible");
+          return result;
+        }
         finally { context.signal.removeEventListener("abort", cancel); vu.iteration = null; vu.stage = null; }
       }, async close(closeOptions) {
         try {

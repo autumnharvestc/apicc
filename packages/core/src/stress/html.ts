@@ -27,7 +27,9 @@ function preview(v: EvidencePreview | undefined): string {
 function independentLoad(report: StressReportV2, reasons: Record<NonNullable<StressReportV2["load"]["stopReason"]>, string>) {
   const details: string[] = [], timing: string[][] = [];
   const rows = report.scenarios!.map((row, i) => {
-    const { schedule, target } = report.plan.scenarios![i]!;
+    const { schedule, target, keyFlow } = report.plan.scenarios![i]!;
+    const phase = keyFlow && (keyFlow.action === "publish" ? t("创建", "Create") : keyFlow.action === "borrow" ? t("修改", "Update") : t("删除", "Delete"));
+    const title = keyFlow ? num(keyFlow.phase) + " · " + phase + " · " + esc(row.name) + " · " + esc(keyFlow.variable) : esc(row.name);
     const { load, termination, delayMs, maxVus } = schedule!;
     const observed = row.observation!;
     const arrival = load.kind === "constant-arrival" || (load.kind === "stages" && load.executor === "arrival");
@@ -54,9 +56,9 @@ function independentLoad(report: StressReportV2, reasons: Record<NonNullable<Str
       ${load.kind === "stages" ? `<p>${t("初始目标", "Initial target")} · ${amount(load.startTarget)}</p>` : ""}
       ${stages}${trend}</details>`);
     timing.push([esc(row.name), ms(delayMs), window, num(row.passed), num(row.aborted), num(observed.requests.completed), num(observed.requests.failed)]);
-    return [esc(row.name), planned(), actual, num(row.started), num(observed.requests.started), num(row.failed),
+    return [title, planned(), actual, num(row.started), num(observed.requests.started), num(row.failed),
       num(observed.dropped), row.latency.availability === "available" ? ms(row.latency.value.p95) : code(row.latency.reason),
-      reasons[observed.stopReason]];
+      observed.poolEmpty ? t("可用 Key 已耗尽", "No available keys") : reasons[observed.stopReason]];
   });
   return note("时间从正式测量开始计算。实际负载显示活跃用户峰值或发压窗口内的平均迭代启动率。请求数按已启动的协议请求统计。",
     "Offsets start at measurement. Actual load shows peak active VUs or average iteration starts during the launch window. Request counts cover started protocol requests.")
@@ -166,7 +168,11 @@ export function renderStressHtml(report: ReadableStressReport, comparison?: Stre
       "execution-failed": t("执行失败", "Execution failed"),
     };
     if (report.plan.scenarios?.[0]?.schedule) {
-      add("scenarios", "独立负载", "Independent load", independentLoad(report, reasons));
+      const pool = report.load.keyPool;
+      if (pool) add("key-pool", "Key 池", "Key pool", table(
+        [t("成功入池", "Published"), t("重复", "Duplicates"), t("创建或提取失败", "Rejected"), t("已删除", "Deleted"), t("已隔离", "Quarantined"), t("可用剩余", "Available"), t("未清理（仅入池）", "Not cleaned up (published only)")],
+        [[pool.published, pool.duplicates, pool.rejected, pool.consumed, pool.quarantined, pool.remaining, pool.remaining + pool.quarantined].map(value => num(value))]));
+      add("scenarios", pool ? "分阶段负载" : "独立负载", pool ? "Phased load" : "Independent load", independentLoad(report, reasons));
     } else if (report.scenarios && report.plan.scenarios) {
       const definitions = report.plan.scenarios;
       add("scenarios", "混合场景", "Mixed scenarios",

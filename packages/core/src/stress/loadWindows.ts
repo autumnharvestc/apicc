@@ -1,5 +1,5 @@
 import type { StressFinishContext, StressStopReason } from "./execution.js";
-import { stressScheduleDurationMs, type StressSchedule } from "./plan.js";
+import { stressScheduleDurationMs, type StressSchedule, type StressKeyFlow } from "./plan.js";
 import type { ArrivalPolicy, ArrivalSegment } from "./arrivalPolicy.js";
 import { createStressActivity } from "./activity.js";
 
@@ -20,6 +20,8 @@ export function segments({ load, durationMs }: Pick<StressSchedule, "load" | "du
 
 interface Session { busy: boolean; readyAt: number }
 export interface LoadWindow<Vu extends Session> {
+  keyFlow?: Readonly<StressKeyFlow>;
+  poolEmpty?: boolean;
   vus: Vu[];
   begin: number;
   delay: number;
@@ -39,7 +41,7 @@ export interface LoadWindow<Vu extends Session> {
 /** One window for a legacy plan. Independent windows own disjoint VUs and slot cursors. */
 export function loadWindows<Vu extends Session>(schedule: StressSchedule, vus: Vu[], origin: number, warmup: boolean): LoadWindow<Vu>[] {
   let first = 0;
-  return (schedule.scenarioSchedules ?? [undefined]).map(scenario => {
+  return (schedule.scenarioSchedules ?? [undefined]).map((scenario, index) => {
     const count = scenario?.maxVus ?? schedule.maxVus;
     const pool = vus.slice(first, first + count);
     first += count;
@@ -52,7 +54,7 @@ export function loadWindows<Vu extends Session>(schedule: StressSchedule, vus: V
     const delay = warmup && scenario?.delayMs ? duration : scenario?.delayMs ?? 0;
     const begin = origin + delay;
     return {
-      vus: pool, begin, delay, duration, end: warmup ? origin + duration : begin + duration,
+      keyFlow: schedule.keyFlows?.[index], vus: pool, begin, delay, duration, end: warmup ? origin + duration : begin + duration,
       parts: warmup ? [{ id: null, start: 0, end: duration, from: initial, to: initial, area: 0 }] : parts,
       arrival, slot: 0, dropped: 0, active: 0, opened: false,
       budget: warmup ? Infinity : (scenario ? scenario.termination.maxIterations : schedule.maxIterations) ?? Infinity,
@@ -63,7 +65,7 @@ export function loadWindows<Vu extends Session>(schedule: StressSchedule, vus: V
 
 /** Advance once, without waiting or enqueuing missed slots. The coordinator sleeps until the earliest wake. */
 export function advanceLoadWindow<Vu extends Session>(window: LoadWindow<Vu>, current: number, policy: ArrivalPolicy,
-  launch: (vu: Vu, dueMs: number, stageId: string | null, expiresAt?: number) => boolean | "expired" | "slot-expired",
+  launch: (vu: Vu, dueMs: number, stageId: string | null, expiresAt?: number) => boolean | "blocked" | "expired" | "slot-expired",
   drop: (count: number, stageId: string | null, saturated: boolean) => void): number | null {
   const { begin, duration, end, parts, vus } = window;
   // A delayed scenario has an empty warmup window. A late wake must not
@@ -83,6 +85,7 @@ export function advanceLoadWindow<Vu extends Session>(window: LoadWindow<Vu>, cu
       if (!vu) drop(1, stageId, true);
       else {
         const launched = launch(vu, begin + dueMs, stageId, begin + decision.nextWakeMs);
+        if (launched === "blocked") drop(1, stageId, true);
         if (launched === "slot-expired") {
           // The next slot or stage already owns the clock. Leave its cursor untouched.
           drop(1, stageId, false);
@@ -111,7 +114,9 @@ export function advanceLoadWindow<Vu extends Session>(window: LoadWindow<Vu>, cu
     if (vu.busy) continue;
     if (vu.readyAt > current) next = Math.min(next, vu.readyAt);
     else {
-      if (launch(vu, current, segment.id) !== true) return null;
+      const launched = launch(vu, current, segment.id);
+      if (launched === "blocked") break;
+      if (launched !== true) return null;
       window.budget--;
     }
   }
@@ -129,10 +134,11 @@ export function scenarioWindows<Vu extends Session>(schedule: StressSchedule, me
   return schedule.scenarioSchedules?.map((_, index) => {
     const window = measured?.[index];
     if (!window?.stop || !window.opened || !window.activity)
-      return { startOffsetMs: null, endOffsetMs: null, stopReason, dropped: 0, peakActiveVus: 0, trend: [] };
+      return { startOffsetMs: null, endOffsetMs: null, stopReason: window?.stop?.reason ?? stopReason,
+        ...(window?.poolEmpty && { poolEmpty: true as const }), dropped: 0, peakActiveVus: 0, trend: [] };
     const span = window.stop.at - window.begin;
     const { bucketWidthMs, buckets } = window.activity.snapshot();
-    return { startOffsetMs: window.delay, endOffsetMs: window.delay + span, stopReason: window.stop.reason,
+    return { startOffsetMs: window.delay, endOffsetMs: window.delay + span, stopReason: window.stop.reason, ...(window.poolEmpty && { poolEmpty: true as const }),
       dropped: window.dropped, peakActiveVus: window.activity.total.peakActiveVus,
       trend: buckets.filter(b => b.startOffsetMs < span || b.started).map(b => ({
         startOffsetMs: window.delay + b.startOffsetMs, endOffsetMs: window.delay + Math.min(span, b.startOffsetMs + bucketWidthMs),

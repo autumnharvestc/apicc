@@ -9,17 +9,24 @@ const props = defineProps<{
   checking: boolean;
   disabled: boolean;
   trial: boolean;
+  phased?: boolean;
   pending?: boolean;
   checkOnly?: boolean;
   trialDrainOverride?: boolean;
 }>();
 defineEmits<{ check: []; trialRun: [] }>();
 const { locale } = useI18n();
-const trialHint = computed(() => zh.value
+const trialHint = computed(() => props.phased ? (zh.value
+  ? "按阶段试跑完整链路。每个场景 1 个虚拟用户，创建和修改各执行一次，删除处理本次可用的 Key。"
+  : "Trial all phases with one VU per scenario. Run each create and update once, then delete available keys if configured.") : zh.value
   ? "试跑按 1 VU、每个所选场景 1 次迭代执行，含准备和清理，可能发送多个请求。"
   : "A trial runs one iteration per selected scenario with one VU, including setup and cleanup. It may send multiple requests.");
 const zh = computed(() => locale.value.startsWith("zh"));
 const reasons = {
+  "key-extract": ["请为创建用例配置同名响应提取", "Configure a response extractor with this name on the create case"],
+  "key-reference": ["请在路径、查询参数或请求体中引用该变量，主机地址须固定", "Reference this variable in the path, query or body. Keep it out of the origin."],
+  "key-dataset": ["工作流会逐行发送请求，请改用未绑定数据集的用例", "The workflow executes every data row. Select a case without a data source."],
+  "key-workflow": ["须用单请求 V2 工作流，创建输出来自响应提取，修改或删除将输入赋给同名变量。关闭重试和异常恢复。", "Use a single-request V2 workflow. Export the extracted value or assign the input to a variable of the same name. Disable retries and recovery."],
   environment: ["环境不存在或不可用", "Environment missing or unavailable"],
   target: ["找不到适用于当前环境的唯一用例，请检查接口和用例", "Check the API and case. No unique case matches this environment."],
   draft: ["请先启用工作流", "Enable the workflow first"],
@@ -62,6 +69,7 @@ function workflowName(id: string) { return props.workflows?.find(item => item.id
       </template>
       <strong v-else class="failure">
         {{ zh ? '预检未通过' : 'Check failed' }} ·
+        <template v-if="result.scenario">{{ result.scenario }} · {{ result.variable }} · </template>
         <template v-if="result.workflowId">{{ workflowName(result.workflowId) }} · </template>
         <template v-if="result.nodeId">{{ zh ? '节点' : 'Node' }} {{ result.nodeId }} · </template>
         {{ reasons[result.reason][zh ? 0 : 1] }}

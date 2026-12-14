@@ -27,6 +27,7 @@ const project = computed(() => props.execution.confirmedProject() ?? props.execu
 const environmentId = computed(() => props.plan.environmentId ?? props.execution.environmentId);
 const environment = computed(() => project.value?.environments.find(row => row.id === environmentId.value));
 const trial = computed(() => props.review === "trial");
+const phases = computed(()=>!!props.plan.scenarios?.[0]?.keyFlow);
 const workers = computed(() => trial.value ? 1 : props.execution.stressWorkerCount);
 const indices=ref<number[]>([]);
 const selection=computed(()=>trial.value && indices.value.length?indices.value:undefined);
@@ -150,7 +151,7 @@ function revoke() {
   if (token.value && ownsConfirmation()) props.execution.invalidateStressConfirmation();
   token.value = 0;
 }
-watch([trial,()=>props.planId,()=>props.plan.scenarios?.length],()=>{
+watch([trial,phases,()=>props.planId,()=>props.plan.scenarios?.length],()=>{
   indices.value=props.plan.scenarios?.map((_,i)=>i)??[0];
 },{immediate:true,flush:"sync"});
 watch(indices,()=>{props.execution.invalidateStressConfirmation();token.value=0;origins.value="";forgetCheck();},{flush:"sync"});
@@ -177,10 +178,11 @@ defineExpose({ confirmed,selection,checkPlan,checking,checked,reset:()=>{revoke(
 </script>
 <template>
   <section class="preview" :data-testid="prefix + 'preview'">
-    <StressReviewScope v-if="!launch && (trial || !blocked)" v-model="indices" :plan="plan" :targets="choices" :trial="trial" :disabled="busy" />
+    <StressReviewScope v-if="(!launch || phases) && (trial || !blocked)" v-model="indices" :plan="plan" :targets="choices" :trial="trial" :disabled="busy" />
     <div v-if="trial" class="trial" role="status">
-      <strong>{{ indices.length===1?local("trialLoad"):(en?'1 VU · '+indices.length+' iterations · 1 worker':'1 VU · '+indices.length+' 次迭代 · 1 个工作进程') }}</strong>
-      <p v-if="plan.lifecycle">{{ local("trialHint") }}</p>
+      <strong v-if="phases">{{en?'1 worker':'1 个工作进程'}}</strong>
+      <strong v-else>{{ indices.length===1?local("trialLoad"):(en?'1 VU · '+indices.length+' iterations · 1 worker':'1 VU · '+indices.length+' 次迭代 · 1 个工作进程') }}</strong>
+      <p v-if="plan.lifecycle && !phases">{{ local("trialHint") }}</p>
       <p v-if="plan.gracefulStopMs === 0" :data-testid="prefix + 'trial-drain'">{{ local("trialDrain", { seconds: executionPlan.gracefulStopMs / 1000 }) }}</p>
     </div>
     <div class="limits">
@@ -233,6 +235,7 @@ defineExpose({ confirmed,selection,checkPlan,checking,checked,reset:()=>{revoke(
     </label>
     <div class="actions" :class="{ reviewActions: !launch }">
       <StressPreflight check-only :checking="checking" :result="checked ?? null" :trial="trial"
+        :phased="phases"
         :disabled="!!busy || (trial && !indices.length)" :workflows="project?.workflows" @check="checkPlan" />
       <button v-if="launch" type="button" :disabled="!ready" :data-testid="prefix + 'confirm'" @click="confirm">{{ t("onlineStress.confirm") }}</button>
       <button v-else-if="review" type="button" class="primary" :disabled="!confirmed"

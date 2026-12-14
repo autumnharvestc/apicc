@@ -39,6 +39,41 @@ class StressScenarioAdmissionTest extends StressJobsFixture {
         return request;
     }
 
+    private ObjectNode keyPhases(F f, boolean trial) {
+        var s = request(f, 2, false);
+        var plan = (ObjectNode) s.at("/target/plan");
+        plan.putObject("termination");
+        for (int i = 0; i < 2; i++) {
+            var row = (ObjectNode) plan.path("scenarios").get(i);
+            row.putObject("keyFlow").put("action", i == 0 ? "publish" : "consume").put("phase", i + 1).put("variable", "orderId");
+            var schedule = (ObjectNode) row.path("schedule");
+            schedule.put("delayMs", 0).putObject("load").put("kind", "constant-vus").put("vus", 1);
+            schedule.putObject("termination").put("maxIterations", trial ? 1 : 50);
+        }
+        if (trial) {
+            ((ObjectNode) s.at("/runConfig/stress")).put("trial", true).put("workerCount", 1);
+            ((ObjectNode) s.at("/preparation/stressBinding/reservation")).put("processes", 1).put("metricMemoryBytes", 1048576);
+        }
+        return s;
+    }
+
+    @Test void admitsBoundedKeyPhasesAndRejectsBrokenBarriersAndUnboundedTrials() throws Exception {
+        var f = configured();
+        var badPhase = keyPhases(f, false);
+        ((ObjectNode) badPhase.at("/target/plan/scenarios/1/keyFlow")).put("phase", 3);
+        var overflow = keyPhases(f, false);
+        ((ObjectNode) overflow.at("/target/plan/scenarios/0/schedule/termination")).put("maxIterations", 100001);
+        var unsafe = keyPhases(f, true);
+        ((ObjectNode) unsafe.at("/target/plan/scenarios/0/schedule/termination")).put("maxIterations", 2);
+        for (var rejected : List.of(badPhase, overflow))
+            member(f, post(f.url()+"/jobs"), rejected).andExpect(status().isBadRequest());
+        member(f, post(f.url()+"/jobs"), unsafe).andExpect(status().isConflict());
+        for (boolean trial : List.of(false, true)) {
+            var job = body(member(f, post(f.url()+"/jobs"), keyPhases(f, trial)).andExpect(status().isCreated())).path("jobId").asLong();
+            member(f, post("/api/v1/jobs/"+job+"/cancel"), null).andExpect(status().isOk());
+        }
+    }
+
     @Test void preservesIndependentPlanFromProjectSaveThroughClaimAndReservesItsFullCapacity() throws Exception {
         var f = configured();
         var s = request(f, 2, false);

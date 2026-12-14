@@ -1,6 +1,7 @@
 import type { DeepReadonly, ProjectSnapshot } from "../assets/snapshot.js";
 import type { ArrivalPolicy } from "./arrivalPolicy.js";
 import { bindAllocation, checkAllocationTargets, type BoundAllocation } from "./dataAllocation.js";
+import { validateCaseKeyFlow, validateWorkflowKeyFlow } from "./keyBinding.js";
 import { endpointKey, MAX_ENDPOINTS, type EndpointCounts } from "./endpointSchema.js";
 import type { ProjectExecutionRun } from "../runner/runner.js";
 import { compileWorkflowPlan, validateWorkflowPlanData, validateWorkflowRunOptions, workflowPlanRequests, type CompiledWorkflowPlan, type WorkflowPlanRequestSelection } from "../workflow/plan.js";
@@ -66,7 +67,8 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
     return compiled;
   };
   let rootParallelism = 1;
-  for (const target of plan.scenarios?.map(s => s.target) ?? [plan.target]) {
+  for (const scenario of plan.scenarios ?? [{ target: plan.target, keyFlow: undefined, name: "" }]) {
+    const { target, keyFlow } = scenario;
     if (target.kind === "case") {
       const location = findProjectApi(snapshot.project, target.apiId);
       if (!location || location.collection.id !== target.collectionId) throw new Error("Stress case target is outside the project collection");
@@ -76,13 +78,18 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
       const selected = cases[0]!;
       const selection: WorkflowPlanRequestSelection = { asset: location.api, testCase: selected, collectionId: location.collection.id,
         folderIds: location.folders.map((folder) => folder.id), apiId: target.apiId, caseId: selected.id, scope: selected.scope };
+      if (keyFlow) validateCaseKeyFlow(snapshot, selection, scenario.name, keyFlow);
       targets.push({ role: "target", requests: [selection], dataSelections: [{ locator: {
         collectionId: selection.collectionId, folderIds: [...selection.folderIds], apiId: selection.apiId, caseId: selection.caseId, scope: selection.scope,
       } }] });
     } else {
       const compiled = addWorkflow("target", target.workflowId);
       const root = compiled.workflows.find((workflow) => workflow.id === compiled.rootWorkflowId)!;
-      if (plan.scenarios) validateWorkflowRunOptions(root, target.inputs === undefined ? {} : { inputs: target.inputs });
+      if (keyFlow) {
+        const publishing = keyFlow.action === "publish";
+        validateWorkflowKeyFlow(snapshot, root, compiled.selections, scenario.name, keyFlow);
+        validateWorkflowRunOptions(root, { inputs: publishing ? target.inputs : { ...target.inputs, [keyFlow.variable]: null } });
+      } else if (plan.scenarios) validateWorkflowRunOptions(root, target.inputs === undefined ? {} : { inputs: target.inputs });
       if (root.executionVersion === 2) rootParallelism = Math.max(rootParallelism, root.limits.maxConcurrency);
     }
   }
@@ -153,6 +160,7 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
   const schedule: StressSchedule = {
     ...(plan.stopPolicy && { stopPolicy: plan.stopPolicy }),
     ...(scenarioSchedules && { scenarioSchedules }),
+    ...(plan.scenarios?.[0]?.keyFlow && { keyFlows: plan.scenarios.map(s => s.keyFlow!) }),
     load: plan.load, durationMs: stressScheduleDurationMs(plan),
     maxIterations: plan.termination.maxIterations ?? null, maxVus: plan.maxVus,
     warmupMs: plan.warmupMs, thinkTimeMs: plan.thinkTimeMs, pacingMs: plan.pacingMs, gracefulStopMs: plan.gracefulStopMs, metricPlan,
@@ -187,6 +195,7 @@ export function assertPreparedStressExecution(prepared: PreparedStressExecution)
 }
 
 export interface StressIterationContext {
+  readonly keyBinding?: { readonly action: "publish" | "borrow" | "consume"; readonly variable: string; readonly value?: string | number };
   readonly allocatedRow?: number;
   readonly runId: string; readonly vuId: string; readonly iterationId: string; readonly stageId: string | null;
   readonly phase: StressPhase; readonly scheduledOffsetMs: number; readonly signal: AbortSignal;
@@ -197,7 +206,7 @@ export interface StressIterationContext {
   /** Numeric side channel: metric failures stop the run without entering business assertions. */
   readonly observe?: (event: StressMetricEvent) => void;
 }
-export interface StressIterationResult { readonly state: "passed" | "failed" | "aborted"; readonly durationMs: number }
+export interface StressIterationResult { readonly publishedKey?: string | number; readonly state: "passed" | "failed" | "aborted"; readonly durationMs: number }
 interface StressMetricEventIdentity {
   readonly phase: StressPhase; readonly stageId: string | null; readonly atMs: number;
   readonly vuId?: string; readonly iterationId?: string;

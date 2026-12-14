@@ -8,6 +8,7 @@ import {
   durationLabel,
   endLabel,
   loadLabel,
+  measuredOffset,
   vertices,
   type Lane,
 } from "../execution/scenarioLoad.js";
@@ -18,15 +19,18 @@ const props = defineProps<{
 }>();
 const { locale } = useI18n();
 const en = computed(() => locale.value.startsWith("en"));
+// Measured windows are relative to measurement. The planned delay in a phased run is relative to phase release.
+const observedOnly = computed(()=>!!props.actual && !!props.rows[0]?.keyFlow);
 const span = computed(() =>
   Math.max(
     1,
-    ...props.rows.map(({ schedule: s }) => s.delayMs + (duration(s) ?? 0)),
+    ...props.rows.map(({ schedule: s }) => observedOnly.value ? 0 : s.delayMs + (duration(s) ?? 0)),
     ...(props.actual ?? []).map((v) => v.endOffsetMs),
   ),
 );
 const grid = computed(() => (span.value % 3 === 0 ? 3 : 4));
 function tick(ms: number) {
+  if (observedOnly.value) return measuredOffset(ms,en.value);
   if (span.value < 1000) return Number(ms.toFixed(2)) + " ms";
   return durationLabel(Math.round(ms), en.value);
 }
@@ -41,9 +45,9 @@ const lines = computed(() =>
         end: b.endOffsetMs,
         y: rate ? (b.started * 1000) / (b.endOffsetMs - b.startOffsetMs) : b.peakActiveVus,
       }));
-    const max = Math.max(...path.map((v) => v[1]), ...observed.map((b) => b.y)) || 1;
+    const max = Math.max(...path.map((v) => observedOnly.value ? 0 : v[1]), ...observed.map((b) => b.y)) || 1;
     const point = (t: number, n: number) => (t / span.value) * 1000 + "," + (100 - (n / max) * 94);
-    const points = !duration(s) && props.actual ? "" : path.map(([t, n]) => point(t, n)).join(" ");
+    const points = observedOnly.value || (!duration(s) && props.actual) ? "" : path.map(([t, n]) => point(t, n)).join(" ");
     return {
       name,
       ink: color(props.detail ?? i),
@@ -67,6 +71,7 @@ const lines = computed(() =>
       <span v-if="actual && lines[0]?.points">{{
         en ? "Dashed · Planned　Solid · Observed" : "虚线 · 计划　实线 · 实际"
       }}</span>
+      <span v-else-if="observedOnly">{{en ? "Observed since measurement began" : "实测负载 · 从正式测量开始计时"}}</span>
       <span v-else-if="actual">{{ en ? "Observed" : "实际负载" }}</span>
       <span v-else-if="detail != null">{{ lines[0]?.end }}</span>
     </header>

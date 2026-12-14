@@ -21,7 +21,7 @@ final class StressPlanValidation {
         var scenarios = plan.path("scenarios");
         var target = plan.path("target");
         boolean hasCase = isCase(target);
-        boolean independent = false;
+        boolean independent = false, phased = false;
         if (plan.has("scenarios")) {
             var lifecycle = plan.path("lifecycle");
             if (plan.has("dataPolicy") || !lifecycle.at("/setup/outputs").isEmpty() || !lifecycle.at("/vuSetup/outputs").isEmpty())
@@ -39,6 +39,7 @@ final class StressPlanValidation {
                     bad("场景名称最多 80 个字符且首尾不能留空，名称和目标均不能重复");
                 hasCase |= isCase(item);
                 independent |= row.has("schedule");
+                phased |= row.has("keyFlow");
             }
             if (!independent && scenarios.size() < 2) bad("权重分配至少需要两个场景");
         } else if (plan.has("dataPolicy") && !(hasCase ? "vu-round-robin" : "node-selection").equals(plan.path("dataPolicy").asText())) {
@@ -47,7 +48,8 @@ final class StressPlanValidation {
         if (plan.has("dataAllocation") && (plan.has("dataPolicy") || !hasCase))
             bad("数据分配需要直接用例目标，且不能与旧数据策略同时使用");
 
-        boolean hasArrival = independent ? validateIndependent(plan) : validateLoad(plan).arrival();
+        if (phased) validatePhases(plan, independent);
+        boolean hasArrival = independent ? validateIndependent(plan, phased) : validateLoad(plan).arrival();
         var policy = plan.path("stopPolicy");
         if (plan.has("stopPolicy") && !policy.has("maxFailureRate") && !policy.has("maxP95Ms")
             && !policy.has("maxDropRate") && !policy.has("maxCpuPercent"))
@@ -65,7 +67,32 @@ final class StressPlanValidation {
         return a.equals(b) ? 0 : 1;
     }
 
-    private static boolean validateIndependent(JsonNode plan) {
+    private static void validatePhases(JsonNode plan, boolean independent) {
+        if (!independent || plan.path("warmupMs").asLong() != 0 || plan.has("dataAllocation"))
+            bad("分阶段压测需要独立负载，不支持预热和静态数据分配");
+        int previous = 0, index = 0;
+        long capacity = 0;
+        var rows = plan.path("scenarios");
+        for (var row : rows) {
+            var flow = row.path("keyFlow");
+            int phase = flow.path("phase").asInt();
+            String action = flow.path("action").asText(), variable = flow.path("variable").asText();
+            if (phase < 1 || phase < previous || phase > previous + 1 || !variable.matches("[A-Za-z_][A-Za-z0-9_]{0,63}")
+                || List.of("constructor", "__proto__", "prototype").contains(variable))
+                bad("阶段必须从 1 连续递增，请检查 Key 变量名");
+            if (phase == 1) {
+                long limit = row.at("/schedule/termination/maxIterations").asLong();
+                if (!"publish".equals(action) || limit < 1 || limit > 100000) bad("首阶段必须创建 Key 并限制迭代次数");
+                capacity += limit;
+            } else if (!"borrow".equals(action) && !("consume".equals(action) && index == rows.size() - 1 && phase != previous))
+                bad("后续阶段只能借用 Key，删除需独占最后一个阶段");
+            previous = phase;
+            index++;
+        }
+        if (previous < 2 || capacity > 100000) bad("请配置后续阶段，创建总次数不能超过 100000");
+    }
+
+    private static boolean validateIndependent(JsonNode plan, boolean phased) {
         if (plan.has("partition")) bad("独立负载仅支持单台执行位置");
         long capacity = 0, latest = 0, slots = 0;
         boolean arrival = false;
@@ -89,7 +116,7 @@ final class StressPlanValidation {
             || plan.at("/load/vus").asLong() != capacity)
             bad("计划虚拟用户容量必须等于全部场景容量之和");
         var end = plan.path("termination");
-        if (end.has("maxIterations") || end.path("durationMs").asLong(NO_DURATION) != latest)
+        if (end.has("maxIterations") || end.path("durationMs").asLong(NO_DURATION) != (phased ? NO_DURATION : latest))
             bad("独立负载不能设置总迭代次数，计划时长必须与最晚结束时间一致，含仅按次数结束的场景时须省略时长");
         return arrival;
     }

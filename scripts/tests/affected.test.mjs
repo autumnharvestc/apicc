@@ -239,3 +239,15 @@ test('independent stress loads connect the editor, execution deadline and Java a
       assert.ok(report.tests[test], file + ' should cover ' + test);
   }
 });
+
+test('Key phase changes select the complete lease, wire, desktop, and server path', () => {
+  for (const file of ['packages/core/src/stress/keyBinding.ts', 'packages/core/src/stress/loadScheduler.ts',
+    'packages/core/src/runner/caseExecutor.ts', 'packages/core/src/workflow/v2Runner.ts',
+    'apps/desktop/src/shared/stressTrial.ts', 'packages/execution/src/contract/stress.ts']) {
+    const report = analyze([file]);
+    for (const hit of ['packages/core/tests/stress/keyPhases.test.ts', 'packages/core/tests/stress/keyBinding.test.ts',
+      'packages/execution/tests/stressKeyPhases.test.ts', desktop + '/tests/renderer/components/stressKeyTrial.test.ts',
+      'server/src/test/java/com/autumnharvestc/server/execution/StressScenarioAdmissionTest.java'])
+      assert.ok(report.tests[hit], file + ' should cover ' + hit);
+  }
+});

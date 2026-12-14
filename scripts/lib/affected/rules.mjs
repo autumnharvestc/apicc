@@ -12,6 +12,9 @@ const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
   { ...rule('跨端报告样例', /core\/tests\/(?:helpers\/stressReport|collaboration\/fixtures)\.ts|collaboration-runtime-fixtures\.json|core\/src\/stress\/(?:reportV2|model)\.ts|collaboration-runtime\/(?:tests\/parity\.test|src\/protocol)\.ts/,
     runtime('parity'), java('collaboration/runtime/CollaborationRuntimeClient')), includeTest: true },
+  rule('分阶段压测、Key 独占和删除', /(?:stress\/(?:keyBinding|keyPool|loadScheduler|loadWindows|workerProtocol|distributed|workflowSession|caseSession|plan|reportV2|execution)|runner\/(?:runner|caseExecutor)|workflow\/(?:v2Runner|runner)|contract\/stress|stressDeadline|stressTrial|stressPreflight|scenarioLoad)\.ts|Stress(?:Key|Scenario|Scene|PlanConfig|PlanValidation|ResourceReservations|ReviewScope)/i,
+    core('stress/keyBinding'), core('stress/keyPhases'), core('stress/workerProtocol'), execution('stressKeyPhases'),
+    panel('stressKeyPhases'), panel('stressKeyTrial'), desktop('main/stressPreflight'), java('execution/StressScenarioAdmission')),
   rule('场景负载、试跑子集与跨端准入', /Stress(?:Scenario|Scene|Schedule|Timeline|ReviewScope|LocalPreview|Deadline|Trial|PlanValidation|Batch)|scenarioLoad|core\/src\/stress\/(?:loadWindows|plan|reportV2)\.ts/i,
     panel('stressIndependent'), panel('OnlineStressTrust'), panel('stressPreflight'), execution('stress'),
     core('stress/independentScenarios'), java('execution/StressScenarioAdmission')),

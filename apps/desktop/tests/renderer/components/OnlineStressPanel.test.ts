@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { ContractWorkspaceSchema, StressPlanSchema, StressReportV2Schema } from '@apicc/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
+import { preflightStressPlan } from '../../../src/main/stressPreflight.js';
 import { createOnlineExecutionStore } from '../../../src/renderer/src/stores/onlineExecution.js';
 import OnlineStressPanel from '../../../src/renderer/src/components/online/OnlineStressPanel.vue';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
@@ -13,12 +14,21 @@ import OnlineExecutionDetails from '../../../src/renderer/src/components/online/
 import OnlineExecutionPanel from '../../../src/renderer/src/components/online/OnlineExecutionPanel.vue';
 import { defaultAgentConfig,defaultPolicyConfig,ProjectExecutionAgentsSchema } from '@apicc/execution/contract';
 enableAutoUnmount(afterEach);
-function panelFixture(port: Parameters<typeof createOnlineExecutionStore>[0], empty = false) {
+function panelFixture(port: Parameters<typeof createOnlineExecutionStore>[0], empty = false, phases = false) {
   const store = createOnlineExecutionStore(port);
   const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
   project.workflows = [{ id: '00000000-0000-4000-8000-000000000091', name: 'Scenario', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
   project.stressPlans = [{ formatVersion: 1, id: 'saved', name: 'Saved scenario', updatedAt: 0, plan: StressPlanSchema.parse({ formatVersion: 1, target: { kind: 'workflow', workflowId: project.workflows[0]!.id }, load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 1 } }) }];
   if (empty) { project.workflows = []; project.collections = []; project.stressPlans = []; }
+  if (phases) {
+    const api = project.collections[0]!.apis[0]!, create = api.cases[0]!;
+    const request = api.contract.request;
+    if (request.protocol !== 'http') throw Error('expected HTTP');
+    create.extractors = [{ id:'x', name:'orderId', method:'value', selector:{target:'bodyJson',path:'$.id'}, required:true }];
+    for (const method of ['PATCH','DELETE'] as const) api.cases.push({
+      ...create, id:method, name:method, extractors:[], requestOverride:{...request,method,path:'/users/{{orderId}}'}
+    });
+  }
   const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
   store.activate(context); store.setVisible(true); store.project = project; store.saved = JSON.stringify(project);
   store.view = { project, problems: [], assets: { ...context.scope, format: 'contract-files-v1', contractProjectId: project.id, version: '1', manifestHash: 'a'.repeat(64), files: [] } };
@@ -26,6 +36,63 @@ function panelFixture(port: Parameters<typeof createOnlineExecutionStore>[0], em
   return { store, i18n, view: mount(OnlineStressPanel, { props: { execution: store }, global: { plugins: [i18n] } }) };
 }
 describe('online stress plan entry', () => {
+  it('saves, checks and authorizes only the complete phased trial and cancels the matching run', async () => {
+    const calls: OnlineExecutionInput[] = [];
+    let finish!: (value:unknown)=>void;
+    const pending = new Promise(resolve=>{ finish=resolve; });
+    const f=panelFixture({
+      stressPreflight: async(scope,plan) => {
+        if (!("kind" in scope)) throw Error('expected an online snapshot');
+        return preflightStressPlan(scope.project,plan,scope.revision);
+      },
+      onlineExecution: async input=>{
+        calls.push(input);
+        if(input.operation==='saveProject') return {...f.store.view!,project:input.project,assets:{...f.store.view!.assets,version:'2'}};
+        if(input.operation==='run') return pending;
+        if(input.operation==='cancel') return {};
+        throw Error('unexpected operation');
+      }
+    },false,true);
+    f.i18n.global.locale.value='en';
+    const field=(id:string)=>f.view.get('[data-testid="'+id+'"]');
+    const collection=f.store.project!.collections[0]!;
+    const key='case:'+collection.id+':'+collection.apis[0]!.contract.id+':';
+    try {
+      await field('online-stress-new').trigger('click');
+      await field('online-stress-name').setValue('Batch users');
+      await field('stress-mode-phased').trigger('click');
+      await field('phase-target-publish').setValue(key+'case-create-user');
+      await field('phase-target-borrow').setValue(key+'PATCH');
+      await field('phase-target-consume').setValue(key+'DELETE');
+      await field('stress-mode-apply').trigger('click');
+      await field('online-stress-save').trigger('click'); await flushPromises();
+      expect(f.store.project!.stressPlans?.at(-1)?.plan.scenarios?.map(row=>row.keyFlow?.action)).toEqual(['publish','borrow','consume']);
+      await field('online-stress-trial').trigger('click');
+      expect(field('stress-review-scope').find('input').exists()).toBe(false);
+      expect(field('online-stress-preview').text()).toContain('1 VU per scenario');
+      expect(field('online-stress-preview').text()).not.toContain('3 iterations');
+      await field('stress-preflight').trigger('click');await flushPromises();
+      expect(field('stress-preflight-result').text()).toContain('Static check passed');
+      await field('online-stress-use-origins').trigger('click');
+      await field('online-stress-confirm').trigger('click');
+      await field('online-stress-origins').setValue('');
+      expect(field('online-stress-confirm-trial').attributes('disabled')).toBeDefined();
+      expect(f.store.stressConfirmedOrigins).toEqual([]);
+      await field('online-stress-use-origins').trigger('click');
+      await field('online-stress-confirm').trigger('click');
+      expect(calls.filter(c=>c.operation==='run')).toHaveLength(0);
+      await field('online-stress-confirm-trial').trigger('click');await flushPromises();
+      const run=calls.find(call=>call.operation==='run');
+      if (!run || run.operation!=='run' || run.target.kind!=='stress') throw Error('expected a stress trial');
+      expect(run.target.plan.scenarios?.map(row=>row.schedule?.termination.maxIterations)).toEqual([1,1,1]);
+      expect(run.runConfig.stress).toMatchObject({trial:true,workerCount:1,confirmedTargetOrigins:['https://example.test']});
+      await field('online-stress-stop').trigger('click');await flushPromises();
+      expect(calls.filter(c=>c.operation==='cancel')).toMatchObject([{runId:run.runId}]);
+    } finally {
+      finish({location:{kind:'local'},runId:f.store.activeLocalRunId,snapshotId:'66',manifestHash:'a'.repeat(64),runtimeCompatibilityId:'compatible',scriptTimeoutMs:3000,output:{kind:'stress-failure',error:'worker-failed',started:false,requests:{started:0,completed:0}}});
+      await flushPromises(); f.store.setVisible(false);
+    }
+  });
   it('explains an empty project and offers a path to case creation without sending anything', async () => {
     const f = panelFixture({ onlineExecution: async () => { throw Error('unexpected request'); } }, true);
     try {

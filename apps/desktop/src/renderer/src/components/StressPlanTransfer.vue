@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
-import { durationLabel, endLabel, loadLabel, type Scenario } from "../execution/scenarioLoad.js";
+import { durationLabel, endLabel, loadLabel, phaseLabel, phased, type Scenario } from "../execution/scenarioLoad.js";
 import { useI18n } from "vue-i18n";
 import type { SavedStressPlan, StressPlan } from "@apicc/core";
 import type { TestingEnvironment } from "../../../shared/testing.js";
@@ -20,7 +20,8 @@ function scenarioLabel(row: Scenario) {
   const en = locale.value.startsWith("en");
   const config = row.schedule;
   if (!config) return row.name + " · " + msg("weight", { n: row.weight });
-  return [row.name, loadLabel(config.load, en), (en ? "Delay " : "延迟 ") + durationLabel(config.delayMs, en),
+  const prefix = row.keyFlow ? [phaseLabel(row.keyFlow,en,row.name),row.keyFlow.variable] : [];
+  return [...prefix,row.name, loadLabel(config.load, en), (en ? "Delay " : "延迟 ") + durationLabel(config.delayMs, en),
     endLabel(config, en), msg("pool", { n: config.maxVus })].join(" · ");
 }
 const { t: msg } = useI18n({ useScope: "local", messages: stressTransferMessages });
@@ -49,7 +50,8 @@ const blocked = computed(() => props.disabled || props.dirty || busy.value || !f
 const summary = computed(() => {
   if (!file.value) return "";
   const { load, termination, dataAllocation, dataPolicy, maxVus } = file.value.plan;
-  const parts = [file.value.plan.scenarios?.[0]?.schedule ? (locale.value.startsWith("en") ? "Independent load" : "独立负载") : load.kind === "constant-vus" ? load.vus + " VU" :
+  const parts = [phased(file.value.plan) ? (locale.value.startsWith("en") ? "Phased" : "分阶段") :
+    file.value.plan.scenarios?.[0]?.schedule ? (locale.value.startsWith("en") ? "Independent load" : "独立负载") : load.kind === "constant-vus" ? load.vus + " VU" :
     load.kind === "constant-arrival" ? msg("rate", { n: load.rate }) : msg("stageCount", { n: load.stages.length }),
     msg("pool", { n: maxVus })];
   const ms = load.kind === "stages" ? load.stages.reduce((n, stage) => n + stage.durationMs, 0) : termination.durationMs;

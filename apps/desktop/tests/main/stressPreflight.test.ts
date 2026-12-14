@@ -69,3 +69,16 @@ it("checks an online snapshot through the same strict offline-only IPC without o
   expect(() => parseIpcArgs(IpcChannel.StressPreflight, [{ ...scope, confirmedTargetOrigins: [] }, plan])).toThrow();
   expect(await bridge.stressPreflight(scope, { ...plan, environmentId: "missing" })).toMatchObject({ ok: false, reason: "environment" });
 });
+
+it("locates an unbound producer in a phased plan without sending raw diagnostics", () => {
+  const project = fixture();
+  const schedule = { load: { kind: "constant-vus", vus: 1 }, maxVus: 1, delayMs: 0, termination: { maxIterations: 1 } };
+  const phased = StressPlanSchema.parse({ ...plan, termination: {}, maxVus: 2, scenarios: [
+    { name: "Create", target: plan.target, weight: 1, schedule, keyFlow: { phase: 1, action: "publish", variable: "orderId" } },
+    { name: "Delete", target: { kind: "workflow", workflowId: IDS.workflow }, weight: 1, schedule,
+      keyFlow: { phase: 2, action: "consume", variable: "orderId" } },
+  ] });
+  expect(preflightStressPlan(project, phased, "v1")).toEqual({
+    ok: false, reason: "key-extract", scenario: "Create", variable: "orderId",
+  });
+});

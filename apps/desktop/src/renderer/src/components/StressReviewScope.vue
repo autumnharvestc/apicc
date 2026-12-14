@@ -7,17 +7,24 @@ import {
   durationLabel,
   endLabel,
   loadLabel,
+  phased,
+  phaseLabel,
   projectedPeak,
   rowsOf,
   targetName,
   type Schedule,
 } from "../execution/scenarioLoad.js";
 import type { StressChoice } from "../execution/stressTargets.js";
+import { toStressTrial } from "../../../shared/stressTrial.js";
+import StressPhaseScope from "./StressPhaseScope.vue";
 const props = defineProps<{ plan: StressPlan; targets?: StressChoice[]; trial: boolean; disabled?: boolean }>();
 const selected = defineModel<number[]>({ required: true });
 const { locale } = useI18n();
 const en = computed(() => locale.value.startsWith("en"));
-const rows = computed(() => rowsOf(props.plan, props.targets));
+const phases = computed(() => phased(props.plan));
+const rows = computed(() =>
+  rowsOf(phases.value && props.trial ? toStressTrial(props.plan) : props.plan, props.targets),
+);
 const schedules = computed<Schedule[]>(() =>
   rows.value[0]?.schedule ? rows.value.map((r) => r.schedule!) : [{ ...props.plan, delayMs: 0 }],
 );
@@ -31,7 +38,8 @@ function toggle(i: number) {
 </script>
 <template>
   <div class="scope" data-testid="stress-review-scope">
-    <header v-if="trial">
+    <StressPhaseScope v-if="phases" :rows="rows" :trial="trial" />
+    <header v-else-if="trial">
       <strong>{{ en ? "Select scenarios" : "选择场景" }}</strong>
       <span>{{ en ? "Selected" : "已选" }} {{ selected.length }} / {{ rows.length }}</span>
       <button
@@ -60,9 +68,10 @@ function toggle(i: number) {
       </div>
     </div>
     <div class="scroll">
-      <table>
+      <table :class="{ phased: phases }">
         <thead>
           <tr>
+            <th v-if="phases">{{ en ? "Phase / Key" : "阶段 / Key 变量" }}</th>
             <th>{{ en ? "Scenario" : "场景名称" }}</th>
             <template v-if="trial"
               ><th>{{ en ? "Target" : "执行目标" }}</th>
@@ -71,8 +80,8 @@ function toggle(i: number) {
             <template v-else-if="rows[0]?.schedule"
               ><th>{{ en ? "Target" : "执行目标" }}</th>
               <th>{{ en ? "Load" : "负载" }}</th>
-              <th>{{ en ? "Start" : "启动时间" }}</th>
-              <th>{{ en ? "End at / limit" : "结束时间或上限" }}</th></template
+              <th>{{ phases ? (en ? "Phase delay" : "阶段内延迟") : en ? "Start" : "启动时间" }}</th>
+              <th>{{ phases ? (en ? "End by" : "结束条件") : en ? "End at / limit" : "结束时间或上限" }}</th></template
             >
             <template v-else
               ><th>{{ en ? "Target" : "执行目标" }}</th>
@@ -81,11 +90,15 @@ function toggle(i: number) {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(row, i) in rows" :key="i" :class="{ active: trial && selected.includes(i) }">
+          <tr v-for="(row, i) in rows" :key="i" :class="{ active: trial && !phases && selected.includes(i) }">
+            <td v-if="row.keyFlow">
+              <strong>{{ phaseLabel(row.keyFlow, en, row.name) }}</strong
+              ><br />{{ row.keyFlow.variable }}
+            </td>
             <td>
               <label
                 ><input
-                  v-if="trial"
+                  v-if="trial && !phases"
                   type="checkbox"
                   :checked="selected.includes(i)"
                   :data-testid="'trial-select-' + i"
@@ -99,7 +112,7 @@ function toggle(i: number) {
               ><td>{{ targetName(row.target, targets) }}</td>
               <td>{{ loadLabel(row.schedule.load, en) }}</td>
               <td>{{ durationLabel(row.schedule.delayMs, en) }}</td>
-              <td>{{ endLabel(row.schedule, en, row.schedule.delayMs) }}</td></template
+              <td>{{ endLabel(row.schedule, en, phases ? 0 : row.schedule.delayMs) }}</td></template
             >
             <template v-else
               ><td>
@@ -108,7 +121,14 @@ function toggle(i: number) {
                 }}</span>
                 {{ targetName(row.target, targets) }}
               </td>
-              <td>{{ trial ? (selected.includes(i) ? (en ? "1" : "1 次") : "—") : row.weight }}</td></template
+              <td v-if="row.keyFlow">
+                {{
+                  en
+                    ? "Up to " + row.schedule?.termination.maxIterations
+                    : "最多 " + row.schedule?.termination.maxIterations + " 次"
+                }}
+              </td>
+              <td v-else>{{ trial ? (selected.includes(i) ? (en ? "1" : "1 次") : "—") : row.weight }}</td></template
             >
           </tr>
         </tbody>
@@ -193,6 +213,21 @@ th {
 }
 .active {
   background: var(--accent-weak);
+}
+.phased th,
+.phased strong {
+  white-space: nowrap;
+}
+.phased th,
+.phased td {
+  padding: 8px;
+}
+.phased td:nth-child(2),
+.phased td:nth-child(3) {
+  min-width: 88px;
+}
+.phased td:nth-child(n + 4) {
+  min-width: 74px;
 }
 label:has(input) {
   cursor: pointer;

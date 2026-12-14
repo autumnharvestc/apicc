@@ -426,7 +426,7 @@ function thresholdValue(key: keyof NonNullable<StressPlan["thresholds"]>) {
       <section class="group">
         <h4 class="group-title">{{ t('stressPresentation.duration') }}</h4>
         <div class="group-body">
-          <label class="field"><span class="field-label">{{ t('stress.workbench.warmup') }}</span><input v-model.number="plan.warmupMs" type="number" min="0" max="3600000" /></label>
+          <label v-if="!plan.scenarios?.[0]?.keyFlow" class="field"><span class="field-label">{{ t('stress.workbench.warmup') }}</span><input v-model.number="plan.warmupMs" type="number" min="0" max="3600000" /></label>
           <label class="field"><span class="field-label">{{ t('stress.workbench.think') }}</span><input v-model.number="plan.thinkTimeMs" type="number" min="0" max="3600000" /></label>
           <label class="field"><span class="field-label">{{ t('stress.workbench.pacing') }}</span><input v-model.number="plan.pacingMs" type="number" min="0" max="3600000" /></label>
           <label class="field"><span class="field-label">{{ t('stress.workbench.gracefulStop') }}</span><input v-model.number="plan.gracefulStopMs" type="number" min="0" max="300000" /></label>

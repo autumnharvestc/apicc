@@ -12,6 +12,7 @@ const label = computed(() => {
   return [
     (p.scenarios?.length ?? 1) + (en.value ? " scenarios" : " 个场景"),
     weight,
+    p.scenarios?.at(-1)?.keyFlow ? p.scenarios.at(-1)!.keyFlow!.phase + (en.value?" phases":" 个阶段") :
     (p.termination.durationMs && !p.termination.maxIterations ? (en.value ? "Est. " : "预计 ") : "") +
       endLabel(p, en.value) || (en.value ? "By count" : "按次数结束"),
     props.location,

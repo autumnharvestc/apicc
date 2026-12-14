@@ -71,7 +71,7 @@ function apiWithLocator(session: ReturnType<typeof createSession>, locator: ApiL
   return Object.assign(located.api, { id: located.api.contract.id, locator });
 }
 
-async function setupStress() {
+async function setupStress(configure?: (api: ApiAsset) => void) {
   const temporary = await tempRoot();
   const workspace = makeWorkspace();
   const project = projectOne(workspace);
@@ -87,6 +87,7 @@ async function setupStress() {
     postOperations: [],
     assertions: [],
   }];
+  configure?.(api);
   project.environments[0]!.baseUrls[IDS.collectionOne] = "http://127.0.0.1:1";
   await persistWorkspace(temporary.path, workspace);
   const session = createSession();
@@ -95,6 +96,35 @@ async function setupStress() {
 }
 
 describe("formal Session transactions", () => {
+  it("preserves a partial key run instead of offering a replay when a later dynamic origin needs approval", async () => {
+    const { s } = await setupStress(api => {
+      const create = api.cases[0]!;
+      api.contract.request.path = "/create";
+      const removal = structuredClone(create);
+      removal.id = "remove";
+      removal.parameters = { destination: "http://127.0.0.1:2" };
+      removal.requestOverride = { ...structuredClone(api.contract.request), baseUrl: "{{destination}}", path: "/remove/{{orderId}}" };
+      create.extractors = [{ id: "order", name: "orderId", method: "value", selector: { target: "bodyJson", path: "$.id" }, required: true }];
+      api.cases.push(removal);
+    });
+    const calls: string[] = [];
+    const controller = createStressController(s, { createManagedClient: () => ({
+      name: "phase-gate", canHandle: () => true, close: async () => {},
+      execute: async req => { calls.push(req.url); return { status: 200, headers: {}, bodyText: '{"id":"private-1"}', timeMs: 1 }; },
+    }) });
+    const scenarios = ["publish", "consume"].map((action, i) => ({ name: action, weight: 1,
+      target: { kind: "case", collectionId: apiLocator.collectionId, apiId: apiLocator.apiId, caseId: i ? "remove" : IDS.sharedCase },
+      schedule: { load: { kind: "constant-vus", vus: 1 }, delayMs: 0, maxVus: 1, termination: { maxIterations: 1 } },
+      keyFlow: { action, phase: i+1, variable: "orderId" } }));
+    const plan = StressPlanSchema.parse({ formatVersion: 1, scenarios, target: scenarios[0]!.target, maxVus: 2,
+      load: { kind: "constant-vus", vus: 2 }, termination: {} });
+    const output = await controller.run({ kind: "plan", root: s.root!, invocationId: uuid(998), projectLocator, plan,
+      confirmedTargetOrigins: ["http://127.0.0.1:1"] });
+    expect(calls).toHaveLength(1);
+    expect(output.report).toMatchObject({ verdict: { passed: false }, load: { keyPool: { published: 1, quarantined: 1 } } });
+    expect(output.file).toBeTruthy();
+  });
+
   it("flushes the final plan progress only after real close and cancels stale tails on success or failure", async () => {
     // A delayed final callback must not be left behind the run reply or survive into the next run.
     const { s } = await setupStress();

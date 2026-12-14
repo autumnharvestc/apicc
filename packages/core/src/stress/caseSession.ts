@@ -3,7 +3,7 @@ import type { ApiAsset } from "../contract/model.js";
 import type { ContractCollection, ContractFolder, ContractProject } from "../contract/workspace.js";
 import type { Operation, ProjectGlobals, StressPolicy } from "../domain/common.js";
 import type { CredentialBindings } from "../credentials/types.js";
-import type { CaseExecutionDeps, CaseExecutionResult } from "../runner/caseExecutor.js";
+import type { CaseExecutionDeps, CaseExecutionInput, CaseExecutionResult } from "../runner/caseExecutor.js";
 import { executeCase, prepareCaseExecution } from "../runner/caseExecutor.js";
 import { createExtractionRuntimeState, type ExtractionRuntimeState } from "../testing/extraction.js";
 import { readPreparedCaseData } from "../testing/data.js";
@@ -17,11 +17,12 @@ import { createHttpSession } from "../http/session.js";
 import type { StressIterationContext, StressMetricEvent, StressVuHostContext, StressVuSession } from "./execution.js";
 import type { createExecutionEvidenceCollector } from "../report/evidence.js";
 import type { JsonValue } from "../contract/schemaNode.js";
+import { iterationResult } from "./keyBinding.js";
 
 export interface StressWorkerSession {
   /** True only when executeCase uses the supplied run gate for every actual hop. */
   readonly gateManaged?: boolean;
-  execute(signal?: AbortSignal, allocatedRow?: number): Promise<CaseExecutionResult>;
+  execute(signal?: AbortSignal, allocatedRow?: number, readonlyInput?: CaseExecutionInput["readonlyInput"]): Promise<CaseExecutionResult>;
   close(): Promise<void>;
 }
 
@@ -208,7 +209,7 @@ export function createStressCaseSession(
 
   return {
     gateManaged: deps.requestGate !== undefined,
-    async execute(signal, allocatedRow) {
+    async execute(signal, allocatedRow, readonlyInput) {
       if (!!options.requireAllocation !== (allocatedRow !== undefined) ||
           (allocatedRow !== undefined && (!Number.isSafeInteger(allocatedRow) || !source?.rows[allocatedRow])))
         throw new Error("Invalid or missing stress data row allocation");
@@ -273,6 +274,7 @@ export function createStressCaseSession(
         extractionState,
         locator,
         row: rows[rowIndex],
+        readonlyInput,
         rowIndex,
         isDataDriven: source !== undefined,
         resolver,
@@ -328,14 +330,18 @@ export function createStressCaseVuSession(target: StressCaseTarget, deps: Stress
       if (current) throw new Error("Stress case VU cannot execute concurrently");
       current = context;
       try {
-        const result = await session.execute(context.signal, context.allocatedRow);
-        options.evidence.observe(result, { stressRunId: context.runId, vuId: context.vuId, iterationId: context.iterationId, stageId: context.stageId, rowIndex: result.outcome.row });
+        const binding = context.keyBinding;
+        const input = binding?.value === undefined ? undefined : { name: binding.variable, value: String(binding.value) };
+        const result = await session.execute(context.signal, context.allocatedRow, input);
+        options.evidence.observe(result, { stressRunId: context.runId, vuId: context.vuId, iterationId: context.iterationId, stageId: context.stageId, rowIndex: result.outcome.row }, !!binding);
         const failureKind = result.outcome.passed ? null : result.failureKind ?? result.outcome.failureKind ?? "config";
         observe({ kind: "case", ...identity(), ok: result.outcome.passed, status: result.response?.status ?? 0,
           requestStarted: result.requestStarted === true, requestCompleted: result.requestCompleted === true, failureKind,
           requestTimeMs: result.requestTimeMs, scriptTimeMs: result.scriptTimeMs, iterationTimeMs: result.iterationTimeMs,
           locator: result.outcome.locator!, nodeKey: null });
-        return { state: failureKind === "aborted" ? "aborted" : result.outcome.passed ? "passed" : "failed", durationMs: result.iterationTimeMs };
+        const value = binding?.action === "publish" && result.extractionsCommitted
+          ? result.extractionOutcomes?.find(item => item.name === binding.variable && item.status === "extracted" && item.published)?.value : undefined;
+        return iterationResult(failureKind === "aborted" ? "aborted" : result.outcome.passed ? "passed" : "failed", result.iterationTimeMs, binding, value);
       } finally { current = undefined; pendingHops.clear(); }
     },
     async close() { await session.close(); },

@@ -6,6 +6,8 @@ import { StressSafetySchema } from "./model.js";
 import { HttpMethodSchema, KeyValuePairSchema } from "../domain/primitives.js";
 import { PRIVATE_EVIDENCE_BYTES } from "../report/evidence.js";
 import type { StressClock } from "./execution.js";
+import { StressKeyBindingSchema } from "./keyBinding.js";
+import { StressKeyValueSchema } from "./plan.js";
 
 /** Merge the private marker source into the run-owned union. */
 export function mergeStressWorkerMarkers(target: Set<string>, values: Iterable<string>): void {
@@ -42,6 +44,9 @@ const body = z.union([z.object({ kind: z.enum(["json", "xml", "raw"]), content: 
 const commonRequest = { url: z.string().max(65536), headers: z.record(z.string(), z.string()), query: z.array(KeyValuePairSchema), auth, cookieHeaderMode: z.enum(["none", "explicit", "parameters"]).optional() };
 const request = z.discriminatedUnion("protocol", [z.object({ ...commonRequest, protocol: z.literal("http"), method: HttpMethodSchema, body: body.optional() }).strict(),
   z.object({ ...commonRequest, protocol: z.literal("websocket"), message: z.string().optional() }).strict(), z.object({ ...commonRequest, protocol: z.literal("soap"), method: z.literal("POST"), envelope: z.string(), soapAction: z.string().optional() }).strict()]);
+export const StressWorkerIterationSchema = z.object({
+  state: z.enum(["passed", "failed", "aborted"]), durationMs: n, publishedKey: StressKeyValueSchema.optional(),
+}).strict().refine(result => result.state === "passed" || result.publishedKey === undefined);
 export const StressWorkerCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("prepare"), configuration: z.unknown() }).strict(),
   z.object({ type: z.literal("clock") }).strict(),
@@ -49,7 +54,7 @@ export const StressWorkerCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("start"), coordinatorNow: n, workerNow: n, uncertaintyMs: n, clockDomain: StressClockDomainSchema.optional() }).strict(),
   z.object({ type: z.literal("create"), vuId: id, inputs, runStart: n }).strict(),
   z.object({ type: z.literal("execute"), vuId: id, iterationId: id, stageId: z.string().nullable(), phase: StressPhaseSchema, scheduledOffsetMs: n,
-    allocatedRow: n.int().max(9999).optional() }).strict(),
+    allocatedRow: n.int().max(9999).optional(), keyBinding: StressKeyBindingSchema.optional() }).strict(),
   z.object({ type: z.literal("close"), vuId: id, reason: z.enum(["duration", "iteration-budget", "data-exhausted", "auto-stop", "user", "root-abort", "drain-timeout", "setup-failed", "execution-failed"]), allowNetworkCleanup: z.boolean() }).strict(),
   z.object({ type: z.literal("phase-at"), vuId: id, iterationId: id.nullable(), stageId: z.string().nullable(), atMs: n }).strict(),
   z.object({ type: z.literal("request-permit"), vuId: id, iterationId: id.nullable(), requestId: id, redirect: z.boolean(), request }).strict(),

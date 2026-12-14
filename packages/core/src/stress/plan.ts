@@ -40,10 +40,27 @@ export function stressScheduleDurationMs(schedule: DeepReadonly<Pick<StressScena
     : schedule.termination.durationMs ?? null;
 }
 
+export const StressKeyValueSchema = z.union([
+  // Literal URL substitutions must not alias an encoded version of a different key.
+  z.string().min(1).max(256).regex(/^[A-Za-z0-9_~.-]+$/).refine(value => value !== "." && value !== ".."),
+  z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+]);
+export class StressKeyConfigurationError extends Error {
+  constructor(readonly reason: "key-extract" | "key-reference" | "key-workflow" | "key-dataset", readonly scenario: string,
+    readonly variable: string, detail: string) {
+    super(`场景「${scenario}」· ${variable} · ${detail}`);
+  }
+}
+export const StressKeyFlowSchema = z.object({
+  phase: count.max(16), action: z.enum(["publish", "borrow", "consume"]),
+  variable: z.string().regex(/^(?!(?:prototype|constructor|__proto__)$)[A-Za-z_][A-Za-z0-9_]{0,63}$/),
+}).strict();
+export type StressKeyFlow = z.infer<typeof StressKeyFlowSchema>;
+
 export const StressPlanWireSchema = z.object({
   formatVersion: z.literal(1), target: StressTargetSchema, load: StressLoadSchema,
   scenarios: z.array(z.object({ name: name.max(80), weight: count.max(100), target: StressTargetSchema,
-    schedule: StressScenarioScheduleSchema.optional() }).strict()).min(1).max(16).optional(),
+    keyFlow: StressKeyFlowSchema.optional(), schedule: StressScenarioScheduleSchema.optional() }).strict()).min(1).max(16).optional(),
   /** Derived at dispatch, never persisted as an editable plan. */
   partition: z.object({ id: z.string().uuid(), index: z.number().int().min(0).max(7), count: count.min(2).max(8) }).strict().optional(),
   maxVus: count.max(1000).default(1),
@@ -68,6 +85,26 @@ export const StressPlanSchema = StressPlanWireSchema.superRefine((plan, ctx) => 
   }
   if (plan.scenarios) {
     const scenarios = plan.scenarios;
+    const phased = scenarios.some(s => s.keyFlow);
+    if (phased) {
+      if (!independent || plan.warmupMs || plan.dataAllocation)
+        issue(["scenarios"], "Key phases require independent loads without warmup or static data allocation");
+      let previous = 0, capacity = 0;
+      for (const [i, { keyFlow: flow, schedule }] of scenarios.entries()) {
+        const path = ["scenarios", i, "keyFlow"];
+        if (!flow || flow.phase < previous || flow.phase > previous + 1)
+          issue(path, "Every scenario must belong to a consecutive, ordered key phase");
+        if (!flow) continue;
+        if (flow.phase === 1) {
+          if (flow.action !== "publish") issue(path, "First phase must create keys");
+          capacity += schedule?.termination.maxIterations ?? Infinity;
+        } else if (flow.action === "publish" || (flow.action === "consume" && (i !== scenarios.length - 1 || flow.phase === previous)))
+          issue(path, "Borrow after creation and consume only in a dedicated final phase");
+        previous = flow.phase;
+      }
+      if (previous < 2 || capacity < 1 || capacity > 100000)
+        issue(["scenarios"], "Limit creation to 100000 iterations and include at least one subsequent key phase");
+    }
     if (independent) {
       if (plan.partition) issue(["partition"], "Independent scenarios cannot be partitioned across machines");
       let total = 0, latest: number | null = 0, plannedSlots = 0;
@@ -84,7 +121,7 @@ export const StressPlanSchema = StressPlanWireSchema.superRefine((plan, ctx) => 
       if (plannedSlots > Number.MAX_SAFE_INTEGER) issue(["scenarios"], "Total slot count exceeds safe integer capacity");
       if (total !== plan.maxVus || plan.load.kind !== "constant-vus" || plan.load.vus !== total)
         issue(["maxVus"], "Independent VU capacity must equal the sum of scenario capacities");
-      if (plan.termination.maxIterations !== undefined || (plan.termination.durationMs ?? null) !== latest)
+      if (plan.termination.maxIterations !== undefined || (plan.termination.durationMs ?? null) !== (phased ? null : latest))
         issue(["termination"], "Independent duration must equal the latest scheduled end, or be omitted for unbounded duration");
     } else if (scenarios.length < 2) issue(["scenarios"], "Weighted plans require at least two scenarios");
     if (scenarios.some(s => s.name.trim() !== s.name) || new Set(scenarios.map(s => s.name)).size !== scenarios.length)
@@ -167,6 +204,7 @@ export interface StressMetricPlan {
   readonly memory: { readonly maxNumericBytes: number };
 }
 export interface StressSchedule {
+  readonly keyFlows?: readonly Readonly<StressKeyFlow>[];
   readonly scenarioSchedules?: readonly DeepReadonly<StressScenarioSchedule>[];
   readonly stopPolicy?: DeepReadonly<StressPlan["stopPolicy"]>;
   readonly load: DeepReadonly<StressLoad>;

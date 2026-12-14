@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createStressWorkerPeer, type StressWorkerChannel } from "../../src/stress/workerProtocol.js";
+import { createStressWorkerPeer, StressWorkerCommandSchema, type StressWorkerChannel } from "../../src/stress/workerProtocol.js";
 import { serveLocalStressWorker } from "../../src/stress/localWorker.js";
 import { legacyStressMetricPlan } from "../../src/stress/runner.js";
 import { createExecutionEvidenceCollector } from "../../src/report/evidence.js";
@@ -15,6 +15,33 @@ function channels(): [StressWorkerChannel, StressWorkerChannel] {
 }
 const identity = { runId: "run", workerId: "worker" };
 describe("v3 bounded framing and lifecycle privacy", () => {
+  it("carries one bounded key per assigned iteration and prevents publishing unrelated worker output", async () => {
+    const command = { type: "execute", vuId: "1", iterationId: "1", stageId: null, phase: "measurement", scheduledOffsetMs: 0 } as const;
+    const publish = { action: "publish", variable: "id" } as const;
+    const borrow = { action: "borrow", variable: "id", value: 0 } as const;
+    for (const keyBinding of [{ ...publish, value: "old" }, { ...borrow, value: undefined }, { ...borrow, value: "" },
+      { ...borrow, value: "{{secret}}" }, { ...borrow, variable: "__proto__" }, { ...borrow, value: 1.5 }])
+      expect(StressWorkerCommandSchema.safeParse({ ...command, keyBinding }).success).toBe(false);
+    const [a, b] = channels(), clock = { now: () => 1, wallNow: () => 1, sleep: async () => {} };
+    const worker = serveLocalStressWorker(b, identity, async () => ({ metricPlan: legacyStressMetricPlan, clock,
+      evidence: createExecutionEvidenceCollector({ projectId: "p", definitionRevision: "r" }, []), host: {
+        async createVu() { return {
+          async execute({ keyBinding }) {
+            if (keyBinding?.action === "publish") return { state: "passed", durationMs: 1, publishedKey: 0, privateValue: "hidden" };
+            return { state: keyBinding?.value === 0 ? "passed" : "failed", durationMs: 1, publishedKey: "unrelated" };
+          }, async close() {},
+        }; },
+      } }));
+    const peer = createStressWorkerPeer(a, identity, async () => ({}));
+    try {
+      await peer.request({ type: "prepare", configuration: {} });
+      await peer.request({ type: "start", coordinatorNow: 1, workerNow: 1, uncertaintyMs: 0 });
+      await peer.request({ type: "create", vuId: "1", inputs: {}, runStart: 1 });
+      await expect(peer.request({ ...command, keyBinding: publish })).resolves.toEqual({ state: "passed", durationMs: 1, publishedKey: 0 });
+      await expect(peer.request({ ...command, iterationId: "2", keyBinding: borrow })).resolves.toEqual({ state: "passed", durationMs: 1 });
+      await peer.request({ type: "close", vuId: "1", reason: "iteration-budget", allowNetworkCleanup: false });
+    } finally { await peer.close(); await worker.close(); }
+  });
   it.each([true, false])("preserves a withdrawn request permit as cancellation (redirect %s)", async redirect => {
     const [a, b] = channels();
     const left = createStressWorkerPeer(a, identity, async () => ({}));

@@ -19,7 +19,7 @@ import type { PluginRegistry } from "../plugin/registry.js";
 import type { ExecutableRequest, HttpHopObservation, PmApi, ScriptEngine } from "../plugin/types.js";
 import type { HttpSession } from "../http/session.js";
 import type { CaseOutcome, RunResult } from "../report/types.js";
-import { executeCase, prepareCaseExecution, type CaseExecutionResult, type CaseExecutionDeps } from "./caseExecutor.js";
+import { executeCase, prepareCaseExecution, type CaseExecutionInput, type CaseExecutionResult, type CaseExecutionDeps } from "./caseExecutor.js";
 import { createExtractionRuntimeState, type ExtractionRuntimeState } from "../testing/extraction.js";
 import { bindPreparedTestData, readPreparedCaseData } from "../testing/data.js";
 import type { PreparedTestData } from "../testing/dataModel.js";
@@ -39,6 +39,7 @@ export class CollectionRunError extends Error {
 }
 
 export interface RunnerOptions {
+  readonlyInput?: CaseExecutionInput["readonlyInput"];
   beforeSend?: CaseExecutionDeps["beforeSend"];
   requestGate?: CaseExecutionDeps["requestGate"];
   resolveProtocol?: CaseExecutionDeps["resolveProtocol"];
@@ -230,7 +231,7 @@ export class CollectionRunner {
           const execution = await executeCase({
             asset, assetContext: selectedRun.snapshot.context, credentialBindings: selectedRun.credentialBindings,
           ...(selectedRun.network === undefined ? {} : { network: selectedRun.network }),
-            testCase: tc, prepared, extractionState,
+            testCase: tc, prepared, extractionState, readonlyInput: opts.readonlyInput,
             preparedRequestFiles: selectedRun.preparedRequestFiles,
             locator,
             row: rows[rowIndex], rowIndex, isDataDriven,

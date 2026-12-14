@@ -100,6 +100,7 @@ function start() {
       :checking="stress.checking"
       :result="result"
       :trial="trial"
+      :phased="!!stress.plan?.scenarios?.[0]?.keyFlow"
       :workflows="workflows"
       @check="check"
     />
@@ -107,7 +108,7 @@ function start() {
     <template #actions>
       <span>{{
         trial
-          ? en
+          ? stress.plan?.scenarios?.[0]?.keyFlow ? (en ? "All phases" : "全部阶段") : en
             ? indices.length + " iterations"
             : "共 " + indices.length + " 次迭代"
           : stress.planDirty || !stress.savedPlanId

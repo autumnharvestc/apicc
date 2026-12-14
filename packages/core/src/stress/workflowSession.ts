@@ -1,4 +1,5 @@
 import { stressScenarioIndex, stressVuOwner } from "./scenarios.js";
+import { iterationResult, StressKeyBindingSchema } from "./keyBinding.js";
 import { WorkflowRunner } from "../workflow/runner.js";
 import { assertPreparedWorkflowExecution, prepareWorkflowExecution, type PreparedWorkflowExecution } from "../workflow/prepared.js";
 import type { PluginRegistry } from "../plugin/registry.js";
@@ -74,13 +75,17 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
   } : undefined;
   try {
     const root = target.plan.workflows.find((flow) => flow.id === target.plan.rootWorkflowId)!;
+    const binding = context?.keyBinding;
+    const source = binding?.action === "publish" && root.executionVersion === 2 ? root.outputs[binding.variable] : undefined;
+    let extracted: unknown, rows = 0, failed = false;
     const result = await runner.runPrepared(target, { environmentId: target.plan.environmentId, ...(root.executionVersion === 2 ? { inputs } : {}), signal,
+      readonlyInput: binding?.value === undefined ? undefined : { name: binding.variable, value: String(binding.value) },
       requestSettings: deps.requestSettings,
       httpSession: resources.httpSession,
       resolveSdkProtocol: (request) => withOwner(deps.registry.getSdkProtocol(request)),
       resolveProtocol: (request) => withOwner(deps.registry.getProtocol(request)) ?? (resources.client.canHandle(request) ? resources.client : undefined),
       beforeSend, requestGate, monotonicNow: () => host.clock.now(),
-      observeOutputs: context ? undefined : (value) => { outputs = value; },
+      observeOutputs: !context || context.keyBinding?.action === "publish" ? (value) => { outputs = value; } : undefined,
       observeHttp(event, identity) {
         const key = JSON.stringify([identity?.nodeVisitId ?? identity?.nodeId, identity?.attempt, event.hopIndex]);
         const nodeKey = JSON.stringify([identity?.workflowId ?? root.id, identity?.nodeId ?? ""]);
@@ -88,9 +93,13 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
         else if (pending.delete(key)) observe({ kind: "http", ...stamp(), started: 0, completed: 1, nodeKey });
       },
       observeCaseExecution(value, identity) {
+        rows++;
+        if (!value.outcome.passed) failed = true;
+        if (source?.kind === "ref" && value.extractionsCommitted)
+          extracted = value.extractionOutcomes?.find(item => item.name === source.path[0] && item.status === "extracted" && item.published)?.value;
         const workflowId = identity.invocationPath?.at(-1)?.workflowId ?? root.id;
         deps.evidence.observe(value, { ...identity, workflowId, stressRunId: host.runId,
-          ...("vuId" in host ? { vuId: String(host.vuId) } : {}), ...(context ? { iterationId: context.iterationId, stageId: context.stageId } : {}) });
+          ...("vuId" in host ? { vuId: String(host.vuId) } : {}), ...(context ? { iterationId: context.iterationId, stageId: context.stageId } : {}) }, !!context?.keyBinding);
         observe({ kind: "case", ...stamp(), nodeKey: JSON.stringify([workflowId, identity.nodeId]), ok: value.outcome.passed, status: value.response?.status ?? 0,
           requestStarted: value.requestStarted === true, requestCompleted: value.requestCompleted === true,
           failureKind: value.outcome.passed ? null : value.failureKind ?? value.outcome.failureKind ?? "config", requestTimeMs: value.requestTimeMs,
@@ -98,7 +107,8 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
       },
       observeNodeExecution(value) { observe({ kind: "node", ...stamp(), nodeKey: JSON.stringify([value.workflowId, value.nodeId]), state: value.state, durationMs: value.durationMs }); },
     });
-    const state = withdrawn ? "aborted" : result.verdict ?? "failed";
+    if (binding?.action === "publish" && outputs[binding.variable] !== extracted) outputs = {};
+    const state = withdrawn ? "aborted" : binding && (rows !== 1 || failed) && result.verdict === "passed" ? "failed" : result.verdict ?? "failed";
     return { state, durationMs: host.clock.now() - begin, outputs: state === "passed" ? outputs : {},
       ...(state !== "passed" ? { failureKind: state === "aborted" ? "aborted" as const : result.nodeResults.find((node) => node.state === "failed")?.failureKind ?? "config" } : {}) };
   } catch (error) {
@@ -118,8 +128,10 @@ export function createStressWorkflowSession(target: PreparedWorkflowExecution, d
     execute(context) {
       if (running || closing) return Promise.reject(new Error("Stress workflow VU is busy or closed"));
       running = (async () => {
-        const result = await executeObservedWorkflow(target, deps, await resources(), options.host, options.initialInputs, context.signal, options.beforeSend, context);
-        return { state: result.state, durationMs: result.durationMs };
+        const binding = context.keyBinding;
+        const inputs = binding?.value === undefined ? options.initialInputs : { ...options.initialInputs, [binding.variable]: binding.value };
+        const result = await executeObservedWorkflow(target, deps, await resources(), options.host, inputs, context.signal, options.beforeSend, context);
+        return iterationResult(result.state, result.durationMs, binding, binding?.action === "publish" ? result.outputs[binding.variable] : undefined);
       })().finally(() => { running = undefined; });
       return running;
     },
@@ -195,8 +207,6 @@ export function createPreparedStressHost(prepared: PreparedStressExecution, deps
         const createSession = (target: typeof compiled.plan.target, inputs: typeof initialInputs, resources: StressSessionResources): StressVuSession => {
           if (target.kind === "workflow") {
             const handle = handles.get(target.workflowId)!;
-            const workflow = handle.plan.workflows.find((flow) => flow.id === target.workflowId)!;
-            validateWorkflowRunOptions(workflow, workflow.executionVersion === 2 ? { inputs } : {});
             return createStressWorkflowSession(handle, { ...deps, resources }, { host, initialInputs: inputs, beforeSend: authorize(host) });
           } else {
             const engine = deps.registry.getScriptEngine("javascript");
@@ -211,16 +221,25 @@ export function createPreparedStressHost(prepared: PreparedStressExecution, deps
         };
         const scenarios = compiled.plan.scenarios;
         const counts = compiled.metricPlan.scenarioVuCounts;
+        const owned = scenarios && counts ? scenarios[stressVuOwner(counts, vuId)] : undefined;
+        const flow = owned?.keyFlow;
         if (!scenarios) sessions.push(createSession(compiled.plan.target, inputs, owner));
-        else for (const { target } of counts ? [scenarios[stressVuOwner(counts, vuId)]!] : scenarios) {
+        else for (const { target } of owned ? [owned] : scenarios) {
           // Inherit login cookies once, then isolate each scenario's cookies and script state.
           const httpSession = setup ? await owner.httpSession.fork() : createHttpSession();
           jars.push(httpSession);
           const values = target.kind === "workflow" ? StringRecordSchema(JsonValueSchema).parse(target.inputs ?? {}) : {};
+          // Presence only for required V2 inputs. Every execution checks and replaces it.
+          if (target.kind === "workflow" && flow && flow.action !== "publish") values[flow.variable] = null;
           sessions.push(createSession(target, values, { client: owner.client, httpSession }));
         }
         let closing: Promise<void> | undefined;
-        return { execute: (context) => sessions[scenarios && !counts ? stressScenarioIndex(scenarios, context.iterationId, compiled.plan.partition) : 0]!.execute(context), close(closeOptions) { return closing ??= (async () => {
+        return { async execute(context) {
+          const binding = context.keyBinding;
+          if (context.vuId !== vuId || binding?.action !== flow?.action || binding?.variable !== flow?.variable ||
+              (binding !== undefined && !StressKeyBindingSchema.safeParse(binding).success)) throw new Error("Invalid stress VU key binding");
+          return sessions[scenarios && !counts ? stressScenarioIndex(scenarios, context.iterationId, compiled.plan.partition) : 0]!.execute(context);
+        }, close(closeOptions) { return closing ??= (async () => {
           try {
             const step = compiled.plan.lifecycle?.vuTeardown;
             if (step && closeOptions.allowNetworkCleanup && !closeOptions.signal.aborted) {

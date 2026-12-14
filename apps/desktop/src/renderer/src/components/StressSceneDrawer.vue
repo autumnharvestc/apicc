@@ -3,9 +3,24 @@ import { computed, ref } from "vue";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
 import type { StressPlan, StressLoad, StressTarget, JsonValue } from "@apicc/core";
-import { StressPlanSchema, JsonValueSchema } from "@apicc/core/schema";
+import { StressPlanSchema, StressKeyFlowSchema, JsonValueSchema } from "@apicc/core/schema";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
-import { arrival, color, copy, duration, setLanes, targetName, type Lane } from "../execution/scenarioLoad.js";
+import {
+  actionLabel,
+  arrival,
+  color,
+  copy,
+  creationLimit,
+  duration,
+  editedLanes,
+  keyActions,
+  phaseName,
+  setLanes,
+  targetName,
+  type KeyFlow,
+  type Lane,
+} from "../execution/scenarioLoad.js";
+import StressKeyHint from "./StressKeyHint.vue";
 import StressOverlay from "./StressOverlay.vue";
 import StressTimeline from "./StressTimeline.vue";
 import StressScheduleDuration from "./StressScheduleDuration.vue";
@@ -50,6 +65,30 @@ function select(key?: string) {
 }
 const mode = ref(s.termination.maxIterations == null ? "time" : duration(s) == null ? "count" : "either");
 const iterations = ref(s.termination.maxIterations ?? 10);
+const others = computed(() => props.plan.scenarios!.filter((_, i) => i !== props.index));
+const lastPhase = computed(
+  () => 1 + Math.max(1, ...others.value.map((item) => (item.keyFlow?.action === "borrow" ? item.keyFlow.phase : 1))),
+);
+const creating = computed(() => row.value.keyFlow?.action === "publish");
+function unavailable(action: KeyFlow["action"]) {
+  if (action === "consume" && others.value.some((item) => item.keyFlow?.action === "consume")) return true;
+  return action === "publish"
+    ? !others.value.some((item) => item.keyFlow?.action !== "publish")
+    : !others.value.some((item) => item.keyFlow?.action === "publish");
+}
+function setAction(action: KeyFlow["action"]) {
+  const flow = row.value.keyFlow;
+  if (!flow || flow.action === action || unavailable(action)) return;
+  if (row.value.name === phaseName(flow.action, en.value, others.value))
+    row.value.name = phaseName(action, en.value, others.value);
+  flow.action = action;
+  flow.phase = action === "publish" ? 1 : lastPhase.value;
+  if (action === "publish" && mode.value === "time") mode.value = "either";
+  if (add.value && action === "consume" && s.load.kind === "constant-vus") {
+    mode.value = "count";
+    iterations.value = creationLimit(others.value);
+  }
+}
 const time = ref(duration(s) ?? 60000);
 const cached = new Map<StressLoad["kind"], StressLoad>();
 function change(kind: StressLoad["kind"]) {
@@ -97,22 +136,40 @@ const target = computed<StressTarget>(() =>
     : row.value.target,
 );
 const candidate = computed<Lane>(() => ({ ...row.value, target: target.value, schedule: schedule.value }));
+const proposed = computed(() => editedLanes(props.plan.scenarios as Lane[], props.index, candidate.value));
+const phase = computed(() => proposed.value.find((r) => r.target === target.value)?.keyFlow?.phase);
 const problem = computed(() => {
   const name = row.value.name;
-  if (!name.trim() || name.trim() !== name || props.plan.scenarios!.some((r, i) => i !== props.index && r.name === name))
+  if (
+    !name.trim() ||
+    name.trim() !== name ||
+    props.plan.scenarios!.some((r, i) => i !== props.index && r.name === name)
+  )
     return en.value ? "Enter a unique name with no outer spaces." : "请填写不重复的名称，首尾不能有空格。";
-  if (!available.value.some((c) => stressKey(c.target) === stressKey(target.value))) return t("testAssets.targetMissing");
+  if (!available.value.some((c) => stressKey(c.target) === stressKey(target.value)))
+    return t("testAssets.targetMissing");
   if (!args.value) return t("stress.workbench.invalidInputs");
-  const plan = copy(props.plan),
-    rows = plan.scenarios as Lane[];
-  rows[props.index] = candidate.value;
-  setLanes(plan, rows);
+  const flow = row.value.keyFlow;
+  if (flow && !StressKeyFlowSchema.shape.variable.safeParse(flow.variable).success)
+    return en.value
+      ? "Start with a letter or underscore. Use letters, digits and underscores only. Reserved names are not allowed."
+      : "变量名用英文字母或下划线开头，仅含英文字母、数字或下划线，不能使用保留名称。";
+  if (flow && !creating.value && Object.hasOwn(args.value, flow.variable))
+    return en.value ? "Remove the fixed input matching the key variable." : "请移除与 Key 变量同名的固定输入。";
+  if (flow && creationLimit(proposed.value) > 100000)
+    return en.value
+      ? "Limit creation to 100,000 iterations across all scenarios."
+      : "所有创建场景合计最多 100,000 次迭代。";
+  const plan = copy(props.plan);
+  setLanes(plan, proposed.value);
   if (plan.maxVus > 1000) return en.value ? "Total user capacity exceeds 1,000 VU." : "场景用户池总和超过 1,000 VU。";
   const result = StressPlanSchema.safeParse(plan);
   if (!result.success) {
     const issue = result.error.issues[0]!;
     if (issue.path[0] === "dataAllocation")
-      return en.value ? "Disable data allocation before removing the last case." : "请先关闭数据分配，再移除最后一个用例。";
+      return en.value
+        ? "Disable data allocation before removing the last case."
+        : "请先关闭数据分配，再移除最后一个用例。";
     if (issue.path[0] === "stopPolicy") return t("stressProtection.dropOnly");
     return en.value
       ? "Check positive load, user capacity, duration and iterations (maximum seven days)."
@@ -129,6 +186,36 @@ const unit = computed(() => (arrival(s.load) ? (en.value ? "iter/s" : "次迭代
     @close="emit('close')"
   >
     <div class="scene-fields">
+      <div v-if="row.keyFlow" class="pair">
+        <label
+          >{{ en ? "Action" : "操作" }}
+          <select
+            :value="row.keyFlow.action"
+            data-testid="scene-action"
+            @change="setAction(($event.target as HTMLSelectElement).value as KeyFlow['action'])"
+          >
+            <option v-for="action in keyActions" :key="action" :value="action" :disabled="unavailable(action)">
+              {{ actionLabel(action, en) }}
+            </option>
+          </select>
+        </label>
+        <label
+          >{{ en ? "Phase" : "阶段" }}
+          <select v-if="row.keyFlow.action === 'borrow'" v-model.number="row.keyFlow.phase" data-testid="scene-phase">
+            <option v-for="n in lastPhase - 1" :key="n" :value="n + 1">
+              {{ n + 1
+              }}{{
+                others.some((r) => r.keyFlow?.action === "borrow" && r.keyFlow.phase === n + 1)
+                  ? en
+                    ? " · Parallel"
+                    : " · 并行"
+                  : ""
+              }}
+            </option>
+          </select>
+          <span v-else>{{ phase }} · {{ creating ? (en ? "First" : "首阶段") : en ? "Last" : "末阶段" }}</span>
+        </label>
+      </div>
       <label
         >{{ en ? "Scenario" : "场景名称"
         }}<span class="name"
@@ -144,7 +231,9 @@ const unit = computed(() => (arrival(s.load) ? (en.value ? "iter/s" : "次迭代
             :key="kind"
             :aria-pressed="kind === row.target.kind"
             :disabled="!!inputs.length || !available.some((c) => c.target.kind === kind)"
-            @click="kind !== row.target.kind && select(stressKey(available.find((c) => c.target.kind === kind)!.target))"
+            @click="
+              kind !== row.target.kind && select(stressKey(available.find((c) => c.target.kind === kind)!.target))
+            "
           >
             {{ kind === "case" ? (en ? "Case" : "用例") : en ? "Workflow" : "工作流" }}
           </button>
@@ -167,6 +256,17 @@ const unit = computed(() => (arrival(s.load) ? (en.value ? "iter/s" : "次迭代
           </option>
         </select></label
       >
+      <template v-if="row.keyFlow">
+        <label
+          >{{ en ? "Key variable" : "Key 变量名"
+          }}<input v-model="row.keyFlow.variable" maxlength="64" data-testid="scene-variable"
+        /></label>
+        <StressKeyHint
+          :variable="row.keyFlow.variable"
+          :action="row.keyFlow.action"
+          :workflow="row.target.kind === 'workflow'"
+        />
+      </template>
       <details v-if="row.target.kind === 'workflow'" :open="!!inputs.length">
         <summary>{{ t("stress.workbench.targetInputs") }} · {{ inputs.length }}</summary>
         <div v-for="(entry, i) in inputs" :key="i" class="pair">
@@ -174,7 +274,9 @@ const unit = computed(() => (arrival(s.load) ? (en.value ? "iter/s" : "次迭代
           <input v-model="entry.value" :aria-label="t('stress.workbench.value')" placeholder="JSON" />
           <button :aria-label="t('common.delete')" @click="inputs.splice(i, 1)"><DeleteOutlined /></button>
         </div>
-        <button @click="inputs.push({ key: '', value: '&quot;&quot;' })">＋ {{ t("stress.workbench.addInput") }}</button>
+        <button @click="inputs.push({ key: '', value: '&quot;&quot;' })">
+          ＋ {{ t("stress.workbench.addInput") }}
+        </button>
         <p v-if="inputs.length">{{ en ? "Clear inputs before changing target." : "更换目标前请先清空输入。" }}</p>
       </details>
       <h3>{{ en ? "Load configuration" : "负载配置" }}</h3>
@@ -224,7 +326,7 @@ const unit = computed(() => (arrival(s.load) ? (en.value ? "iter/s" : "次迭代
         <label
           >{{ en ? "End by" : "结束条件"
           }}<select v-model="mode" data-testid="scene-end">
-            <option value="time">{{ en ? "Duration" : "时长" }}</option>
+            <option v-if="!creating" value="time">{{ en ? "Duration" : "时长" }}</option>
             <option v-if="s.load.kind === 'constant-vus'" value="count">{{ en ? "Iterations" : "次数" }}</option>
             <option value="either">{{ en ? "First limit" : "先到为准" }}</option>
           </select></label
@@ -271,7 +373,12 @@ const unit = computed(() => (arrival(s.load) ? (en.value ? "iter/s" : "次迭代
         </button>
       </template>
       <p v-if="problem" role="alert">{{ problem }}</p>
-      <StressTimeline v-else :rows="[candidate]" :detail="index" />
+      <div v-else>
+        <small v-if="phase">{{
+          en ? "Relative to the start of phase " + phase : "相对阶段 " + phase + " 开始计时"
+        }}</small>
+        <StressTimeline :rows="[candidate]" :detail="index" />
+      </div>
     </div>
     <template #actions
       ><button data-testid="scene-cancel" @click="emit('close')">{{ t("common.cancel") }}</button>

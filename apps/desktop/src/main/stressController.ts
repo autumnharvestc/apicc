@@ -296,7 +296,10 @@ export function createStressControllerWithHost(
         const result = await runStressPlan(execution, { ...host, runId, clock, gate, metrics: createStressAccumulator(compiled.metricPlan, runId), evidence, signal: controller.signal, onProgress });
         const report = input.trial ? { ...result, load: { ...result.load, trial: true as const } } : result;
         const rejected = gate.audit?.().targetOrigins.find((target) => target.confirmation === "rejected");
-        if (rejected) {
+        // Confirmation retries start the plan from scratch. Never replay successful
+        // creates when a later origin is blocked. Persist the partial report instead.
+        const partialKeyRun = !!result.load.keyPool && result.phases.some(p => p.requests.started > 0 || p.httpExchanges.started > 0);
+        if (rejected && !partialKeyRun) {
           const code = (["invalid_target_origin", "target_confirmation_required", "target_denied", "concurrency_policy_exceeded", "max_rps_policy_exceeded", "invalid_stress_policy"] as const).find((value) => value === rejected.policy);
           if (code) throw new StressSafetyError(code, "压测目标需要本次确认或被项目策略拒绝", rejected.origin);
         }

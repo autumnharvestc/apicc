@@ -8,7 +8,8 @@ import { useI18n } from "vue-i18n";
 import type { StressPlan, StressTarget, JsonValue } from "@apicc/core";
 import { JsonValueSchema } from "@apicc/core/schema";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
-import { color, defaultSchedule, durationLabel, endLabel, independent, loadLabel, setLanes, targetName, type Lane } from "../execution/scenarioLoad.js";
+import { actionLabel, color, defaultSchedule, durationLabel, editedLanes, endLabel, independent, loadLabel, phased, phaseLabel, phaseName, setLanes, targetName, type Lane } from "../execution/scenarioLoad.js";
+import StressPhaseScope from "./StressPhaseScope.vue";
 import StressTimeline from "./StressTimeline.vue";
 import StressSceneDrawer from "./StressSceneDrawer.vue";
 import { PlusOutlined, QuestionCircleOutlined, EllipsisOutlined } from "@ant-design/icons-vue";
@@ -21,25 +22,37 @@ const { t: local } = useI18n({ useScope: "local", messages: stressScenarioMessag
 const rows = computed(() => props.plan.scenarios ?? []);
 const en=computed(()=>locale.value.startsWith('en'));
 const separate=computed(()=>independent(props.plan));
+const phases = computed(()=>phased(props.plan));
 const lanes=computed(()=>rows.value as Lane[]);
 const edit=ref<{index:number;row:Lane}>();
 const menu=ref<number>();
 const help=ref(false);
+const phaseHelp=ref(false);
+const hovering=ref(false);
+function dismissHelp(){ phaseHelp.value=hovering.value=false; }
 function open(index:number) {
   if(props.disabled)return;
   menu.value=undefined;
   const row=lanes.value[index];
   if(row) edit.value={index,row};
-  else if(next.value) edit.value={index,row:{name:targetName(next.value.target,props.targets).trim().slice(0,80),target:next.value.target,weight:1,schedule:defaultSchedule(props.plan)}};
+  else if(next.value) {
+    const target=next.value.target;
+    const added:Lane={name:targetName(target,props.targets).trim().slice(0,80).trim(),target,weight:1,schedule:defaultSchedule(props.plan)};
+    const first=rows.value[0]?.keyFlow;
+    if(first){
+      const last=rows.value.at(-1)!.keyFlow!;
+      added.name=phaseName("borrow",en.value,rows.value);
+      added.keyFlow={action:"borrow",variable:first.variable,phase:last.phase+(last.action==="consume"?0:1)};
+    }
+    edit.value={index,row:added};
+  }
 }
 function apply(row:Lane) {
   if(props.disabled || !edit.value)return;
-  const result=lanes.value.slice();
-  result[edit.value.index]=row;
-  setLanes(props.plan,result);
+  setLanes(props.plan,editedLanes(lanes.value,edit.value.index,row));
   edit.value=undefined;
 }
-watch(()=>props.plan,()=>{menu.value=undefined;edit.value=undefined;help.value=false});
+watch([()=>props.plan, phases],()=>{menu.value=undefined;edit.value=undefined;help.value=false;dismissHelp()});
 const used = computed(() => new Set([props.plan.target, ...rows.value.map(s => s.target)].map(stressKey)));
 const next = computed(() => props.targets.find(item => !used.value.has(stressKey(item.target))));
 const total = computed(() => rows.value.reduce((sum, s) => sum + Number(s.weight), 0));
@@ -66,10 +79,15 @@ const promotionBlocked = computed(() => {
   const next = rows.value[1]?.target;
   return !separate.value && (props.locked || (next?.kind === "workflow" && !values(next)));
 });
+function canRemove(i: number){
+  if(!phases.value)return rows.value.length>1;
+  const creating=rows.value[i]!.keyFlow!.action==="publish";
+  return rows.value.some((row,j)=>i!==j && (row.keyFlow!.action==="publish")===creating);
+}
 function remove(i: number) {
-  if (props.disabled || rows.value.length<2 || (!i && promotionBlocked.value)) return;
+  if (props.disabled || !canRemove(i) || (!i && promotionBlocked.value)) return;
   menu.value=undefined;
-  if(separate.value) setLanes(props.plan,lanes.value.filter((_,index)=>index!==i));
+  if(separate.value) setLanes(props.plan,editedLanes(lanes.value,i));
   else {
     const other = rows.value.filter((_,index)=>index!==i);
     if(other.length === 1) delete props.plan.scenarios;
@@ -102,8 +120,16 @@ watch(() => !!edit.value || missing.value || (rows.value.length>0 && invalid.val
   value => emit("invalid", value), { immediate: true });
 </script>
 <template>
-  <div data-testid="stress-scenarios" class="scene-list" @keydown.esc="help=false; menu=undefined">
+  <div data-testid="stress-scenarios" class="scene-list" @keydown.esc="help=false; menu=undefined;dismissHelp()">
     <header><strong>{{ en?'Scenarios':'压测场景' }} <span>{{ rows.length || 1 }}</span></strong>
+      <div v-if="phases" class="relative" @mouseenter="hovering=true" @mouseleave="hovering=false" @focusout="dismissHelp">
+        <button class="icon" :aria-label="en?'How phases work':'分阶段说明'" :aria-expanded="phaseHelp || hovering"
+          data-testid="stress-phases-help" @click="phaseHelp ? dismissHelp() : phaseHelp=true"><QuestionCircleOutlined /></button>
+        <div class="pop phase-help" v-if="phaseHelp || hovering" role="tooltip">
+          {{en?'Select a row to edit its load. Phases run in order. Scenarios in a phase may overlap, but each key is exclusive. Deletion only uses available keys from this run, once each.'
+            :'点击场景行调整负载。各阶段依次执行，同阶段可并行，同一个 Key 同时只供一次迭代使用。删除仅针对本次运行中可用的 Key，每个最多一次。'}}
+        </div>
+      </div>
       <button class="plus" data-testid="stress-scenario-add" :disabled="disabled||locked||!next||mapped||rows.length>=16" @click="add"><PlusOutlined /> {{ local(plan.dataPolicy?'defaultPolicy':'add') }}</button>
       <div v-if="!next||mapped||rows.length>=16" class="relative" @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (help=false)">
         <button class="icon" :aria-expanded="help" data-testid="stress-scenario-help" :aria-label="en?'Why unavailable?':'不可用原因'" @click="help=!help"><QuestionCircleOutlined /></button>
@@ -117,16 +143,19 @@ watch(() => !!edit.value || missing.value || (rows.value.length>0 && invalid.val
         </div>
       </div>
     </header>
-    <div v-if="separate" class="scene-table">
-      <div class="tr th"><span>{{local('name')}}</span><span>{{local('target')}}</span><span>{{en?'Load':'负载'}}</span><span>{{en?'Delay':'延迟启动'}}</span><span>{{lanes.some(l=>l.schedule.termination.maxIterations) ? (en?'End by':'结束条件') : (en?'Duration':'持续时间')}}</span></div>
+    <StressPhaseScope v-if="phases" :rows="rows" warnings-only />
+    <div v-if="separate" class="scene-table" :class="{phased:phases}">
+      <div class="tr th"><span>{{phases?(en?'Phase / scenario':'阶段 / 场景'):local('name')}}</span><span>{{phases?(en?'Target / Key':'目标 / Key 变量'):local('target')}}</span><span>{{en?'Load':'负载'}}</span><span>{{phases?(en?'Phase delay':'阶段内延迟'):(en?'Delay':'延迟启动')}}</span><span>{{lanes.some(l=>l.schedule.termination.maxIterations) ? (en?'End by':'结束条件') : (en?'Duration':'持续时间')}}</span></div>
       <div v-for="(r,i) in lanes" :key="i" class="tr entry" @click="open(i)">
-        <button class="scene-title" :title="r.name" :disabled="disabled" :data-testid="'scene-edit-'+i"><i class="dot" :style="{background:color(i)}"></i>{{r.name}}</button>
-        <span :title="targetName(r.target,targets)"><small class="kind">{{ r.target.kind==='case'?(en?'Case':'用例'):(en?'Workflow':'工作流') }}</small> {{ targetName(r.target,targets) }}</span>
-        <span>{{loadLabel(r.schedule.load,en)}}</span><span>{{durationLabel(r.schedule.delayMs,en)}}</span><span>{{endLabel(r.schedule,en)}}</span>
+        <button class="scene-title" :title="r.name" :disabled="disabled" :data-testid="'scene-edit-'+i">
+          <b v-if="r.keyFlow">{{phaseLabel(r.keyFlow,en)}}</b><i v-else class="dot" :style="{background:color(i)}"></i>{{r.keyFlow && r.name===actionLabel(r.keyFlow.action,en) ? '' : r.name}}
+        </button>
+        <span :title="targetName(r.target,targets)"><small class="kind">{{ r.target.kind==='case'?(en?'Case':'用例'):(en?'Workflow':'工作流') }}</small> {{ targetName(r.target,targets) }}<small v-if="r.keyFlow" class="variable" :title="r.keyFlow.variable">{{ r.keyFlow.variable }}</small></span>
+        <span :title="loadLabel(r.schedule.load,en)">{{loadLabel(r.schedule.load,en)}}</span><span>{{durationLabel(r.schedule.delayMs,en)}}</span><span :title="endLabel(r.schedule,en)">{{endLabel(r.schedule,en)}}</span>
         <div class="relative" @click.stop @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (menu=undefined)">
           <button class="icon" :disabled="disabled" :aria-label="r.name+' '+(en?'actions':'操作')" @click="menu=menu===i?undefined:i"><EllipsisOutlined /></button>
           <div class="pop" v-if="menu===i"><button @click="open(i)">{{en?'Edit':'编辑'}}</button>
-            <button class="remove" :disabled="lanes.length===1" :data-testid="'stress-scenario-remove-'+i" @click="remove(i)">{{local('remove')}}</button></div>
+            <button class="remove" :disabled="!canRemove(i)" :data-testid="'stress-scenario-remove-'+i" @click="remove(i)">{{local('remove')}}</button></div>
         </div>
       </div>
     </div>
@@ -155,7 +184,7 @@ watch(() => !!edit.value || missing.value || (rows.value.length>0 && invalid.val
     </template>
     <p v-if="missing" role="alert">{{t('testAssets.targetMissing')}}</p>
     <p v-if="rows.length && invalid" role="alert">{{local('invalid')}}</p>
-    <StressTimeline v-if="separate" :rows="lanes" />
+    <StressTimeline v-if="separate && !phases" :rows="lanes" />
     <StressSceneDrawer v-if="edit" :row="edit.row" :index="edit.index" :plan="plan" :disabled="disabled" :targets="targets" @apply="apply" @close="edit=undefined" />
   </div>
 </template>
@@ -179,6 +208,12 @@ details{grid-column:2/-1}summary{cursor:pointer;color:var(--text-muted);font-siz
 .timeline{margin-top:14px}
 .entry .pop{z-index:5}
 .tr .scene-title{font-weight:500}
+.phased .entry{padding-block:9px}
+.phased b,.variable{display:block;overflow:hidden;text-overflow:ellipsis}
+.phased b{color:var(--accent);font-weight:600;font-size:13px;margin-bottom:3px}
+.variable{font-size:13px;color:var(--text-muted);margin-top:3px}
+.phased .entry>span:nth-child(5){white-space:normal;overflow-wrap:anywhere}
 .pop{background:var(--control-bg)}
+.pop.phase-help{left:-48px;right:auto;width:min(280px,48vw);white-space:normal;line-height:1.6;font-size:13px}
 @media(max-width:990px){.tr{grid-template-columns:1fr 1fr 1fr 28px}.tr>span:nth-child(4),.tr>span:nth-child(5){grid-row:2;color:var(--text-muted)}.tr>.relative{grid-area:1/4}.weighted{grid-template-columns:1fr 1.2fr 60px 65px}.weighted .remove{grid-column:1}}
 </style>

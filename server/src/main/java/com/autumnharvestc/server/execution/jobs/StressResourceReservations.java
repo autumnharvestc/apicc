@@ -34,9 +34,21 @@ public class StressResourceReservations {
             var scenarios=plan.path("scenarios");
             int iterations=plan.has("scenarios")?scenarios.size():1;
             if(plan.has("partition") || iterations<1 || iterations>16) mismatch();
-            for(var row:scenarios) if(row.has("schedule") || row.path("weight").asInt()!=1) mismatch();
-            if((plan.has("gracefulStopMs") && plan.path("gracefulStopMs").asLong()<=0) || workers!=1 || vus!=1 || !plan.path("load").path("kind").asText().equals("constant-vus")
-                || plan.path("load").path("vus").asLong()!=1 || end.path("maxIterations").asLong()!=iterations || end.has("durationMs")
+            boolean phased = scenarios.at("/0/keyFlow").isObject();
+            int created = 0;
+            for (var row : scenarios) if ("publish".equals(row.at("/keyFlow/action").asText())) created++;
+            for (var row : scenarios) {
+                if (row.path("weight").asInt() != 1 || row.has("schedule") != phased) mismatch();
+                if (!phased) continue;
+                var lane = row.path("schedule");
+                long limit = "consume".equals(row.at("/keyFlow/action").asText()) ? created : 1;
+                if (lane.path("maxVus").asInt() != 1 || lane.path("delayMs").asLong() != 0 ||
+                    !"constant-vus".equals(lane.at("/load/kind").asText()) || lane.at("/load/vus").asInt() != 1 ||
+                    lane.at("/termination/maxIterations").asLong() != limit || lane.path("termination").has("durationMs")) mismatch();
+            }
+            int trialVus = phased ? iterations : 1;
+            if((plan.has("gracefulStopMs") && plan.path("gracefulStopMs").asLong()<=0) || workers!=1 || vus!=trialVus || !plan.path("load").path("kind").asText().equals("constant-vus")
+                || plan.path("load").path("vus").asLong()!=trialVus || (phased ? end.has("maxIterations") : end.path("maxIterations").asLong()!=iterations) || end.has("durationMs")
                 || plan.path("warmupMs").asLong()!=0 || plan.path("pacingMs").asLong()!=0 || plan.path("thinkTimeMs").asLong()!=0
                 || plan.has("thresholds") || plan.has("stopPolicy")) mismatch();
         }

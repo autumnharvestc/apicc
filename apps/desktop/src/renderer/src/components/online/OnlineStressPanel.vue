@@ -335,7 +335,7 @@ async function run() {
         </div>
         <p v-if="errorText && !open" :role="cancelled ? 'status' : 'alert'" :class="cancelled ? 'muted' : 'field-error'">{{ errorText }}</p>
         <div v-if="!open&&preview?.checked" class="status-note" role="status">
-          <StressPreflight check-only :result="preview.checked" :checking="false" :disabled="blocked" :trial="false" :workflows="project?.workflows" @check="preview.checkPlan()"/>
+          <StressPreflight check-only :phased="!!plan.scenarios?.[0]?.keyFlow" :result="preview.checked" :checking="false" :disabled="blocked" :trial="false" :workflows="project?.workflows" @check="preview.checkPlan()"/>
         </div>
         </div>
         <footer class="run-controls">

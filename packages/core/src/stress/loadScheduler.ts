@@ -8,6 +8,7 @@ import { advanceLoadWindow, loadWindows, scenarioWindows, segments, type LoadWin
 
 import { createStopMonitor } from "./stopPolicy.js";
 import { createStressActivity } from "./activity.js";
+import { createKeyPool } from "./keyPool.js";
 import { createRowAllocator } from "./dataAllocation.js";
 
 interface Vu { id: string; session: StressVuSession; busy: boolean; readyAt: number; stage: string | null; reports: Set<string> }
@@ -22,6 +23,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
   const completeness: StressCompleteness = { execution: { complete: true, reasons: [] }, metrics: { complete: true, reasons: [] }, load: { complete: true, reasons: [] } };
   let measurementStart: number | null = null, launchEnd: number | null = null, measurementEnd: number | null = null;
   let launchStopReason: "duration" | "iteration-budget" | "data-exhausted" | undefined;
+  const keyPool = schedule.keyFlows ? createKeyPool() : undefined;
   const allocator = deps.execution?.allocation && createRowAllocator(deps.execution.allocation);
   let activity: ReturnType<typeof createStressActivity> | undefined;
   let monitor: ReturnType<typeof createStopMonitor> | undefined;
@@ -113,9 +115,12 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
       mark("load", "data-exhausted");
       return false;
     }
+    const keyBinding = window.keyFlow && keyPool?.claim(window.keyFlow);
+    if (window.keyFlow && !keyBinding) return "blocked";
     iterationNumber++;
     const began = timestamp ?? now(), sourcePhase = phase; vu.busy = true; vu.stage = stageId;
     const ctx: StressIterationContext = { runId: deps.runId, vuId: vu.id, iterationId, stageId, phase: sourcePhase, scheduledOffsetMs: scheduled - runStart,
+      ...(keyBinding && { keyBinding }),
       ...(allocatedRow !== undefined && { allocatedRow }),
       signal: controller.signal, admissionSignal, observation,
       observe: (event) => observe({ ...event, stageId, vuId: vu.id, iterationId }) };
@@ -126,23 +131,28 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     }
     observe({ kind: "iteration", ...observation(), stageId, vuId: vu.id, iterationId, started: 1, passed: 0, failed: 0, aborted: 0, dropped: 0, durationMs: null, startDelayMs: Math.max(0, began - scheduled) });
     let task!: Promise<void>;
+    let settled = false;
     task = (async () => {
       try {
-        const result = await vu.session.execute(ctx);
-        const state = result.state;
+        // Register the promise before a synchronous worker error can reach finally.
+        const result = await Promise.resolve().then(() => vu.session.execute(ctx));
+        const state = keyBinding ? keyPool!.settle(keyBinding, controller.signal.aborted
+          ? { state: "aborted", durationMs: result.durationMs } : result) : result.state;
+        settled = true;
         observe({ kind: "iteration", ...observation(), stageId, vuId: vu.id, iterationId, started: 0, passed: state === "passed" ? 1 : 0, failed: state === "failed" ? 1 : 0, aborted: state === "aborted" ? 1 : 0, dropped: 0, durationMs: result.durationMs, startDelayMs: null });
         if (sourcePhase === "measurement" && state !== "aborted") {
           completed++;
           if (phase === "measurement") monitor?.complete(state === "failed", result.durationMs);
         }
       } catch {
+        if (!settled && keyBinding) keyPool!.settle(keyBinding, { state: "aborted", durationMs: 0 });
         observe({ kind: "iteration", ...observation(), stageId, vuId: vu.id, iterationId, started: 0, passed: 0, failed: 0, aborted: 1, dropped: 0, durationMs: Math.max(0, now() - began), startDelayMs: null });
         if (!controller.signal.aborted) fail();
       } finally {
         if (sourcePhase === "measurement" && observation().phase === "measurement") measurementCoverageEnds.set(stageId, Math.max(measurementCoverageEnds.get(stageId) ?? 0, offset()));
         vu.readyAt = now() + Math.max(schedule.thinkTimeMs, schedule.pacingMs - (now() - began), 0); vu.busy = false; active.delete(task);
         if (window.activity && !window.stop) window.activity.vus(Math.min(now(), window.end) - window.begin, --window.active);
-        if (window.stop && controller.signal.aborted) window.stop.reason = stopReason;
+        if (window.stop && !window.poolEmpty && controller.signal.aborted) window.stop.reason = stopReason;
         activity?.vus(offset(), active.size);
         changed();
       }
@@ -159,6 +169,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     changePhase(warmup ? "warmup" : "measurement");
     const begin = now(), duration = warmup ? schedule.warmupMs : schedule.durationMs ?? Infinity, end = begin + duration;
     const loads = loadWindows(schedule, vus, begin, warmup);
+    let keyPhase = 1, barrierDeadline = Infinity, nextBorrower = 0;
     if (!warmup && schedule.scenarioSchedules) measured = loads;
     const admissionController = new AbortController();
     const onAbort = () => admissionController.abort(); controller.signal.addEventListener("abort", onAbort, { once: true });
@@ -197,9 +208,20 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
         }
         let next = end;
         let open = false;
-        for (const window of loads) {
-          if (window.stop) continue;
+        // Resume after the last borrower. A single circulating key must not starve
+        // the other windows in its phase when all are ready at the same time.
+        const firstWindow = nextBorrower;
+        for (let n = 0; n < loads.length; n++) {
+          const index = (firstWindow + n) % loads.length;
+          const window = loads[index]!;
+          if (window.stop || (window.keyFlow && window.keyFlow.phase !== keyPhase)) continue;
           const at = schedule.scenarioSchedules ? now() : current;
+          if (window.keyFlow && keyPool?.empty(window.keyFlow)) {
+            window.poolEmpty = true;
+            closeWindow(window, "iteration-budget", at);
+            stopReason = "iteration-budget";
+            continue;
+          }
           // A stage belongs to its scenario. The shared phase timeline must not
           // conflate unrelated stages with the same ID or multiply its key budget.
           const stage = (id: string | null) => warmup || schedule.scenarioSchedules ? null : id;
@@ -208,6 +230,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
               if (controller.signal.aborted || fatal) return false;
               const launched = launch(window, vu, due, stage(stageId), admissionController.signal, expiresAt);
               if (launched !== true) return launched;
+              if (window.keyFlow?.action === "borrow") nextBorrower = (index + 1) % loads.length;
               if (!warmup) {
                 planned++;
                 if (window.arrival) plannedArrivals++;
@@ -224,7 +247,11 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
               observe({ kind: "iteration", ...stamp, stageId: stage(stageId), started: 0, passed: 0, failed: 0, aborted: 0, dropped: count, durationMs: null, startDelayMs: null });
             });
           if (controller.signal.aborted || fatal || launchStopReason === "data-exhausted") break dispatch;
-          if (wakeAt === null || at >= window.end || window.budget <= 0) {
+          if (window.keyFlow && keyPool?.empty(window.keyFlow) && window.budget > 0 && at < window.end) {
+            window.poolEmpty = true;
+            closeWindow(window, "iteration-budget", now());
+            stopReason = "iteration-budget";
+          } else if (wakeAt === null || at >= window.end || window.budget <= 0) {
             const reason = wakeAt !== null && at < window.end && window.budget <= 0 ? "iteration-budget" : "duration";
             closeWindow(window, reason, now());
             if (!warmup) stopReason = reason;
@@ -232,6 +259,27 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
             open = true;
             next = Math.min(next, wakeAt);
           }
+        }
+        if (!open && keyPool && loads.some(w => w.keyFlow!.phase > keyPhase)) {
+          // No subsequent phase may use a key until every prior worker has settled.
+          if (active.size) {
+            if (!Number.isFinite(barrierDeadline)) barrierDeadline = now() + schedule.gracefulStopMs;
+            if (now() >= barrierDeadline) {
+              mark("execution", "drain-timeout"); stopReason = "drain-timeout"; fatal = true;
+              controller.abort(); break;
+            }
+            await wait(Math.min(barrierDeadline, monitor?.deadline ?? Infinity));
+          } else {
+            barrierDeadline = Infinity;
+            keyPhase++;
+            const elapsed = now() - begin;
+            for (const w of loads) if (w.keyFlow!.phase === keyPhase) {
+              w.delay += elapsed;
+              w.begin = begin + w.delay;
+              w.end = w.begin + w.duration;
+            }
+          }
+          continue;
         }
         if (!open) break;
         await wait(monitor ? Math.min(next, monitor.deadline) : next);
@@ -341,7 +389,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     w.phase === "measurement" || w.phase === "drain" ? { ...w, endOffsetMs: Math.min(w.endOffsetMs, cutoff) } : w);
   const summary = deps.metrics.finish({ scenarioWindows: scenarioWindows(schedule, measured, stopReason), activity: activity?.snapshot(), startedAt: measurementStart === null ? runWall : runWall + measurementStart, finishedAt: measurementEnd === null ? runWall + (cutoff ?? offset()) : runWall + measurementEnd,
     measurementStartOffsetMs: measurementStart, measurementEndOffsetMs: measurementEnd, stopReason, plannedIterations: planned, lifecycle, completeness, phaseWindows, thresholds: deps.execution?.thresholds, timelineUncertaintyMs: deps.timelineUncertaintyMs?.(),
-    load: { ...activity?.total, stopReason, ...(allocator && { dataAllocation: allocator.summary }),
+    load: { ...activity?.total, stopReason, ...(keyPool && { keyPool: keyPool.summary() }), ...(allocator && { dataAllocation: allocator.summary }),
       ...(protection ? { protection } : {}), ...(launchStopReason ? { launchStopReason } : {}), plannedDurationMs: schedule.durationMs, measurementDurationMs, drainDurationMs, policyLimitedMs: Math.max(0, policyWaitEnd - policyWaitBase), saturated: completeness.load.reasons.includes("resource-saturated"), maxVus: schedule.maxVus,
       maxRequestConcurrency: schedule.effective.maxRequestConcurrency, requestedMaxRequestConcurrency: schedule.requested.maxRequestConcurrency, requestedMaxRps: schedule.requested.maxRps, effectiveMaxRps: schedule.effective.maxRps,
       ...(arrival ? { targetArrivalRate: { availability: "available" as const, value: schedule.durationMs ? areaAt(parts, schedule.durationMs) / (schedule.durationMs / 1000) : initial }, actualStartRate: measurementDurationMs > 0 ? { availability: "available" as const, value: started * 1000 / measurementDurationMs } : { availability: "unavailable" as const, reason: "no-data" as const } } : {}) } });

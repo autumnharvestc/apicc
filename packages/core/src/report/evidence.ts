@@ -25,7 +25,7 @@ export function createEvidenceBudget(limits: Partial<Omit<EvidenceBudget, "remai
   for (const value of Object.values(budget)) if (!Number.isSafeInteger(value) || value < 1) throw new TypeError("Invalid evidence budget");
   return { ...budget, remaining: budget.reportBytes };
 }
-export interface ExecutionEvidenceInput { execution: CaseExecutionResult; identity: EvidenceIdentity; mode?: "none" | "failures" | "all" }
+export interface ExecutionEvidenceInput { execution: CaseExecutionResult; identity: EvidenceIdentity; mode?: "none" | "failures" | "all"; omitBusiness?: boolean }
 function identityDto(input: EvidenceIdentity): EvidenceIdentity {
   const { projectId, definitionRevision, suiteRunId, entryId, suiteRow, rowIndex, nodeId, workflowId, environmentId, dataDigest, datasetId, stressRunId, vuId, iterationId, stageId } = input;
   const locator = input.locator && { collectionId: input.locator.collectionId, folderIds: [...input.locator.folderIds], apiId: input.locator.apiId, caseId: input.locator.caseId, scope: input.locator.scope };
@@ -119,8 +119,8 @@ export function projectExecutionEvidence(input: ExecutionEvidenceInput, boundary
   // Charge framing/field names conservatively as well as every preview's UTF-8 bytes.
   const preview = (value: unknown, limit = budget.valueBytes, business = true): EvidencePreview => {
     const serialized = typeof value === "string" ? value : JSON.stringify(value) ?? "unavailable";
-    const omittedBusiness = cookiesUnavailable && business;
-    const safe = omittedBusiness ? UNRELIABLE_COOKIE_TEXT : business ? boundary.redactText(serialized) : serialized;
+    const omittedBusiness = (cookiesUnavailable || input.omitBusiness) && business;
+    const safe = omittedBusiness ? input.omitBusiness ? "[REDACTED]" : UNRELIABLE_COOKIE_TEXT : business ? boundary.redactText(serialized) : serialized;
     const allowance = Math.max(0, Math.min(limit, remaining - 128, budget.remaining - 128));
     let text = ""; let bytes = 0; let contentBytes = 0;
     for (const char of safe) { const size = Buffer.byteLength(JSON.stringify(char)) - 2; const contentSize = Buffer.byteLength(char); if (bytes + size > allowance || contentBytes + contentSize > limit) break; text += char; bytes += size; contentBytes += contentSize; }
@@ -146,7 +146,7 @@ export function projectExecutionEvidence(input: ExecutionEvidenceInput, boundary
     if (cookies?.length) headers["set-cookie"] = cookies.map(([name, value]) => projectResponseHeader(name, value, boundary));
     result.response = { status: raw.response.status, headers: preview(headers),
       body: raw.response.textAvailable === false ? { text: "unavailable", truncated: false, omitted: true } : preview(raw.response.bodyText, budget.bodyBytes) };
-    if (raw.response.textAvailable === false || cookiesUnavailable) result.bodyUnavailable = true;
+    if (raw.response.textAvailable === false || cookiesUnavailable || input.omitBusiness) result.bodyUnavailable = true;
   }
   else result.bodyUnavailable = true;
   // Public selector enums are protocol metadata; all dynamic selector strings (including
@@ -362,7 +362,7 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     }
   };
   addMarkers(markers);
-  type Record = { execution: CaseExecutionResult; identity: EvidenceIdentity };
+  type Record = { execution: CaseExecutionResult; identity: EvidenceIdentity; omitBusiness?: boolean };
   const records: Record[] = [];
   const byIdentity = new Map<string, Record[]>();
   /** A host can narrow an externally supplied collector, never relax its existing limits. */
@@ -399,14 +399,16 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     // but explicitly omit business text rather than guessing or returning unsafe partial details.
     return cookiesUnavailable ? { ...safe, businessUnavailable: true, redactText: (value: string) => value ? UNRELIABLE_COOKIE_TEXT : value } : safe;
   };
-  const observe = (execution: CaseExecutionResult, context: Partial<EvidenceIdentity> = {}): void => {
+  const observe = (execution: CaseExecutionResult, context: Partial<EvidenceIdentity> = {}, omitBusiness = false): void => {
     if (unreliableResponseCookies(execution)) {
       cookiesUnavailable = true;
       if (options.privateMarkers) { markerFailure = "unavailable Set-Cookie boundaries"; sensitive.clear(); assertMarkersComplete(); }
     }
     addMarkers(executionMarkers(execution));
     if (options.maxSamples !== undefined && (execution.outcome.passed || records.length >= options.maxSamples)) return;
-    const record = { execution, identity: identityFor(execution.outcome, context) };
+    // Pool keys can occur in any preview, even before a workflow resolves its output.
+    // Keep failure facts without accumulating every unique key as a global redaction marker.
+    const record = { execution, identity: identityFor(execution.outcome, context), omitBusiness };
     records.push(record);
     const key = keyFor(execution.outcome, record.identity); const bucket = byIdentity.get(key);
     if (bucket) bucket.push(record); else byIdentity.set(key, [record]);

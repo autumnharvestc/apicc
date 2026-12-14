@@ -3,7 +3,8 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { StressPlan, StressTarget } from "@apicc/core";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
-import { independent, modeChange } from "../execution/scenarioLoad.js";
+import { copy, independent, modeChange, phased, setLanes, type Lane } from "../execution/scenarioLoad.js";
+import StressPhaseSetup from "./StressPhaseSetup.vue";
 import StressOverlay from "./StressOverlay.vue";
 import StressLoadEditor from "./StressLoadEditor.vue";
 import StressScenarioEditor from "./StressScenarioEditor.vue";
@@ -28,17 +29,33 @@ const { t, locale } = useI18n();
 const en=computed(()=>locale.value.startsWith("en"));
 const settings=computed(()=> props.pane == null ? undefined : props.pane==='settings');
 const separate=computed(()=>independent(props.plan));
-const switching=ref(false);
+const modes = ["weighted", "independent", "phased"] as const;
+type Mode = typeof modes[number];
+const mode=computed<Mode>(()=>phased(props.plan) ? "phased" : separate.value ? "independent" : "weighted");
+const switching=ref<Mode>();
 const mapped=computed(()=>[props.plan.lifecycle?.setup,props.plan.lifecycle?.vuSetup].some(step=>Object.keys(step?.outputs??{}).length));
-function switchMode(confirmed=false){
+function switchMode(next:Mode){
   if(props.disabled || unfinished.value || scenarioInvalid.value || pendingTarget.value)return;
-  if(!confirmed && (props.plan.scenarios || props.plan.dataPolicy)){switching.value=true;return;}
-  const updated=modeChange(props.plan,props.targets);
+  if(next==="phased" || props.plan.scenarios || props.plan.dataPolicy){switching.value=next;return;}
+  applyMode(modeChange(props.plan,props.targets));
+}
+function confirmMode(){
+  if(mode.value==='phased' && switching.value==="independent"){
+    const next = copy(props.plan);
+    const lanes = next.scenarios as Lane[];
+    lanes.forEach(row=>delete row.keyFlow);
+    setLanes(next,lanes);
+    applyMode(next);
+  } else applyMode(modeChange(props.plan,props.targets));
+}
+function applyMode(updated:StressPlan) {
+  if(props.disabled || editingInvalid.value)return;
   if(!updated.scenarios)delete props.plan.scenarios;
   if(!updated.dataPolicy)delete props.plan.dataPolicy;
+  if(!updated.dataAllocation)delete props.plan.dataAllocation;
   Object.assign(props.plan,updated);
   previous.value=undefined;
-  switching.value=false;
+  switching.value=undefined;
 }
 const { t: local } = useI18n({ useScope: "local", messages: stressLoadMessages });
 const prefix = computed(() => props.online ? "online-stress-" : "stress-plan-");
@@ -56,7 +73,7 @@ const scenarioInvalid = ref(false);
 const allocationInvalid = ref(false);
 const editingInvalid = computed(() => unfinished.value || !!pendingTarget.value || scenarioInvalid.value);
 watch(editingInvalid, value => emit("editing-invalid", value), { immediate: true });
-watch(() => editorValid.value && !pendingTarget.value && !scenarioInvalid.value && !allocationInvalid.value, value => emit("valid", value), { immediate: true });
+watch(() => editorValid.value && !pendingTarget.value && !scenarioInvalid.value && (mode.value==="phased" || !allocationInvalid.value), value => emit("valid", value), { immediate: true });
 function selectTarget(key: string) {
   const choice = props.targets?.find(item => stressKey(item.target) === key);
   if (!choice || props.disabled || unfinished.value) return;
@@ -80,7 +97,7 @@ function undoTarget() {
   previous.value = undefined;
 }
 watch(() => props.plan, plan => {
-  switching.value=false;
+  switching.value=undefined;
   expanded.value = plan.load.kind === "stages";
   pendingKey.value = "";
   previous.value = undefined;
@@ -95,9 +112,9 @@ watch(() => props.plan.load.kind, kind => { if (kind === "stages") expanded.valu
   <section class="config">
     <div v-show="!settings" class="fields">
       <div v-if="targets" class="mode">{{ en?'Load mode':'负载模式' }}
-        <div class="switcher"><button v-for="value in [false,true]" :key="String(value)" :aria-pressed="separate===value"
-          :data-testid="value?'stress-mode-independent':'stress-mode-weighted'" :disabled="disabled||unfinished||editingInvalid||mapped"
-          @click="separate!==value && switchMode()">{{ value?(en?'Independent':'独立负载'):(en?'Weighted':'按权重分配') }}</button></div>
+        <div class="switcher"><button v-for="(value,i) in modes" :key="value" :aria-pressed="mode===value"
+          :data-testid="'stress-mode-'+value" :disabled="disabled||unfinished||editingInvalid||mapped"
+          @click="mode!==value && switchMode(value)">{{ (en?['Weighted','Independent','Phased']:['按权重分配','独立负载','分阶段'])[i] }}</button></div>
       </div>
       <label>{{ t("projectWorkbench.planEnvironment") }}
         <select :value="plan.environmentId ?? ''" :disabled="disabled" :data-testid="prefix + 'environment'" @change="emit('environment', ($event.target as HTMLSelectElement).value)">
@@ -116,11 +133,14 @@ watch(() => props.plan.load.kind, kind => { if (kind === "stages") expanded.valu
     </div>
     <button v-else-if="previous && !inputNames.length" class="undo" type="button" data-testid="stress-target-undo" :disabled="disabled || editingInvalid" @click="undoTarget">{{ local('undo') }}</button>
     <p v-if="targetMissing" role="alert">{{ t("testAssets.targetMissing") }}</p>
-    <StressOverlay v-if="switching" :title="en?'Switch load mode':'切换负载模式'" @close="switching=false">
-      {{ separate ? (en?'Use the first load for all targets, remove delays and reset weights.':'将使用首个场景的负载作为共享负载，移除启动延迟，权重重置为 1。') :
+    <StressPhaseSetup v-if="switching==='phased' && targets" :plan="plan" :targets="targets" :disabled="disabled" @close="switching=undefined" @apply="applyMode" />
+    <StressOverlay v-else-if="switching" :title="en?'Switch load mode':'切换负载模式'" @close="switching=undefined">
+      <p v-if="mode==='phased'">{{en?'This removes phase ordering and key bindings. Targets may run concurrently without a key.':'将移除阶段顺序和 Key 绑定，目标可能同时执行且不再注入 Key。'}}</p>
+      <template v-if="mode!=='phased' || switching==='weighted'">{{ separate ? (en?'Use the first load for all targets, remove delays and reset weights.':'将使用首个场景的负载作为共享负载，移除启动延迟，权重重置为 1。') :
         (en?'Only the first scenario keeps the shared load. Others start at 1 VU each. Weights are reset.':'首个场景沿用原负载，其他场景各从 1 VU 开始，原权重将重置。') }}
+      </template>
       <p v-if="plan.dataPolicy">{{local('changePolicy')}}</p>
-      <template #actions><button @click="switching=false">{{local('cancel')}}</button><button class="primary" @click="switchMode(true)">{{local('apply')}}</button></template>
+      <template #actions><button data-testid="stress-mode-cancel" @click="switching=undefined">{{local('cancel')}}</button><button class="primary" data-testid="stress-mode-apply" :disabled="disabled" @click="confirmMode">{{local('apply')}}</button></template>
     </StressOverlay>
     <StressScenarioEditor v-if="targets" v-show="!settings" :plan="plan" :targets="targets" :disabled="disabled || !!pendingTarget" :locked="unfinished"
       @create="emit('create',$event)" @invalid="scenarioInvalid = $event">
@@ -134,7 +154,8 @@ watch(() => props.plan.load.kind, kind => { if (kind === "stages") expanded.valu
       </template>
     </StressScenarioEditor>
     <button v-if="settings==null" class="advanced" type="button" :aria-expanded="expanded" :data-testid="prefix + 'advanced'" @click="expanded = !expanded">{{ t("testAssets.loadSettings") }} {{ expanded ? "▴" : "▾" }}</button>
-    <div v-show="settings!==false"><StressDataAllocation :plan="plan" :targets="targets" :disabled="disabled || !!pendingTarget" :prefix="prefix" @invalid="allocationInvalid = $event" /></div>
+    <div v-show="settings!==false" v-if="mode!=='phased'"><StressDataAllocation :plan="plan" :targets="targets" :disabled="disabled || !!pendingTarget" :prefix="prefix" @invalid="allocationInvalid = $event" /></div>
+    <small v-else-if="settings">{{en?'Phased runs use one agent with no warmup or static data allocation.':'分阶段仅支持单机执行，已关闭预热和静态数据分配。'}}</small>
     <p v-if="environmentMissing || (!plan.environmentId && environmentId && !envs.some(env => env.id === environmentId))" role="alert">{{ t("environmentShortcut.unavailable") }}</p>
     <StressLoadEditor :key="String(separate)" compact :settings="!!settings" :expanded="settings ?? expanded" :plan="plan" :new-plan="newPlan" :vu-limit="vuLimit" :disabled="disabled || !!pendingTarget"
       :workflows="workflows" :envs="envs" @valid="editorValid = $event" @editing-invalid="unfinished = $event" />
@@ -148,8 +169,9 @@ header { display: flex; flex-wrap: wrap; align-items: center; justify-content: s
 .target-change { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; background: var(--warn-weak); border-radius: var(--radius-sm); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 .undo { align-self: start; }
 .fields,.mode,.fields label{display:flex;align-items:center;gap:12px;min-width:0;color:var(--text-muted);white-space:nowrap;font-size:14px;flex-wrap:wrap}
-.fields{justify-content:space-between;margin:2px 0 6px}.fields label{flex:0 1 46%;flex-wrap:nowrap}
-.mode .switcher button{min-width:102px}
+.fields{justify-content:space-between;margin:2px 0 6px}.fields label{flex:1 1 185px;max-width:46%;flex-wrap:nowrap}
+.mode .switcher button{min-width:82px}
+small{color:var(--text-muted);font-size:13px}
 .advanced{align-self:start}
 select { color: var(--text); background: var(--control-bg); min-width: 0; width: 100%; border-radius: var(--radius-sm); border: 1px solid var(--border); height: 30px; padding: 0 8px; }
 p { margin: 0; color: var(--fail); font-size: var(--font-size-sm); }

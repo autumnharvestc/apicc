@@ -66,6 +66,8 @@ export interface CaseExecutionInput {
   prepared?: PreparedCaseExecution;
   extractionState?: ExtractionRuntimeState;
   row?: Record<string, string>;
+  /** A scheduler-owned input applies only to this execution, above row and parameter values. */
+  readonlyInput?: { name: string; value: string };
   rowIndex: number;
   isDataDriven: boolean;
   resolver: VariableResolver;
@@ -289,13 +291,14 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
   const extractionState = input.extractionState ?? createExtractionRuntimeState();
   const prepared = input.prepared ?? prepareCaseExecution(testCase, input.assetContext, asset.contract.id, deps.resolveAssert);
   const scriptWrites = new Map<string, string>();
-  const restoreVariables = () => {
+  const restoreVariables = (includeLease = true) => {
     resolver.clearRuntime();
     for (const [key, value] of persisted) resolver.setRuntime(key, value);
     for (const [key, value] of Object.entries(extractionVariables(extractionState))) resolver.setRuntime(key, value);
     for (const [key, value] of Object.entries(testCase.parameters)) resolver.setRuntime(key, value);
     for (const [key, value] of Object.entries(input.row ?? {})) resolver.setRuntime(key, value);
     for (const [key, value] of scriptWrites) resolver.setRuntime(key, value);
+    if (includeLease && input.readonlyInput) resolver.setRuntime(input.readonlyInput.name, input.readonlyInput.value);
   };
   const effectiveRequest = getEffectiveCaseRequest(asset, testCase);
   const signal = deps.timeouts?.signal;
@@ -316,6 +319,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     variables: {
       get: (name) => resolver.get(name),
       set: (name, value) => {
+        if (input.readonlyInput?.name === name) throw invalidRequest("本次迭代分配的 Key 变量只读");
         persisted.set(name, value); persistedSnapshot[name] = value; resolver.setRuntime(name, value);
         scriptWrites.set(name, value); extractionState.bindings.delete(name);
         refreshRequest?.();
@@ -399,6 +403,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
         ...(deps.httpSession === undefined ? {} : { session: deps.httpSession }),
         ...(deps.observeHttp === undefined ? {} : { observe: deps.observeHttp }),
         beforeRedirect: async (nextRequest) => {
+          if (input.readonlyInput) throw invalidRequest("Key 操作不允许重定向");
           validateExecutableRequest(nextRequest);
           if (nextRequest.auth.kind !== "none") {
             const auth = deps.resolveAuth(nextRequest.auth.kind);
@@ -423,6 +428,42 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
       const auth = deps.resolveAuth(runtimeAuth.kind);
       if (!auth || auth.type !== runtimeAuth.kind) throw invalidRequest(`无可用认证提供方: ${runtimeAuth.kind}`);
       auth.apply(request, runtimeAuth);
+    }
+    let verifyBinding: ((actual: ExecutableRequest) => void) | undefined;
+    if (input.readonlyInput) {
+      // Compare the actual key-bearing fields with a second materialization. This
+      // catches indirect host templates, shadowed parameters and URL rewrites
+      // before the gate can record an origin or a transport can issue the write.
+      const { name, value } = input.readonlyInput;
+      // Use a safe decimal integer so unquoted GraphQL variables remain valid JSON.
+      const random = crypto.getRandomValues(new Uint32Array(2));
+      const marker = "1" + Array.from(random, n => String(n % 10000000).padStart(7, "0")).join("");
+      resolver.setRuntime(name, marker);
+      let probe: ExecutableRequest;
+      try { probe = materialize(); } finally { resolver.setRuntime(name, value); }
+      const address = new URL(probe.url);
+      const original = materialized;
+      if (probe.protocol !== "http" || original.protocol !== "http" ||
+          address.origin.includes(marker) || address.username.includes(marker) || address.password.includes(marker))
+        throw invalidRequest("Key 绑定不能改变授权目标");
+      const urlBound = (address.pathname + address.search).includes(marker);
+      const queryBound = probe.query.some(pair => pair.enabled !== false && pair.value.includes(marker));
+      const bodyBound = JSON.stringify(probe.body)?.includes(marker);
+      if (!urlBound && !queryBound && !bodyBound) throw invalidRequest("请求未使用分配的 Key");
+      verifyBinding = actual => {
+        if (actual.protocol !== "http" || new URL(actual.url).origin !== address.origin || actual.method !== original.method)
+          throw invalidRequest("Key 绑定不能改变请求方法或授权目标");
+        // Auth may append a query credential, but must not replace or shadow a Key.
+        // A body-only binding still belongs to the configured endpoint.
+        const expected = original.query;
+        const appended = actual.query.slice(expected.length);
+        if (actual.url !== original.url || JSON.stringify(actual.query.slice(0, expected.length)) !== JSON.stringify(expected) ||
+            appended.some(item => expected.some(p => p.key === item.key) || address.searchParams.has(item.key)))
+          throw invalidRequest("Key 绑定地址或参数在发送前被改写");
+        if (bodyBound && JSON.stringify(actual.body) !== JSON.stringify(original.body))
+          throw invalidRequest("Key 绑定请求体在发送前被改写");
+      };
+      verifyBinding(request);
     }
     const sdkClient = deps.resolveSdkProtocol?.(request);
     if (!sdkClient) {
@@ -476,6 +517,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
       const checkedTransport: ProtocolClient = { name: transport.name, canHandle: next => transport.canHandle(next), async execute(next, options) {
         request = next;
         validateExecutableRequest(next);
+        verifyBinding?.(next);
         if (deps.beforeSend) await deps.beforeSend(next);
         validateExecutableRequest(next);
         if (next.protocol !== "http" && input.network?.requiresHttpAdapter) throw invalidRequest("所选网络配置仅支持 HTTP 协议请求");
@@ -542,7 +584,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     failureKind = "config";
     error = "声明式断言配置无效";
   }
-  if (error === undefined && response && response.status >= 400 && request.protocol !== "soap") {
+  if (error === undefined && response && (input.readonlyInput ? response.status < 200 || response.status >= 300 : response.status >= 400 && request.protocol !== "soap")) {
     error = `HTTP 响应失败: ${response.status}`;
     failureKind = "http";
   }
@@ -572,5 +614,6 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     outcome.failureKind ??= "config";
     failureKind ??= outcome.failureKind;
   }
+  if (input.readonlyInput) restoreVariables(false);
   return { outcome, assertionOutcomes, extractionOutcomes, extractionsCommitted, request, response, requestTimeMs, scriptTimeMs, iterationTimeMs, requestStarted, requestCompleted, failureKind };
 }

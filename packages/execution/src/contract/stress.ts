@@ -19,10 +19,19 @@ export const StressRunConfigSchema = z.object({ trial: z.literal(true).optional(
 export type StressRunConfig = z.infer<typeof StressRunConfigSchema>;
 /** Trial is an execution intent. Never use its label to disguise an unrestricted plan. */
 export function validStressTrial(plan: z.infer<typeof StressPlanSchema>, workers: number): boolean {
-  return workers === 1 && plan.gracefulStopMs > 0 && plan.load.kind === "constant-vus" && plan.load.vus === 1 && plan.maxVus === 1
-    && !plan.partition && !plan.scenarios?.some(row => row.weight !== 1 || row.schedule)
-    && plan.termination.maxIterations === (plan.scenarios?.length ?? 1) && plan.termination.durationMs === undefined
-    && !plan.warmupMs && !plan.thinkTimeMs && !plan.pacingMs && !plan.thresholds && !plan.stopPolicy;
+  if (workers !== 1 || !(plan.gracefulStopMs > 0) || plan.load.kind !== "constant-vus" || plan.partition ||
+      plan.warmupMs || plan.thinkTimeMs || plan.pacingMs || plan.thresholds || plan.stopPolicy) return false;
+  if (plan.scenarios?.[0]?.keyFlow) {
+    const created = plan.scenarios.filter(s => s.keyFlow?.action === "publish").length;
+    return plan.maxVus === plan.scenarios.length && plan.load.vus === plan.maxVus &&
+      !plan.termination.maxIterations && !plan.termination.durationMs &&
+      plan.scenarios.every(({ keyFlow, schedule: s, weight }) => keyFlow && weight === 1 && s &&
+        s.maxVus === 1 && s.delayMs === 0 && s.load.kind === "constant-vus" && s.load.vus === 1 &&
+        !s.termination.durationMs && s.termination.maxIterations === (keyFlow.action === "consume" ? created : 1));
+  }
+  return plan.load.vus === 1 && plan.maxVus === 1
+    && !plan.scenarios?.some(row => row.weight !== 1 || row.schedule)
+    && plan.termination.maxIterations === (plan.scenarios?.length ?? 1) && plan.termination.durationMs === undefined;
 }
 export interface StressReservation { jobs: number; processes: number; vus: number; requestConcurrency: number; maxRps: number; metricMemoryBytes: number; }
 export interface StressAdmission {
