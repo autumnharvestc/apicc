@@ -7,7 +7,7 @@
       "protocolVersion": 1,
       "operation": "project-report",
       "requestId": "parity",
-      "inputDigest": "9c4674e65a159c8ce447cd2350d62c0e4dbbe9f6f47070a607653c5002482f8d",
+      "inputDigest": "dc890205493cc6a081ad171d818c81aadc96df32f74d5b350af3424ba44d89e6",
       "deadlineEpochMs": 4000000000000,
       "outputBudgetBytes": 1048576,
       "payload": {
@@ -98,6 +98,7 @@
                 "workflowId": "flow<script>alert(1)</script>"
               },
               "environmentId": null,
+              "environmentFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "dataIdentity": {
                 "digest": "data",
                 "datasetIds": []
@@ -446,7 +447,7 @@
       "protocolVersion": 1,
       "operation": "project-report",
       "requestId": "parity",
-      "inputDigest": "2acfbac91c695696bda524e0ebe1837d6c644965e064426e3bfc415ff3951083",
+      "inputDigest": "2409c325f2e6955115308b6d63ed916c29dc5482a7c81d6f6d9a13a9d09c2a9a",
       "deadlineEpochMs": 4000000000000,
       "outputBudgetBytes": 1048576,
       "payload": {
@@ -537,6 +538,7 @@
                 "workflowId": "flow<script>alert(1)</script>"
               },
               "environmentId": null,
+              "environmentFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "dataIdentity": {
                 "digest": "data",
                 "datasetIds": []
@@ -886,7 +888,7 @@
       "protocolVersion": 1,
       "operation": "project-report",
       "requestId": "parity",
-      "inputDigest": "9f198331df1d0e66612e80d3e6151e91100e4154098e4ef64780ce8e13b55be4",
+      "inputDigest": "4a372f23ec49dc001f8d93a480982e0500b383fb7a251fdb9a2b3f379a6319c2",
       "deadlineEpochMs": 4000000000000,
       "outputBudgetBytes": 1048576,
       "payload": {
@@ -977,6 +979,7 @@
                 "workflowId": "flow<script>alert(1)</script>"
               },
               "environmentId": null,
+              "environmentFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "dataIdentity": {
                 "digest": "data",
                 "datasetIds": []
@@ -1325,7 +1328,7 @@
       "protocolVersion": 1,
       "operation": "project-report",
       "requestId": "parity",
-      "inputDigest": "ac12d3bce57215e09bd9a2563ded961b06c69fcfbd76186f19d7ea419111d577",
+      "inputDigest": "2add3572b06adbce276f6524a38118d09c6f50941a5f026e9458d9aa26eb7918",
       "deadlineEpochMs": 4000000000000,
       "outputBudgetBytes": 1048576,
       "payload": {
@@ -1416,6 +1419,7 @@
                 "workflowId": "flow<script>alert(1)</script>"
               },
               "environmentId": null,
+              "environmentFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "dataIdentity": {
                 "digest": "data",
                 "datasetIds": []
@@ -1764,7 +1768,7 @@
       "protocolVersion": 1,
       "operation": "project-report",
       "requestId": "parity",
-      "inputDigest": "abeb521af3a562471596b74407f05ae9160175c558a250253f54a5500e1cdcb1",
+      "inputDigest": "1da69dbf9994164fff3a988274eaeac9d15c2d135f738d6c53f7252cd0543671",
       "deadlineEpochMs": 4000000000000,
       "outputBudgetBytes": 1048576,
       "payload": {
@@ -1855,6 +1859,7 @@
                 "workflowId": "flow<script>alert(1)</script>"
               },
               "environmentId": null,
+              "environmentFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "dataIdentity": {
                 "digest": "data",
                 "datasetIds": []
@@ -2370,7 +2375,7 @@
       "protocolVersion": 1,
       "operation": "project-report",
       "requestId": "parity",
-      "inputDigest": "9c70e50438487e3f09e7e9c7eca8e060fc0aa5a8b8ad5cf48c76ca26d42b25ed",
+      "inputDigest": "32514e1ef66a3398d271a14869333d943346f6a9d5592b65a3bdda9b9339d85b",
       "deadlineEpochMs": 4000000000000,
       "outputBudgetBytes": 1048576,
       "payload": {
@@ -2461,6 +2466,7 @@
                 "workflowId": "flow<script>alert(1)</script>"
               },
               "environmentId": null,
+              "environmentFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "dataIdentity": {
                 "digest": "data",
                 "datasetIds": []
@@ -2842,7 +2848,7 @@
       "protocolVersion": 1,
       "operation": "project-report",
       "requestId": "parity",
-      "inputDigest": "7ce2663bb31cd8ae930a0d3f1c3d9e477faf480eceb77b81e5068da8140628cb",
+      "inputDigest": "b860265645e59aa5c511c6ae8a3035a02e05bb9ae44b4b79f3f6ff184f2921e0",
       "deadlineEpochMs": 4000000000000,
       "outputBudgetBytes": 1048576,
       "payload": {
@@ -2933,6 +2939,7 @@
                 "workflowId": "flow<script>alert(1)</script>"
               },
               "environmentId": null,
+              "environmentFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "dataIdentity": {
                 "digest": "data",
                 "datasetIds": []
