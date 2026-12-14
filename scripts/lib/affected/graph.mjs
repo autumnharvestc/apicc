@@ -1,0 +1,80 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join, posix } from 'node:path';
+
+const require = createRequire(new URL('../../../packages/core/package.json', import.meta.url));
+const code = /\.(?:[cm]?[jt]sx?|vue)$/;
+export const owner = path => /^(?:apps|packages)\//.test(path) ? path.split('/').slice(0, 2).join('/') : path.split('/')[0];
+
+function imports(file, text) {
+  const ts = require('typescript');
+  if (file.endsWith('.vue')) text = [...text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(m => m[1]).join('\n');
+  return ts.preProcessFile(text, true, true).importedFiles.map(item => item.fileName);
+}
+
+function packageEntries(root, files) {
+  const entries = new Map();
+  for (const file of files.filter(f => /^(?:apps|packages)\/[^/]+\/package\.json$/.test(f))) {
+    const manifest = JSON.parse(readFileSync(join(root, file), 'utf8'));
+    for (const [key, value] of Object.entries(manifest.exports ?? {})) {
+      const names = [value?.default, value?.browser?.default, typeof value === 'string' ? value : null];
+      const paths = names.filter(n => n?.startsWith('./dist/')).map(n =>
+        posix.join(owner(file), n.replace('./dist/', 'src/').replace(/\.js$/, '.ts')));
+      if (paths.length) entries.set(manifest.name + key.slice(1), new Set(paths));
+    }
+  }
+  return entries;
+}
+
+function resolve(file, specifier, known) {
+  const raw = specifier.split('?')[0];
+  if (!raw.startsWith('.')) return;
+  const path = posix.join(posix.dirname(file), raw);
+  const base = path.replace(/\.[cm]?js$/, '');
+  return [path, ...['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.vue', '/index.ts', '/index.js']
+    .map(suffix => base + suffix)].find(f => known.has(f));
+}
+
+// Only traverse importers, not siblings. Retain deleted names for unresolved imports.
+export function graph(root, files, changes) {
+  const known = new Set([...files, ...changes]);
+  const scopes = new Set(changes.map(owner));
+  // Relative imports also cross workspace boundaries (shared test fixtures in particular).
+  const crossPackage = changes.some(f => /^(packages|apps)\//.test(f) && !f.endsWith('.test.ts'));
+  const entries = crossPackage ? packageEntries(root, files) : new Map();
+  const reverse = new Map();
+  const edge = (dependency, file) => {
+    if (!reverse.has(dependency)) reverse.set(dependency, new Set());
+    reverse.get(dependency).add(file);
+  };
+  const java = new Map();
+  for (const file of known) {
+    if (file.endsWith('.java') && file.startsWith('server/src/')) {
+      const name = posix.basename(file, '.java');
+      if (!java.has(name)) java.set(name, []);
+      java.get(name).push(file);
+    }
+  }
+  for (const file of files) {
+    if (!scopes.has(owner(file)) && !(crossPackage && /^(packages|apps)\//.test(file))) continue;
+    if (file.endsWith('.java') && file.startsWith('server/src/')) {
+      const words = new Set(readFileSync(join(root, file), 'utf8').match(/\b[A-Z]\w+\b/g));
+      for (const word of words) for (const dependency of java.get(word) ?? []) edge(dependency, file);
+    } else if (code.test(file) && /^(apps|packages|scripts)\//.test(file)) {
+      for (const specifier of imports(file, readFileSync(join(root, file), 'utf8'))) {
+        for (const entry of entries.get(specifier) ?? []) if (known.has(entry)) edge(entry, file);
+        const dependency = resolve(file, specifier, known);
+        if (dependency) edge(dependency, file);
+      }
+    }
+  }
+  return source => {
+    const paths = new Map([[source, [source]]]);
+    for (const [path, chain] of paths) {
+      for (const next of reverse.get(path) ?? []) {
+        if (!paths.has(next)) paths.set(next, [...chain, next]);
+      }
+    }
+    return paths;
+  };
+}

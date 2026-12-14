@@ -40,6 +40,14 @@ jobs:
             m2-${{ runner.os }}-
       - name: Linux 构建、类型与包测试
         run: node scripts/ci-stage.mjs linux-test
+      - name: 归档测试执行路径与结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: affected-${{ github.sha }}-${{ github.run_attempt }}
+          path: local/affected/observations/*.json
+          retention-days: 14
+          if-no-files-found: warn
       - name: 归档失败压测的合成诊断
         if: failure()
         uses: actions/upload-artifact@v4 # v4

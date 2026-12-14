@@ -35,10 +35,12 @@ const stages = {
     build('packages/cli'), typecheck('packages/cli'),
     node('--test', 'scripts/tests/f7f-acceptance.test.mjs'),
     node('--test', 'scripts/tests/ci-stage.test.mjs'),
+    node('--test', 'scripts/tests/affected.test.mjs'),
     node('--test', 'scripts/tests/f7g-acceptance.test.mjs'),
     node('scripts/prepare-git-fixture.mjs'),
     docker('build', '--pull', '-f', 'Dockerfile.agent', '-t', 'apicc-f7b-t11-agent:candidate', '.'),
-    pnpm('-r', '--workspace-concurrency=1', 'test', '--maxWorkers=2'),
+    pnpm('-r', '--workspace-concurrency=1', 'test', '--maxWorkers=2',
+      '--reporter=default', '--reporter=../../scripts/lib/affected/reporter.mjs'),
   ],
   'linux-server': [
     pnpm('install', '--frozen-lockfile'), ...serverPrerequisites,
@@ -84,7 +86,7 @@ function runCommand(file, args, options = {}) {
   }
   const result = spawnSync(windowsPnpm ? 'cmd.exe' : file, windowsPnpm ? ['/d', '/s', '/c', `pnpm ${args.join(' ')}`] : args, {
     cwd: options.cwd ?? root,
-    env: { ...process.env, npm_config_verify_deps_before_run: 'false', ...options.env },
+    env: { ...process.env, APICC_AFFECTED_HEAD:process.env.GITHUB_SHA ?? '', npm_config_verify_deps_before_run: 'false', ...options.env },
     stdio: 'inherit', windowsHide: true,
   });
   if (result.error) throw result.error;

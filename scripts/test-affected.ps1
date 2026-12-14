@@ -1,0 +1,25 @@
+[CmdletBinding()]
+param(
+  [string]$Base,
+  [switch]$Explain,
+  [switch]$Fresh,
+  [switch]$Quick,
+  [string[]]$ExtraTest = @(),
+  [string]$Feedback,
+  [string]$ReportId,
+  [string[]]$LinkSource = @(),
+  [switch]$Json
+)
+$ErrorActionPreference = 'Stop'
+$arguments = @((Join-Path $PSScriptRoot 'test-affected.mjs'))
+if ($Base) { $arguments += @('--base', $Base) }
+if ($Explain) { $arguments += '--explain' }
+if ($Fresh) { $arguments += '--fresh' }
+if ($Quick) { $arguments += '--quick' }
+if ($Json) { $arguments += '--json' }
+if ($Feedback) { $arguments += @('--feedback', (Resolve-Path -LiteralPath $Feedback).Path) }
+if ($ReportId) { $arguments += @('--report-id', $ReportId) }
+foreach ($path in $LinkSource) { $arguments += @('--link-source', $path) }
+foreach ($path in $ExtraTest) { $arguments += @('--extra', $path) }
+& node @arguments
+exit $LASTEXITCODE

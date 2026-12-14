@@ -1,0 +1,176 @@
+import { graph, owner } from './graph.mjs';
+import { posix } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { rules } from './rules.mjs';
+export { rules };
+
+const sdk = 'packages/plugin-sdk', core = 'packages/core', execution = 'packages/execution';
+const runtime = 'apps/collaboration-runtime', viewer = 'apps/share-viewer', desktop = 'apps/desktop';
+const admin = 'apps/admin-web', cli = 'packages/cli', agent = 'apps/runner-agent';
+const dependencies = new Map([
+  [sdk, []], [core, [sdk]], [execution, [core]], [runtime, [execution]], [viewer, [core]],
+  [agent, [execution]], [admin, [execution]], [desktop, [execution, viewer]], [cli, [execution]],
+  ['server', [runtime, viewer]], ['scripts', []],
+]);
+export function isTest(file) {
+  return /^scripts\/tests\/[^/]+\.test\.mjs$/.test(file) ||
+    (/^(?:packages|apps)\/[^/]+\/tests\/.*\.test\.ts$/.test(file) && dependencies.has(owner(file))) ||
+    /^server\/src\/test\/java\/.*(?:Test|Tests)\.java$/.test(file);
+}
+
+export function plan({root, files, changes, extra = [], history = {}, partial = [], quick = false}) {
+  const present = new Set(files);
+  const tests = {};
+  const modules = new Set();
+  const gaps = [], blocked = partial.map(f => '暂存内容与工作区不一致 ' + f);
+  const skipped = [];
+  const trace = graph(root, files, changes.filter(f => !isTest(f)));
+  const add = (file, reason) => {
+    if (!isTest(file) || !present.has(file)) throw Error('无效测试路径 ' + file);
+    if (!/^[\w./-]+$/.test(file)) throw Error('不支持的测试路径 ' + file);
+    (tests[file] ??= []).push(reason);
+    modules.add(owner(file));
+  };
+  for (const file of changes) {
+    if (/^(?:docs\/|LICENSE$)|\.md$/i.test(file)) { skipped.push(file); continue; }
+    const scope = owner(file);
+    if (dependencies.has(scope)) modules.add(scope);
+    if (isTest(file)) {
+      if (present.has(file)) add(file, '直接修改');
+      else gaps.push('测试已删除或改名，需核对替代覆盖 ' + file);
+    }
+    let hit = isTest(file);
+    if (/\/(?:vitest\.config\.[cm]?ts|tests\/setup-memory-temp-roots\.ts)$/.test(file)) {
+      for (const test of files) if (owner(test) === scope && isTest(test)) {
+        add(test, '包级测试配置 ← ' + file);
+        hit = true;
+      }
+    }
+    if (!isTest(file)) for (const [test, chain] of trace(file)) if (isTest(test) && present.has(test)) {
+      add(test, '依赖 ' + chain.join(' → '));
+      hit = true;
+    }
+    if (!isTest(file) && /\.(?:ts|vue|java|mjs)$/.test(file)) {
+      const stem = posix.parse(file).name;
+      const target = file.endsWith('.java') ? stem + 'Test.java' : stem + '.test.' + (scope === 'scripts' ? 'mjs' : 'ts');
+      for (const test of files) if (owner(test) === scope && posix.basename(test) === target && isTest(test)) {
+        add(test, '同名候选 ← ' + file);
+        hit = true;
+      }
+    }
+    for (const rule of rules) if ((!isTest(file) || rule.includeTest) && rule.pattern.test(file)) for (const test of rule.tests) {
+      if (!present.has(test)) {
+        gaps.push('规则缺少测试 ' + rule.name + ' → ' + test);
+        continue;
+      }
+      add(test, '规则 ' + rule.name + ' ← ' + file);
+      hit = true;
+    }
+    for (const {test, kind} of history[file] ?? []) {
+      if (present.has(test) && isTest(test)) {
+        add(test, '历史' + kind + ' ← ' + file);
+        hit = true;
+      }
+    }
+    if (!hit) gaps.push('未识别关联测试 ' + file);
+  }
+  for (const file of extra) add(file, '手工补充');
+  const selected = Object.keys(tests).sort();
+  let java = selected.filter(f => f.endsWith('.java'));
+  const pending = {};
+  if (selected.length > 40 || java.length > 12) {
+    if (!quick) blocked.push('超过定向上限（40 个文件或 12 个 Java 类），可用 -Quick 检查优先项');
+    else {
+      // Keep the full selection in the report. Do not turn a partial check into a reusable baseline.
+      const rank = file => Math.min(...tests[file].map(reason => {
+        if (/^手工/.test(reason)) return 0;
+        if (/^直接|^历史CI/.test(reason)) return 1;
+        if (/^同名/.test(reason)) return 2;
+        if (/^规则/.test(reason)) return 3;
+        if (/^包级/.test(reason)) return 20;
+        if (/^历史/.test(reason)) return 5;
+        return 1 + reason.split(' → ').length;
+      }));
+      let count = 0, javaCount = 0;
+      for (const file of selected.sort((a,b) => rank(a) - rank(b))) {
+        if (count >= 16 || (file.endsWith('.java') && javaCount >= 4)) {
+          pending[file] = tests[file];
+          delete tests[file];
+          continue;
+        }
+        count++;
+        if (file.endsWith('.java')) javaCount++;
+      }
+      java = Object.keys(tests).filter(f => f.endsWith('.java'));
+      gaps.push('快速核查未执行 ' + Object.keys(pending).length + ' 个文件，详见 pending');
+    }
+  }
+  if (java.length && java.length === files.filter(f => isTest(f) && f.endsWith('.java')).length) blocked.push('禁止自动运行 Java 全套');
+  for (const file of changes) {
+    if (/^(?:pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|Dockerfile.*|server\/pom\.xml|deploy\/)/.test(file)) {
+      blocked.push('基础设施变更需单独评估 ' + file);
+    }
+  }
+  return { changes, modules: [...modules].sort(), tests, skipped, pending, gaps, blocked };
+}
+
+export function jobs(p) {
+  const result = [];
+  const step = (tool, ...args) => result.push({ tool, args });
+  const pnpm = (pkg, cmd) => step('pnpm', '-C', pkg, cmd);
+  const touched = new Set(p.modules);
+  const runtimeChange = p.changes.some(f => /^(packages\/(?:plugin-sdk|core|execution)|apps\/collaboration-runtime)\/(?!tests\/)/.test(f));
+  const boundary = runtimeChange || touched.has('server') || p.changes.some(f => /-boundary\.json$/.test(f));
+  const build = new Set();
+  function need(pkg) {
+    if (build.has(pkg)) return;
+    for (const dep of dependencies.get(pkg)) need(dep);
+    build.add(pkg);
+  }
+  for (const pkg of touched) {
+    for (const dep of dependencies.get(pkg)) need(dep);
+    if ([cli, admin, agent, viewer, runtime, execution, core].includes(pkg)) need(pkg);
+  }
+  if (boundary) need(runtime);
+  for (const pkg of dependencies.keys()) {
+    if (build.has(pkg)) pnpm(pkg, 'build');
+    if (touched.has(pkg) && !['scripts', 'server', admin, viewer].includes(pkg)) pnpm(pkg, 'typecheck');
+    if (touched.has(pkg) && pkg === desktop) pnpm(pkg, 'typecheck:vue');
+    if (boundary && pkg === execution) {
+      pnpm(pkg, 'check:java-input-schema');
+      pnpm(pkg, 'check:java-sync-schema');
+    }
+    if (boundary && pkg === runtime) step('node', 'apps/collaboration-runtime/scripts/generate-java-boundary.mjs', '--check');
+  }
+  const selected = Object.keys(p.tests).sort();
+  const mvn = ['-s', 'server/.mvn/settings.xml', '-f', 'server/pom.xml'];
+  if (touched.has('server')) step('mvn', ...mvn, 'test-compile');
+  if (selected.some(f => /(?:gitSsh|f7g-acceptance|SyncCheckFixtureTransportTest)\./.test(f) && !f.startsWith('scripts/'))) {
+    step('node', 'scripts/prepare-git-fixture.mjs');
+  }
+  for (const pkg of dependencies.keys()) {
+    const tests = selected.filter(f => owner(f) === pkg);
+    if (!tests.length) continue;
+    if (pkg === 'scripts') step('node', '--test', ...tests);
+    else if (pkg === 'server') {
+      const classes = tests.map(t => t.slice('server/src/test/java/'.length, -5).replaceAll('/', '.'));
+      step('mvn', ...mvn, '-Dtest=' + classes.join(','), '-Dsurefire.failIfNoSpecifiedTests=true', 'test');
+    } else step('node', 'scripts/lib/affected/vitest.mjs', pkg, ...tests);
+  }
+  return result;
+}
+
+// Surefire's failIfNoSpecifiedTests does not catch one unresolved class in a list of several.
+export function checkJavaReports(root, args, started) {
+  const classes = args.find(a => a.startsWith('-Dtest='))?.slice(7).split(',') ?? [];
+  return classes.filter(name => {
+    const path = join(root, 'server/target/surefire-reports', 'TEST-' + name + '.xml');
+    const stat = statSync(path, {throwIfNoEntry:false});
+    if (!stat || stat.mtimeMs < started) return true;
+    const tag = readFileSync(path, 'utf8').match(/<testsuite\b[^>]+>/)?.[0] ?? '';
+    const count = attr => Number(tag.match(new RegExp('\\b' + attr + '="(\\d+)"'))?.[1]);
+    return !tag.includes('name="' + name + '"') || !(count('tests') > count('skipped')) ||
+      count('errors') !== 0 || count('failures') !== 0;
+  });
+}

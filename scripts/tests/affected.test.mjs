@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import { snapshot, delta } from '../lib/affected/git.mjs';
+import { plan, jobs, rules, isTest, checkJavaReports } from '../lib/affected/plan.mjs';
+import { evidence, feedback, indexHistory, mergeHistory } from '../lib/affected/history.mjs';
+
+const root = resolve(import.meta.dirname, '../..');
+const desktop = 'apps/desktop';
+const transfer = desktop + '/tests/renderer/components/stressTransfer.test.ts';
+const origin = desktop + '/src/renderer/src/execution/stressTransfer.ts';
+const online = desktop + '/tests/renderer/components/OnlineStressTrust.test.ts';
+const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
+const analyze = (changes, opts = {}) => plan({ root, files, changes, ...opts });
+const commands = p => jobs(p).map(j => [j.tool, ...j.args].join(' '));
+function sandbox(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'apicc-affected-'));
+  t.after(() => {
+    assert.ok(resolve(dir).startsWith(resolve(tmpdir()) + sep + 'apicc-affected-'));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
+test('CI131 regression: a test-only edit selects itself and BOTH desktop type checks', () => {
+  const p = analyze([transfer]);
+  assert.deepEqual(Object.keys(p.tests), [transfer]);
+  assert.deepEqual(p.gaps, []);
+  const jobs = commands(p);
+  assert.ok(jobs.includes('pnpm -C apps/desktop typecheck'));
+  assert.ok(jobs.includes('pnpm -C apps/desktop typecheck:vue'));
+  assert.ok(jobs.some(c => c.includes('stressTransfer.test.ts')));
+  assert.ok(!jobs.some(c => /pnpm -r|test-all|pre-push-ci/.test(c)));
+});
+
+test('source-only edit reaches local and online panels and tests through Vue imports and business rules', () => {
+  const p = analyze([origin]);
+  assert.match(p.tests[transfer].join(' '), /依赖/);
+  assert.match(p.tests[online].join(' '), /依赖/);
+  assert.match(p.tests[online].join(' '), /规则/);
+  assert.ok(p.tests[desktop + '/tests/renderer/components/stressWorkbench.test.ts']);
+  assert.deepEqual(p.gaps, []);
+  for (const rule of rules) for (const file of rule.tests) assert.ok(files.includes(file) && isTest(file), file);
+});
+
+test('Core runtime checks include dependent builds and every Java boundary, but test edits do not regenerate', () => {
+  const checks = commands(analyze(['packages/core/src/stress/dataAllocation.ts']));
+  const index = end => checks.findIndex(c => c.endsWith(end));
+  assert.ok(index('packages/core typecheck') >= 0);
+  assert.ok(index('packages/core build') < index('packages/execution build'));
+  assert.ok(index('packages/execution build') < index('check:java-input-schema'));
+  assert.ok(index('check:java-sync-schema') >= 0);
+  assert.ok(index('apps/collaboration-runtime build') < index('generate-java-boundary.mjs --check'));
+  const test = commands(analyze(['packages/core/tests/stress/dataAllocation.test.ts']));
+  assert.ok(test.includes('pnpm -C packages/core typecheck'));
+  assert.ok(!test.some(c => c.includes('boundary') || c.includes('schema')));
+});
+
+test('Java uses exact test classes, never a bare Maven test invocation', () => {
+  const java = files.find(f => f.endsWith('/StressFleetApiTest.java'));
+  const checks = commands(analyze([java])).filter(c => c.startsWith('mvn '));
+  assert.ok(checks.some(c => c.endsWith('test-compile')));
+  assert.ok(checks.some(c => c.includes('-Dtest=com.autumnharvestc.server.execution.StressFleetApiTest')));
+  assert.ok(checks.every(c => !c.endsWith(' test') || c.includes('-Dtest=')));
+});
+
+test('gaps, removed tests, ambiguous infrastructure and excessive selections fail closed', () => {
+  assert.ok(analyze(['unmapped/file.go']).gaps.length);
+  assert.ok(analyze(['pnpm-lock.yaml']).gaps.length);
+  assert.ok(analyze([transfer], { files: files.filter(f => f !== transfer) }).gaps.length);
+  assert.ok(analyze(files.filter(f => f.startsWith('server/') && isTest(f))).blocked.length);
+  assert.ok(analyze(['AGENTS.md']).gaps.length === 0);
+  assert.throws(() => analyze([transfer], { extra: ['../outside.test.ts'] }));
+});
+
+test('commits, staged rename, deletion and untracked names survive NUL parsing and snapshot invalidation', t => {
+  const dir = sandbox(t);
+  const git = (...args) => execFileSync('git', args, { cwd: dir, windowsHide: true });
+  git('init', '-q', '-b', 'feature');
+  git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.test');
+  git('config', 'commit.gpgsign', 'false');
+  for (const file of ['before.ts', 'gone.ts', 'commit.ts']) writeFileSync(join(dir, file), file);
+  git('add', '.'); git('commit', '-qm', 'base');
+  writeFileSync(join(dir, 'commit.ts'), 'change'); git('commit', '-qam', 'edit');
+  renameSync(join(dir, 'before.ts'), join(dir, 'after.ts')); git('add', '-A');
+  rmSync(join(dir, 'gone.ts'));
+  writeFileSync(join(dir, '新 文件.ts'), '1');
+  const a = snapshot(dir, 'HEAD~1');
+  assert.deepEqual(a.changes, ['after.ts', 'before.ts', 'commit.ts', 'gone.ts', '新 文件.ts']);
+  assert.deepEqual(delta(a, a, true), []);
+  writeFileSync(join(dir, '新 文件.ts'), '2');
+  const b = snapshot(dir, 'HEAD~1');
+  assert.deepEqual(delta(b, a, true), ['新 文件.ts']);
+  assert.deepEqual(delta(b, { ...a, environment: 'different' }, true), b.changes);
+  assert.throws(() => snapshot(dir, '--help'));
+});
+
+test('relative imports, type imports, dynamic literals and deleted sources resolve transitively', t => {
+  const dir = sandbox(t);
+  const helper = desktop + '/tests/helper.ts';
+  const file = desktop + '/tests/sample.test.ts';
+  const old = desktop + '/src/old.ts';
+  mkdirSync(join(dir, desktop, 'tests'), { recursive: true });
+  writeFileSync(join(dir, helper), "import type { Item } from '../src/old.js';");
+  writeFileSync(join(dir, file), "void import('./helper.js');");
+  const p = plan({root:dir, files:[helper, file], changes:[old]});
+  assert.ok(p.tests[file]);
+  assert.deepEqual(p.gaps, []);
+});
+
+test('CI132 regression: a shared Core helper changes both the Vitest producer and the Java consumer', () => {
+  const p = analyze(['packages/core/tests/helpers/stressReport.ts']);
+  assert.ok(p.tests['apps/collaboration-runtime/tests/parity.test.ts'].some(r => r.includes('collaboration/fixtures.ts')));
+  assert.ok(Object.keys(p.tests).some(f => f.endsWith('/CollaborationRuntimeClientTest.java')));
+  const q = analyze(['server/src/test/resources/collaboration-runtime-fixtures.json']);
+  assert.ok(q.tests['apps/collaboration-runtime/tests/parity.test.ts']);
+  assert.ok(commands(q).some(c => c.includes('CollaborationRuntimeClientTest')));
+});
+
+test('a broad impact only allows an explicitly incomplete bounded review with every omission recorded', () => {
+  const changes = files.filter(f => f.startsWith('server/') && isTest(f));
+  const p = analyze(changes, {quick:true,extra:[changes.at(-1)]});
+  assert.ok(p.gaps.length && p.tests[changes.at(-1)]);
+  assert.equal(Object.keys(p.tests).length, 4);
+  assert.equal(Object.keys(p.pending).length, changes.length - 4);
+  const mixed = analyze([transfer], {partial:[transfer],quick:true});
+  assert.ok(mixed.blocked.length);
+});
+
+test('historical execution paths require the same suite, run and commit and only extend static selection', t => {
+  const dir = sandbox(t);
+  const observed = desktop + '/tests/renderer/stores/tabs.test.ts';
+  const item = {version:1, test:observed, run:'run-a', head:'a'.repeat(40)};
+  writeFileSync(join(dir,'coverage.json'), JSON.stringify({...item, sources:[origin, '../outside', 'https://example.test/token']}));
+  const result = status => writeFileSync(join(dir,'result.json'), JSON.stringify({...item,status}));
+  result('failed');
+  assert.deepEqual(evidence(dir,files).coverage,{});
+  writeFileSync(join(dir,'result.json'), JSON.stringify({...item, status:'passed', run:'stale'}));
+  assert.deepEqual(evidence(dir,files).coverage,{});
+  result('passed');
+  const data = evidence(dir,files);
+  assert.deepEqual(data.coverage[observed].sources, [origin]);
+  const history = indexHistory(mergeHistory(null,data.coverage,{}));
+  const p = analyze([origin],{history});
+  assert.ok(p.tests[observed].some(r => r.startsWith('历史执行')));
+  assert.ok(p.tests[transfer]);
+});
+
+test('CI log replay resolves package-local names, deduplicates TS failures and distinguishes Maven regressions', t => {
+  const dir = sandbox(t);
+  const head = 'b'.repeat(40);
+  const lines = [
+    'git log -1 --format=%H', '2026-12-14T01:02:03Z ' + head,
+    '##[group]@apicc/collaboration-runtime@0.1.0 : test apps/collaboration-runtime',
+    ' FAIL  tests/parity.test.ts > shares exact classes',
+    'tests/renderer/components/stressTransfer.test.ts(166,64): error TS7006: Parameter',
+    '[ERROR] Tests run: 53, Failures: 1 <<< FAILURE! -- in com.autumnharvestc.server.collaboration.runtime.CollaborationRuntimeClientTest',
+  ];
+  for (const f of ['linux.log', 'windows.log']) writeFileSync(join(dir,f),lines.join('\n'));
+  const data = evidence(dir,files);
+  const failed = 'apps/collaboration-runtime/tests/parity.test.ts';
+  assert.deepEqual(data.heads,[head]);
+  assert.equal(data.typeErrors.length,1);
+  assert.equal(data.failures.length,2);
+  const java = data.failures.find(f => f.endsWith('.java'));
+  const report = {head,status:'passed',passed:true,tests:{[java]:['规则']},changes:[origin]};
+  const info = feedback(data,report);
+  assert.deepEqual(info.omitted,[failed]);
+  assert.deepEqual(info.selected,[java]);
+  const history = indexHistory(mergeHistory(null, {},info.corrections));
+  assert.ok(analyze([origin], {history}).tests[failed].some(r => r.startsWith('历史CI')));
+  assert.throws(() => feedback(data,{...report, head:'c'.repeat(40)}));
+  assert.throws(() => feedback(data,{...report, passed:false}));
+  const multi = {...report, changes:[origin,desktop+'/src/main/stress.ts']};
+  assert.deepEqual(feedback(data,multi).corrections, {});
+  assert.ok(feedback(data,multi,[origin]).corrections[failed]);
+  assert.throws(() => feedback(data,multi,['unknown']));
+});
+
+test('real package and runner scripts keep the CI131 checks in effect', () => {
+  const {scripts} = JSON.parse(readFileSync(join(root,desktop,'package.json'),'utf8'));
+  assert.match(scripts.typecheck,/^tsc /);
+  assert.match(scripts['typecheck:vue'],/^vue-tsc /);
+  assert.match(scripts.build,/pnpm typecheck && pnpm typecheck:vue/);
+  const config = JSON.parse(readFileSync(join(root,desktop,'tsconfig.json'),'utf8'));
+  assert.ok(config.include.includes('tests') && config.compilerOptions.strict);
+});
+
+test('CI candidate replay covers schema migrations, controller routes and shared Vitest setup without silently running the package', () => {
+  const p = analyze(['server/src/main/resources/schema.sql', 'server/src/main/java/com/autumnharvestc/server/execution/jobs/JobController.java']);
+  assert.deepEqual(p.gaps, []);
+  assert.ok(Object.keys(p.tests).some(f => f.endsWith('/MetadataDurabilityTest.java')));
+  assert.ok(Object.keys(p.tests).some(f => f.endsWith('/ExecutionJobsApiTest.java')));
+  const quick = analyze([desktop+'/vitest.config.ts'],{quick:true});
+  assert.ok(quick.tests[desktop+'/tests/renderer/api/memory.test.ts']);
+  assert.ok(Object.keys(quick.pending).length > 0 && quick.gaps.length);
+});
+
+test('one passed Java class cannot hide a missing, stale or wholly skipped sibling', t => {
+  const dir = sandbox(t);
+  const reports = join(dir, 'server/target/surefire-reports');
+  mkdirSync(reports, {recursive:true});
+  const write = (name, skipped) => writeFileSync(join(reports, 'TEST-'+name+'.xml'),
+    '<testsuite name="'+name+'" tests="2" skipped="'+skipped+'" failures="0" errors="0"/>');
+  write('OneTest', 0);
+  write('TwoTest', 2);
+  const args = ['-Dtest=OneTest,TwoTest,ThreeTest'];
+  assert.deepEqual(checkJavaReports(dir,args,0),['TwoTest','ThreeTest']);
+  assert.equal(checkJavaReports(dir,args,Date.now()+5000).length,3);
+});

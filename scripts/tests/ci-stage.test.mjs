@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { runStage } from '../ci-stage.mjs';
+const packageTests = 'pnpm -r --workspace-concurrency=1 test --maxWorkers=2 --reporter=default --reporter=../../scripts/lib/affected/reporter.mjs';
 
 const probe = 'const fs=require("node:fs"); fs.appendFileSync(process.argv[1], process.argv[2]+"\\n"); if(process.argv[3]==="fail") process.exit(7)';
 function actualRunner(log, failAt = -1) {
@@ -36,7 +37,7 @@ test('Linux test starts from a frozen install and stops at the first failed comm
 
 test('CI stage plans execute their required observable checks', async () => {
   const expected = {
-    'linux-test': ['pnpm install --frozen-lockfile', 'pnpm -C packages/plugin-sdk typecheck', 'docker build --pull -f Dockerfile.agent -t apicc-f7b-t11-agent:candidate .', 'pnpm -r --workspace-concurrency=1 test --maxWorkers=2'],
+    'linux-test': ['pnpm install --frozen-lockfile', 'pnpm -C packages/plugin-sdk typecheck', 'node --test scripts/tests/affected.test.mjs', 'docker build --pull -f Dockerfile.agent -t apicc-f7b-t11-agent:candidate .', packageTests],
     'linux-server': ['pnpm install --frozen-lockfile', 'node apps/collaboration-runtime/scripts/generate-java-boundary.mjs --check', 'mvn -s server/.mvn/settings.xml -f server/pom.xml test'],
     brand: ['node scripts/check-brand-neutral.mjs --self-check', 'node scripts/check-brand-neutral.mjs --include-untracked'],
     'windows-package': ['pnpm install --frozen-lockfile', 'pnpm -C apps/desktop dist:dir', 'pnpm -C apps/desktop smoke:dir'],
@@ -66,7 +67,7 @@ test('fresh Linux consumers each prepare owned Git prerequisites and check the s
     await runStage(stage, { run: async (file, args) => { seen.push([file, ...args].join(' ')); } });
     const wire = seen.indexOf('pnpm -C packages/execution check:java-sync-schema');
     const fixture = seen.indexOf('node scripts/prepare-git-fixture.mjs');
-    const tests = seen.findIndex(line => line === 'pnpm -r --workspace-concurrency=1 test --maxWorkers=2' || line.startsWith('mvn '));
+    const tests = seen.findIndex(line => line === packageTests || line.startsWith('mvn '));
     assert.ok(wire >= 0 && wire < tests, `${stage}: synchronization wire must precede tests`);
     assert.ok(fixture >= 0 && fixture < tests, `${stage}: owned fixture preparation must precede tests`);
   }

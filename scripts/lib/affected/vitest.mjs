@@ -1,0 +1,33 @@
+import { createRequire } from 'node:module';
+import { resolve, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { isTest } from './plan.mjs';
+import AffectedReporter from './reporter.mjs';
+
+const [pkg, ...files] = process.argv.slice(2);
+if (!files.length || files.length > 40 || !files.every(f => isTest(f) && f.startsWith(pkg + '/tests/') && !f.includes('..'))) {
+  throw Error('需要明确的包内测试文件');
+}
+const root = resolve(import.meta.dirname, '../../..');
+const cwd = resolve(root, pkg);
+const require = createRequire(resolve(cwd, 'package.json'));
+process.chdir(cwd);
+const {createVitest} = await import(pathToFileURL(require.resolve('vitest/node')).href);
+const filters = files.map(f => f.slice(pkg.length + 1));
+const ctx = await createVitest('test', { watch: false, run: true, maxWorkers: 2, allowOnly: false,
+  reporters: ['default', new AffectedReporter()] });
+const exact = list => {
+  const actual = list.map(spec => relative(root, spec.moduleId).replaceAll('\\', '/')).sort();
+  if (JSON.stringify(actual) !== JSON.stringify([...files].sort())) throw Error('Vitest 收集范围不符 ' + actual.join(', '));
+};
+try {
+  // Vitest CLI path filters are substring matches. Never start before resolving the actual set.
+  exact(await ctx.globTestSpecifications(filters));
+  const {testModules, unhandledErrors} = await ctx.start(filters);
+  exact(testModules);
+  if (unhandledErrors.length || testModules.some(m => m.state() !== 'passed')) {
+    throw Error('测试文件未通过或全部跳过');
+  }
+} finally {
+  await ctx.close();
+}
