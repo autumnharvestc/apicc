@@ -1061,21 +1061,29 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     ctx.api.wfCancel = async input => { stopped.push(input); return true; };
     ctx.api.wfRun = async (input) => { captured = input; calls += 1; await gate; return original(input); };
 
-    await ctx.wrapper.find('[data-testid="wf-run"]').trigger("click");
-    await nextTick();
-    expect(ctx.design.running).toBe(true);
-    expect(ctx.wrapper.find('[data-testid="wf-run"]').classes()).toContain("ant-btn-loading");
-    await ctx.wrapper.find('[data-testid="wf-run"]').trigger("click"); // 在途重复点击
-    await ctx.wrapper.get('[data-testid="wf-stop"]').trigger('click');
-    expect(stopped).toEqual([{ locator: captured!.locator, root: captured!.root, invocationId: captured!.invocationId }]);
-    expect(ctx.wrapper.get('[data-testid="wf-stop"]').text()).toContain('等待实际收尾');
-    expect(ctx.design.running).toBe(true);
-    expect(ctx.design.stopping).toBe(true);
-    release();
+    const stop = '[data-testid="wf-stop"]';
+    try {
+      await ctx.wrapper.get('[data-testid="wf-run"]').trigger("click");
+      await nextTick();
+      expect(ctx.design.running).toBe(true);
+      expect(ctx.wrapper.get('[data-testid="wf-run"]').classes()).toContain("ant-btn-loading");
+      await ctx.wrapper.get('[data-testid="wf-run"]').trigger("click");
+      expect(ctx.wrapper.get(stop).text()).toMatch(/^停\s*止$/);
+      await ctx.wrapper.get(stop).trigger('click');
+      expect(ctx.wrapper.get(stop).text()).toBe('停止中…');
+      expect(ctx.wrapper.get(stop).attributes('disabled')).toBeDefined();
+      await ctx.wrapper.get(stop).trigger('click');
+      expect(stopped).toEqual([{ locator: captured!.locator, root: captured!.root, invocationId: captured!.invocationId }]);
+      expect(ctx.design.running).toBe(true);
+      expect(ctx.design.stopping).toBe(true);
+    } finally { release(); }
     await waitForTrackedPromise(ctx.getLastWfRun);
     await vi.waitFor(() => expect(ctx.design.runResult).not.toBeNull());
+    await nextTick();
     expect(calls).toBe(1); // 门控吞掉第二次
     expect(ctx.design.running).toBe(false);
+    expect(ctx.design.stopping).toBe(false);
+    expect(ctx.wrapper.find(stop).exists()).toBe(false);
     expect(ctx.design.runResult).not.toBeNull();
     // 每次运行仅此一次 IPC 调用（历史落盘由 wf:run 主进程自动完成，UI 不重复写）
   });

@@ -46,6 +46,20 @@ test('source-only edit reaches local and online panels and tests through Vue imp
   for (const rule of rules) for (const file of rule.tests) assert.ok(files.includes(file) && isTest(file), file);
 });
 
+test('CI133: quick verification runs the desktop consumers of preflight, report comparability and stop text', () => {
+  for (const [file, tests] of [
+    [desktop + '/src/main/stressPreflight.ts', ['main/session', 'renderer/App']],
+    ['packages/core/src/stress/compare.ts', ['main/ai/report-sources']],
+    [desktop + '/src/renderer/src/i18n/zh-CN.json', ['renderer/components/wfDesigner']],
+  ]) {
+    const p = analyze([file], { quick: true });
+    for (const test of tests) {
+      const path = desktop + '/tests/' + test + '.test.ts';
+      assert.ok(p.tests[path], file + ' should run ' + path);
+    }
+  }
+});
+
 test('Core runtime checks include dependent builds and every Java boundary, but test edits do not regenerate', () => {
   const checks = commands(analyze(['packages/core/src/stress/dataAllocation.ts']));
   const index = end => checks.findIndex(c => c.endsWith(end));

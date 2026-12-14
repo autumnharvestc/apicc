@@ -4314,15 +4314,21 @@ describe("App 测试模块装配（M9-D）", () => {
       const create = '[data-testid="stress-plan-new"]';
       await vi.waitFor(() => expect(wrapper.get(create).attributes("disabled")).toBeUndefined());
       await wrapper.get(create).trigger("click");
+      // 共享项目里可能已有尚不能执行的工作流，不能依赖新计划默认选中的首项。
+      const target = wrapper.get<HTMLSelectElement>('[data-testid="stress-plan-target"]');
+      const caseKey = target.get<HTMLOptionElement>('option[value^="case:"]:not(:disabled)').element.value;
+      await target.setValue(caseKey);
       failingApi.stressRun = createStressRunInvoker(async input => {
         if (!('kind' in input)) throw new Error('expected plan');
+        expect(input.plan.target.kind).toBe('case');
         await new Promise<void>(resolve => { finish = resolve; });
         const report = stressV2Report();
         report.projectId = input.projectLocator.projectId; report.target = input.plan.target; report.plan = input.plan;
         return { ok: true, kind: 'plan', runId: report.runId, report, file: 'stress-x.json' };
       });
-      await flushPromises();
-      await wrapper.get('[data-testid="stress-plan-start"]').trigger('click');
+      const start = '[data-testid="stress-plan-start"]';
+      await vi.waitFor(() => expect(wrapper.get(start).attributes('disabled')).toBeUndefined());
+      await wrapper.get(start).trigger('click');
       await vi.waitFor(() => expect(finish).toBeDefined());
       await wrapper.get('.home-tab').trigger('click');
       await flushPromises();
@@ -4360,6 +4366,7 @@ describe("App 测试模块装配（M9-D）", () => {
   });
 
   it("用例行「压测」：内嵌 StressPanel 渲染并绑定当前接口（apiId/cases/envs 预选该用例）", async () => {
+    const originalRun = failingApi.stressRun;
     failingApi.nodeCreate = realNodeCreate;
     try {
       const wrapper = await mountApp();
@@ -4427,6 +4434,7 @@ describe("App 测试模块装配（M9-D）", () => {
       await flushPromises();
       expect(wrapper.find('[data-testid="stress-report"]').exists()).toBe(false);
     } finally {
+      failingApi.stressRun = originalRun;
       failingApi.nodeCreate = async () => { throw new Error("接口创建失败（测试注入）"); };
     }
   });

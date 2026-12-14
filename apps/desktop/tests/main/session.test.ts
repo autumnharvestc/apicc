@@ -136,33 +136,39 @@ describe("formal Session transactions", () => {
   });
   it("receipts a plan before held credential preparation and stops only its real run identity", async () => {
     const { s } = await setupStress();
-    let release!: () => void, capturedSignal: AbortSignal | undefined, clients = 0;
+    let entered!: () => void, release!: () => void, capturedSignal: AbortSignal | undefined, clients = 0;
+    const preparing = new Promise<void>(resolve => { entered = resolve; });
     const held = new Promise<void>(resolve => { release = resolve; });
     const events: import('../../src/shared/types.js').StressProgressDTO[] = [];
     const controller = createStressController(s, { onProgress: value => events.push(value), createManagedClient: () => { clients++; throw new Error('must not create a client'); } }, {
       async prepareRunForRequests(_scope, _snapshot, _selections, options) {
-        capturedSignal = options?.signal; await held;
+        capturedSignal = options?.signal; entered(); await held;
         if (capturedSignal?.aborted) throw new Error('cancelled-preparation');
         throw new Error('unexpected preparation');
       },
     });
     const invocationId = uuid(990);
-    const input = { kind: 'plan' as const, root: s.root!, invocationId, projectLocator, plan: StressPlanSchema.parse({ formatVersion: 1,
+    const input = { kind: 'plan' as const, root: s.root!, invocationId, projectLocator, confirmedTargetOrigins: ['http://127.0.0.1:1'], plan: StressPlanSchema.parse({ formatVersion: 1,
       target: { kind: 'case', collectionId: apiLocator.collectionId, apiId: apiLocator.apiId, caseId: IDS.sharedCase }, load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 1 } }) };
     const other = await tempRoot(); let preparations = 0;
     const preflight = createStressController(s, {}, { async prepareRunForRequests() { preparations++; throw new Error('entered-preparation'); } });
     await expect(Promise.resolve().then(() => preflight.run({ ...input, root: other.path }))).rejects.toThrow(/root|根/);
+    await expect(preflight.run({ ...input, confirmedTargetOrigins: [] })).rejects.toMatchObject({ code: 'target_confirmation_required' });
     expect(preparations).toBe(0);
     const run = controller.run(input);
     const outcome = run.catch(error => error as Error);
     const first = events[0];
     try {
       expect(first).toMatchObject({ invocationId, sourceRoot: input.root, state: 'preparing', phase: null, startedIterations: 0, target: { kind: 'case', apiId: apiLocator.apiId } });
-      await Promise.resolve();
+      await Promise.race([preparing, run]);
+      await expect(controller.stop({ runId: uuid(993), root: first!.root, projectLocator })).rejects.toThrow(/身份不匹配/);
+      expect(capturedSignal?.aborted).toBe(false);
       const stop = controller.stop({ runId: first!.runId, root: first!.root, projectLocator }).catch(error => error as Error);
       expect(capturedSignal?.aborted).toBe(true); expect(clients).toBe(0);
       let settled = false; void stop.then(() => { settled = true; }); await Promise.resolve(); expect(settled).toBe(false);
-      release(); expect(await outcome).toMatchObject({ message: 'cancelled-preparation' }); await stop;
+      release();
+      expect(await outcome).toMatchObject({ message: 'cancelled-preparation' });
+      expect(await stop).toBe(await outcome);
       expect(clients).toBe(0);
     } finally { release(); await outcome; }
   });

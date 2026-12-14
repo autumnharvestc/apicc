@@ -48,13 +48,27 @@ it("native stress requires full scope and real contained report plus sidecar, an
   const outside = directory(); renameSync(runs, join(outside, "moved")); symlinkSync(join(outside, "moved"), runs, "junction");
   await expect(sources.capture(input({ kind: "stress", file }), signal())).rejects.toThrow();
 });
-it("stress comparison loads both owned reports and retains their separate opaque identities", async () => {
+const baselineEnvironment = "a".repeat(64);
+async function captureStressPair(candidateEnvironment: string | undefined) {
   const f = await local(), runs = join(f.root, ".apicc", "runs"); mkdirSync(runs, { recursive: true });
-  for (const [index, file] of ["stress-base.json", "stress-next.json"].entries()) { writeFileSync(join(runs, file), JSON.stringify({ ...stressV2Report(), projectId: project.projectId, runId: `10000000-0000-4000-8000-00000000000${index + 1}` })); writeStressRunScope(f.root, file, project); }
+  for (const [index, file] of ["stress-base.json", "stress-next.json"].entries()) {
+    const report = { ...stressV2Report(), projectId: project.projectId, runId: `10000000-0000-4000-8000-00000000000${index + 1}`,
+      environmentFingerprint: index === 0 ? baselineEnvironment : candidateEnvironment };
+    writeFileSync(join(runs, file), JSON.stringify(report));
+    writeStressRunScope(f.root, file, project);
+  }
   const sources = createDesktopAiSources({ session: f.session }), captured = await sources.capture(input({ kind: "stress", file: "stress-next.json" }, { kind: "stress", file: "stress-base.json" }), signal());
+  return { runs, captured };
+}
+it("stress comparison loads both owned reports and retains their separate opaque identities", async () => {
+  const { runs, captured } = await captureStressPair(baselineEnvironment);
   expect(view(captured).source.comparison).toMatchObject({ baseline: { reportId: expect.any(String) }, candidate: { reportId: expect.any(String) } });
   expect(captured.business.purpose === "report-analysis" && captured.business.comparison?.baselineReportId).not.toBe(captured.business.purpose === "report-analysis" && captured.business.reportId);
   writeFileSync(join(runs, "stress-base.json.scope"), "{}"); await expect(captured.assertCurrent(signal())).rejects.toThrow();
+});
+it.each([["missing", undefined], ["different", "b".repeat(64)]] as const)("refuses AI comparison with a %s environment fingerprint", async (_, fingerprint) => {
+  const { captured } = await captureStressPair(fingerprint);
+  expect(() => view(captured)).toThrow("comparison-unavailable");
 });
 it.each(["report", "scope"] as const)("bounds actual native stress %s reads with the existing Core report byte budget", async kind => {
   const f = await local(), runs = join(f.root, ".apicc", "runs"); mkdirSync(runs, { recursive: true });
