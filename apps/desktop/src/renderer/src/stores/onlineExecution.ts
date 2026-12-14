@@ -442,6 +442,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         const previous = record.input.change;
         if (previous.kind !== "case" || change.kind !== "case" || !sameProjectSaveValue(previous.target, change.target)) return false;
         const ids = new Set([change.submitted.id, ...change.deletes.map(row => row.caseId)]);
+        if (!previous.baseline && !change.baseline) return true;
         return ids.has(previous.submitted.id) || previous.deletes.some(row => ids.has(row.caseId));
       })?.[1];
       if (pending) {

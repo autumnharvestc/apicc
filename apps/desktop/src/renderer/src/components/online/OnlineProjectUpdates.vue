@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { Button as AButton, Modal as AModal } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -13,7 +13,7 @@ import { redactAiText, safeAiValue } from "@apicc/core/ai/contract-view";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
 
-const props = defineProps<{ execution: Pick<OnlineExecutionStore, "hasProjectUpdates" | "updatePreview" | "openUpdatePreview"
+const props = defineProps<{ subject?: string; execution: Pick<OnlineExecutionStore, "hasProjectUpdates" | "updatePreview" | "openUpdatePreview"
   | "closeUpdatePreview" | "applyUpdatePreview" | "saveFeedback" | "verifyAssetSave" | "dismissSaveFeedback" | "projectReadIssue" | "view"> }>();
 const { t, te } = useI18n();
 const feedback = computed(() => props.execution.saveFeedback);
@@ -66,6 +66,24 @@ const feedbackTone = computed<"pass" | "fail" | "warn" | "info">(() => {
   if (key === "conflict" || key === "unknown") return "warn";
   return "info";
 });
+watch(() => props.subject, () => {
+  if (feedbackTone.value === "pass") props.execution.dismissSaveFeedback();
+});
+let saving: { target: string; subject?: string } | undefined;
+watch(feedback, (item, _, cleanup) => {
+  if (item?.status === "saving") saving = { target: item.target, subject: props.subject };
+  if (!item || feedbackTone.value !== "pass") return;
+  if (saving && item.target === saving.target && saving.subject !== props.subject) {
+    saving = undefined;
+    props.execution.dismissSaveFeedback();
+    return;
+  }
+  saving = undefined;
+  const timer = setTimeout(() => {
+    if (feedback.value === item && feedbackTone.value === "pass") props.execution.dismissSaveFeedback();
+  }, 3600);
+  cleanup(() => clearTimeout(timer));
+}, { immediate: true, flush: "sync" });
 const feedbackIcon = computed(() => feedbackTone.value === "pass" ? CheckCircleOutlined
   : feedbackTone.value === "fail" ? CloseCircleOutlined
     : feedbackTone.value === "warn" ? ExclamationCircleOutlined : InfoCircleOutlined);

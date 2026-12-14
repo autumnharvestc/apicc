@@ -24,6 +24,7 @@ import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";
 import { useTreeStore } from "../../../src/renderer/src/stores/tree.js";
 import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";
+import { useCasesStore } from "../../../src/renderer/src/stores/cases.js";
 import { useDebugStore } from "../../../src/renderer/src/stores/debug.js";
 import { useWorkflowDesignStore } from "../../../src/renderer/src/stores/workflowDesign.js";
 import { createStressStore } from "../../../src/renderer/src/stores/stress.js";
@@ -239,6 +240,7 @@ async function mountWith(component: Parameters<typeof mount>[0], props: Record<s
   const localContext = () => ({ root: workspace.root, readOnly: workspace.readOnly });
   const editor = useEditorStore(api, localContext);
   const debug = useDebugStore(api, editor, localContext);
+  const cases = component === RequestEditor ? useCasesStore(api, editor) : undefined;
   // SideTree 需要设计器会话（审查 I2 重命名卸载）：同一份一次性装配经 props 注入
   const workflowDesign = useWorkflowDesignStore(api, localContext);
   // TopBar 需要 online store（M3-B 任务 2 在线入口）：同一份一次性装配经 props 注入
@@ -251,11 +253,11 @@ async function mountWith(component: Parameters<typeof mount>[0], props: Record<s
   const { i18n } = createI18nInstance();
   const wrapper = mount(component, {
     attachTo: component === SideTree || component === HomeView ? document.body : undefined,
-    props: { api, workspace, tree, editor, debug, workflowDesign, online, tabs, importW, plugins, reportError: () => {}, ...props },
+    props: { api, workspace, tree, editor, debug, workflowDesign, online, tabs, importW, plugins, reportError: () => {}, ...(cases ? { cases } : {}), ...props },
     global: { plugins: [i18n] },
   });
   await flushPromises();
-  return { wrapper, api, workspace, tree, editor, debug, workflowDesign, online, tabs };
+  return { wrapper, api, workspace, tree, editor, debug, workflowDesign, online, tabs, cases, i18n };
 }
 
 function seededProjectAndApi(workspace: ReturnType<typeof useWorkspaceStore>) {
@@ -1256,7 +1258,7 @@ describe("RequestEditor", () => {
     expect(request.body).toMatchObject({ kind: "urlencoded", fields: [{ id: expect.any(String), name: "", value: "", enabled: true }] });
   });
 
-  it("调试选择器：发送使用 request invocation 和 environmentId，不自动应用选中用例", async () => {
+  it("关联用例移出发送栏，发送仍使用当前请求和所选环境", async () => {
     const { wrapper, api, editor, debug, workspace } = await mountWith(RequestEditor);
     const { project, apiNode } = seededProjectAndApi(workspace);
     await editor.load(apiNode.locator);
@@ -1268,7 +1270,13 @@ describe("RequestEditor", () => {
     if (!devEnvironment) throw new Error("Created dev environment did not reload into the editor");
     const trace = traceDebugStartWait(api);
     await chooseDebugEnvironment(wrapper, "dev");
+    expect(wrapper.get('[data-testid="request-command"]').find('[data-testid="debug-case-select"]').exists()).toBe(false);
+    const open = wrapper.get('[data-testid="linked-cases-open"]');
+    expect(open.text()).toBe("关联用例");
+    await open.trigger("click");
+    await flushPromises();
     chooseSelect(wrapper, "debug-case-select", JSON.stringify(["t2", "base"]));
+    await expectBody("linked-cases-close").trigger("click");
     await clickDebugSendAndWait(wrapper, debug);
     expect(debug.selectedCase).toEqual({ caseId: "t2", scope: "base" });
     expect(trace.invocations).toHaveLength(1);
@@ -1286,7 +1294,7 @@ describe("RequestEditor", () => {
     expect(debug.sending).toBe(false);
   });
 
-  it("悬空用例选择显示回退：切接口后失效 id 不再显示，回退 cases[0]（显示与 send 一致）", async () => {
+  it("关联用例失效时回退到首个选项，发送不会自动应用任何覆盖", async () => {
     const { wrapper, api, editor, debug, workspace } = await mountWith(RequestEditor);
     const { apiNode } = seededProjectAndApi(workspace);
     await editor.load(apiNode.locator);
@@ -1294,6 +1302,8 @@ describe("RequestEditor", () => {
     const selectedOverride = JSON.parse(JSON.stringify(editor.api!.contract.request));
     selectedOverride.path = "/selected-case-only";
     editor.api!.cases.push({ id: "t2", name: "second", scope: "base", parameters: {}, preOperations: [], postOperations: [], assertions: [], requestOverride: selectedOverride });
+    await wrapper.get('[data-testid="linked-cases-open"]').trigger("click");
+    await flushPromises();
     chooseSelect(wrapper, "debug-case-select", JSON.stringify(["t2", "base"]));
     expect(debug.selectedCase?.caseId).toBe("t2");
     // 模拟切接口：cases 整体换成不含 t2 的集合（store 选择状态不清除，仍指向失效 id）
@@ -1303,6 +1313,7 @@ describe("RequestEditor", () => {
     await flushPromises();
     // 显示侧须回退 cases[0]，但 request-mode 发送不得把回退用例的 override 应用到默认请求。
     expect(selectValue(wrapper, "debug-case-select")).toBe(JSON.stringify(["t9", "base"]));
+    await expectBody("linked-cases-close").trigger("click");
     const trace = traceDebugStartWait(api);
     await clickDebugSendAndWait(wrapper, debug);
     expect(trace.invocations).toHaveLength(1);
@@ -1316,6 +1327,139 @@ describe("RequestEditor", () => {
     expect(invocation).not.toHaveProperty("case");
     expect(trace.waitedRunIds).toEqual(trace.runIds);
     expect(debug.result?.mode).toBe("request");
+  });
+
+  async function linkedCaseFixture() {
+    const context = await mountWith(RequestEditor);
+    const { wrapper, editor, api, workspace } = context;
+    const { apiNode } = seededProjectAndApi(workspace);
+    const detail = await api.apiGet(apiNode.locator);
+    const base = detail.api.contract.request;
+    base.path = "/saved-default";
+    const testCase = { ...structuredClone(detail.api.cases[0]!), id: randomUUID(), name: "回显校验",
+      requestOverride: { ...structuredClone(base), path: "/case-only", headers: [] },
+      assertions: [{ id: randomUUID(), target: "status" as const, op: "eq" as const, expected: "201" }] };
+    detail.api.cases.push(testCase);
+    await api.apiSave(apiNode.locator, detail.api, detail.sourceApiRevision);
+    await editor.load(apiNode.locator);
+    await wrapper.get('[data-testid="editor-path"]').setValue("/debug-draft");
+    const trace = traceDebugStartWait(api);
+    await wrapper.get('[data-testid="linked-cases-open"]').trigger("click");
+    await flushPromises();
+    expect(expectBody("linked-case-preview").text()).toContain("/saved-default");
+    chooseSelect(wrapper, "debug-case-select", JSON.stringify([testCase.id, testCase.scope]));
+    await flushPromises();
+    return { ...context, trace, testCase, apiNode };
+  }
+
+  it("关联用例载入前展示差异，取消和旧确认保留草稿，确认后仅替换请求副本", async () => {
+    const { wrapper, editor, debug, trace, api, apiNode } = await linkedCaseFixture();
+    const preview = expectBody("linked-case-preview").text();
+    expect(preview).toContain("/debug-draft");
+    expect(preview).toContain("/case-only");
+    expect(preview).toContain("独立请求覆盖");
+    expect(preview).toContain("1 条断言");
+    await expectBody("linked-case-load").trigger("click");
+    expect(expectBody("linked-case-warning").text()).toContain("未保存");
+    await expectBody("linked-case-cancel").trigger("click");
+    expect(editor.api!.contract.request.path).toBe("/debug-draft");
+    await expectBody("linked-case-load").trigger("click");
+    editor.api!.contract.request.path = "/later";
+    await flushPromises();
+    expect(bodyHas("linked-case-confirm")).toBe(false);
+    expect(editor.api!.contract.request.path).toBe("/later");
+    await expectBody("linked-case-load").trigger("click");
+    await expectBody("linked-case-confirm").trigger("click");
+    expect(wrapper.get<HTMLInputElement>('[data-testid="editor-path"]').element.value).toBe("/case-only");
+    expect(editor.dirty).toBe(true);
+    expect(trace.invocations).toHaveLength(0);
+    await clickDebugSendAndWait(wrapper, debug);
+    expect(trace.invocations).toMatchObject([{ mode: "request", request: { path: "/case-only" }, parameters: {} }]);
+    editor.api!.contract.request.path = "/changed-again";
+    expect(editor.api!.cases[1]!.requestOverride!.path).toBe("/case-only");
+    expect((await api.apiGet(apiNode.locator)).api.contract.request.path).toBe("/saved-default");
+  });
+
+  it("关联用例运行已保存版本，按真实身份显示断言失败，保留调试草稿与落盘请求", async () => {
+    const { wrapper, editor, debug, api, trace, testCase, apiNode } = await linkedCaseFixture();
+    const originalWait = api.debugWait;
+    api.debugWait = async (input) => {
+      const result = await originalWait(input);
+      if (result.mode !== "case") return result;
+      return { ...result, run: { ...result.run, failed: 1, passed: 0 },
+        outcomes: [{ ...result.outcomes[0]!, passed: false, assertions: [{ pass: false, message: "Expected 201" }] }] };
+    };
+    expect(expectBody("linked-case-run").text()).toBe("运行已保存用例");
+    await expectBody("linked-case-run").trigger("click");
+    await vi.waitFor(() => expect(debug.result?.mode).toBe("case"));
+    expect(trace.invocations).toMatchObject([{ mode: "case", case: { ...apiNode.locator, caseId: testCase.id, scope: testCase.scope } }]);
+    expect(trace.invocations[0]).not.toHaveProperty("request");
+    expect(debug.caseRunFor(editor, { caseId: testCase.id, scope: testCase.scope })?.result?.run.failed).toBe(1);
+    debug.selectCase({ caseId: editor.api!.cases[0]!.id, scope: "base" });
+    editor.api!.cases[1]!.name = "执行之后的新名称";
+    await flushPromises();
+    const summary = wrapper.get('[data-testid="linked-case-result"]').text();
+    expect(summary).toContain("回显校验");
+    expect(summary).toContain("断言");
+    expect(summary).toContain("失败 1");
+    expect(summary).toContain("Expected 201");
+    expect(editor.api!.contract.request.path).toBe("/debug-draft");
+    expect((await api.apiGet(apiNode.locator)).api.contract.request.path).toBe("/saved-default");
+    await clickDebugSendAndWait(wrapper, debug);
+    expect(trace.invocations[1]).toMatchObject({ mode: "request", request: { path: "/debug-draft" } });
+    expect(wrapper.find('[data-testid="linked-case-result"]').exists()).toBe(false);
+  });
+
+  it("关联用例未采集断言结果时如实提示，不把零条断言说成验证通过", async () => {
+    const { wrapper, editor, debug } = await linkedCaseFixture();
+    const inherited = editor.api!.cases[0]!;
+    chooseSelect(wrapper, "debug-case-select", JSON.stringify([inherited.id, inherited.scope]));
+    await flushPromises();
+    await expectBody("linked-case-run").trigger("click");
+    await vi.waitFor(() => expect(debug.result?.mode).toBe("case"));
+    const summary = wrapper.get('[data-testid="linked-case-result"]').text();
+    expect(summary).toContain(inherited.name);
+    expect(summary).toContain("无断言结果");
+    expect(editor.api!.contract.request.path).toBe("/debug-draft");
+  });
+
+  it("关联用例在英文界面显示参数差异，确认替换后不带入历史参数和父记录", async () => {
+    const { editor, apiNode, debug, wrapper, trace, i18n } = await linkedCaseFixture();
+    i18n.global.locale.value = "en";
+    const request = JSON.parse(JSON.stringify(editor.api!.contract.request));
+    request.query.push({ kind: "inline", id: randomUUID(), name: "origin", value: "previous", required: false,
+      enabled: true, description: "", schema: { kind: "scalar", type: "string" } });
+    expect(debug.applyRestore({ mode: "request", locator: apiNode.locator, request, fields: [],
+      parameters: { source: "history" }, parentHistoryId: randomUUID(), settings: { totalTimeoutMs: 7777 } }, true, editor)).toBe(true);
+    await flushPromises();
+    expect(expectBody("linked-case-preview").text()).toContain("Query parameters");
+    expect(expectBody("linked-case-run").text()).toBe("Run saved case");
+    await expectBody("linked-case-load").trigger("click");
+    expect(expectBody("linked-case-warning").text()).toContain("debug history");
+    await expectBody("linked-case-confirm").trigger("click");
+    await clickDebugSendAndWait(wrapper, debug);
+    expect(trace.invocations).toMatchObject([{ mode: "request", request: { path: "/case-only" }, parameters: {},
+      fields: [], settings: { totalTimeoutMs: 7777 } }]);
+    expect(trace.invocations[0]).not.toHaveProperty("parentHistoryId");
+  });
+
+  it("关联用例的未保存修改或未通过校验的覆盖都不能偷偷保存和运行", async () => {
+    const { editor, api, cases, trace, apiNode, testCase } = await linkedCaseFixture();
+    const selected = editor.api!.cases[1]!;
+    selected.name = "尚未保存的名字";
+    await flushPromises();
+    expect(expectBody("linked-case-run").attributes("disabled")).toBeDefined();
+    expect(expectBody("linked-case-blocked").text()).toContain("保存");
+    selected.name = testCase.name;
+    const key = editor.activeKey!;
+    const owner = JSON.stringify([key, editor.sessions[key]!.generation]);
+    cases!.overrideDrafts.set(JSON.stringify([owner, testCase.id, testCase.scope]), { text: "{", error: "invalid" });
+    await flushPromises();
+    expect(expectBody("linked-case-blocked").text()).toContain("校验");
+    expect(expectBody("linked-case-run").attributes("disabled")).toBeDefined();
+    await expectBody("linked-case-run").trigger("click");
+    expect(trace.invocations).toHaveLength(0);
+    expect((await api.apiGet(apiNode.locator)).api.cases[1]!.name).toBe(testCase.name);
   });
 
   it("R7 删除当前环境后阻止发送，显式选择无环境才恢复", async () => {

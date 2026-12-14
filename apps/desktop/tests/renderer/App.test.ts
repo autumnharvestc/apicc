@@ -1233,6 +1233,87 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     } finally { fixture.dispose(); }
   });
 
+  it('online request activation blocks project and request close until a draft write is verified', async () => {
+    const fixture = await mountOnlineRequestApp();
+    const { wrapper, tabs, online } = fixture;
+    const tab = tabs.activeTabId!;
+    const original = failingApi.onlineExecution;
+    let finish!: () => void;
+    const writing = new Promise<void>(resolve => { finish = resolve; });
+    failingApi.onlineExecution = async input => {
+      if (input.operation !== 'directoryWrite') return original(input);
+      if (input.verifyOnly) return { status: 'unknown', view: online.execution.view! };
+      await writing;
+      return { status: 'unknown' };
+    };
+    try {
+      await wrapper.get('[data-testid="online-request-tabs"] .request-tab-new').trigger('click');
+      await wrapper.get('[data-testid="online-editor-name"]').setValue('Verify draft');
+      await wrapper.get('[data-testid="online-save-btn"]').trigger('click');
+      for (const state of ['writing', 'pending']) {
+        if (state === 'pending') { finish(); await flushPromises(); }
+        expect(wrapper.get('[data-testid="online-draft-cancel"]').attributes('disabled')).toBeDefined();
+        expect(wrapper.get('[aria-label="关闭 Verify draft"]').attributes('disabled')).toBeDefined();
+        expect(wrapper.get('[data-testid="tab-close-0"]').attributes('disabled')).toBeDefined();
+        await tabs.closeTab(tab);
+        expect(tabs.activeTabId).toBe(tab);
+      }
+      await wrapper.get('[data-testid="online-draft-verify"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="online-draft-verify"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="online-editor-name"]').element).toHaveProperty('value', 'Verify draft');
+      await wrapper.get('[data-testid="tab-close-0"]').trigger('click');
+      await expectBody('dialog-cancel').trigger('click');
+      expect(tabs.activeTabId).toBe(tab);
+      await wrapper.get('[data-testid="tab-close-0"]').trigger('click');
+      await expectBody('dialog-confirm').trigger('click');
+      await vi.waitFor(() => expect(tabs.tabs).toHaveLength(0));
+      expect(wrapper.find('[data-testid="online-draft"]').exists()).toBe(false);
+    } finally { finish(); fixture.dispose(); }
+  });
+
+  it('online request activation protects edited drafts on form cancel, tab close and keyboard close', async () => {
+    const fixture = await mountOnlineRequestApp();
+    const { wrapper, online, tabs, firstPath } = fixture;
+    const name = () => wrapper.get('[data-testid="online-editor-name"]');
+    const path = () => wrapper.get('[data-testid="online-editor-url"]');
+    const active = () => wrapper.get('[data-testid="online-request-tabs"] [role="tab"][aria-selected="true"]');
+    const newDraft = () => wrapper.get('[data-testid="online-request-tabs"] .request-tab-new').trigger('click');
+    const cancel = () => wrapper.get('[data-testid="online-draft-cancel"]').trigger('click');
+    try {
+      await name().setValue('Edited saved request');
+      await newDraft(); await path().setValue('/first-draft');
+      await newDraft(); await name().setValue('Second draft'); await path().setValue('/second-draft');
+      await cancel();
+      expect(active().text()).toBe('Second draft');
+      expect(expectBody('online-request-close-title').text()).toContain('Second draft');
+      expect(expectBody('dialog-confirm').text()).toBe('放弃并关闭');
+      expect(expectBody('dialog-cancel').text()).toBe('保留草稿');
+      await expectBody('dialog-cancel').trigger('click');
+      expect(path().element).toHaveProperty('value', '/second-draft');
+      await wrapper.get('[aria-label="关闭 Second draft"]').trigger('click');
+      await expectBody('dialog-cancel').trigger('keydown', { key: 'Escape', keyCode: 27 });
+      expect(bodyFind('online-request-close-title')).toBeNull();
+      expect(path().element).toHaveProperty('value', '/second-draft');
+      await cancel();
+      await expectBody('dialog-confirm').trigger('click');
+      expect(wrapper.findAll('[data-testid^="online-request-draft-"]')).toHaveLength(1);
+      expect(path().element).toHaveProperty('value', '/first-draft');
+      await active().trigger('keydown', { key: 'Delete' });
+      expect(expectBody('online-request-close-title').text()).toContain('自由请求');
+      await expectBody('dialog-confirm').trigger('click');
+      expect(wrapper.find('[data-testid="online-draft"]').exists()).toBe(false);
+      expect(online.editorPath).toBe(firstPath);
+      expect(name().element).toHaveProperty('value', 'Edited saved request');
+      expect(tabs.projectHasDrafts(tabs.activeTabId!)).toBe(true);
+      await active().trigger('keydown', { key: 'Delete' });
+      expect(expectBody('online-request-close-title').text()).toContain('Edited saved request');
+      await expectBody('dialog-confirm').trigger('click');
+      expect(wrapper.findAll('[data-testid="online-request-tabs"] [role="tab"]')).toHaveLength(0);
+      expect(tabs.projectHasDrafts(tabs.activeTabId!)).toBe(false);
+    } finally { fixture.dispose(); }
+  });
+
   it.each(['close', 'cancel'] as const)('online request activation keeps saved tabs when a draft is %s and preserves empty reentry after the final draft', async action => {
     const fixture = await mountOnlineRequestApp();
     const { wrapper, online, tabs, firstPath } = fixture;
@@ -1245,8 +1326,8 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       else {
         const entry = wrapper.findAll('[data-testid="online-request-tabs"] .request-tab-entry').find(row => row.find('[data-testid^="online-request-draft-"]').exists())!;
         await entry.get('.request-tab-close').trigger('click');
-        await expectBody('dialog-confirm').trigger('click');
       }
+      expect(bodyFind('dialog-confirm')).toBeNull();
       await flushPromises();
     };
     try {
@@ -2138,11 +2219,14 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(convertedRequestEditor.find('[data-testid="save-btn"]').exists()).toBe(true);
       expect(convertedRequestEditor.find('[data-testid="save-feedback"]').text()).toBe("接口已保存。");
       expect(convertedRequestEditor.find('[data-testid="send-btn"]').exists()).toBe(true);
-      expect(convertedRequestEditor.find('[data-testid="debug-case-select"]').exists()).toBe(true);
+      expect(convertedRequestEditor.find('[data-testid="debug-case-select"]').exists()).toBe(false);
+      await convertedRequestEditor.get('[data-testid="linked-cases-open"]').trigger("click");
+      await flushPromises();
       const baseCase = editor.api!.cases[0];
       if (!baseCase) throw new Error("保存后的正式接口缺少默认用例入口");
       chooseAppSelect(convertedRequestEditor, "debug-case-select", JSON.stringify([baseCase.id, baseCase.scope]));
       expect(debug.requestTabs[session.tabId]?.selectedCase).toEqual({ caseId: baseCase.id, scope: baseCase.scope });
+      await expectBody("linked-cases-close").trigger("click");
 
       let formalSend: DebugInvocation | undefined;
       const previousDebugStart = failingApi.debugStart;

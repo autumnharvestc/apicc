@@ -22,6 +22,8 @@ import CredentialEditor from "../CredentialEditor.vue";
 import OnlineApiEditor from "../OnlineApiEditor.vue";
 import ProjectAssetsPanel from "../ProjectAssetsPanel.vue";
 import ActionMenu from "../ActionMenu.vue";
+import RequestCapture from "../RequestCapture.vue";
+import { saveNewRequestCase, type RequestSource } from "../../stores/requestCapture.js";
 import ResponseViewer from "../ResponseViewer.vue";
 import { Modal as AModal, Button as AButton, Drawer as ADrawer, message } from "ant-design-vue";
 import OnlineRunRecordsHost from "./OnlineRunRecordsHost.vue";
@@ -397,6 +399,30 @@ async function showDebugRecord() {
   await execution.value.selectSubmission(id);
   if (owner === debugPathKey.value && moduleView.value === "api") openRecords();
 }
+async function captureOnlineCase(name: string, source: RequestSource) {
+  const where = selectedEntry.value, owner = debugPathKey.value;
+  if (!where || readOnly.value) throw new Error("case-capture-unavailable");
+  const entry = entries.value.find(row => apiSessionKey("", row.locator) === apiSessionKey("", where));
+  if (!entry) throw new Error("case-capture-unavailable");
+  const key = JSON.stringify(entry.locator);
+  const current = () => moduleView.value === "api" && owner === debugPathKey.value && !props.directoryDraft;
+  if (pane.value !== "cases") await changeTestPage("api-cases");
+  if (!current() || pane.value !== "cases") throw new Error("case-capture-cancelled");
+  await pickApi(key);
+  const editor = props.adapter.editor;
+  if (!current() || selectedApi.value !== key || JSON.stringify(editor.locator) !== key) throw new Error("case-capture-unavailable");
+  const saved = await saveNewRequestCase(editor, name, source).catch(error => {
+    // The global verification action owns uncertain writes. A retry here would mint another ID.
+    if (execution.value.saveFeedback?.status !== 'unknown') throw error;
+  });
+  if (!saved) return;
+  if (!current() || selectedApi.value !== key) return;
+  const identity = { caseId: saved.id, scope: saved.scope };
+  props.adapter.cases.selectedCase = identity;
+  position.value.onlineCase = { api:key, ...identity };
+  emit("update:view", "test");
+}
+
 async function debugRequest() {
   const locator = selectedEntry.value, request = props.online.editorApi?.contract.request;
   if (!locator || !request || businessRunIssue.value || !props.online.canEdit(props.online.editorPath)) return;
@@ -582,6 +608,9 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <section v-if="selectedEntry" class="api-response" :class="{ expanded: responseOpen }" data-testid="online-debug-response">
             <ResponseViewer :expanded="responseOpen" :sending="debugPending" :result="debugOutput" :error="debugError ? issueText(debugError) : null">
               <template #actions>
+                <RequestCapture v-if="selectedEntry && online.editorApi && !readOnly" :subject="debugPathKey"
+                  :name="online.editorApi.contract.metadata.name" :result="debugError ? null : debugOutput" :disabled="debugPending || online.saving || execution.saveFeedback?.status === 'unknown'"
+                  :current="{ request: online.editorApi.contract.request, parameters: {} }" :save="captureOnlineCase" />
                 <button class="ghost" data-testid="online-debug-history" @click="debugHistoryOpen = true">{{ t('debugLoop.historyTitle') }}</button>
                 <button v-if="canCancelDebug" class="ghost danger" @click="action(cancelDebug)">{{ t("onlineExecution.cancel") }}</button>
                 <button v-if="debugSubmission" class="ghost" @click="action(showDebugRecord)">{{ t("projectWorkbench.viewRun") }}</button>

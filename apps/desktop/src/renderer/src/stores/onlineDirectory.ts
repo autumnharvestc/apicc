@@ -13,12 +13,14 @@ type Draft = {
   id: string; name: string; request: ApiRequest; responses: ResponseBinding[]; expectedVersion: string; expectedContractProjectId: string | null;
   initialProjectId: string; caseId: string; defaultNonce: string; target: OnlineDirectoryTarget | null;
   pending: OnlineDirectoryWrite | null; busy: boolean; error: string; needsTarget: boolean;
+  readonly dirty: boolean;
   controlDrafts?: Record<string, { value: string; error: string }>;
 };
 
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const scopeKey = (context: OnlineExecutionContext | null) => context ? JSON.stringify(context) : "";
 const emptyRequest = (): ApiRequest => ({ protocol: "http", method: "GET", baseUrl: "", path: "/", pathParams: [], query: [], headers: [], cookies: [], auth: { kind: "none" }, body: { kind: "none" } });
+const blankRequest = JSON.stringify(emptyRequest());
 const TREE_STORAGE_KEY = "apicc.onlineDirectory";
 const treeSchema = z.object({ filter: z.string(), expanded: z.array(z.string()), selected: z.string() });
 type TreeState = z.infer<typeof treeSchema>;
@@ -117,10 +119,15 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     }
     if (action !== "api") return;
     const target = node.kind === "project" ? defaultTarget(view.project) : onlineContainerTarget(node, context.value.scope.projectId);
+    const initialTarget = JSON.stringify(target);
     const initial: Draft = { id: crypto.randomUUID(), name: "", request: emptyRequest(), responses: [], target,
       expectedVersion: view.assets.version, expectedContractProjectId: view.assets.contractProjectId,
       initialProjectId: crypto.randomUUID(), caseId: crypto.randomUUID(), defaultNonce: crypto.randomUUID(),
-      pending: null, busy: false, error: "", needsTarget: !target, controlDrafts: {} };
+      pending: null, busy: false, error: "", needsTarget: !target, controlDrafts: {},
+      get dirty() {
+        return this.busy || !!this.pending || !!this.name.trim() || this.responses.length > 0 || Object.keys(this.controlDrafts ?? {}).length > 0
+          || JSON.stringify(this.target) !== initialTarget || JSON.stringify(this.request) !== blankRequest;
+      } };
     let group = drafts.get(key.value);
     if (!group) { group = shallowReactive(new Map<string, Draft>()); drafts.set(key.value, group); }
     group.set(initial.id, reactive(initial as object) as Draft);
@@ -275,11 +282,7 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     } finally { current.busy = false; }
   }
 
-  const dirty = computed(() => pendingStructure.size > 0 || writingStructure.size > 0 || [...drafts.values()].some(group => [...group.values()].some(hasDraftChanges)));
-  function hasDraftChanges(current: Draft) {
-    return current.busy || !!current.pending || !!current.name.trim() || current.responses.length > 0 || Object.keys(current.controlDrafts ?? {}).length > 0
-      || JSON.stringify(current.request) !== JSON.stringify(emptyRequest());
-  }
+  const dirty = computed(() => pendingStructure.size > 0 || writingStructure.size > 0 || [...drafts.values()].some(group => [...group.values()].some(item => item.dirty)));
   function tabScopeMatches(key: string, target: TabScope) {
     const stored = JSON.parse(key) as OnlineExecutionContext;
     return !!target.baseUrl && stored.serverId === `${target.baseUrl.replace(/\/$/, "")}/api/v1`
@@ -287,22 +290,22 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
       && stored.scope.workspaceId === target.workspaceId && stored.scope.projectId === target.projectId;
   }
   function tabHasDraft(target: TabScope) {
-    return [...drafts].some(([key, group]) => tabScopeMatches(key, target) && [...group.values()].some(hasDraftChanges))
+    return [...drafts].some(([key, group]) => tabScopeMatches(key, target) && [...group.values()].some(item => item.dirty))
       || [...pendingStructure.keys(), ...writingStructure.keys()].some(key => tabScopeMatches(key, target));
   }
+  function tabHasUnresolvedWrite(target: TabScope) {
+    return [...drafts].some(([key, group]) => tabScopeMatches(key, target) && [...group.values()].some(item => item.busy || item.pending))
+      || [...writingStructure.keys()].some(key => tabScopeMatches(key, target));
+  }
   function discardTab(target: TabScope) {
+    if (tabHasUnresolvedWrite(target)) return;
     for (const key of drafts.keys()) if (tabScopeMatches(key, target)) { drafts.delete(key); activeDraftIds.delete(key); draftVisibility.delete(key); }
     for (const key of pendingStructure.keys()) if (tabScopeMatches(key, target)) pendingStructure.delete(key);
     for (const key of writingStructure.keys()) if (tabScopeMatches(key, target)) writingStructure.delete(key);
     for (const key of savedPaths.keys()) if (tabScopeMatches(key, target)) savedPaths.delete(key);
   }
-  function discard(context: OnlineExecutionContext | null) {
-    const owner = scopeKey(context), id = activeDraftIds.get(owner);
-    if (id) closeDraft(id, owner);
-  }
-
   return { key, draft, draftsForScope, activateDraft, closeDraft, showingDraft, showDraft, hideDraft, tree, writable, dialog, error, references, dirty, structurePending, structureReadyToRetry, tabHasDraft, discardTab,
-    discard, updateTree, start, confirmName, reconcileStructure, refreshSaved, save };
+    tabHasUnresolvedWrite, updateTree, start, confirmName, reconcileStructure, refreshSaved, save };
 
   function forgetDeletedBuffers(input: OnlineDirectoryWrite) {
     if (input.change.kind !== "delete-node") return;

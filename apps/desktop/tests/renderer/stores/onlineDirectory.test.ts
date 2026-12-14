@@ -35,6 +35,33 @@ function setup() {
 }
 
 describe("online project directory", () => {
+  it("distinguishes a blank draft from a changed save destination and protects pending writes by project", async () => {
+    const { online, createDirectory } = setup();
+    const directory = createDirectory();
+    const owner = { baseUrl: url, ownerId: "7", workspaceId: "11", projectId: "33" };
+    vi.spyOn(online, "writeDirectory").mockResolvedValueOnce({ result: { status: "unknown" }, refreshed: false, current: true })
+      .mockResolvedValueOnce({ result: { status: "unknown", view: blank }, refreshed: false, current: true });
+    try {
+      directory.start("api", root);
+      const draft = directory.draft.value!;
+      const initial = draft.target;
+      expect(directory.dirty.value).toBe(false);
+      draft.target = { kind: "container", collectionId: crypto.randomUUID(), folderIds: [] };
+      expect(directory.dirty.value).toBe(true);
+      draft.target = initial;
+      expect(directory.dirty.value).toBe(false);
+      draft.name = "Uncertain write";
+      await directory.save();
+      expect(directory.tabHasUnresolvedWrite(owner)).toBe(true);
+      expect(directory.tabHasUnresolvedWrite({ ...owner, projectId: "34" })).toBe(false);
+      directory.discardTab(owner);
+      expect(directory.draft.value).toBe(draft);
+      await directory.save(true);
+      expect(directory.tabHasUnresolvedWrite(owner)).toBe(false);
+      directory.discardTab(owner);
+      expect(directory.draftsForScope.value).toEqual([]);
+    } finally { online.execution.setVisible(false); }
+  });
   it("keeps raw control drafts dirty, blocks invalid new submissions, and still permits pending receipt checks", async () => {
     const { online, createDirectory } = setup();
     const directory = createDirectory();

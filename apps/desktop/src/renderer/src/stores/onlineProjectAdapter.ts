@@ -276,6 +276,10 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
         if (index < 0) asset.cases.push(submitted); else asset.cases[index] = submitted;
         original.snapshot = JSON.stringify(asset);
         original.sourceApiRevision = receipt.assets.manifestHash;
+        // Capturing from a request writes directly, without first inserting an editable case.
+        // Install it on acknowledgement (including a recovered write) before reconciling deletes.
+        if (!baseline && !previousScopes.length && !original.api.cases.some(item => item.id === submitted.id))
+          original.api.cases.push(clone(submitted));
         cases.preserveEditsAfterCaseConfirmation(fixed.key, original.generation, { caseId: where.caseId, scope: where.scope }, previousScopes);
         apiBaselines.set(fixed.key, { project: fixed.project, version: receipt.assets.version });
       }, fixed.version);

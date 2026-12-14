@@ -67,6 +67,8 @@ import RequestEditor from "./components/RequestEditor.vue";
 import ProjectAssetsPanel from "./components/ProjectAssetsPanel.vue";
 import MockPanel from "./components/MockPanel.vue";
 import type { ProjectAssetTarget } from "./projectAssetTarget.js";
+import RequestCapture from "./components/RequestCapture.vue";
+import { saveNewRequestCase, type RequestSource } from "./stores/requestCapture.js";
 import ResponseViewer from "./components/ResponseViewer.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import type { PaletteCommand } from "./components/commandPalette.js";
@@ -342,8 +344,10 @@ const tabs = createTabsStore({
   },
   onProjectActivated: restoreLastApiForTab,
   confirmTestingDraft: () => onlineAssetsView.value?.confirmLeave() ?? true,
-  onlineProjectSaving: tab => !!onlineProjectAdapter.stressEditor({ ...tab.workspaceRef, projectId: tab.projectId,
-    ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId })?.saving,
+  onlineProjectSaving: tab => {
+    const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
+    return online.saving || onlineDirectory.tabHasUnresolvedWrite(owner) || !!onlineProjectAdapter.stressEditor(owner)?.saving;
+  },
   beginProjectTransition: () => {
     projectTransitionCount.value += 1;
     return () => { projectTransitionCount.value -= 1; };
@@ -887,10 +891,9 @@ function confirmOnlineDirectoryDialog(name: string | null) {
   void onlineDirectory.confirmName(name);
   if (!onlineDirectory.dialog.value) restoreOnlineDirectoryFocus();
 }
+const onlineRequestTabs = ref<InstanceType<typeof OnlineRequestTabs>>();
 function cancelOnlineDirectoryDraft() {
-  onlineDirectory.discard(onlineDirectoryContext.value);
-  if (!onlineDirectory.draftsForScope.value.length && !online.editorPath) clearOnlineRequests(onlineDirectory.key.value);
-  restoreOnlineDirectoryFocus();
+  onlineRequestTabs.value?.requestActiveDraftClose(restoreOnlineDirectoryFocus);
 }
 let onlineActivation = 0;
 let activeOnlineLoad: Promise<void> = Promise.resolve();
@@ -2196,6 +2199,31 @@ async function onTestWorkflowStress(locator: WorkflowLocator) {
   } catch (e) { reportError(e); }
 }
 
+const localCaptureOwner = computed(() => {
+  const tab = activeRequestTab.value;
+  if (tab?.source.kind !== "asset" || editor.activeFreeId !== null) return;
+  const key = apiSessionKey(tab.root, tab.source.locator);
+  const session = editor.sessions[key];
+  if (editor.activeKey === key && session) return JSON.stringify([tab.tabId, key, session.generation]);
+});
+async function captureLocalCase(name: string, source: RequestSource) {
+  const tab = activeRequestTab.value, locator = editor.locator, owner = position.value, key = editor.activeKey;
+  const captureOwner = localCaptureOwner.value;
+  if (!captureOwner || !locator || !key || tab?.source.kind !== "asset" || editor.readOnly) throw new Error("case-capture-unavailable");
+  const current = () => owner === position.value && tab === activeRequestTab.value && view.value === "api" && localCaptureOwner.value === captureOwner;
+  if (moduleMemory.test.pane !== "api-cases" && !(await testing.leave())) throw new Error("case-capture-cancelled");
+  if (!current()) return;
+  const saved = await saveNewRequestCase(editor, name, source);
+  if (!current()) return;
+  cases.selectedCase = { caseId: saved.id, scope: saved.scope };
+  debug.requestTabState(tab).selectedCase = { ...cases.selectedCase };
+  moduleMemory.test.apiLocator = { ...locator, folderIds: [...locator.folderIds] };
+  moduleMemory.test.pane = "api-cases";
+  moduleMemory.touch();
+  testStressOpen.value = false;
+  view.value = "test";
+}
+
 function onTestPickApi(locator: ApiLocator) {
   testStressOpen.value = false;
   moduleMemory.test.apiLocator = { ...locator, folderIds: [...locator.folderIds] };
@@ -2790,7 +2818,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
             @new-free="openFreeRequestTab"
             @activate="(tabId) => { void activateRequestTab(tabId).catch(reportError); }"
           />
-          <OnlineRequestTabs v-if="!isHome && onlineMode && view === 'api' && onlineProjectContextAvailable"
+          <OnlineRequestTabs v-if="!isHome && onlineMode && view === 'api' && onlineProjectContextAvailable" ref="onlineRequestTabs"
             :online="online" :draft="onlineDirectory.draft.value" :showing-draft="onlineDirectory.showingDraft.value" :writable="onlineDirectory.writable.value"
             :drafts="onlineDirectory.draftsForScope.value" :draft-scope="onlineDirectory.key.value"
             @select="path => activateOnlineRequest(path).catch(reportError)" @show-draft="(id, scope) => onlineDirectory.activateDraft(id, scope)"
@@ -2812,7 +2840,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
             <a-button size="small" data-testid="testing-refresh-disk" :disabled="workspace.hasPendingDiskRefresh()"
               @click="refreshLocalWorkspaceFromDisk">{{ t("diskRefresh.action") }}</a-button>
           </div>
-          <OnlineProjectUpdates v-if="onlineDirectoryContext && !onlineProjectAccessLost" :execution="online.execution" />
+          <OnlineProjectUpdates v-if="onlineDirectoryContext && !onlineProjectAccessLost" :execution="online.execution" :subject="JSON.stringify([view,online.editorPath,onlineDirectory.showingDraft.value && onlineDirectory.draft.value?.id])" />
           <!-- 主页（M9-C；轨三左右栏）：落点选择/项目卡片/连接管理，恒可用 -->
           <HomeView
             v-if="isHome"
@@ -2890,6 +2918,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
               <div ref="requestSection" class="editor-pane" data-testid="editor-pane" tabindex="-1">
                 <button v-if="shortDebug && responseExpanded" type="button" class="debug-jump" @click="focusDebugSection(responseSection)">{{ t("responseWorkbench.goToResponse") }}</button>
                 <RequestEditor
+                  :cases="cases"
                   :refresh-disk="refreshLocalWorkspaceFromDisk"
                   :refreshing-disk="workspace.hasPendingDiskRefresh()"
                   :disk-refresh-epoch="diskRefreshEpoch"
@@ -2951,6 +2980,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
                   :api="apicc"
                 >
                   <template #actions>
+                    <RequestCapture v-if="localCaptureOwner && editor.api && !editor.readOnly && responseState" :subject="localCaptureOwner"
+                      :name="editor.api.contract.metadata.name" :result="responseState.error ? null : responseState.result" :save="captureLocalCase"
+                      :disabled="responseState.sending || responseState.fields.some(field => field.needsInput) || workspace.hasPendingDiskRefresh()"
+                      :current="{ request: editor.api.contract.request, parameters: responseState.parameters, ...(Object.keys(responseState.settings).length ? {settings:responseState.settings} : {}) }" />
                     <button type="button" class="response-header-action" data-testid="debug-history-open"
                       :aria-label="t('debugLoop.historyTitle')" :title="t('debugLoop.historyTitle')"
                       @click="openDebugHistory($event.currentTarget as HTMLElement)">{{ t(compactApiTools ? "responseWorkbench.history" : "debugLoop.historyTitle") }}</button>

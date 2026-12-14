@@ -601,6 +601,43 @@ describe('online execution readable projection', () => {
       expect(materials.findAll('button').at(-1)!.attributes('disabled')).toBeDefined();
     } finally { wrapper.unmount(); adapter.stop(); execution.setVisible(false); }
   });
+  it('retains a captured case after verification, duplicate retry and a subsequent case save', async () => {
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    project.environments.push({ id: crypto.randomUUID(), name: "test", variables: {}, baseUrls: {} });
+    const api = createMemoryApi();
+    const online = createOnlineStore({ api });
+    const execution = online.execution;
+    let remote = { project, problems: [], assets: { ...EXECUTION_CONTEXT.scope, format: "contract-files-v1" as const,
+      contractProjectId: project.id, version: "1", manifestHash: "a".repeat(64), files: [] } };
+    const writes: Extract<OnlineExecutionInput, { operation: 'saveAssetEdit' }>[] = [];
+    api.onlineExecution = async input => {
+      if (input.operation === "assets") return remote;
+      if (input.operation !== "saveAssetEdit") throw new Error("Unexpected operation");
+      if (input.verifyOnly) return { status: "saved", disposition: "recovered", view: remote };
+      writes.push(input);
+      const merged = applyProjectSave(remote.project, input.change);
+      if (merged.status === "conflict") return { ...merged, view: remote };
+      remote = { ...remote, project: merged.project, assets: { ...remote.assets, version: String(writes.length + 1) } };
+      return writes.length === 1 ? { status: "unknown" } : { status: "saved", disposition: "written", view: remote };
+    };
+    execution.activate(EXECUTION_CONTEXT); execution.setVisible(true);
+    execution.acceptDirectoryView(EXECUTION_CONTEXT, remote);
+    const adapter = createOnlineProjectAdapter(execution, api, () => false, () => false);
+    try {
+      await adapter.editor.load(adapter.apiEntries()[0]!.locator);
+      const { saveNewRequestCase } = await import('../../../src/renderer/src/stores/requestCapture.js');
+      const source = { request: adapter.editor.api!.contract.request, parameters: {} };
+      await expect(saveNewRequestCase(adapter.editor, 'Captured', source)).rejects.toThrow('online-save-feedback');
+      await expect(saveNewRequestCase(adapter.editor, 'Captured', source)).rejects.toThrow('online-save-feedback');
+      expect(writes).toHaveLength(1);
+      await execution.verifyAssetSave();
+      expect(adapter.cases.pendingDeletes).toEqual({});
+      expect(adapter.editor.api!.cases.filter(row => row.name === 'Captured')).toHaveLength(1);
+      await saveNewRequestCase(adapter.editor, 'Another', source);
+      expect(adapter.editor.api!.cases.filter(row => row.name === 'Another')).toHaveLength(1);
+      expect(remote.project.collections[0]!.apis[0]!.cases.map(row => row.name)).toEqual(expect.arrayContaining(['Captured','Another']));
+    } finally { adapter.stop(); execution.setVisible(false); }
+  });
   it('defers a case scope migration while its original save requires verification', async () => {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     project.environments.push({ id: crypto.randomUUID(), name: "test", variables: {}, baseUrls: {} });

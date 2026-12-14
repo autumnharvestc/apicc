@@ -384,14 +384,17 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         return copy(current.api);
       },
 
-      async saveCaseDraft(identity: { caseId: string; scope: string }, deletedCases: CaseDraftDeletion[] = [], fields: DebugFieldState[] = []): Promise<ApiAsset | null> {
+      async saveCaseDraft(identity: { caseId: string; scope: string }, deletedCases: CaseDraftDeletion[] = [], fields: DebugFieldState[] = [], newCase?: ApiAsset["cases"][number]): Promise<ApiAsset | null> {
         const current = activeSession(this);
         if (!current) return null;
         const context = getContext();
         if (context.root !== current.root) throw new Error("当前工作区已切换，拒绝保存到其他工作区");
         if (context.readOnly) throw new Error("工作区处于只读模式，不能保存用例");
         if ([identity, ...deletedCases].some((item) => current.diskConflicts?.[caseUnit(item)])) throw new Error("disk-draft-blocked");
-        const testCase = current.api.cases.find((item) => item.id === identity.caseId && item.scope === identity.scope);
+        const existing = current.api.cases.find((item) => item.id === identity.caseId && item.scope === identity.scope);
+        if (newCase && (existing || newCase.id !== identity.caseId || newCase.scope !== identity.scope || deletedCases.length))
+          throw new Error("case-capture-unavailable");
+        const testCase = newCase ?? existing;
         if (!testCase) throw new Error(`Case not found at complete API locator: ${JSON.stringify({ ...current.locator, ...identity })}`);
         const key = this.activeKey!;
         const generation = current.generation;
@@ -406,6 +409,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
           const deletedKeys = new Set(deletedCases.map((item) => `${item.caseId}\0${item.scope}`));
           baseline.cases = baseline.cases.filter((item) => !deletedKeys.has(`${item.id}\0${item.scope}`));
           const previousIndex = baseline.cases.findIndex((item) => item.id === identity.caseId && item.scope === identity.scope);
+          if (newCase && !original.api.cases.some(item => item.id === submitted.id)) original.api.cases.push(copy(submitted));
           if (previousIndex < 0) baseline.cases.push(copy(submitted));
           else baseline.cases[previousIndex] = copy(submitted);
           original.sourceApiRevision = saved.sourceApiRevision;

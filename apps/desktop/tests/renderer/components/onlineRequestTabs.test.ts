@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { nextTick } from 'vue';
+import { nextTick, reactive } from 'vue';
 import { mount, enableAutoUnmount } from '@vue/test-utils';
 import { createOnlineStore } from '../../../src/renderer/src/stores/online.js';
 import { createMemoryApi } from '../../../src/renderer/src/api/memory.js';
@@ -28,13 +28,124 @@ function fixture() {
   const { i18n } = createI18nInstance();
   i18n.global.locale.value = 'zh-CN';
   const view = mount(OnlineRequestTabs, { attachTo: document.body, props: { online, showingDraft: false, writable: true }, global: { plugins: [i18n] } });
-  return { online, view };
+  return { online, view, i18n };
 }
+const confirmButton = () => document.querySelector<HTMLButtonElement>('[data-testid="dialog-confirm"]');
 describe('online request tabs', () => {
+  it('protects an edit made before the tab strip has rerendered', async () => {
+    const { online, view } = fixture();
+    const close = view.get('[aria-label="关闭 First"]').element as HTMLButtonElement;
+    const buffer = online.sessions['11']!.buffers['33/first']!;
+    buffer.api!.contract.metadata.name = 'Last edit';
+    close.click();
+    await nextTick();
+    expect(online.sessions['11']!.buffers['33/first']).toBe(buffer);
+    expect(document.querySelector('[data-testid="online-request-close-title"]')?.textContent).toContain('Last edit');
+  });
+  it('protects the version shown at confirmation and restores the safe default action in both languages', async () => {
+    const { online, view, i18n } = fixture();
+    const draft = reactive({ id: 'draft-a', name: 'Draft A', dirty: true, busy: false, pending: null, expectedVersion: '1' });
+    await view.setProps({ draft, showingDraft: true });
+    await view.get('[aria-label="关闭 Draft A"]').trigger('click');
+    const keep = document.querySelector<HTMLButtonElement>('[data-testid="dialog-cancel"]')!;
+    expect(keep.textContent).toBe('保留草稿');
+    expect(document.activeElement).toBe(keep);
+    const old = confirmButton()!;
+    draft.expectedVersion = '2';
+    await nextTick();
+    expect(confirmButton()).toBeNull();
+    old.click();
+    expect(view.emitted('close-draft')).toBeUndefined();
+    i18n.global.locale.value = 'en';
+    const saved = online.sessions['11']!.buffers['33/first']!;
+    saved.api!.contract.metadata.name = 'Unsaved edit';
+    await nextTick();
+    await view.get('[aria-label="Close Unsaved edit"]').trigger('click');
+    expect(document.querySelector('[data-testid="dialog-cancel"]')?.textContent).toBe('Keep draft');
+    expect(document.querySelector('[data-testid="online-request-close-title"]')?.textContent).toContain('Unsaved edit');
+    const stale = confirmButton()!;
+    old.click(); await nextTick();
+    expect(confirmButton()).toBe(stale);
+    expect(online.sessions['11']!.buffers['33/first']).toBe(saved);
+    saved.api!.contract.metadata.name = 'Newer edit';
+    stale.click(); await nextTick();
+    expect(online.sessions['11']!.buffers['33/first']!.api!.contract.metadata.name).toBe('Newer edit');
+    expect(confirmButton()).toBeNull();
+  });
+  it('invalidates a saved tab confirmation when the scope switches within the same session', async () => {
+    const { online, view } = fixture();
+    const saved = online.sessions['11']!.buffers['33/first']!;
+    saved.controlDrafts = { schema: { value: '[', error: 'Invalid JSON' } };
+    await nextTick();
+    await view.get('[aria-label="关闭 First"]').trigger('click');
+    const stale = confirmButton()!;
+    const original = online.execution.context!;
+    online.execution.activate({ ...original, scope: { ...original.scope, projectId: '44' } });
+    await nextTick();
+    expect(confirmButton()).toBeNull();
+    online.execution.activate(original);
+    await nextTick();
+    stale.click();
+    expect(online.sessions['11']!.buffers['33/first']).toBe(saved);
+  });
+  it('keeps the selected tab in view after resize or navigation, without overriding a manual scroll', async () => {
+    const { online, view } = fixture();
+    const session = online.sessions['11']!;
+    const list = view.get('[role="tablist"]').element as HTMLElement;
+    const [first, second] = view.findAll('.request-tab-entry');
+    Object.defineProperties(list, { clientWidth: { value: 200 }, scrollWidth: { value: 430, configurable: true } });
+    list.getBoundingClientRect = () => new DOMRect(340, 0, 200, 30);
+    first!.element.getBoundingClientRect = () => new DOMRect(340 - list.scrollLeft, 0, 190, 30);
+    second!.element.getBoundingClientRect = () => new DOMRect(580 - list.scrollLeft, 0, 190, 30);
+    list.scrollLeft = 230;
+    window.dispatchEvent(new Event('resize'));
+    await nextTick();
+    expect(list.scrollLeft).toBe(0);
+    session.activeEditorPath = '33/second';
+    await nextTick();
+    expect(list.scrollLeft).toBe(230);
+    list.scrollLeft = 50;
+    await view.get('[role="tablist"]').trigger('scroll');
+    expect(list.scrollLeft).toBe(50);
+    expect(online.editorPath).toBe('33/second');
+    const menu = view.get('[data-testid="online-request-list"]');
+    expect(menu.attributes('aria-label')).toBe('已打开的请求');
+    await menu.trigger('click');
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[data-menu-owner="online-request-list"] [role="menuitemradio"]')];
+    expect(items.map(item => item.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+    expect(items[0]!.textContent).toContain('First');
+    items[0]!.click(); await nextTick();
+    expect(view.emitted('select')).toEqual([['33/first']]);
+    session.activeEditorPath = '33/first'; await nextTick();
+    expect(list.scrollLeft).toBe(0);
+    expect(document.activeElement).toBe(first!.get('[role="tab"]').element);
+    Object.defineProperty(list, 'scrollWidth', { value: 200 });
+    window.dispatchEvent(new Event('resize'));
+    await nextTick();
+    expect(view.find('[data-testid="online-request-list"]').exists()).toBe(false);
+  });
+  it('navigates between saved and unsaved requests by keyboard and never closes an in-flight draft', async () => {
+    const { view, online } = fixture();
+    const draft = reactive({ id: 'draft-a', name: 'Saving', dirty: true, busy: true, pending: null });
+    await view.setProps({ draft, showingDraft: true });
+    const tabs = view.findAll('[role="tab"]');
+    expect(tabs.map(tab => tab.attributes('tabindex'))).toEqual(['-1', '-1', '0']);
+    await tabs[2]!.trigger('keydown', { key: 'Delete' });
+    expect(confirmButton()).toBeNull(); expect(view.emitted('close-draft')).toBeUndefined();
+    await tabs[2]!.trigger('keydown', { key: 'ArrowRight' });
+    expect(view.emitted('select')).toEqual([['33/first']]);
+    expect(document.activeElement).toBe(tabs[0]!.element);
+    await tabs[0]!.trigger('keydown', { key: 'End' });
+    expect(document.activeElement).toBe(tabs[2]!.element);
+    expect(view.emitted('show-draft')).toEqual([['draft-a', JSON.stringify(online.execution.context)]]);
+    await tabs[2]!.trigger('keydown', { key: 'ArrowLeft' });
+    await tabs[1]!.trigger('keydown', { key: 'Home' });
+    expect(view.emitted('select')).toEqual([['33/first'], ['33/second'], ['33/first']]);
+  });
   it('renders multiple new drafts and emits the exact identity and scope for activation and background close', async () => {
     const { online, view } = fixture();
-    const first = { id: 'draft-a', name: 'Draft A', busy: false, pending: null };
-    const second = { id: 'draft-b', name: 'Draft B', busy: false, pending: null };
+    const first = { id: 'draft-a', name: 'Draft A', dirty: true, busy: false, pending: null };
+    const second = { id: 'draft-b', name: 'Draft B', dirty: true, busy: false, pending: null };
     const scope = JSON.stringify(online.execution.context);
     await view.setProps({ drafts: [first, second], draft: second, draftScope: scope, showingDraft: true });
     expect(view.findAll('[role="tab"]')).toHaveLength(4);
@@ -48,14 +159,16 @@ describe('online request tabs', () => {
   });
   it('preserves a pending draft and rejects a stale confirmation after the project changes', async () => {
     const { online, view } = fixture();
-    const first = { id: 'draft-a', name: 'Draft A', busy: false, pending: null };
-    const second = { id: 'draft-b', name: 'Draft B', busy: false, pending: { operation: 'directoryWrite' } };
+    const first = { id: 'draft-a', name: 'Draft A', dirty: true, busy: false, pending: null };
+    const second = { id: 'draft-b', name: 'Draft B', dirty: true, busy: false, pending: { operation: 'directoryWrite' } };
     await view.setProps({ drafts: [first, second], draft: first, draftScope: 'scope-a', showingDraft: true });
     expect(view.get('[aria-label="关闭 Draft B"]').attributes('disabled')).toBeDefined();
     await view.get('[aria-label="关闭 Draft A"]').trigger('click');
+    const stale = confirmButton()!;
     online.execution.activate({ serverId: 'https://team.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '44' } });
     await view.setProps({ drafts: [first], draft: first, draftScope: 'scope-b' });
-    document.querySelector<HTMLButtonElement>('[data-testid="dialog-confirm"]')!.click(); await nextTick();
+    stale.click(); await nextTick();
+    expect(confirmButton()).toBeNull();
     expect(view.emitted('close-draft')).toBeUndefined();
   });
   it('shows only the active project and selects an existing request without changing its draft', async () => {
@@ -86,7 +199,7 @@ describe('online request tabs', () => {
   });
   it('keeps the draft visible when closing the previously active saved request behind it', async () => {
     const { online, view } = fixture();
-    await view.setProps({ draft: { id: 'draft-a', name: 'New request', busy: false, pending: null }, showingDraft: true });
+    await view.setProps({ draft: { id: 'draft-a', name: 'New request', dirty: true, busy: false, pending: null }, showingDraft: true });
     await view.get('[aria-label="关闭 First"]').trigger('click');
     expect(online.sessions['11']!.buffers['33/first']).toBeUndefined();
     expect(view.emitted('select')).toBeUndefined();
@@ -95,10 +208,11 @@ describe('online request tabs', () => {
   });
   it('does not discard another project draft if the close confirmation outlives its original scope', async () => {
     const { view } = fixture();
-    await view.setProps({ draft: { id: 'draft-a', name: 'Draft A', busy: false, pending: null }, showingDraft: true });
+    await view.setProps({ draft: { id: 'draft-a', name: 'Draft A', dirty: true, busy: false, pending: null }, showingDraft: true });
     await view.get('[aria-label="关闭 Draft A"]').trigger('click');
-    await view.setProps({ draft: { id: 'draft-b', name: 'Draft B', busy: false, pending: null } });
-    document.querySelector<HTMLButtonElement>('[data-testid="dialog-confirm"]')!.click();
+    const stale = confirmButton()!;
+    await view.setProps({ draft: { id: 'draft-b', name: 'Draft B', dirty: true, busy: false, pending: null } });
+    stale.click();
     await nextTick();
     expect(view.emitted('close-draft')).toBeUndefined();
   });

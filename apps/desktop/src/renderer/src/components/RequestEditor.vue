@@ -12,6 +12,8 @@ import type { ApiParentLocator, ComponentLocator, ModelLocator, ProjectLocator, 
 import type { LocalProjectTreeNodeDTO } from "../../../shared/tree-dto.js";
 import type { ParameterListKey, useEditorStore } from "../stores/editor.js";
 import type { useDebugStore } from "../stores/debug.js";
+import type { useCasesStore } from "../stores/cases.js";
+import { debugVerdict } from "../execution/debugVerdict.js";
 import type { RequestTab } from "../stores/requestTabs.js";
 import { apiSessionKey } from "../stores/localIdentity.js";
 import type { DeleteAssetResult } from "../stores/assets.js";
@@ -19,6 +21,7 @@ import type { ProjectAssetTarget } from "../projectAssetTarget.js";
 import EmptyState from "./EmptyState.vue";
 import SchemaEditor from "./SchemaEditor.vue";
 import ResponseEditor from "./ResponseEditor.vue";
+import RequestLinkedCases from "./RequestLinkedCases.vue";
 import CredentialEditor from "./CredentialEditor.vue";
 import OAuthManager from "./OAuthManager.vue";
 import ProjectAssetsPanel from "./ProjectAssetsPanel.vue";
@@ -36,6 +39,7 @@ const emit = defineEmits<{ "new-free-request": []; "collaboration-history": [tri
 const props = defineProps<{
   editor: ReturnType<typeof useEditorStore>;
   debug: ReturnType<typeof useDebugStore>;
+  cases?: ReturnType<typeof useCasesStore>;
   api?: ApiccApi;
   assets?: {
     projectLocator: ProjectLocator | null;
@@ -71,7 +75,7 @@ const props = defineProps<{
   refreshingDisk?: boolean;
   diskRefreshEpoch?: number;
 }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const isFreeRequest = computed(() => props.requestTab?.source.kind === "free");
 const freeSession = computed(() => {
   const tab = props.requestTab;
@@ -153,6 +157,7 @@ const freeModuleName = ref("");
 let freeSaveOperation = 0;
 const settingsOpen = ref(false);
 const metadataOpen = ref(false);
+const linkedCasesOpen = ref(false);
 const parameterDetails = ref<string[]>([]);
 const cancelError = ref("");
 let saveOperation = 0;
@@ -310,6 +315,7 @@ watch(credentialContextKey, () => {
   freeSaveName.value = "";
   freeModuleName.value = "";
   metadataOpen.value = false;
+  linkedCasesOpen.value = false;
   parameterDetails.value = [];
   settingsOpen.value = false;
   cancelError.value = "";
@@ -752,30 +758,32 @@ function localFileName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 
-function caseValue(identity: { caseId: string; scope: string }): string {
-  return JSON.stringify([identity.caseId, identity.scope]);
-}
-
-function activeCaseValue(): string {
-  if (isFreeRequest.value) return "";
-  const cases = props.editor.api?.cases ?? [];
-  const selected = tabDebugState.value ? tabDebugState.value.selectedCase : props.debug.selectedCase;
-  const active = cases.find((item) => item.id === selected?.caseId && item.scope === selected.scope) ?? cases[0];
-  return active ? caseValue({ caseId: active.id, scope: active.scope }) : "";
-}
-
-function selectDebugCase(value: string) {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (Array.isArray(parsed) && typeof parsed[0] === "string" && typeof parsed[1] === "string") {
-      if (tabDebugState.value) tabDebugState.value.selectedCase = { caseId: parsed[0], scope: parsed[1] };
-      else props.debug.selectCase({ caseId: parsed[0], scope: parsed[1] });
-    }
-  } catch {
-    if (tabDebugState.value) tabDebugState.value.selectedCase = null;
-    else props.debug.selectCase(null);
+const linkedCasesTitle = computed(() => locale.value === "en" ? "Linked cases" : "关联用例");
+const linkedCasesTrigger = ref<HTMLButtonElement>();
+function closeLinkedCases(loaded: boolean) {
+  linkedCasesOpen.value = false;
+  if (loaded) {
+    chosenFileInfo.value = {};
+    saveFeedback.value = "";
+    parameterDetails.value = [];
   }
+  void nextTick(() => linkedCasesTrigger.value?.focus({ preventScroll: true }));
 }
+
+// 结果归属取自实际执行记录，不能跟随之后的用例选择或重命名。
+const caseResult = computed(() => {
+  const state = tabDebugState.value ?? props.debug;
+  const result = state.result;
+  if (isFreeRequest.value || state.sending || state.error || result?.mode !== "case") return null;
+  const verdict = debugVerdict(result);
+  const assertions = result.outcomes.flatMap(row => row.assertions);
+  const failures = assertions.filter(row => !row.pass);
+  return {
+    name: result.outcomes[0]?.caseName ?? (result.replay.mode === "case" ? result.replay.case?.caseId : undefined),
+    label: t(verdict === "skipped" || verdict === "incomplete" ? `caseResults.${verdict}` : `debugLoop.${verdict}`),
+    verdict, passed: assertions.length - failures.length, failed: failures.length, message: failures[0]?.message,
+  };
+});
 
 function metadataTags(value: string) {
   if (metadata.value) metadata.value.tags = value.split(",").map((tag) => tag.trim()).filter(Boolean);
@@ -812,6 +820,11 @@ async function saveRequest(requestOnly: boolean) {
         <span v-if="hasDrafts || editor.dirty" class="dirty-pill" data-testid="request-dirty">{{ t("editor.unsaved") }}</span>
         <button v-if="metadata" type="button" class="editor-detail-button" data-testid="asset-metadata-toggle"
           :aria-expanded="metadataOpen" @click="metadataOpen = !metadataOpen">{{ t("requestWorkbench.details") }}</button>
+        <button v-if="metadata" ref="linkedCasesTrigger" type="button" class="editor-detail-button" data-testid="linked-cases-open"
+          aria-haspopup="dialog" @click="linkedCasesOpen = true">{{ linkedCasesTitle }}</button>
+        <RequestLinkedCases v-if="metadata && linkedCasesOpen" :title="linkedCasesTitle" :editor="editor" :debug="debug" :cases="cases"
+          :tab-state="tabDebugState" :environment="environment" :project-environment-id="projectEnvironment?.value"
+          :refreshing-disk="refreshingDisk" :capture-response-expansion="captureResponseExpansion" @close="closeLinkedCases" />
         <a-button v-if="metadata && suggestCases && !compactSuggest" size="small" data-testid="ai-suggest-btn"
           :aria-disabled="editor.readOnly || suggestingCases" :disabled="editor.readOnly"
           @click="!suggestingCases && suggestCases($event.currentTarget as HTMLElement)">{{ t("ai.suggestBtn") }}</a-button>
@@ -839,11 +852,15 @@ async function saveRequest(requestOnly: boolean) {
           <a-button v-if="!isFreeRequest" data-testid="save-btn" :disabled="editor.readOnly || refreshingDisk || blockedAssetSave || pendingRestoreFields.length > 0" @click="saveRequest(false)">{{ t('editor.save') }}</a-button>
           <a-button v-else data-testid="save-free-btn" :disabled="editor.readOnly || refreshingDisk || freeSession?.urlDraftInvalid || pendingRestoreFields.length > 0 || !props.saveFreeRequest" @click="openFreeSaveDialog">{{ t('debugLoop.freeSaveAsApi') }}</a-button>
           <ActionMenu ref="requestMore" :key="credentialContextKey" test-id="request-more" :label="t('requestWorkbench.more')" :items="moreItems" @select="selectRequestAction"><EllipsisOutlined /></ActionMenu>
-          <a-select v-if="!isFreeRequest" class="case-select" data-testid="debug-case-select" size="small" :aria-label="t('requestWorkbench.case')"
-            :value="activeCaseValue()" :options="(editor.api?.cases ?? []).map((item) => ({ label: `${item.name} (${item.scope})`, value: caseValue({ caseId: item.id, scope: item.scope }) }))"
-            @update:value="(value) => selectDebugCase(value as string)" />
         </div>
       </div>
+      <p v-if="caseResult" class="request-feedback case-result" role="status" data-testid="linked-case-result" :data-verdict="caseResult.verdict">
+        <span :title="caseResult.name">{{ t("testWorkbench.result") }} · {{ caseResult.name }}</span>
+        <strong>{{ caseResult.label }}</strong>
+        <span v-if="caseResult.passed || caseResult.failed">{{ t("response.assertions") }} · {{ t("response.passed") }} {{ caseResult.passed }} · {{ t("response.failed") }} {{ caseResult.failed }}</span>
+        <span v-else>{{ locale === "en" ? "No assertion results" : "无断言结果" }}</span>
+        <span v-if="caseResult.message" class="assertion-failure" :title="caseResult.message">{{ caseResult.message }}</span>
+      </p>
       <p v-if="freeSession?.urlDraftInvalid" class="request-feedback error" role="alert" data-testid="free-url-draft-error">{{ t('editor.invalidFullUrl') }}</p>
       <p v-if="environmentUnavailable" class="request-feedback error" role="status">{{ t("environmentShortcut.unavailable") }}</p>
       <section v-if="environmentChoiceOpen" class="migration-choice" data-testid="request-environment-migration"
@@ -1230,7 +1247,11 @@ async function saveRequest(requestOnly: boolean) {
 }
 .editor-detail-button:hover, .editor-detail-button[aria-expanded="true"] { border-color: var(--border); background: var(--hover); color: var(--text); }
 .editor-detail-button:focus-visible, .send-slot:focus-visible, .add-row:focus-visible { outline-offset: 1px; }
-.case-select { width: 130px; min-width: 96px; max-width: 100%; }
+.case-result { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.case-result > span:first-child, .assertion-failure { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assertion-failure { flex: 1 1 120px; color: var(--fail); }
+.case-result[data-verdict="failed"] strong { color: var(--fail); }
+.case-result[data-verdict="passed"] strong { color: var(--pass); }
 .disk-retry { align-self: flex-start; max-inline-size: 100%; }
 
 /* —— 内容区与胶囊页签 —— */
@@ -1329,6 +1350,8 @@ async function saveRequest(requestOnly: boolean) {
   .request-address { flex: auto; }
 }
 @container (max-width: 420px) {
+  .request-heading { flex-wrap: wrap; }
+  .request-heading-text { flex-basis: 100%; }
   .request-address { flex-wrap: wrap; }
   .request-address .url-path { flex-basis: 100%; border-inline-start: 0; border-top: 1px solid var(--border); }
   .parameter-grid { grid-template-columns: 30px minmax(44px, 1fr) minmax(52px, 1fr) minmax(56px, 1fr) 52px; gap: 4px; }
