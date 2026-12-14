@@ -163,11 +163,13 @@ describe("stress plan transfer", () => {
     i18n.global.locale.value = "zh-CN";
     const global = { plugins: [i18n] };
     const left = mount(StressPanel, { props: { stress: local, projectLocator: f.projectLocator, catalogReady: true, cases: [], workflows: [flow], envs: [],
-      targets: [{ label: "Local flow", target }], reportError: e => { throw e; } }, global });
+      targets: [{ label: "Local flow", target }], reportError: (e: unknown) => { throw e; } }, global });
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const onlineId = crypto.randomUUID();
     project.workflows = [{ id: onlineId, name: "Online flow", status: "enabled", nodes: [{ id: "noop", kind: "noop" }], edges: [] }];
-    project.stressPlans = [];
+    const existing = { formatVersion: 1 as const, id: "saved", name: "Existing", updatedAt: 1,
+      plan: StressPlanSchema.parse({ ...original.plan, target: { kind: "workflow", workflowId: onlineId } }) };
+    project.stressPlans = [existing];
     let writes = 0;
     const execution = createOnlineExecutionStore({ onlineExecution: async input => {
       if (input.operation !== "saveProject") throw Error("unexpected");
@@ -182,17 +184,28 @@ describe("stress plan transfer", () => {
       await left.get(id("export")).trigger("click");
       expect(left.get(id("preview")).text()).toContain("已排除 1 项输入");
       await left.get(id("cancel")).trigger("click");
+      await right.get('[data-plan-id="saved"]').trigger("click");
+      const origin = "http://127.0.0.1:8123";
+      await right.get('[data-testid="online-stress-origins"]').setValue(origin);
+      await right.get('[data-testid="online-stress-confirm"]').trigger("click");
       await selectFile(right, prepareTransfer("local", original, []));
       await right.get(id("target-0")).setValue(referenceKey({ ...workflow, workflowId: onlineId }));
       expect(right.get(id("confirm")).attributes("disabled")).toBeDefined();
       await right.get(id("environment")).setValue("follow");
       expect(writes).toBe(0);
+      expect(execution.isStressConfirmed(existing.plan, existing.id)).toBe(true);
+      expect(execution.stressConfirmedOrigins).toEqual([origin]);
       await right.get(id("confirm")).trigger("click");
       await flushPromises();
       expect(writes).toBe(1);
-      const onlinePlan = execution.project!.stressPlans![0]!;
+      const plans = execution.project!.stressPlans!;
+      expect(plans).toHaveLength(2);
+      expect(plans).toContainEqual(existing);
+      const onlinePlan = plans.find(plan => plan.name === original.name)!;
+      expect(onlinePlan.id).not.toBe(existing.id);
       expect(onlinePlan.id).not.toBe(original.id);
       expect(onlinePlan.plan.target).toEqual({ kind: "workflow", workflowId: onlineId });
+      expect(execution.isStressConfirmed(onlinePlan.plan, onlinePlan.id)).toBe(false);
       expect(execution.stressConfirmedOrigins).toEqual([]);
       local.planConfirmedOrigins = ["https://old.test"];
       await selectFile(left, prepareTransfer("online", onlinePlan, []));
@@ -201,6 +214,7 @@ describe("stress plan transfer", () => {
       expect(left.get(id("preview")).text()).toContain("已有同名计划");
       expect(left.get(id("confirm")).attributes("disabled")).toBeDefined();
       await left.get(id("name")).setValue("Booking copy");
+      expect(local.planConfirmedOrigins).toEqual(["https://old.test"]);
       await left.get(id("confirm")).trigger("click");
       await flushPromises();
       const copies = await f.api.stressPlansList(f.projectLocator);
