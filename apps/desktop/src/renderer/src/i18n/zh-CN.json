@@ -1,4 +1,5 @@
 {
+  "requestPreview": {"title":"发送前预览","failed":"读取变量来源失败，请检查项目与环境。","unresolved":"目标待解析","none":"无环境","variable":"变量","source":"来源","parameter":"请求参数","environment":"环境","collection":"模块","project":"项目","dynamic":"运行时生成","missing":"未解析","cycle":"循环引用","empty":"请求模板中没有变量"},
   "aiOptions": {"protocol": {"openai-chat-completions": "OpenAI Chat Completions", "openai-responses": "OpenAI Responses", "anthropic-messages": "Anthropic Messages"}, "output": {"json-schema": "JSON Schema（结构约束）", "json-object": "JSON 对象", "prompt-json": "提示词约束 JSON"}},
   "editorActions": {"confirmDelete": "删除“{name}”？此操作同时放弃该项未保存的修改。", "help": "说明"},
   "aiDraft": {"confirmDiscard": "放弃未保存的修改？"},
@@ -706,7 +707,7 @@
     "url": "URL",
     "baseUrl": "基础 URL",
     "fullUrl": "完整 URL",
-    "invalidFullUrl": "请先修正完整 URL 草稿，再保存为正式接口。",
+    "invalidFullUrl": "请输入有效的 HTTP 或 HTTPS 地址，修正后可发送和保存。",
     "path": "路径",
     "params": "参数",
     "headers": "请求头",
@@ -1899,6 +1900,18 @@
     "toggleNode": "展开或收起 {name}",
     "projectTools": "项目工具"
   },
+  "parameterBatch": {
+    "edit": "批量编辑",
+    "title": "批量编辑{location}",
+    "fields": "每行填写一个「字段=值」。可重复字段名，值按原文保留。",
+    "headers": "每行填写一个「请求头名称: 值」。冒号后首个空格作为分隔符。",
+    "invalid": "第 {line} 行缺少字段名或分隔符。",
+    "stale": "参数已更新，请复制需要保留的内容后重新打开。",
+    "summary": "已识别 {count} 行，其中新增 {added} 行。",
+    "retained": "另有 {count} 行原样保留，包括组件引用、停用项或无法单行编辑的参数。",
+    "remove": "确认删除 {count} 行及其参数详情（{names}）",
+    "apply": "应用"
+  },
   "requestWorkbench": {
     "title": "请求",
     "details": "接口详情",
@@ -1940,6 +1953,7 @@
       "invalid": "服务器拒绝了项目内容。",
       "project-draft-conflict": "项目已更新，草稿仍保留在当前页面。请先复制需要保留的修改，重新打开项目后再应用到最新版本。",
       "refresh-failed": "更改已保存，请刷新目录查看。",
+      "saved-copy": "原接口已保存。其他协议草稿或调试设置已保留在此副本中，另存前请重新选择位置。",
       "referenced": "该项目项仍被使用，请先处理下列引用。"
     },
     "deleteImpact": "删除后无法恢复，所含接口页签及其未保存修改也将关闭。",
@@ -2442,6 +2456,11 @@
     "contentSize": "内容大小"
   },
   "onlineDebugHistory": {
+    "submissionId": "提交 ID",
+    "resultId": "调试运行 ID",
+    "restoreUnavailable": "这条记录缺少完整的安全请求模板或来源信息，无法恢复。",
+    "repairHint": "请补齐以下字段。补录内容会进入新草稿，保存到项目后成员可见。敏感值请使用变量引用。",
+    "invalidRepair": "补录内容不符合请求格式，请检查后再试。",
     "loading": "正在读取调试历史…",
     "loadFailed": "调试历史读取失败，请重试。",
     "unavailable": "这条调试记录已不可用。",

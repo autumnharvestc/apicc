@@ -912,6 +912,10 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     const wrapper = mount(DebugHistory, { props: { open: true, api, history, debug, editor, projectLocator: project }, global: { plugins: [initI18n().i18n] } });
     const row = expectBody(`history-${record.historyId}`);
     expect(row.text()).toContain('调试请求');
+    history.items[0]!.apiName = 'Free request';
+    await flushPromises();
+    expect(row.text()).toContain('自由请求');
+    expect(row.text()).not.toContain('Free request');
     await row.trigger('click'); await flushPromises();
     expect(read).toHaveBeenCalledExactlyOnceWith(record.historyId);
     expect(row.attributes('aria-current')).toBe('true');
@@ -1231,6 +1235,89 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(wrapper.find('.api-picker').exists()).toBe(false);
       expect(wrapper.get('[data-testid="online-editor-name"]').element).toHaveProperty('value', 'Second request');
     } finally { fixture.dispose(); }
+  });
+
+  it.each(['saved', 'new'])('online request activation protects edits in an inactive protocol for a %s tab', async kind => {
+    const fixture = await mountOnlineRequestApp();
+    const { wrapper, tabs } = fixture;
+    const selectProtocol = async (protocol: string) => {
+      await wrapper.get('[data-testid="online-editor-protocol"]').trigger('click');
+      await flushPromises();
+      await expectBody('request-protocol-' + protocol).trigger('click');
+      await flushPromises();
+    };
+    const close = () => wrapper.get(kind === 'new' ? '[data-testid="online-draft-cancel"]' : '[aria-label="关闭 First request"]').trigger('click');
+    try {
+      if (kind === 'new') await wrapper.get('[data-testid="online-request-tabs"] .request-tab-new').trigger('click');
+      await selectProtocol('soap');
+      await selectProtocol('http');
+      expect(tabs.projectHasDrafts(tabs.activeTabId!)).toBe(false);
+      await selectProtocol('soap');
+      await wrapper.get('[data-testid="online-tab-body"]').trigger('click');
+      await wrapper.get('[data-testid="body-content"]').setValue('<unsaved/>');
+      await selectProtocol('http');
+      expect(tabs.projectHasDrafts(tabs.activeTabId!)).toBe(true);
+      await close();
+      await expectBody('dialog-cancel').trigger('click');
+      await wrapper.get('[data-testid="tab-close-0"]').trigger('click');
+      await expectBody('dialog-cancel').trigger('click');
+      await selectProtocol('soap');
+      expect(wrapper.get('[data-testid="body-content"]').element).toHaveProperty('value', '<unsaved/>');
+      await wrapper.get('[data-testid="body-content"]').setValue('');
+      await selectProtocol('http');
+      expect(tabs.projectHasDrafts(tabs.activeTabId!)).toBe(false);
+      await close();
+      expect(bodyFind('dialog-confirm')).toBeNull();
+    } finally { fixture.dispose(); }
+  });
+
+  it('online request activation blocks saved request and project close while a write is awaiting verification', async () => {
+    const registration = vi.spyOn(failingApi, 'onDirtyCheck');
+    const fixture = await mountOnlineRequestApp();
+    const checkBeforeExit = registration.mock.calls.at(-1)![0];
+    registration.mockRestore();
+    const { wrapper, online, tabs, firstPath, secondPath } = fixture;
+    const original = failingApi.onlineExecution;
+    let finish!: () => void;
+    const checking = new Promise<void>(resolve => { finish = resolve; });
+    const writes: string[] = [];
+    failingApi.onlineExecution = async input => {
+      if (input.operation !== 'saveAssetEdit') return original(input);
+      writes.push(input.intentId);
+      if (!input.verifyOnly) return writes.length === 1 ? { status: 'unknown' }
+        : { status: 'saved', disposition: 'converged', view: online.execution.view! };
+      await checking;
+      return { status: 'saved', disposition: 'recovered', view: online.execution.view! };
+    };
+    try {
+      await wrapper.get('[data-testid="online-save-btn"]').trigger('click');
+      await flushPromises();
+      const close = () => wrapper.get('[aria-label="关闭 First request"]');
+      const project = tabs.activeTabId!;
+      await online.selectNode('api', secondPath);
+      await online.saveApi(); await flushPromises();
+      expect(online.execution.saveFeedback?.status).toBe('saved');
+      expect(close().attributes('disabled')).toBeDefined();
+      expect(wrapper.get('[aria-label="关闭 Second request"]').attributes('disabled')).toBeUndefined();
+      await online.selectNode('api', firstPath); await flushPromises();
+      expect(online.execution.saveFeedback?.status).toBe('unknown');
+      for (const state of ['pending', 'verifying']) {
+        if (state === 'verifying') await wrapper.get('[data-testid="online-verify-save"]').trigger('click');
+        expect(checkBeforeExit()).toBe(true);
+        expect(close().attributes('disabled')).toBeDefined();
+        expect(wrapper.get('[data-testid="tab-close-0"]').attributes('disabled')).toBeDefined();
+        await wrapper.get('[role="tab"][aria-label*="First request"]').trigger('keydown', { key: 'Delete' });
+        await tabs.closeTab(project);
+        expect(tabs.activeTabId).toBe(project);
+        expect(online.editorPath).toBe(firstPath);
+      }
+      finish(); await flushPromises();
+      expect(writes).toEqual([expect.any(String), expect.any(String), writes[0]]);
+      expect(writes[1]).not.toBe(writes[0]);
+      expect(checkBeforeExit()).toBe(false);
+      expect(close().attributes('disabled')).toBeUndefined();
+      expect(wrapper.get('[data-testid="tab-close-0"]').attributes('disabled')).toBeUndefined();
+    } finally { finish(); fixture.dispose(); }
   });
 
   it('online request activation blocks project and request close until a draft write is verified', async () => {
@@ -2324,9 +2411,12 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect((wrapper.get('[data-testid="save-free-btn"]').element as HTMLButtonElement).disabled).toBe(true);
       expect((expectBody("free-save-submit").element as HTMLButtonElement).disabled).toBe(true);
       expect(wrapper.find('[data-testid="free-url-draft-error"]').exists()).toBe(true);
+      expect(wrapper.get('[data-testid="editor-protocol"]').attributes("disabled")).toBeDefined();
+      expect(session.urlDraft).toBe("not a full URL");
 
       await input.setValue(validUrlDraft);
       await flushPromises();
+      expect(wrapper.get('[data-testid="editor-protocol"]').attributes("disabled")).toBeUndefined();
       let releaseCreate!: () => void;
       let markCreateStarted!: () => void;
       const createStarted = new Promise<void>((resolve) => { markCreateStarted = resolve; });

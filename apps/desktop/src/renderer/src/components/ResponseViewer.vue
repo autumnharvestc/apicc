@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { debugVerdict } from "../execution/debugVerdict.js";
+import { recordTime, useRecordMessages } from "../execution/recordMessages.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Table as ATable, Tag as ATag } from "ant-design-vue";
@@ -7,16 +8,33 @@ import type { DebugResult } from "@apicc/core";
 import type { ApiccApi, DebugOutput } from "../../../shared/types.js";
 import type { RequestTabDebugState } from "../stores/debug.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
+import ResponseExampleCapture from "./ResponseExampleCapture.vue";
+import type { ExampleTarget } from "./responseExamples.js";
+import { evidenceMilliseconds } from "./evidencePresentation.js";
 import ActionMenu from "./ActionMenu.vue";
 import { CopyOutlined, DownloadOutlined, EllipsisOutlined, InboxOutlined } from "@ant-design/icons-vue";
 
-const props = withDefaults(defineProps<{ result?: DebugResult | DebugOutput | null; sending?: boolean; error?: string | null; api?: ApiccApi; tabState?: RequestTabDebugState | null; expanded?: boolean }>(), {
+const props = withDefaults(defineProps<{
+  result?: DebugResult | DebugOutput | null;
+  sending?: boolean;
+  cancelling?: boolean;
+  cancelled?: boolean;
+  stale?: boolean;
+  exampleTarget?: ExampleTarget;
+  executionLocation?: string;
+  error?: string | null;
+  api?: ApiccApi;
+  tabState?: RequestTabDebugState | null;
+  expanded?: boolean;
+}>(), {
   result: null,
   sending: false,
   error: null,
   expanded: true,
 });
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
+const recordLabel = useRecordMessages();
+const zh = computed(() => locale.value.startsWith("zh"));
 const viewerRoot = ref<HTMLElement | null>(null);
 const searchInput = ref<{ focus(): void }>();
 const compactTools = ref(false);
@@ -44,7 +62,6 @@ const exchangeOrder = computed({
   set: (value: number | null) => { if (props.tabState) props.tabState.responseExchangeOrder = value; else localExchange.value = value; },
 });
 const actionError = ref("");
-const showErrorDetail = ref(false);
 const isDebugResult = computed(() => Boolean(props.result && "exchanges" in props.result));
 const debugResult = computed(() => isDebugResult.value ? props.result as DebugResult : null);
 const legacyResult = computed(() => !isDebugResult.value ? props.result as DebugOutput | null : null);
@@ -128,10 +145,21 @@ const projectionNotes = computed(() => {
 const projectedBodyText = computed(() => projectionNotes.value.length
   ? `${t("debugLoop.projectionNotes")}\n${projectionNotes.value.map((note) => `- ${note}`).join("\n")}\n\n${displayBodyText.value}`
   : displayBodyText.value);
-const assertionRows = computed(() => debugResult.value
-  ? debugResult.value.outcomes.flatMap((outcome) => outcome.assertions.map((assertion) => ({ ...assertion, caseName: outcome.caseName })))
-  : legacyResult.value ? legacyResult.value.outcome.assertions.map((assertion) => ({ ...assertion, caseName: legacyResult.value!.outcome.caseName })) : []);
-const firstOutcome = computed(() => legacyResult.value?.outcome ?? debugResult.value?.outcomes?.[0] ?? null);
+const outcomes = computed(() => debugResult.value?.outcomes ?? (legacyResult.value ? [legacyResult.value.outcome] : []));
+const syntheticName = computed(() => debugResult.value?.mode === "free" ? t("debugLoop.freeSource")
+  : debugResult.value?.mode === "request" ? (zh.value ? "调试请求" : "Debug request") : "");
+const assertionRows = computed(() => outcomes.value.flatMap((outcome) => outcome.assertions.map((assertion) => ({
+  ...assertion, caseName: syntheticName.value || outcome.caseName,
+}))));
+const failedIndex = computed(() => outcomes.value.findIndex(row => !row.skipped && !row.passed));
+const failedOutcome = computed(() => outcomes.value[failedIndex.value]);
+const firstOutcome = computed(() => outcomes.value[0]);
+const evidenceIndex = ref<number | null>(null);
+const selectedEvidenceIndex = computed({
+  get: () => evidenceIndex.value ?? Math.max(0, failedIndex.value),
+  set: (index: number) => { evidenceIndex.value = index; },
+});
+const evidenceOutcome = computed(() => outcomes.value[selectedEvidenceIndex.value]);
 const displayTab = computed({
   get: () => tab.value === "evidence" && !firstOutcome.value ? "body" : tab.value,
   set: (value: string) => { tab.value = value; },
@@ -147,21 +175,53 @@ const terminalLabel = computed(() => {
   if (verdict === "skipped" || verdict === "incomplete") return t(`caseResults.${verdict}`);
   return verdict ? t(`debugLoop.${verdict}`) : t("debugLoop.unknown");
 });
+const failureKind = computed(() => debugResult.value?.failureKind ?? failedOutcome.value?.failureKind);
 const terminalError = computed(() => {
-  const kind = debugResult.value?.failureKind;
-  return debugResult.value?.error ?? (kind ? `${t("debugLoop.terminalFailure")}: ${labelCode("failure", kind)}` : "");
+  if (terminalState.value === "aborted" || props.cancelled) return "";
+  const kind = failureKind.value;
+  const assertion = kind === "assertion" ? failedOutcome.value?.assertions.find(row => !row.pass)?.message : "";
+  const transport = kind === "transport" ? exchanges.value.find(item => item.transportState === "failed") : undefined;
+  const reason = debugResult.value?.error || failedOutcome.value?.error || assertion || transport?.failureCode;
+  const category = kind && kind !== "aborted" ? labelCode("failure", kind) : "";
+  return [...new Set([category, reason].filter(Boolean))].join(" · ");
 });
-const visibleError = computed(() => props.error === "debug-environment-unavailable" ? t("environmentShortcut.unavailable") : props.error || terminalError.value);
+const busyLabel = computed(() => {
+  if (props.cancelling || (props.sending && props.tabState?.cancelRunId)) return zh.value ? "取消中…" : "Cancelling…";
+  return props.sending ? t("editor.sending") : "";
+});
+const cancelled = computed(() => props.cancelled || (!busyLabel.value && !props.error && terminalState.value === "aborted"));
+const previous = computed(() => !!props.result && (props.stale || !!busyLabel.value || !!props.error
+  || (props.cancelled && terminalState.value !== "aborted")));
+const staleLabel = computed(() => zh.value ? "上次结果 · 请求或执行设置已修改" : "Previous result · Request or execution settings changed");
+const visibleError = computed(() => {
+  if (props.error === "debug-environment-unavailable") return t("environmentShortcut.unavailable");
+  if (props.error) return props.error;
+  if (props.cancelled && terminalState.value !== "aborted") return t("debugLoop.aborted");
+  return busyLabel.value ? "" : terminalError.value;
+});
+const detailTab = computed(() => {
+  if (props.error || busyLabel.value || !props.result || (props.cancelled && terminalState.value !== "aborted")) return "";
+  if (failureKind.value === "assertion" && assertionRows.value.length) return "assertions";
+  if (failedOutcome.value?.evidence && (failureKind.value === "config" || failureKind.value === "extraction")) return "evidence";
+  if (exchanges.value.length) return "exchanges";
+  if ((failedOutcome.value ?? firstOutcome.value)?.evidence) return "evidence";
+  return debugResult.value?.console.length ? "console" : "";
+});
+function showFailureDetail() {
+  if (detailTab.value === "evidence") evidenceIndex.value = null;
+  tab.value = detailTab.value;
+}
 const compactStatus = computed(() => {
-  if (props.error) return visibleError.value;
-  if (props.sending) return t(props.result ? "responseWorkbench.previous" : "editor.sending");
+  if (props.error || props.cancelled) return visibleError.value || t("debugLoop.aborted");
+  if (busyLabel.value) return busyLabel.value;
+  if (previous.value) return "";
   if (terminalState.value === "aborted") return t("debugLoop.aborted");
   if (visibleError.value) return visibleError.value;
   if (terminalState.value) return terminalLabel.value;
   if (!props.result) return t("responseWorkbench.noResult");
   return status.value === null ? t("responseWorkbench.noHttpStatus") : "";
 });
-const caseName = computed(() => firstOutcome.value?.caseName ?? (debugResult.value?.mode === "request" ? t("debugLoop.requestMode") : "—"));
+const caseName = computed(() => syntheticName.value || firstOutcome.value?.caseName);
 const status = computed(() => response.value?.status ?? null);
 const responseTime = computed(() => selectedExchange.value?.durationMs ?? legacyResult.value?.response?.timeMs ?? null);
 const statusColor = computed(() => {
@@ -180,7 +240,10 @@ const bodyBytes = computed(() => {
 const bodySize = computed(() => bodyBytes.value === null ? t("debugLoop.unknown")
   : bodyBytes.value >= 1024 ? `${(bodyBytes.value / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KiB` : `${bodyBytes.value} B`);
 const searchCount = computed(() => search.value ? displayBodyText.value.split(search.value).length - 1 : 0);
-const responseTimeLabel = computed(() => responseTime.value === null || responseTime.value === undefined ? t("debugLoop.unknown") : `${Math.round(responseTime.value)} ms`);
+const responseTimeLabel = computed(() => {
+  if (responseTime.value == null) return t("debugLoop.unknown");
+  return `${debugResult.value ? evidenceMilliseconds(responseTime.value, locale.value) : Math.round(responseTime.value)} ms`;
+});
 const headerColumns = [
   { key: "name", dataIndex: "name", title: "" },
   { key: "value", dataIndex: "value", title: "" },
@@ -221,7 +284,7 @@ watch([currentOwner, () => props.result], () => {
   projectionEpoch += 1;
   if (!props.tabState) localExchange.value = null;
   actionError.value = "";
-  showErrorDetail.value = false;
+  evidenceIndex.value = null;
 }, { immediate: true, flush: "sync" });
 
 const localScrollByPanel: Record<string, number> = {};
@@ -392,45 +455,52 @@ function prettyXml(source: string): string | null {
       <div class="meta" aria-live="polite">
         <h3>{{ t("responseWorkbench.title") }}</h3>
         <template v-if="!expanded">
-          <span v-if="compactStatus" class="compact-status" :class="{ 'compact-error': error || (!sending && visibleError) }" :title="compactStatus" data-testid="response-compact-status">{{ compactStatus }}</span>
-          <span v-if="!error && status !== null" :class="`compact-http-${statusColor}`" class="compact-http" data-testid="response-status">HTTP {{ status }}</span>
-          <span v-if="!error && responseTime !== null" class="compact-time">{{ responseTimeLabel }}</span>
+          <span class="compact-status" :class="{ 'compact-error': !cancelled && visibleError, 'compact-warn': cancelled }" :title="compactStatus || staleLabel" data-testid="response-compact-status">
+            {{ compactStatus }}
+            <span v-if="stale && result" class="compact-warn" data-testid="response-stale">{{ compactStatus ? ' · ' : '' }}{{ staleLabel }}</span>
+          </span>
+          <span v-if="!previous && status !== null" :class="`compact-http-${statusColor}`" class="compact-http" data-testid="response-status">HTTP {{ status }}</span>
+          <span v-if="!previous && responseTime !== null" class="compact-time">{{ responseTimeLabel }}</span>
         </template>
         <template v-else>
-        <span v-if="sending && !result" class="status-pill tone-info">{{ t("editor.sending") }}</span>
-        <span v-else-if="sending" class="response-busy">{{ t("responseWorkbench.previous") }}</span>
-        <span v-else-if="error && result" class="response-busy">{{ t("responseWorkbench.previousResult") }}</span>
-        <span v-if="status !== null" class="status-pill" :class="statusTone" data-testid="response-status">HTTP {{ status }}</span>
-        <span v-else-if="result" class="notes">{{ t("responseWorkbench.noHttpStatus") }}</span>
-        <span v-if="result" class="metric" data-testid="response-time"><span class="metric-label">{{ t("response.time") }}</span><span class="metric-value">{{ responseTimeLabel }}</span></span>
-        <span v-if="result" class="metric" :title="bodyBytes === null ? undefined : `${bodyBytes} B`" data-testid="response-size"><span class="metric-label">{{ t("responseWorkbench.size") }}</span><span class="metric-value">{{ bodySize }}</span></span>
-        <span v-if="firstOutcome || debugResult" class="status-pill" :class="outcomeTone" data-testid="response-outcome">{{ terminalLabel }}</span>
+        <span v-if="busyLabel" class="status-pill tone-info">{{ busyLabel }}</span>
+        <span v-if="stale && result" class="status-pill tone-warn stale" data-testid="response-stale">{{ staleLabel }}</span>
+        <span v-else-if="previous" class="response-busy">{{ t("responseWorkbench.previousResult") }}</span>
+        <span v-if="status !== null" class="status-pill" :class="previous ? 'tone-neutral' : statusTone" data-testid="response-status">HTTP {{ status }}</span>
+        <span v-else-if="result && (!debugResult || exchanges.length)" class="notes">{{ t("responseWorkbench.noHttpStatus") }}</span>
+        <span v-if="result && (legacyResult || responseTime !== null)" class="metric" data-testid="response-time"><span class="metric-label">{{ t("response.time") }}</span><span class="metric-value">{{ responseTimeLabel }}</span></span>
+        <span v-if="response" class="metric" :title="bodyBytes === null ? undefined : `${bodyBytes} B`" data-testid="response-size"><span class="metric-label">{{ t("responseWorkbench.size") }}</span><span class="metric-value">{{ bodySize }}</span></span>
+        <span v-if="result && !previous" class="status-pill" :class="outcomeTone" data-testid="response-outcome">{{ terminalLabel }}</span>
         <span v-if="firstOutcome" class="response-case-name" :title="caseName" data-testid="response-case-name">{{ caseName }}</span>
         <button v-if="debugResult && exchanges.length > 1" type="button" class="summary-button" data-testid="exchange-select-label" @click="tab = 'exchanges'">{{ t("debugLoop.exchanges") }} {{ exchangeOrder ?? selectedExchange?.order }}</button>
         </template>
       </div>
       <div v-if="$slots.actions" class="response-actions"><slot name="actions" /></div>
       </div>
-      <div v-if="expanded && visibleError" class="response-error" role="alert" :title="visibleError" :data-testid="error ? 'response-error' : 'response-terminal-error'">
+      <div v-if="expanded && visibleError" class="response-error" :class="{ cancelled }" :role="cancelled ? 'status' : 'alert'" :data-testid="error || !result ? 'response-error' : 'response-terminal-error'">
         <span>{{ visibleError }}</span>
-        <button type="button" class="summary-button" :aria-expanded="result ? undefined : showErrorDetail"
-          @click="result ? tab = 'exchanges' : showErrorDetail = !showErrorDetail">{{ t("responseWorkbench.details") }}</button>
+        <button v-if="detailTab && detailTab !== displayTab" type="button" class="summary-button" @click="showFailureDetail">{{ t("responseWorkbench.details") }}</button>
       </div>
     </header>
-    <div v-if="!result" v-show="expanded" data-testid="response-empty" class="response-empty">
-      <p v-if="showErrorDetail && visibleError" class="detail-error">{{ visibleError }}</p>
-      <template v-else>
-        <span class="empty-icon" aria-hidden="true"><InboxOutlined /></span>
-        <p class="empty-text">{{ t(sending ? 'editor.sending' : 'response.empty') }}</p>
-        <p v-if="!sending" class="empty-hint">{{ t("responseWorkbench.emptyHint") }}</p>
-      </template>
+    <div v-if="!result && !visibleError && !busyLabel" v-show="expanded" data-testid="response-empty" class="response-empty">
+      <span class="empty-icon" aria-hidden="true"><InboxOutlined /></span>
+      <p class="empty-text">{{ t("response.empty") }}</p>
     </div>
-    <a-tabs v-else v-show="expanded" v-model:active-key="displayTab" class="resp-tabs">
+    <a-tabs v-if="result" v-show="expanded" v-model:active-key="displayTab" class="resp-tabs">
       <a-tab-pane key="exchanges">
         <template #tab><span data-testid="response-tab-exchanges">{{ t("debugLoop.exchanges") }}</span></template>
         <div class="group-card">
           <div v-if="debugResult" class="exchange-list" data-testid="response-exchanges">
-            <p v-if="visibleError" class="detail-error">{{ visibleError }}</p>
+            <dl class="response-header-list run-context" data-testid="response-run-context">
+              <dt>{{ recordLabel("recordId") }}</dt><dd>{{ debugResult.runId }}</dd>
+              <template v-if="executionLocation"><dt>{{ recordLabel("position") }}</dt><dd>{{ executionLocation }}</dd></template>
+              <template v-if="debugResult.run.envName || debugResult.environmentId">
+                <dt>{{ t("projectWorkbench.environment") }}</dt><dd>{{ debugResult.run.envName || debugResult.environmentId }}</dd>
+              </template>
+              <dt>{{ recordLabel("started") }}</dt><dd :title="debugResult.startedAt">{{ recordTime(debugResult.startedAt, locale) ?? debugResult.startedAt }}</dd>
+              <dt>{{ recordLabel("finished") }}</dt><dd :title="debugResult.finishedAt">{{ recordTime(debugResult.finishedAt, locale) ?? debugResult.finishedAt }}</dd>
+            </dl>
+            <p v-if="!exchanges.length" class="notes">{{ t("debugLoop.noExchange") }}</p>
             <button v-for="exchange in exchanges" :key="exchange.order" type="button" :class="{ active: exchange.order === (selectedExchange?.order ?? null) }" :data-testid="`response-exchange-${exchange.order}`" @click="selectExchange(exchange.order)">{{ exchangeLabel(exchange) }}</button>
             <div v-if="selectedExchange" class="counts">
               <span>{{ t("debugLoop.encodedBytes") }} · {{ selectedExchange.response?.encodedReceivedBytes ?? t("debugLoop.unknown") }} B</span>
@@ -438,7 +508,7 @@ function prettyXml(source: string): string | null {
               <span>{{ t("debugLoop.bodyComplete") }} · {{ selectedExchange.response?.bodyComplete === undefined ? t("debugLoop.unknown") : t(selectedExchange.response.bodyComplete ? "responseWorkbench.yes" : "responseWorkbench.no") }}</span>
             </div>
           </div>
-          <p v-else class="notes">{{ visibleError || t("debugLoop.noExchange") }}</p>
+          <p v-else class="notes">{{ t("debugLoop.noExchange") }}</p>
         </div>
       </a-tab-pane>
       <a-tab-pane key="request">
@@ -459,21 +529,24 @@ function prettyXml(source: string): string | null {
       </a-tab-pane>
       <a-tab-pane key="body">
         <template #tab><span data-testid="response-tab-body">{{ t("response.body") }}</span></template>
-        <div class="body-tools">
+        <p v-if="debugResult && !response" class="notes">{{ t(exchanges.length ? 'debugLoop.bodyUnavailable' : 'debugLoop.noExchange') }}</p>
+        <div v-else class="body-tools">
           <a-select v-model:value="format" size="small" :options="bodyControls" :aria-label="t('responseWorkbench.format')" data-testid="response-format" />
           <a-input ref="searchInput" v-model:value="search" size="small" :aria-label="t('debugLoop.searchLiteral')" :placeholder="t('debugLoop.searchLiteral')" data-testid="response-search" />
           <span class="matches" :title="t('responseWorkbench.matches', { count: searchCount })" :aria-label="t('responseWorkbench.matches', { count: searchCount })" data-testid="response-search-count">{{ searchCount }}</span>
           <a-button v-if="search" size="small" class="inline-action" data-testid="response-search-clear" @click="clearSearch">{{ t("responseWorkbench.clear") }}</a-button>
           <a-button size="small" class="inline-action" data-testid="response-copy" @click="copyProjected(projectedBodyText)"><CopyOutlined /> {{ t("debugLoop.copy") }}</a-button>
-          <a-button v-if="!compactTools" size="small" class="inline-action" data-testid="response-download" @click="saveProjected"><DownloadOutlined /> {{ t("debugLoop.downloadProjected") }}</a-button>
-          <ActionMenu v-else :label="t('responseWorkbench.more')" :items="downloadItems" :hidden="!expanded" @select="saveProjected"><EllipsisOutlined /></ActionMenu>
+          <ResponseExampleCapture v-if="exampleTarget && debugResult && selectedExchange && !error && !busyLabel && !cancelled"
+            :target="exampleTarget" :result="debugResult" :exchange="selectedExchange" :stale="stale" />
+          <a-button v-if="api && !compactTools" size="small" class="inline-action" data-testid="response-download" @click="saveProjected"><DownloadOutlined /> {{ t("debugLoop.downloadProjected") }}</a-button>
+          <ActionMenu v-else-if="api" :label="t('responseWorkbench.more')" :items="downloadItems" :hidden="!expanded" @select="saveProjected"><EllipsisOutlined /></ActionMenu>
         </div>
         <details v-if="projectionNotes.length" class="response-notes" data-testid="response-projection-note">
           <summary>{{ t("debugLoop.projectionNotes") }} · {{ projectionNotes[0] }}</summary>
           <ul><li v-for="note in projectionNotes" :key="note">{{ note }}</li></ul>
         </details>
         <a-alert v-if="actionError" class="response-action-error" type="error" :message="actionError" data-testid="response-action-error" />
-        <div class="body-pane">
+        <div v-if="!debugResult || response" class="body-pane">
           <div class="body-scroll" data-testid="response-body-scroll" tabindex="0" :aria-label="t('response.body')">
             <div class="code-area">
               <div v-if="lineNumbers <= 1000" class="line-numbers" aria-hidden="true">
@@ -537,7 +610,11 @@ function prettyXml(source: string): string | null {
       </a-tab-pane>
       <a-tab-pane v-if="firstOutcome" key="evidence">
         <template #tab><span data-testid="response-tab-evidence">{{ t("responseWorkbench.evidence") }}</span></template>
-        <CaseEvidencePanel :evidence="firstOutcome.evidence" />
+        <select v-if="outcomes.length > 1" v-model.number="selectedEvidenceIndex" :aria-label="t('run.row')" data-testid="response-evidence-row">
+          <option v-for="(row, index) in outcomes" :key="index" :value="index">{{ t('run.row') }} {{ (row.row ?? index) + 1 }} · {{ t(row.skipped ? 'caseResults.skipped' : row.passed ? 'response.passed' : 'response.failed') }}</option>
+        </select>
+        <CaseEvidencePanel :evidence="evidenceOutcome?.evidence" :mode="debugResult?.mode"
+          :api-name="debugResult?.mode === 'free' ? syntheticName : evidenceOutcome?.apiName" :case-name="evidenceOutcome?.caseName" />
       </a-tab-pane>
     </a-tabs>
   </section>
@@ -577,6 +654,7 @@ function prettyXml(source: string): string | null {
 .tone-info { background: var(--info-weak); border-color: var(--info-border); color: var(--info); }
 .tone-warn { background: var(--warn-weak); border-color: var(--warn-border); color: var(--warn); }
 .tone-neutral { background: var(--subtle); border-color: var(--border); color: var(--text-muted); }
+.stale { height: auto; min-height: 20px; white-space: normal; }
 .tone-pass-text { color: var(--pass); }
 .tone-fail-text { color: var(--fail); }
 
@@ -585,6 +663,7 @@ function prettyXml(source: string): string | null {
 .viewer-collapsed .meta h3, .compact-http, .compact-time { flex: none; white-space: nowrap; }
 .compact-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compact-error, .compact-http-error { color: var(--fail); }
+.compact-warn { color: var(--warn); }
 .compact-http-success { color: var(--pass); }
 .compact-http-warning { color: var(--workbench-method-post); }
 .compact-http-processing { color: var(--accent); }
@@ -596,7 +675,8 @@ function prettyXml(source: string): string | null {
   border: 1px solid var(--fail-border); background: var(--fail-weak); color: var(--fail);
   font-size: 12px; font-weight: 500;
 }
-.response-error > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.response-error.cancelled { color: var(--warn); background: var(--warn-weak); border-color: var(--warn-border); }
+.response-error > span { min-width: 0; max-height: 4.5em; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .summary-button {
   flex: none; padding: 2px 8px; border: 1px solid transparent; border-radius: var(--radius-sm);
   background: transparent; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer;
@@ -604,14 +684,12 @@ function prettyXml(source: string): string | null {
 }
 .summary-button:hover { background: var(--accent-weak); border-color: var(--accent-border); }
 .summary-button:focus-visible { outline-offset: 1px; }
-.detail-error, .detail-text { overflow-wrap: anywhere; }
-.detail-text { margin: 0 0 6px; color: var(--text-secondary); font-size: 12px; }
+.detail-text { margin: 0 0 6px; color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
 
 /* —— 空态：图标 + 说明 + 指向真实入口的提示 —— */
 .response-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; flex: 1; min-height: 0; overflow: auto; padding: 24px 16px; text-align: center; }
 .empty-icon { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: var(--radius-full); background: var(--subtle); color: var(--text-subtle); font-size: 18px; }
 .empty-text { margin: 0; color: var(--text-secondary); font-size: 13px; }
-.empty-hint { margin: 0; max-width: 46ch; color: var(--text-subtle); font-size: 12px; }
 
 /* —— 胶囊页签 —— */
 .resp-tabs { flex: 1; min-height: 0; overflow: hidden; }
@@ -675,6 +753,8 @@ function prettyXml(source: string): string | null {
 .response-header-list dt, .response-header-list dd { margin: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; }
 .response-header-list dt { color: var(--text-muted); }
 .response-header-list dd { color: var(--text-secondary); }
+.run-context dt, .run-context dd { font-family: inherit; font-variant-numeric: tabular-nums; }
+.resp-tabs select { max-width: 100%; margin: 0 0 8px; border-radius: var(--radius-sm); background: var(--bg); color: var(--text); }
 .payload { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--workbench-code); color: var(--text); min-height: 40px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 var(--font-mono); }
 
 /* —— 断言 —— */

@@ -10,21 +10,24 @@ import type { RequestTab } from "../stores/requestTabs.js";
 const props = defineProps<{
   open: boolean;
   api: ApiccApi;
-  debug: ReturnType<typeof useDebugStore>;
-  editor: ReturnType<typeof useEditorStore>;
+  protocol?: import("@apicc/core").ApiRequest["protocol"];
+  agent?: boolean;
+  overrides?: import("@apicc/core").RequestSettingsOverride;
+  debug?: ReturnType<typeof useDebugStore>;
+  editor?: ReturnType<typeof useEditorStore>;
   requestTab?: RequestTab | null;
 }>();
-const emit = defineEmits<{ (event: "close"): void }>();
+const emit = defineEmits<{ (event: "update:overrides", value: import("@apicc/core").RequestSettingsOverride): void; (event: "close"): void }>();
 const { t, locale } = useI18n();
 const cookies = ref<Awaited<ReturnType<ApiccApi["debugCookiesList"]>>>([]);
 const cookieError = ref("");
 const loadingCookies = ref(false);
 
-const requestTabState = computed(() => props.requestTab ? props.debug.requestTabState(props.requestTab) : null);
-const settings = computed(() => requestTabState.value?.settings ?? props.debug.settings);
+const requestTabState = computed(() => props.requestTab ? props.debug?.requestTabState(props.requestTab) : null);
+const settings = computed(() => props.overrides ?? requestTabState.value?.settings ?? props.debug?.settings ?? {});
 const environmentId = computed(() => requestTabState.value?.selectedEnvironmentId
-  ?? props.editor.envs.find((item) => item.name === props.debug.selectedEnvName)?.id);
-const cookieInput = computed(() => props.requestTab?.source.kind === "free" ? null : props.editor.locator
+  ?? props.editor?.envs.find((item) => item.name === props.debug?.selectedEnvName)?.id);
+const cookieInput = computed(() => props.overrides || props.requestTab?.source.kind === "free" ? null : props.editor?.locator
   ? { locator: props.editor.locator, ...(environmentId.value ? { environmentId: environmentId.value } : {}) }
   : null);
 const cookieColumns = computed(() => [
@@ -44,7 +47,9 @@ const defaults = {
 };
 type NumericSetting = keyof typeof defaults;
 
-const timeoutSettings: NumericSetting[] = ["connectTimeoutMs", "headersTimeoutMs", "bodyTimeoutMs", "totalTimeoutMs"];
+const http = computed(() => !props.protocol || props.protocol === "http");
+const timeoutSettings = computed<NumericSetting[]>(() => http.value
+  ? ["connectTimeoutMs", "headersTimeoutMs", "bodyTimeoutMs", "totalTimeoutMs"] : ["connectTimeoutMs","totalTimeoutMs"]);
 const transferSettings: NumericSetting[] = ["uploadLimitBytes", "responseLimitBytes"];
 
 function settingValue(key: NumericSetting): number {
@@ -53,7 +58,8 @@ function settingValue(key: NumericSetting): number {
 
 function updateSettings(value: typeof settings.value) {
   if (requestTabState.value) requestTabState.value.settings = value;
-  else props.debug.settings = value;
+  else if (props.overrides) emit("update:overrides", value);
+  else if (props.debug) props.debug.settings = value;
 }
 
 function updateSetting(key: NumericSetting, value: number | null) {
@@ -110,7 +116,7 @@ async function clearCookies() {
   } catch (error) { cookieError.value = error instanceof Error ? error.message : String(error); }
 }
 
-watch(() => [props.open, props.editor.activeKey, props.requestTab?.tabId, environmentId.value] as const, ([open]) => {
+watch(() => [props.open, props.editor?.activeKey, props.requestTab?.tabId, environmentId.value] as const, ([open]) => {
   if (open) void refreshCookies();
 });
 </script>
@@ -118,7 +124,10 @@ watch(() => [props.open, props.editor.activeKey, props.requestTab?.tabId, enviro
 <template>
   <a-modal :open="open" :title="t('debugLoop.settingsTitle')" :footer="null" width="min(760px, calc(100vw - 24px))" centered :body-style="{ maxHeight: 'calc(100dvh - 180px)', overflow: 'auto' }" @cancel="emit('close')">
     <div class="settings" data-testid="debug-settings">
-      <p class="settings-note">{{ t("debugLoop.settingsNote") }}</p>
+      <div v-if="overrides" class="settings-note">
+        {{ locale.startsWith("zh") ? "仅当前页签" : "Current tab only" }} · {{ t(agent ? 'onlineExecution.agent' : 'onlineExecution.local') }}
+        <a-button type="link" size="small" data-testid="debug-settings-reset" @click="updateSettings({})">{{ locale.startsWith("zh") ? "恢复默认" : "Reset" }}</a-button>
+      </div>
 
       <section class="setting-card" data-testid="debug-settings-timeouts">
         <header class="card-head">
@@ -134,7 +143,7 @@ watch(() => [props.open, props.editor.activeKey, props.requestTab?.tabId, enviro
         </div>
       </section>
 
-      <section class="setting-card" data-testid="debug-settings-redirects">
+      <section v-if="http" class="setting-card" data-testid="debug-settings-redirects">
         <header class="card-head">
           <h3>{{ t("debugLoop.groupRedirects") }}</h3>
           <p class="card-note">{{ t("debugLoop.hintRedirects") }}</p>
@@ -151,7 +160,7 @@ watch(() => [props.open, props.editor.activeKey, props.requestTab?.tabId, enviro
         </div>
       </section>
 
-      <section class="setting-card" data-testid="debug-settings-limits">
+      <section v-if="http" class="setting-card" data-testid="debug-settings-limits">
         <header class="card-head">
           <h3>{{ t("debugLoop.groupTransferLimits") }}</h3>
           <p class="card-note">{{ t("debugLoop.hintTransferLimits") }}</p>
@@ -165,7 +174,7 @@ watch(() => [props.open, props.editor.activeKey, props.requestTab?.tabId, enviro
         </div>
       </section>
 
-      <section v-if="requestTab?.source.kind !== 'free'" class="setting-card" data-testid="debug-settings-cookies">
+      <section v-if="!overrides && requestTab?.source.kind !== 'free'" class="setting-card" data-testid="debug-settings-cookies">
         <header class="card-head">
           <h3>{{ t("debugLoop.cookiesTitle") }}</h3>
           <p class="card-note">{{ t("debugLoop.cookiesNote") }}</p>

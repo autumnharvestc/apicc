@@ -67,6 +67,7 @@ import RequestEditor from "./components/RequestEditor.vue";
 import ProjectAssetsPanel from "./components/ProjectAssetsPanel.vue";
 import MockPanel from "./components/MockPanel.vue";
 import type { ProjectAssetTarget } from "./projectAssetTarget.js";
+import { requestVersion, invocationSettings } from "./lib/requestVersion.js";
 import RequestCapture from "./components/RequestCapture.vue";
 import { saveNewRequestCase, type RequestSource } from "./stores/requestCapture.js";
 import ResponseViewer from "./components/ResponseViewer.vue";
@@ -74,7 +75,7 @@ import CommandPalette from "./components/CommandPalette.vue";
 import type { PaletteCommand } from "./components/commandPalette.js";
 import RequestTabs from "./components/RequestTabs.vue";
 import OnlineRequestTabs from "./components/OnlineRequestTabs.vue";
-import { hasAssetControlDrafts } from './stores/assetDrafts.js';
+import { hasOnlineEditorDrafts } from './stores/assetDrafts.js';
 import DebugHistory from "./components/DebugHistory.vue";
 import CasePanel from "./components/CasePanel.vue";
 import EnvPanel from "./components/EnvPanel.vue";
@@ -89,7 +90,7 @@ import AiSuggestionsDrawer from "./components/AiSuggestionsDrawer.vue";
 import PluginsView from "./components/PluginsView.vue";
 import { useWorkspaceStore } from "./stores/workspace.js";
 import { useTreeStore } from "./stores/tree.js";
-import { useEditorStore } from "./stores/editor.js";
+import { hasLocalEditorDrafts, useEditorStore } from "./stores/editor.js";
 import { useDebugStore } from "./stores/debug.js";
 import { useDebugHistoryStore } from "./stores/debugHistory.js";
 import { useAssetsStore } from "./stores/assets.js";
@@ -346,7 +347,7 @@ const tabs = createTabsStore({
   confirmTestingDraft: () => onlineAssetsView.value?.confirmLeave() ?? true,
   onlineProjectSaving: tab => {
     const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
-    return online.saving || onlineDirectory.tabHasUnresolvedWrite(owner) || !!onlineProjectAdapter.stressEditor(owner)?.saving;
+    return online.saving || online.execution.hasUnresolvedAssetWrite(owner) || onlineDirectory.tabHasUnresolvedWrite(owner) || !!onlineProjectAdapter.stressEditor(owner)?.saving;
   },
   beginProjectTransition: () => {
     projectTransitionCount.value += 1;
@@ -871,6 +872,14 @@ function startOnlineDirectoryAction(action: string, node: OnlineTreeNodeDTO) {
     });
   }
 }
+function restoreOnlineDraft(source: RequestSource) {
+  const root = onlineDirectoryRoot.value, before = onlineDirectory.draft.value;
+  if (!root || !onlineDirectory.writable.value) return;
+  startOnlineDirectoryAction("api", root);
+  const tab = onlineDirectory.draft.value;
+  if (!tab || tab === before) return;
+  Object.assign(tab, JSON.parse(JSON.stringify(source)));
+}
 function restoreOnlineDirectoryFocus() {
   const origin = onlineDirectoryOrigin;
   const scope = onlineDirectoryOriginScope;
@@ -925,7 +934,7 @@ watch(() => JSON.stringify([isHome.value, onlineMode.value, homeActiveOnlineProj
       const available = !!visible && (!latest?.project || !!locateOnlineApi(latest.project, path.slice(context.scope.projectId.length + 1)));
       if (available && !online.execution.projectAccessLost) {
         const buffer = online.sessions[context.scope.workspaceId]?.buffers[path];
-        const dirty = !!buffer && ((!!buffer.api && JSON.stringify(buffer.api) !== buffer.snapshot) || hasAssetControlDrafts(buffer));
+        const dirty = !!buffer && hasOnlineEditorDrafts(buffer);
         await online.selectNode("api", path, { force: !dirty });
         if (activation === onlineActivation && online.editorPath === path) showOnlineDirectoryPath(path);
       } else {
@@ -1362,11 +1371,11 @@ function onRequestTabCloseCancel() { finishRequestTabClose(false); }
 function aggregateHasDrafts(): boolean {
   const stressState = onlineAssetsView.value?.stressState;
   if (stressState?.dirty || stressState?.saving) return true;
-  if (tabs.tabs.some(tab => tabs.projectHasDrafts(tab.tabId))) return true;
+  if (tabs.tabs.some(tab => tabs.projectHasDrafts(tab.tabId) || tabs.projectSaving(tab.tabId))) return true;
   if (onlineDirectory.dirty.value) return true;
   if (testing.dirty) return true;
   for (const session of Object.values(editor.sessions)) {
-    if ((session.api !== null && JSON.stringify(session.api) !== session.snapshot) || design.hasControlDrafts(session)) return true;
+    if (hasLocalEditorDrafts(session) || design.hasControlDrafts(session)) return true;
   }
   for (const session of Object.values(editor.freeSessions)) {
     const tab = requestTabs.tabs[session.tabId];
@@ -1378,7 +1387,7 @@ function aggregateHasDrafts(): boolean {
   if (workflowDesign.dirty) return true;
   for (const session of Object.values(online.sessions)) {
     for (const buffer of Object.values(session.buffers)) {
-      if ((buffer.api !== null && JSON.stringify(buffer.api) !== buffer.snapshot) || hasAssetControlDrafts(buffer)) return true;
+      if (hasOnlineEditorDrafts(buffer)) return true;
     }
   }
   return false;
@@ -2406,6 +2415,13 @@ const responseSection = ref<HTMLElement>();
 const responseToggle = ref<HTMLButtonElement>();
 const legacyResponseExpanded = ref(false);
 const responseState = computed(() => activeRequestTab.value ? debug.requestTabState(activeRequestTab.value) : null);
+const responseStale = computed(() => {
+  const state = responseState.value, tab = activeRequestTab.value;
+  if (!state?.result || !tab || state.sentVersion === undefined) return false;
+  const free = tab.source.kind === "free" ? editor.freeSessions[tab.tabId] : undefined;
+  const request = free ? free.request : editor.api?.contract.request;
+  return !!free?.urlDraftInvalid || state.sentVersion !== requestVersion(request, state.parameters, state.settings, state.selectedEnvironmentId);
+});
 const responseExpanded = computed({
   get: () => responseState.value?.responseExpanded ?? legacyResponseExpanded.value,
   set: (value: boolean) => {
@@ -2876,6 +2892,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
             @select-api="path => activateOnlineRequest(path).catch(reportError)"
             :title-path="onlineSavedApiPath"
             :blank="isOnlineDirectoryBlank(online.execution.view)" :directory-writable="onlineDirectory.writable.value" :directory-draft="onlineDirectory.showingDraft.value"
+            :request-draft="onlineDirectory.showingDraft.value ? onlineDirectory.draft.value : undefined" :draft-targets="onlineDirectoryTargets"
+            @save-draft="onlineDirectory.save()" @verify-draft="onlineDirectory.save(true)" @cancel-draft="cancelOnlineDirectoryDraft"
+            @restore-request="restoreOnlineDraft"
             @collaboration-result="value => shareOnlineLocal(value).catch(reportError)" @published="openOnlineProjectFromHome">
             <template #draft>
               <OnlineApiEditor :online="online" :api="onlineProjectAdapter.bridge" :draft="onlineDirectory.draft.value" :targets="onlineDirectoryTargets" :draft-writable="onlineDirectory.writable.value"
@@ -2919,6 +2938,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
                 <button v-if="shortDebug && responseExpanded" type="button" class="debug-jump" @click="focusDebugSection(responseSection)">{{ t("responseWorkbench.goToResponse") }}</button>
                 <RequestEditor
                   :cases="cases"
+                  @clear-parameter-draft="design.clearControlDrafts"
                   :refresh-disk="refreshLocalWorkspaceFromDisk"
                   :refreshing-disk="workspace.hasPendingDiskRefresh()"
                   :disk-refresh-epoch="diskRefreshEpoch"
@@ -2975,7 +2995,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
                   :result="responseState ? responseState.result : debug.result"
                   :sending="responseState ? responseState.sending : debug.sending"
                   :error="responseState ? responseState.error : debug.error"
-                  :tab-state="responseState"
+                  :tab-state="responseState" :stale="responseStale"
+                  :example-target="localCaptureOwner && editor.api && !editor.readOnly ? { subject:localCaptureOwner, api:editor.api, components:assets.components, disabled:responseState?.sending || workspace.hasPendingDiskRefresh() } : undefined"
                   :expanded="responseExpanded"
                   :api="apicc"
                 >
@@ -2983,7 +3004,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
                     <RequestCapture v-if="localCaptureOwner && editor.api && !editor.readOnly && responseState" :subject="localCaptureOwner"
                       :name="editor.api.contract.metadata.name" :result="responseState.error ? null : responseState.result" :save="captureLocalCase"
                       :disabled="responseState.sending || responseState.fields.some(field => field.needsInput) || workspace.hasPendingDiskRefresh()"
-                      :current="{ request: editor.api.contract.request, parameters: responseState.parameters, ...(Object.keys(responseState.settings).length ? {settings:responseState.settings} : {}) }" />
+                      :current="{ request: editor.api.contract.request, parameters: responseState.parameters, ...invocationSettings(editor.api.contract.request,responseState.settings) }" />
                     <button type="button" class="response-header-action" data-testid="debug-history-open"
                       :aria-label="t('debugLoop.historyTitle')" :title="t('debugLoop.historyTitle')"
                       @click="openDebugHistory($event.currentTarget as HTMLElement)">{{ t(compactApiTools ? "responseWorkbench.history" : "debugLoop.historyTitle") }}</button>

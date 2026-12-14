@@ -6,6 +6,16 @@ import { parseRequestAddress } from "@apicc/core/request/address";
 import { addressError, splitPath } from "../lib/requestAddress.js";
 
 const props = defineProps<{ request: ApiRequest; disabled?: boolean }>();
+const emit = defineEmits<{ "remove-query": [id: string] }>();
+function replaceQuery() {
+  if (props.disabled) return;
+  const request = props.request;
+  const previous = request.query;
+  splitPath(request, "replace");
+  if (previous === request.query) return;
+  const retained = new Set(request.query.map(item => item.id));
+  for (const item of previous) if (!retained.has(item.id)) emit("remove-query", item.id);
+}
 const {locale} = useI18n();
 const zh = computed(() => locale.value.startsWith("zh"));
 const parsed = computed(() => parseRequestAddress(props.request.path, props.request.protocol));
@@ -33,7 +43,7 @@ const message = computed(() => {
     {{ message }}
     <template v-if="canSplit && !disabled">
       <button v-if="parsed.ok && parsed.hasQuery && request.query.length" type="button" data-testid="address-merge" @click="splitPath(request,'merge')">{{ zh ? "合并查询参数" : "Merge query" }}</button>
-      <button type="button" data-testid="address-replace" @click="splitPath(request,'replace')">{{ parsed.ok && parsed.hasQuery && request.query.length ? (zh ? "替换查询参数" : "Replace query") : (zh ? "拆分地址" : "Split URL") }}</button>
+      <button type="button" data-testid="address-replace" @click="replaceQuery">{{ parsed.ok && parsed.hasQuery && request.query.length ? (zh ? "替换查询参数" : "Replace query") : (zh ? "拆分地址" : "Split URL") }}</button>
     </template>
   </div>
 </template>

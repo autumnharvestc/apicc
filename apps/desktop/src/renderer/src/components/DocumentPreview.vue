@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { DocumentApi } from "@apicc/core";
+import type { DocumentApi, DocumentProjection } from "@apicc/core";
 import type { DesignPreviewResult } from "../../../shared/design.js";
 import CodeSnippetPanel from "./CodeSnippetPanel.vue";
 
 const props = defineProps<{
   status: "idle" | "loading" | "ready" | "invalid" | "conflict";
   result: DesignPreviewResult | null;
+  projection?: DocumentProjection | null;
   error?: string;
 }>();
 const { t, te } = useI18n();
 const enumLabel = (prefix: string, value: string) => te(`${prefix}.${value}`) ? t(`${prefix}.${value}`) : value;
 const ready = computed(() => props.result?.status === "ready" ? props.result : null);
+const document = computed(() => props.projection ?? ready.value?.projection);
+const diagnostics = computed(() => ready.value?.diagnostics ?? document.value?.diagnostics ?? []);
 
 type Parameter = DocumentApi["request"]["pathParams"][number];
 function parametersFor(api: DocumentApi): Array<{ label: string; rows: Parameter[] }> {
@@ -46,7 +49,7 @@ function modelReferences(value: unknown): Array<{ id: string; name: string }> {
     Object.values(record).forEach(visit);
   };
   visit(value);
-  return [...ids].map((id) => ({ id, name: ready.value?.projection.apis.flatMap((api) => api.models).find((model) => model.id === id)?.name ?? id }));
+  return [...ids].map((id) => ({ id, name: document.value?.apis.flatMap((api) => api.models).find((model) => model.id === id)?.name ?? id }));
 }
 
 function parameterName(parameter: Parameter): string {
@@ -71,15 +74,15 @@ function pretty(value: unknown): string { return JSON.stringify(value, null, 2);
     <p v-else-if="status === 'loading'" class="state-note is-loading" role="status">{{ t('design.previewLoading') }}</p>
     <p v-else-if="error" class="error" role="alert">{{ error }}</p>
 
-    <template v-if="ready">
-      <dl class="provenance" data-testid="design-preview-provenance">
+    <template v-if="document">
+      <dl v-if="ready" class="provenance" data-testid="design-preview-provenance">
         <dt>{{ t('design.previewSource') }}</dt><dd>{{ t('design.previewSourceDraft') }}</dd>
         <dt>{{ t('design.savedRevision') }}</dt><dd data-testid="design-saved-revision"><details class="fingerprint"><summary :title="ready.sourceProjectRevision">{{ ready.sourceProjectRevision?.slice(0, 12) }} · {{ t('scheduleOriginal.fingerprint') }}</summary><code>{{ ready.sourceProjectRevision }}</code></details></dd>
         <dt>{{ t('design.projectionRevision') }}</dt><dd><details class="fingerprint"><summary :title="ready.projection.sourceProjectRevision">{{ ready.projection.sourceProjectRevision?.slice(0, 12) }} · {{ t('scheduleOriginal.fingerprint') }}</summary><code>{{ ready.projection.sourceProjectRevision }}</code></details></dd>
         <dt>{{ t('design.apiRevision') }}</dt><dd><details class="fingerprint"><summary :title="ready.sourceApiRevision">{{ ready.sourceApiRevision?.slice(0, 12) }} · {{ t('scheduleOriginal.fingerprint') }}</summary><code>{{ ready.sourceApiRevision }}</code></details></dd>
       </dl>
 
-      <article v-for="api in ready.projection.apis" :key="api.contractId" class="document-api" data-testid="design-readable-document">
+      <article v-for="api in document.apis" :key="api.contractId" class="document-api" data-testid="design-readable-document">
         <header class="api-head">
           <h3>{{ api.metadata.name }}</h3>
           <p v-if="api.metadata.description" class="description">{{ api.metadata.description }}</p>
@@ -192,11 +195,13 @@ function pretty(value: unknown): string { return JSON.stringify(value, null, 2);
                   <summary>{{ t('contract.schema') }}</summary>
                   <pre class="definition-code">{{ pretty(content.schema) }}</pre>
                 </details>
-                <div v-if="content.examples.length" class="table-scroll">
-                  <table><thead><tr><th>{{ t('design.example') }}</th><th>{{ t('design.parameter.value') }}</th></tr></thead><tbody>
-                    <tr v-for="example in content.examples" :key="example.id"><td>{{ example.kind === 'unresolved' ? t('design.missingExample', { id: example.componentId }) : example.name }}</td><td class="preserve-whitespace mono">{{ example.kind === 'unresolved' ? '—' : pretty(example.value) }}</td></tr>
-                  </tbody></table>
-                </div>
+                <template v-for="(example, index) in content.examples" :key="example.id">
+                  <p v-if="example.kind === 'unresolved'" class="state-note">{{ t('design.missingExample', { id: example.componentId }) }}</p>
+                  <details v-else class="definition-details" data-testid="document-response-example">
+                    <summary>{{ t('design.example') }} · {{ example.name || index + 1 }}</summary>
+                    <pre class="definition-code">{{ typeof example.value === 'string' ? example.value : pretty(example.value) }}</pre>
+                  </details>
+                </template>
               </div>
             </template>
           </article>
@@ -228,8 +233,8 @@ function pretty(value: unknown): string { return JSON.stringify(value, null, 2);
           <li v-for="(diagnostic, index) in api.diagnostics" :key="diagnostic.code + ':' + diagnostic.path + ':' + index" :class="'diagnostic-' + diagnostic.severity"><span class="diag-message">{{ diagnostic.message }}</span> <code v-if="diagnostic.path">{{ diagnostic.path }}</code></li>
         </ul>
       </article>
-      <ul v-if="ready.diagnostics.length" class="diagnostics" data-testid="design-preview-diagnostics">
-        <li v-for="(diagnostic, index) in ready.diagnostics" :key="diagnostic.code + ':' + diagnostic.path + ':' + index" :class="'diagnostic-' + diagnostic.severity"><span class="diag-message">{{ diagnostic.message }}</span> <code v-if="diagnostic.path">{{ diagnostic.path }}</code></li>
+      <ul v-if="diagnostics.length" class="diagnostics" data-testid="design-preview-diagnostics">
+        <li v-for="(diagnostic, index) in diagnostics" :key="diagnostic.code + ':' + diagnostic.path + ':' + index" :class="'diagnostic-' + diagnostic.severity"><span class="diag-message">{{ diagnostic.message }}</span> <code v-if="diagnostic.path">{{ diagnostic.path }}</code></li>
       </ul>
     </template>
 

@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { ContractWorkspaceSchema, DebugHistoryPageSchema, DebugHistoryRecordSchema, resolveRequestSettings } from "@apicc/core/schema";
-import type { DebugHistoryPage, DebugHistoryReadResult, DebugHistoryRecord, DebugHistorySummary } from "@apicc/core";
+import type { ApiRequest, DebugHistoryPage, DebugHistoryReadResult, DebugHistoryRecord, DebugHistorySummary } from "@apicc/core";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";
@@ -10,7 +10,8 @@ import { createOnlineProjectAdapter } from "../../../src/renderer/src/stores/onl
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import OnlineProjectAssets from "../../../src/renderer/src/components/online/OnlineProjectAssets.vue";
 import type { ApiLocator } from "../../../src/shared/locations.js";
-import type { OnlineExecutionContext, OnlineExecutionInput } from "../../../src/shared/online/execution.js";
+import { FullOnlineJobSchema, type OnlineExecutionContext, type OnlineExecutionInput, type OnlineReport } from "../../../src/shared/online/execution.js";
+import type { RunRecord } from "../../../src/renderer/src/stores/onlineExecution.js";
 
 const context: OnlineExecutionContext = { serverId: "https://history.test/api/v1", ownerId: "7", scope: { workspaceId: "11", groupId: "22", projectId: "33" } };
 beforeAll(() => { Object.defineProperty(window, "matchMedia", { configurable: true, value: (media: string) => ({ media, matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }) }); });
@@ -35,6 +36,37 @@ function summary(value: DebugHistoryRecord, locator: ApiLocator): DebugHistorySu
   return DebugHistoryPageSchema.parse({ items: [{ historyId: value.historyId, createdAt: value.createdAt, runId: value.result.runId, mode: "request", sourceKind: "asset", result: value.result.run.failed ? "failed" : "passed", ...locator, folderIds: undefined,
     apiName: "Saved API", total: 1, passed: value.result.run.passed, failed: value.result.run.failed, exchangeTotal: 1, searchText: "Saved API" }].map(({ folderIds: _, ...item }) => item), diagnostics: [] }).items[0]!;
 }
+const template: ApiRequest = { protocol: "http", method: "POST", baseUrl: "https://orders.test", path: "/captured",
+  headers: [], cookies: [], query: [], pathParams: [], auth: { kind: "none" }, body: { kind: "none" } };
+function captured(locator: ApiLocator, status: number, body: string) {
+  const value = record(2, status, locator, body);
+  if (value.formatVersion !== 2) throw Error("fixture");
+  value.result.replay = { mode: "request", sourceKind: "asset", locator, requestTemplate: template,
+    settings: { totalTimeoutMs: 1234 }, fields: [], available: true, parameters: { q: "original" } };
+  return value;
+}
+function localSubmission(locator: ApiLocator, value: ReturnType<typeof captured>): RunRecord {
+  const runId = crypto.randomUUID();
+  return { context, runId, submittedAt: value.createdAt, target: { kind: "debug", debugRequestLocator: locator },
+    targetName: "Orders", location: { kind: "local" }, pending: false, error: "",
+    result: { location: { kind: "local" }, runId, snapshotId: "66", manifestHash: "a".repeat(64), runtimeCompatibilityId: "test",
+      scriptTimeoutMs: 3000, output: { kind: "debug", result: value.result } } };
+}
+function agentSubmission(locator: ApiLocator, value: ReturnType<typeof captured>): RunRecord {
+  const job = FullOnlineJobSchema.parse({jobId:"78",executionId:"79",agentId:"5",state:"ended",cancelState:"none",executionReleased:true,reportState:"archived",
+    task:{protocolVersion:1,jobId:"78",executionId:"79",scope:context.scope,submittedByUserId:"7",contractProjectId:locator.projectId,snapshotId:"66",manifestHash:"a".repeat(64),
+      target:{kind:"debug",invocation:{mode:"request",locator,request:template,parameters:{},fields:[]}},policyVersion:"1",requiredCoreBuildId:"b".repeat(64),scriptPlanDigest:"c".repeat(64),executionProfile:"no-script",
+      runtimeCompatibilityId:"recorded",dispatchKind:"shared-debug",requiredCapabilities:["protocol:http","task:debug"]}});
+  return { ...localSubmission(locator, value), result: undefined, location: { kind: "agent", agentId: job.agentId }, locationName: "Agent East", job,
+    agentRef: { jobId: job.jobId, agentId: job.agentId, executionId: job.executionId } };
+}
+const drawer = () => new DOMWrapper(document.body);
+const historyRows = () => drawer().findAll(".debug-history-list li");
+async function restore() {
+  const action = drawer().get('[data-testid="online-debug-history-restore"]');
+  expect(action.text()).toBe("恢复为新请求");
+  await action.trigger("click"); await flushPromises();
+}
 async function fixture() {
   const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!, collection = project.collections[0]!, first = collection.apis[0]!;
   first.contract.request.auth = { kind: "none" };
@@ -45,7 +77,8 @@ async function fixture() {
   const records = new Map<string, DebugHistoryRecord>(), calls: OnlineExecutionInput[] = [];
   let list: (input: Extract<OnlineExecutionInput, { operation: "debugHistoryList" }>) => DebugHistoryPage | Promise<DebugHistoryPage> = input => ({ items: [...records.values()].filter(item => item.formatVersion === 1 ? item.result.locator?.apiId === input.locator.apiId : item.result.source.sourceKind === "asset" && item.result.source.locator.apiId === input.locator.apiId).map(item => summary(item, input.locator)), diagnostics: [] });
   let get: (input: Extract<OnlineExecutionInput, { operation: "debugHistoryGet" }>) => DebugHistoryReadResult | Promise<DebugHistoryReadResult> = input => ({ record: records.get(input.historyId) ?? null, diagnostics: [] });
-  const api = createMemoryApi(); api.onlineExecution = async input => { calls.push(input); if (input.operation === "assets") return view; if (input.operation === "list") return []; if (input.operation === "debugHistoryList") return list(input); if (input.operation === "debugHistoryGet") return get(input); throw Error("No request execution is permitted in this history fixture"); };
+  let report: (() => Promise<OnlineReport>) | undefined;
+  const api = createMemoryApi(); api.onlineExecution = async input => { calls.push(input); if (input.operation === "assets") return view; if (input.operation === "list") return []; if (input.operation === "debugHistoryList") return list(input); if (input.operation === "debugHistoryGet") return get(input); if (input.operation === "report" && report) return report(); throw Error("No request execution is permitted in this history fixture"); };
   const online = createOnlineStore({ api }); online.activeWorkspaceId = "11"; online.sessions["11"] = { workspace: { id: "11", name: "History workspace", myRole: "EDITOR" }, projects: [{ id: "33", name: project.name, myRole: "EDITOR" }], tree: null, buffers: {}, activeEditorPath: null };
   online.execution.activate(context); online.execution.setVisible(true); online.execution.acceptDirectoryView(context, view);
   const adapter = createOnlineProjectAdapter(online.execution, api, () => false, () => true), { i18n } = createI18nInstance(); i18n.global.locale.value = "zh-CN";
@@ -54,10 +87,157 @@ async function fixture() {
   const open = async () => { await wrapper!.get('[data-testid="online-debug-history"]').trigger("click"); await flushPromises(); };
   const choose = async (runId: string) => { await new DOMWrapper(document.body).get(`.debug-history-list button[data-run-id="${runId}"]`).trigger("click"); await flushPromises(); };
   await build();
-  return { online, adapter, records, calls, locator, path, second, build, open, choose, wrapper: () => wrapper!, setList: (next: typeof list) => { list = next; }, setGet: (next: typeof get) => { get = next; }, clean: () => { wrapper?.unmount(); adapter.stop(); online.execution.setVisible(false); } };
+  return { online, adapter, records, calls, locator, path, second, build, open, choose, wrapper: () => wrapper!, setReport: (next: typeof report) => { report = next; }, setList: (next: typeof list) => { list = next; }, setGet: (next: typeof get) => { get = next; }, clean: () => { wrapper?.unmount(); adapter.stop(); online.execution.setVisible(false); } };
 }
 
 describe("saved online API debug history", () => {
+  it("restores an independent saved template, never a raw exchange or the current draft, without running or saving", async () => {
+    const f = await fixture();
+    try {
+      f.online.editorApi!.contract.request.path = "/working-copy";
+      const saved = captured(f.locator(), 200, "historical");
+      f.records.set(saved.historyId, saved);
+      await f.open(); await restore();
+      const events = f.wrapper().emitted("restore-request");
+      expect(events).toEqual([[{ request: template, parameters: { q: "original" }, settings: { totalTimeoutMs: 1234 } }]]);
+      expect(f.online.editorApi!.contract.request.path).toBe("/working-copy");
+      expect(f.calls.filter(input => ["run", "save", "saveAssetEdit", "directoryWrite"].includes(input.operation))).toEqual([]);
+    } finally { f.clean(); }
+  });
+
+  it("requires every masked or sensitive literal to be supplied explicitly and leaves the session capture unchanged", async () => {
+    const f = await fixture();
+    try {
+      const value = captured(f.locator(), 200, "ok");
+      const header = { kind: "inline" as const, id: crypto.randomUUID(), name: "Authorization", schema: {kind:"scalar" as const, type:"string" as const}, enabled:true,
+        required:true, description:"", value:"Bearer old-literal" };
+      value.result.replay = { ...value.result.replay, requestTemplate: { ...template, headers:[header] }, available: false,
+        fields: [{ path:"parameters.q", needsInput:true, status:"redacted" }], parameters:{ q:"[REDACTED]" } };
+      f.online.execution.submissions = [localSubmission(f.locator(), value)];
+      await f.open(); await restore();
+      const form = drawer().get('[data-testid="online-debug-history-repair"]');
+      expect(form.text()).toContain("Authorization");
+      expect(form.text()).toContain("已遮罩");
+      expect(form.html()).not.toContain("old-literal");
+      const confirm = form.get('[data-testid="online-debug-history-confirm"]');
+      expect(confirm.attributes("disabled")).toBeDefined();
+      await form.get('[data-path="parameters.q"]').setValue("replacement");
+      expect(confirm.attributes("disabled")).toBeDefined();
+      expect(f.wrapper().emitted("restore-request")).toBeUndefined();
+      await form.get('[data-path="request.headers[0].value"]').setValue("new entry");
+      await confirm.trigger("click"); await flushPromises();
+      expect(f.wrapper().emitted("restore-request")).toEqual([[{ request: { ...template, headers: [{ ...header, value: "new entry" }] },
+        parameters: { q: "replacement" }, settings: { totalTimeoutMs: 1234 } }]]);
+      expect(header.value).toBe("Bearer old-literal");
+      expect(value.result.replay.parameters.q).toBe("[REDACTED]");
+      expect(f.calls.some(input => input.operation === "run")).toBe(false);
+    } finally { f.clean(); }
+  });
+
+  it.each(["missing", "truncated", "wrong-owner"] as const)("keeps %s captures available for viewing only", async problem => {
+    const f = await fixture();
+    try {
+      const value = captured(f.locator(), 503, "failed");
+      if (value.result.replay.mode !== "request") throw Error("fixture");
+      if (problem === "wrong-owner") value.result.replay.locator = f.locator(f.second.contract.id);
+      if (problem === "truncated") value.result.replay.fields = [{ path: "request.body", status: "truncated", needsInput: true }];
+      if (problem === "missing") delete value.result.replay.requestTemplate;
+      f.records.set(value.historyId, value);
+      await f.open(); await restore();
+      expect(historyRows()[0]!.text()).toContain("无法恢复");
+      expect(f.wrapper().emitted("restore-request")).toBeUndefined();
+      await f.choose(value.result.runId);
+      expect(f.wrapper().get('[data-testid="response-body"]').text()).toBe("failed");
+      expect(f.calls.some(input => input.operation === "run")).toBe(false);
+    } finally { f.clean(); }
+  });
+
+  it("discards a delayed restore after switching interfaces", async () => {
+    const f = await fixture();
+    try {
+      const saved = captured(f.locator(), 200, "historical");
+      f.records.set(saved.historyId, saved);
+      let finish!: (read: DebugHistoryReadResult) => void;
+      f.setGet(() => new Promise(resolve => { finish = resolve; }));
+      await f.open(); await restore();
+      await f.online.selectNode("api", f.path(f.second.contract.id)); await flushPromises();
+      finish({ record: saved, diagnostics: [] }); await flushPromises();
+      expect(f.wrapper().emitted("restore-request")).toBeUndefined();
+      expect(f.calls.some(input => input.operation === "run")).toBe(false);
+    } finally { f.clean(); }
+  });
+  it("recognizes cancellation wrapped in an IPC error and does not restore a missing snapshot", async () => {
+    const f = await fixture();
+    try {
+      const cancelled = localSubmission(f.locator(),captured(f.locator(),200,"ignored"));
+      f.online.execution.submissions = [{ ...cancelled, result:undefined, error:"Error invoking remote method: Error: local-run-cancelled" }];
+      await f.open();
+      const row = historyRows()[0]!;
+      expect(row.text()).toContain("已取消");
+      expect(row.text()).not.toContain("失败");
+      expect(row.find('[data-testid="online-debug-history-restore"]').exists()).toBe(false);
+    } finally { f.clean(); }
+  });
+  it("joins late saved results to the matching submission, preserving identical sends, failure, cancellation and task selection", async () => {
+    const f = await fixture();
+    try {
+      const values = [captured(f.locator(), 200, "same"), captured(f.locator(), 200, "same"), captured(f.locator(), 503, "failed"), captured(f.locator(), 503, "cancelled")];
+      values[3]!.result.failureKind = "aborted";
+      const receipts = values.map(item => localSubmission(f.locator(), item));
+      f.online.execution.submissions = [...receipts, { ...receipts[0]!, runId: crypto.randomUUID(), result: undefined, error: "agent-unavailable" }];
+      await f.open();
+      expect(historyRows()).toHaveLength(5);
+      const items = values.map(item => summary(item, f.locator()));
+      items[3]!.result = "aborted";
+      f.setList(input => input.offset ? { items: items.slice(1), diagnostics: [] } : { items: items.slice(0, 2), nextOffset: 2, diagnostics: [] });
+      await drawer().get('[data-testid="online-debug-history-refresh"]').trigger("click"); await flushPromises();
+      await drawer().get('[data-testid="online-debug-history-more"]').trigger("click"); await flushPromises();
+      expect(historyRows()).toHaveLength(5);
+      expect(historyRows().map(row => row.get("[data-run-id]").attributes("data-run-id"))).toEqual(f.online.execution.submissions.map(r => r.runId));
+      for (const [index, status] of ["通过", "通过", "失败", "已取消"].entries()) {
+        const row = historyRows()[index]!;
+        expect(row.text()).toContain(status);
+        expect(row.text()).toContain("本机");
+        expect(row.get("details").text()).toContain(values[index]!.result.runId);
+        expect(row.get("details").text()).toContain(receipts[index]!.runId);
+      }
+      expect(historyRows()[4]!.text()).toContain("代理暂不可用");
+      await f.choose(receipts[2]!.runId);
+      expect(f.wrapper().get('[data-testid="response-body"]').text()).toBe("failed");
+      await f.wrapper().get('[data-testid="online-debug-view-run"]').trigger("click"); await flushPromises();
+      expect(f.online.execution.resultSelection).toEqual({ kind: "local", runId: receipts[2]!.runId });
+      expect(f.wrapper().emitted("update:view")).toEqual([["run"]]);
+      expect(f.calls.some(input => input.operation === "run" || input.operation === "debugHistoryGet")).toBe(false);
+    } finally { f.clean(); }
+  });
+
+  it.each(["response", "task"] as const)("retains an archived agent association from the %s view even after switching away before the report arrives", async source => {
+    const f = await fixture();
+    try {
+      const saved = captured(f.locator(), 200, "agent body"), run = agentSubmission(f.locator(), saved);
+      const archived: OnlineReport = { executionId: "79", verdict: "passed", output: { kind: "debug", result: saved.result } };
+      let finish!: (value: OnlineReport) => void;
+      f.setReport(() => new Promise(resolve => { finish = resolve; }));
+      const other = captured(f.locator(f.second.contract.id), 503, "other API");
+      f.online.execution.submissions = [...(source === "task" ? [localSubmission(f.locator(), captured(f.locator(), 201, "other request"))] : []), run, localSubmission(f.locator(f.second.contract.id), other)];
+      const pending = source === "task" ? f.online.execution.inspect(run.job!) : undefined;
+      await flushPromises();
+      await f.online.selectNode("api", f.path(f.second.contract.id)); await flushPromises();
+      f.records.set(saved.historyId, saved);
+      finish(archived); await pending; await flushPromises();
+      expect(f.wrapper().get('[data-testid="response-body"]').text()).toBe("other API");
+      f.setReport(async () => archived);
+      await f.build(); await f.open();
+      expect(historyRows()).toHaveLength(source === "task" ? 2 : 1);
+      const row = historyRows().find(item => item.get("[data-run-id]").attributes("data-run-id") === run.runId)!;
+      expect(row.text()).toContain("Agent East");
+      expect(row.get("details").text()).toContain(saved.result.runId);
+      await f.choose(run.runId);
+      expect(f.wrapper().get('[data-testid="response-body"]').text()).toBe("agent body");
+      expect(f.calls.some(input => input.operation === "run")).toBe(false);
+    } finally { f.clean(); }
+  });
+
   it.each([[2, 200], [1, 503]] as const)("rebuilds the component and displays v%s saved HTTP %s response and request details without execution", async (version, status) => {
     const f = await fixture();
     try {
@@ -122,7 +302,7 @@ describe("saved online API debug history", () => {
         ? new Promise(resolve => { finish = resolve; }) : { items: [summary(second, f.locator(f.second.contract.id))], diagnostics: [] });
       await f.open(); await f.online.selectNode("api", f.path(f.second.contract.id)); await flushPromises(); await f.open();
       finish({ items: [summary(first, f.locator())], diagnostics: [] }); await flushPromises();
-      const rows = Array.from(document.body.querySelectorAll('.debug-history-list button'));
+      const rows = Array.from(document.body.querySelectorAll('.debug-history-list button[data-run-id]'));
       expect(rows.map(row => row.getAttribute("data-run-id"))).toEqual([second.result.runId]);
     } finally { f.clean(); }
   });

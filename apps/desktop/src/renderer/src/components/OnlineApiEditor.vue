@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { addressError, protocolBaseUrl, splitPath } from "../lib/requestAddress.js";
+import RequestAddressIssue from "./RequestAddressIssue.vue";
+import ParameterBatchEditor from "./ParameterBatchEditor.vue";
+import { applyParameterBatch, type ParameterBatch } from "../lib/parameterBatch.js";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import { computed, onBeforeUnmount, ref, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -6,15 +10,15 @@ import { DownOutlined, FolderOutlined, SlidersOutlined } from "@ant-design/icons
 import { Alert as AAlert, Button as AButton, Input as AInput, Select as ASelect, Tabs as ATabs, Checkbox as ACheckbox, Tag as ATag, Typography as ATypography } from "ant-design-vue";
 import type { ApiRequest, ComponentAsset, HttpMethod, ParameterBinding, RequestBody, ResponseBinding } from "@apicc/core";
 import type { SchemaNode } from "@apicc/core/schema";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import type { createOnlineStore } from "../stores/online.js";
 import EmptyState from "./EmptyState.vue";
 import ActionMenu from "./ActionMenu.vue";
 import SchemaEditor from "./SchemaEditor.vue";
 import ResponseEditor from "./ResponseEditor.vue";
+import OnlineApiDesign from "./OnlineApiDesign.vue";
 import type { OnlineDirectoryTarget } from "../../../shared/online/execution.js";
 import type { ApiccApi } from "../../../shared/types.js";
-import { clearAssetControlDrafts, invalidApiControlDrafts, moveAssetControlDrafts, setAssetControlDraft, type AssetControlDraft } from "../stores/assetDrafts.js";
+import { clearAssetControlDrafts, invalidApiControlDrafts, moveAssetControlDrafts, setAssetControlDraft, switchProtocolDraft, type AssetControlDraft, type ProtocolDraftOwner } from "../stores/assetDrafts.js";
 
 const ATabPane = ATabs.TabPane;
 const ATextarea = AInput.TextArea;
@@ -26,9 +30,9 @@ const ATypographyText = ATypography.Text;
  */
 const props = defineProps<{
   online: ReturnType<typeof createOnlineStore>;
-  api?: Pick<ApiccApi, "debugPickFile">;
+  api?: Pick<ApiccApi, "debugPickFile"> & Partial<Pick<ApiccApi, "debugSaveProjected">>;
   titlePath?: string;
-  draft?: { name: string; request: ApiRequest; responses?: ResponseBinding[]; controlDrafts?: Record<string, AssetControlDraft>; target: OnlineDirectoryTarget | null; busy: boolean; error: string; pending: unknown; needsTarget: boolean };
+  draft?: ProtocolDraftOwner & { name: string; request: ApiRequest; responses?: ResponseBinding[]; controlDrafts?: Record<string, AssetControlDraft>; target: OnlineDirectoryTarget | null; busy: boolean; error: string; pending: unknown; needsTarget: boolean };
   draftWritable?: boolean;
   targets?: Array<{ target: OnlineDirectoryTarget; label: string }>;
 }>();
@@ -70,14 +74,11 @@ const responses = computed(() => props.draft ? props.draft.responses : api.value
 const draftKeys = new WeakMap<object, string>();
 function draftKey(value: object) { if (!draftKeys.has(value)) draftKeys.set(value, crypto.randomUUID()); return draftKeys.get(value)!; }
 const contextKey = computed(() => JSON.stringify([props.online.activeBaseUrl, props.online.user?.id, props.online.activeWorkspaceId, props.draft ? draftKey(props.draft) : props.online.editorPath]));
+const designing = ref(false);
+const designProject = computed(() => !props.draft && api.value ? props.online.execution?.project : null);
+watch(contextKey, () => { designing.value = false; }, { flush: "sync" });
+watch(designProject, project => { if (!project) designing.value = false; });
 const protocolItems = computed(() => (["http", "websocket", "soap"] as const).map(key => ({ key, label: t(`protocol.${key}`), checked: request.value?.protocol === key, testId: `request-protocol-${key}` })));
-const protocolDrafts = new WeakMap<object, Partial<Record<ApiRequest["protocol"], ApiRequest>>>();
-watch(() => [buffer.value, buffer.value?.loading, buffer.value?.api] as const, ([current, loading, definition], previous) => {
-  if (!current) return;
-  // Forced reloads reuse the slot even when saved bytes are unchanged. A changed
-  // loaded definition also ends its old protocol drafts; an equivalent save does not.
-  if (loading || previous?.[0] === current && !sameProjectSaveValue(previous[2], definition)) protocolDrafts.delete(current);
-}, { flush: "sync" });
 const parameterDetails = ref<string[]>([]);
 const fileError = ref("");
 const authKinds = ["none", "bearer", "basic", "apikey"];
@@ -169,7 +170,7 @@ onBeforeUnmount(() => clearTimeout(savedTimer));
 watch(() => [contextKey.value, props.draft], () => { parameterDetails.value = []; savedTip.value = false; fileError.value = ""; clearTimeout(savedTimer); });
 
 async function onSave() {
-  if (!writable.value || invalidControlDrafts.value) return;
+  if (!writable.value || invalidControlDrafts.value || addressError(request.value)) return;
   if (props.draft) { emit("save-draft"); return; }
   const { online } = props;
   const address = () => [online.activeBaseUrl, online.user?.id, online.activeWorkspaceId, online.editorPath].join("\u0000");
@@ -212,6 +213,12 @@ function addMultipartText() {
 }
 
 function parameterList(location: ParameterLocation) { return request.value?.[parameterKeys[location]] ?? []; }
+function applyParameters(location: ParameterLocation, batch: ParameterBatch) {
+  if (!writable.value || !request.value || batch.source !== parameterList(location)) return;
+  for (const item of batch.removed) clearControlDrafts(parameterScope(location, item.id));
+  request.value[parameterKeys[location]] = applyParameterBatch(batch,
+    (binding, value) => { binding.value = value; });
+}
 function parameterScope(location: ParameterLocation, id: string) { return `request.${request.value?.protocol}.parameters.${location}.${id}.schema`; }
 /** 控件草稿中的字段级错误（按作用域前缀归并；详情展开时由 SchemaEditor 就地呈现）。 */
 function scopeErrors(scope: string): string[] {
@@ -273,13 +280,16 @@ function clone<T>(value: T): T { return structuredClone(toRaw(value)); }
 function switchProtocol(protocol: string) {
   const current = request.value;
   if (!writable.value || !current || current.protocol === protocol || !["http", "websocket", "soap"].includes(protocol)) return;
-  const key = props.draft ?? buffer.value ?? api.value;
-  if (!key) return;
-  const drafts = protocolDrafts.get(key) ?? {};
-  drafts[current.protocol] = clone(current); protocolDrafts.set(key, drafts);
+  const owner = controlOwner.value;
+  if (!owner) return;
+  const persisted: ApiRequest | undefined = !props.draft && buffer.value?.snapshot
+    ? JSON.parse(buffer.value.snapshot).contract.request : undefined;
   const next = protocol as ApiRequest["protocol"];
-  const common = { baseUrl: current.baseUrl, path: current.path, pathParams: clone(current.pathParams), query: clone(current.query), headers: clone(current.headers), cookies: clone(current.cookies), auth: clone(current.auth) };
-  const value: ApiRequest = drafts[next] ? clone(drafts[next]!) : next === "http" ? { ...common, protocol: "http", method: "GET", body: { kind: "none" } } : next === "soap" ? { ...common, protocol: "soap", method: "POST", envelope: "" } : { ...common, protocol: "websocket", message: "" };
+  // Reordered parameter lists can contain nested Vue proxies.
+  const { path, pathParams, query, headers, cookies, auth } = JSON.parse(JSON.stringify(current)) as ApiRequest;
+  const common = { baseUrl: protocolBaseUrl(current.baseUrl, next), path, pathParams, query, headers, cookies, auth };
+  const value = switchProtocolDraft(owner, current, persisted, next === "http" ? { ...common, protocol: "http", method: "GET", body: { kind: "none" } }
+    : next === "soap" ? { ...common, protocol: "soap", method: "POST", envelope: "" } : { ...common, protocol: "websocket", message: "" });
   if (props.draft) props.draft.request = value;
   else if (api.value) api.value.contract.request = value;
 }
@@ -344,6 +354,10 @@ async function chooseFile(target: { file: { path: string } }) {
           <FolderOutlined aria-hidden="true" /><span class="mono">{{ displayPath }}</span>
         </div>
         <div class="name-row">
+          <div v-if="designProject" class="mode-switch">
+            <a-button size="small" data-testid="online-debug-tab" :aria-pressed="!designing" :type="designing ? 'text' : 'primary'" @click="designing = false">{{ t('nav.debug') }}</a-button>
+            <a-button size="small" data-testid="online-design-tab" :aria-pressed="designing" :type="designing ? 'primary' : 'text'" @click="designing = true">{{ t('nav.design') }}</a-button>
+          </div>
           <a-input
             v-model:value="apiName"
             class="name-input"
@@ -371,7 +385,7 @@ async function chooseFile(target: { file: { path: string } }) {
             :disabled="!writable"
           />
           <a-input
-            v-model:value="requestPath"
+            v-model:value="requestPath" @blur="writable && splitPath(request)"
             class="url url-path"
             data-testid="online-editor-url"
             :aria-label="t('online.path')"
@@ -380,12 +394,12 @@ async function chooseFile(target: { file: { path: string } }) {
           />
         </div>
         <div class="request-actions">
-          <slot name="send" />
+          <slot v-if="!designing" name="send" />
           <a-button
             v-if="writable"
-            :type="$slots.send ? 'default' : 'primary'"
+            :type="$slots.send && !designing ? 'default' : 'primary'"
             data-testid="online-save-btn"
-            :disabled="online.saving || invalidControlDrafts || !!(draft && (!draft.name.trim() || !activeTarget || draft.needsTarget))"
+            :disabled="online.saving || !!addressError(request) || invalidControlDrafts || !!(draft && (!draft.name.trim() || !activeTarget || draft.needsTarget))"
             @click="onSave"
           >
             {{ online.saving ? t("online.saving") : t("online.save") }}
@@ -393,6 +407,8 @@ async function chooseFile(target: { file: { path: string } }) {
           <slot name="more" />
         </div>
       </div>
+      <RequestAddressIssue v-if="addressError(request)" :request="request" :disabled="!writable"
+        @remove-query="id => clearControlDrafts(parameterScope('query', id))" />
       <slot name="feedback" />
       <p v-if="invalidControlDrafts" class="contract-invalid" role="alert" data-testid="online-invalid-contract">{{ t('design.fixInvalidJson') }}</p>
       <div v-if="draft" class="draft-target">
@@ -404,10 +420,12 @@ async function chooseFile(target: { file: { path: string } }) {
         <p v-if="draft.error" role="alert">{{ t(`onlineDirectory.errors.${draft.error}`) }}</p>
         <p v-else-if="draft.needsTarget || (!!draft.target && !activeTarget)" role="status">{{ t('projectDirectory.targetMissing') }}</p>
       </div>
-      <a-tabs v-model:active-key="activeTab">
+      <a-tabs v-show="!designing" v-model:active-key="activeTab">
         <a-tab-pane v-for="location in parameterLocations" :key="location">
           <template #tab><span :data-testid="`online-tab-${location}`"><span :data-testid="location === 'query' ? 'online-tab-params' : location === 'header' ? 'online-tab-headers' : undefined">{{ t(`contract.location.${location}`) }}</span></span></template>
           <div class="panel parameter-panel" :data-testid="`online-parameters-${location}`">
+            <ParameterBatchEditor :location="location" :bindings="parameterList(location)" :disabled="!writable"
+              @apply="batch => applyParameters(location, batch)" />
             <div v-if="parameterList(location).length" class="parameter-grid parameter-labels" aria-hidden="true">
               <span>{{ t('requestWorkbench.enabled') }}</span><span>{{ t('requestWorkbench.field') }}</span><span>{{ t('requestWorkbench.value') }}</span><span>{{ t('contract.description') }}</span><span>{{ t('requestWorkbench.actions') }}</span>
             </div>
@@ -530,6 +548,9 @@ async function chooseFile(target: { file: { path: string } }) {
         <ResponseEditor :key="contextKey" :responses="responses" :assets="assets" :context-key="contextKey" :read-only="!writable"
           draft-scope="responses" :drafts="controlDrafts" @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
       </details>
+      <OnlineApiDesign v-if="designing && designProject && api" :asset="api" :project="designProject"
+        :revision="online.execution.view?.assets.manifestHash ?? String(buffer?.version ?? '')"
+        :invalid="invalidControlDrafts || !!addressError(request)" :read-only="!writable" :save-file="props.api?.debugSaveProjected" />
     </template>
   </section>
 </template>
@@ -565,6 +586,7 @@ async function chooseFile(target: { file: { path: string } }) {
 .path-line { display: flex; align-items: center; gap: 6px; min-width: 0; padding-inline: 2px; color: var(--text-muted); font-size: 12px; }
 .path-line span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mode-switch { display: flex; flex: none; gap: 2px; padding: 2px; border-radius: var(--radius-sm); background: var(--subtle); }
 .name-row .name-input { flex: 1; min-width: 0; padding: 2px 3px; border-color: transparent; background: transparent; box-shadow: none; color: var(--text); font-size: 20px; font-weight: 650; line-height: 1.35; text-overflow: ellipsis; }
 .name-row .name-input:enabled:hover { border-color: var(--border); }
 .name-row .name-input:focus { border-color: var(--accent); text-overflow: clip; }

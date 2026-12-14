@@ -1,4 +1,5 @@
 {
+  "requestPreview": {"title":"Preview request","failed":"Could not load variable sources. Check the project and environment.","unresolved":"Unresolved target","none":"No environment","variable":"Variable","source":"Source","parameter":"Request parameter","environment":"Environment","collection":"Module","project":"Project","dynamic":"Generated at runtime","missing":"Unresolved","cycle":"Circular reference","empty":"No template variables"},
   "aiOptions": {"protocol": {"openai-chat-completions": "OpenAI Chat Completions", "openai-responses": "OpenAI Responses", "anthropic-messages": "Anthropic Messages"}, "output": {"json-schema": "JSON Schema (structured output)", "json-object": "JSON object", "prompt-json": "Prompted JSON"}},
   "editorActions": {"confirmDelete": "Delete “{name}”? Unsaved changes to this item will also be discarded.", "help": "Help"},
   "aiDraft": {"confirmDiscard": "Discard unsaved changes?"},
@@ -706,7 +707,7 @@
     "url": "URL",
     "baseUrl": "Base URL",
     "fullUrl": "Full URL",
-    "invalidFullUrl": "Fix the full URL draft before saving it as a formal API.",
+    "invalidFullUrl": "Enter a valid HTTP or HTTPS URL to send or save.",
     "path": "Path",
     "params": "Params",
     "headers": "Headers",
@@ -1899,6 +1900,18 @@
     "toggleNode": "Expand or collapse {name}",
     "projectTools": "Project tools"
   },
+  "parameterBatch": {
+    "edit": "Bulk edit",
+    "title": "Bulk edit · {location}",
+    "fields": "Enter one name=value per line. Repeated names are allowed and values are kept verbatim.",
+    "headers": "Enter one Name: value per line. The first space after the colon is part of the separator.",
+    "invalid": "Line {line} needs a field name and separator.",
+    "stale": "Parameters have changed. Copy any edits you want to keep and reopen the editor.",
+    "summary": "Parsed {count} rows, including {added} new rows.",
+    "retained": "Keeping {count} other rows unchanged, including references, disabled rows or fields that cannot fit on one line.",
+    "remove": "Delete {count} rows and their parameter details ({names})",
+    "apply": "Apply"
+  },
   "requestWorkbench": {
     "title": "Request",
     "details": "API details",
@@ -1940,6 +1953,7 @@
       "invalid": "The server rejected the project contents.",
       "project-draft-conflict": "The project changed and your draft is still open. Copy the edits you want to keep, reopen the project, then reapply them to the latest version.",
       "refresh-failed": "The change was saved. Refresh the directory to see it.",
+      "saved-copy": "The original API was saved. This copy retains other protocol drafts or debug settings. Choose a destination to save it separately.",
       "referenced": "This item is still in use. Resolve these references first."
     },
     "deleteImpact": "Deletion cannot be undone. Contained request tabs and their unsaved edits will also be closed.",
@@ -2442,6 +2456,11 @@
     "contentSize": "Content size"
   },
   "onlineDebugHistory": {
+    "submissionId": "Submission ID",
+    "resultId": "Debug run ID",
+    "restoreUnavailable": "This record cannot be restored because the safe request template or its source is incomplete.",
+    "repairHint": "Complete the fields below. Your entries will appear in the new draft and become visible to project members if saved. Use variables for sensitive values.",
+    "invalidRepair": "Check the format of the supplied fields and try again.",
     "loading": "Loading debug history…",
     "loadFailed": "Could not load debug history. Try again.",
     "unavailable": "This debug record is no longer available.",

@@ -1589,7 +1589,14 @@ describe("RequestEditor", () => {
       asset: { contract: { request: { protocol: "websocket", message: "hello {{name}}" } } },
     });
     expect((await api.apiGet(apiNode.locator)).api.contract.request).toMatchObject({ protocol: "websocket", message: "hello {{name}}" });
-    expect(editor.dirty).toBe(false);
+    // 保存的是 WebSocket 定义，另外两套未写入的草稿仍需要关闭保护。
+    expect(JSON.parse(editor.snapshot).contract.request).toEqual(editor.api!.contract.request);
+    expect(editor.dirty).toBe(true);
+    await chooseProtocol(wrapper, "http");
+    expect(editor.api!.contract.request).toMatchObject({ protocol: "http", body: { content: '{"a":1}' } });
+    await chooseProtocol(wrapper, "soap");
+    expect(editor.api!.contract.request).toMatchObject({ protocol: "soap", envelope: "<Envelope/>", soapAction: "urn:do" });
+    expect(sent).toHaveLength(1);
   });
 
   // —— M5-B 审查预修：RequestEditor 常驻挂载（App.vue 无 :key），editor.load 原地换 api ——
@@ -1710,7 +1717,7 @@ describe("ResponseViewer", () => {
     expect(wrapper.find('[data-testid="response-error"]').text()).toContain("网络不可达");
   });
 
-  it("shows failed and aborted DebugResult terminals with their host cause instead of a green zero-count run", () => {
+  it("shows the host failure cause and a distinct cancelled state without a stale failure or success", () => {
     const terminal: DebugResult = {
       runId: "terminal-failure", source: debugFixtureSource, sourceProjectRevision: "project", executionSnapshotRevision: "snapshot",
       mode: "request", startedAt: "2026-10-14T00:00:00.000Z", finishedAt: "2026-10-14T00:00:00.010Z",
@@ -1727,7 +1734,9 @@ describe("ResponseViewer", () => {
     wrapper.setProps({ result: { ...terminal, runId: "terminal-aborted", failureKind: "aborted", error: "cancelled by user" } });
     return flushPromises().then(() => {
       expect(wrapper.find('[data-testid="response-outcome"]').text()).toContain("已取消");
-      expect(wrapper.find('[data-testid="response-terminal-error"]').text()).toContain("cancelled by user");
+      expect(wrapper.find('[data-testid="response-terminal-error"]').exists()).toBe(false);
+      expect(wrapper.text()).not.toMatch(/credential preparation failed|cancelled by user/);
+      expect(wrapper.get('[data-testid="response-outcome"]').text()).not.toContain("通过");
     });
   });
 

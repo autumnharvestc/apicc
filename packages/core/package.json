@@ -43,6 +43,14 @@
       "types": "./dist/design/document.d.ts",
       "default": "./dist/design/document.js"
     },
+    "./design/projection": {
+      "types": "./dist/design/projection.d.ts",
+      "default": "./dist/design/projection.js"
+    },
+    "./import/schema-mapping": {
+      "types": "./dist/import/schemaMapping.d.ts",
+      "default": "./dist/import/schemaMapping.js"
+    },
     "./schema": {
       "types": "./dist/schema.d.ts",
       "default": "./dist/schema.js"

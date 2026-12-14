@@ -531,9 +531,23 @@ describe('online execution readable projection', () => {
       await flushPromises();
       expect(document.body.textContent).toContain(i18n.global.t('debugLoop.historyTitle'));
       expect(wrapper.emitted('update:view')).toBeUndefined();
-      const historyRows = document.querySelectorAll('.debug-history-list li button');
+      const historyRows = document.querySelectorAll('.debug-history-list li button[data-run-id]');
       expect(historyRows).toHaveLength(1);
       expect(historyRows[0]!.textContent).not.toContain('Second API');
+      const draft = {id:crypto.randomUUID(), name:'', request:{...first.contract.request, path:'/scratch-only'}, target:null, busy:false, error:'', pending:null, needsTarget:true};
+      await wrapper.setProps({directoryDraft:true, directoryWritable:true, requestDraft:draft});
+      expect(wrapper.find('[data-testid="online-debug-response"] [role="alert"]').exists()).toBe(false);
+      await wrapper.get('[data-testid="online-debug-run"]').trigger('click');
+      await flushPromises();
+      const probes = submit.mock.calls.flatMap(([input]) => input.operation === 'run' ? [input] : []);
+      expect(probes).toHaveLength(2);
+      expect(probes[1]).toMatchObject({target:{kind:'debug', invocation:{mode:'free', draftId:draft.id, project:adapter.locator(), request:{path:'/scratch-only'}}}});
+      expect(execution.submissions[0]?.target).toMatchObject({debugDraftId:draft.id});
+      expect(online.editorApi!.contract.request.path).toBe(path);
+      await wrapper.setProps({requestDraft:{...draft,id:crypto.randomUUID()}});
+      expect(wrapper.find('[data-testid="online-debug-response"] [role="alert"]').exists()).toBe(false);
+      await wrapper.setProps({directoryDraft:false, requestDraft:undefined});
+      expect(wrapper.get('[data-testid="online-debug-response"] [data-testid="response-compact-status"]').text()).toContain('Safe failure');
       expect(read).not.toHaveBeenCalled();
     } finally { wrapper.unmount(); adapter.stop(); execution.setVisible(false); }
   });

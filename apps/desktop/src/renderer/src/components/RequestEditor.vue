@@ -2,6 +2,9 @@
 import { formatRequestAddress as requestUrl, parseRequestAddress } from "@apicc/core/request/address";
 import { addressError, applyAddress, splitPath, protocolBaseUrl } from "../lib/requestAddress.js";
 import RequestAddressIssue from "./RequestAddressIssue.vue";
+import ParameterBatchEditor from "./ParameterBatchEditor.vue";
+import { applyParameterBatch, type ParameterBatch } from "../lib/parameterBatch.js";
+import { switchProtocolDraft } from "../stores/assetDrafts.js";
 import { computed, nextTick, ref, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { DeleteOutlined, DownOutlined, EllipsisOutlined, PlusOutlined, SlidersOutlined } from "@ant-design/icons-vue";
@@ -29,6 +32,7 @@ import CredentialEditor from "./CredentialEditor.vue";
 import OAuthManager from "./OAuthManager.vue";
 import ProjectAssetsPanel from "./ProjectAssetsPanel.vue";
 import MockPanel from "./MockPanel.vue";
+import RequestPreview from "./RequestPreview.vue";
 import DebugSettings from "./DebugSettings.vue";
 import DebugEnvironmentMenu from "./DebugEnvironmentMenu.vue";
 import ActionMenu from "./ActionMenu.vue";
@@ -37,7 +41,7 @@ import { LocalWorkspaceError, type LocalWorkspaceFailure } from "../../../shared
 import { diskErrorMessage } from "../diskRefreshPresentation.js";
 import { isRefreshableFailure } from "../stores/diskDrafts.js";
 
-const emit = defineEmits<{ "new-free-request": []; "collaboration-history": [trigger: HTMLElement | undefined] }>();
+const emit = defineEmits<{ "new-free-request": []; "collaboration-history": [trigger: HTMLElement | undefined]; "clear-parameter-draft": [prefix: string] }>();
 
 const props = defineProps<{
   editor: ReturnType<typeof useEditorStore>;
@@ -159,6 +163,7 @@ const freeSaveParentKey = ref("");
 const freeModuleName = ref("");
 let freeSaveOperation = 0;
 const settingsOpen = ref(false);
+const previewOpen = ref(false);
 const metadataOpen = ref(false);
 const linkedCasesOpen = ref(false);
 const parameterDetails = ref<string[]>([]);
@@ -233,6 +238,7 @@ const moreItems = computed(() => [
     disabled: props.editor.readOnly || props.suggestingCases, testId: "ai-suggest-btn" }] : []),
   ...(!isFreeRequest.value ? [{ key: "save-request", label: t("requestWorkbench.saveRequestOnly"),
     disabled: savingCurrent.value || invalidAddress.value || props.editor.readOnly || props.refreshingDisk || !!diskConflict.value?.request || pendingRestoreFields.value.length > 0, testId: "save-request-btn" }] : []),
+  { key: "preview", label: t("requestPreview.title"), disabled: !props.api || !props.projectNode || !props.projectLocator || !!freeSession.value?.urlDraftInvalid, testId:"request-preview-open" },
   { key: "settings", label: t("debugLoop.settings"), disabled: !props.api, testId: "debug-settings-open" },
   { key: "history", label: t("collaboration.chooseDebugHistory"), testId: "collaboration-open-history" },
 ]);
@@ -265,6 +271,7 @@ function selectRequestAction(key: string) {
     const trigger = document.activeElement;
     if (props.compactSuggest && !props.editor.readOnly && !props.suggestingCases && trigger instanceof HTMLElement) props.suggestCases?.(trigger);
   } else if (key === "save-request") void saveRequest(true);
+  else if (key === "preview") previewOpen.value = true;
   else if (key === "settings") settingsOpen.value = true;
   else if (key === "history") emit("collaboration-history", document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
 }
@@ -323,6 +330,7 @@ watch(credentialContextKey, () => {
   metadataOpen.value = false;
   linkedCasesOpen.value = false;
   parameterDetails.value = [];
+  previewOpen.value = false;
   settingsOpen.value = false;
   cancelError.value = "";
 }, { flush: "sync" });
@@ -462,17 +470,8 @@ function secretRef() {
 function switchProtocol(next: ApiRequest["protocol"]) {
   const current = request.value;
   const session = freeSession.value ?? (props.editor.activeKey ? props.editor.sessions[props.editor.activeKey] : undefined);
-  if (!session || !current || current.protocol === next) return;
-  session.protocolDrafts[current.protocol] = cloneContract(current);
-  const saved = session.protocolDrafts[next] as ApiRequest | undefined;
-  if (saved) {
-    setRequest(cloneContract(saved));
-    if (freeSession.value) {
-      freeSession.value.urlDraft = requestUrl(saved);
-      freeSession.value.urlDraftInvalid = false;
-    }
-    return;
-  }
+  if (!session || !current || current.protocol === next || props.editor.readOnly || freeSession.value?.urlDraftInvalid) return;
+  const saved = JSON.parse(session.snapshot);
   const common = {
     baseUrl: protocolBaseUrl(current.baseUrl, next),
     path: current.path,
@@ -482,9 +481,9 @@ function switchProtocol(next: ApiRequest["protocol"]) {
     cookies: cloneContract(current.cookies),
     auth: cloneContract(current.auth),
   };
-  if (next === "http") setRequest({ ...common, protocol: "http", method: "GET", body: { kind: "none" } });
-  else if (next === "websocket") setRequest({ ...common, protocol: "websocket" });
-  else setRequest({ ...common, protocol: "soap", method: "POST", envelope: "" });
+  setRequest(switchProtocolDraft(session.protocolDrafts, current, freeSession.value ? saved : saved.contract.request,
+    next === "http" ? { ...common, protocol: "http", method: "GET", body: { kind: "none" } }
+      : next === "websocket" ? { ...common, protocol: "websocket" } : { ...common, protocol: "soap", method: "POST", envelope: "" }));
   if (freeSession.value && request.value) {
     freeSession.value.urlDraft = requestUrl(request.value);
     freeSession.value.urlDraftInvalid = false;
@@ -617,6 +616,19 @@ function editParameterValue(location: ParameterLocation, binding: ParameterBindi
   if (request.value) props.editor.setParameterValue(request.value, parameterKeys[location], binding, value);
 }
 
+function clearParameterDraft(location: ParameterLocation, id: string) {
+  if (!isFreeRequest.value && request.value && request.value === props.editor.api?.contract.request) {
+    emit("clear-parameter-draft", `contract.request.${parameterKeys[location]}.${id}`);
+  }
+}
+
+function applyParameters(location: ParameterLocation, batch: ParameterBatch) {
+  if (props.editor.readOnly || !request.value || batch.source !== parameterList(location)) return;
+  request.value[parameterKeys[location]] = applyParameterBatch(batch,
+    (binding, value) => editParameterValue(location, binding, value));
+  for (const item of batch.removed) clearParameterDraft(location, item.id);
+}
+
 function addParameter(location: ParameterLocation) {
   const id = crypto.randomUUID();
   const item: ParameterBinding = {
@@ -627,7 +639,9 @@ function addParameter(location: ParameterLocation) {
 }
 
 function removeParameter(location: ParameterLocation, index: number) {
-  parameterList(location).splice(index, 1);
+  if (props.editor.readOnly) return;
+  const [removed] = parameterList(location).splice(index, 1);
+  if (removed) clearParameterDraft(location, removed.id);
 }
 
 function parameterComponents(location: ParameterLocation): Extract<ComponentAsset, { kind: "parameter" }>[] {
@@ -639,13 +653,14 @@ function parameterComponents(location: ParameterLocation): Extract<ComponentAsse
 function bindParameter(location: ParameterLocation, index: number, componentId: string) {
   const list = parameterList(location);
   const previous = list[index];
-  if (!previous || !componentId) return;
+  if (props.editor.readOnly || !previous || !componentId) return;
   const component = parameterComponents(location).find((entry) => entry.id === componentId);
   if (!component) return;
   list.splice(index, 1, {
     kind: "componentRef", id: previous.id, componentId: component.id, expectedKind: "parameter",
     ...(previous.value === undefined ? {} : { value: previous.value }), enabled: previous.enabled,
   });
+  if (previous.kind === "inline") clearParameterDraft(location, previous.id);
 }
 
 function setAuthKind(kind: string) {
@@ -819,7 +834,7 @@ async function saveRequest(requestOnly: boolean) {
       <div class="request-command" data-testid="request-command">
         <div class="request-address">
           <ActionMenu :key="credentialContextKey" class="protocol-trigger" test-id="editor-protocol" :label="t('requestWorkbench.protocol') + ' · ' + t(`protocol.${request.protocol}`)"
-            :disabled="editor.readOnly" :items="protocolItems" @select="selectProtocol">
+            :disabled="editor.readOnly || !!freeSession?.urlDraftInvalid" :items="protocolItems" @select="selectProtocol">
             {{ t(`protocol.${request.protocol}`) }} <DownOutlined />
           </ActionMenu>
           <a-select v-if="request.protocol === 'http'" v-model:value="request.method" class="method-select" :class="methodTone" data-testid="editor-method" :aria-label="t('requestWorkbench.method')" :disabled="editor.readOnly" :options="methods.map((value) => ({ label: value, value }))" />
@@ -841,7 +856,8 @@ async function saveRequest(requestOnly: boolean) {
           <ActionMenu ref="requestMore" :key="credentialContextKey" test-id="request-more" :label="t('requestWorkbench.more')" :items="moreItems" @select="selectRequestAction"><EllipsisOutlined /></ActionMenu>
         </div>
       </div>
-      <RequestAddressIssue v-if="invalidAddress && !freeSession?.urlDraftInvalid" :request="request" :disabled="editor.readOnly" />
+      <RequestAddressIssue v-if="invalidAddress && !freeSession?.urlDraftInvalid" :request="request" :disabled="editor.readOnly"
+        @remove-query="id => clearParameterDraft('query', id)" />
       <p v-if="caseResult" class="request-feedback case-result" role="status" data-testid="linked-case-result" :data-verdict="caseResult.verdict">
         <span :title="caseResult.name">{{ t("testWorkbench.result") }} · {{ caseResult.name }}</span>
         <strong>{{ caseResult.label }}</strong>
@@ -926,6 +942,8 @@ async function saveRequest(requestOnly: boolean) {
             <div class="group-header">
               <h3 class="group-title">{{ t(`contract.location.${location}`) }}</h3>
               <span v-if="parameterList(location).length" class="group-count">{{ parameterList(location).length }}</span>
+              <ParameterBatchEditor :location="location" :bindings="parameterList(location)" :disabled="editor.readOnly"
+                @apply="batch => applyParameters(location, batch)" />
             </div>
             <div v-if="parameterList(location).length" class="parameter-grid parameter-labels" aria-hidden="true">
               <span>{{ t("requestWorkbench.enabled") }}</span><span>{{ t("requestWorkbench.field") }}</span><span>{{ t("requestWorkbench.value") }}</span><span>{{ t("contract.description") }}</span><span>{{ t("requestWorkbench.actions") }}</span>
@@ -1115,7 +1133,11 @@ async function saveRequest(requestOnly: boolean) {
       <MockPanel :api="api" :root="requestTab?.root" :locator="projectLocator" :read-only="editor.readOnly" @new-free-request="emit('new-free-request')" />
     </details>
     </div>
-    <DebugSettings v-if="api" :open="settingsOpen" :api="api" :debug="debug" :editor="editor" :request-tab="requestTab" @close="settingsOpen = false" />
+    <RequestPreview v-if="previewOpen && request && api && projectNode && projectLocator" :request="request"
+      :components="assets?.components" :local="{ api, locator:projectLocator, node:projectNode }" :parameters="tabDebugState?.parameters"
+      :collection-id="isFreeRequest ? undefined : editor.locator?.collectionId" :environment-id="selectedEnvironmentId || undefined"
+      @close="previewOpen = false" />
+    <DebugSettings v-if="api" :protocol="request?.protocol" :open="settingsOpen" :api="api" :debug="debug" :editor="editor" :request-tab="requestTab" @close="settingsOpen = false" />
   </section>
   <EmptyState v-else :text="t('editor.empty')" />
 </template>

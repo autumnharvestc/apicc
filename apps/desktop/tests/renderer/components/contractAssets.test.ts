@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { Select } from "ant-design-vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { useDebugStore } from "../../../src/renderer/src/stores/debug.js";
 import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";
@@ -106,6 +107,89 @@ afterEach(() => {
 });
 
 describe("Contract asset editor", () => {
+  it("clears only removed parameter schema drafts on single, batch, component and query replacement and allows a local save", async () => {
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), "apicc-parameter-draft-" + randomUUID()));
+    const editor = await createEditor(current), design = useDesignStore(current.api, editor);
+    const request = editor.api!.contract.request;
+    const entry = (name:string): ParameterBinding => ({kind:"inline",id:randomUUID(),name,enabled:true,required:false,
+      value:"value",schema:{kind:"scalar",type:"string"},description:name});
+    const single = entry("single"), batch = entry("batch"), component = entry("component"), replacement = entry("replacement"), retained = entry("retained");
+    request.query = [single, batch, component, replacement, retained];
+    design.load();
+    const path = (item:ParameterBinding) => "contract.request.query." + item.id + ".schema.enum";
+    for (const item of [single,batch,component,replacement]) design.setControlDraft(path(item), "[", "invalid");
+    design.setControlDraft(path(retained), '["preserved"]', null);
+    await expect(editor.save()).rejects.toThrow("design-invalid-json");
+    const wrapper = await mountRequestEditor(editor,current);
+    await wrapper.setProps({ "onClear-parameter-draft": design.clearControlDrafts });
+    await wrapper.get('[data-testid="tab-query"]').trigger("click");
+    await wrapper.get('[data-testid="kv-remove"]').trigger("click");
+    expect(design.activeControlDrafts[path(single)]).toBeUndefined();
+    expect(design.activeControlDrafts[path(batch)]?.error).toBe("invalid");
+    await wrapper.get('[data-testid="bulk-edit-query"]').trigger("click"); await flushPromises();
+    const body = new DOMWrapper(document.body);
+    await body.get('[data-testid="bulk-text"]').setValue("component=one\nreplacement=two\nretained=next");
+    await body.get('[data-testid="bulk-confirm-delete"]').setValue(true);
+    await body.get('[data-testid="bulk-apply"]').trigger("click");
+    expect(design.activeControlDrafts[path(batch)]).toBeUndefined();
+    expect(design.activeControlDrafts[path(component)]?.error).toBe("invalid");
+    await wrapper.get('[data-testid="parameter-details-query-0"]').trigger("click");
+    const select = wrapper.findAllComponents(Select).find(item => item.attributes("data-testid") === "parameter-component-query-0")!;
+    select.vm.$emit("update:value",current.components.find(item => item.kind==="parameter")!.id);
+    await flushPromises();
+    expect(design.activeControlDrafts[path(component)]).toBeUndefined();
+    expect(design.activeControlDrafts[path(replacement)]?.error).toBe("invalid");
+    await wrapper.get('[data-testid="editor-path"]').setValue("/new?retained=next");
+    await wrapper.get('[data-testid="address-replace"]').trigger("click");
+    expect(design.activeControlDrafts[path(replacement)]).toBeUndefined();
+    expect(design.activeControlDrafts[path(retained)]?.value).toBe('["preserved"]');
+    await saveEditorFromUi(wrapper, editor);
+    expect((await current.api.apiGet(current.apiLocator)).api.contract.request.query).toEqual(request.query);
+  });
+
+  it("批量编辑查询保留引用、停用项和同名参数的详情，删除前确认并可取消", async () => {
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-bulk-${randomUUID()}`));
+    const editor = await createEditor(current);
+    const request = editor.api!.contract.request;
+    const reference = request.query.find(item => item.kind === "componentRef")!;
+    const entry = (value: string, enabled = true): ParameterBinding => ({
+      kind: "inline", id: randomUUID(), name: "tag", schema: { kind: "scalar", type: "string" },
+      required: true, enabled, value, description: value,
+    });
+    const first = entry("first"), second = entry("second"), disabled = entry("skip", false), multiline = entry("a\nb");
+    request.query = [reference, first, disabled, second, multiline];
+    const wrapper = await mountRequestEditor(editor, current);
+    await wrapper.get('[data-testid="tab-query"]').trigger("click");
+    const open = async () => {
+      await wrapper.get('[data-testid="bulk-edit-query"]').trigger("click"); await flushPromises();
+      return new DOMWrapper(document.body);
+    };
+    const modal = await open();
+    const text = () => modal.get<HTMLTextAreaElement>('[data-testid="bulk-text"]');
+    const apply = () => modal.get('[data-testid="bulk-apply"]');
+    expect(text().element.value).toBe("tag=first\ntag=second");
+    expect(modal.get('[data-testid="bulk-retained"]').text()).toContain("3");
+    await text().setValue("tag=second\ninvalid");
+    expect(modal.get('[role="alert"]').text()).toContain("2");
+    expect(apply().attributes("disabled")).toBeDefined();
+    await text().setValue("tag=second");
+    expect(apply().attributes("disabled")).toBeDefined();
+    await modal.get('[data-testid="bulk-cancel"]').trigger("click");
+    expect(request.query).toEqual([reference, first, disabled, second, multiline]);
+    await open();
+    expect(text().element.value).toBe("tag=first\ntag=second");
+    await text().setValue("tag=second\nempty=\nformula=a=b&x=1 ");
+    await modal.get('[data-testid="bulk-confirm-delete"]').setValue(true);
+    await apply().trigger("click");
+    expect(request.query).toEqual([
+      reference, disabled, second, multiline,
+      expect.objectContaining({ name: "empty", value: "" }),
+      expect.objectContaining({ name: "formula", value: "a=b&x=1 " }),
+    ]);
+    await saveEditorFromUi(wrapper, editor);
+    expect((await current.api.apiGet(current.apiLocator)).api.contract.request.query).toEqual(request.query);
+  });
+
   it("blocks invalid address saves and offers an explicit query replacement", async () => {
     const editor = await createEditor();
     const wrapper = await mountRequestEditor(editor);
@@ -1044,6 +1128,28 @@ describe("Contract asset editor", () => {
     editor.evictProject(fixture.projectLocator, root);
     await editor.load(fixture.apiLocator);
     expect(editor.api!.documentation).toBe("saved after rehydrate");
+  });
+
+  it("protects a hidden protocol draft after returning to the saved local request", async () => {
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-hidden-${randomUUID()}`));
+    const editor = await createEditor(current);
+    const wrapper = await mountRequestEditor(editor, current);
+    await chooseProtocol(wrapper, "soap");
+    await chooseProtocol(wrapper, "http");
+    expect(editor.isProjectDirty(current.projectLocator, current.root)).toBe(false);
+    await chooseProtocol(wrapper, "soap");
+    await wrapper.get('[data-testid="tab-envelope"]').trigger("click");
+    await wrapper.get('[data-testid="editor-envelope"]').setValue("<Envelope>unsaved</Envelope>");
+    await chooseProtocol(wrapper, "http");
+    expect(editor.isProjectDirty(current.projectLocator, current.root)).toBe(true);
+    expect(editor.dirty).toBe(true);
+    await chooseProtocol(wrapper, "soap");
+    expect(editor.api?.contract.request).toMatchObject({ envelope: "<Envelope>unsaved</Envelope>" });
+    await wrapper.get('[data-testid="tab-envelope"]').trigger("click");
+    await wrapper.get('[data-testid="editor-envelope"]').setValue("");
+    await chooseProtocol(wrapper, "http");
+    expect(editor.isProjectDirty(current.projectLocator, current.root)).toBe(false);
+    expect(editor.dirty).toBe(false);
   });
 
   it("round-trips HTTP, WebSocket, and SOAP drafts through the real editor without losing legal payloads", async () => {

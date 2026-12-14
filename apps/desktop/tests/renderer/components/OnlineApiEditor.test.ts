@@ -51,6 +51,91 @@ async function fixture() {
 }
 
 describe("在线接口真实契约编辑", () => {
+  it("批量编辑遇到外部参数更新时停止应用，切换协议后丢弃旧弹窗", async () => {
+    const f = await fixture();
+    await f.tab("query");
+    await f.wrapper.get('[data-testid="add-query"]').trigger("click");
+    await f.wrapper.get('[data-testid="bulk-edit-query"]').trigger("click"); await flushPromises();
+    const modal = new DOMWrapper(document.body);
+    await modal.get('[data-testid="bulk-text"]').setValue("stage=one");
+    f.online.editorApi!.contract.request.query[0]!.value = "external";
+    await flushPromises();
+    expect(modal.get('[role="alert"]').text()).toContain("参数已更新");
+    expect(modal.get('[data-testid="bulk-apply"]').attributes("disabled")).toBeDefined();
+    await f.protocol("websocket");
+    expect(modal.find('[data-testid="bulk-text"]').exists()).toBe(false);
+    expect(f.online.editorApi!.contract.request.query.map(row => row.value)).toEqual(["external"]);
+  });
+
+  it.each(["http", "soap", "websocket"] as const)("批量编辑 %s 的请求头和查询参数保留顺序、模板和原始值", async kind => {
+    const f = await fixture();
+    if (kind !== "http") await f.protocol(kind);
+    const request = f.online.editorApi!.contract.request;
+    request.query = [
+      { kind: "inline", id: crypto.randomUUID(), name: "q", required: false, enabled: true, description: "one", schema: { kind: "scalar", type: "string" } },
+      { kind: "inline", id: crypto.randomUUID(), name: "q", required: true, enabled: true, description: "two", schema: { kind: "scalar", type: "string" }, value: "old" },
+    ];
+    const [first, second] = request.query;
+    const modal = new DOMWrapper(document.body);
+    const edit = async (location: string, text: string) => {
+      await f.tab(location);
+      await f.wrapper.get(`[data-testid="bulk-edit-${location}"]`).trigger("click"); await flushPromises();
+      await modal.get('[data-testid="bulk-text"]').setValue(text);
+      await modal.get('[data-testid="bulk-apply"]').trigger("click"); await flushPromises();
+    };
+    await edit("query", "q=+%2B\nq=\nq=old");
+    expect(request.query).toEqual([expect.objectContaining({ name: "q", value: "+%2B" }), first, second]);
+    await edit("query", "q=+%2B\nq=\nq={{next}}");
+    expect(request.query[2]).toEqual({ ...second, value: "{{next}}" });
+    expect(Object.hasOwn(request.query[1]!, "value")).toBe(false);
+    await edit("header", "X-Time: 12:30\nX-Signed:  a=b ");
+    await edit("cookie", "key=abc==");
+    await edit("path", "id=43");
+    const other = kind === "websocket" ? "http" : "websocket";
+    await f.protocol(other);
+    expect(f.online.editorApi!.contract.request.protocol).toBe(other);
+    await f.protocol(kind);
+    const saved = (await f.saved()).contract.request;
+    expect(saved.protocol).toBe(kind);
+    expect(saved.headers.map(item => item.value)).toEqual(["12:30", " a=b "]);
+    expect(saved.query).toEqual(request.query);
+    expect(saved.cookies[0]?.value).toBe("abc==");
+    expect(saved.pathParams[0]?.value).toBe("43");
+  });
+
+  it("clears a removed parameter schema draft only after online query replacement", async () => {
+    const f = await fixture();
+    await f.wrapper.get('[data-testid="add-query"]').trigger("click");
+    await f.wrapper.get('[data-testid="kv-key"]').setValue("obsolete");
+    await f.wrapper.get('[data-testid="parameter-details-query-0"]').trigger("click");
+    await f.wrapper.get('[data-testid="schema-enum"]').setValue("[");
+    expect(f.wrapper.get('[data-testid="online-save-btn"]').attributes("disabled")).toBeDefined();
+    await f.wrapper.get('[data-testid="online-editor-url"]').setValue("/orders?fresh=1");
+    await f.wrapper.get('[data-testid="address-replace"]').trigger("click");
+    expect(f.wrapper.get('[data-testid="online-save-btn"]').attributes("disabled")).toBeUndefined();
+    expect((await f.saved()).contract.request.query).toMatchObject([{name:"fresh",value:"1"}]);
+  });
+
+  it("moves pasted query to the table without losing duplicate keys and blocks malformed paths", async () => {
+    const f = await fixture();
+    const input = f.wrapper.get('[data-testid="online-editor-url"]');
+    const request = f.online.editorApi!.contract.request;
+    request.query = [];
+    await input.setValue("/orders/{{id}}?x=1&x=2");
+    await input.trigger("blur");
+    expect(request.path).toBe("/orders/{{id}}");
+    expect(request.query.map(q => q.value)).toEqual(["1","2"]);
+    await input.setValue("/merge?x=3");
+    await input.trigger("blur");
+    expect(f.wrapper.get('[data-testid="online-save-btn"]').attributes("disabled")).toBeDefined();
+    await f.wrapper.get('[data-testid="address-merge"]').trigger("click");
+    expect(request.query.map(q => q.value)).toEqual(["1","2","3"]);
+    await input.setValue("/bad#fragment");
+    expect(f.wrapper.get('[data-testid="address-error"]').text()).toContain("#");
+    const put = vi.spyOn(f.api, "onlineFilePut");
+    await f.online.saveApi();
+    expect(put).not.toHaveBeenCalled();
+  });
   it.each(["parameter", "body", "response"] as const)("%s 契约无效原始输入纳入dirty并拒绝保存旧对象，切页保留后可修正", async section => {
     const f = await fixture();
     if (section === "parameter") { await f.tab("path"); await f.wrapper.get('[data-testid="add-path"]').trigger("click"); await f.wrapper.get('[data-testid="parameter-details-path-0"]').trigger("click"); }
@@ -260,6 +345,21 @@ describe("在线接口真实契约编辑", () => {
     expect(f.wrapper.find('pre').exists()).toBe(false); expect(f.wrapper.text()).not.toContain(missing);
     f.online.sessions[f.online.activeWorkspaceId!]!.workspace.myRole = "VIEWER"; f.online.sessions[f.online.activeWorkspaceId!]!.projects.forEach(project => { project.myRole = "VIEWER"; }); await flushPromises();
     expect(f.wrapper.get('[data-testid="response-add"]').attributes("disabled")).toBeDefined();
+  });
+
+  it.each([["https://example.test:8443", "wss://example.test:8443"], ["http://example.test", "ws://example.test"], ["{{origin}}", "{{origin}}"]])("首次切换协议转换 %s 的地址，切回优先取自己的草稿", async (http, websocket) => {
+    const f = await fixture();
+    const base = f.wrapper.get('[data-testid="online-editor-base-url"]');
+    await base.setValue(http);
+    await f.protocol("websocket");
+    expect(base.element).toHaveProperty("value", websocket);
+    await base.setValue("wss://socket.test");
+    await f.protocol("soap");
+    expect(base.element).toHaveProperty("value", "https://socket.test");
+    await f.protocol("http");
+    expect(base.element).toHaveProperty("value", http);
+    await f.protocol("websocket");
+    expect(base.element).toHaveProperty("value", "wss://socket.test");
   });
 
   it.each(["force-reload", "close-reopen"] as const)("%s 后不会恢复已放弃的其他协议草稿", async operation => {
