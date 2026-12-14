@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { CloseOutlined, EditOutlined, PlusOutlined, UnorderedListOutlined } from '@ant-design/icons-vue';
 import { Button as AButton, Modal as AModal } from 'ant-design-vue';
 import type { createOnlineStore, OnlineEditorBuffer } from '../stores/online.js';
-import { hasAssetControlDrafts } from '../stores/assetDrafts.js';
+import { hasOnlineEditorDrafts } from '../stores/assetDrafts.js';
 import ActionMenu from './ActionMenu.vue';
 
 type NewRequestDraft = { id: string; name: string; busy: boolean; pending: unknown; readonly dirty: boolean };
@@ -36,7 +36,9 @@ const tabs = computed<RequestTab[]>(() => {
     if (!key.startsWith(context.scope.projectId + '/') || slot.kind !== 'api' || !slot.api) continue;
     const { request, metadata } = slot.api.contract;
     result.push({ kind: 'saved', source: slot, key, title: metadata.name, method: request.protocol === 'http' ? request.method : '',
-      dirty: JSON.stringify(slot.api) !== slot.snapshot || hasAssetControlDrafts(slot), blocked: props.online.saving || slot.loading });
+      dirty: hasOnlineEditorDrafts(slot), blocked: props.online.saving || slot.loading || props.online.execution.hasUnresolvedAssetWrite({
+        ...context.scope, ownerId: context.ownerId, baseUrl: owner.baseUrl ?? props.online.activeBaseUrl ?? undefined,
+      }, key) });
   }
   displayedDrafts.value.forEach((draft, index) => {
     const title = draft.name.trim() || t('requestTabs.freeName') + (displayedDrafts.value.length > 1 ? ` ${index + 1}` : '');

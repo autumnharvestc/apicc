@@ -1,3 +1,4 @@
+import { sameDiskValue } from "./diskDrafts.js";
 import { formatRequestAddress as requestUrl, validateRequestAddress } from "@apicc/core/request/address";
 import { createPinia, defineStore } from "pinia";
 import type { ApiAsset, ApiRequest, ParameterBinding } from "@apicc/core";
@@ -8,6 +9,7 @@ import type { ApiLocator, EnvironmentLocator, ProjectLocator } from "../../../sh
 import type { RequestTab } from "./requestTabs.js";
 import { apiSessionKey, projectSessionKey, type LocalWorkspaceContext } from "./localIdentity.js";
 import { currentDiskRead, diskApi, diskProject } from "./diskDrafts.js";
+import { hasInactiveProtocolEdits, type ProtocolDraftOwner } from "./assetDrafts.js";
 import { caseUnit, reconcileEditorSession, restoreEditorDiskUnit, type EditorDiskConflict, type EditorUnit, type ExtraEditorDrafts } from "./editorDiskRefresh.js";
 
 export interface EditorSession {
@@ -18,7 +20,7 @@ export interface EditorSession {
   sourceProjectRevision: string;
   envs: Array<{ id: string; name: string; locator: EnvironmentLocator }>;
   snapshot: string;
-  protocolDrafts: Partial<Record<ApiAsset["contract"]["request"]["protocol"], unknown>>;
+  protocolDrafts: ProtocolDraftOwner;
   generation: number;
   diskEpoch?: number;
   diskConflicts?: Partial<Record<EditorUnit, EditorDiskConflict>>;
@@ -30,7 +32,7 @@ export interface FreeRequestSession {
   project: ProjectLocator;
   draftId: string;
   request: ApiRequest;
-  protocolDrafts: Partial<Record<ApiRequest["protocol"], unknown>>;
+  protocolDrafts: ProtocolDraftOwner;
   sourceProjectRevision: string;
   draftRevision: number;
   envs: Array<{ id: string; name: string; locator: EnvironmentLocator }>;
@@ -59,6 +61,12 @@ function projectLocator(locator: ApiLocator): ProjectLocator {
 
 function activeSession(state: { sessions: Record<string, EditorSession>; activeKey: string | null }): EditorSession | null {
   return state.activeKey === null ? null : state.sessions[state.activeKey] ?? null;
+}
+
+export function hasLocalEditorDrafts(session: EditorSession | FreeRequestSession) {
+  if (hasInactiveProtocolEdits(session.protocolDrafts)) return true;
+  return "api" in session ? JSON.stringify(session.api) !== session.snapshot
+    : session.urlDraftInvalid || JSON.stringify(session.request) !== session.snapshot;
 }
 
 /** Asset editor sessions are keyed by directory plus the full immutable API location. */
@@ -107,10 +115,10 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
       dirty(state): boolean {
         if (state.activeFreeId) {
           const free = state.freeSessions[state.activeFreeId];
-          return !!free && (JSON.stringify(free.request) !== free.snapshot || free.urlDraftInvalid);
+          return !!free && hasLocalEditorDrafts(free);
         }
         const session = activeSession(state);
-        return session !== null && JSON.stringify(session.api) !== session.snapshot;
+        return session !== null && hasLocalEditorDrafts(session);
       },
       readOnly(): boolean {
         return getContext().readOnly;
@@ -259,7 +267,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
           && free.urlDraft === expectedUrlDraft.urlDraft && free.urlDraftInvalid === expectedUrlDraft.urlDraftInvalid
           && free.draftRevision === expectedUrlDraft.draftRevision
           && JSON.stringify(free.request) === JSON.stringify(submittedRequest)
-          && JSON.stringify(detail.api.contract.request) === JSON.stringify(submittedRequest)
+          && sameDiskValue(detail.api.contract.request, submittedRequest)
           && !this.sessions[key];
       },
 
@@ -314,11 +322,11 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         if (tab.source.kind === "free") {
           const free = this.freeSessions[tab.tabId];
           return !!free && free.root === tab.root && free.draftId === tab.source.draftId
-            && (JSON.stringify(free.request) !== free.snapshot || free.urlDraftInvalid);
+            && hasLocalEditorDrafts(free);
         }
         const key = apiSessionKey(tab.root, tab.source.locator);
         const session = key ? this.sessions[key] : undefined;
-        return !!session && JSON.stringify(session.api) !== session.snapshot;
+        return !!session && hasLocalEditorDrafts(session);
       },
 
       evictRequestTab(tab: RequestTab): void {
@@ -518,10 +526,10 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         const key = projectSessionKey(root, locator);
         const assetDirty = Object.values(this.sessions).some((session) => session.root === root
           && projectSessionKey(session.root, projectLocator(session.locator)) === key
-          && JSON.stringify(session.api) !== session.snapshot);
+          && hasLocalEditorDrafts(session));
         return assetDirty || Object.values(this.freeSessions).some((session) => session.root === root
           && sameProject(session.project, locator)
-          && (JSON.stringify(session.request) !== session.snapshot || session.urlDraftInvalid));
+          && hasLocalEditorDrafts(session));
       },
     },
   })(createPinia());

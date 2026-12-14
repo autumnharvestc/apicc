@@ -365,6 +365,29 @@ describe("debug store", () => {
     }));
   });
 
+  it("accepts a normalized save receipt without losing the ordering of duplicate query keys", async () => {
+    const { ws, editor, project, apiNode } = await seeded();
+    const tabs = requestTabsFor(ws, project.locator);
+    const tabId = tabs.open({ kind:"free", project:project.locator, draftId:crypto.randomUUID() });
+    const tab = tabs.tabs[tabId]!;
+    const api = JSON.parse(JSON.stringify(editor.api!)) as NonNullable<typeof editor.api>;
+    await editor.loadFreeRequestTab(tab);
+    const free = editor.freeSessions[tabId]!;
+    free.request.query = ["a","b"].map(value => ({ kind:"inline", id:crypto.randomUUID(), name:"tag", value,
+      schema:{kind:"scalar",type:"string"}, required:false, enabled:true, description:"" }));
+    const locator = { ...apiNode.locator, apiId:crypto.randomUUID() };
+    api.contract.request = {...free.request, query:free.request.query.map(row=>Object.fromEntries(Object.entries(row).reverse())) as typeof free.request.query};
+    const canConvert = () => editor.canAdoptCreatedApiForFreeTab(tab,free.generation,free.request,{api,locator},free);
+    const { requestVersion, invocationSettings } = await import('../../../src/renderer/src/lib/requestVersion.js');
+    const current = requestVersion(free.request,{});
+    expect(requestVersion(api.contract.request,{})).toBe(current);
+    expect(invocationSettings({...free.request,protocol:"websocket"}, {followRedirects:true, totalTimeoutMs:4000})).toEqual({settings:{totalTimeoutMs:4000}});
+    expect(canConvert()).toBe(true);
+    api.contract.request.query.reverse();
+    expect(requestVersion(api.contract.request,{})).not.toBe(current);
+    expect(canConvert()).toBe(false);
+  });
+
   it("same free tab's later context load wins and an earlier reply cannot overwrite its edits", async () => {
     const { api, ws, editor, project } = await seeded();
     const detail = await api.debugProjectContext(project.locator);

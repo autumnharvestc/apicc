@@ -5,6 +5,31 @@ export interface ModelDraft { baseline: string; value: ModelAsset }
 export interface ComponentDraft { baseline: string; text: string; value?: ComponentAsset }
 export interface AssetControlDraft { value: string; error: string }
 export interface AssetControlDraftOwner { controlDrafts?: Record<string, AssetControlDraft> }
+export interface ProtocolDraftOwner {
+  protocolBaseline?: string;
+  inactiveProtocols?: Partial<Record<ApiRequest["protocol"], { request: string; baseline: string }>>;
+}
+
+// Snapshot only the protocol being left. A generated protocol starts clean
+// and the last saved request takes precedence over a generated baseline.
+export function switchProtocolDraft(owner: ProtocolDraftOwner, current: ApiRequest, persisted: ApiRequest | undefined, template: ApiRequest): ApiRequest {
+  const drafts = owner.inactiveProtocols ??= {};
+  const request = JSON.stringify(current);
+  drafts[current.protocol] = { request, baseline: persisted?.protocol === current.protocol
+    ? JSON.stringify(persisted) : owner.protocolBaseline ?? request };
+  const previous = drafts[template.protocol];
+  delete drafts[template.protocol];
+  owner.protocolBaseline = previous?.baseline ?? JSON.stringify(template);
+  return previous ? JSON.parse(previous.request) : template;
+}
+
+export function hasInactiveProtocolEdits(owner: ProtocolDraftOwner) {
+  return Object.values(owner.inactiveProtocols ?? {}).some(draft => draft.request !== draft.baseline);
+}
+
+export function hasOnlineEditorDrafts(owner: AssetControlDraftOwner & ProtocolDraftOwner & { api: unknown; snapshot: string }) {
+  return (owner.api !== null && JSON.stringify(owner.api) !== owner.snapshot) || hasAssetControlDrafts(owner) || hasInactiveProtocolEdits(owner);
+}
 export interface ProjectAssetDrafts {
   models: Map<string, ModelDraft>;
   components: Map<string, ComponentDraft>;

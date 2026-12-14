@@ -1,4 +1,4 @@
-import { requestVersion } from "../lib/requestVersion.js";
+import { requestVersion, invocationSettings } from "../lib/requestVersion.js";
 import { validateRequestAddress } from "@apicc/core/request/address";
 import { buildSavedCaseInvocation } from "../execution/launch.js";
 import { createPinia, defineStore } from "pinia";
@@ -489,7 +489,7 @@ export function useDebugStore(
             parameters: { ...state.parameters },
             fields: state.fields.map((field) => ({ ...field })),
             ...(environmentId ? { environmentId } : {}),
-            ...(Object.keys(state.settings).length ? { settings: { ...state.settings } } : {}),
+            ...invocationSettings(session.api.contract.request, state.settings),
             ...(state.parentHistoryId ? { parentHistoryId: state.parentHistoryId } : {}),
           };
         } else {
@@ -518,7 +518,7 @@ export function useDebugStore(
             parameters: { ...state.parameters },
             fields: state.fields.map((field) => ({ ...field })),
             ...(environmentId ? { environmentId } : {}),
-            ...(Object.keys(state.settings).length ? { settings: { ...state.settings } } : {}),
+            ...invocationSettings(session.request, state.settings),
             ...(state.parentHistoryId ? { parentHistoryId: state.parentHistoryId } : {}),
           };
         }

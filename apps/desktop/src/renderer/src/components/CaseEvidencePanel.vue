@@ -1,27 +1,79 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { EvidenceIdentity, SafeExecutionEvidence } from "@apicc/core";
+import type { DebugResult, EvidenceIdentity, SafeExecutionEvidence } from "@apicc/core";
 import type { EvidenceTarget } from "../../../shared/testing.js";
-const props = defineProps<{ evidence?: SafeExecutionEvidence; disabled?: boolean; inspect?: (identity: EvidenceIdentity) => Promise<EvidenceTarget>; rerun?: (identity: EvidenceIdentity) => Promise<unknown> }>();
+import { addressPreview, evidenceMilliseconds, headerPreview, selectorPreview } from "./evidencePresentation.js";
+
+const props = defineProps<{
+  evidence?: SafeExecutionEvidence;
+  mode?: DebugResult["mode"];
+  apiName?: string;
+  caseName?: string;
+  disabled?: boolean;
+  inspect?: (identity: EvidenceIdentity) => Promise<EvidenceTarget>;
+  rerun?: (identity: EvidenceIdentity) => Promise<unknown>;
+}>();
 const emit = defineEmits<{ (event: "locate", identity: EvidenceIdentity): void }>();
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
 function label(code: string, group = 'executionLabels') { const key = `${group}.${code}`; return te(key) ? t(key) : code; }
-const target = ref<EvidenceTarget | null>(null); const error = ref(""); const busy = ref(false); let epoch = 0;
-watch(() => [props.evidence, props.inspect] as const, async () => { const token = ++epoch; target.value = null; error.value = ""; if (!props.evidence || !props.inspect) return;
-  try { const value = await props.inspect(props.evidence.identity); if (token === epoch) target.value = value; } catch (failure) { if (token === epoch) error.value = failure instanceof Error ? failure.message : String(failure); }
+function selector(text: string) { return selectorPreview(text, label, t("caseEvidence.unavailable")); }
+const zh = computed(() => locale.value.startsWith("zh"));
+const requestOnly = computed(() => props.mode === "request" || props.mode === "free");
+const identity = computed(() => props.evidence?.identity);
+const apiLabel = computed(() => props.apiName || identity.value?.locator?.apiId);
+const caseLabel = computed(() => props.caseName || identity.value?.locator?.caseId);
+const canInspect = computed(() => !!props.inspect && !requestOnly.value);
+const target = ref<EvidenceTarget | null>(null);
+const error = ref("");
+const busy = ref(false);
+let epoch = 0;
+watch(() => [props.evidence, props.inspect, canInspect.value] as const, async () => {
+  const token = ++epoch;
+  target.value = null;
+  error.value = "";
+  busy.value = false;
+  if (!props.evidence || !props.inspect || !canInspect.value) return;
+  try {
+    const value = await props.inspect(props.evidence.identity);
+    if (token === epoch) target.value = value;
+  } catch (failure) {
+    if (token === epoch) error.value = failure instanceof Error ? failure.message : String(failure);
+  }
 }, { immediate: true });
-async function rerun() { if (!props.evidence || !props.rerun || !target.value?.available) return; busy.value = true; try { await props.rerun(props.evidence.identity); } catch (failure) { error.value = failure instanceof Error ? failure.message : String(failure); } finally { busy.value = false; } }
+async function rerunTarget() {
+  if (!props.evidence || !props.rerun || !canInspect.value || !target.value?.available || busy.value || props.disabled) return;
+  const token = epoch;
+  busy.value = true;
+  error.value = "";
+  try { await props.rerun(props.evidence.identity); }
+  catch (failure) { if (token === epoch) error.value = failure instanceof Error ? failure.message : String(failure); }
+  finally { if (token === epoch) busy.value = false; }
+}
+const rerunLabel = computed(() => {
+  if (identity.value?.workflowId) return t("caseEvidence.rerunWorkflow");
+  if (identity.value?.rowIndex !== undefined) return t("caseEvidence.rerunCase");
+  return zh.value ? "重跑用例" : "Rerun case";
+});
 async function copy() { try { await navigator.clipboard.writeText(JSON.stringify(props.evidence ?? { state: "not-collected", reason: "旧记录未采集" }, null, 2)); } catch { error.value = t('caseEvidence.copyFailed'); } }
 const fingerprint = computed(() => {
   const revision = props.evidence?.identity.definitionRevision ?? "";
   return revision ? `${revision.slice(0, 12)}${revision.length > 12 ? '…' : ''}` : '—';
 });
 const methodTone = computed(() => `is-${(props.evidence?.request?.method ?? '').toLowerCase()}`);
+const address = computed(() => addressPreview(props.evidence?.request?.url.text ?? ""));
+const payloads = computed(() => {
+  const { request, response } = props.evidence ?? {};
+  return [
+    ...(request ? [{ kind: "request", headers: headerPreview(request.headers), body: request.body }] : []),
+    ...(response ? [{ kind: "response", headers: headerPreview(response.headers), body: response.body }] : []),
+  ];
+});
 const timingParts = computed(() => {
   const timings = props.evidence?.timings;
   if (!timings) return [];
-  const text = t('caseEvidence.timings', { request: timings.requestMs, script: timings.scriptMs, iteration: timings.iterationMs });
+  const duration = (ms: number) => evidenceMilliseconds(ms, locale.value);
+  const text = t('caseEvidence.timings', { request: duration(timings.requestMs), script: duration(timings.scriptMs), iteration: duration(timings.iterationMs) });
   const parts = text.split('·').map(part => part.trim()).filter(Boolean);
   return parts.length === 3 ? parts : [text];
 });
@@ -32,52 +84,19 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
     <p v-if="!evidence || evidence.state === 'not-collected'" class="notice">{{ t(evidence ? 'caseEvidence.notCollected' : 'caseEvidence.legacyNotCollected') }}</p>
     <template v-if="evidence">
       <dl class="identity-grid">
-        <div><dt>{{ t('run.api') }}</dt><dd>{{ evidence.identity.locator?.apiId ?? '—' }}</dd></div>
-        <div><dt>{{ t('run.case') }}</dt><dd>{{ evidence.identity.locator?.caseId ?? '—' }}</dd></div>
-        <div><dt>{{ t('caseEvidence.scope') }}</dt><dd>{{ evidence.identity.locator?.scope ? label(evidence.identity.locator.scope, 'reportPresentation.scopes') : '—' }}</dd></div>
-        <div><dt>{{ t('caseEvidence.entry') }}</dt><dd>{{ evidence.identity.entryId ?? '—' }}</dd></div>
-        <div data-testid="evidence-row"><dt>{{ t('run.row') }}</dt><dd>{{ evidence.identity.rowIndex === undefined ? '—' : evidence.identity.rowIndex + 1 }}</dd></div>
-        <div><dt>{{ t('caseEvidence.node') }}</dt><dd>{{ evidence.identity.nodeId ?? '—' }}</dd></div>
+        <div v-if="apiLabel"><dt>{{ t('run.api') }}</dt><dd>{{ apiLabel }}</dd></div>
+        <div v-if="!requestOnly && caseLabel"><dt>{{ t('run.case') }}</dt><dd>{{ caseLabel }}</dd></div>
+        <div v-if="!requestOnly && evidence.identity.locator?.scope"><dt>{{ t('caseEvidence.scope') }}</dt><dd>{{ label(evidence.identity.locator.scope, 'reportPresentation.scopes') }}</dd></div>
+        <div v-if="evidence.identity.entryId"><dt>{{ t('caseEvidence.entry') }}</dt><dd>{{ evidence.identity.entryId }}</dd></div>
+        <div v-if="!requestOnly && evidence.identity.rowIndex !== undefined" data-testid="evidence-row"><dt>{{ t('run.row') }}</dt><dd>{{ evidence.identity.rowIndex + 1 }}</dd></div>
+        <div v-if="evidence.identity.nodeId"><dt>{{ t('caseEvidence.node') }}</dt><dd>{{ evidence.identity.nodeId }}</dd></div>
       </dl>
-      <details class="fingerprint" data-testid="evidence-fingerprint"><summary>{{ t('reportPresentation.fingerprint') }} · {{ fingerprint }}</summary><p class="mono revision">{{ evidence.identity.definitionRevision || '—' }}</p></details>
+      <div v-if="timingParts.length" class="fact-line">
+        <span v-for="(part, index) in timingParts" :key="index" class="stat-chip">{{ part }}</span>
+      </div>
       <p v-if="target?.changed" class="notice warn" data-testid="evidence-revision-changed">{{ t('caseEvidence.changed') }}</p>
-      <p v-if="target && !target.available" class="notice warn">{{ target.reason }}</p>
+      <p v-if="target && !target.available" class="notice warn">{{ target.reason || t('caseEvidence.unavailable') }}</p>
       <p v-if="evidence.state === 'omitted' || evidence.truncated" class="notice warn">{{ t('caseEvidence.truncated') }}</p>
-
-      <section v-if="evidence.request" class="timeline-item">
-        <h4 class="block-title">{{ t('caseEvidence.request') }}</h4>
-        <div class="fact-line">
-          <span class="method-badge" :class="methodTone">{{ evidence.request.method ?? '—' }}</span>
-          <span class="mono">{{ evidence.request.protocol }}</span>
-          <span class="mono url">{{ evidence.request.url.text }}</span>
-        </div>
-        <div v-if="evidence.request.headers.text" class="code-block">
-          <div class="code-head">{{ t('response.headers') }}</div>
-          <pre class="mono">{{ evidence.request.headers.text }}</pre>
-        </div>
-        <div v-if="evidence.request.body.text" class="code-block">
-          <div class="code-head">{{ t('response.body') }}</div>
-          <pre class="mono">{{ evidence.request.body.text }}</pre>
-        </div>
-        <p v-if="evidence.request.body.omitted" class="omitted" data-testid="request-body-omitted">{{ t('caseEvidence.unavailable') }}</p>
-      </section>
-
-      <section v-if="evidence.response" class="timeline-item">
-        <h4 class="block-title">{{ t('caseEvidence.response') }}</h4>
-        <div class="fact-line">
-          <span class="status-badge">{{ evidence.response.status }}</span>
-        </div>
-        <div v-if="evidence.response.headers.text" class="code-block">
-          <div class="code-head">{{ t('response.headers') }}</div>
-          <pre class="mono">{{ evidence.response.headers.text }}</pre>
-        </div>
-        <div v-if="evidence.response.body.text" class="code-block">
-          <div class="code-head">{{ t('response.body') }}</div>
-          <pre class="mono">{{ evidence.response.body.text }}</pre>
-        </div>
-        <p v-if="evidence.response.body.omitted" class="omitted">{{ t('caseEvidence.unavailable') }}</p>
-      </section>
-      <p v-else class="notice">{{ t('caseEvidence.responseUnavailable') }}</p>
 
       <section v-if="evidence.assertions?.length" class="timeline-item">
         <h4 class="block-title">{{ t('response.assertions') }}</h4>
@@ -89,9 +108,9 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
           </header>
           <p class="business-text">{{ assertion.message.text }}</p>
           <dl class="proof-fields">
-            <div><dt>{{ t('caseEvidence.selector') }}</dt><dd>{{ assertion.selector.text }}</dd></div>
-            <div><dt>{{ t('caseEvidence.differencePath') }}</dt><dd>{{ assertion.differencePath?.text ?? '—' }}</dd></div>
-            <div><dt>{{ t('caseEvidence.schemaPath') }}</dt><dd>{{ assertion.schemaPath?.text ?? '—' }}</dd></div>
+            <div><dt>{{ t('caseEvidence.selector') }}</dt><dd>{{ selector(assertion.selector.text) }}</dd></div>
+            <div v-if="assertion.differencePath"><dt>{{ t('caseEvidence.differencePath') }}</dt><dd>{{ assertion.differencePath.text }}</dd></div>
+            <div v-if="assertion.schemaPath"><dt>{{ t('caseEvidence.schemaPath') }}</dt><dd>{{ assertion.schemaPath.text }}</dd></div>
           </dl>
           <div class="value-pair">
             <div><h5>{{ t('caseEvidence.actual') }}</h5><pre class="mono">{{ assertion.actual?.text ?? t('caseEvidence.unavailable') }}</pre></div>
@@ -110,7 +129,7 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
           </header>
           <p class="business-text">{{ extraction.message.text }}</p>
           <dl class="proof-fields">
-            <div><dt>{{ t('caseEvidence.selector') }}</dt><dd>{{ extraction.selector.text }}</dd></div>
+            <div><dt>{{ t('caseEvidence.selector') }}</dt><dd>{{ selector(extraction.selector.text) }}</dd></div>
             <div><dt>{{ t('reportPresentation.diagnosticCode') }}</dt><dd>{{ extraction.code.text }}</dd></div>
           </dl>
           <h5>{{ t('reportPresentation.extractedValue') }}</h5>
@@ -118,25 +137,59 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
         </article>
       </section>
 
-      <section class="timeline-item">
-        <h4 class="block-title">{{ t('run.duration') }}</h4>
-        <div v-if="timingParts.length" class="fact-line">
-          <span v-for="(part, index) in timingParts" :key="index" class="stat-chip">{{ part }}</span>
+      <section v-for="payload in payloads" :key="payload.kind" class="timeline-item">
+        <h4 class="block-title">{{ t(payload.kind === 'request' ? 'caseEvidence.request' : 'caseEvidence.response') }}</h4>
+        <template v-if="payload.kind === 'request' && evidence.request">
+          <div class="fact-line">
+            <span v-if="evidence.request.method" class="method-badge" :class="methodTone">{{ evidence.request.method }}</span>
+            <span class="mono">{{ evidence.request.protocol.toUpperCase() }}</span>
+            <span class="mono url">{{ address.url }}</span>
+          </div>
+          <template v-if="address.query?.length || address.unavailable">
+            <h5>{{ t('design.parameter.query') }}</h5>
+            <dl class="pairs">
+              <template v-for="(item, i) in address.query" :key="i">
+                <dt>{{ item.key }}<span v-if="item.enabled === false"> · {{ zh ? '已禁用' : 'Disabled' }}</span></dt><dd>{{ item.value }}</dd>
+              </template>
+            </dl>
+            <p v-if="address.unavailable" class="omitted">{{ t('caseEvidence.unavailable') }}</p>
+          </template>
+        </template>
+        <div v-else-if="evidence.response" class="fact-line">
+          <span class="status-badge">{{ t('response.status') }} {{ evidence.response.status }}</span>
         </div>
-        <p class="scripts-note">{{ t('caseEvidence.scripts') }}：{{ t(evidence.scriptDiagnostics === 'not-collected' ? 'caseEvidence.scriptNotCollected' : 'caseEvidence.scriptAssertionsOnly') }}</p>
+        <template v-if="payload.headers.rows.length || payload.headers.text || payload.headers.unavailable">
+          <h5>{{ t(payload.kind === 'request' ? 'editor.headers' : 'response.headers') }}</h5>
+          <dl v-if="payload.headers.rows.length" class="pairs">
+            <template v-for="([name, value], i) in payload.headers.rows" :key="i"><dt>{{ name }}</dt><dd>{{ value }}</dd></template>
+          </dl>
+          <p v-if="payload.headers.text" class="business-text">{{ payload.headers.text }}</p>
+          <p v-if="payload.headers.unavailable" class="omitted">{{ t('caseEvidence.unavailable') }}</p>
+        </template>
+        <template v-if="payload.body.text && !(payload.body.omitted && payload.body.text === 'unavailable')">
+          <h5>{{ t(payload.kind === 'request' ? 'editor.body' : 'response.body') }}</h5>
+          <pre class="mono">{{ payload.body.text }}</pre>
+        </template>
+        <p v-if="payload.body.omitted" class="omitted" :data-testid="payload.kind + '-body-omitted'">{{ t('caseEvidence.unavailable') }}</p>
       </section>
+      <p v-if="!evidence.response" class="notice">{{ t('caseEvidence.responseUnavailable') }}</p>
+      <p class="scripts-note">{{ t('caseEvidence.scripts') }} · {{ t(evidence.scriptDiagnostics === 'not-collected' ? 'caseEvidence.scriptNotCollected' : 'caseEvidence.scriptAssertionsOnly') }}</p>
 
-      <div class="evidence-actions">
-        <button v-if="inspect" :disabled="disabled || busy || !target?.available" data-testid="evidence-locate" @click="emit('locate', evidence.identity)">{{ t('caseEvidence.locate') }}</button>
-        <button v-if="rerun" :disabled="disabled || busy || !target?.available" data-testid="evidence-rerun" @click="rerun">{{ t(evidence.identity.workflowId ? 'caseEvidence.rerunWorkflow' : 'caseEvidence.rerunCase') }}</button>
+      <div v-if="canInspect" class="evidence-actions">
+        <button type="button" :disabled="disabled || busy || !target?.available" data-testid="evidence-locate" @click="emit('locate', evidence.identity)">{{ t('caseEvidence.locate') }}</button>
+        <button v-if="props.rerun" type="button" :disabled="disabled || busy || !target?.available" data-testid="evidence-rerun" @click="rerunTarget">{{ rerunLabel }}</button>
       </div>
 
       <details class="raw-data">
-        <summary>{{ t('onlineExecution.raw') }}</summary>
+        <summary>{{ t('responseWorkbench.rawData') }}</summary>
+        <details v-if="evidence.identity.definitionRevision" class="fingerprint" data-testid="evidence-fingerprint">
+          <summary>{{ t('reportPresentation.fingerprint') }} · {{ fingerprint }}</summary>
+          <p class="mono revision">{{ evidence.identity.definitionRevision }}</p>
+        </details>
         <pre class="mono">{{ rawJson }}</pre>
       </details>
     </template>
-    <button data-testid="evidence-copy" @click="copy">{{ t('caseEvidence.copy') }}</button>
+    <button type="button" data-testid="evidence-copy" @click="copy">{{ t('caseEvidence.copy') }}</button>
     <p v-if="error" role="alert">{{ error }}</p>
   </section>
 </template>
@@ -145,6 +198,7 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
 dl,p,h4,h5 { margin: 0; }
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .identity-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); gap: 10px 16px; padding-bottom: 12px; }
+.identity-grid:empty { display: none; }
 dt { color: var(--text-muted); font-size: 11px; font-weight: 600; } dd { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .timeline-item { position: relative; padding: 10px 0 10px 14px; border-top: 1px solid var(--divider); }
 .timeline-item::before { content: ""; position: absolute; left: 0; top: 14px; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--accent-border); }
@@ -163,8 +217,9 @@ dt { color: var(--text-muted); font-size: 11px; font-weight: 600; } dd { margin:
 .verdict.is-pass { color: var(--pass); background: var(--pass-weak); }
 .verdict.is-fail { color: var(--fail); background: var(--fail-weak); }
 .verdict.is-idle { color: var(--text-muted); background: var(--subtle); }
-.code-block { margin: 6px 0; }
-.code-head { font-size: 11px; font-weight: 600; color: var(--text-muted); margin-bottom: 3px; }
+.pairs { display: grid; grid-template-columns: minmax(70px, 28%) minmax(0, 1fr); gap: 4px 8px; max-height: 180px; overflow: auto; }
+.pairs dt { overflow-wrap: anywhere; }
+.pairs dd { margin: 0; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; padding: 8px 10px; background: var(--workbench-code); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 12px; margin: 0; }
 .omitted { margin-top: 6px; color: var(--text-muted); }
 .proof-card { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px 12px; margin: 0 0 8px; background: var(--bg); }

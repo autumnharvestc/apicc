@@ -9,7 +9,7 @@ export interface DiskDraftConflict {
   restore?: () => void;
 }
 
-function canonical(value: unknown): unknown {
+export function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;

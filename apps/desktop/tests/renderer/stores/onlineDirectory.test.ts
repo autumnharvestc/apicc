@@ -35,6 +35,36 @@ function setup() {
 }
 
 describe("online project directory", () => {
+  it("keeps a separate copy of hidden protocol drafts when a save returns after switching projects", async () => {
+    const { online, active, selected, createDirectory } = setup();
+    const directory = createDirectory();
+    let finish!: (value: Awaited<ReturnType<typeof online.writeDirectory>>) => void;
+    const write = vi.spyOn(online, "writeDirectory").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      directory.start("api", root);
+      const first = directory.draft.value!;
+      first.name = "Saved HTTP";
+      const { id, caseId } = first;
+      const request = JSON.stringify({ ...first.request, protocol: "soap", envelope: "<unsaved />" });
+      first.inactiveProtocols = { soap: { request, baseline: "{}" } };
+      const saving = directory.save();
+      active.value = { ...context, scope: { ...context.scope, projectId: "34" } };
+      finish({ result: { status: "saved", view: blank, path: "collections/saved/apis/first/api.yaml", recovered: false }, refreshed: true, current: false });
+      await saving;
+      expect(directory.draft.value).toBeUndefined();
+      expect(selected).not.toHaveBeenCalled();
+      active.value = context;
+      const copy = directory.draft.value!;
+      expect(copy.id).not.toBe(id);
+      expect(copy.caseId).not.toBe(caseId);
+      expect(copy.inactiveProtocols?.soap?.request).toBe(request);
+      expect(copy.busy).toBe(false);
+      expect(copy.pending).toBeNull();
+      expect(copy.dirty).toBe(true);
+      expect(write).toHaveBeenCalledTimes(1);
+    } finally { online.execution.setVisible(false); }
+  });
+
   it("distinguishes a blank draft from a changed save destination and protects pending writes by project", async () => {
     const { online, createDirectory } = setup();
     const directory = createDirectory();
@@ -49,6 +79,13 @@ describe("online project directory", () => {
       draft.target = { kind: "container", collectionId: crypto.randomUUID(), folderIds: [] };
       expect(directory.dirty.value).toBe(true);
       draft.target = initial;
+      expect(directory.dirty.value).toBe(false);
+      draft.settings = { totalTimeoutMs: 4000 };
+      expect(directory.dirty.value).toBe(true);
+      draft.settings = {};
+      draft.parameters = { city:'beijing' };
+      expect(directory.dirty.value).toBe(true);
+      draft.parameters = {};
       expect(directory.dirty.value).toBe(false);
       draft.name = "Uncertain write";
       await directory.save();

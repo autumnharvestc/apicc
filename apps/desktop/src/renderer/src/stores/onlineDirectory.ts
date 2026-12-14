@@ -1,3 +1,4 @@
+import { addressError } from "../lib/requestAddress.js";
 import { computed, reactive, ref, shallowReactive, shallowRef, watch, type ComputedRef } from "vue";
 import type { ApiRequest, ContractProject, ResponseBinding } from "@apicc/core";
 import { isDefaultCollectionId } from "@apicc/core/schema";
@@ -7,9 +8,10 @@ import type { OnlineDirectoryChange, OnlineDirectoryTarget, OnlineDirectoryWrite
 import type { OnlineTreeNodeDTO } from "../../../shared/tree-dto.js";
 import type { createOnlineStore } from "./online.js";
 import { isOnlineDirectoryBlank, onlineContainerTarget } from "../onlineDirectory.js";
-import { invalidApiControlDrafts } from "./assetDrafts.js";
+import { hasInactiveProtocolEdits, invalidApiControlDrafts, type ProtocolDraftOwner } from "./assetDrafts.js";
 
-type Draft = {
+type Draft = ProtocolDraftOwner & {
+  parameters?: Record<string,string>; settings?: import("@apicc/core").RequestSettingsOverride;
   id: string; name: string; request: ApiRequest; responses: ResponseBinding[]; expectedVersion: string; expectedContractProjectId: string | null;
   initialProjectId: string; caseId: string; defaultNonce: string; target: OnlineDirectoryTarget | null;
   pending: OnlineDirectoryWrite | null; busy: boolean; error: string; needsTarget: boolean;
@@ -21,6 +23,16 @@ const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const scopeKey = (context: OnlineExecutionContext | null) => context ? JSON.stringify(context) : "";
 const emptyRequest = (): ApiRequest => ({ protocol: "http", method: "GET", baseUrl: "", path: "/", pathParams: [], query: [], headers: [], cookies: [], auth: { kind: "none" }, body: { kind: "none" } });
 const blankRequest = JSON.stringify(emptyRequest());
+function createDraft(fields: Omit<Draft, "dirty">): Draft {
+  const initialTarget = JSON.stringify(fields.target);
+  const value: Draft = { ...fields,
+    get dirty() {
+      return this.busy || !!this.pending || Object.keys(this.parameters ?? {}).length > 0 || Object.keys(this.settings ?? {}).length > 0
+        || !!this.name.trim() || this.responses.length > 0 || Object.keys(this.controlDrafts ?? {}).length > 0
+        || JSON.stringify(this.target) !== initialTarget || JSON.stringify(this.request) !== blankRequest || hasInactiveProtocolEdits(this);
+    } };
+  return reactive(value as object) as Draft;
+}
 const TREE_STORAGE_KEY = "apicc.onlineDirectory";
 const treeSchema = z.object({ filter: z.string(), expanded: z.array(z.string()), selected: z.string() });
 type TreeState = z.infer<typeof treeSchema>;
@@ -119,18 +131,13 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     }
     if (action !== "api") return;
     const target = node.kind === "project" ? defaultTarget(view.project) : onlineContainerTarget(node, context.value.scope.projectId);
-    const initialTarget = JSON.stringify(target);
-    const initial: Draft = { id: crypto.randomUUID(), name: "", request: emptyRequest(), responses: [], target,
+    const initial = createDraft({ id: crypto.randomUUID(), name: "", request: emptyRequest(), responses: [], target,
       expectedVersion: view.assets.version, expectedContractProjectId: view.assets.contractProjectId,
       initialProjectId: crypto.randomUUID(), caseId: crypto.randomUUID(), defaultNonce: crypto.randomUUID(),
-      pending: null, busy: false, error: "", needsTarget: !target, controlDrafts: {},
-      get dirty() {
-        return this.busy || !!this.pending || !!this.name.trim() || this.responses.length > 0 || Object.keys(this.controlDrafts ?? {}).length > 0
-          || JSON.stringify(this.target) !== initialTarget || JSON.stringify(this.request) !== blankRequest;
-      } };
+      pending: null, busy: false, error: "", needsTarget: !target, controlDrafts: {}, protocolBaseline: blankRequest });
     let group = drafts.get(key.value);
     if (!group) { group = shallowReactive(new Map<string, Draft>()); drafts.set(key.value, group); }
-    group.set(initial.id, reactive(initial as object) as Draft);
+    group.set(initial.id, initial);
     activateDraft(initial.id);
   }
 
@@ -233,7 +240,7 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     const owner = key.value;
     const current = draft.value;
     if (!owner || !current || current.busy || !writable.value) return;
-    if (!current.pending && invalidApiControlDrafts(current, current.request.protocol)) { current.error = "invalid"; return; }
+    if (!current.pending && (addressError(current.request) || invalidApiControlDrafts(current, current.request.protocol))) { current.error = "invalid"; return; }
     const submitted = current.pending ?? (current.target && current.name.trim() ? makeInput({ kind: "create-api", apiId: current.id, caseId: current.caseId,
       defaultNonce: current.defaultNonce, target: current.target, name: current.name.trim(), request: current.request, responses: current.responses },
       current.expectedVersion, current.expectedContractProjectId, current.initialProjectId) : null);
@@ -250,7 +257,20 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
       const result = reply.result;
       if (result.status === "saved") {
         const foreground = activeDraftIds.get(owner) === current.id && draftVisibility.has(owner);
-        if (foreground) draftVisibility.delete(owner);
+        const preserveHidden = (turn !== navigation || !reply.current) && (hasInactiveProtocolEdits(current)
+          || Object.keys(current.controlDrafts ?? {}).length > 0 || Object.keys(current.parameters ?? {}).length > 0
+          || Object.keys(current.settings ?? {}).length > 0);
+        if (preserveHidden) {
+          // The saved buffer belongs to another project. Keep local-only state
+          // in the original tab group without reusing the confirmed write IDs.
+          const copy = createDraft({ ...plain(current), id: crypto.randomUUID(), caseId: crypto.randomUUID(),
+            initialProjectId: crypto.randomUUID(), defaultNonce: crypto.randomUUID(), pending: null, busy: false,
+            expectedVersion: result.view.assets.version, expectedContractProjectId: result.view.assets.contractProjectId,
+            target: null, needsTarget: true, error: "saved-copy" });
+          drafts.get(owner)!.set(copy.id, copy);
+          if (activeDraftIds.get(owner) === current.id) activeDraftIds.set(owner, copy.id);
+        }
+        if (foreground && !preserveHidden) draftVisibility.delete(owner);
         removeDraft(current.id, owner);
         if (turn !== navigation || !reply.current) {
           if (!reply.refreshed) rememberSaved(owner, `${input.context.scope.projectId}/${result.path}`);
@@ -259,6 +279,16 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
         const session = online.sessions[input.context.scope.workspaceId];
         const previousEditor = session?.activeEditorPath ?? null;
         online.openCreatedDirectoryApi(input.context, result.path);
+        const created = session?.buffers[fullPath(input.context, result.path)];
+        if (created?.api?.contract.id === current.id) {
+          created.debugDraftId = current.id;
+          created.debugSettings = current.settings;
+          created.debugParameters = current.parameters;
+        }
+        if (created?.api?.contract.id === current.id && current.inactiveProtocols) {
+          created.inactiveProtocols = current.inactiveProtocols;
+          created.controlDrafts = current.controlDrafts;
+        }
         if (!foreground && session) session.activeEditorPath = previousEditor;
         if (foreground) showSaved(owner, `${input.context.scope.projectId}/${result.path}`, reply.refreshed);
         else if (!reply.refreshed) rememberSaved(owner, `${input.context.scope.projectId}/${result.path}`);

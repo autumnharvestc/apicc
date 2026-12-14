@@ -1,9 +1,11 @@
+import { requestVersion } from "../lib/requestVersion.js";
 import { fleetApproval, fleetPassed, partitionStress, prepareFleet, type FleetMeasurement } from "../../../shared/online/stressFleet.js";
 import { reactive, shallowReactive, ref, watch } from "vue";
 import { ClientConfigSchema, ProjectExecutionAgentsSchema, StressRunConfigSchema, resolveStressExecutionConfig, type ProjectExecutionAgents, type TaskTarget, type AssetDelta } from "@apicc/execution/contract";
 import type { ContractProject, SavedStressPlan, StressPlan } from "@apicc/core";
 import { StressPlanSchema } from "@apicc/core/schema";
 import { debugTargetFacts, isAgentStressTrial } from "../execution/recordFacts.js";
+import { readAgentReport, type DebugRunLink } from "./onlineDebugHistory.js";
 import type { ApiccApi, StressPreflightResult } from "../../../shared/types.js";
 import type { ApiLocator } from "../../../shared/locations.js";
 import { toStressTrial, matchesStressTrial } from "../../../shared/stressTrial.js";
@@ -46,7 +48,7 @@ function submissionKey(target: TaskTarget, planId?: string): string {
   return JSON.stringify([invocation.mode, collectionId, folderIds, apiId,
     ...(invocation.mode === "case" ? [invocation.case.caseId, invocation.case.scope] : [])]);
 }
-export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; stressPlanId?: string; stressVersion?: string; stressTrial?: true; debugRequestLocator?: ApiLocator}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; fleetJobs?: OnlineJob[]; agentRef?: JobRef; error: string };
+export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; stressPlanId?: string; stressVersion?: string; stressTrial?: true; debugRequestLocator?: ApiLocator; debugDraftId?: string; sentVersion?: number}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; fleetJobs?: OnlineJob[]; agentRef?: JobRef; agentDebugLink?: DebugRunLink; error: string };
 type CachedContext = { context: OnlineExecutionContext; lastUsed: number; payloadBytes?: number; debugKeys: Set<string>;
   pending: Set<string>; uncertain: Map<string, RunRecord>; jobs: Map<string, { jobId: string; executionId: string; agentId: string }>; jobCursor: number };
 export interface OnlineExecutionCacheOptions { storage?: ExecutionCacheStorage | null; now?: () => number; preferences?: OnlineExecutionCachePreferences; confirmNewSubmission?: (runId: string) => boolean }
@@ -67,7 +69,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
   const histories = new Map<string, RunRecord[]>();
   const contexts = new Map<string, CachedContext>();
   const projectViews = new Map<string, ProjectViewCache>();
-  const assetSaves = new Map<string, Map<string, SaveRecord>>();
+  const assetSaves = shallowReactive(new Map<string, Map<string, SaveRecord>>());
   let checking: { token: number; promise: Promise<boolean> } | undefined;
   let preview: OnlineProjectView | null = null;
   let memoSnapshot = "";
@@ -158,7 +160,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
   function saveRecords(context: OnlineExecutionContext) {
     const id = key(context);
     let records = assetSaves.get(id);
-    if (!records) { records = new Map(); assetSaves.set(id, records); }
+    if (!records) { records = shallowReactive(new Map<string, SaveRecord>()); assetSaves.set(id, records); }
     return records;
   }
   function setFeedback(record: SaveRecord) {
@@ -432,6 +434,21 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       checking = { token, promise };
       return promise;
     },
+    hasUnresolvedAssetWrite(owner: { workspaceId: string; projectId: string; baseUrl?: string; ownerId?: string }, path?: string) {
+      if (!owner.baseUrl || !owner.ownerId) return false;
+      // A newer notification may replace saveFeedback while an earlier receipt is still missing.
+      for (const records of assetSaves.values()) for (const record of records.values()) {
+        if (record.feedback.status !== "saving" && record.feedback.status !== "unknown") continue;
+        const { context, change } = record.input;
+        if (context.serverId !== owner.baseUrl.replace(/\/$/, "") + "/api/v1" || context.ownerId !== owner.ownerId
+          || context.scope.workspaceId !== owner.workspaceId || context.scope.projectId !== owner.projectId) continue;
+        if (change.kind !== "api" && change.kind !== "case") continue;
+        if (!path) return true;
+        const { collectionId, folderIds, apiId } = change.target;
+        if (path === [owner.projectId, "collections", collectionId, ...folderIds.flatMap(id => ["folders", id]), "apis", apiId, "api.yaml"].join("/")) return true;
+      }
+      return false;
+    },
     async saveAssetEdit(change: ProjectSaveIntent, baseline: ContractProject, subject: string, target: string, onSaved?: (view: OnlineProjectView) => void, baseVersion?: string): Promise<OnlineProjectView | null> {
       const context = store.context && plain(store.context);
       if (!context || !store.visible || !store.view?.project || baseline.id !== store.project?.id) throw new Error("online-project-unavailable");
@@ -441,8 +458,8 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         if (owner === subject) return true;
         const previous = record.input.change;
         if (previous.kind !== "case" || change.kind !== "case" || !sameProjectSaveValue(previous.target, change.target)) return false;
-        const ids = new Set([change.submitted.id, ...change.deletes.map(row => row.caseId)]);
         if (!previous.baseline && !change.baseline) return true;
+        const ids = new Set([change.submitted.id, ...change.deletes.map(row => row.caseId)]);
         return ids.has(previous.submitted.id) || previous.deletes.some(row => ids.has(row.caseId));
       })?.[1];
       if (pending) {
@@ -453,7 +470,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const input: OnlineAssetEditWrite = { context, operation: "saveAssetEdit", intentId: crypto.randomUUID(),
         baseVersion: baseVersion ?? store.view.assets.version, contractProjectId: baseline.id,
         change: fixed.kind === "workflow-create" ? fixed : { ...fixed, dependencies: projectSaveDependencies(baseline, fixed) } };
-      const record: SaveRecord = { input, feedback: { status: "saving", target }, onSaved };
+      const record = shallowReactive<SaveRecord>({ input, feedback: { status: "saving", target }, onSaved });
       records.set(subject, record);
       return performAssetEdit(record, false);
     },
@@ -469,7 +486,8 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       if (!context || store.saveFeedback?.status === "unknown" || store.saveFeedback?.status === "saving") return;
       const records = assetSaves.get(key(context));
       if (records) for (const [subject, record] of records) if (record.feedback === store.saveFeedback) records.delete(subject);
-      store.saveFeedback = null;
+      // Do not strand a blocked request when a later save's banner expires.
+      store.saveFeedback = records ? [...records.values()].find(row => row.feedback.status === "unknown")?.feedback ?? null : null;
       retain(context).payloadBytes = undefined;
     },
     async load() {
@@ -648,7 +666,10 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const environmentId = target.kind === 'stress' ? target.plan.environmentId ?? store.environmentId : store.environmentId ?? suite?.environmentId;
       const locationName = location.kind === 'agent' ? store.agents?.agents.find(agent => agent.id === location.agentId)?.name : undefined;
       const environmentName = store.project?.environments.find(env => env.id === environmentId)?.name;
-      const run: RunRecord = shallowReactive({ context, runId, submittedAt: new Date().toISOString(), target: { kind: target.kind, ...(savedPlan ? { stressPlanId: savedPlan.id, stressVersion: store.view.assets.version } : {}), ...(stress?.trial ? { stressTrial: true as const } : {}), ...(invocation?.mode === 'request' ? {debugRequestLocator: plain(invocation.locator)} : {}) }, targetName, location, locationName, environmentId, environmentName, pending: true, error: '' });
+      const run: RunRecord = shallowReactive({ context, runId, submittedAt: new Date().toISOString(), target: { kind: target.kind, ...(savedPlan ? { stressPlanId: savedPlan.id, stressVersion: store.view.assets.version } : {}), ...(stress?.trial ? { stressTrial: true as const } : {}), ...(invocation && invocation.mode !== 'case'
+        ? { sentVersion: requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId),
+          ...(invocation.mode === 'request' ? {debugRequestLocator: plain(invocation.locator)} : { debugDraftId: invocation.draftId }) }
+        : {}) }, targetName, location, locationName, environmentId, environmentName, pending: true, error: '' });
       cached.pending.add(runId); cached.payloadBytes = undefined;
       // Bound the desktop results to the same terminal history limit as the execution host.
       const history = [run, ...(histories.get(key(context)) ?? [])].slice(0, 100);
@@ -744,16 +765,12 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const token = generation; store.selectedJobId = job.jobId; store.report = null; store.localResult = null;
       store.resultSelection = { kind: 'agent', job: plain(job) };
       if (!isFullOnlineJob(job) || job.reportState !== "archived") return;
-      let raw;
-      try { raw = await api.onlineExecution({ operation: "report", context, runId: job.jobId, location: { kind: "agent", agentId: job.agentId } }); }
+      let report;
+      try { report = await readAgentReport(api, context, job, store.submissions); }
       catch (error) { if (!intentCurrent() || !current(token, context) || store.selectedJobId !== job.jobId) return; clearDeniedHistory(error, job); throw error; }
       if (!intentCurrent() || !current(token, context) || store.selectedJobId !== job.jobId) return;
-      const parsed = OnlineReportSchema.safeParse(raw);
-      if (!parsed.success) throw new Error(parsed.error.issues.some(issue => issue.path.includes('output')) ? 'invalid-core-output' : 'invalid-online-report');
-      const report = parsed.data;
       const selected = store.resultSelection;
       if (current(token, context) && selected?.kind === 'agent' && 'job' in selected && isFullOnlineJob(selected.job) && selected.job.reportState === 'archived' && selected.job.jobId === job.jobId && selected.job.executionId === job.executionId) {
-        if (report.executionId !== job.executionId) throw new Error('fixed-input-mismatch');
         store.report = report;
       }
     },

@@ -1,3 +1,4 @@
+import { validateRequestAddress } from "@apicc/core/request/address";
 import type { ApiRequest, ApiTestCase, DebugResult, RequestSettingsOverride } from "@apicc/core";
 import type { useEditorStore } from "./editor.js";
 
@@ -17,7 +18,7 @@ export function sentSource(result?: DebugResult | null): RequestSource | undefin
 
 export async function saveNewRequestCase(editor: ReturnType<typeof useEditorStore>, name: string, source: RequestSource) {
   const session = editor.activeKey && editor.sessions[editor.activeKey];
-  if (!session || !name.trim() || JSON.parse(session.snapshot).contract.request.protocol !== source.request.protocol)
+  if (!session || validateRequestAddress(source.request) || !name.trim() || JSON.parse(session.snapshot).contract.request.protocol !== source.request.protocol)
     throw new Error("case-capture-unavailable");
   const candidate: ApiTestCase = {
     id: crypto.randomUUID(), name: name.trim(), scope: "base",

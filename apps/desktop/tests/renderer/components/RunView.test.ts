@@ -129,7 +129,7 @@ describe("RunView", () => {
     await panel.setProps({ evidence: { identity: { projectId: "p", definitionRevision: "r", rowIndex: 0 }, state: "collected", scriptDiagnostics: "not-collected", truncated: false, response: { status: 200, headers: { text: "content-type: binary", truncated: false }, body: { text: "unavailable", truncated: false, omitted: true } } } });
     expect(panel.get('[data-testid="evidence-row"] dt').text()).toBe("数据行"); expect(panel.get('[data-testid="evidence-row"] dd').text()).toBe("1"); expect.soft(panel.text()).toContain("未采集或不可用"); expect(panel.text()).toContain("content-type: binary");
     await panel.setProps({ evidence: { identity: { projectId: "p", definitionRevision: "r" }, state: "not-collected", scriptDiagnostics: "not-collected", truncated: false } });
-    expect(panel.get('[data-testid="evidence-row"] dd').text()).toBe("—");
+    expect(panel.find('[data-testid="evidence-row"]').exists()).toBe(false);
     i18n.global.locale.value = "en"; await flushPromises();
     expect.soft(panel.text()).toContain("Bodies were not collected for this record");
     expect.soft(panel.text()).toContain("Script diagnostics");

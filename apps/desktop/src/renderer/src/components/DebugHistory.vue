@@ -80,6 +80,7 @@ function formatTimeShort(value: string): string {
 }
 
 function itemName(item: DebugHistorySummary): string {
+  if (item.sourceKind === "free" && (!item.apiName || item.apiName === "Free request")) return t("requestTabs.freeName");
   return item.apiName ?? item.collectionName ?? item.apiId ?? t("debugLoop.unknownApi");
 }
 

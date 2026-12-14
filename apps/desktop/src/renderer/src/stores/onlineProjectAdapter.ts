@@ -115,6 +115,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   const operations: Partial<ApiccApi> = {
     onlineExecution: input => api.onlineExecution(input),
     debugPickFile: () => api.debugPickFile(),
+    debugSaveProjected: (name, content) => api.debugSaveProjected(name, content),
     modelList: async where => { assertProjectScope(where); return clone(project().models); },
     componentList: async where => { assertProjectScope(where); return clone(project().components); },
     assetReferences: async (where, id) => { assertProjectScope(where); return clone(assetReferences(id)); },

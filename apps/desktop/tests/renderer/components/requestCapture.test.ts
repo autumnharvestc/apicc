@@ -16,6 +16,7 @@ describe('Request capture', () => {
     await editor.load(f.apiLocator);
     const saved = await f.api.apiGet(f.apiLocator);
     const sent = { ...saved.api.contract.request, path: '/sent-version' };
+    await expect(saveNewRequestCase(editor, 'Do not persist', { request:{ ...sent, path:'/bad/../path' }, parameters:{} })).rejects.toThrow('case-capture-unavailable');
     editor.api!.contract.request.path = '/working-draft';
     const test = await saveNewRequestCase(editor, 'Captured', { request: sent, parameters: { q: 'sent' } });
     const actual = (await f.api.apiGet(f.apiLocator)).api;

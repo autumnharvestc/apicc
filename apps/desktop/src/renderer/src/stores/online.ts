@@ -1,3 +1,4 @@
+import { addressError } from "../lib/requestAddress.js";
 import { createPinia, defineStore } from "pinia";
 import { watch } from 'vue';
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
@@ -19,7 +20,7 @@ import { OnlineDirectoryResultSchema, OnlineExecutionContextSchema, type OnlineD
 import { onlineTreeToDto } from "../../../shared/online/tree.js";
 import { onlineProjectTree } from "../onlineDirectory.js";
 import { acceptOnlineApiBaseline, extendOnlineAssetBaseline, rebaseOnlineApiDraft } from './onlineAssetBaseline.js';
-import { clearAssetControlDrafts, hasAssetControlDrafts, invalidApiControlDrafts, type AssetControlDraft } from './assetDrafts.js';
+import { clearAssetControlDrafts, hasAssetControlDrafts, hasOnlineEditorDrafts, invalidApiControlDrafts, type AssetControlDraft, type ProtocolDraftOwner } from './assetDrafts.js';
 
 /**
  * 服务器档案存储键（任务 2 裁定 C）：与既有偏好存储同一先例（renderer localStorage——
@@ -65,7 +66,11 @@ function writePersisted(storage: Storage, state: PersistedOnlineServers): void {
  * 裁定的核心验收），切接口/切项目签零丢失零确认（计划全局不变量 2）。字段与旧单槽扁平态
  * 一一对应（裁定 B：仅 api.yaml 级编辑 + 只读文件原文浏览）。
  */
-export interface OnlineEditorBuffer {
+export interface OnlineEditorBuffer extends ProtocolDraftOwner {
+  // Tab-only debug inputs. Never send these as part of the shared API definition.
+  debugParameters?: Record<string,string>;
+  debugSettings?: import("@apicc/core").RequestSettingsOverride;
+  debugDraftId?: string;
   path: string | null;
   kind: "api" | "file" | null;
   api: ApiAsset | null;
@@ -349,7 +354,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         if (!session || !context || !project || !view || !this.executionContext(context.scope.projectId)) return;
         const prefix = `${context.scope.projectId}/`;
         for (const [path, buffer] of Object.entries(session.buffers)) {
-          if (!path.startsWith(prefix) || buffer.loading || buffer.kind === "api" && (JSON.stringify(buffer.api) !== buffer.snapshot || hasAssetControlDrafts(buffer))) continue;
+          if (!path.startsWith(prefix) || buffer.loading || buffer.kind === "api" && hasOnlineEditorDrafts(buffer)) continue;
           const relative = path.slice(prefix.length), file = view.assets.files.find(row => row.path === relative);
           const destination = locateOnlineApi(project, relative);
           if (!file || buffer.kind === "api" && !destination) {
@@ -359,6 +364,8 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           }
           buffer.version = Number(file.version); buffer.raw = file.content;
           if (buffer.kind === "api" && destination) {
+            delete buffer.protocolBaseline;
+            delete buffer.inactiveProtocols;
             buffer.snapshot = JSON.stringify(destination.asset);
             buffer.api = JSON.parse(buffer.snapshot) as ApiAsset;
             formalBaselines.set(buffer, { project, context, version: view.assets.version });
@@ -780,6 +787,8 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         session.activeEditorPath = id;
         // 只有完整读取成功后才能放弃原稿，包括尚未写入模型的输入。
         const acceptFile = () => {
+          delete slot.protocolBaseline;
+          delete slot.inactiveProtocols;
           clearAssetControlDrafts(slot, "request");
           clearAssetControlDrafts(slot, "responses");
           delete slot.conflict;
@@ -894,6 +903,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         const apiDef = buffer.api;
         const path = buffer.path;
         if (!apiDef || !path || buffer.loading || buffer.problems.length > 0 || !this.canEdit(path)) return;
+        if (addressError(apiDef.contract.request)) return;
         if (invalidApiControlDrafts(buffer, apiDef.contract.request.protocol)) { this.error = "design-invalid-json"; return; }
         const submitted = JSON.stringify(apiDef);
         const capture = captureMigration(this);
