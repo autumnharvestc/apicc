@@ -288,6 +288,7 @@ export async function runDebugExecution(
     failFast: false,
   });
   const runOptions: RunnerOptions = {
+    requireResolvedAddress: plan.invocation.mode !== "case",
     ...(plan.invocation.environmentId === undefined ? {} : { environmentId: plan.invocation.environmentId }),
     caseSelection: plan.caseSelection,
     ...(options.workspaceRoot === undefined ? {} : { workspaceRoot: options.workspaceRoot }),

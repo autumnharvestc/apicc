@@ -1,3 +1,5 @@
+import { requestVersion } from "../lib/requestVersion.js";
+import { validateRequestAddress } from "@apicc/core/request/address";
 import { buildSavedCaseInvocation } from "../execution/launch.js";
 import { createPinia, defineStore } from "pinia";
 import { watch } from "vue";
@@ -31,6 +33,7 @@ type RestoreState = {
 };
 
 export interface RequestTabDebugState {
+  sentVersion?: number;
   tabId: string;
   root: string;
   generation: number;
@@ -72,20 +75,11 @@ function projectOf(locator: ApiLocator): ProjectLocator {
   return { workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId };
 }
 
-function requestUrl(request: ApiRequest): string {
-  const base = request.baseUrl.replace(/\/$/, "");
-  const path = request.path.startsWith("/") ? request.path : `/${request.path}`;
-  const query = request.protocol === "http" ? request.query.filter((item) => item.kind === "inline" && item.enabled !== false && item.name)
-    .map((item) => `${encodeURIComponent(item.kind === "inline" ? item.name : "")}=${encodeURIComponent(item.value ?? "")}`).join("&") : "";
-  return `${base}${path}${query ? `?${query}` : ""}`;
-}
-
 function requestTabDraftSnapshot(state: Pick<RequestTabDebugState,
-  "settings" | "selectedEnvironmentId" | "selectedCase" | "parameters" | "fields" | "parentHistoryId">): string {
+  "settings" | "selectedEnvironmentId" | "parameters" | "fields" | "parentHistoryId">): string {
   return JSON.stringify({
     settings: state.settings,
     selectedEnvironmentId: state.selectedEnvironmentId,
-    selectedCase: state.selectedCase,
     parameters: state.parameters,
     fields: state.fields,
     parentHistoryId: state.parentHistoryId,
@@ -437,6 +431,8 @@ export function useDebugStore(
           } else throw new Error("缺少调试调用信息");
           onSettled?.(result, null);
           if (ownerIsCurrent()) {
+            state.sentVersion = invocation && invocation.mode !== "case"
+              ? requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId) : undefined;
             state.result = result;
             state.responseExchangeOrder = null;
             state.responseScrollByPanel = {};
@@ -505,10 +501,7 @@ export function useDebugStore(
             return;
           }
           if (session.request.protocol === "http") {
-            try {
-              const parsed = new URL(requestUrl(session.request));
-              if (session.urlDraftInvalid || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) throw new Error();
-            } catch {
+            if (session.urlDraftInvalid || !session.request.baseUrl || validateRequestAddress(session.request)) {
               state.error = "请输入完整有效的 HTTP 或 HTTPS URL。";
               return;
             }

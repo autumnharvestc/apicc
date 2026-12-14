@@ -79,6 +79,7 @@ export interface CaseExecutionInput {
 }
 
 export interface CaseExecutionDeps {
+  requireResolvedAddress?: boolean;
   /** Borrowed from the surrounding execution owner; never closed here. */
   pluginTransport?: ProtocolClient;
   pluginRunId?: string;
@@ -378,6 +379,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     };
     const materialize = () => mutableRequest(materializeRequest(contract, input.assetContext, {
       resolve: (template) => resolver.resolve(template),
+      requireResolvedAddress: deps.requireResolvedAddress,
       envBaseUrl: input.envBaseUrl,
       globals,
       credentials: input.credentialBindings,

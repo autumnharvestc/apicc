@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { formatRequestAddress as requestUrl, parseRequestAddress } from "@apicc/core/request/address";
+import { addressError, applyAddress, splitPath, protocolBaseUrl } from "../lib/requestAddress.js";
+import RequestAddressIssue from "./RequestAddressIssue.vue";
 import { computed, nextTick, ref, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { DeleteOutlined, DownOutlined, EllipsisOutlined, PlusOutlined, SlidersOutlined } from "@ant-design/icons-vue";
@@ -161,6 +164,9 @@ const linkedCasesOpen = ref(false);
 const parameterDetails = ref<string[]>([]);
 const cancelError = ref("");
 let saveOperation = 0;
+const savingKeys = ref(new Set<string>());
+const savingCurrent = computed(() => savingKeys.value.has(credentialContextKey.value));
+const invalidAddress = computed(() => !!addressError(request.value));
 const chosenFileInfo = ref<Record<string, { name: string; size: number }>>({});
 const editorElement = ref<HTMLElement | null>(null);
 let renderedRequestScroll: { element: HTMLElement; owner: string } | undefined;
@@ -226,7 +232,7 @@ const moreItems = computed(() => [
   ...(props.suggestCases && props.compactSuggest && !isFreeRequest.value ? [{ key: "suggest-cases", label: t("ai.suggestBtn"),
     disabled: props.editor.readOnly || props.suggestingCases, testId: "ai-suggest-btn" }] : []),
   ...(!isFreeRequest.value ? [{ key: "save-request", label: t("requestWorkbench.saveRequestOnly"),
-    disabled: props.editor.readOnly || props.refreshingDisk || !!diskConflict.value?.request || pendingRestoreFields.value.length > 0, testId: "save-request-btn" }] : []),
+    disabled: savingCurrent.value || invalidAddress.value || props.editor.readOnly || props.refreshingDisk || !!diskConflict.value?.request || pendingRestoreFields.value.length > 0, testId: "save-request-btn" }] : []),
   { key: "settings", label: t("debugLoop.settings"), disabled: !props.api, testId: "debug-settings-open" },
   { key: "history", label: t("collaboration.chooseDebugHistory"), testId: "collaboration-open-history" },
 ]);
@@ -246,7 +252,7 @@ const cancellingRun = computed(() => tabDebugState.value ? tabDebugState.value.c
 const sendAction = computed(() => sending.value && runId.value ? "cancel" : sending.value ? "busy" : "send");
 const sendDisabled = computed(() => sendAction.value === "cancel"
   ? runId.value === cancellingRun.value
-  : sendAction.value === "busy" || diskConflict.value?.asset?.reason === "deleted"
+  : sendAction.value === "busy" || invalidAddress.value || diskConflict.value?.asset?.reason === "deleted"
     || pendingRestoreFields.value.length > 0 || (environmentUnavailable.value && !legacyEnvironmentDifference.value)
     || !!freeSession.value?.urlDraftInvalid);
 
@@ -468,7 +474,7 @@ function switchProtocol(next: ApiRequest["protocol"]) {
     return;
   }
   const common = {
-    baseUrl: current.baseUrl,
+    baseUrl: protocolBaseUrl(current.baseUrl, next),
     path: current.path,
     pathParams: cloneContract(current.pathParams),
     query: cloneContract(current.query),
@@ -594,37 +600,13 @@ function updateFullUrl(value: string) {
   session.draftRevision += 1;
   session.urlDraft = value;
   session.urlDraftInvalid = true;
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
-    if (request.value?.protocol !== "http") return;
-    const current = request.value;
-    current.baseUrl = parsed.origin;
-    current.path = parsed.pathname || "/";
-    current.query = [...parsed.searchParams.entries()].map(([name, itemValue]) => ({
-      kind: "inline" as const,
-      id: crypto.randomUUID(),
-      name,
-      schema: { kind: "scalar" as const, type: "string" as const },
-      required: false,
-      enabled: true,
-      description: "",
-      value: itemValue,
-    }));
-    session.urlDraft = value;
-    session.urlDraftInvalid = false;
-  } catch {
-    session.urlDraftInvalid = true;
-    // Keep incomplete input in the editor while leaving the last valid request intact.
-  }
-}
-
-function requestUrl(current: ApiRequest): string {
-  const base = current.baseUrl.replace(/\/$/, "");
-  const path = current.path.startsWith("/") ? current.path : `/${current.path}`;
-  const query = current.protocol === "http" ? current.query.filter((item) => item.kind === "inline" && item.enabled !== false && item.name)
-    .map((item) => `${encodeURIComponent(item.kind === "inline" ? item.name : "")}=${encodeURIComponent(item.value ?? "")}`).join("&") : "";
-  return `${base}${path}${query ? `?${query}` : ""}`;
+  const current = request.value;
+  if (!current || current.protocol !== "http") return;
+  const parsed = parseRequestAddress(value, current.protocol, "full");
+  if (!parsed.ok) return;
+  applyAddress(current, { ...parsed, hasQuery:true }, false);
+  session.urlDraft = value;
+  session.urlDraftInvalid = false;
 }
 
 function parameterList(location: ParameterLocation): ParameterBinding[] {
@@ -790,8 +772,11 @@ function metadataTags(value: string) {
 }
 
 async function saveRequest(requestOnly: boolean) {
-  if (props.editor.readOnly || props.refreshingDisk || (requestOnly ? diskConflict.value?.request : blockedAssetSave.value) || !request.value || pendingRestoreFields.value.length) return;
+  if (savingCurrent.value || invalidAddress.value || props.editor.readOnly || props.refreshingDisk || (requestOnly ? diskConflict.value?.request : blockedAssetSave.value) || !request.value || pendingRestoreFields.value.length) return;
   const operation = ++saveOperation;
+  const key = credentialContextKey.value;
+  savingKeys.value.add(key);
+  const before = JSON.stringify(request.value);
   saveFeedback.value = "";
   saveError.value = "";
   saveDiskFailure.value = null;
@@ -799,12 +784,14 @@ async function saveRequest(requestOnly: boolean) {
     if (requestOnly) {
       await props.editor.saveRequestDraft(currentRestoreMatches.value ? tabDebugState.value?.fields ?? props.debug.restoredFields : []);
     } else await props.editor.save();
-    if (operation === saveOperation) saveFeedback.value = requestOnly ? "debugLoop.requestSaved" : "editor.saved";
+    if (operation === saveOperation && (before === JSON.stringify(request.value) || !props.editor.dirty)) saveFeedback.value = requestOnly ? "debugLoop.requestSaved" : "editor.saved";
   } catch (error) {
     if (operation === saveOperation) {
       saveDiskFailure.value = error instanceof LocalWorkspaceError ? error.failure : null;
       saveError.value = diskErrorMessage(error, t);
     }
+  } finally {
+    savingKeys.value.delete(key);
   }
 }
 </script>
@@ -840,7 +827,7 @@ async function saveRequest(requestOnly: boolean) {
           <a-input v-if="isFreeRequest && freeSession && request.protocol === 'http'" :value="freeSession.urlDraft" class="url full-url" data-testid="editor-full-url" :disabled="editor.readOnly" :aria-label="t('editor.fullUrl')" :placeholder="t('editor.fullUrl')" @update:value="updateFullUrl" />
           <template v-else>
             <a-input v-model:value="request.baseUrl" class="url base-url" data-testid="editor-base-url" :disabled="editor.readOnly" :aria-label="t('editor.baseUrl')" :placeholder="t('editor.baseUrl')" />
-            <a-input v-model:value="request.path" class="url url-path" data-testid="editor-path" :disabled="editor.readOnly" :aria-label="t('editor.path')" :placeholder="t('editor.path')" />
+            <a-input v-model:value="request.path" @blur="!editor.readOnly && splitPath(request)" class="url url-path" data-testid="editor-path" :disabled="editor.readOnly" :aria-label="t('editor.path')" :placeholder="t('editor.path')" />
           </template>
         </div>
         <div class="request-actions">
@@ -849,11 +836,12 @@ async function saveRequest(requestOnly: boolean) {
             <span v-if="sending && sendAction !== 'cancel'" class="send-spinner" aria-hidden="true"></span>
             <span :data-testid="sendAction === 'cancel' ? 'debug-cancel' : 'send-btn'">{{ sendAction === "cancel" ? t('debugLoop.cancelRun') : sending ? t('editor.sending') : t('editor.send') }}</span>
           </button>
-          <a-button v-if="!isFreeRequest" data-testid="save-btn" :disabled="editor.readOnly || refreshingDisk || blockedAssetSave || pendingRestoreFields.length > 0" @click="saveRequest(false)">{{ t('editor.save') }}</a-button>
-          <a-button v-else data-testid="save-free-btn" :disabled="editor.readOnly || refreshingDisk || freeSession?.urlDraftInvalid || pendingRestoreFields.length > 0 || !props.saveFreeRequest" @click="openFreeSaveDialog">{{ t('debugLoop.freeSaveAsApi') }}</a-button>
+          <a-button v-if="!isFreeRequest" data-testid="save-btn" :loading="savingCurrent" :disabled="invalidAddress || savingCurrent || editor.readOnly || refreshingDisk || blockedAssetSave || pendingRestoreFields.length > 0" @click="saveRequest(false)">{{ t('editor.save') }}</a-button>
+          <a-button v-else data-testid="save-free-btn" :disabled="invalidAddress || editor.readOnly || refreshingDisk || freeSession?.urlDraftInvalid || pendingRestoreFields.length > 0 || !props.saveFreeRequest" @click="openFreeSaveDialog">{{ t('debugLoop.freeSaveAsApi') }}</a-button>
           <ActionMenu ref="requestMore" :key="credentialContextKey" test-id="request-more" :label="t('requestWorkbench.more')" :items="moreItems" @select="selectRequestAction"><EllipsisOutlined /></ActionMenu>
         </div>
       </div>
+      <RequestAddressIssue v-if="invalidAddress && !freeSession?.urlDraftInvalid" :request="request" :disabled="editor.readOnly" />
       <p v-if="caseResult" class="request-feedback case-result" role="status" data-testid="linked-case-result" :data-verdict="caseResult.verdict">
         <span :title="caseResult.name">{{ t("testWorkbench.result") }} · {{ caseResult.name }}</span>
         <strong>{{ caseResult.label }}</strong>
@@ -878,7 +866,7 @@ async function saveRequest(requestOnly: boolean) {
         </div>
       </section>
       <p v-if="cancelError" class="request-feedback error" role="alert">{{ cancelError }}</p>
-      <span v-if="saveFeedback" class="request-feedback" role="status" data-testid="save-feedback">{{ t(saveFeedback) }}</span>
+      <span v-if="saveFeedback" class="request-feedback" role="status" data-testid="save-feedback">{{ saveFeedback === "debugLoop.requestSaved" && editor.dirty ? (locale.startsWith("zh") ? "请求已保存，其他修改未保存" : "Request saved. Other edits are unsaved.") : t(saveFeedback) }}</span>
       <span v-if="saveError" class="request-feedback error" role="alert" data-testid="save-error">{{ saveDiskFailure ? t(`diskRefresh.error.${saveDiskFailure.reason}`) : saveError }}</span>
       <a-button v-if="saveError && saveDiskFailure && refreshDisk && isRefreshableFailure(saveDiskFailure)" class="disk-retry" size="small" data-testid="request-refresh-disk"
         :disabled="refreshingDisk" @click="refreshDisk">{{ t("diskRefresh.action") }}</a-button>

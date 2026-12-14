@@ -1,3 +1,4 @@
+import { formatRequestAddress as requestUrl, validateRequestAddress } from "@apicc/core/request/address";
 import { createPinia, defineStore } from "pinia";
 import type { ApiAsset, ApiRequest, ParameterBinding } from "@apicc/core";
 import type { ApiccApi, WorkspaceRefreshResult } from "../../../shared/types.js";
@@ -340,6 +341,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         if (context.root !== current.root) throw new Error("当前工作区已切换，拒绝保存到其他工作区");
         if (context.readOnly) throw new Error("工作区处于只读模式，不能保存接口");
         if (Object.values(current.diskConflicts ?? {}).some(Boolean)) throw new Error("disk-draft-blocked");
+        if (validateRequestAddress(current.api.contract.request)) throw new Error("request-address");
         for (const guard of fullAssetSaveGuards) guard(current);
 
         const key = this.activeKey!;
@@ -367,6 +369,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         if (context.root !== current.root) throw new Error("当前工作区已切换，拒绝保存到其他工作区");
         if (context.readOnly) throw new Error("工作区处于只读模式，不能保存接口请求");
         if (current.diskConflicts?.request) throw new Error("disk-draft-blocked");
+        if (validateRequestAddress(current.api.contract.request)) throw new Error("request-address");
         for (const guard of requestDraftSaveGuards) guard(current);
         const key = this.activeKey!;
         const generation = current.generation;
@@ -537,15 +540,6 @@ function newFreeRequest(): ApiRequest {
     auth: { kind: "none" },
     body: { kind: "none" },
   };
-}
-
-function requestUrl(request: ApiRequest): string {
-  const base = request.baseUrl.replace(/\/$/, "");
-  const path = request.path.startsWith("/") ? request.path : `/${request.path}`;
-  if (request.protocol !== "http") return `${base}${path}`;
-  const query = request.query.filter((item) => item.kind === "inline" && item.enabled !== false && item.name)
-    .map((item) => `${encodeURIComponent(item.kind === "inline" ? item.name : "")}=${encodeURIComponent(item.value ?? "")}`).join("&");
-  return `${base}${path}${query ? `?${query}` : ""}`;
 }
 
 function sameProject(left: ProjectLocator, right: ProjectLocator): boolean {

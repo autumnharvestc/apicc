@@ -149,6 +149,9 @@ describe("editor store", () => {
       headers: http.headers, cookies: http.cookies, auth: http.auth };
 
     editor.api!.contract.request = { protocol: "websocket", ...structuredClone(shared), message: "hello" };
+    await expect(editor.save()).rejects.toThrow("request-address");
+    expect((await api.apiGet(fixture.apiLocator)).api.contract.request.protocol).toBe("http");
+    editor.api!.contract.request.baseUrl = http.baseUrl.replace(/^http/, "ws");
     expect(editor.dirty).toBe(true);
     await editor.save();
     expect(editor.dirty).toBe(false);

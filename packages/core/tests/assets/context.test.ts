@@ -131,6 +131,31 @@ describe("ProjectAssetContext", () => {
     }));
   });
 
+  it("allows repeated query values in case overrides without skipping reference location checks", () => {
+    const asset = apiAsset("00000000-0000-4000-8000-000000000161");
+    asset.contract.responses = [];
+    if (asset.contract.request.protocol === "http") asset.contract.request.body = { kind: "none" };
+    const parameter = parameterComponent();
+    parameter.definition.location = "query";
+    const request = {
+      ...asset.contract.request,
+      query: [0, 1].map((value) => ParameterBindingSchema.parse({
+        ...parameterReference(parameter.id, crypto.randomUUID()), value: String(value),
+      })),
+    };
+    asset.cases = [{
+      id: "multi-value-query", name: "repeated query", scope: "local", parameters: {},
+      preOperations: [], postOperations: [], assertions: [], requestOverride: request,
+    }];
+    const context = () => createProjectAssetContext({ projectId, assets: [asset], models: [], components: [parameter] });
+    expect(context().checkGate("publish", asset.contract.id)).toEqual({ ok: true, diagnostics: [] });
+    expect(context().checkGate("execution", asset.contract.id, request)).toEqual({ ok: true, diagnostics: [] });
+    parameter.definition.location = "cookie";
+    expect(context().checkGate("execution", asset.contract.id, request).diagnostics).toContainEqual(expect.objectContaining({
+      code: "ASSET_PARAMETER_LOCATION_MISMATCH", path: "contract.request.query[1].componentId",
+    }));
+  });
+
   it("diagnoses effective parameter and response design conflicts without rejecting cross-location names", () => {
     const asset = apiAsset("00000000-0000-4000-8000-000000000121");
     const request = asset.contract.request;

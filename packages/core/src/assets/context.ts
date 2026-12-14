@@ -1,4 +1,4 @@
-import type { ApiAsset, ApiContract, ApiRequest, ComponentAsset, ModelAsset } from "../contract/model.js";
+import type { ApiAsset, ApiContract, ApiRequest, ComponentAsset, ModelAsset, ParameterBinding } from "../contract/model.js";
 import type { DatasetAsset } from "../testing/model.js";
 import { workflowCalls } from "../workflow/references.js";
 import { referencesFromSuite, suiteReferenceDiagnostics } from "../testing/references.js";
@@ -184,7 +184,7 @@ function createContext(input: ProjectAssetContextInput, sharedReadOnly: boolean)
     checkGate(gate, contractId, effectiveRequest) {
       if (gate === "publish") {
         const publishDiagnostics = contractId === undefined
-          ? diagnostics()
+          ? buildDiagnostics(currentInput(), "publish")
           : publishDiagnosticsFor(currentInput(), contractId);
         return { ok: publishDiagnostics.length === 0, diagnostics: publishDiagnostics };
       }
@@ -283,7 +283,7 @@ function buildIndexes(input: ProjectAssetGraphInput): AssetIndexes {
   return { assetIds, modelIds, componentIds, counts };
 }
 
-function buildDiagnostics(input: ProjectAssetGraphInput): AssetDiagnostic[] {
+function buildDiagnostics(input: ProjectAssetGraphInput, mode: "inspect" | "publish" = "inspect"): AssetDiagnostic[] {
   const duplicateDiagnostics: AssetDiagnostic[] = [];
   const seen = new Set<string>();
   input.assets.forEach((asset, index) => pushDuplicate(seen, duplicateDiagnostics, asset.contract.id, `assets[${index}].contract.id`));
@@ -304,7 +304,7 @@ function buildDiagnostics(input: ProjectAssetGraphInput): AssetDiagnostic[] {
   return [
     ...duplicateDiagnostics,
     ...referenceDiagnostics,
-    ...parameterDesignDiagnostics(input),
+    ...parameterDesignDiagnostics(input, mode),
     ...responseDesignDiagnostics(input),
     ...cycleDiagnostics,
     ...(input.project ? suiteReferenceDiagnostics(input.project, input.suites) : []),
@@ -330,10 +330,10 @@ function publishDiagnosticsFor(input: ProjectAssetGraphInput, contractId: string
     ...closure.models.map((model) => model.id),
     ...closure.components.map((component) => component.id),
   ]);
-  return buildDiagnostics(input).filter((diagnostic) => owners.has(diagnostic.ownerId));
+  return buildDiagnostics(input, "publish").filter((diagnostic) => owners.has(diagnostic.ownerId));
 }
 
-function parameterDesignDiagnostics(input: ProjectAssetGraphInput): AssetDiagnostic[] {
+function parameterDesignDiagnostics(input: ProjectAssetGraphInput, mode: "inspect" | "publish"): AssetDiagnostic[] {
   const indexes = buildIndexes(input);
   const diagnostics: AssetDiagnostic[] = [];
   for (const asset of input.assets) {
@@ -342,6 +342,7 @@ function parameterDesignDiagnostics(input: ProjectAssetGraphInput): AssetDiagnos
       asset.contract.id,
       indexes,
       "contract.request",
+      mode === "inspect" && asset.contract.metadata.status === "draft" ? "draft" : "definition",
     ));
     asset.cases.forEach((testCase, caseIndex) => {
       if (!testCase.requestOverride) return;
@@ -350,10 +351,18 @@ function parameterDesignDiagnostics(input: ProjectAssetGraphInput): AssetDiagnos
         asset.contract.id,
         indexes,
         `cases[${caseIndex}].requestOverride`,
+        "instance",
       ));
     });
   }
   return diagnostics;
+}
+
+function sameQueryDefinition(first: DeepReadonly<ParameterBinding>, next: DeepReadonly<ParameterBinding>): boolean {
+  if (first.value === undefined || next.value === undefined) return false;
+  if (first.kind === "componentRef") return next.kind === "componentRef" && first.componentId === next.componentId;
+  return next.kind === "inline" && first.required === next.required && first.description === next.description
+    && JSON.stringify(first.schema) === JSON.stringify(next.schema);
 }
 
 function parameterDesignDiagnosticsForRequest(
@@ -361,6 +370,7 @@ function parameterDesignDiagnosticsForRequest(
   ownerId: string,
   indexes: AssetIndexes,
   rootPath: string,
+  usage: "definition" | "draft" | "instance",
 ): AssetDiagnostic[] {
   const diagnostics: AssetDiagnostic[] = [];
   const groups = [
@@ -371,7 +381,7 @@ function parameterDesignDiagnosticsForRequest(
   ] as const;
 
   for (const group of groups) {
-    const seenNames = new Set<string>();
+    const seenNames = new Map<string, DeepReadonly<ParameterBinding>>();
     group.bindings.forEach((binding, bindingIndex) => {
       let name: string;
       if (binding.kind === "inline") name = binding.name;
@@ -390,15 +400,20 @@ function parameterDesignDiagnosticsForRequest(
         name = component.definition.name;
       }
 
+      // A query definition has one name. A concrete request may send it several times.
+      if (usage === "instance" && group.location === "query") return;
       const key = group.location === "header" ? name.toLowerCase() : name;
-      if (seenNames.has(key)) {
+      const previous = seenNames.get(key);
+      if (previous) {
+        // Draft files store both the definition and its concrete values in the same list.
+        if (usage === "draft" && group.location === "query" && sameQueryDefinition(previous, binding)) return;
         const field = binding.kind === "inline" ? "name" : "componentId";
         diagnostics.push({
           code: "ASSET_PARAMETER_NAME_DUPLICATE",
           ownerId,
           path: `${group.path}[${bindingIndex}].${field}`,
         });
-      } else seenNames.add(key);
+      } else seenNames.set(key, binding);
     });
   }
   return diagnostics;
@@ -544,7 +559,7 @@ function executionDiagnosticsFor(
       }
     }
   }
-  issues.push(...parameterDesignDiagnosticsForRequest(requestToCheck, root.contract.id, index, requestRootPath));
+  issues.push(...parameterDesignDiagnosticsForRequest(requestToCheck, root.contract.id, index, requestRootPath, "instance"));
   issues.push(...modelReferenceCycleDiagnostics(input.models, reachableModelIds));
   return issues;
 }

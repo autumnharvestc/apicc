@@ -39,6 +39,7 @@ export class CollectionRunError extends Error {
 }
 
 export interface RunnerOptions {
+  requireResolvedAddress?: boolean;
   readonlyInput?: CaseExecutionInput["readonlyInput"];
   beforeSend?: CaseExecutionDeps["beforeSend"];
   requestGate?: CaseExecutionDeps["requestGate"];
@@ -240,6 +241,7 @@ export class CollectionRunner {
             resolveProtocol: opts.resolveProtocol ?? ((request) => this.deps.registry.getProtocol(request)),
             resolveSdkProtocol: opts.resolveSdkProtocol ?? (opts.resolveProtocol ? undefined : (request) => this.deps.registry.getSdkProtocol(request)),
             beforeSend: opts.beforeSend,
+            requireResolvedAddress: opts.requireResolvedAddress,
             requestGate: opts.requestGate,
             resolveAuth: (type) => this.deps.registry.getAuth(type),
             resolveAssert: (op) => this.deps.registry.getAssert(op),

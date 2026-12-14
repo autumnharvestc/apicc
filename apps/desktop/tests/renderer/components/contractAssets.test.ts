@@ -106,6 +106,34 @@ afterEach(() => {
 });
 
 describe("Contract asset editor", () => {
+  it("blocks invalid address saves and offers an explicit query replacement", async () => {
+    const editor = await createEditor();
+    const wrapper = await mountRequestEditor(editor);
+    const path = wrapper.get('[data-testid="editor-path"]');
+    await path.setValue('/new?tag=a&tag=b');
+    await path.trigger('blur');
+    expect(wrapper.get('[data-testid="save-btn"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="request-send-slot"]').attributes('aria-disabled')).toBe("true");
+    await wrapper.get('[data-testid="address-replace"]').trigger('click');
+    const current = editor.api!.contract.request;
+    expect(current.path).toBe('/new');
+    expect(current.query.filter(item => item.kind === 'inline' && item.enabled !== false && item.name === 'tag').map(item => item.value)).toEqual(['a','b']);
+    expect(current.query.some(item => item.kind !== 'inline' && item.value === '42')).toBe(true);
+    await path.setValue('/bad/../path');
+    await expect(editor.save()).rejects.toThrow("request-address");
+  });
+  it("serializes duplicate clicks without discarding in-flight edits", async () => {
+    const editor = await createEditor();
+    const wrapper = await mountRequestEditor(editor);
+    let resolve!: () => void;
+    const gate = new Promise<void>(done => { resolve = done; });
+    const handler = vi.spyOn(editor, "save").mockImplementation(async () => { await gate; return editor.api; });
+    const button = wrapper.get('[data-testid="save-btn"]');
+    await button.trigger('click');
+    await button.trigger('click');
+    resolve(); await flushPromises();
+    expect(handler).toHaveBeenCalledOnce();
+  });
   it("R7 restores the saved absence of a parameter value after typing and clearing", async () => {
     const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-r7-parameter-baseline-${randomUUID()}`));
     const imported = await current.api.apiGet(current.apiLocator);

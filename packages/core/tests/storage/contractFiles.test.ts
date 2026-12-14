@@ -57,6 +57,29 @@ function fixtureWorkspace(): ContractWorkspace {
   return ContractWorkspaceSchema.parse(workspaceFixture());
 }
 
+it("reopens draft requests with repeated values but still diagnoses conflicting query definitions", async () => {
+  const workspace = fixtureWorkspace();
+  const contract = workspace.groups[0]!.projects[0]!.collections[0]!.apis[0]!.contract;
+  contract.metadata.status = "draft";
+  contract.request.query = ["one", "", "two"].map((value) => ({
+    kind: "inline", id: crypto.randomUUID(), name: "tag", value,
+    enabled: true, required: false, description: "", schema: { kind: "scalar", type: "string" },
+  }));
+  const saveAndLoad = async () => {
+    const root = await temporaryRoot();
+    await save(root, encodeContractWorkspace(workspace));
+    return fileStorage.load(root);
+  };
+  const loaded = await saveAndLoad();
+  expect(loaded.problems).toEqual([]);
+  expect(loaded.workspace.groups[0]!.projects[0]!.collections[0]!.apis[0]!.contract.request.query).toEqual(contract.request.query);
+  const last = contract.request.query[2]!;
+  if (last.kind === "inline") last.schema = { kind: "scalar", type: "integer" };
+  expect((await saveAndLoad()).problems).toContainEqual(expect.objectContaining({
+    message: expect.stringContaining("ASSET_PARAMETER_NAME_DUPLICATE at contract.request.query[2].name"),
+  }));
+});
+
 it("round-trips default module UUIDs through the unchanged strict files with no name dependency", async () => {
   const workspace = fixtureWorkspace();
   const project = workspace.groups[0]!.projects[0]!;

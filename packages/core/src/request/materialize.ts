@@ -2,11 +2,14 @@ import type { DeepReadonly, ProjectAssetContextReadView } from "../assets/contex
 import type { ApiContract, ApiRequest, AuthBinding, HttpMethod, InlineAuthBinding, SecretRef } from "../contract/model.js";
 import type { CredentialBindings } from "../credentials/types.js";
 import type { KeyValuePair, ProjectGlobals } from "../domain/model.js";
+import { hasUrlDotSegment, renderQueryValue, resolvePathVariables, validateRequestAddress } from "./address.js";
 import { materializeBody, type RuntimeBody } from "./body.js";
 import { materializeParameters, RequestMaterializationError, type MaterializedParameter } from "./parameters.js";
 
 export interface MaterializeInputs {
   resolve(template: string): string;
+  /** Interactive request debugging must not silently send a placeholder as data. */
+  requireResolvedAddress?: boolean;
   envBaseUrl?: string;
   globals: Partial<ProjectGlobals>;
   credentials: CredentialBindings;
@@ -46,17 +49,25 @@ export function materializeRequest(
   }
 
   const request = effectiveRequest;
-  const pathParams = materializeParameters(request.pathParams, "path", context, inputs.resolve);
-  const path = materializePath(request.path, pathParams, inputs.resolve);
-  const requestBaseUrl = inputs.resolve(request.baseUrl);
+  const resolveAddress = (template: string): string => {
+    const value = inputs.resolve(template);
+    if (inputs.requireResolvedAddress && value.includes("{{")) {
+      throw new RequestMaterializationError("REQUEST_ADDRESS_UNRESOLVED", "The request address contains an unresolved variable.");
+    }
+    return value;
+  };
+  const resolveQuery = (value: string) => renderQueryValue(value, resolveAddress, part => part);
+  const pathParams = materializeParameters(request.pathParams, "path", context, resolveAddress);
+  const path = materializePath(request.path, pathParams, resolveAddress);
+  const requestBaseUrl = resolveAddress(request.baseUrl);
   const baseUrl = requestBaseUrl !== ""
     ? requestBaseUrl
-    : inputs.envBaseUrl === undefined ? requestBaseUrl : inputs.resolve(inputs.envBaseUrl);
+    : inputs.envBaseUrl === undefined ? requestBaseUrl : resolveAddress(inputs.envBaseUrl);
   const url = joinRequestUrl(baseUrl, path, request.protocol);
-  const queryParams = materializeParameters(request.query, "query", context, inputs.resolve);
+  const queryParams = materializeParameters(request.query, "query", context, resolveQuery);
   const headerParams = materializeParameters(request.headers, "header", context, inputs.resolve);
   const cookieParams = materializeParameters(request.cookies, "cookie", context, inputs.resolve);
-  const query = mergeQuery(queryParams, inputs.globals.query ?? [], inputs.resolve);
+  const query = mergeQuery(queryParams, inputs.globals.query ?? [], resolveQuery);
   const { headers, explicitCookieHeader } = mergeHeaders(headerParams, inputs.globals.headers ?? [], inputs.resolve);
   let cookieHeaderMode: MaterializedCommon["cookieHeaderMode"];
   if (explicitCookieHeader !== undefined) {
@@ -91,7 +102,7 @@ export function materializeRequest(
 }
 
 function materializePath(pathTemplate: string, parameters: MaterializedParameter[], resolve: (template: string) => string): string {
-  let path = resolve(pathTemplate);
+  let path = resolvePathVariables(pathTemplate, resolve);
   for (const parameter of parameters) {
     const token = `{${parameter.name}}`;
     const hasValue = parameter.enabled && parameter.value.length > 0;
@@ -104,37 +115,21 @@ function materializePath(pathTemplate: string, parameters: MaterializedParameter
 }
 
 function joinRequestUrl(baseUrl: string, path: string, protocol: ApiRequest["protocol"]): string {
-  if (path.startsWith("//") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(path) || path.includes("?") || path.includes("#") || path.includes("\\")) {
-    throw new RequestMaterializationError("REQUEST_URL_INVALID", "The request path must be a relative path without query or fragment.");
-  }
   if (hasUrlDotSegment(path)) {
     throw new RequestMaterializationError("REQUEST_PATH_DOT_SEGMENT", "The request path contains a segment that URL normalization would remove.");
   }
-
+  if (!baseUrl || validateRequestAddress({ baseUrl, path, protocol })) {
+    throw new RequestMaterializationError("REQUEST_URL_INVALID", "The request address is invalid for this protocol.");
+  }
   let base: URL;
-  try {
-    base = new URL(baseUrl);
-  } catch {
-    throw new RequestMaterializationError("REQUEST_URL_INVALID", "The request base URL is invalid.");
-  }
-  const allowedProtocols = protocol === "websocket" ? ["ws:", "wss:"] : ["http:", "https:"];
-  if (!allowedProtocols.includes(base.protocol) || base.search !== "" || base.hash !== "" || /[?#]/.test(baseUrl)) {
-    throw new RequestMaterializationError("REQUEST_URL_INVALID", "The request base URL is invalid for this protocol.");
-  }
+  try { base = new URL(baseUrl); }
+  catch { throw new RequestMaterializationError("REQUEST_URL_INVALID", "The request base URL is invalid."); }
   if (path === "") return base.href;
 
   const relativePath = path.replace(/^\/+/, "");
   const basePath = base.pathname.replace(/\/+$/, "");
   base.pathname = `${basePath}/${relativePath}`;
   return base.href;
-}
-
-function hasUrlDotSegment(path: string): boolean {
-  if (/[\u0009\u000A\u000D]/.test(path)) return true;
-  return path.split("/").some((segment) => {
-    const dotSequence = segment.replace(/%2e/gi, ".");
-    return dotSequence === "." || dotSequence === "..";
-  });
 }
 
 function mergeQuery(parameters: MaterializedParameter[], globals: readonly KeyValuePair[], resolve: (template: string) => string): KeyValuePair[] {

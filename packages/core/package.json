@@ -35,6 +35,10 @@
       "types": "./dist/assets/context.d.ts",
       "default": "./dist/assets/context.js"
     },
+    "./request/address": {
+      "types": "./dist/request/address.d.ts",
+      "default": "./dist/request/address.js"
+    },
     "./design/document": {
       "types": "./dist/design/document.d.ts",
       "default": "./dist/design/document.js"

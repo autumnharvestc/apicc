@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
 
 import { createProjectAssetContext } from "../../src/assets/context.js";
@@ -10,8 +11,12 @@ import type {
 } from "../../src/contract/model.js";
 import type { CredentialBindings } from "../../src/credentials/types.js";
 import type { ProjectGlobals } from "../../src/domain/model.js";
+import { createHttpClient } from "../../src/http/client.js";
+import { executableUrl } from "../../src/http/url.js";
+import { parseRequestAddress } from "../../src/request/address.js";
 import { materializeRequest } from "../../src/request/materialize.js";
 import { resolveRequestSettings } from "../../src/request/settings.js";
+import { createVariableResolver } from "../../src/variables/resolver.js";
 
 const contractId = "00000000-0000-4000-8000-000000000101";
 const parameterComponentId = "00000000-0000-4000-8000-000000000102";
@@ -120,6 +125,42 @@ describe("materializeRequest", () => {
     expect(contract.request.path).toBe("/default");
   });
 
+  it("keeps contract query names unique at publication but sends repeated values in order", async () => {
+    const received: string[] = [];
+    const server = createServer((req, res) => {
+      received.push(req.url!);
+      res.end("ok");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const client = createHttpClient();
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing test server address.");
+      const row = (name: string, value: string, enabled = true) => ({
+        kind: "inline" as const, id: crypto.randomUUID(), name, value, enabled,
+        schema: parameterSchema, required: false, description: "",
+      });
+      const contract = contractFor(httpRequest({
+        baseUrl: `http://127.0.0.1:${address.port}`, path: "/echo",
+        query: [row("tag", "a"), row("blank", ""), row("tag", "ignored", false), row("tag", "b+c"), row("off", "", false)],
+      }));
+      const context = contextFor(contract);
+      expect(context.checkGate("publish", contract.id).diagnostics).toContainEqual(expect.objectContaining({
+        code: "ASSET_PARAMETER_NAME_DUPLICATE", path: "contract.request.query[3].name",
+      }));
+      expect(context.checkGate("execution", contract.id)).toEqual({ ok: true, diagnostics: [] });
+      const request = materializeRequest(contract, context, inputs({ globals: { query: [
+        { key: "tag", value: "shadowed", enabled: true }, { key: "off", value: "shadowed", enabled: true },
+        { key: "global", value: "keep", enabled: true },
+      ] } }));
+      await client.execute(request, { connectTimeoutMs: 2000, totalTimeoutMs: 3000 });
+      expect(received).toEqual(["/echo?global=keep&tag=a&blank=&tag=b%2Bc"]);
+    } finally {
+      await client.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("blocks materialization when the selected request contains duplicate header names", () => {
     const contract = contractFor(httpRequest());
     const selectedRequest = httpRequest({ headers: [
@@ -183,6 +224,37 @@ describe("materializeRequest", () => {
       pathParams: [{ kind: "inline", id: parameterBindingId, name: "userId", schema: { ...parameterSchema, default: "default", examples: ["example"] }, required: true, enabled: true, description: "" }],
     });
     expect(() => materialize(noValue)).toThrow(expect.objectContaining({ code: "REQUEST_PATH_PARAMETER_MISSING" }));
+  });
+
+  it("resolves a pasted variable in both positions without activating encoded literal braces", () => {
+    const parsed = parseRequestAddress("{{origin}}/echo/{{item}}/%2F/%23/%7B%7Bitem%7D%7D?q={{item}}&literal=%7B%7Bitem%7D%7D&plus=%2B", "http", "full");
+    if (!parsed.ok) throw new Error(parsed.error);
+    const contract = contractFor(httpRequest({ baseUrl: parsed.baseUrl, path: parsed.path, query: parsed.query }));
+    const resolver = createVariableResolver({ layers: [{ origin: "https://test.local", item: "中 /?#&%2F" }] });
+    const request = materializeRequest(contract, contextFor(contract), { ...inputs(), resolve: resolver.resolve });
+    expect(executableUrl(request)).toBe("https://test.local/echo/%E4%B8%AD%20%2F%3F%23%26%252F/%2F/%23/%7B%7Bitem%7D%7D?q=%E4%B8%AD%20%2F%3F%23%26%252F&literal=%7B%7Bitem%7D%7D&plus=%2B");
+  });
+
+  it.each([
+    { baseUrl: "https://{{missing}}.test" },
+    { path: "/echo/{{missing}}" },
+    { path: "/echo/{id}", pathParams: [{ kind: "inline" as const, id: parameterBindingId, name: "id", schema: parameterSchema, required: true, enabled: true, description: "", value: "{{missing}}" }] },
+    { query: [{ kind: "inline" as const, id: parameterBindingId, name: "term", schema: parameterSchema, required: false, enabled: true, description: "", value: "left-{{missing}}" }] },
+  ])("rejects unresolved debug address variables before sending %j", (fields) => {
+    const contract = contractFor(httpRequest(fields));
+    expect(() => materializeRequest(contract, contextFor(contract), { ...inputs(), requireResolvedAddress: true }))
+      .toThrow(expect.objectContaining({ code: "REQUEST_ADDRESS_UNRESOLVED" }));
+  });
+
+  it("retains unresolved variables for existing non-debug callers", () => {
+    const result = materialize(httpRequest({ path: "/{{optional}}" }));
+    expect(result.url).toBe("https://example.test/v1/%7B%7Boptional%7D%7D");
+  });
+
+  it("does not normalize an invalid base, even when introduced by variable resolution", () => {
+    for (const host of ["user@host.test", "host.test/%2e%2E", "host.test\\other"]) {
+      expect(() => materialize(httpRequest({ baseUrl: "https://{{host}}" }), { variables: { host } })).toThrow();
+    }
   });
 
   it.each(["./users", "../users", "%2e/users", "%2E/users", ".%2e/users", "%2e./users", "%2e%2e/users", "%2E%2E/users"])(

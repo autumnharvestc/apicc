@@ -157,6 +157,20 @@ describe("Core debug service", () => {
     expect(plan.snapshot.project.collections[0]!.apis).toHaveLength(1);
   });
 
+  it.each(["request", "free"] as const)("blocks unresolved %s addresses before transport", async mode => {
+    hits = [];
+    const project = createContractExecutionProject(baseUrl);
+    const fields = { request: requestAt("/echo/{{unknown}}"), parameters: {}, fields: [] };
+    const plan = prepareDebugExecution(createProjectSnapshot(project), mode === "request"
+      ? { mode, locator: ids, ...fields }
+      : { mode, project: { workspaceId: ids.workspaceId, groupId: ids.groupId, projectId: ids.projectId }, draftId: crypto.randomUUID(), ...fields });
+    const result = await runDebugExecution(plan, {
+      snapshot: plan.snapshot, credentialBindings: { versions: {}, resolve: () => { throw new Error("Unexpected credential"); } },
+    }, { registry: createDefaultRegistry() });
+    expect(result.outcomes[0]).toMatchObject({ failureKind: "config", error: "The request address contains an unresolved variable." });
+    expect(hits).toEqual([]);
+  });
+
   it("runs a free request with project context and no module headers, operations, variables, or base URL mapping", async () => {
     hits = [];
     observedDebugHeaders = [];
