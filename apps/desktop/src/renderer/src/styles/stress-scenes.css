@@ -1,0 +1,81 @@
+button,
+input,
+select {
+  box-sizing: border-box;
+  font: inherit;
+  min-height: 30px;
+  min-width: 0;
+  background: var(--control-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+input,
+select {
+  width: 100%;
+}
+button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover:enabled {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+button.primary,
+.switcher button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+button.primary:hover:enabled {
+  background: var(--accent-hover);
+  color: var(--on-accent);
+}
+.switcher {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.switcher button {
+  flex: 1;
+  border-radius: 0;
+  margin-inline-start: -1px;
+}
+.switcher button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+.switcher button:last-child {
+  border-radius: 0 6px 6px 0;
+}
+[role="alert"] {
+  color: var(--fail);
+  margin: 4px 0;
+}
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+}
+.kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-weak);
+  color: var(--accent);
+  border-radius: 5px;
+  font-size: 12px;
+  min-width: 42px;
+  white-space: nowrap;
+  line-height: 18px;
+  padding: 0 4px;
+}

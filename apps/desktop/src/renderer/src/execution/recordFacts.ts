@@ -1,7 +1,7 @@
 import type { ContractCollection, ContractFolder, ContractProject, DebugInvocation, DebugResult } from "@apicc/core";
 import { z } from "zod";
 import type { FullOnlineJob, OnlineLocalResult, OnlineProjectView, OnlineReport } from "../../../shared/online/execution.js";
-import { toStressTrial } from "../../../shared/stressTrial.js";
+import { matchesStressTrial } from "../../../shared/stressTrial.js";
 import { apiLocatorKey, sameProjectLocator } from "../wf/wfBindings.js";
 
 type Output = OnlineLocalResult["output"];
@@ -31,7 +31,7 @@ function targetFacts(task: FullOnlineJob["task"], project?: ContractProject, out
   }
   if (target.kind === "stress") {
     const submitted = JSON.stringify(target.plan);
-    const plans = project?.stressPlans?.filter(item => JSON.stringify(trial ? toStressTrial(item.plan) : item.plan) === submitted);
+    const plans = project?.stressPlans?.filter(item => trial ? matchesStressTrial(target.plan, item.plan) : JSON.stringify(item.plan) === submitted);
     return { name: plans?.length === 1 ? plans[0]?.name : undefined };
   }
   return debugTargetFacts(target.invocation, task.scope, project, output);

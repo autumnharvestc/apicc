@@ -8,6 +8,17 @@ function gcd(a: number, b: number): number {
 }
 const cycles = new WeakMap<Weights, number[]>();
 
+/** VU IDs are assigned once by the coordinator. The same allocation survives worker interleaving. */
+export function stressVuOwner(counts: readonly number[], vuId: string): number {
+  let ordinal = Number(vuId);
+  if (!Number.isSafeInteger(ordinal) || ordinal < 1 || String(ordinal) !== vuId) throw new Error("Invalid stress VU ID");
+  for (const [index, count] of counts.entries()) {
+    if (ordinal <= count) return index;
+    ordinal -= count;
+  }
+  throw new Error("Stress VU outside scenario capacity");
+}
+
 /** Smooth weighted round robin. One bounded cycle per immutable plan. The
  * coordinator and workers use the same global launch ID, even out of order. */
 export function stressScenarioIndex(scenarios: Weights, iterationId: string, partition?: { readonly index: number; readonly count: number }): number {

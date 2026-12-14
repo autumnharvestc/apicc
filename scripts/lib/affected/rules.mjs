@@ -12,6 +12,9 @@ const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
   { ...rule('跨端报告样例', /core\/tests\/(?:helpers\/stressReport|collaboration\/fixtures)\.ts|collaboration-runtime-fixtures\.json|core\/src\/stress\/(?:reportV2|model)\.ts|collaboration-runtime\/(?:tests\/parity\.test|src\/protocol)\.ts/,
     runtime('parity'), java('collaboration/runtime/CollaborationRuntimeClient')), includeTest: true },
+  rule('场景负载、试跑子集与跨端准入', /Stress(?:Scenario|Scene|Schedule|Timeline|ReviewScope|LocalPreview|Deadline|Trial|PlanValidation|Batch)|scenarioLoad|core\/src\/stress\/(?:loadWindows|plan|reportV2)\.ts/i,
+    panel('stressIndependent'), panel('OnlineStressTrust'), panel('stressPreflight'), execution('stress'),
+    core('stress/independentScenarios'), java('execution/StressScenarioAdmission')),
   rule('压测迁移与授权', /stress(?:plan)?transfer|stressplans|stresspanel|stresspreflight|stressdraft/i,
     panel('stressTransfer'), panel('OnlineStressTrust'), panel('OnlineStressPanel'), desktop('main/stressPlans'), panel('stressPreflight')),
   rule('压测目标预检、准备取消与后台任务', /^(?:apps\/desktop\/src\/main\/stress(?:Preflight|Controller)|packages\/core\/src\/stress\/safety)\.ts$/,

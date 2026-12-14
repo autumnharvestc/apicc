@@ -4,7 +4,7 @@ import { StressPlanSchema } from "@apicc/core/schema";
 import type { StressChoice } from "./stressTargets.js";
 
 export const transferLimit = 1024 * 1024;
-type Reference = { target: StressTarget; role?: StressLifecycleRole; scenario?: { name: string; weight: number } };
+type Reference = { target: StressTarget; role?: StressLifecycleRole; scenario?: NonNullable<StressPlan["scenarios"]>[number] };
 export function references(plan: StressPlan): Reference[] {
   const rows: Reference[] = plan.scenarios?.map(scenario => ({ target: scenario.target, scenario })) ?? [{ target: plan.target }];
   for (const role of ["setup", "vuSetup", "vuTeardown", "teardown"] as const) {

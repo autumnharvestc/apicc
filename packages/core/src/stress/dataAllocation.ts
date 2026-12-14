@@ -4,7 +4,7 @@ import { readPreparedCaseData } from "../testing/data.js";
 import type { CompiledStressPlan, CompiledStressTarget } from "./execution.js";
 import type { StressPlan } from "./plan.js";
 import type { StressLoadSummary } from "./reportV2.js";
-import { stressScenarioIndex } from "./scenarios.js";
+import { stressScenarioIndex, stressVuOwner } from "./scenarios.js";
 
 /** Fail before dispatch. A workflow's node selection is independent of the case row allocator. */
 export function checkAllocationTargets(snapshot: ProjectSnapshot, plan: StressPlan, targets: readonly CompiledStressTarget[]) {
@@ -64,7 +64,7 @@ export function bindAllocation(compiled: CompiledStressPlan, snapshot: ProjectSn
   if (!rows.length || sources.length !== (plan.scenarios?.length ?? 1))
     throw new Error("Stress data allocation does not match the case selection");
   return Object.freeze({ ...plan.dataAllocation, stride, offset, sources: Object.freeze(sources), rows: Object.freeze(rows),
-    scenarios: plan.scenarios, partition: plan.partition });
+    scenarioVuCounts: compiled.metricPlan.scenarioVuCounts, scenarios: plan.scenarios, partition: plan.partition });
 }
 
 export type BoundAllocation = NonNullable<ReturnType<typeof bindAllocation>>;
@@ -78,7 +78,8 @@ export function createRowAllocator(binding: BoundAllocation) {
   return {
     summary,
     claim(vuId: string, iterationId: string, warmup: boolean): number | null | undefined {
-      const index = scenarios ? stressScenarioIndex(scenarios, iterationId, binding.partition) : 0;
+      const index = binding.scenarioVuCounts ? stressVuOwner(binding.scenarioVuCounts, vuId)
+        : scenarios ? stressScenarioIndex(scenarios, iterationId, binding.partition) : 0;
       const source = sources[index];
       if (source === null) return undefined; // Workflow nodes retain their own row selection.
       if (source === undefined) throw new Error("Stress data allocation source missing");

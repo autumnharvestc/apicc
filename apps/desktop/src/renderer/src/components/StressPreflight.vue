@@ -16,8 +16,8 @@ const props = defineProps<{
 defineEmits<{ check: []; trialRun: [] }>();
 const { locale } = useI18n();
 const trialHint = computed(() => zh.value
-  ? "试跑按 1 VU、1 次迭代执行，含准备和清理，可能发送多个请求。"
-  : "A trial runs one iteration with one VU, including setup and cleanup. It may send multiple requests.");
+  ? "试跑按 1 VU、每个所选场景 1 次迭代执行，含准备和清理，可能发送多个请求。"
+  : "A trial runs one iteration per selected scenario with one VU, including setup and cleanup. It may send multiple requests.");
 const zh = computed(() => locale.value.startsWith("zh"));
 const reasons = {
   environment: ["环境不存在或不可用", "Environment missing or unavailable"],
@@ -44,10 +44,10 @@ function workflowName(id: string) { return props.workflows?.find(item => item.id
       <button type="button" data-testid="stress-preflight" :disabled="checking || disabled" @click="$emit('check')">
         {{ checking ? (zh ? '预检中…' : 'Checking…') : (zh ? '无网络预检' : 'Offline check') }}
       </button>
-      <button v-if="!checkOnly" type="button" data-testid="stress-trial" :title="trialHint" :aria-description="trialHint" :disabled="checking || disabled" @click="$emit('trialRun')">{{ zh ? '单次试跑' : 'Run once' }}</button>
+      <button v-if="!checkOnly" type="button" data-testid="stress-trial" :title="trialHint" :aria-description="trialHint" :disabled="checking || disabled" @click="$emit('trialRun')">{{ zh ? '试跑' : 'Trial' }}</button>
     </template>
     <span v-if="pending" class="hint">{{ trialHint }}</span>
-    <span v-if="trialDrainOverride" class="hint">{{ zh ? "单次试跑允许 30 秒排空，正式计划仍为 0 秒。" : "A trial allows 30 s to drain. The saved plan keeps 0 s." }}</span>
+    <span v-if="trialDrainOverride && pending" class="hint">{{ zh ? "单次试跑允许 30 秒排空，正式计划仍为 0 秒。" : "A trial allows 30 s to drain. The saved plan keeps 0 s." }}</span>
     <div v-if="result && !pending" class="result" data-testid="stress-preflight-result" role="status">
       <strong v-if="trial">{{ zh ? '试跑 · ' : 'Trial · ' }}</strong>
       <template v-if="result.ok">

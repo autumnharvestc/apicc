@@ -4329,6 +4329,10 @@ describe("App 测试模块装配（M9-D）", () => {
       const start = '[data-testid="stress-plan-start"]';
       await vi.waitFor(() => expect(wrapper.get(start).attributes('disabled')).toBeUndefined());
       await wrapper.get(start).trigger('click');
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="stress-review-approve"]').exists()).toBe(true));
+      expect(finish).toBeUndefined();
+      await wrapper.get('[data-testid="stress-review-approve"]').setValue(true);
+      await wrapper.get('[data-testid="stress-review-submit"]').trigger("click");
       await vi.waitFor(() => expect(finish).toBeDefined());
       await wrapper.get('.home-tab').trigger('click');
       await flushPromises();
@@ -4404,6 +4408,9 @@ describe("App 测试模块装配（M9-D）", () => {
       expect(stress.form.caseId).toBe(caseId);
       // 压测跑一轮出报告，返回用例再进入保留（store 会话不随视图切换清空）
       await wrapper.find('[data-testid="stress-plan-start"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="stress-review-approve"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="stress-review-approve"]').setValue(true);
+      await wrapper.get('[data-testid="stress-review-submit"]').trigger("click");
       await flushPromises();
       expect(wrapper.find('[data-testid="stress-report"]').exists()).toBe(true);
       await wrapper.find('[data-testid="test-back-to-cases"]').trigger("click");

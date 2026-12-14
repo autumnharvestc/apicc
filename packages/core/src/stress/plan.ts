@@ -29,13 +29,25 @@ export const StressStopPolicySchema = z.object({
   maxFailureRate: rateLimit.optional(), maxP95Ms: z.number().finite().positive().max(604800000).optional(),
   maxDropRate: rateLimit.optional(), maxCpuPercent: z.number().finite().positive().max(10000).optional(),
 }).strict();
+const termination = z.object({ durationMs: duration.optional(), maxIterations: count.optional() }).strict();
+export const StressScenarioScheduleSchema = z.object({
+  load: StressLoadSchema, delayMs: z.number().int().min(0).max(604800000), maxVus: count.max(1000), termination,
+}).strict();
+export type StressScenarioSchedule = z.infer<typeof StressScenarioScheduleSchema>;
+
+export function stressScheduleDurationMs(schedule: DeepReadonly<Pick<StressScenarioSchedule, "load" | "termination">>): number | null {
+  return schedule.load.kind === "stages" ? schedule.load.stages.reduce((sum, stage) => sum + stage.durationMs, 0)
+    : schedule.termination.durationMs ?? null;
+}
+
 export const StressPlanWireSchema = z.object({
   formatVersion: z.literal(1), target: StressTargetSchema, load: StressLoadSchema,
-  scenarios: z.array(z.object({ name: name.max(80), weight: count.max(100), target: StressTargetSchema }).strict()).min(2).max(16).optional(),
+  scenarios: z.array(z.object({ name: name.max(80), weight: count.max(100), target: StressTargetSchema,
+    schedule: StressScenarioScheduleSchema.optional() }).strict()).min(1).max(16).optional(),
   /** Derived at dispatch, never persisted as an editable plan. */
   partition: z.object({ id: z.string().uuid(), index: z.number().int().min(0).max(7), count: count.min(2).max(8) }).strict().optional(),
   maxVus: count.max(1000).default(1),
-  termination: z.object({ durationMs: duration.optional(), maxIterations: count.optional() }).strict().default({}),
+  termination: termination.default({}),
   warmupMs: boundedDelay.default(0), thinkTimeMs: boundedDelay.default(0), pacingMs: boundedDelay.default(0),
   gracefulStopMs: z.number().int().min(0).max(300000).default(30000),
   maxRequestConcurrency: count.max(1000).optional(), maxRps: z.number().finite().positive().optional(),
@@ -48,7 +60,7 @@ export const StressPlanWireSchema = z.object({
 }).strict();
 export const StressPlanSchema = StressPlanWireSchema.superRefine((plan, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
-  const load = plan.load;
+  const independent = plan.scenarios?.some(s => s.schedule !== undefined);
   if (plan.dataAllocation) {
     if (plan.dataPolicy !== undefined) issue(["dataAllocation"], "Choose either data allocation or the legacy data policy");
     if (!(plan.scenarios ?? [plan]).some(item => item.target.kind === "case"))
@@ -56,6 +68,25 @@ export const StressPlanSchema = StressPlanWireSchema.superRefine((plan, ctx) => 
   }
   if (plan.scenarios) {
     const scenarios = plan.scenarios;
+    if (independent) {
+      if (plan.partition) issue(["partition"], "Independent scenarios cannot be partitioned across machines");
+      let total = 0, latest: number | null = 0, plannedSlots = 0;
+      for (const [i, scenario] of scenarios.entries()) {
+        const schedule = scenario.schedule;
+        if (!schedule || scenario.weight !== 1) issue(["scenarios", i], "Independent scenarios require a schedule and weight 1 for every target");
+        if (!schedule) continue;
+        total += schedule.maxVus;
+        plannedSlots += validateLoad(schedule, (path, message) => issue(["scenarios", i, "schedule", ...path], message));
+        const span = stressScheduleDurationMs(schedule);
+        if (span !== null && span + schedule.delayMs > 604800000) issue(["scenarios", i, "schedule"], "Delayed load exceeds seven days");
+        latest = latest === null || span === null ? null : Math.max(latest, schedule.delayMs + span);
+      }
+      if (plannedSlots > Number.MAX_SAFE_INTEGER) issue(["scenarios"], "Total slot count exceeds safe integer capacity");
+      if (total !== plan.maxVus || plan.load.kind !== "constant-vus" || plan.load.vus !== total)
+        issue(["maxVus"], "Independent VU capacity must equal the sum of scenario capacities");
+      if (plan.termination.maxIterations !== undefined || (plan.termination.durationMs ?? null) !== latest)
+        issue(["termination"], "Independent duration must equal the latest scheduled end, or be omitted for unbounded duration");
+    } else if (scenarios.length < 2) issue(["scenarios"], "Weighted plans require at least two scenarios");
     if (scenarios.some(s => s.name.trim() !== s.name) || new Set(scenarios.map(s => s.name)).size !== scenarios.length)
       issue(["scenarios"], "Scenario names must be trimmed and unique");
     if (!scenarios[0] || !sameStressTarget(plan.target, scenarios[0].target))
@@ -70,8 +101,16 @@ export const StressPlanSchema = StressPlanWireSchema.superRefine((plan, ctx) => 
   const policy = plan.stopPolicy;
   if (policy && [policy.maxFailureRate, policy.maxP95Ms, policy.maxDropRate, policy.maxCpuPercent].every(v => v === undefined))
     issue(["stopPolicy"], "Choose at least one automatic stop rule");
-  if (policy?.maxDropRate !== undefined && (load.kind === "constant-vus" || (load.kind === "stages" && load.executor === "vus")))
+  const loads = independent ? plan.scenarios!.map(s => s.schedule?.load) : [plan.load];
+  if (policy?.maxDropRate !== undefined && !loads.some(load => load?.kind === "constant-arrival" || load?.kind === "stages" && load.executor === "arrival"))
     issue(["stopPolicy", "maxDropRate"], "Dropped slots apply only to arrival loads");
+  if (!independent) validateLoad(plan, issue);
+  if (plan.dataPolicy !== undefined && plan.dataPolicy !== (plan.target.kind === "case" ? "vu-round-robin" : "node-selection")) issue(["dataPolicy"], "Data policy must match the target kind");
+}).meta({ apiccJsonWireSchema: StressPlanWireSchema });
+
+function validateLoad(plan: Omit<StressScenarioSchedule, "delayMs">, issue: (path: (string | number)[], message: string) => void) {
+  const load = plan.load;
+  let slots = 0;
   if (load.kind === "stages") {
     if (plan.termination.durationMs !== undefined) issue(["termination", "durationMs"], "Stage durations are the only duration source");
     if (load.stages.reduce((sum, stage) => sum + stage.durationMs, 0) > 604800000) issue(["load", "stages"], "Measurement duration exceeds seven days");
@@ -80,7 +119,7 @@ export const StressPlanSchema = StressPlanWireSchema.superRefine((plan, ctx) => 
     const targets = [load.startTarget, ...load.stages.map((stage) => stage.target)];
     if (load.executor === "vus" && targets.some((value) => !Number.isSafeInteger(value) || value > plan.maxVus)) issue(["load"], "VU targets must be integers within maxVus");
     if (load.executor === "arrival") {
-      let previous = load.startTarget; let slots = 0;
+      let previous = load.startTarget;
       for (const stage of load.stages) { slots += (previous / 2 + stage.target / 2) * (stage.durationMs / 1000); previous = stage.target; }
       if (!Number.isFinite(slots) || slots > Number.MAX_SAFE_INTEGER) issue(["load"], "Arrival slot integral exceeds safe integer capacity");
     }
@@ -89,12 +128,12 @@ export const StressPlanSchema = StressPlanWireSchema.superRefine((plan, ctx) => 
     if (load.kind === "constant-vus" && load.vus > plan.maxVus) issue(["load", "vus"], "VU target exceeds maxVus");
     if (load.kind === "constant-arrival") {
       if (plan.termination.durationMs === undefined) issue(["termination", "durationMs"], "Arrival load requires durationMs");
-      const slots = load.rate * ((plan.termination.durationMs ?? 0) / 1000);
+      slots = load.rate * ((plan.termination.durationMs ?? 0) / 1000);
       if (!Number.isFinite(slots) || slots > Number.MAX_SAFE_INTEGER) issue(["load", "rate"], "Arrival slot integral exceeds safe integer capacity");
     }
   }
-  if (plan.dataPolicy !== undefined && plan.dataPolicy !== (plan.target.kind === "case" ? "vu-round-robin" : "node-selection")) issue(["dataPolicy"], "Data policy must match the target kind");
-}).meta({ apiccJsonWireSchema: StressPlanWireSchema });
+  return plan.termination.maxIterations ?? Math.ceil(slots);
+}
 export const SavedStressPlanSchema = z.object({ formatVersion: z.literal(1), id: name, name,
   updatedAt: z.number().finite().nonnegative(), plan: StressPlanSchema.refine(plan => !plan.partition, { message: "Execution partitions cannot be saved", path: ["partition"] }) }).strict();
 export type StressPlan = z.infer<typeof StressPlanSchema>;
@@ -114,6 +153,8 @@ export const StressMetricBudgetsSchema = z.object({
     && (value.workflowMetadataBytes === undefined || value.workflowMetadataBytes <= value.reportBytes), "Invalid stress evidence budget hierarchy"),
 }).strict();
 export interface StressMetricPlan {
+  /** Disjoint, contiguous VU ranges for independent scenarios. Workers need no load curve. */
+  readonly scenarioVuCounts?: readonly number[];
   readonly partition?: { readonly count: number; readonly index: number };
   readonly stableEndpointKeys?: readonly string[];
   readonly scenarios?: readonly { readonly name: string; readonly weight: number }[];
@@ -126,6 +167,7 @@ export interface StressMetricPlan {
   readonly memory: { readonly maxNumericBytes: number };
 }
 export interface StressSchedule {
+  readonly scenarioSchedules?: readonly DeepReadonly<StressScenarioSchedule>[];
   readonly stopPolicy?: DeepReadonly<StressPlan["stopPolicy"]>;
   readonly load: DeepReadonly<StressLoad>;
   readonly durationMs: number | null; readonly maxIterations: number | null; readonly maxVus: number;

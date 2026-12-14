@@ -225,3 +225,17 @@ test('one passed Java class cannot hide a missing, stale or wholly skipped sibli
   assert.deepEqual(checkJavaReports(dir,args,0),['TwoTest','ThreeTest']);
   assert.equal(checkJavaReports(dir,args,Date.now()+5000).length,3);
 });
+
+test('independent stress loads connect the editor, execution deadline and Java admission tests', () => {
+  const scene = desktop + '/tests/renderer/components/stressIndependent.test.ts';
+  const admission = 'server/src/test/java/com/autumnharvestc/server/execution/StressScenarioAdmissionTest.java';
+  for (const file of [
+    desktop + '/src/renderer/src/components/StressSceneDrawer.vue',
+    'packages/execution/src/host/stressDeadline.ts',
+    'server/src/main/java/com/autumnharvestc/server/execution/jobs/StressPlanValidation.java',
+  ]) {
+    const report = analyze([file]);
+    for (const test of [scene, admission, 'packages/execution/tests/stress.test.ts'])
+      assert.ok(report.tests[test], file + ' should cover ' + test);
+  }
+});

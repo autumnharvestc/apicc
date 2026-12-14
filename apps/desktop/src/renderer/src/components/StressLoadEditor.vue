@@ -1,6 +1,7 @@
 <script lang="ts">
 // Uncommitted form text belongs to a single in-memory draft. Never serialize it into a plan or run.
 interface PendingLoadEdit {
+  independent: boolean;
   rows: Record<string, { key: string; value: string }[]>;
   maps: Record<string, { source: string; target: string }[]>;
   errors: Record<string, boolean>;
@@ -18,7 +19,7 @@ import type { JsonValue, StressLifecycleRole, StressPlan } from "@apicc/core";
 import { stressLoadMessages } from "./stressLoadMessages.js";
 
 const props = defineProps<{
-  plan: StressPlan; disabled: boolean; compact?: boolean; expanded?: boolean;
+  plan: StressPlan; disabled: boolean; compact?: boolean; expanded?: boolean; settings?: boolean;
   workflows: Array<{ id: string; name: string }>; envs: Array<{ id: string; name: string }>;
   newPlan?: boolean; vuLimit?: number;
 }>();
@@ -116,7 +117,11 @@ function setVus(event: Event) {
   if (automaticPool.value && props.newPlan && validVus(target) && target <= (props.vuLimit ?? 1000)) props.plan.maxVus = target;
 }
 
+// The same draft object survives a mode change, but its old shared-load controls do not.
+const independent = computed(() => !!props.plan.scenarios?.[0]?.schedule);
+let initialMode = false;
 watch(() => props.plan, plan => {
+  initialMode = independent.value;
   switching.value = undefined;
   readEnd();
   const fresh = !!props.newPlan && plan.load.kind === "constant-vus" && plan.load.vus === 1;
@@ -130,7 +135,7 @@ watch(() => props.plan, plan => {
     maps[role] = Object.entries(step && "outputs" in step ? step.outputs ?? {} : {}).map(([source, target]) => ({ source, target }));
   }
   const edit = pendingLoadEdits.get(toRaw(plan));
-  if (edit) {
+  if (edit?.independent === initialMode) {
     Object.assign(rows, edit.rows); Object.assign(maps, edit.maps); Object.assign(errors, edit.errors);
     endMode.value = edit.mode; count.value = edit.count; seconds.value = edit.seconds;
     defaultCount.value = edit.defaultCount; automaticPool.value = edit.automaticPool;
@@ -139,8 +144,12 @@ watch(() => props.plan, plan => {
   }
 }, { immediate: true });
 onBeforeUnmount(() => {
+  if (initialMode !== independent.value) {
+    pendingLoadEdits.delete(toRaw(props.plan));
+    return;
+  }
   if (unfinished.value || props.newPlan) pendingLoadEdits.set(toRaw(props.plan), {
-    rows, maps, errors, mode: endMode.value, count: count.value, seconds: seconds.value,
+    independent: initialMode, rows, maps, errors, mode: endMode.value, count: count.value, seconds: seconds.value,
     defaultCount: defaultCount.value, automaticPool: automaticPool.value, switching: switching.value,
   });
 });
@@ -154,7 +163,7 @@ const referenceValid = computed(() => {
     && roles.every(role => !lifecycle?.[role] || props.workflows.some(w => w.id === lifecycle[role]?.workflowId))
     && (!environmentId || props.envs.some(e => e.id === environmentId));
 });
-const arrivalLoad = computed(() => props.plan.load.kind === "constant-arrival" ||
+const arrivalLoad = computed(() => independent.value ? props.plan.scenarios!.some(({schedule:s})=>s?.load.kind==='constant-arrival'||(s?.load.kind==='stages'&&s.load.executor==='arrival')) : props.plan.load.kind === "constant-arrival" ||
   (props.plan.load.kind === "stages" && props.plan.load.executor === "arrival"));
 const stopRules = { maxFailureRate: .5, maxP95Ms: 2000, maxDropRate: .2, maxCpuPercent: 95 };
 type StopRule = keyof typeof stopRules;
@@ -179,7 +188,7 @@ function stopValue(key: StopRule) {
 }
 const validation = computed(() => StressPlanSchema.safeParse(props.plan));
 const unfinishedRows = computed(() => Object.values(errors).some(Boolean));
-const unfinished = computed(() => unfinishedRows.value || invalidCount.value || invalidDuration.value || !!switching.value || !validation.value.success);
+const unfinished = computed(() => unfinishedRows.value || (!independent.value && (invalidCount.value || invalidDuration.value)) || !!switching.value || !validation.value.success);
 const valid = computed(() => !unfinished.value && referenceValid.value);
 watch(unfinished, value => emit("editing-invalid", value), { immediate: true });
 watch(valid, value => emit("valid", value), { immediate: true });
@@ -322,7 +331,7 @@ function thresholdValue(key: keyof NonNullable<StressPlan["thresholds"]>) {
 
 <template>
   <fieldset class="load-editor" :disabled="disabled" data-testid="stress-load-editor">
-    <div class="basic-load">
+    <div v-if="!independent && !settings" class="basic-load">
       <label class="field">
         <span class="field-label">{{ t('stress.workbench.load') }}</span>
         <select :value="plan.load.kind" data-testid="stress-load-kind" :disabled="invalidCount || invalidDuration" @change="loadKind(($event.target as HTMLSelectElement).value)">
@@ -367,7 +376,7 @@ function thresholdValue(key: keyof NonNullable<StressPlan["thresholds"]>) {
     </div>
     <p v-for="(message,index) in messages" :key="index" class="error" role="alert">{{ message }}</p>
     <p v-if="compact && !expanded && unfinishedRows" class="error" role="alert">{{ local('incomplete') }}</p>
-    <div v-if="!invalidCount && !invalidDuration && validation.success" class="summary" data-testid="stress-load-summary" aria-live="polite">
+    <div v-if="!independent && !settings && !invalidCount && !invalidDuration && validation.success" class="summary" data-testid="stress-load-summary" aria-live="polite">
       <span>{{ summary.facts }}</span>
       <span v-if="plan.stopPolicy">{{ t("stressProtection.enabled", { n: plan.stopPolicy.consecutiveWindows, s: plan.stopPolicy.windowSeconds }) }}</span>
       <span v-for="warning in summary.warnings" :key="warning" class="warning">{{ warning }}</span>
@@ -406,7 +415,7 @@ function thresholdValue(key: keyof NonNullable<StressPlan["thresholds"]>) {
       <section class="group">
         <h4 class="group-title">{{ t('stressPresentation.concurrency') }}</h4>
         <div class="group-body">
-          <label class="field"><span class="field-label">{{ t('stress.workbench.maxVus') }}</span><input v-model.number="plan.maxVus" data-testid="stress-pool" @input="automaticPool = false" type="number" min="1" max="1000" /></label>
+          <label v-if="!independent" class="field"><span class="field-label">{{ t('stress.workbench.maxVus') }}</span><input v-model.number="plan.maxVus" data-testid="stress-pool" @input="automaticPool = false" type="number" min="1" max="1000" /></label>
           <label class="field"><span class="field-label">{{ t('stress.workbench.requestConcurrency') }}</span><input :value="plan.maxRequestConcurrency" type="number" min="1" max="1000" @input="optionalNumber('maxRequestConcurrency',$event)" /></label>
           <label class="field"><span class="field-label">{{ t('stress.maxRps') }}</span><input :value="plan.maxRps" type="number" min="0.001" step="any" @input="optionalNumber('maxRps',$event)" /></label>
           <label class="field"><span class="field-label">{{ t('stress.connectionMode') }}</span><select v-model="plan.connectionMode"><option value="pooled">{{ t('stress.pooled') }}</option><option value="fresh">{{ t('stress.fresh') }}</option></select></label>
@@ -462,12 +471,12 @@ function thresholdValue(key: keyof NonNullable<StressPlan["thresholds"]>) {
         </div>
       </section>
 
-      <section v-if="!compact || !referenceValid || plan.target.kind === 'workflow'" class="group">
+      <section v-if="!compact || !referenceValid || (!independent && plan.target.kind === 'workflow')" class="group">
         <h4 class="group-title">{{ t('stressPresentation.targetAndEnvironment') }}</h4>
         <div class="group-body">
           <label v-if="!compact" class="field"><span class="field-label">{{ t('stress.env') }}</span><select :value="plan.environmentId ?? ''" @change="plan.environmentId = ($event.target as HTMLSelectElement).value || undefined"><option value="">{{ t('stress.envNone') }}</option><option v-for="env in envs" :key="env.id" :value="env.id">{{ env.name }}</option></select></label>
           <p v-if="!referenceValid" class="error" role="alert" data-testid="stress-reference-error">{{ t('stress.workbench.missingReference') }}</p>
-          <details v-if="plan.target.kind === 'workflow'" open>
+          <details v-if="!independent && plan.target.kind === 'workflow'" open>
             <summary>{{ t('stress.workbench.targetInputs') }}</summary>
             <div class="input-row input-head"><span>{{ t('stress.workbench.key') }}</span><span>{{ t('stress.workbench.value') }}</span><span></span></div>
             <div v-for="(row,index) in rows.target" :key="index" class="input-row"><input v-model="row.key" :placeholder="t('stress.workbench.key')" @input="syncInputs('target')" /><input v-model="row.value" :placeholder="t('stress.workbench.value')" @input="syncInputs('target')" /><button type="button" class="icon-action" :title="t('common.delete')" :aria-label="t('common.delete')" @click="rows.target!.splice(index,1);syncInputs('target')">×</button></div>

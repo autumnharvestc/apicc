@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { durationLabel, endLabel, loadLabel, type Scenario } from "../execution/scenarioLoad.js";
 import { useI18n } from "vue-i18n";
 import type { SavedStressPlan, StressPlan } from "@apicc/core";
 import type { TestingEnvironment } from "../../../shared/testing.js";
@@ -14,7 +15,14 @@ const props = defineProps<{
   refresh?: () => Promise<void>;
   save: (name: string, plan: StressPlan) => Promise<void>;
 }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+function scenarioLabel(row: Scenario) {
+  const en = locale.value.startsWith("en");
+  const config = row.schedule;
+  if (!config) return row.name + " · " + msg("weight", { n: row.weight });
+  return [row.name, loadLabel(config.load, en), (en ? "Delay " : "延迟 ") + durationLabel(config.delayMs, en),
+    endLabel(config, en), msg("pool", { n: config.maxVus })].join(" · ");
+}
 const { t: msg } = useI18n({ useScope: "local", messages: stressTransferMessages });
 const picker = ref<HTMLInputElement>();
 const dialog = ref<HTMLDialogElement>();
@@ -41,7 +49,7 @@ const blocked = computed(() => props.disabled || props.dirty || busy.value || !f
 const summary = computed(() => {
   if (!file.value) return "";
   const { load, termination, dataAllocation, dataPolicy, maxVus } = file.value.plan;
-  const parts = [load.kind === "constant-vus" ? load.vus + " VU" :
+  const parts = [file.value.plan.scenarios?.[0]?.schedule ? (locale.value.startsWith("en") ? "Independent load" : "独立负载") : load.kind === "constant-vus" ? load.vus + " VU" :
     load.kind === "constant-arrival" ? msg("rate", { n: load.rate }) : msg("stageCount", { n: load.stages.length }),
     msg("pool", { n: maxVus })];
   const ms = load.kind === "stages" ? load.stages.reduce((n, stage) => n + stage.durationMs, 0) : termination.durationMs;
@@ -162,7 +170,7 @@ async function confirm() {
           </label>
         </template>
         <label v-for="(row, i) in rows" :key="i" class="reference">
-          <span>{{ row.role ? msg(row.role) : row.scenario ? row.scenario.name + " · " + msg("weight", { n: row.scenario.weight }) : msg("target") }}
+          <span>{{ row.role ? msg(row.role) : row.scenario ? scenarioLabel(row.scenario) : msg("target") }}
             · {{ file.hints[i]?.label || msg("unknown") }}</span>
           <span v-if="file.hints[i]?.omitted" class="notice">{{ msg("omitted", { n: file.hints[i]?.omitted }) }}</span>
           <select v-if="importing" v-model="selections[i]" :data-testid="'stress-transfer-target-' + i" :disabled="busy">

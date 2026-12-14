@@ -2116,7 +2116,7 @@ const localStressTargets = computed<import("./execution/stressTargets.js").Stres
   const project = selectedProjectLocator.value && workspace.findProject(selectedProjectLocator.value);
   if (!project || !testing.current || !testing.view) return [];
   return [
-    ...project.workflows.map(row => ({ label: t("stress.workbench.workflow") + " · " + row.name,
+    ...project.workflows.map(row => ({ label: (currentLocale() === "zh-CN" ? "工作流" : "Workflow") + " · " + row.name,
       target: { kind: "workflow" as const, workflowId: row.id } })),
     ...stressCaseChoices(testing.view.cases),
   ];
@@ -3016,7 +3016,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
                 :project-name="workspace.findProject(stress.planOwner.scope)?.label"
                 :targets="localStressTargets" :project-environment-id="projectEnvironmentId"
                 :catalog-ready="testing.current" :back-pane="moduleMemory.test.pane"
-                @back="testStressOpen = false" @cases="onTestPane('api-cases')"
+                @back="testStressOpen = false" @cases="onTestPane('api-cases')" @workflow="view='wf'"
                 @open-run-record="openLocalRunRecord"
                 :ai="ai"
                 class="panel-view"

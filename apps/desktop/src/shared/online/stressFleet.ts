@@ -5,7 +5,7 @@ import { resolveStressExecutionConfig, type ProjectExecutionAgents } from "@apic
 export type FleetLimits = { concurrency: number; rps: number };
 /** Order is fixed by the confirmation, never by claim order. */
 export function partitionStress(plan: StressPlan, id: string, count: number, caps: FleetLimits): StressPlan[] {
-  if (!Number.isInteger(count) || count < 2 || count > 8 || plan.partition || plan.load.kind !== "constant-vus"
+  if (!Number.isInteger(count) || count < 2 || count > 8 || plan.partition || plan.scenarios?.some(s => s.schedule) || plan.load.kind !== "constant-vus"
     || plan.lifecycle?.setup || plan.lifecycle?.teardown || plan.stopPolicy || plan.thresholds?.minRps !== undefined
     || plan.load.vus < count || plan.maxVus < count || (plan.termination.maxIterations ?? count) < count
     || !Number.isSafeInteger(caps.concurrency) || caps.concurrency < count || !Number.isFinite(caps.rps) || Math.floor(plan.maxRps ?? caps.rps) < count

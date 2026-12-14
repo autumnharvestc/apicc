@@ -43,10 +43,12 @@ export function compareStressReports(base: ReadableStressReport, candidate: Read
       warmupMs: r.plan.warmupMs, thinkTimeMs: r.plan.thinkTimeMs, pacingMs: r.plan.pacingMs, gracefulStopMs: r.plan.gracefulStopMs,
       maxRequestConcurrency: r.plan.maxRequestConcurrency ?? null, maxRps: r.plan.maxRps ?? null,
       effectiveConcurrency: r.load.maxRequestConcurrency, effectiveMaxRps: r.load.effectiveMaxRps ?? null, lifecycle: r.plan.lifecycle ?? null, thresholds: r.plan.thresholds ?? null });
-    if (stable(base.target) !== stable(candidate.target) || stable(base.plan.scenarios) !== stable(candidate.plan.scenarios)) mismatches.push("target");
+    const scenarioTargets = (r: StressReportV2) => r.plan.scenarios?.map(({ name, target, weight }) => ({ name, target, weight }));
+    const scenarioLoads = (r: StressReportV2) => r.plan.scenarios?.[0]?.schedule ? r.plan.scenarios.map(s => s.schedule) : undefined;
+    if (stable(base.target) !== stable(candidate.target) || stable(scenarioTargets(base)) !== stable(scenarioTargets(candidate))) mismatches.push("target");
     if (base.environmentId !== candidate.environmentId || (environmentKnown && base.environmentFingerprint !== candidate.environmentFingerprint))
       mismatches.push("environment");
-    if (stable(loadConfig(base)) !== stable(loadConfig(candidate))) mismatches.push("load");
+    if (stable(loadConfig(base)) !== stable(loadConfig(candidate)) || stable(scenarioLoads(base)) !== stable(scenarioLoads(candidate))) mismatches.push("load");
     if ((base.connectionMode ?? base.plan.connectionMode) !== (candidate.connectionMode ?? candidate.plan.connectionMode)) mismatches.push("connection");
     const dataConfig = (r: StressReportV2) => ({ ...r.dataIdentity, datasetIds: [...r.dataIdentity.datasetIds].sort(),
       policy: r.plan.dataPolicy, allocation: r.plan.dataAllocation, partition: r.plan.partition && [r.plan.partition.index, r.plan.partition.count] });

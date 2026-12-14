@@ -352,18 +352,22 @@ it("reviews and retries a one-worker trial without changing the saved load, life
     expect(preview.find(field("trial-drain")).exists()).toBe(false);
     expect(preview.text()).toContain("多次请求");
     expect(preview.text()).toContain("准备和清理");
-    expect(f.input("confirm-trial").text()).toContain("确认目标并试跑");
+    expect(f.input("confirm-trial").text()).toContain("开始试跑");
     f.i18n.global.locale.value = "en"; await flushPromises();
     expect(preview.text()).toContain("1 VU · 1 iteration · 1 worker");
     expect(preview.findAll(".limits span").map(item => item.text())).toContain("Request concurrency ≤ 1 request");
     expect(preview.text()).toContain("setup and cleanup");
     await f.input("origins").setValue(origin);
     expect(f.calls).toHaveLength(0);
+    expect(f.input("confirm-trial").attributes("disabled")).toBeDefined();
+    await f.click("confirm");
     await f.click("confirm-trial");
     expect(f.store.stressConfirmedOrigins).toEqual([]);
     expect(f.store.submissions[0]?.target).toEqual({kind:"stress",stressPlanId:"A",stressVersion:"1",stressTrial:true});
     expect(preview.get(field("record")).text()).toContain("Trial run");
     expect(f.input("confirm-trial").text()).toContain("trial");
+    expect(f.input("confirm-trial").attributes("disabled")).toBeDefined();
+    await f.click("confirm");
     await f.click("confirm-trial");
     expect(f.calls).toHaveLength(2);
     for (const call of f.calls) {
@@ -382,7 +386,7 @@ it("reviews and retries a one-worker trial without changing the saved load, life
     expect(f.calls).toHaveLength(3);
     expect(f.calls[2]).toMatchObject({target:{plan:original}, runConfig:{stress:{workerCount:3}}});
     expect(f.calls[2]).not.toHaveProperty("runConfig.stress.trial");
-    expect(preview.get(field("record")).text()).not.toContain("Trial run");
+    expect(f.input("record").text()).not.toContain("Trial run");
   } finally { f.store.setVisible(false); }
 });
 it("explains the trial drain override before authorization while preserving the zero deadline for full runs", async () => {
@@ -397,7 +401,9 @@ it("explains the trial drain override before authorization while preserving the 
     f.i18n.global.locale.value = "en"; await flushPromises();
     expect(f.input("trial-drain").text()).toContain("30 seconds");
     expect(f.calls).toHaveLength(0);
-    await f.input("origins").setValue(origin); await f.click("confirm-trial");
+    await f.input("origins").setValue(origin); expect(f.input("confirm-trial").attributes("disabled")).toBeDefined();
+    await f.click("confirm");
+    await f.click("confirm-trial");
     await f.click("cancel-run");
     expect(f.panel.find(field("trial-drain")).exists()).toBe(false);
     await f.input("origins").setValue(origin); await f.click("confirm"); await f.click("run");
@@ -414,6 +420,8 @@ it("admits the temporary load separately and abandons trial review on cancel, ed
     await f.input("origins").setValue(origin);
     expect(f.input("confirm").attributes("disabled")).toBeDefined();
     await f.click("trial"); await f.input("origins").setValue(origin);
+    expect(f.input("confirm").attributes("disabled")).toBeUndefined();
+    await f.click("confirm");
     expect(f.input("confirm-trial").attributes("disabled")).toBeUndefined();
     await f.click("cancel-run");
     expect(f.input("run").attributes("disabled")).toBeDefined();
@@ -456,6 +464,8 @@ it("saves a named draft before the explicit final confirmation and links only it
     expect(f.calls).toMatchObject([{operation:"saveProject",project:{stressPlans:[{id:"A"},{id:"B"},{name:"Named draft",plan:{maxVus:3}}]}}]);
     expect(f.panel.text()).toContain("已保存版本 2");
     await f.input("origins").setValue(origin);
+    expect(f.input("confirm-run").attributes("disabled")).toBeDefined();
+    await f.click("confirm");
     await f.click("confirm-run");
     expect(f.calls[1]).toMatchObject({operation:"run",expectedVersion:"2"});
     await f.click("record");
@@ -510,4 +520,39 @@ it("discards a late offline failure after selecting a different online plan", as
   finish(); await flushPromises();
   expect(f.panel.find('[data-testid="stress-preflight-result"]').exists()).toBe(false);
   expect(f.calls).toHaveLength(0);
+});
+
+it("opens an online trial visibly, clears authorization on scope change and submits only the selected lanes",async()=>{
+  const project=projectFixture();
+  const plan=project.stressPlans![0]!.plan;
+  const flow=project.workflows[0]!;
+  project.workflows.push(...[2,3].map(n=>({...flow,id:workflowId.slice(0,-1)+n,name:"Flow "+n})));
+  delete plan.dataPolicy;
+  plan.scenarios=project.workflows.map(w=>({name:w.name,target:{kind:"workflow",workflowId:w.id},weight:1,
+    schedule:{delayMs:500,maxVus:1,load:{kind:"constant-vus",vus:1},termination:{maxIterations:5}}}));
+  plan.termination={}; plan.maxVus=3; plan.load={kind:"constant-vus",vus:3};
+  const f=await fixture(project);
+  try{
+    expect(f.panel.get("dialog").attributes("open")).toBeUndefined();
+    await f.click("trial");
+    expect(f.panel.get("dialog[open]").find(field("confirm-trial")).exists()).toBe(true);
+    await f.input("origins").setValue(origin);
+    await f.click("confirm");
+    expect(f.input("confirm").element.checked).toBe(true);
+    await f.panel.get('[data-testid="trial-select-0"]').setValue(false);
+    expect(f.input("confirm").element.checked).toBe(false);
+    expect(f.input("origins").element.value).toBe("");
+    expect(f.input("confirm-trial").attributes("disabled")).toBeDefined();
+    await f.input("origins").setValue(origin);
+    expect(f.input("confirm-trial").attributes("disabled")).toBeDefined();
+    await f.click("confirm");
+    await f.click("confirm-trial");
+    expect(f.calls).toHaveLength(1);
+    const call=f.calls[0]!;
+    if(call.operation!=="run"||call.target.kind!=="stress")throw Error();
+    expect(call.target.plan.scenarios?.map(s=>s.name)).toEqual(["Flow 2","Flow 3"]);
+    expect(call.target.plan.termination).toEqual({maxIterations:2});
+    await f.click("cancel-run");
+    expect(f.panel.find("dialog[open]").exists()).toBe(false);
+  }finally{f.panel.unmount();}
 });

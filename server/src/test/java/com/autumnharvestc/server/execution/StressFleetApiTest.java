@@ -63,7 +63,7 @@ class StressFleetApiTest extends StressJobsFixture {
         var f = configured();
         var peer = addPeer(f);
         var id = java.util.UUID.randomUUID().toString();
-        for (var conflict : List.of("setup","teardown","stop","rate","legacy","workflow","duplicate","mapping","target","empty")) {
+        for (var conflict : List.of("setup","teardown","stop","rate","legacy","workflow","duplicate","mapping","target","empty","single-weighted","independent")) {
             var parts = List.of(part(f,id,f.agent(),0),part(f,id,peer,1));
             for (var request : parts) {
                 var plan = (ObjectNode)request.at("/target/plan");
@@ -81,6 +81,14 @@ class StressFleetApiTest extends StressJobsFixture {
                     default -> {
                         var scenarios = plan.putArray("scenarios");
                         scenarios.addObject().put("name","first").put("weight",1).set("target",plan.get("target"));
+                        if (conflict.equals("single-weighted")) break;
+                        if (conflict.equals("independent")) {
+                            plan.putObject("termination").put("durationMs", 1000);
+                            var schedule = ((ObjectNode) scenarios.get(0)).putObject("schedule").put("delayMs", 0).put("maxVus", 2);
+                            schedule.set("load", plan.get("load"));
+                            schedule.set("termination", plan.get("termination"));
+                            break;
+                        }
                         scenarios.addObject().put("name","second").put("weight",1).set("target",
                             conflict.equals("duplicate") ? plan.get("target") : json.valueToTree(workflow));
                         if (conflict.equals("target")) plan.set("target",json.valueToTree(workflow));
@@ -89,7 +97,8 @@ class StressFleetApiTest extends StressJobsFixture {
                     }
                 }
             }
-            member(f,post(f.url()+"/stress-batches"),parts).andExpect(status().isBadRequest());
+            var rejection = member(f,post(f.url()+"/stress-batches"),parts).andExpect(status().isBadRequest());
+            if (conflict.equals("independent")) assertThat(body(rejection).path("message").asText()).contains("独立负载", "单台");
         }
         member(f,get(f.url()+"/jobs"),null).andExpect(jsonPath("$.length()").value(0));
     }

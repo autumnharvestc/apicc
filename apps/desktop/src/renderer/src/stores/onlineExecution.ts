@@ -6,7 +6,7 @@ import { StressPlanSchema } from "@apicc/core/schema";
 import { debugTargetFacts, isAgentStressTrial } from "../execution/recordFacts.js";
 import type { ApiccApi, StressPreflightResult } from "../../../shared/types.js";
 import type { ApiLocator } from "../../../shared/locations.js";
-import { toStressTrial } from "../../../shared/stressTrial.js";
+import { toStressTrial, matchesStressTrial } from "../../../shared/stressTrial.js";
 import { applyProjectSave, projectSaveDependencies, sameProjectSaveValue, type ProjectSaveConflict, type ProjectSaveIntent } from "@apicc/core/collaboration/project-save";
 import type { PluginsListResult } from "../../../shared/plugins/contract.js";
 import { OnlineProjectViewSchema, OnlineJobSchema, OnlineLocalResultSchema, OnlineReportSchema, OnlineMaterialsMetadataSchema, type OnlineExecutionContext, type ExecutionLocation, type OnlineExecutionPort, type OnlineProjectView, type OnlineJob, type OnlineLocalResult, type OnlineReport } from "../../../shared/online/execution.js";
@@ -86,7 +86,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     return StressRunConfigSchema.parse({ ...(trial ? { trial: true, workerCount: 1 } : { workerCount: store.stressWorkerCount }),
       confirmedTargetOrigins: origins });
   }
-  function stressIntent(plan: StressPlan, id: string | undefined, trial: boolean): string {
+  function stressIntent(plan: StressPlan, id: string | undefined, trial: boolean, indices?: number[]): string {
     const planKey = stressPlanKey(plan);
     if (planKey === null) return "";
     const matches = savedProject()?.stressPlans?.filter(item => (id === undefined || item.id === id) && stressPlanKey(item.plan) === planKey);
@@ -95,7 +95,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     try { if (!trial) approval = store.fleetApproval(plan); }
     catch { return ""; }
     return JSON.stringify([store.context, store.view?.assets.version, store.location, matches[0]!.id, planKey,
-      plan.environmentId ?? store.environmentId, trial, trial ? 1 : store.stressWorkerCount, approval, store.stressConfirmedOrigins]);
+      plan.environmentId ?? store.environmentId, trial, trial ? stressPlanKey(toStressTrial(plan, indices)) : null, trial ? 1 : store.stressWorkerCount, approval, store.stressConfirmedOrigins]);
   }
   const current = (token: number, context: OnlineExecutionContext) => generation === token && store.visible && key(context) === key(store.context);
   const sameScope = (view: OnlineProjectView, context: OnlineExecutionContext) => view.assets.workspaceId === context.scope.workspaceId
@@ -368,23 +368,23 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       }
       return check(plan);
     },
-    confirmStressOrigins(plan: StressPlan, origins: string[], id?: string, trial = false): number {
+    confirmStressOrigins(plan: StressPlan, origins: string[], id?: string, trial = false, indices?: number[]): number {
       store.invalidateStressConfirmation();
       StressPlanSchema.parse(plan);
       const run = stressRunConfig(trial, origins);
       if (!run.confirmedTargetOrigins.length) throw new Error('stress-confirmation-required');
-      if (!stressIntent(plan, id, trial) || store.dirty || store.hasProjectUpdates) throw new Error("save-before-running");
-      const limits = store.stressLimits(trial ? toStressTrial(plan) : plan, trial);
+      if (!stressIntent(plan, id, trial, indices) || store.dirty || store.hasProjectUpdates) throw new Error("save-before-running");
+      const limits = store.stressLimits(trial ? toStressTrial(plan, indices) : plan, trial);
       if (limits.unavailable) throw new Error("stress-agent-unavailable");
       if (limits.exceeded || run.workerCount > limits.workerLimit) throw new Error("stress-capacity-exceeded");
       store.stressConfirmedOrigins = [...run.confirmedTargetOrigins];
       const token = ++confirmationSequence;
-      stressConfirmation.value = { intent: stressIntent(plan, id, trial), token, inherited: !plan.environmentId };
+      stressConfirmation.value = { intent: stressIntent(plan, id, trial, indices), token, inherited: !plan.environmentId };
       return token;
     },
-    isStressConfirmed(plan: StressPlan, id?: string, token?: number, trial = false): boolean {
+    isStressConfirmed(plan: StressPlan, id?: string, token?: number, trial = false, indices?: number[]): boolean {
       const current = stressConfirmation.value;
-      return !!current && (token === undefined || token === current.token) && current.intent === stressIntent(plan, id, trial);
+      return !!current && (token === undefined || token === current.token) && current.intent === stressIntent(plan, id, trial, indices);
     },
     newDebugSession() { debugSessions.delete(JSON.stringify([store.context, store.location])); },
     openUpdatePreview() {
@@ -559,7 +559,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         if (run.pending) return true;
         return receiptJobs(run).some(active);
       }) || store.jobs.some(job => active(job) && isFullOnlineJob(job) && job.task.target.kind === "stress"
-        && matchesPlan(job.task.target.plan, isAgentStressTrial(job) ? toStressTrial(item.plan) : item.plan));
+        && (isAgentStressTrial(job) ? matchesStressTrial(job.task.target.plan, item.plan) : matchesPlan(job.task.target.plan, item.plan)));
     },
     async writeStressPlan(baseline: SavedStressPlan | undefined, next: SavedStressPlan | undefined, deleteVersion?: string): Promise<void> {
       const id = baseline?.id ?? next?.id, project = savedProject();
@@ -609,19 +609,19 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       observeProject(context, result.view);
       return true;
     },
-    async run(target: TaskTarget, savedPlanId?: string, trial = false) {
+    async run(target: TaskTarget, savedPlanId?: string, trial = false, indices?: number[]) {
       const context = store.context && plain(store.context); if (!context || !store.view || !store.visible) throw new Error("online-project-unavailable");
       // Authorize the exact saved definition. Only admission and execution use the temporary load.
       let runTarget = target, savedPlan: SavedStressPlan | undefined;
       if (target.kind === "stress") {
-        runTarget = trial ? { ...target, plan: toStressTrial(target.plan) } : target;
+        runTarget = trial ? { ...target, plan: toStressTrial(target.plan, indices) } : target;
         const limits = store.stressLimits(runTarget.plan, trial);
         if (limits.unavailable) throw new Error("stress-agent-unavailable");
         const planKey = stressPlanKey(target.plan);
         if (planKey !== null) savedPlan = savedProject()?.stressPlans?.find(item =>
           (savedPlanId === undefined || item.id === savedPlanId) && stressPlanKey(item.plan) === planKey);
         if (!savedPlan || store.dirty) throw new Error("save-before-running");
-        if (store.hasProjectUpdates || !store.isStressConfirmed(target.plan, savedPlan.id, undefined, trial)) throw new Error("stress-confirmation-required");
+        if (store.hasProjectUpdates || !store.isStressConfirmed(target.plan, savedPlan.id, undefined, trial, indices)) throw new Error("stress-confirmation-required");
         if (limits.exceeded || (trial ? 1 : store.stressWorkerCount) > limits.workerLimit) throw new Error("stress-capacity-exceeded");
       } else if (target.kind !== "debug" && store.dirty) throw new Error("save-before-running");
       if (store.location.kind === "agent" && store.localOnlyRefIds.length) throw new Error("local-material-required");

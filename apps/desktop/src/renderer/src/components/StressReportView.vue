@@ -8,6 +8,7 @@ import type { DesktopStressReport } from "../../../shared/types.js";
 import type { StressTarget, StressReportV2, StressLatencyMetric, StressNumericMetric, StressExecutionSummary } from "@apicc/core";
 import { stressArrivalWindowNotices } from "@apicc/core/schema";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
+import StressScenarioReport from "./StressScenarioReport.vue";
 import StressTrendView from "./StressTrendView.vue";
 import StressDataAllocation from "./StressDataAllocation.vue";
 import { stressScenarioMessages } from "./stressScenarioMessages.js";
@@ -284,6 +285,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 
 <template>
   <section v-if="v2 || report" class="stress-report" data-testid="stress-report">
+    <StressScenarioReport v-if="v2?.plan.scenarios?.[0]?.schedule && v2.scenarios" :report="v2" />
     <section class="conclusion" data-testid="stress-conclusion">
       <header class="conclusion-head">
         <h4><span v-if="v2?.load.trial">{{ t('stressTrust.trial') }} · </span>{{ t('stressPresentation.conclusion') }}</h4>
@@ -301,9 +303,11 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         </div>
       </div>
       <div v-if="v2" class="load-summary" data-testid="stress-load-facts">
+        <template v-if="!v2.plan.scenarios?.[0]?.schedule">
         <span v-if="v2.plan.load.kind === 'constant-vus'">{{ t("stressTrust.target") }} {{ v2.plan.load.vus }} VU</span>
         <span v-else-if="v2.plan.load.kind === 'constant-arrival'">{{ t("stressTrust.target") }} {{ v2.plan.load.rate }} {{ t("stressTrust.iterUnit") }}</span>
         <span v-else>{{ t("stressTrust.stageCount", { n: v2.plan.load.stages.length }) }}</span>
+        </template>
         <span v-if="arrivalApplicable">{{ t("stressTrust.starts") }} {{ metric(v2.load.actualStartRate) }}{{ v2.load.actualStartRate?.availability === 'available' ? ' ' + t("stressTrust.iterUnit") : '' }}</span>
         <span v-if="v2.durationMs < 1000 && v2.rps.availability === 'available'">{{ t("stressProtection.short") }}</span>
         <span>{{ t("stressTrust.vuCap") }} {{ v2.load.maxVus }} VU</span>
@@ -369,7 +373,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         </section>
       </div>
       <p class="population-note">{{t('stressPresentation.lifecyclePopulation')}}</p>
-      <section v-if="v2.scenarios && v2.plan.scenarios" class="fact-section">
+      <section v-if="v2.scenarios && v2.plan.scenarios && !v2.plan.scenarios[0]?.schedule" class="fact-section">
         <h4>{{ scenarioText('title') }}</h4>
         <p>{{ scenarioText('denominator') }}</p>
         <div class="table-scroll" tabindex="0" :aria-label="scenarioText('title')">
@@ -391,7 +395,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         <h4>{{t('stress.workbench.capacity')}}</h4>
         <p>{{ t('stressTrust.vuCap') }} {{ v2.load.maxVus }} · {{ t('stressTrust.requestCap') }} {{ v2.load.maxRequestConcurrency }} {{t('stressPresentation.requestUnit')}} · {{ t('stress.maxRps') }} {{ v2.load.effectiveMaxRps === undefined ? t('stressPresentation.notCollected') : v2.load.effectiveMaxRps === null ? t('stressPresentation.noRpsLimit') : v2.load.effectiveMaxRps+' '+t('stressPresentation.rpsUnit') }} · {{ t('stress.workbench.arrivalRate') }} {{ arrivalMetric(v2.load.targetArrivalRate) }} · {{ t('stress.workbench.actualStartRate') }} {{ arrivalMetric(v2.load.actualStartRate) }}</p>
         <p>{{ t('stress.workbench.measurement') }} {{ fmtValue(v2.load.measurementDurationMs) }} ms · {{t('stressPresentation.drain')}} {{ fmtValue(v2.load.drainDurationMs) }} ms · {{t('stressPresentation.policyWait')}} {{ fmtValue(v2.load.policyLimitedMs) }} ms</p>
-        <p v-for="notice in stressArrivalWindowNotices(v2)" :key="notice.code" data-testid="stress-arrival-window-notice">{{ t(`stress.workbench.arrivalWindow.${notice.code}`) }}</p>
+        <p v-for="notice in stressArrivalWindowNotices(v2)" :key="notice.code" data-testid="stress-arrival-window-notice"><strong v-if="notice.scenarioNames">{{ notice.scenarioNames.join(" / ") }} · </strong>{{ t(`stress.workbench.arrivalWindow.${notice.code}`) }}</p>
       </section>
       <StressEndpointView :key="v2.runId" :rows="v2.endpoints" :code="code" />
       <details v-if="v2.nodes.length" open><summary>{{ t('stress.workbench.nodes') }} ({{ v2.nodes.length }})</summary><p class="section-hint">{{ t('stress.workbench.otherHint') }}</p>

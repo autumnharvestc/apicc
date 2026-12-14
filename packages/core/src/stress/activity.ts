@@ -1,7 +1,7 @@
 /** Coordinator-only peaks, including drain. Worker leases share the same gate.
  * Buckets use the report clock and the same power-of-two rollup as metrics.ts. */
-export function createStressActivity(start: number, observeRequests: boolean) {
-  type Peak = { peakActiveVus: number; peakInFlightRequests?: number };
+export function createStressActivity(start: number, observeRequests: boolean, countStarts = false) {
+  type Peak = { peakActiveVus: number; peakInFlightRequests?: number; started?: number };
   const blank = (): Peak => ({ peakActiveVus: 0, ...(observeRequests ? { peakInFlightRequests: 0 } : {}) });
   const merge = (into: Peak, vus: number, requests: number) => {
     into.peakActiveVus = Math.max(into.peakActiveVus, vus);
@@ -17,6 +17,7 @@ export function createStressActivity(start: number, observeRequests: boolean) {
       for (const [index, peak] of buckets) {
         const next = Math.floor(index / 2), dest = compact.get(next) ?? blank();
         merge(dest, peak.peakActiveVus, peak.peakInFlightRequests ?? 0);
+        if (countStarts) dest.started = (dest.started ?? 0) + (peak.started ?? 0);
         compact.set(next, dest);
       }
       buckets = compact;
@@ -31,10 +32,12 @@ export function createStressActivity(start: number, observeRequests: boolean) {
   }
   function update(at: number, vus: number, requests: number) {
     accumulate(at);
+    const started = Math.max(0, vus - active);
     active = vus;
     inFlight = requests;
     merge(total, active, inFlight);
     const index = Math.floor(at / width), item = buckets.get(index) ?? blank();
+    if (countStarts) item.started = (item.started ?? 0) + started;
     merge(item, active, inFlight);
     buckets.set(index, item);
   }

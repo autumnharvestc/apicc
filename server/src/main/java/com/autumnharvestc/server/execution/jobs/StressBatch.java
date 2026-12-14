@@ -7,7 +7,6 @@ import static com.autumnharvestc.server.execution.jobs.JobService.bad;
 
 /** Partitions of one immutable input, never an arbitrary bulk job endpoint. */
 final class StressBatch {
-    private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;
     private StressBatch() {}
 
     static void validate(List<JobDtos.Submit> parts, Map<String,Object> policy) {
@@ -58,7 +57,7 @@ final class StressBatch {
                     bad("多机压测分片额度必须是整数");
                 values[i] = node.longValue();
             }
-            if (values[i] < 1 || values[i] > MAX_SAFE_INTEGER - sum)
+            if (values[i] < 1 || values[i] > StressPlanValidation.MAX_SAFE_INTEGER - sum)
                 bad("多机压测分片额度或合计超出安全整数范围");
             sum += values[i];
         }
@@ -69,39 +68,14 @@ final class StressBatch {
         return sum;
     }
 
-    /** Cross-field checks omitted from the structural wire schema. Dataset contents are checked by Core. */
+    /** Check the baseline before deriving common fields and verifying distribution. */
     private static void validatePlan(JsonNode plan) {
+        StressPlanValidation.validate(plan);
         var lifecycle = plan.path("lifecycle");
         var end = plan.path("termination");
         if (lifecycle.has("setup") || lifecycle.has("teardown") || plan.has("stopPolicy")
             || plan.path("thresholds").has("minRps") || (!end.has("durationMs") && !end.has("maxIterations")))
             bad("多机压测需要结束条件，且不支持全局准备或收尾、自动停发和最低请求速率阈值");
-
-        var target = plan.path("target");
-        boolean hasCase = "case".equals(target.path("kind").asText());
-        boolean legacy = plan.has("dataPolicy");
-        if (legacy && !(hasCase ? "vu-round-robin" : "node-selection").equals(plan.path("dataPolicy").asText()))
-            bad("数据策略与目标不匹配");
-        if (plan.has("scenarios")) {
-            var scenarios = plan.path("scenarios");
-            if (legacy || !lifecycle.path("vuSetup").path("outputs").isEmpty()
-                || !target.equals(scenarios.path(0).path("target")))
-                bad("混合场景须以主目标开头，且不支持旧数据策略或准备输出映射");
-            Set<String> names = new HashSet<>();
-            Set<List<String>> identities = new HashSet<>();
-            for (var scenario : scenarios) {
-                String name = scenario.path("name").asText();
-                var item = scenario.path("target");
-                boolean direct = "case".equals(item.path("kind").asText());
-                hasCase |= direct;
-                var identity = direct ? List.of(item.path("collectionId").asText(), item.path("apiId").asText(), item.path("caseId").asText())
-                    : List.of(item.path("workflowId").asText());
-                if (!name.equals(name.strip()) || !names.add(name) || !identities.add(identity))
-                    bad("场景名称首尾不能留空，名称和目标均不能重复");
-            }
-        }
-        if (plan.has("dataAllocation") && (legacy || !hasCase))
-            bad("数据分配需要直接用例目标，且不能与旧数据策略同时使用");
     }
 
     private static JsonNode common(JsonNode input) {

@@ -5,7 +5,7 @@ import { endpointKey, MAX_ENDPOINTS, type EndpointCounts } from "./endpointSchem
 import type { ProjectExecutionRun } from "../runner/runner.js";
 import { compileWorkflowPlan, validateWorkflowPlanData, validateWorkflowRunOptions, workflowPlanRequests, type CompiledWorkflowPlan, type WorkflowPlanRequestSelection } from "../workflow/plan.js";
 import type { PreparedCaseSelection } from "../testing/dataModel.js";
-import { StressPlanSchema, StressMetricBudgetsSchema, type StressLifecycleRole, type StressMetricPlan, type StressPlan, type StressSchedule } from "./plan.js";
+import { StressPlanSchema, StressMetricBudgetsSchema, stressScheduleDurationMs, type StressLifecycleRole, type StressMetricPlan, type StressPlan, type StressSchedule } from "./plan.js";
 import { z } from "zod";
 import { findProjectApi } from "../workflow/references.js";
 import { resolveExecutionEnvironment, selectEffectiveCases } from "../domain/executionSelection.js";
@@ -19,7 +19,7 @@ import type { CaseExecutionLocator } from "../runner/caseExecutor.js";
 import type { createExecutionEvidenceCollector } from "../report/evidence.js";
 import type { StressFailureKind, StressThresholds, StressSafetyTarget } from "./model.js";
 import type { StressPhase } from "./plan.js";
-import type { StressReportV2, StressCompleteness, StressCompletenessReason, StressLifecycleSummary, StressLoadSummary } from "./reportV2.js";
+import type { StressReportV2, StressCompleteness, StressCompletenessReason, StressLifecycleSummary, StressLoadSummary, StressRequests, StressScenarioObservation } from "./reportV2.js";
 
 export interface CompiledStressTarget {
   readonly role: "target" | StressLifecycleRole;
@@ -137,7 +137,9 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
   for (const compiled of workflowPlans) for (const workflow of compiled.workflows) for (const node of workflow.nodes) {
     const key = JSON.stringify([workflow.id, node.id]); nodes.set(key, { workflowId: workflow.id, nodeId: node.id, key });
   }
+  const scenarioSchedules = plan.scenarios?.[0]?.schedule ? plan.scenarios.map(s => s.schedule!) : undefined;
   const metricPlan: StressMetricPlan = {
+    ...(scenarioSchedules && { scenarioVuCounts: scenarioSchedules.map(s => s.maxVus) }),
     ...(plan.scenarios && plan.partition && { partition: { count: plan.partition.count, index: plan.partition.index } }),
     ...(plan.scenarios && { scenarios: plan.scenarios.map(({ name, weight }) => ({ name, weight })) }),
     // Workers must agree which APIs enter the overflow group even when execution order varies.
@@ -150,7 +152,8 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
   };
   const schedule: StressSchedule = {
     ...(plan.stopPolicy && { stopPolicy: plan.stopPolicy }),
-    load: plan.load, durationMs: plan.load.kind === "stages" ? plan.load.stages.reduce((sum, stage) => sum + stage.durationMs, 0) : plan.termination.durationMs ?? null,
+    ...(scenarioSchedules && { scenarioSchedules }),
+    load: plan.load, durationMs: stressScheduleDurationMs(plan),
     maxIterations: plan.termination.maxIterations ?? null, maxVus: plan.maxVus,
     warmupMs: plan.warmupMs, thinkTimeMs: plan.thinkTimeMs, pacingMs: plan.pacingMs, gracefulStopMs: plan.gracefulStopMs, metricPlan,
     requested: { maxRequestConcurrency: plan.maxRequestConcurrency ?? null, maxRps: plan.maxRps ?? null },
@@ -300,6 +303,7 @@ export interface StressObservationSnapshot extends StressObservationCounts {
 }
 /** Host-only bounded numeric merge state. Workers use observations scope; coordinator owns iteration/load counts. */
 export interface StressAggregateSnapshot {
+  readonly scenarioRequests?: readonly Readonly<StressRequests>[];
   readonly endpoints: readonly (EndpointCounts & { readonly requestLatency: StressHistogramSnapshot })[];
   readonly formatVersion: 1; readonly runId: string; readonly sourceId: string; readonly sequence: number;
   readonly histogramVersion: 1; readonly metricPlan: StressMetricPlan;
@@ -317,6 +321,7 @@ export interface StressAggregateSnapshot {
   readonly numericBytes: number; readonly incompleteReasons: readonly StressCompletenessReason[];
 }
 export interface StressFinishContext {
+  readonly scenarioWindows?: readonly DeepReadonly<Omit<StressScenarioObservation, "requests" | "actualStartRate">>[];
   readonly activity?: { readonly bucketWidthMs: number; readonly buckets: readonly {
     readonly startOffsetMs: number; readonly peakActiveVus: number; readonly peakInFlightRequests?: number;
   }[] };

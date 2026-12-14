@@ -31,11 +31,16 @@ public class StressResourceReservations {
         long vus=plan.path("maxVus").asLong(1),processes=workers==1?1:workers+1;
         if(s.runConfig().stress()!=null && s.runConfig().stress().path("trial").asBoolean(false)){
             var end=plan.path("termination");
+            var scenarios=plan.path("scenarios");
+            int iterations=plan.has("scenarios")?scenarios.size():1;
+            if(plan.has("partition") || iterations<1 || iterations>16) mismatch();
+            for(var row:scenarios) if(row.has("schedule") || row.path("weight").asInt()!=1) mismatch();
             if((plan.has("gracefulStopMs") && plan.path("gracefulStopMs").asLong()<=0) || workers!=1 || vus!=1 || !plan.path("load").path("kind").asText().equals("constant-vus")
-                || plan.path("load").path("vus").asLong()!=1 || end.path("maxIterations").asLong()!=1 || end.has("durationMs")
+                || plan.path("load").path("vus").asLong()!=1 || end.path("maxIterations").asLong()!=iterations || end.has("durationMs")
                 || plan.path("warmupMs").asLong()!=0 || plan.path("pacingMs").asLong()!=0 || plan.path("thinkTimeMs").asLong()!=0
                 || plan.has("thresholds") || plan.has("stopPolicy")) mismatch();
         }
+        StressPlanValidation.validate(plan);
         if(workers>number(policy,"maxStressWorkers")||workers>vus||vus>Math.min(number(node,"maxStressVus"),number(policy,"maxStressVus"))||processes>number(node,"maxStressProcesses")||number(node,"maxConcurrentStressJobs")==0)mismatch();
         var admission=b.path("admissionLimits");var r=b.path("reservation");
         equal(admission.path("maxVus"),Math.min(number(node,"maxStressVus"),number(policy,"maxStressVus")));

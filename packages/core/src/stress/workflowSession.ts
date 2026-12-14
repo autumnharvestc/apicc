@@ -1,4 +1,4 @@
-import { stressScenarioIndex } from "./scenarios.js";
+import { stressScenarioIndex, stressVuOwner } from "./scenarios.js";
 import { WorkflowRunner } from "../workflow/runner.js";
 import { assertPreparedWorkflowExecution, prepareWorkflowExecution, type PreparedWorkflowExecution } from "../workflow/prepared.js";
 import type { PluginRegistry } from "../plugin/registry.js";
@@ -210,8 +210,9 @@ export function createPreparedStressHost(prepared: PreparedStressExecution, deps
           }
         };
         const scenarios = compiled.plan.scenarios;
+        const counts = compiled.metricPlan.scenarioVuCounts;
         if (!scenarios) sessions.push(createSession(compiled.plan.target, inputs, owner));
-        else for (const { target } of scenarios) {
+        else for (const { target } of counts ? [scenarios[stressVuOwner(counts, vuId)]!] : scenarios) {
           // Inherit login cookies once, then isolate each scenario's cookies and script state.
           const httpSession = setup ? await owner.httpSession.fork() : createHttpSession();
           jars.push(httpSession);
@@ -219,7 +220,7 @@ export function createPreparedStressHost(prepared: PreparedStressExecution, deps
           sessions.push(createSession(target, values, { client: owner.client, httpSession }));
         }
         let closing: Promise<void> | undefined;
-        return { execute: (context) => sessions[scenarios ? stressScenarioIndex(scenarios, context.iterationId, compiled.plan.partition) : 0]!.execute(context), close(closeOptions) { return closing ??= (async () => {
+        return { execute: (context) => sessions[scenarios && !counts ? stressScenarioIndex(scenarios, context.iterationId, compiled.plan.partition) : 0]!.execute(context), close(closeOptions) { return closing ??= (async () => {
           try {
             const step = compiled.plan.lifecycle?.vuTeardown;
             if (step && closeOptions.allowNetworkCleanup && !closeOptions.signal.aborted) {

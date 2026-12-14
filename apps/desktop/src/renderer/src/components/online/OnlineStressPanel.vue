@@ -8,6 +8,9 @@ import { StressPlanSchema } from '@apicc/core/schema';
 import type { SavedStressPlan, StressPlan, StressTarget } from '@apicc/core';
 import type { OnlineExecutionStore } from '../../stores/onlineExecution.js';
 import { useWorkbenchPosition } from '../../stores/workbenchPosition.js';
+import StressPlanSummary from "../StressPlanSummary.vue";
+import StressPreflight from "../StressPreflight.vue";
+import StressOverlay from "../StressOverlay.vue";
 import StressPlanHeading from "../StressPlanHeading.vue";
 import StressPlanTransfer from "../StressPlanTransfer.vue";
 import StressPlanConfig from '../StressPlanConfig.vue';
@@ -17,7 +20,7 @@ import OnlineStressPreview from './OnlineStressPreview.vue';
 import { onlineStressMessages } from './onlineStressMessages.js';
 import { onlineSessionErrorKey } from '../../i18n/index.js';
 const props = defineProps<{ execution: OnlineExecutionStore; readOnly?: boolean; shortcut?: StressTarget }>();
-const emit = defineEmits<{ record: [id: string]; cases: [] }>();
+const emit = defineEmits<{ record: [id: string]; cases: []; workflow:[] }>();
 const search = ref("");
 const linkedRecord = ref("");
 // An explicit history link must never fall back to a different run when its receipt expires.
@@ -29,6 +32,9 @@ const preview = ref<InstanceType<typeof OnlineStressPreview>>();
 const article = ref<HTMLElement>();
 const menu = ref("");
 const removing = ref<{ item: SavedStressPlan; version: string }>();
+const pane=ref<"configuration"|"settings"|"report">("configuration");
+const open=ref(false);
+const en=computed(()=>locale.value.startsWith("en"));
 const review = ref<"run" | "trial">();
 const editingInvalid = ref(false);
 const baseline = ref<SavedStressPlan>();
@@ -53,6 +59,7 @@ function choosePlan(id: string) {
   pick(id);
 }
 function pick(id: string) {
+  pane.value="configuration"; open.value=false;
   position.value.onlineStressPlanId = id;
   selected.value = id;
   baseline.value = saved.value && clone(saved.value);
@@ -75,7 +82,7 @@ watch(search, () => { removing.value = undefined; menu.value = ''; });
 const transferEnvs = computed(() => project.value ? testingEnvironments(project.value) : []);
 const transferTargets = computed(() => {
   const project = props.execution.confirmedProject() ?? props.execution.project;
-  const values: StressChoice[] = (project?.workflows ?? []).map(workflow => ({ label: `${t('stress.workbench.workflow')} · ${workflow.name}`, target: { kind: 'workflow', workflowId: workflow.id } }));
+  const values: StressChoice[] = (project?.workflows ?? []).map(workflow => ({ label: `${en.value ? 'Workflow' : '工作流'} · ${workflow.name}`, target: { kind: 'workflow', workflowId: workflow.id } }));
   if (project && props.execution.context) values.push(...stressCaseChoices(suiteCaseChoices(project, props.execution.context.scope)));
   return values;
 });
@@ -93,8 +100,8 @@ function target(value: StressTarget) {
   if (plan.value.dataPolicy) plan.value.dataPolicy = value.kind === 'case' ? 'vu-round-robin' : 'node-selection';
   plan.value.target = value;
 }
-watch([plan, name, editingInvalid], () => {
-  review.value = undefined;
+watch([plan, name, editingInvalid, ()=>props.execution.context,version,()=>props.execution.environmentId,()=>JSON.stringify(props.execution.location),()=>props.readOnly], () => {
+  open.value=false; review.value = undefined;
   props.execution.invalidateStressConfirmation();
 }, { deep: true, flush: "sync" });
 function cancelPlan() {
@@ -220,17 +227,19 @@ async function remove() {
 }
 function environment(value: string) { if (!plan.value) return; if (value) plan.value.environmentId = value; else delete plan.value.environmentId; props.execution.invalidateStressConfirmation(); }
 async function stop() { const target = stopTarget.value; if (target?.kind === 'local') await props.execution.cancelLocal(); else if (target?.kind === 'agent') await props.execution.cancel(target.job); }
-function reviewRun(mode?: "run" | "trial") {
+function reviewRun(mode?: "run" | "trial" | "preview") {
   props.execution.invalidateStressConfirmation();
-  review.value = mode;
+  preview.value?.reset();
+  open.value=!!mode;
+  review.value = mode==="preview"?undefined:mode;
   if (mode) void nextTick(() => preview.value?.focus());
 }
 async function run() {
   if (!plan.value || !canRun.value) return;
   linkedRecord.value = '';
   // Keep trials in their own review until dismissed, including after a failed submission.
-  const pending = runOnlineStress(props.execution, plan.value, selected.value, review.value === 'trial');
-  if (review.value === 'run') review.value = undefined;
+  const pending = runOnlineStress(props.execution, plan.value, selected.value, review.value === 'trial',preview.value?.selection);
+  if (review.value !== 'trial') {review.value=undefined;open.value=false;}
   await pending;
 }
 </script>
@@ -272,10 +281,18 @@ async function run() {
           </div>
         </div>
       </div>
+      <section v-if="execution.submissions.some(r=>r.target.stressPlanId)" class="recent">
+        <h3>{{ en?'Recent reports':'最近运行' }}</h3>
+        <button v-for="item in execution.submissions.filter(r=>r.target.stressPlanId).slice(0,5)" :key="item.runId"
+          class="history-action" @click="emit('record',item.runId)">
+          <span>{{ item.target.stressTrial ? (en?'Trial · ':'试跑 · ') : '' }}{{ item.targetName }}</span>
+          <small>{{ item.locationName }} · {{ new Date(item.submittedAt).toLocaleTimeString(locale) }}</small>
+        </button>
+      </section>
       <p v-if="!targets.length" class="empty-reason" data-testid="stress-no-targets">{{ t('onlineStressDraft.noTargets') }}</p>
       <button v-if="!targets.length" type="button" class="btn-secondary" data-testid="stress-to-cases" @click="emit('cases')">{{ t('test.apiCases') }}</button>
     </aside>
-    <article ref="article" class="asset-detail">
+    <article ref="article" class="asset-detail workbench-main">
       <div v-if="!plan" class="empty-state">
         <FileOutlined />
         <h2>{{ t('testAssets.pickPlan') }}</h2>
@@ -285,20 +302,28 @@ async function run() {
       <template v-else>
         <StressPlanHeading online v-model="name" :dirty="dirty" :saving="saving" :read-only="readOnly"
           :disabled="execution.running" :can-save="saveReady && !conflict" @save="action(() => save())" @cancel="cancelPlan" />
+        <nav class="pane-tabs">
+          <button :class="{selected:pane==='configuration'}" @click="pane='configuration'">{{t('stress.workbench.configuration')}}</button>
+          <button :class="{selected:pane==='report'}" @click="pane='report'">{{t('stress.workbench.report')}}</button>
+          <button :class="{selected:pane==='settings'}" data-testid="online-stress-advanced" @click="pane='settings'">{{en?'Run settings':'运行设置'}}</button>
+        </nav>
+        <div class="workbench-scroll">
         <div v-if="conflict" role="alert" class="plan-tools" data-testid="online-stress-conflict">
           <span>{{ local(saved ? "changed" : "deleted") }}</span>
           <button data-testid="online-stress-save-as" class="btn-primary" :disabled="!saveReady" @click="action(() => save('copy'))">{{ local("saveAs") }}</button>
         </div>
         <p v-if="writeIssue" role="alert" class="field-error">{{ writeIssue }}</p>
-        <StressPlanConfig online :plan="plan" :targets="targets" :disabled="!!readOnly || execution.running" :new-plan="!saved && !baseline && !copy" :vu-limit="vuLimit"
+        <StressPlanConfig online v-show="pane!=='report'" :pane="pane" @create="$event==='case'?emit('cases'):emit('workflow')" :plan="plan" :targets="targets" :disabled="!!readOnly || execution.running" :new-plan="!saved && !baseline && !copy" :vu-limit="vuLimit"
           :environment-id="execution.environmentId" :workflows="project?.workflows ?? []" :envs="project?.environments ?? []"
           @target="target" @environment="environment" @valid="valid = $event" @editing-invalid="editingInvalid = $event" />
-        <section class="form-card">
-          <div class="section-heading"><h3>{{ t('testAssets.thisRun') }}</h3></div>
-          <div class="fact-grid">
-            <div class="fact location-row"><span class="fact-label">{{ t('onlineExecution.location') }}</span><strong>{{ execution.location.kind === 'local' ? t('onlineExecution.local') : agent?.name ?? execution.location.agentId }}<span v-if="execution.location.kind === 'agent' && execution.stressPeerIds?.length"> + {{ execution.stressPeerIds.length }}</span></strong></div>
-            <div class="fact location-row" data-testid="online-stress-effective-environment"><span class="fact-label">{{ t('onlineExecution.environment') }}</span><strong>{{ effectiveEnvironment?.name ?? (effectiveEnvironmentId ? t('environmentShortcut.unavailable') : t('onlineExecution.baseEnvironment')) }}</strong></div>
-          </div>
+        <template v-if="pane==='report'">
+          <p v-if="!execution.submissions.some(item=>item.target.stressPlanId===selected)">{{ t('stress.workbench.noReport') }}</p>
+          <button class="record-row" v-for="item in execution.submissions.filter(r=>r.target.stressPlanId===selected)" :key="item.runId"
+            @click="emit('record',item.runId)">{{item.target.stressTrial?local('trialRecord'):item.targetName}} · {{item.locationName}} · {{new Date(item.submittedAt).toLocaleString(locale)}}</button>
+        </template>
+        <div v-show="pane==='settings'">
+          <div class="fact location-row"><span class="fact-label">{{ t('onlineExecution.location') }}</span><strong>{{execution.location.kind==='local'?t('onlineExecution.local'):agent?.name??execution.location.agentId}}</strong></div>
+          <div class="fact location-row" data-testid="online-stress-effective-environment"><span class="fact-label">{{t('onlineExecution.environment')}}</span><strong>{{effectiveEnvironment?.name ?? (effectiveEnvironmentId?t('environmentShortcut.unavailable'):t('onlineExecution.baseEnvironment'))}}</strong></div>
           <details v-if="agent?.stressConfiguration" class="admission fold" data-testid="online-stress-admission">
             <summary>{{t('stressPresentation.currentAdmission')}}</summary><p class="muted">{{t('stressPresentation.admissionHint')}}</p>
             <p>{{t('stressPresentation.savedVersion')}} {{agent.configuration.configVersion}} · {{t('stressPresentation.appliedVersion')}} {{agent.configuration.appliedConfigVersion}}</p>
@@ -307,16 +332,34 @@ async function run() {
             <p>{{t('stressPresentation.project')}}: {{agent.policy.maxStressWorkers}} worker/{{t('stressPresentation.jobs')}} · {{agent.policy.maxStressVus}} VU · {{agent.policy.stressMetricMemoryBytes/1048576}} MiB/{{t('stressPresentation.processUnit')}} · {{agent.policy.stressEvidenceMaxSamples}} {{t('stressPresentation.samples')}}/{{t('stressPresentation.jobs')}}</p>
             <p>{{t('stressPresentation.budgetHint')}}</p>
           </details>
-          <p v-if="errorText" :role="cancelled ? 'status' : 'alert'" :class="cancelled ? 'muted' : 'field-error'">{{ errorText }}</p>
-          <OnlineStressPreview ref="preview" :execution="execution" :plan="plan" :plan-id="selected" :blocked="blocked" :busy="saving"
-            :draft="dirty" :review="review" @confirmed="error = ''" @run="action(run)" @cancel="reviewRun()">
+        </div>
+        <p v-if="errorText && !open" :role="cancelled ? 'status' : 'alert'" :class="cancelled ? 'muted' : 'field-error'">{{ errorText }}</p>
+        <div v-if="!open&&preview?.checked" class="status-note" role="status">
+          <StressPreflight check-only :result="preview.checked" :checking="false" :disabled="blocked" :trial="false" :workflows="project?.workflows" @check="preview.checkPlan()"/>
+        </div>
+        </div>
+        <footer class="run-controls">
+          <StressPlanSummary :plan="plan" :name="name" :location="execution.location.kind==='local'?t('onlineExecution.local'):agent?.name??execution.location.agentId" />
+          <button v-if="receipt&&!open" data-testid="online-stress-record" @click="emit('record',receipt.runId)">{{receipt.target.stressTrial?local('trialRecord'):t('projectWorkbench.viewRun')}}</button>
+          <button v-if="canStop&&!open" data-testid="online-stress-stop" class="btn-danger" @click="action(stop)">{{receipt?.fleetJobs?.length?(en?'Stop group':'停止整组'):t('stress.stop')}}</button>
+          <template v-if="!canStop">
+            <button v-if="!open" :disabled="!valid||!!preview?.checking||saving||execution.running" data-testid="online-stress-check" @click="preview?.checkPlan()">{{en?'Offline check':'无网络预检'}}</button>
+            <button v-if="!review" type="button" :disabled="blocked" :title="dirty?local('saveBeforeTrial'):undefined" data-testid="online-stress-trial" @click="reviewRun('trial')">{{en?'Trial':'试跑'}}</button>
             <button v-if="dirty && !conflict" class="btn-primary" :disabled="!saveReady" data-testid="online-stress-save-run" @click="action(() => save('run'))">{{ local("saveRun") }}</button>
-            <button v-if="!review" type="button" class="btn-secondary" :disabled="blocked" data-testid="online-stress-trial" @click="reviewRun('trial')">{{ dirty ? local("saveBeforeTrial") : local("reviewTrial") }}</button>
+            <button v-else class="btn-primary" :disabled="blocked" data-testid="online-stress-review" @click="reviewRun('preview')">{{en?'Run preview':'运行预览'}}</button>
+          </template>
+        </footer>
+        <StressOverlay :visible="open" :title="review==='trial'?(en?'Trial':'试跑'):(en?'Run preview':'运行预览')" @close="reviewRun()">
+          <div class="context">{{ name }}　/　{{effectiveEnvironment?.name ?? t('onlineExecution.baseEnvironment')}}　/　{{execution.location.kind==='local'?t('onlineExecution.local'):agent?.name??execution.location.agentId}}</div>
+          <p v-if="errorText" role="alert">{{errorText}}</p>
+          <OnlineStressPreview :choices="targets" ref="preview" :execution="execution" :plan="plan" :plan-id="selected" :blocked="blocked" :busy="saving"
+            :draft="dirty" :review="review" @confirmed="error = ''" @run="action(run)" @cancel="reviewRun()">
             <button v-if="!review" class="btn-primary" :disabled="!canRun" data-testid="online-stress-run" @click="action(run)">{{ t('testAssets.startStress') }}</button>
-            <button v-if="receipt" data-testid="online-stress-record" class="btn-secondary" @click="emit('record', receipt.runId)">{{ receipt.target.stressTrial ? local('trialRecord') : t('projectWorkbench.viewRun') }}</button>
-            <button v-if="canStop" class="btn-danger" data-testid="online-stress-stop" @click="action(stop)">{{ receipt?.job && 'task' in receipt.job && receipt.job.task.target.kind==='stress' && receipt.job.task.target.plan.partition ? (locale.startsWith('en') ? 'Stop group' : '停止整组') : t('stress.stop') }}</button>
+            <button v-if="receipt && open && (review==='trial' ? receipt.target.stressTrial : !receipt.target.stressTrial)" data-testid="online-stress-record" class="btn-secondary" @click="reviewRun();emit('record', receipt.runId)">{{ receipt.target.stressTrial ? local('trialRecord') : t('projectWorkbench.viewRun') }}</button>
+            <button v-if="canStop && open" class="btn-danger" data-testid="online-stress-stop" @click="action(stop)">{{ receipt?.job && 'task' in receipt.job && receipt.job.task.target.kind==='stress' && receipt.job.task.target.plan.partition ? (locale.startsWith('en') ? 'Stop group' : '停止整组') : t('stress.stop') }}</button>
+            <button v-if="!review" data-testid="online-stress-close" @click="reviewRun()">{{en?'Cancel':'取消'}}</button>
           </OnlineStressPreview>
-        </section>
+        </StressOverlay>
       </template>
     </article>
   </section>
@@ -325,8 +368,14 @@ async function run() {
 <style scoped src="../../styles/testing-assets.css"></style>
 <style scoped src="../../styles/stress-plans.css"></style>
 <style scoped>
+.recent{border-top:1px solid var(--divider);padding-top:9px;overflow:auto;max-height:38%}
+.recent h3{font-size:14px;margin:0 0 6px}
+.recent .history-action{display:grid;text-align:left;gap:3px;width:100%;background:transparent;padding:7px;border:none;cursor:pointer}
+.recent .history-action:hover{background:var(--accent-weak)}.recent small{color:var(--text-muted)}
+.context{font-size:14px;color:var(--text-muted);margin-bottom:12px}.record-row{display:block;width:100%;text-align:left;margin-bottom:8px}
 .plan-entry { flex: none; min-width: 0; }
 .plan-buttons { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px; }
 .plan-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--font-size-sm); padding: 8px; border-radius: var(--radius-sm); background: var(--subtle); overflow-wrap: anywhere; }
 .plan-tools[role="alert"] { background: var(--warn-weak); }
 </style>
+<style scoped src="../../styles/stress-workbench.css"></style>

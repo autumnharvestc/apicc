@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StressOverlay from "../StressOverlay.vue";
 import { debugVerdict } from "../../execution/debugVerdict.js";
 import { computed, ref, watch } from "vue";
 import { LoadingOutlined } from "@ant-design/icons-vue";
@@ -275,8 +276,13 @@ const recordedEnvironment = computed(() => {
 
     <section v-if="report || local" class="exec-section" data-testid="online-execution-report">
       <header class="report-heading"><h4>{{ t(stressSelected ? "stressProtection.report" : "runRecords.caseResults") }}</h4><button v-if="reportOnly" class="exec-button exec-button-quiet" :aria-expanded="reportExpanded" data-testid="record-open-report" @click="reportExpanded = !reportExpanded">{{ t("runRecords.openReport") }}</button></header>
+      <component :is="reportOnly && stressReport && reportExpanded ? StressOverlay : 'div'"
+        v-bind="reportOnly && stressReport && reportExpanded ? { title: t('stressProtection.report'), wide: true } : {}"
+        @close="reportExpanded=false">
       <div v-show="!reportOnly || reportExpanded" class="report-body">
         <div class="exec-actions">
+          <button v-if="stressReport" class="exec-button" data-testid="online-stress-baseline-pin" @click="pinBaseline">{{ t('stressPresentation.pin') }}</button>
+          <button v-if="stressReport" class="exec-button" data-testid="online-stress-export" @click="exportStressHtml">{{ t('stressPresentation.export') }}</button>
           <button v-if="ai && execution.context && output && output.kind !== 'stress-failure'" class="exec-button" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
           <button v-if="reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.previewPublication') }}</button>
         </div>
@@ -310,10 +316,6 @@ const recordedEnvironment = computed(() => {
             <p class="num">{{ t('onlineExecution.startedAt') }}: {{ date(output.result.startedAt) }} · {{ t('onlineExecution.finishedAt') }}: {{ date(output.result.finishedAt) }}</p>
           </section>
         </template>
-        <div class="exec-actions">
-          <button v-if="stressReport" class="exec-button" data-testid="online-stress-baseline-pin" @click="pinBaseline">{{ t('stressPresentation.pin') }}</button>
-          <button v-if="stressReport" class="exec-button" data-testid="online-stress-export" @click="exportStressHtml">{{ t('stressPresentation.export') }}</button>
-        </div>
         <section v-if="baseline" class="report-block" data-testid="online-stress-comparison">
           <header class="section-head"><h5 class="section-title">{{ t('stressPresentation.baseline') }}</h5><button class="exec-button exec-button-quiet" @click="baseline=null">{{ t('stressPresentation.clear') }}</button></header>
           <p v-if="comparison && !comparison.directlyComparable">{{ t('stressPresentation.notComparable') }}</p>
@@ -323,6 +325,7 @@ const recordedEnvironment = computed(() => {
         </section>
         <details class="raw-data" :key="selectionKey" @toggle="raw = ($event.target as HTMLDetailsElement).open"><summary>{{ t('onlineExecution.raw') }}</summary><textarea v-if="raw" class="raw-json" readonly :value="JSON.stringify(report ?? local, null, 2)" /></details>
       </div>
+      </component>
     </section>
   </section>
 </template>

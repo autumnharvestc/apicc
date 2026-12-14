@@ -13,6 +13,8 @@ import type { StressTarget, StressTargetPolicy, SavedStressPlan } from "@apicc/c
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import { createStressFormDefaults, type createStressStore } from "../stores/stress.js";
 import StressReportView from "./StressReportView.vue";
+import StressPlanSummary from "./StressPlanSummary.vue";
+import StressLocalPreview from "./StressLocalPreview.vue";
 import StressPlanHeading from './StressPlanHeading.vue';
 import StressPlanTransfer from "./StressPlanTransfer.vue";
 import StressPolicyDialog from "./StressPolicyDialog.vue";
@@ -55,10 +57,12 @@ import type { LocalRunRecordTarget } from "../execution/localLaunch.js";
 import { useLaunchMessages } from "../execution/launchMessages.js";
 import { apiSessionKey, projectSessionKey } from "../stores/localIdentity.js";
 import { recordTime } from "../execution/recordMessages.js";
-const emit = defineEmits<{ back: []; cases: []; "open-run-record": [target: LocalRunRecordTarget] }>();
+const emit = defineEmits<{ back: []; cases: []; workflow: []; "open-run-record": [target: LocalRunRecordTarget] }>();
 const launchLabel = useLaunchMessages();
 const { t,te,locale } = useI18n();
-const pane = ref<'configuration' | 'report'>(props.stress.planReport ? 'report' : 'configuration');
+const pane = ref<'configuration' | 'report' | 'settings'>(props.stress.planReport ? 'report' : 'configuration');
+const review=ref<'run'|'trial'>();
+const en=computed(()=>locale.value.startsWith('en'));
 const policyOpen = ref(false);
 const filter = ref("");
 const planSearch = ref("");
@@ -114,6 +118,18 @@ function targetName(target?: StressTarget): string {
   if (props.apiLocator?.apiId !== target.apiId || props.apiLocator.collectionId !== target.collectionId) return t("localStressDraft.caseTarget");
   return props.cases.find(item => item.id === target.caseId)?.name ?? t('localStressDraft.caseTarget');
 }
+const reportStatus = computed(() => {
+  const result = props.stress.planReport?.verdict;
+  if (!result) return;
+  return "status" in result ? result.status : result.passed ? "passed" : "failed";
+});
+const displayedReportName = computed(() => {
+  const report = props.stress.planReport;
+  if (!report) return "";
+  if ("plan" in report && JSON.stringify(report.plan) === JSON.stringify(props.stress.plan) && props.stress.planName.trim())
+    return props.stress.planName;
+  return props.stress.history.find(item => item.file === props.stress.planFile)?.targetLabel || t("stressProtection.report");
+});
 const targetTitle = computed(() => targetName(props.stress.plan?.target));
 const targetIdentity = computed(() => { const target = props.stress.plan?.target; return target?.kind === 'workflow' ? target.workflowId : target?.caseId; });
 const historyTime = (time: string) => recordTime(time, locale.value) ?? t('stress.workbench.notCollected');
@@ -250,10 +266,13 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
 
 <template>
   <section v-if="workbench" class="stress-workbench" data-testid="stress-workbench">
+    <StressLocalPreview v-if="review && stress.plan" :trial="review==='trial'" :stress="stress" :targets="activeTargets"
+      :environment="envs.find(env=>env.id===effectiveEnvironment)?.name ?? t('onlineExecution.baseEnvironment')" :workflows="workflows"
+      :blocked="unavailable" @close="review=undefined" @error="reportError" />
     <StressPolicyDialog v-if="policyOpen && savePolicy" :policy="policy" :save="savePolicy" :read-only="readOnly"
       @saved="stress.denyPlanTarget()" @close="policyOpen = false" />
-    <div class="workbench-body stress-layout">
-      <aside class="workbench-nav plan-list">
+    <div :class="{expanded:pane==='report' && stress.planReport}" class="workbench-body stress-layout">
+      <aside v-show="pane!=='report'||!stress.planReport" class="workbench-nav plan-list">
         <header class="card-head">
           <h2>{{ t('testPresentation.stressPlan') }}</h2>
           <button class="btn-primary" data-testid="stress-plan-new" :disabled="readOnly || stress.running || stress.planSaving || stress.planDeleting || targets?.length === 0" @click="newPlan">
@@ -283,41 +302,41 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
               :disabled="readOnly || stress.running || stress.planSaving || stress.planDeleting" @click="perform(() => removePlan(saved))">×</button>
           </div>
         </div>
-        <div class="nav-title"><span :title="t('stress.workbench.provenHistory')"><HistoryOutlined class="nav-icon" />{{ t('stress.workbench.results') }}</span><button class="icon-action" :title="t('stress.workbench.refresh')" :aria-label="t('stress.workbench.refresh')" @click="perform(() => stress.loadStressHistory())"><ReloadOutlined class="nav-icon" /></button></div>
+        <div class="nav-title"><span :title="t('stress.workbench.provenHistory')"><HistoryOutlined class="nav-icon" />{{ en?'Recent runs':'最近运行' }}</span><button class="icon-action" :title="t('stress.workbench.refresh')" :aria-label="t('stress.workbench.refresh')" @click="perform(() => stress.loadStressHistory())"><ReloadOutlined class="nav-icon" /></button></div>
         <input v-model="filter" class="history-filter" :placeholder="t('stress.workbench.filter')" data-testid="stress-history-filter" />
         <button v-for="row in history" :key="row.file" class="history-action" :class="{selected:row.file === stress.planFile}" :title="row.file" @click="perform(async () => { await stress.openStressReport(row.file); pane = 'report'; })"><span><strong v-if="row.trial">{{ t('stressTrust.trial') }} · </strong>{{ row.targetLabel || (row.target?.kind === 'workflow' ? row.target.workflowId : row.target?.caseId) || targetName() }}</span><small>{{ historyTime(row.startedAt) }} · <span class="mini-pill" :class="'tone-' + verdictTone(row.verdict)">{{ row.verdict ? t('stress.workbench.verdict.' + row.verdict) : t('stress.workbench.notCollected') }}</span> · RPS {{ row.rps === null ? '—' : Math.round(row.rps * 100) / 100 }}</small></button>
       </aside>
       <div class="workbench-main asset-detail">
-        <nav class="pane-tabs">
-          <button v-if="backPane" type="button" data-testid="test-back-to-cases" @click="emit('back')">‹ {{ t(backPane === 'scenario' ? 'test.scenarios' : backPane === 'datasets' ? 'testing.datasets' : backPane === 'suites' ? 'testing.suites' : 'test.apiCases') }}</button><button :class="{selected:pane === 'configuration'}" @click="pane = 'configuration'">{{ t('stress.workbench.configuration') }}</button><button :class="{selected:pane === 'report'}" @click="pane = 'report'">{{ t('stress.workbench.report') }}</button>
-          <button v-if="savePolicy" style="margin-inline-start:auto" data-testid="stress-policy-open" @click="policyOpen = true">{{ t('stress.targetPolicy') }}</button>
-        </nav>
-        <div class="workbench-scroll">
-          <div v-if="pane === 'configuration' && stress.plan" class="plan-config">
-            <StressPlanHeading v-model="stress.planName" :dirty="!stress.savedPlanId || stress.planDirty || stress.planConflict"
+            <StressPlanHeading v-if="stress.plan && pane!=='report'" v-model="stress.planName" :dirty="!stress.savedPlanId || stress.planDirty || stress.planConflict"
               :read-only="readOnly" :disabled="stress.running || stress.planDeleting" :saving="stress.planSaving"
               :can-save="!stress.planConflict && targetAvailable && valid"
               @save="perform(() => stress.savePlan())" @cancel="stress.discardPlan()" />
+        <nav class="pane-tabs">
+          <button v-if="backPane" type="button" data-testid="test-back-to-cases" @click="emit('back')">‹ {{ t(backPane === 'scenario' ? 'test.scenarios' : backPane === 'datasets' ? 'testing.datasets' : backPane === 'suites' ? 'testing.suites' : 'test.apiCases') }}</button><button :class="{selected:pane === 'configuration'}" @click="pane = 'configuration'">{{pane==='report'?(en?'← Back to plan':'← 返回计划'):t('stress.workbench.configuration')}}</button><button :class="{selected:pane === 'report'}" @click="pane = 'report'">{{ t('stress.workbench.report') }}</button>
+          <button v-if="stress.plan" data-testid="stress-plan-advanced" :class="{selected:pane==='settings'}" @click="pane='settings'">{{ en?'Run settings':'运行设置' }}</button>
+          <button v-if="savePolicy" style="margin-inline-start:auto" data-testid="stress-policy-open" @click="policyOpen = true">{{ t('stress.targetPolicy') }}</button>
+        </nav>
+        <div class="workbench-scroll">
+          <div v-if="pane !== 'report' && stress.plan" class="plan-config">
+
             <p v-if="stress.planConflict" role="alert" class="error">{{ t('stressTrust.changed') }}
               <button v-if="!readOnly" :disabled="stress.planDrafts[stress.planDraftKey]?.incomplete" @click="stress.copyConflict()">{{ t('stressTrust.copy') }}</button>
             </p>
-            <StressPlanConfig :key="stress.planDraftKey" :plan="stress.plan" :new-plan="!stress.savedPlanId"
+            <StressPlanConfig :pane="pane" @create="$event==='case'?emit('cases'):emit('workflow')" :key="stress.planDraftKey" :plan="stress.plan" :new-plan="!stress.savedPlanId"
               @editing-invalid="stress.markPlanIncomplete($event)" :targets="activeTargets" :environment-id="projectEnvironmentId"
               :disabled="!!readOnly || stress.running || stress.planDeleting" :workflows="workflows ?? []" :envs="envs"
               @target="editTarget" @environment="editEnvironment" @valid="valid = $event" />
-            <section class="form-card">
-              <div class="section-heading"><h3>{{ t('testAssets.thisRun') }}</h3></div>
-              <div class="fact-grid">
-                <div class="fact"><span class="fact-label">{{ t('onlineExecution.location') }}</span><strong>{{ t('onlineExecution.local') }}</strong></div>
-                <div class="fact"><span class="fact-label">{{ t('onlineExecution.environment') }}</span><strong>{{ envs.find(env => env.id === effectiveEnvironment)?.name ?? t(environmentMissing ? 'environmentShortcut.unavailable' : 'onlineExecution.baseEnvironment') }}</strong></div>
-              </div>
-            </section>
+
           </div>
           <div v-else-if="pane === 'configuration'" class="empty-state">
             <FileTextOutlined /><h2>{{ t('testAssets.pickPlan') }}</h2>
             <p v-if="stress.plans.length || targets?.length">{{ t(stress.plans.length || readOnly ? 'testAssets.choosePlan' : 'testAssets.newPlanHint') }}</p>
           </div>
           <template v-else>
+            <header v-if="stress.planReport" class="result-title">
+              <h2>{{ displayedReportName }}</h2>
+              <span v-if="reportStatus" :class="'mini-pill tone-' + verdictTone(reportStatus)">{{ t('stress.workbench.verdict.' + reportStatus) }}</span>
+            </header>
             <div class="report-toolbar">
               <div class="baseline-tools">
                 <label class="baseline-field"><span class="field-label">{{ t('stress.workbench.baseline') }}</span><select :value="stress.baselineFile ?? ''" data-testid="stress-baseline" @change="perform(() => stress.selectBaseline(($event.target as HTMLSelectElement).value || null))"><option value="">{{ t('stress.workbench.noBaseline') }}</option><option v-for="row in stress.history" :key="row.file" :value="row.file">{{ row.targetLabel || (row.target?.kind === 'workflow' ? row.target.workflowId : row.target?.caseId) || targetName() }} · {{ historyTime(row.startedAt) }}</option></select></label>
@@ -352,17 +371,18 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <p v-if="stress.planFile" class="file-line" :title="stress.planFile">{{ stress.planFile }}</p>
           </template>
         </div>
-        <footer v-if="(pane === 'configuration' && stress.plan) || stress.running || stress.error || (stress.planPendingOrigin && !stress.planConfirmation?.saved)" class="run-controls">
-          <span class="target-name" :title="targetIdentity">{{ targetTitle }}</span>
-          <span class="plan-state" :class="'tone-' + planStateTone" data-testid="stress-plan-state">{{ t('stress.workbench.state.' + stress.planState) }}</span>
+        <footer v-if="(pane !== 'report' && stress.plan) || stress.running || stress.error || (stress.planPendingOrigin && !stress.planConfirmation?.saved)" class="run-controls">
+          <StressPlanSummary v-if="stress.plan?.scenarios" :plan="stress.plan" :location="t('onlineExecution.local')" :name="stress.planName" />
+          <span v-else class="target-name" :title="targetIdentity">{{ targetTitle }} · {{ t("onlineExecution.local") }}</span>
+          <span v-show="stress.planState!=='idle' && (stress.running || !!stress.planPendingOrigin)" class="plan-state" :class="'tone-' + planStateTone" data-testid="stress-plan-state">{{ t('stress.workbench.state.' + stress.planState) }}</span>
           <div v-if="stress.running" class="run-information">
             <p v-if="stress.progress" class="run-progress" data-testid="stress-plan-progress">VU {{ stress.progress.activeVus }} · {{ t('stress.workbench.iterations') }} {{ stress.progress.startedIterations }}/{{ stress.progress.completedIterations }} · {{ t('stressPresentation.dropped') }} {{ stress.progress.droppedIterations }}</p>
           </div>
-          <StressPreflight v-if="pane === 'configuration' && stress.plan && !stress.planPendingOrigin && !stress.running"
-            :disabled="unavailable" :result="stress.preflight" :checking="stress.checking" :trial="stress.preflightTrial" :trial-drain-override="stress.plan.gracefulStopMs === 0" :workflows="workflows"
-            @check="perform(() => stress.checkPlan())" @trial-run="perform(() => stress.startPlan(false, undefined, true))" />
+          <StressPreflight v-if="pane !== 'report' && stress.plan && !stress.planPendingOrigin && !stress.running"
+            :disabled="unavailable" :result="review ? null : stress.preflight" :checking="stress.checking" :trial="stress.preflightTrial" :trial-drain-override="stress.plan.gracefulStopMs === 0" :workflows="workflows"
+            @check="perform(() => stress.checkPlan())" @trial-run="review='trial'" />
           <div v-show="!stress.planPendingOrigin || stress.running" class="run-actions">
-            <button v-show="!stress.running && !stress.planPendingOrigin" class="action-primary" :disabled="unavailable || stress.checking" data-testid="stress-plan-start" @click="perform(() => stress.startPlan())">{{ t(stress.planDirty || !stress.savedPlanId ? 'stressTrust.startDraft' : 'testAssets.startStress') }}</button>
+            <button v-show="!stress.running && !stress.planPendingOrigin" class="action-primary" :disabled="unavailable || stress.checking" data-testid="stress-plan-start" @click="review='run'">{{en?'Run preview':'运行预览'}}</button>
             <button v-if="stress.running" class="action-danger" :disabled="stress.planState === 'stopping'" data-testid="stress-plan-stop" @click="perform(() => stress.stopPlan())">{{ t('stress.stop') }}</button>
           </div>
           <div v-if="stress.planPendingOrigin && !stress.planConfirmation?.saved" class="target-confirmation">
@@ -495,6 +515,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
 <style scoped src="../styles/testing-assets.css"></style>
 <style scoped src="../styles/stress-plans.css"></style>
 <style scoped>
+.result-title{display:flex;align-items:center;gap:10px}.result-title h2{font-size:19px;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stress-workbench { display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;overflow:hidden!important;font-size:13px; }
 .target-name { flex:1;min-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted); }
 .plan-state { flex:none;display:inline-flex;align-items:center;padding:2px 10px;border-radius:var(--radius-full,999px);font-size:11px;font-weight:600;border:1px solid var(--border);background:var(--subtle);color:var(--text-muted); }
@@ -592,3 +613,4 @@ input:disabled,select:disabled { background:var(--subtle);color:var(--text-muted
 .target-confirmation { border:1px solid var(--warn-border);background:var(--warn-weak);border-radius:var(--radius-md,8px);padding:10px 12px; }
 .text-control { flex:1;min-height:42px; }
 </style>
+<style scoped src="../styles/stress-workbench.css"></style>

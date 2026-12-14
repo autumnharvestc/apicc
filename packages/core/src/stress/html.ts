@@ -1,9 +1,9 @@
-import type { ReadableStressReport, StressLatencyMetric, StressTimelineBucket } from "./reportV2.js";
+import type { ReadableStressReport, StressLatencyMetric, StressTimelineBucket, StressReportV2 } from "./reportV2.js";
 import { presentEndpoints } from "./endpointReport.js";
 export { presentEndpoints } from "./endpointReport.js";
 import type { EvidencePreview, SafeExecutionEvidence } from "../report/types.js";
 import { isStressReportV2, type StressComparison } from "./compare.js";
-import { stressArrivalWindowNotices } from "./arrivalWindow.js";
+import { arrivalWindowMessages, stressArrivalWindowNotices } from "./arrivalWindow.js";
 import type { StressHtmlPresentation, StressExecutionSummary, StressExecutionComparison } from './presentation.js';
 import {stressProcessObservationText,stressContentionHintText} from './presentation.js';
 export {stressProcessObservationText,stressContentionHintText,stressSafetyCodeText} from './presentation.js';
@@ -23,6 +23,51 @@ function latency(label: string, v: Latency | StressLatencyMetric | undefined): s
 }
 function preview(v: EvidencePreview | undefined): string {
   return !v ? notCollected() : `<pre class="payload">${esc(v.text)}</pre>${v.omitted ? note("内容已按输出策略省略", "Content omitted by output policy") : ""}${v.truncated ? note("预览已截断", "Preview truncated") : ""}`;
+}
+function independentLoad(report: StressReportV2, reasons: Record<NonNullable<StressReportV2["load"]["stopReason"]>, string>) {
+  const details: string[] = [], timing: string[][] = [];
+  const rows = report.scenarios!.map((row, i) => {
+    const { schedule, target } = report.plan.scenarios![i]!;
+    const { load, termination, delayMs, maxVus } = schedule!;
+    const observed = row.observation!;
+    const arrival = load.kind === "constant-arrival" || (load.kind === "stages" && load.executor === "arrival");
+    const amount = (n: number) => arrival ? rate(n, true) : num(n) + " VU";
+    function planned() {
+      if (load.kind !== "stages") return amount(load.kind === "constant-vus" ? load.vus : load.rate);
+      const values = [load.startTarget, ...load.stages.map(s => s.target)];
+      if (values.every((v, i) => !i || v >= values[i - 1]!) || values.every((v, i) => !i || v <= values[i - 1]!))
+        return num(load.startTarget) + " → " + amount(values.at(-1)!);
+      return t("分阶段峰值", "Stage peak") + " " + amount(Math.max(...values));
+    }
+    const actual = observed.startOffsetMs === null ? t("未启动", "Not started")
+      : arrival ? metric(observed.actualStartRate, true) : t("峰值", "Peak") + " " + amount(observed.peakActiveVus);
+    const window = observed.startOffsetMs === null ? na() : ms(observed.startOffsetMs) + " – " + ms(observed.endOffsetMs!);
+    const label = code(target.kind) + " · " + esc(row.targetLabel ?? (target.kind === "workflow" ? target.workflowId : target.caseId));
+    const stages = load.kind === "stages" ? table([t("阶段", "Stage"), t("时长", "Duration"), t("目标负载", "Target load")],
+      load.stages.map(stage => [esc(stage.id), ms(stage.durationMs), amount(stage.target)])) : "";
+    const trend = table([t("窗口开始", "Window start"), t("窗口结束", "Window end"), t("活跃用户峰值", "Peak active VUs"),
+      t("启动迭代", "Iteration starts"), t("迭代启动率", "Iteration start rate")], observed.trend.map(point =>
+      [ms(point.startOffsetMs), ms(point.endOffsetMs), num(point.peakActiveVus) + " VU", num(point.started),
+        point.endOffsetMs > point.startOffsetMs ? rate(point.started * 1000 / (point.endOffsetMs - point.startOffsetMs), true) : notComputable()]));
+    details.push(`<details><summary>${esc(row.name)} · ${t("目标与实测窗口", "Target and measured windows")}</summary>
+      <p>${label}</p>${fieldTable({ target, maxVus, ...(termination.durationMs || termination.maxIterations ? { termination } : {}) })}
+      ${load.kind === "stages" ? `<p>${t("初始目标", "Initial target")} · ${amount(load.startTarget)}</p>` : ""}
+      ${stages}${trend}</details>`);
+    timing.push([esc(row.name), ms(delayMs), window, num(row.passed), num(row.aborted), num(observed.requests.completed), num(observed.requests.failed)]);
+    return [esc(row.name), planned(), actual, num(row.started), num(observed.requests.started), num(row.failed),
+      num(observed.dropped), row.latency.availability === "available" ? ms(row.latency.value.p95) : code(row.latency.reason),
+      reasons[observed.stopReason]];
+  });
+  return note("时间从正式测量开始计算。实际负载显示活跃用户峰值或发压窗口内的平均迭代启动率。请求数按已启动的协议请求统计。",
+    "Offsets start at measurement. Actual load shows peak active VUs or average iteration starts during the launch window. Request counts cover started protocol requests.")
+    + '<div class="scenario-load">'
+    + table([t("场景名称", "Scenario"), t("计划负载", "Planned load"), t("实际负载", "Actual load"), t("迭代数", "Iterations"),
+      t("请求数", "Requests"), t("失败迭代", "Failed iterations"), t("丢弃迭代", "Dropped"),
+      t("迭代 P95", "Iteration P95"), t("停止原因", "Stop reason")], rows)
+    + heading("发压时间与请求", "Launch times and requests")
+    + table([t("场景名称", "Scenario"), t("延迟启动", "Start delay"), t("发压窗口", "Launch window"),
+      t("通过迭代", "Passed iterations"), t("中止迭代", "Aborted iterations"),
+      t("已完成请求", "Completed requests"), t("失败请求", "Failed requests")], timing) + details.join("") + "</div>";
 }
 function evidence(e: SafeExecutionEvidence, index: number): string {
   return `<details class="evidence"><summary>${t("样本", "Sample")} ${index + 1} · VU ${esc(e.identity.vuId ?? "—")} · ${t("迭代", "Iteration")} ${esc(e.identity.iterationId ?? "—")} · ${code(e.state)}</summary>${fieldTable(e.identity)}
@@ -113,7 +158,16 @@ export function renderStressHtml(report: ReadableStressReport, comparison?: Stre
   ])}${table([t("完整性维度", "Integrity component"), t("完整", "Complete"), t("原因", "Reasons")], Object.entries(report.completeness).map(([key, p]) => [code(key), yesNo(p.complete), p.reasons.length ? p.reasons.map(code).join(" · ") : t("无", "None")]))}` : `${note("历史记录未采集 F6 迭代/负载/三维完整性，不能由旧 passed 或 incomplete=false 推断完整。", "Historical reports did not collect F6 iteration/load/integrity metrics. Legacy passed or incomplete=false does not prove completeness.")}<p>${t(`旧版不完整标记：${report.incomplete === undefined ? "未记录" : report.incomplete}`, `Legacy incomplete flag: ${report.incomplete === undefined ? "not recorded" : report.incomplete}`)}</p>${table([t("用例行", "Case rows"), t("通过", "Passed"), t("失败", "Failed")], [[String(report.totalRequests), String(report.ok), String(report.failed)]])}`}
   ${report.verdict?.violations.length ? `${heading("阈值与完整性结论", "Threshold and integrity violations")}${table([t("指标", "Metric"), t("实际", "Actual"), t("阈值", "Expected")], report.verdict.violations.map(v => [code(v.metric), v.metric.endsWith("Rate") ? percent(v.actual) : v.metric === "p95" ? ms(v.actual) : num(v.actual), v.metric.endsWith("Rate") ? percent(v.expected) : v.metric === "p95" ? ms(v.expected) : num(v.expected)]))}` : ""}`);
   if (v2) {
-    if (report.scenarios && report.plan.scenarios) {
+    const reasons = {
+      "data-exhausted": code("data-exhausted"),
+      "auto-stop": t("保护性停发", "Automatic stop"), "iteration-budget": t("达到迭代上限", "Iteration limit reached"), duration: t("达到计划时长", "Duration reached"),
+      user: t("手动停止", "Stopped by user"), "root-abort": t("任务取消", "Cancelled"),
+      "drain-timeout": t("排空超时", "Drain timeout"), "setup-failed": t("准备失败", "Setup failed"),
+      "execution-failed": t("执行失败", "Execution failed"),
+    };
+    if (report.plan.scenarios?.[0]?.schedule) {
+      add("scenarios", "独立负载", "Independent load", independentLoad(report, reasons));
+    } else if (report.scenarios && report.plan.scenarios) {
       const definitions = report.plan.scenarios;
       add("scenarios", "混合场景", "Mixed scenarios",
         note("实际占比按正式测量期间启动的迭代计算。迭代时延含中止的迭代。", "Shares use iteration starts during measurement. Latencies include aborted iterations.") +
@@ -128,13 +182,6 @@ export function renderStressHtml(report: ReadableStressReport, comparison?: Stre
         })) + definitions.map(s => `<details><summary>${esc(s.name)} · ${t("目标详情", "Target details")}</summary>${fieldTable(s.target)}</details>`).join(""));
     }
     const load = report.load;
-    const reasons = {
-      "data-exhausted": code("data-exhausted"),
-      "auto-stop": t("保护性停发", "Automatic stop"), "iteration-budget": t("达到迭代上限", "Iteration limit reached"), duration: t("达到计划时长", "Duration reached"),
-      user: t("手动停止", "Stopped by user"), "root-abort": t("任务取消", "Cancelled"),
-      "drain-timeout": t("排空超时", "Drain timeout"), "setup-failed": t("准备失败", "Setup failed"),
-      "execution-failed": t("执行失败", "Execution failed"),
-    };
     const early = (load.launchStopReason ?? load.stopReason) === "iteration-budget" && load.plannedDurationMs !== null && load.measurementDurationMs < load.plannedDurationMs;
     add("activity", "实际发压", "Observed load", pair([
       [t("运行类型", "Run type"), load.trial ? t("单次试跑", "Trial run") : t("压测", "Load test")],
@@ -179,10 +226,14 @@ export function renderStressHtml(report: ReadableStressReport, comparison?: Stre
       add("protection", "自动停发", "Automatic stop", pair(rows));
     }
     const notices = stressArrivalWindowNotices(report);
-    if (notices.length) add("arrival", "到达率窗口资格", "Arrival window qualification", notices.map(n => `<p>${t(n.code === "quantization" ? "计划槽少于20个，量化/样本不足；本窗口不能验证5%的启动率精度。" : "窗口不完整、已丢弃或饱和；本窗口不能验证5%的启动率精度。", n.message)}</p>`).join(""));
+    if (notices.length) add("arrival", "到达率窗口资格", "Arrival window qualification", notices.map(n => {
+      const labels = n.scenarioNames ? `<strong>${n.scenarioNames.map(esc).join(" / ")}</strong> · ` : "";
+      const zh = n.code === "quantization" ? "计划槽少于20个，量化/样本不足；本窗口不能验证5%的启动率精度。" : "窗口不完整、已丢弃或饱和；本窗口不能验证5%的启动率精度。";
+      return `<p>${labels}${t(zh, arrivalWindowMessages[n.code])}</p>`;
+    }).join(""));
   }
-  add("configuration", "配置与负载", "Configuration", v2 ? `${fieldTable({ projectId: report.projectId, definitionRevision: report.definitionRevision, environmentFingerprint: report.environmentFingerprint, runId: report.runId, ...(report.targetLabel ? { targetLabel: report.targetLabel } : {}), ...(report.scenarios ? {} : { target: report.target }) })}<p>${t("环境", "Environment")}: ${report.environmentId === null ? t("未选择环境，仍使用项目与集合配置", "No environment selected. Project and collection settings still apply.") : esc(report.environmentId)}</p>${fieldTable({ dataIdentity: report.dataIdentity, load: report.plan.load, maxVus: report.plan.maxVus, termination: report.plan.termination, warmupMs: report.plan.warmupMs, thinkTimeMs: report.plan.thinkTimeMs, pacingMs: report.plan.pacingMs, gracefulStopMs: report.plan.gracefulStopMs, maxRequestConcurrency: report.plan.maxRequestConcurrency, maxRps: report.plan.maxRps, connectionMode: report.plan.connectionMode, dataPolicy: report.plan.dataPolicy })}
-  ${heading("实际负载与限制", "Actual load and limits")}${pair([[t("正式测量窗口", "Measurement window"), ms(report.load.measurementDurationMs)], [t("排空窗口", "Drain window"), ms(report.load.drainDurationMs)], [t("策略等待", "Policy waiting"), ms(report.load.policyLimitedMs)], [t("资源饱和", "Resource saturated"), yesNo(report.load.saturated)], [t("实际请求并发上限", "Effective request concurrency"), String(report.load.maxRequestConcurrency)], [t("计划窗口", "Planned window"), report.load.plannedDurationMs === null ? t("无固定时长（迭代预算）", "No fixed duration (iteration budget)") : ms(report.load.plannedDurationMs)], [t("目标迭代启动率", "Target iteration start rate"), report.load.targetArrivalRate ? metric(report.load.targetArrivalRate, true) : na()], [t("实际迭代启动率", "Actual iteration start rate"), report.load.actualStartRate ? metric(report.load.actualStartRate, true) : na()]])}${fieldTable({ requestedMaxRequestConcurrency: report.load.requestedMaxRequestConcurrency, requestedMaxRps: report.load.requestedMaxRps, effectiveMaxRps: report.load.effectiveMaxRps })}
+  add("configuration", "配置与负载", "Configuration", v2 ? `${fieldTable({ projectId: report.projectId, definitionRevision: report.definitionRevision, environmentFingerprint: report.environmentFingerprint, runId: report.runId, ...(report.targetLabel ? { targetLabel: report.targetLabel } : {}), ...(report.scenarios ? {} : { target: report.target }) })}<p>${t("环境", "Environment")}: ${report.environmentId === null ? t("未选择环境，仍使用项目与集合配置", "No environment selected. Project and collection settings still apply.") : esc(report.environmentId)}</p>${fieldTable({ dataIdentity: report.dataIdentity, ...(report.plan.scenarios?.[0]?.schedule ? {} : { load: report.plan.load, termination: report.plan.termination }), maxVus: report.plan.maxVus, warmupMs: report.plan.warmupMs, thinkTimeMs: report.plan.thinkTimeMs, pacingMs: report.plan.pacingMs, gracefulStopMs: report.plan.gracefulStopMs, maxRequestConcurrency: report.plan.maxRequestConcurrency, maxRps: report.plan.maxRps, connectionMode: report.plan.connectionMode, dataPolicy: report.plan.dataPolicy })}
+  ${heading("实际负载与限制", "Actual load and limits")}${pair([[t("正式测量窗口", "Measurement window"), ms(report.load.measurementDurationMs)], [t("排空窗口", "Drain window"), ms(report.load.drainDurationMs)], [t("策略等待", "Policy waiting"), ms(report.load.policyLimitedMs)], [t("资源饱和", "Resource saturated"), yesNo(report.load.saturated)], [t("实际请求并发上限", "Effective request concurrency"), String(report.load.maxRequestConcurrency)], [t("计划窗口", "Planned window"), report.load.plannedDurationMs === null ? t("无固定时长（迭代预算）", "No fixed duration (iteration budget)") : ms(report.load.plannedDurationMs)], ...(report.plan.scenarios?.[0]?.schedule ? [] : [[t("目标迭代启动率", "Target iteration start rate"), report.load.targetArrivalRate ? metric(report.load.targetArrivalRate, true) : na()], [t("实际迭代启动率", "Actual iteration start rate"), report.load.actualStartRate ? metric(report.load.actualStartRate, true) : na()]])])}${fieldTable({ requestedMaxRequestConcurrency: report.load.requestedMaxRequestConcurrency, requestedMaxRps: report.load.requestedMaxRps, effectiveMaxRps: report.load.effectiveMaxRps })}
   ${heading("生命周期配置", "Lifecycle configuration")}${report.plan.lifecycle ? fieldTable(report.plan.lifecycle) : `<p>${t("未配置生命周期步骤", "No lifecycle steps configured")}</p>`}${heading("阈值", "Thresholds")}${report.plan.thresholds ? fieldTable(report.plan.thresholds) : `<p>${t("未配置显式阈值", "No explicit thresholds configured")}</p>`}` : fieldTable({ projectId: report.projectId, concurrency: report.concurrency, connectionMode: report.connectionMode }));
   if(presentation?.execution)add('execution','执行位置与资源','Execution location and resources',executionBody(presentation.execution));
   add("comparison", "基线比较", "Comparison", comparisonBody(comparison,presentation?.comparison));
@@ -203,6 +254,7 @@ export function renderStressHtml(report: ReadableStressReport, comparison?: Stre
 *{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden;font:14px system-ui,sans-serif;color:#172033;background:#f4f6fa}body{display:grid;grid-template-columns:230px minmax(0,1fr)}aside{height:100%;overflow:auto;padding:20px;background:#16213b;color:white}aside a{display:block;padding:9px 0;color:#dce7ff;text-decoration:none}aside h1{font-size:22px}input,select{display:block;width:100%;padding:9px;margin:6px 0 14px}main{min-height:0;min-width:0;overflow:auto;padding:24px;scroll-behavior:smooth}section{background:white;padding:22px;margin-bottom:18px;border-radius:8px;min-width:0}h1,h2{margin-top:0}h3{margin:20px 0 10px;font-size:15px}.verdict{font-size:24px;font-weight:700}.note{color:#53627a;line-height:1.7}pre{white-space:pre-wrap;word-break:normal;overflow-wrap:break-word;max-height:360px;overflow:auto;background:#eef2f8;padding:12px}.payload{min-width:100px;margin:4px 0;font:12px ui-monospace,monospace}.table-scroll{overflow:auto;max-height:480px;border:1px solid #e0e6ef;border-radius:5px;margin:10px 0}table{border-collapse:collapse;width:max-content;min-width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #e0e6ef;vertical-align:top;white-space:nowrap}th{position:sticky;top:0;background:#eef2f8;z-index:1}td{max-width:520px}td:first-child{max-width:420px}td:has(.payload){white-space:normal;min-width:180px}.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr));gap:16px}.chart{margin:12px 0;min-width:0}figcaption{line-height:1.6;color:#53627a}svg{display:block;width:100%;height:auto;max-height:280px;background:#f8faff}svg text{font:12px system-ui,sans-serif;fill:#52627c}details{margin:12px 0;border:1px solid #dce3ef;border-radius:6px;padding:12px}summary{cursor:pointer;font-weight:600}section[hidden]{display:none}@media(max-width:680px){body{grid-template-columns:160px minmax(0,1fr)}aside,main{padding:10px}section{padding:14px}}
 aside{display:flex;flex-direction:column;overflow:hidden;padding:0}.reader-tools{flex:none;padding:20px 20px 8px;border-bottom:1px solid #ffffff24}aside nav{min-height:0;overflow:auto;padding:10px 14px}aside nav a{padding:8px;border-radius:6px}aside nav a:hover{background:#ffffff12}.search-field{position:relative}.search-field input{padding-right:58px}.search-field input::-webkit-search-cancel-button{display:none}.search-field button{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;border-radius:4px;padding:4px 6px;font:inherit;background:#edf3fc;color:#234c87;cursor:pointer}input,select{font:inherit;border:1px solid #bac8da;border-radius:6px;background:white;color:#23324b}section{border:1px solid #d7e1ed;box-shadow:0 2px 8px #20345405}nav a[hidden],[hidden]{display:none!important}:focus-visible{outline:2px solid #65a7ff;outline-offset:3px}#filter-empty{padding:18px;border:1px solid #d7e1ed;border-radius:8px;background:white}@media(max-width:680px){aside{padding:0}.reader-tools{padding:12px}aside nav{padding:6px}}@media(max-height:400px){.reader-tools{padding:8px 12px}.reader-tools h1{font-size:16px;margin-bottom:4px}.reader-tools input,.reader-tools select{padding:4px;margin:2px 0 4px}}@media(prefers-reduced-motion:reduce){main{scroll-behavior:auto}}
 #endpoints td:first-child,#endpoints summary{overflow-wrap:anywhere;white-space:normal;min-width:120px}#endpoints small{display:block;color:#53627a;font-weight:400}#endpoints details{padding:10px 14px}
+.scenario-load th,.scenario-load td{padding:10px 8px}.scenario-load td,.scenario-load summary,.scenario-load p{white-space:normal;overflow-wrap:anywhere}.scenario-load td:first-child{max-width:220px}
 </style></head><body><aside><div class="reader-tools"><h1>${t("压测报告", "Stress report")}</h1><label for="language">${t("显示语言", "Language")}</label><select id="language"><option value="zh-CN">简体中文</option><option value="en">English</option></select><label for="filter">${t("搜索报告章节", "Filter sections")}</label><div class="search-field"><input id="filter" type="search"><button id="filter-clear" type="button" hidden>${t("清除", "Clear")}</button></div></div><nav>${sections.map(s => `<a href="#${s.id}">${s.title}</a>`).join("")}</nav></aside><main><p id="filter-empty" role="status" hidden>${t("没有匹配章节，请清除搜索或更换关键词。", "No matching sections. Clear the search or try another keyword.")}</p>${sections.map(s => `<section id="${s.id}" data-section="${s.id}"><h2>${s.title}</h2>${s.body}</section>`).join("")}</main><script>
 function filterSections(){const q=document.getElementById('filter').value.toLowerCase();let count=0;document.querySelectorAll('main section').forEach(function(s){s.hidden=!s.textContent.toLowerCase().includes(q);if(!s.hidden)count++});document.querySelectorAll('aside nav a').forEach(function(a){a.hidden=document.getElementById(a.getAttribute('href').slice(1)).hidden});document.getElementById('filter-empty').hidden=count>0;document.getElementById('filter-clear').hidden=q===''}
 document.getElementById('filter').addEventListener('input',filterSections);

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { StressLatencyMetricSchema, StressRequestsSchema, unavailable, validEndpointTotals } from "./endpointSchema.js";
 export { StressLatencyMetricSchema, StressRequestsSchema, StressUnavailableReasonSchema } from "./endpointSchema.js";
 import { StressFailureCountsSchema, StressReportSchema, StressReportWireSchema, StressStatisticsSchema } from "./model.js";
-import { StressPlanSchema, StressPlanWireSchema, StressTargetSchema } from "./plan.js";
+import { stressScheduleDurationMs, StressPlanSchema, StressPlanWireSchema, StressTargetSchema } from "./plan.js";
 
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const ms = z.number().finite().nonnegative();
@@ -59,6 +59,14 @@ export const StressLoadSummarySchema = z.object({
   targetArrivalRate: StressNumericMetricSchema.optional(), actualStartRate: StressNumericMetricSchema.optional(),
   requestedMaxRequestConcurrency: count.min(1).nullable().optional(), requestedMaxRps: ms.positive().nullable().optional(), effectiveMaxRps: ms.positive().nullable().optional(),
 }).strict();
+export const StressScenarioObservationSchema = z.object({
+  requests: StressRequestsSchema, dropped: count, peakActiveVus: count, actualStartRate: StressNumericMetricSchema,
+  stopReason: StressLoadSummarySchema.shape.stopReason.unwrap(),
+  /** Launch window and bucket offsets are relative to measurement, excluding setup and warmup. */
+  startOffsetMs: ms.nullable(), endOffsetMs: ms.nullable(),
+  trend: z.array(z.object({ startOffsetMs: ms, endOffsetMs: ms, peakActiveVus: count, started: count }).strict()).max(120),
+}).strict();
+export type StressScenarioObservation = z.infer<typeof StressScenarioObservationSchema>;
 export const StressLifecycleSummarySchema = z.object({ role: z.enum(["setup", "vuSetup", "vuTeardown", "teardown"]), vuId: z.string().nullable(),
   state: z.enum(["passed", "failed", "aborted", "skipped"]), durationMs: ms,
   failureKind: z.enum(["transport", "http", "script", "assertion", "extraction", "config", "aborted"]).optional(),
@@ -69,7 +77,7 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
   formatVersion: z.literal(2), runId: z.string().min(1), projectId: z.string().min(1), definitionRevision: z.string().min(1),
   planProjectionDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   scenarios: z.array(z.object({ name: z.string().min(1).max(80), targetLabel: z.string().optional(), started: count, passed: count, failed: count, aborted: count,
-    latency: StressLatencyMetricSchema }).strict()).min(2).max(16).optional(),
+    latency: StressLatencyMetricSchema, observation: StressScenarioObservationSchema.optional() }).strict()).min(1).max(16).optional(),
   plan: StressPlanSchema, target: StressTargetSchema, targetLabel: z.string().optional(), environmentId: z.string().nullable(),
   environmentFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   dataIdentity: z.object({ digest: z.string().nullable(), datasetIds: z.array(z.string()) }).strict(),
@@ -95,6 +103,37 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
   if (report.scenarios) {
     if (!sameStressTarget(report.target, report.plan.target)) issue(["target"], "Scenario report target must match the plan");
     for (const [i, row] of report.scenarios.entries()) {
+      const schedule = report.plan.scenarios?.[i]?.schedule;
+      const observed = row.observation;
+      if (!!schedule !== !!observed) issue(["scenarios", i], "Independent scenarios require observed load");
+      if (schedule && observed) {
+        const { requests, peakActiveVus, startOffsetMs: start, endOffsetMs: end, trend, actualStartRate } = observed;
+        const span = start === null || end === null ? 0 : end - start;
+        const duration = stressScheduleDurationMs(schedule);
+        const budget = schedule.termination.maxIterations;
+        const slots = row.started + observed.dropped;
+        const timed = observed.stopReason === "duration";
+        const counted = observed.stopReason === "iteration-budget";
+        const direct = report.plan.scenarios?.[i]?.target.kind === "case";
+        // Subtraction on an absolute monotonic clock may round at a bucket boundary.
+        const tolerance = 0.001;
+        if (requests.completed > requests.started || requests.eligibleCompleted > requests.completed || requests.failed > requests.eligibleCompleted ||
+            (direct && (requests.started > row.started || requests.started < row.passed)) ||
+            (end !== null && end > report.load.measurementDurationMs + tolerance) ||
+            peakActiveVus > Math.min(row.started, schedule.maxVus) || (start === null) !== (end === null) || span < 0 ||
+            (start === null && (row.started || observed.dropped || trend.length || requests.started)) ||
+            (start !== null && start !== schedule.delayMs) ||
+            (duration !== null && span > duration + tolerance) || (budget !== undefined && slots > budget) ||
+            (timed && (duration === null || span < duration - tolerance)) || (counted && slots !== budget) ||
+            (report.verdict.passed && (!row.started || (!timed && !counted))) ||
+            (actualStartRate.availability === "available" && (span <= 0 || actualStartRate.value !== row.started * 1000 / span)) ||
+            (span > 0 && trend.at(-1)?.endOffsetMs !== end) ||
+            trend.some((point, j) => point.startOffsetMs !== (trend[j - 1]?.endOffsetMs ?? start!) ||
+              point.endOffsetMs < point.startOffsetMs || point.endOffsetMs > end! || (point.started > 0 && point.peakActiveVus === 0)) ||
+            trend.reduce((sum, point) => sum + point.started, 0) !== row.started ||
+            Math.max(0, ...trend.map(point => point.peakActiveVus)) !== peakActiveVus)
+          issue(["scenarios", i, "observation"], "Invalid measured scenario load");
+      }
       const terminals = row.passed + row.failed + row.aborted;
       if (row.name !== report.plan.scenarios?.[i]?.name || terminals > row.started ||
           (terminals === 0 && row.latency.availability === "available") ||
@@ -103,6 +142,13 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
     }
     for (const key of ["started", "passed", "failed", "aborted"] as const)
       if (report.scenarios.reduce((sum, row) => sum + row[key], 0) !== iterations[key]) issue(["scenarios"], "Scenario totals must match iterations");
+    if (report.plan.scenarios?.[0]?.schedule) {
+      if (report.scenarios.reduce((sum, row) => sum + (row.observation?.dropped ?? 0), 0) !== iterations.dropped)
+        issue(["scenarios"], "Scenario drops must match total dropped iterations");
+      for (const key of ["started", "completed", "eligibleCompleted", "failed"] as const)
+        if (report.scenarios.reduce((sum, row) => sum + (row.observation?.requests[key] ?? 0), 0) !== report.requests[key])
+          issue(["scenarios"], "Scenario requests must match formal requests");
+    }
   }
   if (iterations.completed !== iterations.passed + iterations.failed || iterations.completed + iterations.aborted > iterations.started || iterations.started + iterations.dropped > iterations.planned) issue(["iterations"], "Invalid iteration count conservation");
   if (iterations.completed + iterations.aborted < iterations.started && (report.completeness.execution.complete || report.verdict.passed)) issue(["completeness", "execution"], "Complete execution requires a conclusion for every started iteration");

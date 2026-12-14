@@ -264,7 +264,7 @@ export function createStressControllerWithHost(
     if (input.previewRevision && session.revision !== input.previewRevision) throw new Error("run-launch-preview-changed");
     const projectLocator = structuredClone(input.projectLocator), plan = StressPlanSchema.parse(input.plan), confirmedTargetOrigins = [...(input.confirmedTargetOrigins ?? [])];
     if (input.trial && !validStressTrial(plan, 1)) {
-      throw new Error("单次试跑仅支持一个用户、一次迭代，排空时间须大于零，且不含预热、阈值或自动停发规则。");
+      throw new Error("试跑仅支持一个用户、每个所选场景一次迭代，排空时间须大于零，且不含预热、阈值或自动停发规则。");
     }
     const located = session.locateProject(projectLocator); if (!located || !session.root) throw new Error("未找到压测项目");
     const root = realpathSync(session.root);

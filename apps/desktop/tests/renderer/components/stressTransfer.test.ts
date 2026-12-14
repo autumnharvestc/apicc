@@ -225,3 +225,20 @@ describe("stress plan transfer", () => {
     } finally { execution.setVisible(false); }
   });
 });
+
+it("shows lane schedules on import without representing the reservation as weighted traffic",async()=>{
+  const { i18n } = createI18nInstance();
+  i18n.global.locale.value="zh-CN";
+  const plan=StressPlanSchema.parse({ formatVersion:1,target:workflow,load:{kind:"constant-vus",vus:160},maxVus:160,
+    termination:{durationMs:60000},scenarios:[{name:"Orders",target:workflow,weight:1,
+      schedule:{delayMs:15000,load:{kind:"constant-arrival",rate:25},maxVus:160,termination:{durationMs:45000}}}] });
+  const transfer=prepareTransfer("online",{...source,plan},[]);
+  const view=mount(StressPlanTransfer,{props:{mode:"local",revision:"1",targets:[{label:"A",target:workflow}],
+    plans:[],envs:[],disabled:false,save:vi.fn()},global:{plugins:[i18n]}});
+  await selectFile(view,transfer);
+  expect(view.text()).toContain("独立负载");
+  expect(view.text()).toContain("25 次迭代/秒");
+  expect(view.text()).toContain("15 秒");
+  expect(view.text()).toContain("45 秒");
+  expect(view.text()).not.toContain("权重 1");
+});

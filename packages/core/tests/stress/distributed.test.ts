@@ -18,7 +18,15 @@ import { StressRunner } from "../../src/stress/runner.js";
 import type { CaseExecutionResult } from "../../src/runner/caseExecutor.js";
 import { createExecutionEvidenceCollector, redactExecutionOutput } from "../../src/report/evidence.js";
 import { createCredentialOutputSanitizer } from "../../src/credentials/output.js";
-import { createLocalStressWorkerDeps } from "../../src/stress/distributed.js";
+import { createLocalStressWorkerDeps, runLocalStressWorkers } from "../../src/stress/distributed.js";
+import { createServer } from "node:http";
+import { createDefaultRegistry, createProjectSnapshot } from "../../src/index.js";
+import { StressPlanSchema } from "../../src/stress/plan.js";
+import { createPreparedStressHost } from "../../src/stress/workflowSession.js";
+import { bindPreparedStressExecution, compileStressPlan } from "../../src/stress/execution.js";
+import { prepareTestData } from "../../src/testing/data.js";
+import { createContractExecutionProject, contractExecutionIds as ids } from "../helpers/contractExecutionFixtures.js";
+import { WorkflowSchema } from "../../src/workflow/model.js";
 import { serveLocalStressWorker } from "../../src/stress/localWorker.js";
 import { createStressWorkerPeer, mergeStressWorkerMarkers, type StressWorkerChannel } from "../../src/stress/workerProtocol.js";
 import { runStressSchedule } from "../../src/stress/loadScheduler.js";
@@ -44,6 +52,64 @@ function privateChannels(): [StressWorkerChannel, StressWorkerChannel] {
 }
 
 describe("v3 remote VU coordinator", () => {
+  it("sends independent VUs through one gate and merges case and workflow requests by owner", async () => {
+    const seen: string[] = [], authorized: string[] = [];
+    const server = createServer((req, res) => {
+      seen.push(req.url!.split("?")[0]!);
+      res.writeHead(req.url!.startsWith("/last") ? 503 : 200); res.end("ok");
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing address");
+      const project = createContractExecutionProject("http://127.0.0.1:" + address.port);
+      const asset = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+      asset.contract.request.auth = { kind: "none" }; asset.contract.request.path = "/query";
+      const last = structuredClone(asset);
+      last.contract.id = "10000000-0000-4000-8000-000000000022"; last.contract.request.path = "/last";
+      project.collections[0]!.apis.push(last);
+      project.workflows = [WorkflowSchema.parse({ id: "pay", name: "Pay", status: "enabled", executionVersion: 2, nodes: [
+        { id: "query", kind: "request", apiId: ids.contract, caseId: ids.case },
+        { id: "last", kind: "request", apiId: last.contract.id, caseId: ids.case },
+      ], edges: [{ id: "query-last", from: "query", to: "last" }] })];
+      const target = { kind: "case", collectionId: ids.collection, apiId: ids.contract, caseId: ids.case };
+      const schedule = { load: { kind: "constant-vus", vus: 1 }, maxVus: 1, delayMs: 0, termination: { maxIterations: 3, durationMs: 1500 } };
+      const snapshot = createProjectSnapshot(project);
+      const compiled = compileStressPlan(snapshot, StressPlanSchema.parse({ formatVersion: 1, target, environmentId: ids.environment,
+        maxVus: 2, maxRequestConcurrency: 1, load: { kind: "constant-vus", vus: 2 }, termination: { durationMs: 1520 }, scenarios: [
+          { name: "query", target, weight: 1, schedule },
+          { name: "pay", target: { kind: "workflow", workflowId: "pay" }, weight: 1,
+            schedule: { ...schedule, delayMs: 20, termination: { maxIterations: 1, durationMs: 1500 } } },
+        ] }));
+      const preparedTestData = await prepareTestData(snapshot, compiled.targets.flatMap(t => t.dataSelections), { workspaceRoot: process.cwd() });
+      const prepared = bindPreparedStressExecution(compiled, { snapshot, preparedTestData, credentialBindings: { versions: {}, resolve() { throw new Error("unused"); } } });
+      const evidence = () => createExecutionEvidenceCollector(compiled, [], { privateMarkers: true });
+      const clock: StressClock = { now: () => performance.now(), wallNow: Date.now, sleep(ms, signal) {
+        return new Promise(resolve => { const timer = setTimeout(resolve, ms);
+          signal?.addEventListener("abort", () => clearTimeout(timer), { once: true }); });
+      } };
+      const gate = createStressRequestGate({ maxConcurrency: 1, clock, authorizeRequest(req) { authorized.push(new URL(req.url).pathname); } });
+      const report = await runLocalStressWorkers(prepared, { runId: "multi", clock, gate, shards: 2,
+        signal: AbortSignal.timeout(3000), configuration: {}, evidence: evidence(),
+        metrics: createStressAccumulator(compiled.metricPlan, "multi"), async createVu() { throw new Error("Remote only"); },
+        async spawnWorker(identity) {
+          const [coordinator, worker] = privateChannels();
+          const sink = evidence();
+          serveLocalStressWorker(worker, identity, async () => ({ clock, evidence: sink, metricPlan: compiled.metricPlan,
+            host: createPreparedStressHost(prepared, { registry: createDefaultRegistry(), evidence: sink }) }));
+          return coordinator;
+        },
+      });
+      expect(authorized).toEqual(seen);
+      expect(seen.sort()).toEqual(["/last", "/query", "/query", "/query", "/query"]);
+      expect(report.load.peakInFlightRequests).toBe(1);
+      expect(report.distributed?.workers).toBe(2);
+      expect(report.scenarios).toMatchObject([
+        { name: "query", started: 3, passed: 3, observation: { requests: { started: 3, failed: 0 } } },
+        { name: "pay", started: 1, failed: 1, observation: { requests: { started: 2, failed: 1 } } },
+      ]);
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  });
   async function phaseAtDiagnostic(nominal: number, boundary: number, measurementBegins = false, domain?: "shared" | "mismatch" | "basis-mismatch" | "precision-mismatch" | "untrusted" | "mixed", progressMode?: "backwards" | "impossible" | "unknown" | "overflow" | "ahead-final") {
     // Real v3 peers/worker/phase-at/snapshot merge; the injected host has one known phase boundary.
     // Anchor send0/receive2/worker100 gives delta=-99 and uncertainty1ms, without sleeps or I/O.

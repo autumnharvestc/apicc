@@ -4,8 +4,44 @@ import { stressReportFixture as report } from '../helpers/stressReport.js';
 import { StressReportV2Schema, parseStressReport } from "../../src/stress/reportV2.js";
 import { compareStressReports } from "../../src/stress/compare.js";
 import { renderStressHtml } from "../../src/stress/html.js";
+import { stressArrivalWindowNotices } from "../../src/stress/arrivalWindow.js";
+import type { StressLoad } from "../../src/stress/plan.js";
 
 describe("stress comparison and offline report", () => {
+  it("qualifies individual arrival windows using consumed slots, independently of aggregate starts and VU lanes", () => {
+    const run = report();
+    const names = ["查询", "订单<短>", "支付", "退款"];
+    const loads: StressLoad[] = [{ kind: "constant-vus", vus: 1 }, { kind: "constant-arrival", rate: 19 },
+      { kind: "stages", executor: "arrival", startTarget: 20, stages: [{ id: "steady", target: 20, durationMs: 1000 }] },
+      { kind: "constant-arrival", rate: 20 }];
+    run.plan.scenarios = names.map((name, i) => ({ name, weight: 1, target: i ? { kind: "workflow", workflowId: name } : run.target,
+      schedule: { maxVus: 1, delayMs: 0, load: loads[i]!, termination: i === 2 ? {} : { durationMs: 1000 } } }));
+    run.plan.maxVus = run.load.maxVus = 4;
+    run.plan.load = { kind: "constant-vus", vus: 4 };
+    run.plan.termination = { durationMs: 1000 };
+    run.load.plannedDurationMs = 1000;
+    run.scenarios = [1, 19, 19, 20].map((started, i) => ({
+      name: names[i]!, started, passed: started, aborted: 0, failed: 0, latency: run.iterationLatency,
+      observation: { startOffsetMs: 0, endOffsetMs: 1000, dropped: i === 2 ? 1 : 0, peakActiveVus: 1, stopReason: "duration",
+        actualStartRate: { availability: "available", value: started }, requests: { started, completed: started, eligibleCompleted: started, failed: 0 },
+        trend: [{ startOffsetMs: 0, endOffsetMs: 1000, started, peakActiveVus: 1 }] },
+    }));
+    Object.assign(run.iterations, { planned: 60, started: 59, completed: 59, passed: 59, dropped: 1 });
+    Object.assign(run.requests, { started: 59, completed: 59, eligibleCompleted: 59 });
+    run.completeness.load = { complete: false, reasons: ["dropped"] };
+    run.verdict = { status: "incomplete", passed: false, violations: [] };
+    const parsed = StressReportV2Schema.parse(run);
+    expect(stressArrivalWindowNotices(parsed)).toMatchObject([
+      { code: "quantization", scenarioNames: ["订单<短>"], message: expect.stringContaining("#2") },
+      { code: "incomplete-window", scenarioNames: ["支付"], message: expect.stringContaining("#3") },
+    ]);
+    const section = renderStressHtml(parsed).match(/<section[^>]*data-section="arrival"[\s\S]*?<\/section>/)?.[0];
+    expect(section).toContain("订单&lt;短&gt;");
+    expect(section).toContain("支付");
+    expect(section).not.toContain("退款");
+    expect(section).toContain("计划槽少于20个");
+    expect(section).toContain("incomplete, dropped or saturated");
+  });
   it("includes the protection cause and observed thresholds in offline reports", () => {
     const run = report();
     Object.assign(run.load, { stopReason: "auto-stop", protection: { reason: "iteration-failure", observed: .75, limit: .3, samples: 20, consecutiveWindows: 2, elapsedMs: 5000 } });

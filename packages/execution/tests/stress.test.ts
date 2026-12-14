@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { createProjectSnapshot, StressPlanSchema, prepareTestData, testDataSelectionsForRequests, WorkflowSchema } from "@apicc/core";
 import { createContractExecutionProject, contractExecutionIds as ids } from "../../core/tests/helpers/contractExecutionFixtures.js";
-import { prepareExecution, invokeExecution, createExecutionRegistry } from "../src/host/index.js";
+import { assertStressExecutionDeadline, prepareExecution, invokeExecution, createExecutionRegistry } from "../src/host/index.js";
 
 let server: Server; let baseUrl = "";
 const seen: { row: string; cookie?: string; vuId?: string }[] = [];
@@ -51,6 +51,21 @@ function fixture(workerCount = 1, workflow = false, slow = false, isolation?: "n
   const prepared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "stress", plan }, profile: "no-script", stressRun: { workerCount, confirmedTargetOrigins: [] }, ...(slow ? { requestSettings: { totalTimeoutMs: 15 } } : {}) });
   return { project, plan, prepared };
 }
+it("reserves delayed timed windows even alongside count-only scenarios", () => {
+  const { project, plan } = fixture();
+  const shared = { load: { kind: "constant-vus" as const, vus: 1 }, maxVus: 1 };
+  plan.termination = {};
+  plan.gracefulStopMs = 30000;
+  plan.scenarios = [
+    { name: "lookup", weight: 1, target: plan.target, schedule: { ...shared, delayMs: 0, termination: { maxIterations: 1 } } },
+    { name: "checkout", weight: 1, target: { kind: "workflow", workflowId: ids.workflow },
+      schedule: { ...shared, delayMs: 300000, termination: { durationMs: 60000 } } },
+  ];
+  const prepared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "stress", plan }, profile: "no-script",
+    stressRun: { workerCount: 1, confirmedTargetOrigins: [] } });
+  expect(() => assertStressExecutionDeadline(prepared, 90000)).toThrow(/remaining execution deadline/);
+  expect(() => assertStressExecutionDeadline(prepared, 390000)).not.toThrow();
+});
 const credentialBindings = { versions: { [ids.credential]: "1" }, resolve: () => "credential-private" };
 it("routes mixed scenarios across two real workers and reconciles workflow rows separately", async () => {
   const before = seen.length;
@@ -248,4 +263,17 @@ it("binds trial intent to one measured iteration and preserves it in the actual 
   const data = await prepareTestData(prepared.snapshot, testDataSelectionsForRequests(prepared.snapshot, prepared.selections, prepared.environmentId), { workspaceRoot: process.cwd() });
   const output = await invokeExecution(prepared, { credentialBindings, preparedTestData: data });
   expect(output).toMatchObject({ kind: "stress", result: { load: { trial: true }, iterations: { completed: 1 } } });
+});
+
+it("only admits exactly one equal-weight trial iteration per selected scenario", async () => {
+  const { validStressTrial } = await import("../src/contract/stress.js");
+  const { plan } = fixture();
+  const pair = StressPlanSchema.parse({ ...plan, load: { kind: "constant-vus", vus: 1 }, maxVus: 1,
+    scenarios: [{ name: "first", weight: 1, target: plan.target }, { name: "second", weight: 1, target: { kind: "workflow", workflowId: "other-flow" } }],
+    termination: { maxIterations: 2 } });
+  expect(validStressTrial(pair, 1)).toBe(true);
+  expect(validStressTrial(pair, 2)).toBe(false);
+  expect(validStressTrial({ ...pair, termination: { maxIterations: 3 } }, 1)).toBe(false);
+  pair.scenarios![1]!.weight = 2;
+  expect(validStressTrial(pair, 1)).toBe(false);
 });

@@ -416,7 +416,11 @@ describe('online stress plan entry', () => {
       f.store.selectLocation({kind:'agent',agentId:'5'});
       await f.view.get('[data-plan-id="saved"]').trigger('click');
       await f.view.get('[data-testid="online-stress-trial"]').trigger('click');
+      expect(f.view.get('[data-testid="stress-review-scope"]').text()).toContain('1');
+      expect(f.store.submissions).toHaveLength(0);
       await f.view.get('[data-testid="online-stress-origins"]').setValue('http://127.0.0.1:8123');
+      await f.view.get('[data-testid="online-stress-confirm"]').trigger('click');
+      expect(f.store.submissions).toHaveLength(0);
       await f.view.get('[data-testid="online-stress-confirm-trial"]').trigger('click'); await flushPromises();
       const trial = f.store.submissions[0]!;
       expect(trial.agentRef).toEqual({agentId:'5',jobId:'701',executionId:'702'});

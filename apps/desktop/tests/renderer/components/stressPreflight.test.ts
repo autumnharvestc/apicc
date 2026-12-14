@@ -53,6 +53,11 @@ it("preflights the exact one-iteration trial on every confirmation and leaves th
     const check = vi.fn(async () => ok);
     api.stressPreflight = check;
     await view.get('[data-testid="stress-trial"]').trigger("click"); await flushPromises();
+    expect(run).not.toHaveBeenCalled();
+    const start=view.get('[data-testid="stress-review-submit"]');
+    expect(start.attributes("disabled")).toBeDefined();
+    await view.get('[data-testid="stress-review-approve"]').setValue(true);
+    await start.trigger("click"); await flushPromises();
     expect(run).toHaveBeenCalledTimes(1);
     const submitted = run.mock.calls[0]![0];
     expect(submitted.previewRevision).toBe("snapshot");
@@ -64,7 +69,7 @@ it("preflights the exact one-iteration trial on every confirmation and leaves th
     expect(check).toHaveBeenCalledWith(submitted.projectLocator, submitted.plan);
     expect(view.get(".target-confirmation").text()).toContain("试跑");
     await view.get('[data-testid="stress-confirm-once"]').trigger("click"); await flushPromises();
-    expect(check).toHaveBeenCalledTimes(2);
+    expect(check).toHaveBeenCalledTimes(3);
     expect(run.mock.calls[1]![0]).toMatchObject({ plan: submitted.plan, confirmedTargetOrigins: ["https://request.test"] });
     expect(JSON.stringify(stress.plan)).toBe(original);
     stress.denyPlanTarget(); await stress.confirmPlanTarget(false);
@@ -115,4 +120,42 @@ it.each([false, true])('allows only a matching definition after a trust write, c
     expect(trusted).toBe(true);
     expect(run).toHaveBeenCalledTimes(changed ? 1 : 2);
   } finally { view.unmount(); }
+});
+
+it("withdraws a reviewed draft on edit before sending any requests", async () => {
+  const {view,api,stress,run} = await workbench();
+  try {
+    api.stressPreflight = async () => ok;
+    await view.get('[data-testid="stress-plan-start"]').trigger("click"); await flushPromises();
+    expect(run).not.toHaveBeenCalled();
+    await view.get('[data-testid="stress-review-approve"]').setValue(true);
+    stress.plan!.maxRps=1; await flushPromises();
+    expect(view.find('[data-testid="stress-review-submit"]').exists()).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+  } finally {view.unmount();}
+});
+
+it("withdraws local approval on deselection and retries only the remaining workflow",async()=>{
+  const {view,api,run,stress}=await workbench();
+  try {
+    const p=stress.plan!;
+    p.scenarios=["login","init"].map(id=>({name:id,weight:1,target:{kind:"workflow",workflowId:id}}));
+    delete p.dataPolicy;
+    const check=vi.fn(async()=>ok);
+    api.stressPreflight=check;
+    await flushPromises();
+    await view.get('[data-testid="stress-trial"]').trigger("click");await flushPromises();
+    await view.get('[data-testid="stress-review-approve"]').setValue(true);
+    await view.get('[data-testid="trial-select-0"]').setValue(false);await flushPromises();
+    expect(view.get('[data-testid="stress-review-submit"]').attributes("disabled")).toBeDefined();
+    await view.get('[data-testid="stress-review-approve"]').setValue(true);
+    await view.get('[data-testid="stress-review-submit"]').trigger("click");await flushPromises();
+    await view.get('[data-testid="stress-confirm-once"]').trigger("click");await flushPromises();
+    expect(run).toHaveBeenCalledTimes(2);
+    for(const [request] of run.mock.calls){
+      expect(request.plan.scenarios).toBeUndefined();
+      expect(request.plan.target).toEqual({kind:"workflow",workflowId:"init"});
+      expect(check).toHaveBeenCalledWith(request.projectLocator,request.plan);
+    }
+  } finally {view.unmount();}
 });

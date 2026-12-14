@@ -141,7 +141,7 @@ export function createStressStore(deps: {
       comparisonError: null as string | null,
       planConfirmedOrigins: [] as string[],
       planPendingOrigin: null as string | null,
-      planConfirmation: null as { plan: StressPlan; generation: number; saved?: SavedStressLaunch; trial?: boolean; revision?: string; approvedDefinition?: string } | null,
+      planConfirmation: null as { plan: StressPlan; generation: number; saved?: SavedStressLaunch; trial?: boolean; indices?: number[]; source?: StressPlan; revision?: string; approvedDefinition?: string } | null,
       preflight: null as StressPreflightResult | null,
       preflightTrial: false,
       checking: false,
@@ -438,24 +438,24 @@ export function createStressStore(deps: {
         const value = key === this.planDraftKey && this.plan ? { name: this.planName, plan: this.plan } : draft;
         return !!(draft.saving || draft.incomplete || draft.remote || draft.deleted || !samePlanValue(value, draft.baseline));
       },
-      capturePlan(trial: boolean) {
+      capturePlan(trial: boolean, indices?: number[]) {
         const plan = StressPlanSchema.parse(clone(this.plan));
         const environmentId = plan.environmentId ?? deps.projectEnvironment?.();
         if (environmentId) plan.environmentId = environmentId;
-        return trial ? toStressTrial(plan) : plan;
+        return trial ? toStressTrial(plan, indices) : plan;
       },
-      async checkPlan() {
+      async checkPlan(trial = false, indices?: number[]) {
         const owner = this.planOwner, generation = this.generation;
         if (this.running || this.checking || !owner || !this.plan || !this.planCurrent(owner, generation)) return;
-        const plan = this.capturePlan(false), request = ++this.preflightRequest;
-        this.checking = true; this.preflight = null; this.preflightTrial = false;
+        const plan = this.capturePlan(trial, indices), request = ++this.preflightRequest;
+        this.checking = true; this.preflight = null; this.preflightTrial = trial;
         try {
           const result = await api.stressPreflight(clone(owner.scope), plan);
           if (request === this.preflightRequest && this.planCurrent(owner, generation) && this.plan
-            && sameProjectSaveValue(this.capturePlan(false), plan)) this.preflight = result;
+            && sameProjectSaveValue(this.capturePlan(trial, indices), plan)) this.preflight = result;
         } finally { if (request === this.preflightRequest) this.checking = false; }
       },
-      async startPlan(retry = false, saved?: SavedStressLaunch, trial = false) {
+      async startPlan(retry = false, saved?: SavedStressLaunch, trial = false, indices?: number[], review?: { revision: string; origins: string[] }) {
         if (this.running || activePlan || this.checking || (retry && !this.planConfirmation)) return;
         if (!saved && (this.planDrafts[this.planDraftKey]?.incomplete || this.planSaving || this.planDeleting || this.planConflict)) return;
         if (saved && this.blockedSavedPlan(saved.id)) return;
@@ -468,13 +468,14 @@ export function createStressStore(deps: {
         const selected = saved?.plan ?? this.plan;
         if (!selected || !owner || !this.planCurrent(owner, generation)) return;
         const pending = retry ? this.planConfirmation : null;
-        if (pending) trial = !!pending.trial;
-        const plan = pending ? clone(pending.plan) : saved ? StressPlanSchema.parse(clone(saved.plan)) : this.capturePlan(trial);
+        if (pending) { trial = !!pending.trial; indices = pending.indices; }
+        const source = saved ? undefined : this.capturePlan(false);
+        const plan = pending ? clone(pending.plan) : saved ? StressPlanSchema.parse(clone(saved.plan)) : this.capturePlan(trial, indices);
         this.planReadRequest++;
         this.clearPreflight();
         const request = this.preflightRequest;
         this.preflightTrial = trial;
-        if (!retry) this.planConfirmedOrigins = [];
+        if (!retry) this.planConfirmedOrigins = review ? [...review.origins] : [];
         this.planPendingOrigin = null; this.planConfirmation = null;
         const run: PlanRun = { invocationId: crypto.randomUUID(), root: owner.root, hostRoot: null, scope: clone(owner.scope), target: clone(plan.target), generation, runId: null, hostGeneration: null, cancelled: false, stopping: null };
         activePlan = run; this.running = true; this.planState = "preparing"; this.error = null; this.progress = null;
@@ -500,9 +501,12 @@ export function createStressStore(deps: {
           if (!saved) {
             const result = await api.stressPreflight(run.scope, plan);
             if (!current() || run.cancelled || request !== this.preflightRequest || !this.plan
-              || !sameProjectSaveValue(this.capturePlan(trial), plan)) return;
+              || !sameProjectSaveValue(source, this.capturePlan(false)) || !sameProjectSaveValue(this.capturePlan(trial, indices), plan)) return;
             this.preflight = result;
             if (!result.ok) { this.planConfirmedOrigins = []; return; }
+            if (review && (review.revision !== result.revision || !sameProjectSaveValue(review.origins, result.origins))) {
+              this.denyPlanTarget(); this.clearPreflight(); this.error = "run-launch-preview-changed"; return;
+            }
             if (pending?.revision && pending.revision !== result.revision && (!pending.approvedDefinition || result.definitionKey !== pending.approvedDefinition)) {
               this.denyPlanTarget(); this.clearPreflight(); this.error = "run-launch-preview-changed"; return;
             }
@@ -512,7 +516,7 @@ export function createStressStore(deps: {
           if (!current()) return;
           if (!out.ok) {
             if (out.error.code === "target_confirmation_required" && out.error.targetOrigin && !run.cancelled && (saved || request === this.preflightRequest)) {
-              this.planPendingOrigin = out.error.targetOrigin; this.planConfirmation = { plan, generation, trial, revision: previewRevision, ...(saved ? { saved: clone(saved) } : {}) };
+              this.planPendingOrigin = out.error.targetOrigin; this.planConfirmation = { plan, generation, trial, indices, source, revision: previewRevision, ...(saved ? { saved: clone(saved) } : {}) };
             } else { this.error = out.error.message; this.planConfirmedOrigins = []; }
             return;
           }
@@ -531,7 +535,7 @@ export function createStressStore(deps: {
       async confirmPlanTarget(trust: boolean, savedId?: string) {
         const pending = this.planConfirmation, owner = this.planOwner, origin = this.planPendingOrigin;
         if (!pending || pending.saved?.id !== savedId || !origin || !owner || this.confirmationInFlight || !this.planCurrent(owner, pending.generation)) return;
-        if (!pending.saved && (!this.plan || !sameProjectSaveValue(this.capturePlan(!!pending.trial), pending.plan))) {
+        if (!pending.saved && (!this.plan || !sameProjectSaveValue(this.capturePlan(false),pending.source) || !sameProjectSaveValue(this.capturePlan(!!pending.trial, pending.indices), pending.plan))) {
           this.denyPlanTarget(); this.clearPreflight(); return;
         }
         this.confirmationInFlight = true;
@@ -549,7 +553,8 @@ export function createStressStore(deps: {
             await deps.trustOrigin(clone(owner.scope), origin);
           }
           if (!this.planCurrent(owner, pending.generation) || pending !== this.planConfirmation) return;
-          this.planConfirmedOrigins.push(origin); return await this.startPlan(true, pending.saved);
+          if (!this.planConfirmedOrigins.includes(origin)) this.planConfirmedOrigins.push(origin);
+          return await this.startPlan(true, pending.saved);
         } finally { this.confirmationInFlight = false; }
       },
       denyPlanTarget() { this.planPendingOrigin = null; this.planConfirmation = null; this.planConfirmedOrigins = []; },

@@ -62,6 +62,18 @@ async function execute(config: Partial<StressPlan>, values?: string[]) {
 }
 
 describe("dataset admission in planned stress runs", () => {
+  it("attributes independent exhaustion to the VU owner even before a delayed peer is due", async () => {
+    const schedule = { load: { kind: "constant-vus", vus: 1 } as const, delayMs: 0, maxVus: 1, termination: { durationMs: 1000 } };
+    const scenarios = [{ name: "First", weight: 1, target, schedule },
+      { name: "Second", weight: 1, target: { ...target, caseId: "other" }, schedule: { ...schedule, delayMs: 500 } }];
+    const { seen, report } = await execute({ scenarios, termination: { durationMs: 1500 }, dataAllocation: global });
+    expect(seen).toEqual([["1", "a"], ["1", "b"], ["1", "c"]]);
+    expect(report.load.dataAllocation?.exhaustedAt).toEqual({ phase: "measurement", scenario: 0 });
+    expect(report.scenarios).toMatchObject([
+      { started: 3, observation: { stopReason: "data-exhausted", requests: { started: 3 } } },
+      { started: 0, observation: { stopReason: "data-exhausted", startOffsetMs: null } },
+    ]);
+  });
   it("admits each real row once and drains without fabricating an extra failed or dropped iteration", async () => {
     const { seen, report } = await execute({ dataAllocation: global });
     expect(seen.map(s => s[1]).sort()).toEqual(["a", "b", "c"]);

@@ -638,7 +638,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             :external-case-run="externalCaseRun" :open-external-record="openCaseRecord"
             :case-available="caseAvailable" :case-unavailable="caseUnavailable" :interface-loading="!!pendingApi" :external-run="runCase" :external-run-issue="businessRunIssue" :stress-disabled="readOnly || adapter.editor.dirty || execution.running"
             :external-suite-preview="suitePreview" :external-suite-run="suiteRun" :suite-environment-id="execution.environmentId" :suggest-cases="ai ? () => ai!.fetchSuggestions() : undefined" @stress="stressCase" />
-          <OnlineStressPanel ref="stressPanel" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @cases="changeTestPage('api-cases')" @record="id => action(() => showBusinessRecord(id))" />
+          <OnlineStressPanel ref="stressPanel" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @cases="pane='cases'" @workflow="emit('update:view','wf')" @record="id => action(() => showBusinessRecord(id))" />
         </TestWorkbench>
         <div v-if="['wf','test'].includes(moduleView) && businessSubmission && !caseReceipt" class="toolbar" role="status">
           <span v-if="businessSubmission.pending" class="pill pill-warn">{{ t('projectWorkbench.waiting') }}</span>
