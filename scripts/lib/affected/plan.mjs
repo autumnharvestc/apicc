@@ -22,6 +22,7 @@ export function isTest(file) {
 export function plan({root, files, changes, extra = [], history = {}, partial = [], quick = false}) {
   const present = new Set(files);
   const tests = {};
+  const quickPriority = new Set();
   const modules = new Set();
   const gaps = [], blocked = partial.map(f => '暂存内容与工作区不一致 ' + f);
   const skipped = [];
@@ -65,6 +66,7 @@ export function plan({root, files, changes, extra = [], history = {}, partial = 
         continue;
       }
       add(test, '规则 ' + rule.name + ' ← ' + file);
+      if (rule.quickPriority) quickPriority.add(test);
       hit = true;
     }
     for (const {test, kind} of history[file] ?? []) {
@@ -85,6 +87,7 @@ export function plan({root, files, changes, extra = [], history = {}, partial = 
       // Keep the full selection in the report. Do not turn a partial check into a reusable baseline.
       const rank = file => Math.min(...tests[file].map(reason => {
         if (/^手工/.test(reason)) return 0;
+        if (quickPriority.has(file)) return 0.5;
         if (/^直接|^历史CI/.test(reason)) return 1;
         if (/^同名/.test(reason)) return 2;
         if (/^规则/.test(reason)) return 3;

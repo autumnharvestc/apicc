@@ -115,6 +115,24 @@ describe("materializeRequest", () => {
     expect(materialize(httpRequest({ path: "" })).url).toBe("https://example.test/v1");
   });
 
+  it.each(["https:EXAMPLE.test:443/v1", "\thttps:example.test/v1 \n", "HTTPS:\\example.test/v1"])(
+    "keeps the canonical HTTP target for an existing special base URL %s", (baseUrl) => {
+      const request = httpRequest({ baseUrl, path: "/users" });
+      expect(materialize(request).url).toBe("https://example.test/v1/users");
+      expect(request.baseUrl).toBe(baseUrl);
+      expect(materialize(httpRequest({ baseUrl: "" }), { envBaseUrl: baseUrl }).url).toBe("https://example.test/v1/users");
+    },
+  );
+
+  it.each([
+    "https:example.test/a/../b", "https:\\example.test/%2e./b", "http:example.test?bad",
+    "http:user@example.test", "http:exam\tple.test", "https:example.test#bad",
+    "https:///missing", "https:example.test\\other", "http:example.test/%zz", "ftp:example.test",
+  ])("rejects invalid special base URL %s before URL can discard input", (baseUrl) => {
+    expect(() => materialize(httpRequest({ baseUrl }), { envBaseUrl: "https://fallback.test" }))
+      .toThrow(expect.objectContaining({ code: "REQUEST_URL_INVALID" }));
+  });
+
   it("materializes a supplied effective case request while leaving the contract default intact", () => {
     const contract = contractFor(httpRequest({ path: "/default" }));
     const effectiveRequest = httpRequest({ path: "/case-only" });

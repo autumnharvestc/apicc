@@ -43,6 +43,18 @@ function baseError(base: string, protocol: Address["protocol"]): RequestAddressE
   }
 }
 
+// Apply only to resolved HTTP(S) bases, never to editor input or saved definitions.
+// Keep the authority and path intact until validation can reject unsafe input
+// (e.g. dot segments or internal controls) before WHATWG URL normalizes it.
+export function normalizeResolvedBaseUrl(value: string, protocol: Address["protocol"]): string {
+  if (protocol === "websocket") return value;
+  const whitespace = /[\t\n\r ]/;
+  let start = 0, end = value.length;
+  while (start < end && whitespace.test(value[start]!)) start++;
+  while (end > start && whitespace.test(value[end - 1]!)) end--;
+  return value.slice(start, end).replace(/^(https?:)[\\/]?(?=[^\\/])/i, "$1//");
+}
+
 export function validateRequestAddress({ baseUrl, path, protocol }: Address): RequestAddressError | undefined {
   if (baseUrl.includes("#") || path.includes("#")) return "fragment";
   if (malformedTemplate(baseUrl) || malformedTemplate(path)) return "template";

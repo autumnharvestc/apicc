@@ -45,6 +45,14 @@ function request(): Extract<ApiRequest,{protocol:"http"}> {
   return {protocol:"http",method:"POST",baseUrl:"https://shop.test",path:"/orders",query:[],pathParams:[],
     headers:[],cookies:[],body:{kind:"none"},auth:{kind:"none"}};
 }
+it("previews the runtime origin of legacy HTTP bases without revealing paths or accepting invalid targets", () => {
+  const project = ContractProjectSchema.parse({id:crypto.randomUUID(),name:"demo",globals:{},
+    variables:{host:"\thttps:SHOP.test:443/private \n",bad:"https:shop.test/a/../b",apiKey:"https:secret.test"}});
+  const preview = (baseUrl:string) => previewRequest({...request(),baseUrl},project).origin;
+  expect(preview("{{host}}")).toBe("https://shop.test");
+  expect(preview("{{bad}}")).toBe("");
+  expect(preview("{{apiKey}}")).toBe("");
+});
 function parameter(name:string, value:string, enabled=true): ParameterBinding {
   return {kind:"inline", id:crypto.randomUUID(), name, value, enabled, required:false,
     description:"{{documentation}}", schema:{kind:"scalar",type:"string",description:"{{schema}}"}};

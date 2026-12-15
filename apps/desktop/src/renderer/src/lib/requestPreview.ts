@@ -1,7 +1,7 @@
 import type { ApiRequest, ContractProject, ParameterBinding, ParameterLocation } from "@apicc/core";
 import { resolveExecutionEnvironment } from "@apicc/core/domain/execution-selection";
 import { isCredentialFieldName } from "@apicc/core/import/schema-mapping";
-import { renderQueryValue, validateRequestAddress } from "@apicc/core/request/address";
+import { normalizeResolvedBaseUrl, renderQueryValue, validateRequestAddress } from "@apicc/core/request/address";
 
 type Source = "parameter" | "environment" | "collection" | "project" | "dynamic" | "missing" | "cycle";
 type Row = { key:string; scope:Source; name?:string };
@@ -65,7 +65,8 @@ export function previewRequest(request: ApiRequest, project: ContractProject, co
     return output === null || output.length + template.length - cursor > maxExpansion ? null : output + template.slice(cursor);
   }
   const explicit = resolve(request.baseUrl);
-  const target = explicit === "" && environment.baseUrl ? resolve(environment.baseUrl) : explicit;
+  const resolved = explicit === "" && environment.baseUrl ? resolve(environment.baseUrl) : explicit;
+  const target = normalizeResolvedBaseUrl(resolved ?? "", request.protocol);
   const sensitive = [...rows.keys()].some(key => isCredentialFieldName(key.replace(/([a-z])([A-Z])/g,"$1-$2")));
   let origin = "";
   if (target && !sensitive && !target.includes("{{") && !validateRequestAddress({baseUrl:target,path:"",protocol:request.protocol})) {

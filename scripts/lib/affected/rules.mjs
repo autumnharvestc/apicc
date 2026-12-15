@@ -10,6 +10,8 @@ const runtime = test('apps/collaboration-runtime/tests/');
 const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 'Test.java';
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  { ...rule('HTTP 地址与压测目标确认', /^packages\/core\/src\/(?:request\/(?:address|materialize)|stress\/(?:safety|caseSession)|runner\/caseExecutor|http\/client)\.ts$/,
+    'packages/cli/tests/stress-special-url.test.ts'), quickPriority: true },
   { ...rule('跨端报告样例', /core\/tests\/(?:helpers\/stressReport|collaboration\/fixtures)\.ts|collaboration-runtime-fixtures\.json|core\/src\/stress\/(?:reportV2|model)\.ts|collaboration-runtime\/(?:tests\/parity\.test|src\/protocol)\.ts/,
     runtime('parity'), java('collaboration/runtime/CollaborationRuntimeClient')), includeTest: true },
   rule('分阶段压测、Key 独占和删除', /(?:stress\/(?:keyBinding|keyPool|loadScheduler|loadWindows|workerProtocol|distributed|workflowSession|caseSession|plan|reportV2|execution)|runner\/(?:runner|caseExecutor)|workflow\/(?:v2Runner|runner)|contract\/stress|stressDeadline|stressTrial|stressPreflight|scenarioLoad)\.ts|Stress(?:Key|Scenario|Scene|PlanConfig|PlanValidation|ResourceReservations|ReviewScope)/i,

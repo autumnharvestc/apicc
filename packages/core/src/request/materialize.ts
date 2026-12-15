@@ -2,7 +2,7 @@ import type { DeepReadonly, ProjectAssetContextReadView } from "../assets/contex
 import type { ApiContract, ApiRequest, AuthBinding, HttpMethod, InlineAuthBinding, SecretRef } from "../contract/model.js";
 import type { CredentialBindings } from "../credentials/types.js";
 import type { KeyValuePair, ProjectGlobals } from "../domain/model.js";
-import { hasUrlDotSegment, renderQueryValue, resolvePathVariables, validateRequestAddress } from "./address.js";
+import { hasUrlDotSegment, normalizeResolvedBaseUrl, renderQueryValue, resolvePathVariables, validateRequestAddress } from "./address.js";
 import { materializeBody, type RuntimeBody } from "./body.js";
 import { materializeParameters, RequestMaterializationError, type MaterializedParameter } from "./parameters.js";
 
@@ -114,10 +114,11 @@ function materializePath(pathTemplate: string, parameters: MaterializedParameter
   return path;
 }
 
-function joinRequestUrl(baseUrl: string, path: string, protocol: ApiRequest["protocol"]): string {
+function joinRequestUrl(rawBaseUrl: string, path: string, protocol: ApiRequest["protocol"]): string {
   if (hasUrlDotSegment(path)) {
     throw new RequestMaterializationError("REQUEST_PATH_DOT_SEGMENT", "The request path contains a segment that URL normalization would remove.");
   }
+  const baseUrl = normalizeResolvedBaseUrl(rawBaseUrl, protocol);
   if (!baseUrl || validateRequestAddress({ baseUrl, path, protocol })) {
     throw new RequestMaterializationError("REQUEST_URL_INVALID", "The request address is invalid for this protocol.");
   }

@@ -60,6 +60,18 @@ test('CI133: quick verification runs the desktop consumers of preflight, report 
   }
 });
 
+test('CI137: address changes keep the real CLI target-confirmation test in a crowded quick run', () => {
+  const cliTarget = 'packages/cli/tests/stress-special-url.test.ts';
+  const desktopTests = files.filter(f => f.startsWith(desktop + '/tests/') && isTest(f)).slice(0, 18);
+  for (const file of ['request/address', 'request/materialize', 'stress/safety', 'stress/caseSession', 'runner/caseExecutor', 'http/client']) {
+    const p = analyze(['packages/core/src/' + file + '.ts', ...desktopTests], { quick: true });
+    assert.ok(p.tests[cliTarget], file + ' should run ' + cliTarget);
+    assert.ok(commands(p).some(c => c.includes('vitest.mjs packages/cli ') && c.includes(cliTarget)));
+    assert.ok(Object.keys(p.tests).length <= 16 && Object.keys(p.pending).length > 0);
+  }
+  assert.ok(!analyze([transfer]).tests[cliTarget]);
+});
+
 test('Core runtime checks include dependent builds and every Java boundary, but test edits do not regenerate', () => {
   const checks = commands(analyze(['packages/core/src/stress/dataAllocation.ts']));
   const index = end => checks.findIndex(c => c.endsWith(end));
