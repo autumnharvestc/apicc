@@ -18,6 +18,8 @@ import type { StressIterationContext, StressMetricEvent, StressVuHostContext, St
 import type { createExecutionEvidenceCollector } from "../report/evidence.js";
 import type { JsonValue } from "../contract/schemaNode.js";
 import { iterationResult } from "./keyBinding.js";
+import { createExecutionConsole } from "../report/console.js";
+import type { StressConsoleSampler } from "./console.js";
 
 export interface StressWorkerSession {
   /** True only when executeCase uses the supplied run gate for every actual hop. */
@@ -95,6 +97,7 @@ function runContainerOperations(
   containers: readonly SnapshotContainer[], phase: "pre" | "post", deps: StressCaseSessionDeps,
   resolver: VariableResolver, envVars: Record<string, string>, persisted: Map<string, string>, persistedSnapshot: Record<string, string>,
   extractionState: ExtractionRuntimeState,
+  capture?: ReturnType<typeof createExecutionConsole>,
 ): void {
   const ordered = phase === "pre" ? containers : [...containers].reverse();
   let firstError: unknown;
@@ -109,7 +112,9 @@ function runContainerOperations(
     for (const operation of operations) {
       if (operation.type === "script") runHook(() => {
         if (!deps.scriptEngine) throw new Error("缺少 javascript 脚本引擎插件");
-        deps.scriptEngine.run(operation.content, operationContext(resolver, envVars, persisted, persistedSnapshot, extractionState));
+        const context = operationContext(resolver, envVars, persisted, persistedSnapshot, extractionState);
+        if (capture) capture.script(deps.scriptEngine, operation.content, context, phase, container === containers[0] ? "module" : "folder");
+        else deps.scriptEngine.run(operation.content, context);
       });
     }
   }
@@ -166,6 +171,8 @@ export function createStressCaseSession(
     authorizeRequest?(request: ExecutableRequest): void | Promise<void>;
     initialInputs?: Readonly<Record<string, string>>;
     requireAllocation?: boolean;
+    consoleSampler?: StressConsoleSampler;
+    scenario?: number;
   },
 ): StressWorkerSession {
   if (!deps.managedClient && !deps.createManagedClient) throw new Error("Stress session requires a managed client or factory");
@@ -194,7 +201,19 @@ export function createStressCaseSession(
   const source = readPreparedCaseData(selectedRun.snapshot, selectedRun.preparedTestData, locator);
   const rows = source && source.rows.length > 0 ? source.rows.map((row) => row.values) : [undefined];
   let cursor = 0;
-  runContainerOperations(location.containers, "pre", deps, resolver, envVars, persisted, persistedSnapshot, extractionState);
+  const runHooks = (phase: "pre" | "post") => {
+    const scripted = location.containers.some(container =>
+      (phase === "pre" ? container.preOperations : container.postOperations).some(op => op.type === "script"));
+    const capture = scripted && options.consoleSampler?.reserve(phase === "pre" ? "vu-setup" : "vu-teardown") ? createExecutionConsole() : undefined;
+    try { runContainerOperations(location.containers, phase, deps, resolver, envVars, persisted, persistedSnapshot, extractionState, capture); }
+    finally {
+      if (capture) options.consoleSampler?.record({
+        phase: phase === "pre" ? "vu-setup" : "vu-teardown", scenario: options.scenario, vuId: String(options.workerId),
+        caseId: testCase.id, caseName: testCase.name,
+      }, capture.snapshot());
+    }
+  };
+  runHooks("pre");
   let client: ManagedProtocolClient | undefined;
   const clientPromise = Promise.resolve(deps.managedClient ?? deps.createManagedClient!(options.workerId));
   let closePromise: Promise<void> | undefined;
@@ -218,6 +237,7 @@ export function createStressCaseSession(
       let safety: CaseExecutionResult["safety"];
       const executionDeps: CaseExecutionDeps = {
         ...deps,
+        shouldCaptureConsole: deps.shouldCaptureConsole ?? (() => false),
         httpSession,
         resolveProtocol,
         pluginTransport: client,
@@ -292,7 +312,7 @@ export function createStressCaseSession(
       closePromise = (async () => {
         let firstError: unknown;
         let hasError = false;
-        try { runContainerOperations(location.containers, "post", deps, resolver, envVars, persisted, persistedSnapshot, extractionState); }
+        try { runHooks("post"); }
         catch (error) { hasError = true; firstError = error; }
         try {
           client ??= await clientPromise;
@@ -319,6 +339,7 @@ export function createStressCaseVuSession(target: StressCaseTarget, deps: Stress
   const observe = (event: StressMetricEvent) => (current?.observe ?? options.host.observe)(event);
   const identity = () => ({ ...(current?.observation ?? options.host.observation)(), stageId: current?.stageId ?? null, vuId: options.host.vuId, ...(current ? { iterationId: current.iterationId } : {}) });
   const session = createStressCaseSession(target, { ...deps, requestGate: options.host.gate,
+    shouldCaptureConsole: options.consoleSampler ? () => options.consoleSampler!.reserve(current!.phase) : deps.shouldCaptureConsole ?? (() => false),
     async observeHttp(event) {
       if (event.type === "request") { pendingHops.add(event.hopIndex); observe({ kind: "http", ...identity(), started: 1, completed: 0, nodeKey: null }); }
       else if (pendingHops.delete(event.hopIndex)) observe({ kind: "http", ...identity(), started: 0, completed: 1, nodeKey: null });
@@ -333,6 +354,10 @@ export function createStressCaseVuSession(target: StressCaseTarget, deps: Stress
         const binding = context.keyBinding;
         const input = binding?.value === undefined ? undefined : { name: binding.variable, value: String(binding.value) };
         const result = await session.execute(context.signal, context.allocatedRow, input);
+        if (result.console) options.consoleSampler?.record({
+          phase: context.phase, scenario: options.scenario, vuId: context.vuId, iterationId: context.iterationId,
+          caseId: result.outcome.caseId, caseName: result.outcome.caseName,
+        }, result);
         options.evidence.observe(result, { stressRunId: context.runId, vuId: context.vuId, iterationId: context.iterationId, stageId: context.stageId, rowIndex: result.outcome.row }, !!binding);
         const failureKind = result.outcome.passed ? null : result.failureKind ?? result.outcome.failureKind ?? "config";
         observe({ kind: "case", ...identity(), ok: result.outcome.passed, status: result.response?.status ?? 0,

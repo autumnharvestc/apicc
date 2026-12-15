@@ -36,7 +36,7 @@ public class RunnerControlService {
         if(nodes.require(agent,true).revoked())throw error(UNAUTHORIZED,"unauthorized","代理身份已撤销");
         if(value==null||!Objects.equals(value.protocolVersion(),1L))bad("运行协议版本无效");
         opaque(value.sessionId());hash(value.coreBuildId());hash(value.scriptApiId());opaque(value.nodeVersion());opaque(value.v8Version());opaque(value.runtimeCompatibilityId());
-        String script="afaf628a48532cff1e1e9264f328830ea1678b877853e324bab040039d0721d0";
+        String script="ef00a81f74f7fc3bf22ad4ba46d4c0f27182e03283cdafd65f2f1628d6e99f85";
         if(!value.nodeVersion().equals("22.19.0")||!value.v8Version().equals("12.4.254.21-node.29")||!value.scriptApiId().equals(script)||!value.runtimeCompatibilityId().equals("node-"+value.nodeVersion()+"-v8-"+value.v8Version()+"-script-"+script))throw error(CONFLICT,"runtime_unsupported","运行时组合未经兼容验证");
         var allowed=Set.of("task:debug","task:suite","task:workflow","task:stress","stress:local-workers-v1","protocol:http","protocol:soap","protocol:websocket","script:trusted-core");
         if(value.capabilities()==null||value.capabilities().isEmpty()||!allowed.containsAll(value.capabilities())||new HashSet<>(value.capabilities()).size()!=value.capabilities().size())bad("运行能力声明无效");

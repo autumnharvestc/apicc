@@ -303,6 +303,7 @@ const recordedEnvironment = computed(() => {
             <WfResultDrawer v-else-if="output.kind === 'workflow'" :open="true" :result="output.result" embedded />
             <StressReportView v-else-if="output.kind === 'stress'" :report="output.result" :execution="stressSummary" />
             <template v-else>
+              <CaseEvidencePanel v-for="(attachment, i) in output.result?.containerEvidence" :key="'container-' + i" :evidence="attachment" />
               <h5 class="section-title">{{ t('runRecords.caseResults') }}</h5>
               <p>{{ t('onlineExecution.logicalTotals', units!.summary) }}</p>
               <p>{{ t('onlineExecution.requestTotals', { started: output.result.requestFacts?.requestStarted ?? '—', completed: output.result.requestFacts?.requestCompleted ?? '—', exchanges: output.result.requestFacts?.httpExchanges ?? '—' }) }}</p>

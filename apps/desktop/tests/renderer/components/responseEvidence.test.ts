@@ -188,6 +188,136 @@ describe('response ownership and failures', () => {
   });
 });
 
+describe('execution console', () => {
+  it('opens script failure details in the console even when an HTTP response was recorded', async () => {
+    const debug = result();
+    debug.failureKind = 'script';
+    debug.run.failed = 1;
+    debug.run.passed = 0;
+    debug.outcomes[0] = { ...debug.outcomes[0]!, passed: false, failureKind: 'script', error: 'Post script failed' };
+    debug.console = [{ level: 'error', source: 'post', code: 'script-failed', message: 'Unknown order' }];
+    const wrapper = mount(ResponseViewer, { props: { result: debug }, global: { plugins: [language()] } });
+    expect(wrapper.get('[data-testid="response-status"]').text()).toBe('HTTP 200');
+    await wrapper.get('[data-testid="response-terminal-error"] button').trigger('click');
+    expect(wrapper.get('.ant-tabs-tabpane-active').text()).toMatch(/后置脚本.*脚本执行失败.*Unknown order/);
+  });
+
+  it('translates recorded diagnostics and leaves code-like script text untouched', async () => {
+    const i18n = language(), debug = result();
+    debug.console = [
+      { level: 'info', code: 'direct', source: 'network', message: 'example.test' },
+      { level: 'warn', code: 'tls-unverified', source: 'network', message: '' },
+      { level: 'info', code: 'extracted', source: 'extraction', message: 'orderId' },
+      { level: 'log', source: 'pre', message: 'network-failed' },
+    ];
+    const wrapper = mount(ResponseViewer, { props: { result: debug }, global: { plugins: [i18n] } });
+    await wrapper.get('[data-testid="response-tab-console"]').trigger('click');
+    const rows = wrapper.findAll('[data-testid="console-entry"]');
+    expect(rows[0]!.text()).toMatch(/直连.*example.test/);
+    expect(rows[1]!.text()).toContain('证书校验已关闭');
+    expect(rows[2]!.text()).toMatch(/提取并发布.*orderId/);
+    expect(rows[3]!.get('.console-message').text()).toBe('network-failed');
+    i18n.global.locale.value = 'en';
+    await flushPromises();
+    expect(rows[0]!.text()).toMatch(/Direct.*example.test/);
+    expect(rows[1]!.text()).toContain('Certificate verification disabled');
+  });
+
+  it('distinguishes missing, empty, omitted and failed capture, including partial results', async () => {
+    const debug = result();
+    const wrapper = mount(ResponseViewer, { props: { result: debug }, global: { plugins: [language()] } });
+    const tab = wrapper.get('[data-testid="response-tab-console"]');
+    expect(tab.text()).toBe('控制台');
+    await tab.trigger('click');
+    const panel = () => wrapper.get('[data-testid="response-console"]');
+    expect(panel().text()).toContain('未采集');
+    await wrapper.setProps({ result: { ...debug, consoleStatus: 'captured' } });
+    expect(panel().text()).toContain('没有日志');
+    await wrapper.setProps({ result: { ...debug, consoleStatus: 'omitted' } });
+    expect(panel().text()).toContain('已省略');
+    await wrapper.setProps({ result: { ...debug, consoleStatus: 'failed', consoleOmitted: 3,
+      console: [{ level: 'error', source: 'post', message: 'partial output' }] } });
+    expect(panel().text()).toContain('采集失败');
+    expect(panel().text()).toContain('已省略 3 条');
+    expect(panel().get('[data-testid="console-entry"]').text()).toContain('partial output');
+  });
+
+  it('keeps event order, timestamp precision, readable stages and a bounded preview of long messages', async () => {
+    const i18n = language(), debug = result();
+    const at = '2026-12-01T09:00:00.123+08:00';
+    const long = 'start\n' + '中'.repeat(1024) + ' end';
+    debug.console = [
+      { level: 'debug', source: 'pre', scope: 'module', at, rowIndex: 0, message: long, truncated: true },
+      { level: 'warn', source: 'extraction', rowIndex: 1, message: 'value' },
+    ];
+    const wrapper = mount(ResponseViewer, { props: { result: debug }, global: { plugins: [i18n] } });
+    await wrapper.get('[data-testid="response-tab-console"]').trigger('click');
+    const [first, second] = wrapper.findAll('[data-testid="console-entry"]');
+    expect(first!.get('time').attributes('datetime')).toBe(at);
+    expect(first!.get('.console-source').text()).toContain('模块');
+    for (const part of ['01:00:00.123 UTC', '调试', '前置脚本', '第 1 行', '已截断', 'start']) expect(first!.text()).toContain(part);
+    expect(first!.text()).not.toContain(' end');
+    await first!.get('[data-testid="console-expand"]').trigger('click');
+    expect(first!.get('.console-message').text()).toBe(long);
+    expect(second!.find('time').exists()).toBe(false);
+    for (const part of ['警告', '提取', '第 2 行']) expect(second!.text()).toContain(part);
+    i18n.global.locale.value = 'en';
+    await flushPromises();
+    expect(first!.get('.console-source').text()).toContain('Module');
+    for (const part of ['Debug', 'Pre-request', 'Row 1', 'Truncated']) expect(first!.text()).toContain(part);
+  });
+
+  it('copies only matches, reports clipboard failures and clears reversibly without mutating the run', async () => {
+    const debug = result();
+    debug.console = [
+      { level: 'warn', source: 'pre', scope: 'folder', message: 'Order A' },
+      { level: 'log', source: 'script', message: 'Order B' },
+      { level: 'warn', source: 'network', message: 'Other' },
+    ];
+    const wrapper = mount(ResponseViewer, { props: { result: debug }, global: { plugins: [language()] } });
+    await wrapper.get('[data-testid="response-tab-console"]').trigger('click');
+    const panel = () => wrapper.get('[data-testid="response-console"]');
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (text: string) => { if (copied) throw Error('denied'); copied = text; },
+    } });
+    try {
+      await panel().get('[data-testid="console-level"]').setValue('warn');
+      await panel().get('[data-testid="console-search"]').setValue('order');
+      expect(panel().findAll('[data-testid="console-entry"]')).toHaveLength(1);
+      await panel().get('[data-testid="console-search"]').setValue('文件夹');
+      expect(panel().get('[data-testid="console-entry"]').text()).toContain('Order A');
+      await panel().get('[data-testid="console-copy"]').trigger('click');
+      await flushPromises();
+      expect(copied).toContain('Order A');
+      expect(copied).toContain('警告');
+      expect(copied).toContain('文件夹');
+      expect(copied).not.toMatch(/Order B|Other/);
+      expect(panel().text()).toContain('已复制');
+      await panel().get('[data-testid="console-copy"]').trigger('click');
+      await flushPromises();
+      expect(panel().text()).toContain('复制失败');
+      await panel().get('[data-testid="console-search"]').setValue('missing');
+      expect(panel().text()).toContain('没有匹配');
+      expect(panel().get('[data-testid="console-copy"]').attributes('disabled')).toBeDefined();
+      await panel().get('[data-testid="console-search"]').setValue('order');
+      await panel().get('[data-testid="console-clear"]').trigger('click');
+      expect(panel().text()).not.toContain('Order A');
+      expect(debug.console).toHaveLength(3);
+      await panel().get('[data-testid="console-restore"]').trigger('click');
+      expect(panel().text()).toContain('Order A');
+      await panel().get('[data-testid="console-clear"]').trigger('click');
+      await wrapper.setProps({ result: { ...debug, runId: 'new-run', console: [{ level: 'info', message: 'new entry' }] } });
+      expect(panel().text()).toContain('new entry');
+      expect(panel().find('[data-testid="console-restore"]').exists()).toBe(false);
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+});
+
 describe('safe run evidence', () => {
   it('shows real header pairs, query values and selector fields before raw evidence', () => {
     const proof = evidence();

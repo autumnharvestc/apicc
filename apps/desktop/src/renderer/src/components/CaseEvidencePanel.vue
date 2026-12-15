@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionConsole from "./ExecutionConsole.vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { DebugResult, EvidenceIdentity, SafeExecutionEvidence } from "@apicc/core";
@@ -81,13 +82,14 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
 </script>
 <template>
   <section class="evidence" data-testid="case-evidence">
-    <p v-if="!evidence || evidence.state === 'not-collected'" class="notice">{{ t(evidence ? 'caseEvidence.notCollected' : 'caseEvidence.legacyNotCollected') }}</p>
+    <p v-if="!evidence || (evidence.state === 'not-collected' && !evidence.consoleStatus)" class="notice">{{ t(evidence ? 'caseEvidence.notCollected' : 'caseEvidence.legacyNotCollected') }}</p>
     <template v-if="evidence">
       <dl class="identity-grid">
         <div v-if="apiLabel"><dt>{{ t('run.api') }}</dt><dd>{{ apiLabel }}</dd></div>
         <div v-if="!requestOnly && caseLabel"><dt>{{ t('run.case') }}</dt><dd>{{ caseLabel }}</dd></div>
         <div v-if="!requestOnly && evidence.identity.locator?.scope"><dt>{{ t('caseEvidence.scope') }}</dt><dd>{{ label(evidence.identity.locator.scope, 'reportPresentation.scopes') }}</dd></div>
         <div v-if="evidence.identity.entryId"><dt>{{ t('caseEvidence.entry') }}</dt><dd>{{ evidence.identity.entryId }}</dd></div>
+        <div v-if="evidence.identity.suiteRow !== undefined" data-testid="evidence-suite-row"><dt>{{ t('caseEvidence.suiteRow') }}</dt><dd>{{ evidence.identity.suiteRow + 1 }}</dd></div>
         <div v-if="!requestOnly && evidence.identity.rowIndex !== undefined" data-testid="evidence-row"><dt>{{ t('run.row') }}</dt><dd>{{ evidence.identity.rowIndex + 1 }}</dd></div>
         <div v-if="evidence.identity.nodeId"><dt>{{ t('caseEvidence.node') }}</dt><dd>{{ evidence.identity.nodeId }}</dd></div>
       </dl>
@@ -98,6 +100,10 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
       <p v-if="target && !target.available" class="notice warn">{{ target.reason || t('caseEvidence.unavailable') }}</p>
       <p v-if="evidence.state === 'omitted' || evidence.truncated" class="notice warn">{{ t('caseEvidence.truncated') }}</p>
 
+      <details v-if="!mode && (evidence.consoleStatus || evidence.console?.length)" class="row-console" data-testid="evidence-console">
+        <summary>{{ t('debugLoop.console') }} · {{ evidence.console?.length ?? 0 }}</summary>
+        <ExecutionConsole :entries="evidence.console" :status="evidence.consoleStatus" :omitted="evidence.consoleOmitted" />
+      </details>
       <section v-if="evidence.assertions?.length" class="timeline-item">
         <h4 class="block-title">{{ t('response.assertions') }}</h4>
         <article v-for="(assertion,index) in evidence.assertions" :key="index" class="proof-card" data-testid="assertion-evidence">
@@ -172,8 +178,8 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
         </template>
         <p v-if="payload.body.omitted" class="omitted" :data-testid="payload.kind + '-body-omitted'">{{ t('caseEvidence.unavailable') }}</p>
       </section>
-      <p v-if="!evidence.response" class="notice">{{ t('caseEvidence.responseUnavailable') }}</p>
-      <p class="scripts-note">{{ t('caseEvidence.scripts') }} · {{ t(evidence.scriptDiagnostics === 'not-collected' ? 'caseEvidence.scriptNotCollected' : 'caseEvidence.scriptAssertionsOnly') }}</p>
+      <p v-if="!evidence.response && !(evidence.state === 'not-collected' && evidence.consoleStatus)" class="notice">{{ t('caseEvidence.responseUnavailable') }}</p>
+      <p v-if="!mode && !evidence.consoleStatus && !evidence.console?.length" class="scripts-note">{{ t('caseEvidence.scripts') }} · {{ t(evidence.scriptDiagnostics === 'not-collected' ? 'caseEvidence.scriptNotCollected' : 'caseEvidence.scriptAssertionsOnly') }}</p>
 
       <div v-if="canInspect" class="evidence-actions">
         <button type="button" :disabled="disabled || busy || !target?.available" data-testid="evidence-locate" @click="emit('locate', evidence.identity)">{{ t('caseEvidence.locate') }}</button>
@@ -195,6 +201,8 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
 </template>
 <style scoped>
 .evidence { padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: auto; max-height: 70vh; font-size: 12px; color: var(--text); background: var(--bg); }
+.row-console { margin: 6px 0; border-block: 1px solid var(--divider); }
+.row-console summary { padding: 9px 0; color: var(--text); font-weight: 600; cursor: pointer; }
 dl,p,h4,h5 { margin: 0; }
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .identity-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); gap: 10px 16px; padding-bottom: 12px; }

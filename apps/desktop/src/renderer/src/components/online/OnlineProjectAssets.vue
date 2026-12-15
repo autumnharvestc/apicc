@@ -30,6 +30,7 @@ import type { RequestSettingsOverride } from "@apicc/core";
 import RequestCapture from "../RequestCapture.vue";
 import { saveNewRequestCase, type RequestSource } from "../../stores/requestCapture.js";
 import ResponseViewer from "../ResponseViewer.vue";
+import ProjectConsole from "../ProjectConsole.vue";
 import { Modal as AModal, Button as AButton, Drawer as ADrawer, message } from "ant-design-vue";
 import OnlineRunRecordsHost from "./OnlineRunRecordsHost.vue";
 import OnlineStressPanel from "./OnlineStressPanel.vue";
@@ -38,7 +39,7 @@ import { onlineSessionErrorKey } from "../../i18n/index.js";
 import { previewOnlineSuite, runOnlineCase, runOnlineSuite, runOnlineWorkflow } from "../../execution/launch.js";
 import type { SwitchView } from "../../viewSwitch.js";
 import { isFullOnlineJob, type OnlineReport } from "../../../../shared/online/execution.js";
-import { debugSubmissionLink, readAgentReport } from "../../stores/onlineDebugHistory.js";
+import { debugSubmissionLink, onlineConsoleRuns, readAgentReport } from "../../stores/onlineDebugHistory.js";
 import { prepareHistoryRestore, type HistoryRestore } from "../../stores/onlineHistoryRestore.js";
 import OnlineHistoryRepair from "./OnlineHistoryRepair.vue";
 import { locateOnlineApi } from "../../stores/online.js";
@@ -122,6 +123,10 @@ watch(() => [execution.value.context, execution.value.project], async (_, __, on
   if (active) bindIndex.value = index;
 }, { immediate: true });
 const contextKey = computed(() => JSON.stringify(execution.value.context));
+const projectConsole = computed(() => {
+  const { context, project, submissions, projectAccessLost } = execution.value;
+  return context && project && !projectAccessLost ? onlineConsoleRuns(context, project.id, submissions) : null;
+});
 watch(() => [props.assetsOpen, contextKey.value], async () => {
   if (props.assetsOpen && execution.value.project) await action(() => props.adapter.assets.load(props.adapter.locator()));
 }, { immediate: true });
@@ -719,6 +724,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
                 <RequestCapture v-if="selectedEntry && online.editorApi && !readOnly" :subject="debugPathKey"
                   :name="online.editorApi.contract.metadata.name" :result="debugError ? null : debugOutput" :disabled="debugPending || online.saving || execution.saveFeedback?.status === 'unknown'"
                   :current="{ request: online.editorApi.contract.request, parameters: debugParameters, ...invocationSettings(online.editorApi.contract.request,debugSettings) }" :save="captureOnlineCase" />
+                <ProjectConsole v-if="projectConsole" :key="contextKey" :project="execution.project.name" :runs="projectConsole" />
                 <button class="ghost" data-testid="online-debug-history" @click="debugHistoryOpen = true">{{ t('debugLoop.historyTitle') }}</button>
                 <button v-if="debugSubmission" class="ghost" data-testid="online-debug-view-run" @click="action(showDebugRecord)">{{ t("projectWorkbench.viewRun") }}</button>
                 <button class="ghost" :aria-expanded="responseOpen" @click="responseOpen = !responseOpen">{{ t(responseOpen ? "responseWorkbench.collapse" : "responseWorkbench.expand") }}</button>

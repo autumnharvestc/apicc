@@ -2050,6 +2050,7 @@ describe("DebugHistory filters", () => {
         const history = reactive({
           filter: { limit: 50, offset: 0 }, items: [], diagnostics: [], error: null, loading: false, nextOffset: null,
           selected: { record: { historyId: "selected-history", result: {
+            console: [{ level: "warn", message: "historical entry" }],
             identityAvailable: false, replay: { identityAvailable: false, available: false }, exchanges: [
               { order: 1, transportState: "responded", durationMs: 11.70513, observation: "http-hop", request: { method: "GET", url: "/orders", body: { kind: "none" } }, response: { status: 503, body: { kind: "text", text: "[REDACTED]" } } },
               { order: 2, transportState: "failed", failureStage: "request-prepare", failureCode: "CONFIG" },
@@ -2067,6 +2068,9 @@ describe("DebugHistory filters", () => {
         try {
           await flushPromises();
           expect(expectBody("debug-history-delete").text().replace(/\s/g, "")).toBe(label);
+          const log = expectBody("debug-history-console");
+          expect(log.text()).toContain(locale === "en" ? "Console" : "控制台");
+          expect(log.get('[data-testid="console-entry"]').text()).toContain("historical entry");
           const facts = () => expectBody("debug-history-exchange-facts").text();
           expect(facts()).toContain("GET /orders");
           expect(facts()).toContain("HTTP 503");
@@ -2083,8 +2087,14 @@ describe("DebugHistory filters", () => {
           expect(facts()).toContain(locale === "en" ? "Not collected" : "未采集");
           expect(facts()).toContain("CONFIG");
           expect((expectBody("debug-history-raw").element as HTMLDetailsElement).open).toBe(false);
+          const detail = expectBody("debug-history-detail").element;
+          const historyList = expectBody("debug-history").get(".history-list").element;
+          detail.scrollTop = 230;
+          historyList.scrollTop = 80;
           history.selected.record = { ...history.selected.record, historyId: "direct-link", result: { ...history.selected.record.result, exchanges: history.selected.record.result.exchanges.slice(0, 1) } };
           await flushPromises();
+          expect(expectBody("debug-history-detail").element.scrollTop).toBe(0);
+          expect(historyList.scrollTop).toBe(80);
           expect(picker.props("value")).toBe(1);
           expect(facts()).toContain("HTTP 503");
         } finally {

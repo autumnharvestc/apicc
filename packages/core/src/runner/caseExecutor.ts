@@ -1,3 +1,6 @@
+import { observeCredentialHeader } from "../credentials/headerMarkers.js";
+import { createExecutionConsole, scriptDiagnostic, type ExecutionConsole } from "../report/console.js";
+import type { ConsoleRecord } from "../report/consoleModel.js";
 import { compileCaseAssertions, evaluateCaseAssertions, type AssertionOutcome, type CompiledCaseAssertions } from "../assert/evaluate.js";
 import { createPluginRegistry } from "../plugin/registry.js";
 import { AssertionValueError } from "../assert/selection.js";
@@ -90,6 +93,9 @@ export interface CaseExecutionDeps {
   resolveAuth(type: string): AuthProvider | undefined;
   resolveAssert(op: string): AssertOperator | undefined;
   scriptEngine?: ScriptEngine;
+  shouldCaptureConsole?: () => boolean;
+  /** Shared only within a runner-owned scope. false skips even the formatting work. */
+  capture?: ExecutionConsole | false;
   timeouts?: Pick<HttpExecuteOptions, "connectTimeoutMs" | "totalTimeoutMs" | "signal">;
   requestSettings?: RequestSettingsOverride;
   /** Host-supplied workspace root for capturing explicit local request files. */
@@ -102,9 +108,10 @@ export interface CaseExecutionDeps {
   requestGate?: StressRequestGate;
 }
 
-export interface CaseExecutionResult {
+export interface CaseExecutionResult extends Partial<ConsoleRecord> {
   outcome: CaseOutcome;
   /** Complete host-internal values. Project before any IPC or report persistence. */
+  headerMarkers?: ReadonlySet<string>;
   assertionOutcomes?: AssertionOutcome[];
   extractionOutcomes?: ExtractionOutcome[];
   extractionsCommitted?: boolean;
@@ -288,6 +295,10 @@ function protocolFailureKind(error: unknown): CaseFailureKind {
 /** Execute one case with only explicitly supplied run/session state. */
 export async function executeCase(input: CaseExecutionInput, deps: CaseExecutionDeps): Promise<CaseExecutionResult> {
   const started = now();
+  const headerMarkers = new Set<string>();
+  const remember = (marker: string) => { if (marker) headerMarkers.add(marker); };
+  const capture = (deps.capture ?? (deps.shouldCaptureConsole?.() === false ? false : createExecutionConsole())) || undefined;
+  capture?.setRow(input.isDataDriven ? input.rowIndex : undefined);
   const { asset, testCase, resolver, envVars, persisted, persistedSnapshot } = input;
   const extractionState = input.extractionState ?? createExtractionRuntimeState();
   const prepared = input.prepared ?? prepareCaseExecution(testCase, input.assetContext, asset.contract.id, deps.resolveAssert);
@@ -341,12 +352,13 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
   let error: string | undefined;
   let failureKind: CaseFailureKind | undefined;
   let stage: "config" | "script" | "request" = "config";
-  const runScript = (code: string): void => {
+  const runScript = (code: string, phase: "pre" | "post"): void => {
     stage = "script";
     const before = now();
     try {
       if (!deps.scriptEngine) throw new Error("缺少 javascript 脚本引擎插件");
-      deps.scriptEngine.run(code, ctx);
+      if (capture) capture.script(deps.scriptEngine, code, ctx, phase);
+      else deps.scriptEngine.run(code, ctx);
     }
     finally { scriptTimeMs += now() - before; }
   };
@@ -403,7 +415,19 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
         files: capturedFiles,
         ...(input.network === undefined ? {} : { network: input.network }),
         ...(deps.httpSession === undefined ? {} : { session: deps.httpSession }),
-        ...(deps.observeHttp === undefined ? {} : { observe: deps.observeHttp }),
+        connection: capture && ((code, details) => capture.write("network", code === "tls-unverified" ? "warn" : "info", details, code)),
+        observe: (event: HttpHopObservation) => {
+          // Even unsampled hops can supply a credential that a later sampled step prints.
+          const headers = event.type === "request" ? Object.entries(event.request.headers)
+            : event.type === "response" ? event.rawHeaders : event.response?.rawHeaders ?? [];
+          for (const [key, value] of headers) observeCredentialHeader(key, value, remember);
+          if (capture) {
+            if (event.type === "request" && event.hopIndex > 0) capture.write("network", "info", String(event.hopIndex), "redirect");
+            if (event.type === "response") capture.write("request", event.status >= 400 ? "warn" : "info", "HTTP " + event.status, "response");
+            if (event.type === "failure") capture.write("network", "error", event.stage + " · " + event.code, "network-failed");
+          }
+          return deps.observeHttp?.(event);
+        },
         beforeRedirect: async (nextRequest) => {
           if (input.readonlyInput) throw invalidRequest("Key 操作不允许重定向");
           validateExecutableRequest(nextRequest);
@@ -419,7 +443,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
       };
     }
     await emit("beforeCase", { apiName, caseName: testCase.name, apiId: contractId, caseId: testCase.id, row: input.isDataDriven ? input.rowIndex : undefined });
-    for (const operation of testCase.preOperations) if (operation.type === "script") runScript(operation.content);
+    for (const operation of testCase.preOperations) if (operation.type === "script") runScript(operation.content, "pre");
     refreshRequest = undefined;
     stage = "config";
     await emit("beforeRequest", { request });
@@ -539,9 +563,9 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     });
     await emit("afterResponse", { status: response.status, timeMs: response.timeMs, headers: { ...response.headers }, bodyText: response.bodyText });
     pm.response = responseView(response);
-    for (const operation of testCase.postOperations) if (operation.type === "script") runScript(operation.content);
+    for (const operation of testCase.postOperations) if (operation.type === "script") runScript(operation.content, "post");
   } catch (e) {
-    error = errorMessage(e);
+    error = String(stage) === "script" ? scriptDiagnostic(errorMessage(e)) : errorMessage(e);
     failureKind ??= isAbort(e, signal)
       ? "aborted"
       : ((e as { caseFailureKind?: CaseFailureKind }).caseFailureKind ?? (String(stage) === "script" ? "script" : "config"));
@@ -574,6 +598,10 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
   if (extractionsCommitted) for (const definition of prepared.definitions) {
     const binding = extractionState.bindings.get(definition.name);
     if (binding) resolver.setRuntime(definition.name, binding.text);
+  }
+  for (const item of extractionOutcomes) {
+    capture?.write("extraction", item.published ? "info" : item.pass ? "warn" : "error", item.name,
+      item.published ? "extracted" : "not-extracted");
   }
   const assertionOutcomes = evaluateCaseAssertions(prepared.assertions, response, resolver);
   // Operator diagnostics can embed complete actual/expected, including sensitive extraction values.
@@ -617,5 +645,6 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     failureKind ??= outcome.failureKind;
   }
   if (input.readonlyInput) restoreVariables(false);
-  return { outcome, assertionOutcomes, extractionOutcomes, extractionsCommitted, request, response, requestTimeMs, scriptTimeMs, iterationTimeMs, requestStarted, requestCompleted, failureKind };
+  capture?.setRow();
+  return { ...(headerMarkers.size && { headerMarkers }), ...capture?.snapshot(), outcome, assertionOutcomes, extractionOutcomes, extractionsCommitted, request, response, requestTimeMs, scriptTimeMs, iterationTimeMs, requestStarted, requestCompleted, failureKind };
 }

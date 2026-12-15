@@ -50,6 +50,10 @@ export async function runStressPlan(prepared: PreparedStressExecution, deps: Str
         dataDriver && "kind" in dataDriver ? [dataDriver.datasetId] : [])),
     ])] } });
   report.generator = collector.stop();
+  if (deps.consoleSampler) {
+    if (deps.consoleSampler.trial) report.load.trial = true;
+    report.consoleSamples = deps.consoleSampler.project(deps.evidence.boundary());
+  }
   if (report.scenarios && plan.scenarios) {
     for (const [i, row] of report.scenarios.entries()) row.targetLabel = label(plan.scenarios[i]!.target, i);
   }

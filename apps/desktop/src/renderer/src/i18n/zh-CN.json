@@ -4,6 +4,12 @@
   "editorActions": {"confirmDelete": "删除“{name}”？此操作同时放弃该项未保存的修改。", "help": "说明"},
   "aiDraft": {"confirmDiscard": "放弃未保存的修改？"},
   "mockEditor": {"add": "添加规则", "edit": "编辑", "remove": "删除", "enable": "启用", "disable": "停用", "moveUp": "上移", "moveDown": "下移", "cancel": "取消", "contract": "接口契约", "selectContract": "选择接口", "response": "响应契约", "selectResponse": "选择响应", "mediaType": "内容类型", "status": "状态码（留空继承）", "delay": "延迟（ms）", "source": "响应来源", "example": "响应示例", "selectExample": "选择示例", "literal": "响应正文", "conditions": "匹配条件", "addCondition": "添加条件", "removeCondition": "删除条件", "conditionField": "字段名 / JSON Pointer", "conditionType": "值类型", "conditionValue": "匹配值", "string": "字符串", "number": "数字", "boolean": "布尔值", "null": "空值", "loading": "正在加载契约…", "empty": "项目暂无可用的 HTTP / SOAP 接口", "invalid": "请检查接口、响应、匹配条件和状态码；延迟须为 0–30000 ms。", "catalogFailed": "无法读取接口契约，请重试。", "retry": "重新加载契约", "missing": "引用已不可用，请重新选择。", "unfinished": "规则正在编辑", "advancedLocked": "请先保存或取消当前规则。", "contractInvalid": "请选择当前项目的接口契约。", "responseInvalid": "请选择可用的响应契约及内容类型。", "exampleInvalid": "请选择当前响应内容中的可用示例。", "schemaInvalid": "当前响应没有可生成的 JSON Schema。", "textSchemaInvalid": "按 Schema 生成仅适用于 JSON 响应。", "soapInvalid": "SOAP 仅支持静态 XML / 文本响应。", "exampleTextInvalid": "文本响应的示例必须是字符串。", "statusInvalid": "状态码须为 100–599；default 或通配状态必须填写具体状态码。", "pathInvalid": "条件字段必须是当前接口路由中的路径参数。", "headerInvalid": "请求头名称格式无效。", "pointerInvalid": "正文条件须使用有效 JSON Pointer。", "conditionInvalid": "请检查匹配条件的字段和值类型。", "literalInvalid": "响应正文不是有效的 JSON。", "delayInvalid": "延迟须为 0–30000 ms 的整数。", "identities": "完整身份"},
+  "stressConsole": {
+    "trial": "试跑日志", "sampled": "压测日志采样",
+    "limit": "保留 {count} 组 · 每个进程及整份报告各最多 {limit} 组", "omitted": "未保留 {count} 组",
+    "noSamples": "没有保留日志。", "keys": "为保护共享 Key，仅保留系统事件，已隐藏业务消息。",
+    "iteration": "迭代 {id}", "attempt": "第 {n} 次尝试", "entries": "{n} 条"
+  },
   "stressProtection": {
     "copyRunId": "复制运行 ID", "copied": "已复制",
     "tooShort": "自动停发无法触发，测量时长需超过 {seconds} 秒。",
@@ -193,7 +199,27 @@
     "workflow": "工作流节点", "suite": "套件条目", "workflowKind": "工作流", "kind": "类型", "reason": "原因 / 说明", "noDetails": "没有可用的条目明细。",
     "fingerprint": "定义指纹", "diagnosticCode": "诊断码", "extractedValue": "提取值",
     "scopes": { "base": "基础" },
-    "consoleLevels": { "log": "日志", "info": "信息", "warn": "警告", "error": "错误" }
+    "consoleLevels": { "log": "日志", "info": "信息", "warn": "警告", "error": "错误", "debug": "调试" }
+  },
+  "executionConsole": {
+    "project": "项目控制台", "close": "关闭项目控制台", "recent": "本次会话 · 已显示 {count} 次调试结果，最多显示最近 {limit} 次",
+    "noRuns": "本次会话还没有收到当前项目的调试结果。", "run": "运行", "row": "第 {n} 行",
+    "search": "搜索日志", "allLevels": "全部级别", "level": "日志级别", "count": "{shown} / {total} 条",
+    "copy": "复制筛选结果", "copied": "已复制", "copyFailed": "复制失败，请手动选择日志复制。",
+    "clear": "清空视图", "cleared": "已清空视图，历史记录已保留。", "restore": "恢复显示",
+    "noMatch": "没有匹配的日志。", "empty": "本次运行没有日志。", "missing": "本次运行未采集控制台日志。",
+    "failed": "日志采集失败，记录可能不完整。", "omitted": "本次运行的日志已省略。", "omittedCount": "已省略 {count} 条日志。",
+    "truncated": "已截断", "more": "展开", "less": "收起",
+    "scopes": { "module": "模块", "folder": "文件夹" },
+    "sources": {
+      "pre": "前置脚本", "post": "后置脚本", "extraction": "提取", "network": "网络", "request": "请求", "script": "脚本"
+    },
+    "codes": {
+      "script-start": "开始执行脚本", "script-failed": "脚本执行失败", "extracted": "已提取并发布", "not-extracted": "未发布",
+      "direct": "直连", "proxy": "通过代理连接", "redirect": "跟随重定向", "response": "收到响应", "network-failed": "网络请求失败",
+      "tls-verified": "证书校验已开启", "tls-unverified": "证书校验已关闭", "connected": "连接已建立",
+      "too-large": "消息过大，已省略", "unavailable": "无法格式化消息"
+    }
   },
   "executionCacheSettings": {"cleanupDetails":"清理的影响",
     "title": "在线执行缓存",
@@ -229,6 +255,7 @@
     "limitsTitle": "缓存上限"
   },
   "caseEvidence": {
+    "suiteRow": "套件数据行",
     "collection": "证据采集",
     "modeNone": "不采集正文（仅定位）",
     "modeFailures": "失败时采集（默认）",
@@ -660,9 +687,8 @@
     "cookies": "Cookie",
     "requestCookies": "请求 Cookie（已脱敏）",
     "responseCookies": "响应 Set-Cookie（已脱敏）",
-    "console": "Console",
+    "console": "控制台",
     "terminalFailure": "执行终止",
-    "consoleUnavailable": "当前宿主没有 console 捕获能力。",
     "projectionNotes": "投影说明",
     "responseTruncated": "响应体是截断后的安全摘要，不代表完整响应。",
     "requestTruncated": "请求体投影已截断，显示内容不代表完整请求。",

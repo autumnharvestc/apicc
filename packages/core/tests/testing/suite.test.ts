@@ -36,6 +36,29 @@ function registry(seen: string[], callback?: (index: number) => void) {
 }
 
 describe("B2 suite selection and orchestration", () => {
+  it("shares a tight report budget across v2 workflow rows, aliases and logs", async () => {
+    const { project, testCase } = fixture();
+    delete project.suites;
+    testCase.dataDriver = { kind: "dataset", datasetId };
+    testCase.preOperations = [{ id: "noise", type: "script", content: 'for(let i=0;i<6;i++)console.log("z".repeat(4096))' }];
+    project.workflows = project.workflows.map(flow => core.WorkflowSchema.parse({ ...flow, executionVersion: 2 }));
+    const snapshot = core.createProjectSnapshot(project);
+    const asset = snapshot.project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+    const selections = core.testDataSelectionsForRequests(snapshot, [{ asset, testCase: asset.cases[0]! }]);
+    const preparedTestData = await core.prepareTestData(snapshot, selections, { workspaceRoot: process.cwd() });
+    const hits: string[] = [];
+    const limits = { bodyBytes: 8192, valueBytes: 4096, workflowMetadataBytes: 8192, caseBytes: 16384, reportBytes: 32768 };
+    const collector = core.createExecutionEvidenceCollector({ projectId: project.id, definitionRevision: snapshot.definitionRevision }, [], { limits });
+    const result = await new core.WorkflowRunner({ registry: registry(hits) }).run(
+      { snapshot, preparedTestData, credentialBindings: credentials }, ids.workflow, { observeCaseExecution: collector.observe });
+    expect(hits).toHaveLength(2);
+    const safe = collector.projectWorkflow(result);
+    expect(safe.report?.cases).toHaveLength(2);
+    expect(safe.report?.cases.some(row => row.evidence?.console?.length)).toBe(true);
+    expect(safe.report?.evidenceOmitted).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(safe))).toBeLessThanOrEqual(limits.reportBytes);
+  });
+
   it("F7b runs no-script suite selection without requiring an engine", async () => {
     const { project } = fixture();
     const snapshot = core.createProjectSnapshot(project); const plan = core.resolveSuitePlan(snapshot, suiteId);

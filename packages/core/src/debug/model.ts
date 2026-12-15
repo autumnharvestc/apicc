@@ -1,3 +1,4 @@
+import { consoleFields } from "../report/consoleModel.js";
 import { z } from "zod";
 import { SafeExecutionEvidenceSchema } from "../stress/model.js";
 import { ApiRequestSchema } from "../contract/request.js";
@@ -283,7 +284,7 @@ export const DebugResultSchema = z.object({
   exchangeTotal: NonNegativeIntegerSchema,
   omittedExchangeCount: NonNegativeIntegerSchema,
   replay: DebugReplayDescriptorSchema,
-  console: z.array(z.object({ level: z.enum(["log", "info", "warn", "error"]), message: z.string() }).strict()),
+  ...consoleFields,
   warnings: z.array(z.string()),
   failureKind: OutcomeFailureSchema.optional(),
   error: z.string().optional(),

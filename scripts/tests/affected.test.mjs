@@ -263,3 +263,15 @@ test('Key phase changes select the complete lease, wire, desktop, and server pat
       assert.ok(report.tests[hit], file + ' should cover ' + hit);
   }
 });
+
+test('script identity changes select runtime admission, Java job and delivered-task checks', () => {
+  const p = analyze(['packages/core/src/sandbox/jsEngine.ts']);
+  for (const hit of ['packages/execution/tests/contract.test.ts', 'packages/execution/tests/scheduled-jobs-contract.test.ts',
+    'apps/desktop/tests/main/onlineScheduling.test.ts', 'server/src/test/java/com/autumnharvestc/server/execution/ExecutionJobsApiTest.java'])
+    assert.ok(p.tests[hit], hit);
+});
+
+test('executable worker fixtures reach the real multi-process stress suite', () => {
+  const p = analyze(['packages/execution/tests/fixtures/stress-worker.mjs']);
+  assert.ok(p.tests['packages/execution/tests/stress.test.ts']);
+});

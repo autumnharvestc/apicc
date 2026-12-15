@@ -27,7 +27,7 @@ const plan = { formatVersion: 1, target: { kind: "workflow", workflowId: "flow" 
 const submit = { intentId: "intent", agentId: "5", snapshotId: "12", target: { kind: "stress", plan }, runConfig: { stress: {} }, materials: { projectId: "3", credentials: [], attachments: [] }, preparation: { stressBinding, scope, manifestHash: hash, scriptPlanDigest: hash, scriptRequirements: [], executionProfile: "no-script", dispatchKind: "dedicated-task", requiredCoreBuildId: hash, requiredCapabilities: ["task:stress"], runtimeCompatibilityId: "controlled-node22-v1" } };
 
 it("admits the real Electron main combination after the shared semantic probe and rejects unknown combinations", () => {
-  const scriptApi = "afaf628a48532cff1e1e9264f328830ea1678b877853e324bab040039d0721d0";
+  const scriptApi = "ef00a81f74f7fc3bf22ad4ba46d4c0f27182e03283cdafd65f2f1628d6e99f85";
   expect(runtimeCompatibilityIdForRuntime("24.19.0", "15.2.124.18-electron.0", scriptApi)).toBe(`node-24.19.0-v8-15.2.124.18-electron.0-script-${scriptApi}`);
   expect(() => runtimeCompatibilityIdForRuntime("24.19.1", "15.2.124.18-electron.0", scriptApi)).toThrow(/Unknown/);
   expect(() => runtimeCompatibilityIdForRuntime("24.19.0", "15.2.124.18-electron.1", scriptApi)).toThrow(/Unknown/);
@@ -225,6 +225,8 @@ describe("implementation build fingerprint", () => {
     expect(atRoot).toEqual(run(new URL("../", import.meta.url)));
     expect(atRoot.coreBuildId).toMatch(/^[a-f0-9]{64}$/);
     expect(atRoot.scriptApiId).toMatch(/^[a-f0-9]{64}$/);
+    expect(runtimeCompatibilityIdForRuntime("22.19.0", "12.4.254.21-node.29", atRoot.scriptApiId)).toContain(atRoot.scriptApiId);
+    expect(runtimeCompatibilityIdForRuntime("24.19.0", "15.2.124.18-electron.0", atRoot.scriptApiId)).toContain(atRoot.scriptApiId);
     expect(atRoot.sourceFiles).toContain("packages/core/src/sandbox/jsEngine.ts");
     expect(atRoot.sourceFiles).toContain("packages/execution/src/buildIdentity.ts");
     expect(atRoot.sourceFiles).toContain("packages/execution/build-identity-sources.json");

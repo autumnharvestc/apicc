@@ -153,6 +153,7 @@ describe("debug store", () => {
     await pending;
     expect(debug.results).toEqual({});
     expect(debug.result).toBeNull();
+    expect(debug.consoleRuns("/tmp/ws", apiB.locator)).toEqual([]);
   });
 
   it("不同请求签可并发发送，逆序完成也各自保留结果", async () => {
@@ -187,14 +188,39 @@ describe("debug store", () => {
     const sendingB = debug.sendRequestTab(tabB, editor);
     await vi.waitFor(() => expect(waits.size).toBe(2));
     requestTabs.activate(tabAId);
-    waits.get(created.locator.apiId)!(fakeDebugResult(invocations.get(created.locator.apiId)!, created.locator.apiId));
-    waits.get(apiNode.locator.apiId)!(fakeDebugResult(invocations.get(apiNode.locator.apiId)!, apiNode.locator.apiId));
+    waits.get(created.locator.apiId)!({ ...fakeDebugResult(invocations.get(created.locator.apiId)!, created.locator.apiId), console: [{ level: "warn", message: "B" }] });
+    waits.get(apiNode.locator.apiId)!({ ...fakeDebugResult(invocations.get(apiNode.locator.apiId)!, apiNode.locator.apiId), console: [{ level: "info", message: "A" }] });
     await Promise.all([sendingA, sendingB]);
 
     expect(debug.requestTabs[tabAId]?.result?.runId).toBe(apiNode.locator.apiId);
     expect(debug.requestTabs[tabBId]?.result?.runId).toBe(created.locator.apiId);
     expect(debug.requestTabs[tabAId]?.sending).toBe(false);
     expect(debug.requestTabs[tabBId]?.sending).toBe(false);
+    const runs = debug.consoleRuns(ws.root, project);
+    expect(runs.map(run => [run.runId, run.console[0]?.message])).toEqual([[apiNode.locator.apiId, "A"], [created.locator.apiId, "B"]]);
+    expect(runs[0]).not.toHaveProperty("replay");
+    expect(debug.consoleRuns("different-root", project)).toEqual([]);
+    for (const field of ["workspaceId", "groupId", "projectId"]) {
+      expect(debug.consoleRuns(ws.root, { ...project, [field]: "other" })).toEqual([]);
+    }
+    debug.evictConsole(ws.root, project);
+    expect(debug.consoleRuns(ws.root, project)).toEqual([]);
+  });
+
+  it("项目控制台只保留最近二十次同项目调试，并拒绝错配来源", async () => {
+    const { ws, editor, debug, project } = await seeded();
+    for (let i = 1; i <= 21; i++) await debug.send(editor, async invocation => ({
+      ...fakeDebugResult(invocation, 'run-' + i), console: [{ level: "log", message: String(i) }],
+    }));
+    await debug.send(editor, async invocation => {
+      const wrong = fakeDebugResult(invocation, "foreign");
+      if (wrong.source.sourceKind === "asset") wrong.source.locator = { ...wrong.source.locator, groupId: "foreign" };
+      return wrong;
+    });
+    const runs = debug.consoleRuns(ws.root, project.locator);
+    expect(runs).toHaveLength(20);
+    expect(runs[0]?.runId).toBe("run-21");
+    expect(runs.at(-1)?.runId).toBe("run-2");
   });
 
   it("array-style Core field paths repair the intended value and clear only that pending marker", async () => {

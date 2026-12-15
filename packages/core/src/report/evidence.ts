@@ -1,3 +1,7 @@
+import { observeCredentialHeader } from "../credentials/headerMarkers.js";
+import type { ConsoleRecord } from "./consoleModel.js";
+import { projectConsole } from "./console.js";
+import { projectStressConsole } from "../stress/console.js";
 import { Buffer } from "node:buffer";
 import { createCredentialOutputSanitizer, type CredentialOutputSanitizer } from "../credentials/output.js";
 import { projectRequestHeader, projectResponseHeader } from "../debug/projection.js";
@@ -91,15 +95,10 @@ function executionMarkers(execution: CaseExecutionResult): string[] {
   if (auth.kind === "bearer") { add(auth.token); add(`Bearer ${auth.token}`); }
   if (auth.kind === "basic") { add(auth.password); add(`Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString("base64")}`); }
   if (auth.kind === "apikey") add(auth.value);
-  for (const [key, value] of Object.entries(execution.request.headers)) if (["authorization", "proxy-authorization", "cookie"].includes(key.toLowerCase())) {
-    add(value); if (key.toLowerCase() === "cookie") for (const item of value.split(";")) add(item.slice(item.indexOf("=") + 1).trim());
-  }
-  // Only raw pairs preserve duplicate Set-Cookie boundaries (Expires itself contains commas).
+  for (const marker of execution.headerMarkers ?? []) add(marker);
+  for (const [key, value] of Object.entries(execution.request.headers)) observeCredentialHeader(key, value, add);
   for (const [key, value] of execution.response?.rawHeaders ?? Object.entries(execution.response?.headers ?? {})) {
-    const normalized = key.toLowerCase();
-    if (["authorization", "proxy-authorization", "cookie", "set-cookie"].includes(normalized)) add(value);
-    if (normalized === "cookie") for (const item of value.split(";")) add(item.slice(item.indexOf("=") + 1).trim());
-    if (normalized === "set-cookie" && !unreliableResponseCookies(execution)) add(value.split(";")[0]?.split("=").slice(1).join("="));
+    observeCredentialHeader(key, value, add);
   }
   return [...values];
 }
@@ -112,7 +111,8 @@ export function projectExecutionEvidence(input: ExecutionEvidenceInput, boundary
   boundary = { redactText: (value) => local.redactText(outer.redactText(value)), redactValue: <T>(value: T): T => local.redactValue(outer.redactValue(value)) };
   const identity = identityDto({ ...input.identity, ...(raw.outcome.locator ? { locator: raw.outcome.locator } : {}) });
   const result: SafeExecutionEvidence = { identity, state: "not-collected", scriptDiagnostics: "not-collected", truncated: false };
-  if (input.mode === "none" || ((input.mode ?? "failures") === "failures" && raw.outcome.passed)) return result;
+  if (input.mode === "none") return result;
+  if ((input.mode ?? "failures") === "failures" && raw.outcome.passed) return result;
   if (budget.remaining < 512) return { ...result, state: "omitted", truncated: true };
   budget.remaining -= 512;
   let remaining = Math.max(0, budget.caseBytes - 512);
@@ -195,12 +195,20 @@ function boundRetainedStressEvidence(input: SafeExecutionEvidence, budget: Evide
 
 /** Typed execution protocols are copied by origin; only business fields use the generic sanitizer. */
 function redactCaseOutput(raw: CaseOutcome, boundary: EvidenceOutputBoundary): CaseOutcome {
+  // A later output boundary can know additional private markers. Apply it on every
+  // alias of a node (outcome, outcomes and report.cases), without mutating history.
+  const evidence = raw.evidence && structuredClone(raw.evidence);
+  if (evidence?.console) {
+    Object.assign(evidence, projectConsole({
+      console: evidence.console, consoleStatus: evidence.consoleStatus, consoleOmitted: evidence.consoleOmitted,
+    }, boundary));
+  }
   return { ...workflowIdentityDto(raw), apiId: raw.apiId, caseId: raw.caseId, scope: raw.scope, locator: raw.locator && structuredClone(raw.locator), row: raw.row, nodeId: raw.nodeId, entryId: raw.entryId, suiteRow: raw.suiteRow,
     apiName: boundary.redactText(raw.apiName), caseName: boundary.redactText(raw.caseName), passed: raw.passed, skipped: raw.skipped, skipReason: raw.skipReason, durationMs: raw.durationMs, failureKind: raw.failureKind,
     error: raw.error === undefined ? undefined : boundary.redactText(raw.error),
     assertions: raw.assertions.map((item) => ({ pass: item.pass, kind: item.kind, code: item.code, message: boundary.redactText(item.message),
       differencePath: item.differencePath === undefined ? undefined : boundary.redactText(item.differencePath), schemaPath: item.schemaPath === undefined ? undefined : boundary.redactText(item.schemaPath) })),
-    ...(raw.evidence === undefined ? {} : { evidence: structuredClone(raw.evidence) }) };
+    ...(evidence === undefined ? {} : { evidence }) };
 }
 function redactBudgetedCaseOutput(raw: CaseOutcome, boundary: EvidenceOutputBoundary, budget: EvidenceBudget): CaseOutcome {
   const rowBudget = { ...budget, remaining: Math.min(budget.caseBytes, budget.remaining) };
@@ -228,6 +236,10 @@ function redactRunOutput(raw: RunResult, boundary: EvidenceOutputBoundary, budge
     kind: raw.kind, projectId: raw.projectId, definitionRevision: raw.definitionRevision, workflowId: raw.workflowId, startedAt: raw.startedAt, finishedAt: raw.finishedAt,
     total: raw.total, passed: raw.passed, failed: raw.failed, skipped: raw.skipped, evidenceOmitted: raw.evidenceOmitted, reportFailure: raw.reportFailure,
     executionIdentity: raw.executionIdentity && identityDto(raw.executionIdentity), reportingUnits: raw.reportingUnits && { ...raw.reportingUnits },
+    containerEvidence: attachments && raw.containerEvidence?.length ? raw.containerEvidence.map(item => ({
+      identity: identityDto(item.identity), state: item.state, scriptDiagnostics: item.scriptDiagnostics, truncated: item.truncated,
+      ...projectConsole({ console: item.console ?? [], consoleStatus: item.consoleStatus, consoleOmitted: item.consoleOmitted }, boundary, budget.valueBytes),
+    })) : undefined,
     cases: attachments ? raw.cases.map((item) => redactBudgetedCaseOutput(item, boundary, budget)) : [], warnings: raw.warnings?.map((item) => boundary.redactText(item)),
     suite: raw.suite && { ...structuredClone(raw.suite), entries: raw.suite.entries?.map((entry) => ({ ...structuredClone(entry), error: entry.error === undefined ? undefined : boundary.redactText(entry.error) })) },
     workflow: raw.workflow && { ...structuredClone(raw.workflow), entries: raw.workflow.entries.map((entry) => ({ ...structuredClone(entry), label: entry.label === undefined ? undefined : boundary.redactText(entry.label), error: entry.error === undefined ? undefined : boundary.redactText(entry.error) })) } };
@@ -312,6 +324,7 @@ function redactStressOutput<T extends StressReport | StressReportV2>(raw: T, bou
     for (const role of ["setup", "vuSetup", "vuTeardown", "teardown"] as const) {
       const step = report.plan.lifecycle?.[role]; if (step) projectInputs(step);
     }
+    projectStressConsole(report, boundary, budget);
   }
   if (Buffer.byteLength(JSON.stringify(safe)) > budget.reportBytes) throw new Error("Merged evidence report exceeds capacity");
   return safe;
@@ -364,6 +377,15 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
   addMarkers(markers);
   type Record = { execution: CaseExecutionResult; identity: EvidenceIdentity; omitBusiness?: boolean };
   const records: Record[] = [];
+  // A retained row may grow when folder/module post scripts finish. Reserve its full
+  // capture (including metadata), with a separate allowance for late failures.
+  let regularSlots = 224, failureSlots = 32, logsOmitted = false;
+  const containers: { record: ConsoleRecord; identity: EvidenceIdentity }[] = [];
+  const observeContainerConsole = (record: ConsoleRecord, context: Partial<EvidenceIdentity>) => {
+    if (options.mode === "none" || options.maxSamples !== undefined || !record.console.length && !record.consoleOmitted) return;
+    if (containers.length >= 32) { logsOmitted = true; return; }
+    containers.push({ record, identity: identityDto({ ...base, ...context }) });
+  };
   const byIdentity = new Map<string, Record[]>();
   /** A host can narrow an externally supplied collector, never relax its existing limits. */
   const configureStressBudget = (input: StressMetricPlan["evidence"]): void => {
@@ -408,12 +430,22 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     if (options.maxSamples !== undefined && (execution.outcome.passed || records.length >= options.maxSamples)) return;
     // Pool keys can occur in any preview, even before a workflow resolves its output.
     // Keep failure facts without accumulating every unique key as a global redaction marker.
-    const record = { execution, identity: identityFor(execution.outcome, context), omitBusiness };
+    const identity = identityFor(execution.outcome, context);
+    if (execution.console) {
+      const enabled = options.mode !== "none" && options.maxSamples === undefined && !omitBusiness && !identity.stressRunId;
+      if (enabled && regularSlots > 0) regularSlots--;
+      else if (enabled && !execution.outcome.passed && failureSlots > 0) failureSlots--;
+      else {
+        logsOmitted ||= enabled;
+        execution = { ...execution, console: undefined, consoleStatus: undefined, consoleOmitted: undefined };
+      }
+    }
+    const record = { execution, identity, omitBusiness };
     records.push(record);
     const key = keyFor(execution.outcome, record.identity); const bucket = byIdentity.get(key);
     if (bucket) bucket.push(record); else byIdentity.set(key, [record]);
   };
-  function projectRun(raw: RunResult, limits: Partial<Omit<EvidenceBudget, "remaining">> = {}, sharedBudget?: EvidenceBudget): RunResult {
+  function stageRun(raw: RunResult, limits: Partial<Omit<EvidenceBudget, "remaining">> = {}, sharedBudget?: EvidenceBudget) {
     const sanitizer = boundary(); const budget = sharedBudget ?? createEvidenceBudget({ ...options.limits, ...limits });
     let activeBudget = budget;
     const safe = redactRunOutput(raw, { ...sanitizer, redactText: (value) => diagnosticText(value, sanitizer, budget) }, budget, false);
@@ -434,6 +466,7 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     safe.kind = raw.suite ? "suite" : raw.workflowId ? "workflow" : raw.kind ?? "collection";
     if (safe.workflow) safe.workflow.entries = safe.workflow.entries.map((entry) => ({ ...entry, suiteRow: entry.suiteRow ?? base.suiteRow,
       ...(entry.skipReason === undefined ? {} : { skipReason: entry.skipReason }) }));
+    const pendingLogs: { row: CaseOutcome; execution: CaseExecutionResult }[] = [];
     safe.cases = raw.cases.map((outcome) => {
       const allowance = Math.min(budget.caseBytes, budget.remaining); const rowBudget = { ...budget, remaining: allowance };
       activeBudget = rowBudget;
@@ -451,6 +484,7 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
         : { identity: identityDto({ ...identity, workflowId: suiteEntries.get(JSON.stringify([identity.entryId, identity.suiteRow]))?.workflowId ?? identity.workflowId }), state: "not-collected", scriptDiagnostics: "not-collected", bodyUnavailable: true, truncated: false };
       if (projected.assertions.length !== outcome.assertions.length) projected.evidence.truncated = true;
       budget.remaining = Math.max(0, budget.remaining - (allowance - rowBudget.remaining)); activeBudget = budget;
+      if (matching?.execution.console) pendingLogs.push({ row: projected, execution: matching.execution });
       return enforceCaseBudget(projected, budget);
     });
     safe.reportingUnits = reportingUnits(safe).summary;
@@ -475,8 +509,37 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
       safe.warnings = [marker];
       if (safe.trace) safe.trace = { ...safe.trace, events: [], truncated: true };
     }
-    if (Buffer.byteLength(JSON.stringify(safe)) > budget.reportBytes) throw new Error("Evidence report identity framing exceeds capacity");
-    return safe;
+    // Logs may only consume space left after failures, assertion text and framing.
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+    const appendLogs = (capacity: number) => {
+      let free = Math.min(capacity, budget.remaining, budget.reportBytes - bytes(safe)) - 64;
+      if (logsOmitted) safe.evidenceOmitted = true;
+      for (const { record, identity } of containers) {
+        const header: SafeExecutionEvidence = { identity, state: "not-collected", scriptDiagnostics: "not-collected", truncated: false };
+        const room = Math.min(free, budget.caseBytes) - bytes(header) - 128;
+        if (room < 128) { safe.evidenceOmitted = true; continue; }
+        const item = { ...header, ...projectConsole(record, sanitizer, budget.valueBytes, room) };
+        (safe.containerEvidence ??= []).push(item);
+        free -= bytes(item) + 1;
+        if (item.consoleOmitted) safe.evidenceOmitted = true;
+      }
+      for (const { row, execution } of pendingLogs.sort((a, b) => Number(a.row.passed) - Number(b.row.passed))) {
+        const room = Math.min(free, budget.caseBytes - bytes(row)) - 128;
+        if (room < 0) { safe.evidenceOmitted = true; continue; }
+        const log = projectConsole({ console: execution.console!, consoleStatus: execution.consoleStatus, consoleOmitted: execution.consoleOmitted }, sanitizer, budget.valueBytes, room);
+        Object.assign(row.evidence!, log);
+        free -= bytes(log);
+        if (log.consoleOmitted) safe.evidenceOmitted = true;
+      }
+      budget.remaining = Math.max(0, free);
+    };
+    if (bytes(safe) > budget.reportBytes) throw new Error("Evidence report identity framing exceeds capacity");
+    return { report: safe, appendLogs, budget };
+  }
+  function projectRun(raw: RunResult, limits: Partial<Omit<EvidenceBudget, "remaining">> = {}, sharedBudget?: EvidenceBudget): RunResult {
+    const { report, appendLogs, budget } = stageRun(raw, limits, sharedBudget);
+    appendLogs(budget.reportBytes);
+    return report;
   }
   /** Capacity failure keeps real aggregates and primary failure facts; attachments may be omitted. */
   function projectRunFailure(raw: RunResult): RunResult {
@@ -498,7 +561,7 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     const configured = options.limits !== undefined;
     const shared = createEvidenceBudget(options.limits);
     // The legacy singular outcome aliases the first row in IPC. Reserve both copies.
-    const report = configured ? projectRun(workflowToRunResult(raw), {}, shared) : projectRun(workflowToRunResult(raw), { caseBytes: 128 * 1024, reportBytes: 4 * 1024 * 1024 });
+    const { report, appendLogs } = configured ? stageRun(workflowToRunResult(raw), {}, shared) : stageRun(workflowToRunResult(raw), { caseBytes: 128 * 1024, reportBytes: 4 * 1024 * 1024 });
     // Node metadata and its aliases share the other half of the same 16 MiB ceiling.
     const metadataLimit = options.limits?.workflowMetadataBytes ?? 4 * 1024 * 1024;
     const framing = configured ? Buffer.byteLength(JSON.stringify(redactWorkflowOutput(raw, { redactText: () => "", redactValue: value => value }, shared, false))) : 0;
@@ -527,11 +590,14 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
       while (safe.trace.events.length && metadataBytes() > metadataLimit) { safe.trace.events.pop(); safe.trace.truncated = true; report.evidenceOmitted = true; }
       if (metadataBytes() > metadataLimit) { safe.trace = undefined; report.trace = undefined; report.evidenceOmitted = true; }
     }
+    let copies = raw.invocationId ? 2 : 3;
     if (Buffer.byteLength(JSON.stringify(safe)) > shared.reportBytes) {
       // The report is canonical. Drop duplicate row aliases before abandoning real facts.
       const omitAliases = (flow: WorkflowRunResult) => { for (const node of flow.nodeResults) { node.outcomes = undefined; node.outcome = undefined; node.childInvocations?.forEach(omitAliases); node.policyInvocations?.forEach(child => omitAliases(child.result)); } };
-      omitAliases(safe); report.evidenceOmitted = true;
+      omitAliases(safe); report.evidenceOmitted = true; copies = 1;
     }
+    // The report, node.outcomes and legacy node.outcome serialize the same attachments.
+    appendLogs(Math.floor((shared.reportBytes - Buffer.byteLength(JSON.stringify(safe))) / copies));
     if (Buffer.byteLength(JSON.stringify(safe)) > shared.reportBytes) throw new Error("Workflow evidence report exceeds capacity");
     return safe;
   }
@@ -547,7 +613,7 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     if (retainedEvidence && !stressConfigured) budget.remaining = Math.max(0, budget.remaining - Buffer.byteLength(JSON.stringify(failureEvidence ?? [])));
     return redactStressOutput({ ...raw, failureEvidence }, sanitizer, budget, true);
   }
-  return { observe, addMarkers, configureStressBudget, projectRun, projectRunFailure, projectWorkflow, projectStressReport, boundary,
+  return { observe, observeContainerConsole, addMarkers, configureStressBudget, projectRun, projectRunFailure, projectWorkflow, projectStressReport, boundary,
     markers: () => { assertMarkersComplete(); if (cookiesUnavailable) throw new Error("Evidence marker set unavailable: Set-Cookie boundaries unavailable"); return [...sensitive]; },
     projectSamples: () => { const budget = createEvidenceBudget(options.limits); const safe = boundary();
       return (stressConfigured ? records.filter(record => !record.execution.outcome.passed).slice(0, options.maxSamples) : records).map((record) => {

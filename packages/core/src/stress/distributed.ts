@@ -7,6 +7,7 @@ import { createExecutionEvidenceCollector, privateEvidenceMarkers, PRIVATE_EVIDE
 import type { PreparedStressExecution, StressAggregateSnapshot, StressExecutionDeps, StressVuHostContext, StressMetricsSummary } from "./execution.js";
 import type { StressSchedule } from "./plan.js";
 import type { StressCompletenessReason, StressReportV2 } from "./reportV2.js";
+import { StressConsoleSamplesSchema } from "./reportV2.js";
 import { runStressPlan } from "./plannedRunner.js";
 import { createStressWorkerPeer, sameStressClockDomain, StressClockDomainSchema, StressWorkerIterationSchema, type StressClockDomainBinding, type StressWorkerChannel, type StressWorkerPeer } from "./workerProtocol.js";
 import { StressWorkerLifecycleSchema, StressWorkerProgressSchema } from "./localWorker.js";
@@ -180,7 +181,9 @@ export async function createLocalStressWorkerDeps(schedule: StressSchedule, opti
       }
       const union = privateEvidenceMarkers(base.evidence.markers(), Math.min(PRIVATE_EVIDENCE_BYTES, schedule.metricPlan.evidence.reportBytes));
       for (const state of states) {
-        const rich = z.object({ type: z.literal("evidence"), samples: z.array(SafeExecutionEvidenceSchema).max(20) }).strict().parse(await state.peer.request({ type: "marker-union", markers: union }));
+        const rich = z.object({ type: z.literal("evidence"), samples: z.array(SafeExecutionEvidenceSchema).max(20),
+          consoleSamples: StressConsoleSamplesSchema.optional() }).strict().parse(await state.peer.request({ type: "marker-union", markers: union }));
+        if (rich.consoleSamples) base.consoleSampler?.merge(rich.consoleSamples);
         evidence.push(...rich.samples.slice(0, Math.max(0, schedule.metricPlan.evidence.maxSamples - evidence.length)));
       }
       try { for (const state of states) await state.peer.shutdown(); }

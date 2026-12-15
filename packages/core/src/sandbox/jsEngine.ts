@@ -16,6 +16,13 @@ export function createJsScriptEngine(options: { timeoutMs?: number } = {}): Scri
   language: "javascript",
   run(code: string, ctx: ScriptContext): void {
     const sandbox = createContext({ pm: ctx.pm });
+    if (ctx.log) {
+      const { log } = ctx;
+      const methods = ["log", "info", "debug", "warn", "error"] as const;
+      const sink = Object.fromEntries(methods.map(level => [level, (...args: unknown[]) => log(level, args)]));
+      // Preserve VM helpers such as console.assert for existing scripts.
+      Object.assign(runInNewContext("console", sandbox), sink);
+    }
     try {
       runInNewContext(code, sandbox, { timeout: timeoutMs });
     } catch (e) {

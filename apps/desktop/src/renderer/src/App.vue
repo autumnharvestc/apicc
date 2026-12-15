@@ -71,6 +71,7 @@ import { requestVersion, invocationSettings } from "./lib/requestVersion.js";
 import RequestCapture from "./components/RequestCapture.vue";
 import { saveNewRequestCase, type RequestSource } from "./stores/requestCapture.js";
 import ResponseViewer from "./components/ResponseViewer.vue";
+import ProjectConsole from "./components/ProjectConsole.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import type { PaletteCommand } from "./components/commandPalette.js";
 import RequestTabs from "./components/RequestTabs.vue";
@@ -339,6 +340,7 @@ const tabs = createTabsStore({
     if (tab.workspaceRef.kind === 'local' && 'projectLocator' in tab) {
       evictEnvironmentDrafts(envs, tab.workspaceRef.dir, tab.projectLocator);
       moduleMemory.closeProject(tab.workspaceRef.dir, tab.projectLocator);
+      debug.evictConsole(tab.workspaceRef.dir, tab.projectLocator);
       workflowDesign.evictPosition(tab.workspaceRef.dir, tab.projectLocator);
       await testing.evict(tab.workspaceRef.dir, tab.projectLocator);
     }
@@ -3005,6 +3007,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
                       :name="editor.api.contract.metadata.name" :result="responseState.error ? null : responseState.result" :save="captureLocalCase"
                       :disabled="responseState.sending || responseState.fields.some(field => field.needsInput) || workspace.hasPendingDiskRefresh()"
                       :current="{ request: editor.api.contract.request, parameters: responseState.parameters, ...invocationSettings(editor.api.contract.request,responseState.settings) }" />
+                    <ProjectConsole v-if="localProjectTools" :key="localProjectTools.key"
+                      :project="localProjectTools.project.label" :runs="debug.consoleRuns(localProjectTools.root, localProjectTools.project.locator)" />
                     <button type="button" class="response-header-action" data-testid="debug-history-open"
                       :aria-label="t('debugLoop.historyTitle')" :title="t('debugLoop.historyTitle')"
                       @click="openDebugHistory($event.currentTarget as HTMLElement)">{{ t(compactApiTools ? "responseWorkbench.history" : "debugLoop.historyTitle") }}</button>

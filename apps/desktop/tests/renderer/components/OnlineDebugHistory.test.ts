@@ -91,6 +91,45 @@ async function fixture() {
 }
 
 describe("saved online API debug history", () => {
+  it("filters the project console across requests, excluding foreign contexts and hiding data once access is lost", async () => {
+    const f = await fixture();
+    try {
+      const make = (id: string, message: string) => {
+        const location = f.locator(id);
+        const value = captured(location, 200, "private response body");
+        value.result.console = [{ level: "info", message }];
+        return localSubmission(location, value);
+      };
+      const one = make(f.locator().apiId, "first message"), two = make(f.second.contract.id, "second message");
+      const outside = [
+        { ...context, ownerId: "88" }, { ...context, serverId: "https://other.test/api/v1" },
+        ...["workspaceId", "groupId", "projectId"].map(field => ({ ...context, scope: { ...context.scope, [field]: "55" } })),
+      ].map(context => ({ ...make(f.locator().apiId, "foreign"), context }));
+      f.online.execution.submissions = [one, two, ...outside];
+      await flushPromises();
+      const button = f.wrapper().get('[data-testid="project-console-open"]');
+      expect(button.attributes("aria-label")).toBe("项目控制台");
+      await button.trigger("click"); await flushPromises();
+      const panel = drawer().get('[data-testid="project-console"]');
+      expect(panel.findAll('[data-testid="console-entry"]').map(row => row.text())).toEqual([expect.stringContaining("first message"), expect.stringContaining("second message")]);
+      expect(panel.text()).not.toMatch(/foreign|private response body/);
+      expect(panel.text()).toContain("本机");
+      const output = two.result!.output;
+      if (output.kind !== "debug") throw Error("fixture");
+      expect(panel.get(`[data-run-id="${output.result.runId}"]`).text()).toContain(output.result.runId);
+      await panel.get('[data-testid="console-search"]').setValue("second");
+      expect(panel.findAll('[data-testid="console-entry"]')).toHaveLength(1);
+      await drawer().get('[data-testid="project-console-close"]').trigger("click"); await flushPromises();
+      expect(drawer().find('[data-testid="project-console"]').exists()).toBe(false);
+      await button.trigger("click"); await flushPromises();
+      expect(drawer().get('[data-testid="project-console"]').text()).toContain("first message");
+      f.online.execution.projectAccessLost = true;
+      await flushPromises();
+      expect(drawer().find('[data-testid="project-console"]').exists()).toBe(false);
+      expect(f.calls.some(input => input.operation === "run" || input.operation === "debugHistoryGet")).toBe(false);
+    } finally { f.clean(); }
+  });
+
   it("restores an independent saved template, never a raw exchange or the current draft, without running or saving", async () => {
     const f = await fixture();
     try {
@@ -215,6 +254,7 @@ describe("saved online API debug history", () => {
     const f = await fixture();
     try {
       const saved = captured(f.locator(), 200, "agent body"), run = agentSubmission(f.locator(), saved);
+      saved.result.console = [{ level: "info", message: "agent log" }];
       const archived: OnlineReport = { executionId: "79", verdict: "passed", output: { kind: "debug", result: saved.result } };
       let finish!: (value: OnlineReport) => void;
       f.setReport(() => new Promise(resolve => { finish = resolve; }));
@@ -234,6 +274,14 @@ describe("saved online API debug history", () => {
       expect(row.get("details").text()).toContain(saved.result.runId);
       await f.choose(run.runId);
       expect(f.wrapper().get('[data-testid="response-body"]').text()).toBe("agent body");
+      await f.wrapper().get('[data-testid="project-console-open"]').trigger("click"); await flushPromises();
+      const logs = drawer().get('[data-testid="project-console"]');
+      expect(logs.text()).toContain("agent log");
+      expect(logs.text()).toContain("Agent East");
+      run.job = undefined;
+      f.online.execution.submissions = [...f.online.execution.submissions];
+      await flushPromises();
+      expect(logs.text()).not.toContain("agent log");
       expect(f.calls.some(input => input.operation === "run")).toBe(false);
     } finally { f.clean(); }
   });
@@ -242,6 +290,7 @@ describe("saved online API debug history", () => {
     const f = await fixture();
     try {
       const saved = record(version, status, f.locator(), `persisted-${status}-body`); f.records.set(saved.historyId, saved);
+      saved.result.console = [{ level: "warn", message: "persisted log" }];
       await f.build(); expect(f.online.execution.submissions).toHaveLength(0);
       await f.open(); await f.choose(saved.result.runId);
       const response = f.wrapper().get('[data-testid="online-debug-response"]');
@@ -249,6 +298,8 @@ describe("saved online API debug history", () => {
       expect(response.get('[data-testid="response-body"]').text()).toBe(`persisted-${status}-body`);
       await response.get('[data-testid="response-tab-request"]').trigger("click"); await flushPromises();
       expect(response.get('[data-testid="response-request-summary"]').text()).toBe("POST https://orders.test/api"); expect(response.get('[data-testid="response-request-body"]').text()).toBe("saved-request-body");
+      await response.get('[data-testid="response-tab-console"]').trigger("click"); await flushPromises();
+      expect(response.get('[data-testid="response-console"]').text()).toContain("persisted log");
       expect(f.calls.some(input => input.operation === "run")).toBe(false);
     } finally { f.clean(); }
   });

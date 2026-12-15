@@ -94,7 +94,7 @@ export function createTestingController(session: ReturnType<typeof createSession
       ensureCurrent();
       const evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, environmentId: plan.environmentId, dataDigest: data.digest, datasetId: plan.datasetId }, prepared.markers, { mode: input.evidenceMode });
       const result = await new SuiteRunner({ registry }).run({ ...prepared.run, preparedTestData: data }, plan, { workspaceRoot: input.context.root, signal: abort.signal,
-        observeCaseExecution: (execution, identity) => evidence.observe(execution, { ...identity, workflowId: plan.entries.find((entry) => entry.id === identity.entryId)?.workflowId }) });
+        observeContainerConsole: evidence.observeContainerConsole, observeCaseExecution: (execution, identity) => evidence.observe(execution, { ...identity, workflowId: plan.entries.find((entry) => entry.id === identity.entryId)?.workflowId }) });
       ensureCurrent();
       const report = evidence.projectRun(suiteToRunResult(result));
       const outDir = join(input.context.root, ".apicc", "runs");
@@ -167,14 +167,14 @@ export function createTestingController(session: ReturnType<typeof createSession
       let result;
       if (input.identity.workflowId) {
         const workflow = await new WorkflowRunner({ registry }).run(run, input.identity.workflowId, { environmentId: input.identity.environmentId, workspaceRoot: input.context.root, signal: abort.signal, httpSession,
-          preparedRowIndex: input.identity.suiteRow, observeCaseExecution: (execution, identity) => collected.observe(execution, { ...identity, entryId: identity.nodeId }) });
+          preparedRowIndex: input.identity.suiteRow, observeContainerConsole: collected.observeContainerConsole, observeCaseExecution: (execution, identity) => collected.observe(execution, { ...identity, entryId: identity.nodeId }) });
         result = evidence.projectWorkflow(workflow).report!;
       } else {
         const locator = input.identity.locator!;
         const source = data.selections.find((selection) => JSON.stringify(selection.locator) === JSON.stringify(locator))?.sourceKey;
         if (!source && (input.identity.rowIndex ?? 0) > 0) throw new Error("当前资源已没有所选数据行");
         result = evidence.projectRun(await new CollectionRunner({ registry, bus: createEventBus(), failFast: false, timeouts: { signal: abort.signal, connectTimeoutMs: 10000, totalTimeoutMs: 30000 } }).run(run, locator.collectionId,
-          { workspaceRoot: input.context.root, environmentId: input.identity.environmentId, httpSession, caseSelection: locator, preparedRowIndex: source ? input.identity.rowIndex : undefined, observeCaseExecution: evidence.observe }));
+          { workspaceRoot: input.context.root, environmentId: input.identity.environmentId, httpSession, caseSelection: locator, preparedRowIndex: source ? input.identity.rowIndex : undefined, observeContainerConsole: evidence.observeContainerConsole, observeCaseExecution: evidence.observe }));
       }
       if (target.changed) result.warnings = [...(result.warnings ?? []), "资源定义已变化；使用当前资源和当前凭据重跑"];
       ensureCurrent();

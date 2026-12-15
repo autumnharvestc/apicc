@@ -566,6 +566,11 @@ function fitResultForHistory(result: DebugResult, historyId: string, createdAt: 
   const withinLimit = (candidate: DebugResult): boolean => Buffer.byteLength(JSON.stringify(makeRecord(candidate)), "utf8") <= MAX_RECORD_BYTES;
   if (withinLimit(result)) return result;
 
+  // Preserve replay and the actual exchange before spending the last bytes on diagnostics.
+  if (result.console.length) {
+    result = { ...result, consoleOmitted: (result.consoleOmitted ?? 0) + result.console.length, consoleStatus: "omitted", console: [] };
+    if (withinLimit(result)) return result;
+  }
   const shrunk: DebugResult = {
     ...result,
     exchanges: result.exchanges.map((exchange) => ({

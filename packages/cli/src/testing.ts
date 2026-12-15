@@ -70,7 +70,7 @@ export function registerTestingCommands(program: Command, host: {
           sanitizer = output;
           const evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, environmentId: plan.environmentId, dataDigest: data.digest, datasetId: plan.datasetId }, prepared.secrets, { mode: opts.evidence as "none" | "failures" | "all" });
           const result = await new SuiteRunner({ registry: host.registry }).run(prepared.run, plan, { workspaceRoot: root, signal: controller.signal,
-            observeCaseExecution: (execution, identity) => evidence.observe(execution, { ...identity, workflowId: plan.entries.find((entry) => entry.id === identity.entryId)?.workflowId }) });
+            observeContainerConsole: evidence.observeContainerConsole, observeCaseExecution: (execution, identity) => evidence.observe(execution, { ...identity, workflowId: plan.entries.find((entry) => entry.id === identity.entryId)?.workflowId }) });
           sanitizer = evidence.boundary();
           const safe = evidence.projectRun(suiteToRunResult(result));
           const outDir = opts.runsDir ?? join(root, ".apicc", "runs"); mkdirSync(outDir, { recursive: true });

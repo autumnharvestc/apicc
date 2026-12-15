@@ -67,17 +67,44 @@ it("reserves delayed timed windows even alongside count-only scenarios", () => {
   expect(() => assertStressExecutionDeadline(prepared, 390000)).not.toThrow();
 });
 const credentialBindings = { versions: { [ids.credential]: "1" }, resolve: () => "credential-private" };
+it("keeps trial scripts, including VU container setup and cleanup, in the returned report", async () => {
+  const { project, plan } = fixture();
+  const folder = project.collections[0]!.folders[0]!.folders[0]!;
+  folder.preOperations = [{ id: "start", type: "script", content: 'console.debug("opened")' }];
+  folder.postOperations = [{ id: "end", type: "script", content: 'console.log("closed")' }];
+  folder.apis[0]!.cases[0]!.preOperations = [{ id: "log", type: "script",
+    content: 'for (let i = 0; i < 25; i++) console.log("step-" + i); console.warn("credential-private")' }];
+  plan.maxVus = 1;
+  plan.load = { kind: "constant-vus", vus: 1 };
+  plan.termination = { maxIterations: 1 };
+  const prepared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "stress", plan }, profile: "trusted-core-script",
+    stressRun: { workerCount: 1, confirmedTargetOrigins: [], trial: true } });
+  const data = await prepareTestData(prepared.snapshot, testDataSelectionsForRequests(prepared.snapshot, prepared.selections, prepared.environmentId), { workspaceRoot: process.cwd() });
+  const before = seen.length;
+  const output = await invokeExecution(prepared, { credentialBindings, preparedTestData: data });
+  expect(output).toMatchObject({ kind: "stress", result: { load: { trial: true }, requests: { completed: 1 }, consoleSamples: { omitted: 0, samples: [
+    { phase: "vu-setup", entries: expect.arrayContaining([expect.objectContaining({ message: "opened", level: "debug" })]) },
+    { phase: "measurement", iterationId: "1", entries: expect.arrayContaining([expect.objectContaining({ message: "step-24" })]) },
+    { phase: "vu-teardown", entries: expect.arrayContaining([expect.objectContaining({ message: "closed" })]) },
+  ] } } });
+  expect(seen.slice(before)).toHaveLength(1);
+  expect(JSON.stringify(output)).not.toContain("credential-private");
+});
+
 it("routes mixed scenarios across two real workers and reconciles workflow rows separately", async () => {
   const before = seen.length;
   const { project, plan } = fixture(2);
+  project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.cases[0]!.preOperations = [{
+    id: "worker-log", type: "script", content: 'console.info("worker log cookie-private-a cookie-private-b credential-private")',
+  }];
   plan.scenarios = [{ name: "lookup credential-private", weight: 3, target: plan.target },
     { name: "checkout", weight: 1, target: { kind: "workflow", workflowId: ids.workflow } }];
-  const prepared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "stress", plan }, profile: "no-script",
+  const prepared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "stress", plan }, profile: "trusted-core-script",
     stressRun: { workerCount: 2, confirmedTargetOrigins: [] } });
   const data = await prepareTestData(prepared.snapshot, testDataSelectionsForRequests(prepared.snapshot, prepared.selections, prepared.environmentId), { workspaceRoot: process.cwd() });
   const output = await invokeExecution(prepared, { credentialBindings, preparedTestData: data }, { stress: { workers: {
     count: 2, timeoutMs: 15000,
-    configuration: { project, plan, data, token: "credential-private", credentialVersions: credentialBindings.versions, requestSettings: prepared.requestSettings },
+    configuration: { project, plan, data, token: "credential-private", credentialVersions: credentialBindings.versions, requestSettings: prepared.requestSettings, profile: prepared.profile },
     argsFor: identity => [fileURLToPath(new URL("./fixtures/stress-worker.mjs", import.meta.url)), identity.runId, identity.workerId],
   } } });
   expect(output).toMatchObject({ kind: "stress", result: { iterations: { completed: 4 }, requests: { completed: 5 },
@@ -85,6 +112,13 @@ it("routes mixed scenarios across two real workers and reconciles workflow rows 
     planProjectionDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
     scenarios: [{ name: "lookup [REDACTED]", passed: 3 }, { name: "checkout", passed: 1 }] } });
   expect(seen.slice(before)).toHaveLength(5);
+  if (output.kind !== "stress") throw new Error("Missing stress report");
+  const samples = output.result.consoleSamples?.samples;
+  expect(samples).toHaveLength(5);
+  expect(samples?.filter(sample => sample.scenario === 0)).toHaveLength(3);
+  expect(samples?.filter(sample => sample.scenario === 1)).toHaveLength(2);
+  expect(new Set(samples?.map(sample => sample.vuId))).toEqual(new Set(["1", "2"]));
+  expect(samples?.every(sample => sample.entries.some(entry => entry.message.includes("worker log")))).toBe(true);
   expect(JSON.stringify(output)).not.toMatch(/credential-private|cookie-private-/);
 });
 async function callWorkers(workerCount: number, workflow = false, slow = false, asymmetric = false, signal?: AbortSignal) {

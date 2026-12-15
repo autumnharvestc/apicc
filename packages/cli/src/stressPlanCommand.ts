@@ -22,7 +22,11 @@ const workerConfigSchema = z.object({ kind: z.literal("plan"), root: z.string(),
   preparedTestData: PreparedTestDataSchema, confirmedTargetOrigins: z.array(z.string()), pluginRuntimeVersion: z.literal(1), pluginRuntimeSnapshot: z.unknown() }).strict();
 const legacyWorkerConfigSchema = StressWorkerSpecSchema.omit({ protocolVersion: true, shardId: true }).extend({ kind: z.literal("legacy"), pluginRuntimeVersion: z.literal(1), pluginRuntimeSnapshot: z.unknown() }).strict();
 export async function prepareCliStressPlan(registry: PluginRegistry, root: string, projectPath: string, plan: StressPlan, credentials: CredentialHostOptions,
-  signal: AbortSignal, expected?: { definitionRevision: string; credentialVersions: Record<string, string>; networkIdentity: string; preparedTestData: PreparedTestData }) {
+  signal: AbortSignal, expected?: { definitionRevision: string; credentialVersions: Record<string, string>; networkIdentity: string; preparedTestData: PreparedTestData }): Promise<{
+    execution: ReturnType<typeof bindPreparedStressExecution>;
+    prepared: Awaited<ReturnType<typeof prepareExecutionRunFromSnapshot>>;
+    evidence: ReturnType<typeof createExecutionEvidenceCollector>;
+  }> {
   const state = await loadWorkspace(registry, root); assertWorkspaceUsable(state);
   const { project, group } = locateProject(state.workspace, projectPath);
   const snapshot = createProjectSnapshot(project), compiled = compileStressPlan(snapshot, plan);

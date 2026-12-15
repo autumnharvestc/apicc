@@ -20,7 +20,9 @@ export function workflowCaseRows(wfr: WorkflowRunResult): CaseOutcome[] {
       for (const child of node.policyInvocations ?? []) visit(child.result);
     }
   };
-  visit(wfr); return rows;
+  visit(wfr);
+  // Compact IPC reports can omit all duplicate node aliases.
+  return rows.length ? rows : [...(wfr.report?.cases ?? [])];
 }
 
 /**

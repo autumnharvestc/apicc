@@ -82,6 +82,7 @@ export const RunReportInputWireSchema = z.object({ reportingMode: z.enum(["workf
   requestFacts: z.object({ requestStarted: count, requestCompleted: count, httpExchanges: count }).strict().optional(),
   trace: z.object({ events: z.array(traceEvent), totalEvents: count, truncated: z.boolean() }).strict().optional(),
   executionIdentity: EvidenceIdentitySchema.optional(),
+  containerEvidence: z.array(SafeExecutionEvidenceSchema).max(32).optional(),
   evidenceOmitted: z.boolean().optional(), reportFailure: z.boolean().optional(), kind: z.enum(["collection", "workflow", "suite"]).optional(), projectId: z.string().optional(), definitionRevision: z.string().optional(), workflowId: z.string().optional(),
   workflow: z.object({ verdict: z.enum(["passed", "failed", "aborted"]).optional(), ...summaryCounts, entries: z.array(z.object({ entryId: z.string(), kind: z.literal("workflow"), workflowId: z.string(), suiteRow: z.number().optional(), nodeKind: z.string().optional(), label: z.string().optional(), state: z.string().optional(), skipReason: z.string().optional(), failureKind: z.string().optional(), status: z.enum(["passed", "failed", "skipped"]), error: z.string().optional() }).strict()) }).strict().optional(),
   reportingUnits: z.object({ ...summaryCounts, entryDiagnostics: count }).strict().optional(),

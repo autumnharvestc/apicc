@@ -210,6 +210,7 @@ function legacyV1Result(): DebugResultV1 {
   });
   return {
     ...base,
+    console: [],
     mode: "request",
     sourceApiRevision: source.sourceApiRevision,
     locator: source.locator,
@@ -409,6 +410,7 @@ describe("debug history", () => {
     if (source.sourceKind !== "asset" || replay.mode !== "case") throw new Error("Expected an asset case fixture.");
     const legacyCaseResult: DebugResultV1 = {
       ...base,
+      console: [],
       mode: "case",
       sourceApiRevision: source.sourceApiRevision,
       locator: source.locator,

@@ -4,6 +4,12 @@
   "editorActions": {"confirmDelete": "Delete “{name}”? Unsaved changes to this item will also be discarded.", "help": "Help"},
   "aiDraft": {"confirmDiscard": "Discard unsaved changes?"},
   "mockEditor": {"add": "Add rule", "edit": "Edit", "remove": "Delete", "enable": "Enable", "disable": "Disable", "moveUp": "Move up", "moveDown": "Move down", "cancel": "Cancel", "contract": "API contract", "selectContract": "Select API", "response": "Response contract", "selectResponse": "Select response", "mediaType": "Content type", "status": "Status code (blank inherits)", "delay": "Delay (ms)", "source": "Response source", "example": "Response example", "selectExample": "Select example", "literal": "Response body", "conditions": "Match conditions", "addCondition": "Add condition", "removeCondition": "Delete condition", "conditionField": "Field name / JSON Pointer", "conditionType": "Value type", "conditionValue": "Match value", "string": "String", "number": "Number", "boolean": "Boolean", "null": "Null", "loading": "Loading contracts…", "empty": "No HTTP / SOAP APIs in this project", "invalid": "Check the API, response, conditions and status code. Delay must be 0–30000 ms.", "catalogFailed": "Cannot load API contracts. Please retry.", "retry": "Reload contracts", "missing": "This reference is unavailable. Select another item.", "unfinished": "Editing rule", "advancedLocked": "Save or cancel the current rule first.", "contractInvalid": "Select an API contract in the current project.", "responseInvalid": "Select an available response contract and content type.", "exampleInvalid": "Select an available example in the current response content.", "schemaInvalid": "This response has no JSON Schema for generation.", "textSchemaInvalid": "Schema generation requires a JSON response.", "soapInvalid": "SOAP supports static XML / text responses only.", "exampleTextInvalid": "A text response requires a string example.", "statusInvalid": "Status must be 100–599. Default or wildcard responses require a concrete status.", "pathInvalid": "The condition must name a path parameter in the API route.", "headerInvalid": "The header name is invalid.", "pointerInvalid": "Body conditions require a valid JSON Pointer.", "conditionInvalid": "Check condition fields and value types.", "literalInvalid": "The response body is not valid JSON.", "delayInvalid": "Delay must be an integer from 0 to 30000 ms.", "identities": "Full identifiers"},
+  "stressConsole": {
+    "trial": "Trial logs", "sampled": "Sampled load test logs",
+    "limit": "{count} groups retained · Up to {limit} per process and report", "omitted": "{count} groups omitted",
+    "noSamples": "No log groups retained.", "keys": "Only system events are retained. Business messages are hidden to protect shared keys.",
+    "iteration": "Iteration {id}", "attempt": "Attempt {n}", "entries": "{n} entries"
+  },
   "stressProtection": {
     "copyRunId": "Copy run ID", "copied": "Copied",
     "tooShort": "Auto-stop cannot trigger. Measurement must exceed {seconds} s.",
@@ -193,7 +199,27 @@
     "workflow": "Workflow nodes", "suite": "Suite entries", "workflowKind": "Workflow", "kind": "Type", "reason": "Reason / details", "noDetails": "No entry details are available.",
     "fingerprint": "Definition fingerprint", "diagnosticCode": "Diagnostic code", "extractedValue": "Extracted value",
     "scopes": { "base": "Base" },
-    "consoleLevels": { "log": "Log", "info": "Info", "warn": "Warning", "error": "Error" }
+    "consoleLevels": { "log": "Log", "info": "Info", "warn": "Warning", "error": "Error", "debug": "Debug" }
+  },
+  "executionConsole": {
+    "project": "Project console", "close": "Close project console", "recent": "This session · Debug results shown: {count} (up to the latest {limit})",
+    "noRuns": "No debug results received for this project in this session.", "run": "Run", "row": "Row {n}",
+    "search": "Search logs", "allLevels": "All levels", "level": "Log level", "count": "{shown} / {total} entries",
+    "copy": "Copy filtered entries", "copied": "Copied", "copyFailed": "Copy failed. Select the logs and copy them manually.",
+    "clear": "Clear view", "cleared": "View cleared. History is preserved.", "restore": "Restore view",
+    "noMatch": "No matching logs.", "empty": "This run produced no logs.", "missing": "Console logs were not collected for this run.",
+    "failed": "Log capture failed. Some entries may be missing.", "omitted": "Logs for this run were omitted.", "omittedCount": "{count} log entries omitted.",
+    "truncated": "Truncated", "more": "Expand", "less": "Collapse",
+    "scopes": { "module": "Module", "folder": "Folder" },
+    "sources": {
+      "pre": "Pre-request script", "post": "Post-response script", "extraction": "Extraction", "network": "Network", "request": "Request", "script": "Script"
+    },
+    "codes": {
+      "script-start": "Script started", "script-failed": "Script failed", "extracted": "Extracted and published", "not-extracted": "Not published",
+      "direct": "Direct connection", "proxy": "Proxy connection", "redirect": "Following redirect", "response": "Response received", "network-failed": "Network request failed",
+      "tls-verified": "Certificate verification enabled", "tls-unverified": "Certificate verification disabled", "connected": "Connection established",
+      "too-large": "Message too large to display", "unavailable": "Could not format message"
+    }
   },
   "executionCacheSettings": {"cleanupDetails":"Cleanup effects",
     "title": "Online execution cache",
@@ -229,6 +255,7 @@
     "limitsTitle": "Cache limits"
   },
   "caseEvidence": {
+    "suiteRow": "Suite data row",
     "collection": "Evidence collection",
     "modeNone": "No bodies (location only)",
     "modeFailures": "Failures only (default)",
@@ -662,7 +689,6 @@
     "responseCookies": "Response Set-Cookie (redacted)",
     "console": "Console",
     "terminalFailure": "Execution ended",
-    "consoleUnavailable": "The current host has no console capture capability.",
     "projectionNotes": "Projection notes",
     "responseTruncated": "The response body is a truncated safe projection, not the complete response.",
     "requestTruncated": "The request body projection is truncated and does not represent the complete request.",

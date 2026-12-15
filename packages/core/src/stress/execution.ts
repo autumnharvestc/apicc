@@ -254,6 +254,7 @@ export interface StressProgress {
   readonly completeness: StressCompleteness;
 }
 export interface StressExecutionDeps {
+  readonly consoleSampler?: import("./console.js").StressConsoleSampler;
   readonly runId: string;
   readonly createVu: (vuId: string, initialInputs: Readonly<Record<string, JsonValue>>, host?: StressVuHostContext) => Promise<StressVuSession>;
   readonly runLifecycle?: (role: StressLifecycleRole, inputs: Readonly<Record<string, JsonValue>>, signal: AbortSignal, host?: StressLifecycleHostContext) => Promise<StressLifecycleResult>;

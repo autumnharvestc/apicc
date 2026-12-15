@@ -10,6 +10,7 @@ import type { ProjectLocator } from "../../../shared/locations.js";
 import type { useDebugStore } from "../stores/debug.js";
 import type { useDebugHistoryStore } from "../stores/debugHistory.js";
 import type { useEditorStore } from "../stores/editor.js";
+import ExecutionConsole from "./ExecutionConsole.vue";
 
 const props = defineProps<{
   open: boolean;
@@ -31,6 +32,7 @@ function stageLabel(stage?: string) {
   return te(key) ? t(key) : stage;
 }
 const selectedExchangeOrder = ref<number | null>(null);
+const detailPane = ref<HTMLElement>();
 const restoreResult = ref<{ historyId: string; exchangeOrder: number; sourceChanged: boolean; sourceAvailable: boolean } | null>(null);
 const busyAction = ref("");
 const searchText = ref("");
@@ -126,6 +128,7 @@ function analyzeReport() {
 const exchanges = computed(() => record.value?.result.exchanges ?? []);
 const selectedExchange = computed(() => exchanges.value.find((exchange) => exchange.order === selectedExchangeOrder.value) ?? exchanges.value[0] ?? null);
 watch(() => record.value?.historyId, () => {
+  if (detailPane.value) detailPane.value.scrollTop = 0;
   selectedExchangeOrder.value = null;
   restoreResult.value = null;
 }, { flush: 'sync' });
@@ -399,7 +402,7 @@ async function savePreferences() {
 </script>
 
 <template>
-  <a-modal :open="open" :title="t('debugLoop.historyTitle')" :footer="null" width="min(1120px, calc(100vw - 32px))"
+  <a-modal :open="open" centered :title="t('debugLoop.historyTitle')" :footer="null" width="min(1120px, calc(100vw - 32px))"
     :focus-trigger-after-close="false" :after-close="() => emit('after-close')" @cancel="emit('close')">
     <div class="history" data-testid="debug-history">
       <section class="toolbar" data-testid="debug-history-toolbar">
@@ -437,7 +440,7 @@ async function savePreferences() {
           </button>
           <a-button v-if="history.nextOffset !== null" block :loading="history.loading" data-testid="debug-history-load-more" @click="history.loadMore()">{{ t("debugLoop.loadMore") }}</a-button>
         </section>
-        <section class="history-detail" data-testid="debug-history-detail">
+        <section ref="detailPane" class="history-detail" data-testid="debug-history-detail" tabindex="0">
           <template v-if="record">
             <div class="detail-head">
               <div class="detail-title">
@@ -479,6 +482,12 @@ async function savePreferences() {
               <details class="raw-entry" data-testid="debug-history-raw"><summary>{{ t('debugLoop.rawExchange') }}</summary><pre class="projected-exchange">{{ JSON.stringify(selectedExchangeDisplay, null, 2) }}</pre></details>
             </section>
             <p v-else class="note">{{ t("debugLoop.noExchange") }}</p>
+            <section data-testid="debug-history-console">
+              <h3>{{ t('debugLoop.console') }}</h3>
+              <ExecutionConsole :key="record.historyId" :entries="record.result.console"
+                :status="record.formatVersion === 2 ? record.result.consoleStatus : undefined"
+                :omitted="record.formatVersion === 2 ? record.result.consoleOmitted : undefined" />
+            </section>
             <p v-if="currentRestore && !currentRestore.sourceAvailable && debug.restoredPreview?.parentHistoryId !== record.historyId && debug.freeRestoredPreview?.parentHistoryId !== record.historyId" role="status">{{ t(record.result.replay.mode === 'free' ? 'debugLoop.freeSourceUnavailable' : 'debugLoop.sourceUnavailable') }}</p>
             <section v-if="currentRestore && !currentRestore.sourceAvailable && debug.restoredPreview?.parentHistoryId === record.historyId" class="restore-preview" data-testid="debug-history-readonly-restore">
               <a-alert type="warning" show-icon :message="t('debugLoop.sourceUnavailable')" />
@@ -532,7 +541,8 @@ async function savePreferences() {
 </template>
 
 <style scoped>
-.history { display: flex; flex-direction: column; gap: 10px; max-height: 76vh; overflow: auto; min-width: 0; }
+.history { display: flex; flex-direction: column; gap: 10px; height: min(76vh, 900px); overflow: auto; min-width: 0; }
+.history > *, .history-list > *, .history-detail > * { flex-shrink: 0; }
 .toolbar {
   display: flex;
   flex-direction: column;
@@ -543,9 +553,14 @@ async function savePreferences() {
   background: var(--bg);
   box-shadow: var(--shadow-xs);
 }
-.toolbar-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 8px; }
+.toolbar-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.date-filter { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--font-size-sm); }
+.date-filter { display: flex; align-items: center; gap: 6px; grid-column: span 2; white-space: nowrap; color: var(--text-muted); font-size: var(--font-size-sm); }
+@media (min-width: 1080px) {
+  .toolbar-filters { grid-template-columns: minmax(140px, 1.5fr) repeat(3, minmax(96px, 1fr)) repeat(2, minmax(235px, 2fr)); }
+  .date-filter { grid-column: auto; }
+}
+@media (max-width: 650px) { .toolbar-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .date-filter input {
   min-width: 0;
   width: 100%;
@@ -559,19 +574,25 @@ async function savePreferences() {
 }
 .date-filter input:hover:not(:focus) { border-color: var(--border-strong); }
 .date-filter input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
-.history-columns { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(400px, 1.1fr); gap: 12px; min-height: 260px; }
+.history-columns {
+  flex: 1 1 0; min-height: 260px; display: grid; gap: 12px;
+  grid-template-columns: minmax(320px, 2fr) minmax(400px, 3fr);
+  grid-template-rows: minmax(0, 1fr);
+}
 .history-list, .history-detail {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg);
   box-shadow: var(--shadow-xs);
 }
-.history-list { max-height: 420px; overflow: auto; }
 .history-row {
   display: grid;
   grid-template-columns: 84px 52px minmax(0, 1fr) auto auto;
@@ -664,6 +685,8 @@ async function savePreferences() {
 .detail-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 .detail-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .detail-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.history-detail h3 { margin: 0 0 5px; color: var(--text-secondary); font-size: 12px; }
+.history-detail .execution-console { max-height: 230px; }
 .exchange-select { display: flex; align-items: center; gap: 8px; }
 .exchange-select label { color: var(--text-muted); font-size: var(--font-size-sm); min-width: 52px; }
 .exchange-select :deep(.ant-select) { flex: 1; min-width: 0; }
@@ -701,7 +724,14 @@ async function savePreferences() {
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
 }
-@media (max-width: 900px) { .history-columns { grid-template-columns: minmax(0, 1fr); } .history-list { max-height: 200px; } }
+@media (max-width: 900px) {
+  .history-columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(110px, 1fr) minmax(208px, 3fr);
+    min-height: 330px;
+  }
+  .history-detail .execution-console { max-height: clamp(120px, 18vh, 230px); }
+}
 .needs-input { display: flex; flex-direction: column; gap: 6px; }
 .needs-input label { display: flex; align-items: center; gap: 8px; }
 .needs-input span { min-width: 150px; color: var(--text-muted); font-size: var(--font-size-sm); }
@@ -727,7 +757,7 @@ async function savePreferences() {
   background: var(--bg);
   box-shadow: var(--shadow-xs);
 }
-.preferences h3 { width: 100%; margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
+.preferences h3 { margin: 0; font-size: var(--font-size-md); font-weight: 600; }
 .preferences label { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--font-size-sm); }
 .preferences :deep(.ant-input-number) { width: 104px; }
 .note { color: var(--text-muted); font-size: var(--font-size-sm); }

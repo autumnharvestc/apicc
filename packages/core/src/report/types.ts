@@ -1,3 +1,4 @@
+import type { ConsoleRecord } from "./consoleModel.js";
 import type { AssertResult } from "../plugin/types.js";
 import type { CaseExecutionLocator, CaseFailureKind } from "../runner/caseExecutor.js";
 import type { WorkflowNodeIdentity } from "../workflow/trace.js";
@@ -9,7 +10,7 @@ export interface EvidenceIdentity extends Partial<WorkflowNodeIdentity> {
   suiteRunId?: string; entryId?: string; suiteRow?: number; rowIndex?: number; nodeId?: string; workflowId?: string;
   environmentId?: string; dataDigest?: string; datasetId?: string;
 }
-export interface SafeExecutionEvidence {
+export interface SafeExecutionEvidence extends Partial<ConsoleRecord> {
   identity: EvidenceIdentity;
   state: "collected" | "not-collected" | "omitted";
   timings?: { requestMs: number; scriptMs: number; iterationMs: number };
@@ -53,6 +54,8 @@ export interface CaseOutcome extends Partial<WorkflowNodeIdentity> {
 }
 
 export interface RunResult {
+  /** Container scripts that failed or finished without producing an execution row. */
+  containerEvidence?: SafeExecutionEvidence[];
   reportingMode?: "workflow-invocation-v2" | "mixed-suite-v2";
   workflowUnits?: WorkflowReportingUnit[];
   requestFacts?: RequestFacts;

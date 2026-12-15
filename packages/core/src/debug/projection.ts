@@ -1,3 +1,6 @@
+import { observeCredentialHeader } from "../credentials/headerMarkers.js";
+import { projectConsole } from "../report/console.js";
+import type { ConsoleRecord } from "../report/consoleModel.js";
 import { Buffer } from "node:buffer";
 import { createCredentialOutputSanitizer } from "../credentials/output.js";
 import type { ExecutableRequest, ExecutionResponse, HttpCapturedFileMetadata, HttpHopObservation } from "../plugin/types.js";
@@ -415,6 +418,7 @@ export function createDebugExchangeCollector(markers: readonly string[], limits?
 }
 
 export function projectDebugResult(input: {
+  logs?: ConsoleRecord;
   limits?: EvidenceLimits;
   plan: {
     invocation: DebugInvocation;
@@ -481,7 +485,8 @@ export function projectDebugResult(input: {
     exchangeTotal: collector.exchangeTotal(),
     omittedExchangeCount: Math.max(0, collector.exchangeTotal() - collector.exchanges().length),
     replay,
-    console: [],
+    ...(input.logs ? projectConsole(input.logs, { ...sanitizer, businessUnavailable: !projectionReliable }, input.limits?.valueBytes)
+      : { console: [] }),
     warnings,
     ...(input.failureKind === undefined ? firstFailureKind(outcomes) : { failureKind: input.failureKind }),
     ...(errorText === undefined ? {} : { error: errorText }),
@@ -542,6 +547,11 @@ function boundDebugResult(result: DebugResult, limits: EvidenceLimits): DebugRes
     }
   }
   const bytes = () => Buffer.byteLength(JSON.stringify(result));
+  if (bytes() > reportBytes && result.console.length) {
+    result.consoleOmitted = (result.consoleOmitted ?? 0) + result.console.length;
+    result.console = [];
+    result.consoleStatus = "omitted";
+  }
   if (bytes() > reportBytes) {
     result.replay = { ...result.replay, available: false, requestTemplate: undefined, parameters: {}, fields: [{ path: "request", status: "truncated", needsInput: true }, { path: "parameters", status: "truncated", needsInput: true }] };
     if ("request" in result.replay) result.replay.request = undefined;
@@ -563,41 +573,6 @@ function observeResponseCredentials(
   addMarker: (value: string) => void,
 ): void {
   for (const [name, value] of headers) observeCredentialHeader(name, value, addMarker);
-}
-
-function observeCredentialHeader(name: string, value: string, addMarker: (value: string) => void): void {
-  const normalized = name.toLowerCase();
-  if (normalized === "cookie" || normalized === "set-cookie") {
-    addMarker(value);
-    const cookieSegments = normalized === "set-cookie" ? [value.split(";", 1)[0] ?? ""] : value.split(";");
-    for (const segment of cookieSegments) {
-      const equals = segment.indexOf("=");
-      if (equals <= 0) continue;
-      addMarker(segment.trim());
-      addMarker(segment.slice(equals + 1).trim());
-    }
-    return;
-  }
-
-  if (!["authorization", "proxy-authorization", "www-authenticate", "proxy-authenticate", "authentication-info", "proxy-authentication-info"].includes(normalized)) return;
-  addMarker(value);
-  const match = /^\s*([^\s]+)\s+(.+?)\s*$/.exec(value);
-  if (!match) return;
-  const scheme = match[1]!;
-  const payload = match[2]!;
-  addMarker(payload);
-  if (scheme.toLowerCase() !== "basic" || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) return;
-  const bytes = Buffer.from(payload, "base64");
-  const canonical = bytes.toString("base64").replace(/=+$/, "");
-  if (canonical !== payload.replace(/=+$/, "")) return;
-  const decoded = bytes.toString("utf8");
-  if (!Buffer.from(decoded, "utf8").equals(bytes)) return;
-  addMarker(decoded);
-  const separator = decoded.indexOf(":");
-  if (separator >= 0) {
-    addMarker(decoded.slice(0, separator));
-    addMarker(decoded.slice(separator + 1));
-  }
 }
 
 function projectOutcome(

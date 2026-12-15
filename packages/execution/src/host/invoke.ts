@@ -40,7 +40,7 @@ export async function invokeExecution(prepared: PreparedExecution, materials: Ex
       if ((options.stress?.workers?.count ?? 1) !== prepared.stressRunConfig!.workerCount) throw new Error("Stress worker host does not match the fixed run configuration");
       const execution = bindPreparedStressExecution(prepared.stressPlan!, run);
       registry = await (options.registryFactory ?? createExecutionRegistry)({ profile: prepared.profile, scriptTimeoutMs: prepared.scriptTimeoutMs });
-      const result = await runNodeStressPlan(execution, { registry, evidence, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings }, { ...options.stress, confirmedTargetOrigins: prepared.stressRunConfig!.confirmedTargetOrigins, signal: options.signal ?? new AbortController().signal });
+      const result = await runNodeStressPlan(execution, { registry, evidence, trial: prepared.stressRunConfig!.trial, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings }, { ...options.stress, confirmedTargetOrigins: prepared.stressRunConfig!.confirmedTargetOrigins, signal: options.signal ?? new AbortController().signal });
       const digest = stressPlanProjectionDigest(execution.compiled.plan, result);
       if (digest) result.planProjectionDigest = digest;
       return { kind: "stress", result: prepared.stressRunConfig!.trial ? { ...result, load: { ...result.load, trial: true } } : result };
@@ -64,10 +64,10 @@ export async function invokeExecution(prepared: PreparedExecution, materials: Ex
         observeRunResult: (value, failure) => { terminalRun = value; terminalFailure = failure; } }) };
     }
     if (prepared.target.kind === "suite") {
-      terminalRun = suiteToRunResult(await new SuiteRunner({ registry }).run(run, prepared.suitePlan!, { signal: options.signal, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings, observeCaseExecution: observe, observeHttp }));
+      terminalRun = suiteToRunResult(await new SuiteRunner({ registry }).run(run, prepared.suitePlan!, { signal: options.signal, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings, observeContainerConsole: output.collector.observeContainerConsole, observeCaseExecution: observe, observeHttp }));
       return { kind: "suite", result: output.projectRun(terminalRun) };
     }
-    const result = await new WorkflowRunner({ registry }).run(run, prepared.target.workflowId, { environmentId: prepared.environmentId, inputs: prepared.target.inputs, signal: options.signal, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings, observeCaseExecution: observe, observeHttp });
+    const result = await new WorkflowRunner({ registry }).run(run, prepared.target.workflowId, { environmentId: prepared.environmentId, inputs: prepared.target.inputs, signal: options.signal, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings, observeContainerConsole: output.collector.observeContainerConsole, observeCaseExecution: observe, observeHttp });
     terminalRun = workflowToRunResult(result);
     return { kind: "workflow", result: output.projectWorkflow(result) };
   } catch (error) {

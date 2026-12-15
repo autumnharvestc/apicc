@@ -317,6 +317,8 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
                 return runSingleNode(runner, execution, location, selection.testCase, environmentId, bridge, {
                 workspaceRoot: options.workspaceRoot ?? deps.workspaceRoot, httpSession,
                 observeHttp: (event) => (options.observeHttp ?? deps.observeHttp)?.(event, { ...attemptIdentity, workflowId: id, nodeId: node.id }), preparedRowIndex: options.preparedRowIndex,
+                shouldCaptureConsole: options.shouldCaptureConsole,
+                observeContainerConsole: record => options.observeContainerConsole?.(record, { ...attemptIdentity, workflowId: id, nodeId: node.id }),
                 readonlyInput: options.readonlyInput, beforeSend: options.beforeSend, requestGate: options.requestGate, resolveProtocol: options.resolveProtocol, resolveSdkProtocol: options.resolveSdkProtocol,
                 observeCaseExecution: async (value, rowIdentity) => {
                   Object.assign(value.outcome, attemptIdentity, { nodeId: node.id });

@@ -1,9 +1,35 @@
 import type { DebugHistorySummary, DebugResult } from "@apicc/core";
-import { OnlineReportSchema, type OnlineExecutionContext, type OnlineExecutionPort, type OnlineJob } from "../../../shared/online/execution.js";
+import { isFullOnlineJob, OnlineReportSchema, type OnlineExecutionContext, type OnlineExecutionPort, type OnlineJob } from "../../../shared/online/execution.js";
+import { consoleRun, consoleRunLimit, type ConsoleRun } from "../execution/consoleRun.js";
 import { apiLocatorKey } from "../wf/wfBindings.js";
 import type { RunRecord } from "./onlineExecution.js";
 
-export type DebugRunLink = Pick<DebugHistorySummary, "runId" | "result">;
+export type DebugRunLink = Pick<DebugHistorySummary, "runId" | "result"> & { consoleRun?: ConsoleRun };
+
+function sameContext(left: OnlineExecutionContext, right: OnlineExecutionContext) {
+  return left.serverId === right.serverId && left.ownerId === right.ownerId && left.scope.workspaceId === right.scope.workspaceId
+    && left.scope.groupId === right.scope.groupId && left.scope.projectId === right.scope.projectId;
+}
+
+export function onlineConsoleRuns(context: OnlineExecutionContext, contractProjectId: string, submissions: RunRecord[]): ConsoleRun[] {
+  const project = { ...context.scope, projectId: contractProjectId };
+  const runs: ConsoleRun[] = [];
+  for (const item of submissions) {
+    if (item.target.kind !== "debug" || !sameContext(item.context, context)) continue;
+    const agent = item.location.kind === "agent";
+    const output = item.result?.output ?? item.localReport?.output;
+    // A receipt can survive a permission downgrade. Never reuse its logs after
+    // the job is reduced to a status-only record or the archive expires.
+    const run = agent
+      ? item.job && isFullOnlineJob(item.job) && item.job.reportState === "archived" && item.job.task.contractProjectId === contractProjectId
+        ? item.agentDebugLink?.consoleRun : undefined
+      : output?.kind === "debug" ? consoleRun(output.result, project) : undefined;
+    if (!run) continue;
+    runs.push({ ...run, name: run.name || item.targetName, location: item.locationName, agent });
+    if (runs.length === consoleRunLimit) break;
+  }
+  return runs;
+}
 
 function debugLink(result: DebugResult): DebugRunLink {
   const aborted = result.failureKind === "aborted" || result.outcomes.some(row => row.failureKind === "aborted");
@@ -23,9 +49,7 @@ export async function readAgentReport(api: OnlineExecutionPort, context: OnlineE
     const ref = run.agentRef ?? run.job;
     return run.target.kind === "debug" && run.location.kind === "agent" && run.location.agentId === job.agentId
       && ref?.agentId === job.agentId && ref.jobId === job.jobId && ref.executionId === job.executionId
-      && run.context.serverId === context.serverId && run.context.ownerId === context.ownerId
-      && run.context.scope.workspaceId === context.scope.workspaceId && run.context.scope.groupId === context.scope.groupId
-      && run.context.scope.projectId === context.scope.projectId;
+      && sameContext(run.context, context);
   });
   const raw = await api.onlineExecution({ operation: "report", context, runId: job.jobId, location: { kind: "agent", agentId: job.agentId } });
   const parsed = OnlineReportSchema.safeParse(raw);
@@ -36,7 +60,8 @@ export async function readAgentReport(api: OnlineExecutionPort, context: OnlineE
     const { source } = report.output.result;
     if (receipt.target.debugRequestLocator && source.sourceKind === "asset"
       && apiLocatorKey(receipt.target.debugRequestLocator) !== apiLocatorKey(source.locator)) throw new Error("fixed-input-mismatch");
-    receipt.agentDebugLink = debugLink(report.output.result);
+    receipt.agentDebugLink = { ...debugLink(report.output.result), consoleRun: isFullOnlineJob(job)
+      ? consoleRun(report.output.result, { ...context.scope, projectId: job.task.contractProjectId }) : undefined };
   }
   return report;
 }

@@ -8,6 +8,7 @@ import type { DebugResult } from "@apicc/core";
 import type { ApiccApi, DebugOutput } from "../../../shared/types.js";
 import type { RequestTabDebugState } from "../stores/debug.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
+import ExecutionConsole from "./ExecutionConsole.vue";
 import ResponseExampleCapture from "./ResponseExampleCapture.vue";
 import type { ExampleTarget } from "./responseExamples.js";
 import { evidenceMilliseconds } from "./evidencePresentation.js";
@@ -202,6 +203,7 @@ const visibleError = computed(() => {
 const detailTab = computed(() => {
   if (props.error || busyLabel.value || !props.result || (props.cancelled && terminalState.value !== "aborted")) return "";
   if (failureKind.value === "assertion" && assertionRows.value.length) return "assertions";
+  if (failureKind.value === "script" && debugResult.value?.console.length) return "console";
   if (failedOutcome.value?.evidence && (failureKind.value === "config" || failureKind.value === "extraction")) return "evidence";
   if (exchanges.value.length) return "exchanges";
   if ((failedOutcome.value ?? firstOutcome.value)?.evidence) return "evidence";
@@ -277,7 +279,7 @@ let renderedScroll: { element: HTMLElement; owner: string; panel: string } | und
 
 function activeScroller(): HTMLElement | null {
   const pane = viewerRoot.value?.querySelector<HTMLElement>(".ant-tabs-tabpane-active");
-  return pane?.querySelector<HTMLElement>(".body-scroll") ?? pane ?? null;
+  return pane?.querySelector<HTMLElement>(".body-scroll, .execution-console") ?? pane ?? null;
 }
 
 watch([currentOwner, () => props.result], () => {
@@ -598,14 +600,9 @@ function prettyXml(source: string): string | null {
       </a-tab-pane>
       <a-tab-pane key="console">
         <template #tab><span data-testid="response-tab-console">{{ t("debugLoop.console") }}</span></template>
-        <div class="group-card console" data-testid="response-console">
-          <ol v-if="debugResult?.console.length" class="console-entries" :aria-label="t('debugLoop.console')">
-            <li v-for="(entry, index) in debugResult.console" :key="index" class="console-entry" data-testid="console-entry">
-              <span class="console-level" :class="{ 'console-error': entry.level === 'error' }">{{ t(`reportPresentation.consoleLevels.${entry.level}`) }}</span>
-              <span class="console-message">{{ entry.message }}</span>
-            </li>
-          </ol>
-          <p v-else class="notes">{{ t('debugLoop.consoleUnavailable') }}</p>
+        <div class="console" data-testid="response-console">
+          <ExecutionConsole :key="debugResult?.runId" :entries="debugResult?.console"
+            :status="debugResult?.consoleStatus" :omitted="debugResult?.consoleOmitted" />
         </div>
       </a-tab-pane>
       <a-tab-pane v-if="firstOutcome" key="evidence">
@@ -629,11 +626,16 @@ function prettyXml(source: string): string | null {
 .viewer-collapsed { padding-block: 3px; }
 
 /* —— 状态行 —— */
-.response-summary { flex: none; min-width: 0; }
+.response-summary { flex: none; min-width: 0; container-type: inline-size; }
 .response-summary-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
 .response-summary-row .meta { min-width: 0; }
 .response-summary h3 { margin: 0 6px 0 0; color: var(--text); font-size: 13px; font-weight: 600; }
 .response-actions { display: flex; align-items: center; flex: none; gap: 6px; }
+@container (max-width: 640px) {
+  .viewer:not(.viewer-collapsed) .response-summary-row { flex-direction: column; gap: 4px; }
+  .viewer:not(.viewer-collapsed) .response-actions { max-width: 100%; flex-wrap: wrap; }
+  .viewer-collapsed .response-actions { max-width: calc(100% - 64px); overflow-x: auto; }
+}
 .meta, .body-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .meta { min-height: 26px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .metric { display: inline-flex; align-items: baseline; gap: 4px; }
@@ -765,14 +767,8 @@ function prettyXml(source: string): string | null {
 .header-name { font-weight: 600; }
 
 /* —— Console —— */
-.console { gap: 0; padding: 0; overflow: hidden; }
-.console-entries { list-style: none; padding: 0; margin: 0; }
-.console-entry { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--divider); }
-.console-entry:last-child { border-bottom: 0; }
-.console-level { color: var(--text-muted); font-size: 11px; font-weight: 600; }
-.console-error { color: var(--fail); }
-.console-message { color: var(--text-secondary); font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.console > .notes { padding: 12px 14px; }
+.console { height: 100%; }
+.console .execution-console { max-height: 100%; }
 
 /* —— 交换时间线 —— */
 .exchange-list { display: flex; flex-direction: column; gap: 6px; }

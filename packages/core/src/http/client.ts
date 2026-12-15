@@ -1,3 +1,4 @@
+import { observeConnection } from "./connectionInfo.js";
 import { randomUUID } from "node:crypto";
 import type { LookupFunction } from "node:net";
 import { request } from "undici";
@@ -298,6 +299,11 @@ export function createHttpClient(options: HttpClientOptions = {}): ManagedProtoc
             route: { kind: "direct" },
             targetTLS: defaultTLS,
           };
+          const connection = opts.runtime?.connection;
+          if (connection) {
+            connection(resolution.route.kind === "proxy" ? "proxy" : "direct", parsedUrl.protocol === "https:" ? "HTTPS" : "HTTP");
+            if (parsedUrl.protocol === "https:") connection(resolution.targetTLS.verify ? "tls-verified" : "tls-unverified", "");
+          }
           activeLease = pool.acquire({
             origin: parsedUrl.origin,
             ...(network === undefined ? {} : { networkRevision: network.revision }),
@@ -381,6 +387,7 @@ export function createHttpClient(options: HttpClientOptions = {}): ManagedProtoc
             hopAbort.abort(error);
             rejectTimeout?.(error);
           }, settings.connectTimeoutMs);
+          const socket = connection ? observeConnection(details => connection("connected", details)) : undefined;
           const requestDispatcher = activeLease.dispatcher.compose((dispatch) => (dispatchOptions, dispatchHandler) => {
             const requestHandler = new Proxy(dispatchHandler, {
               get(target, property, receiver) {
@@ -413,7 +420,7 @@ export function createHttpClient(options: HttpClientOptions = {}): ManagedProtoc
                 return typeof value === "function" ? value.bind(target) : value;
               },
             });
-            return dispatch(dispatchOptions, requestHandler);
+            return socket ? socket.dispatch(() => dispatch(dispatchOptions, requestHandler)) : dispatch(dispatchOptions, requestHandler);
           });
           let response: Awaited<ReturnType<typeof request>>;
           try {
@@ -429,6 +436,7 @@ export function createHttpClient(options: HttpClientOptions = {}): ManagedProtoc
             });
             response = await Promise.race([pendingResponse, timeoutPromise]);
           } finally {
+            socket?.close();
             if (connectTimer !== undefined) clearTimeout(connectTimer);
             if (headersTimer !== undefined) clearTimeout(headersTimer);
           }

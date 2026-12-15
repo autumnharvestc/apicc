@@ -7,6 +7,7 @@ import { createMemoryApi } from '../../../src/renderer/src/api/memory.js';
 import { useWorkspaceStore } from '../../../src/renderer/src/stores/workspace.js';
 import { useRunStore } from '../../../src/renderer/src/stores/run.js';
 import { localLaunchProps } from "../../helpers/localLaunchProps.js";
+import WfResultDrawer from '../../../src/renderer/src/components/WfResultDrawer.vue';
 import RunView from '../../../src/renderer/src/components/RunView.vue';
 import CaseEvidencePanel from '../../../src/renderer/src/components/CaseEvidencePanel.vue';
 import ResponseViewer from '../../../src/renderer/src/components/ResponseViewer.vue';
@@ -20,6 +21,22 @@ afterAll(() => { window.getComputedStyle = originalStyle; });
 enableAutoUnmount(afterEach);
 function language() { const { i18n } = createI18nInstance(); i18n.global.locale.value = 'zh-CN'; return i18n; }
 const base = (): RunResult => ({ collectionId: 'c', collectionName: '合成运行', startedAt: '2026-11-08T00:00:00Z', finishedAt: '2026-11-08T00:00:01Z', total: 3, passed: 2, failed: 1, cases: [], reportingMode: 'workflow-invocation-v2', workflowUnits: [{ entryId: 'checkout', workflowId: 'wf', verdict: 'passed' }], workflow: { total: 2, passed: 1, failed: 0, skipped: 1, entries: [{ entryId: 'pay', kind: 'workflow', workflowId: 'wf', label: '支付节点', nodeKind: 'request', status: 'passed' }, { entryId: 'optional', kind: 'workflow', workflowId: 'wf', nodeKind: 'condition', status: 'skipped', skipReason: 'condition-pruned' }] } });
+it('recovers compact workflow rows by invocation and visit when the node aliases are omitted', async () => {
+  const report = base();
+  report.cases = ['other', 'current'].map((nodeVisitId, row) => ({
+    nodeVisitId, invocationId: 'call', nodeId: 'pay', row, apiId: 'a', caseId: 't', apiName: '支付', caseName: 'case-' + nodeVisitId,
+    passed: true, durationMs: 12, assertions: [],
+  }));
+  const wrapper = mount(WfResultDrawer, { props: { open: true, embedded: true, result: {
+    workflowId: 'wf', workflowName: '支付', status: 'enabled', invocationId: 'call', reportingMode: 'workflow-invocation-v2',
+    total: 1, passed: 1, failed: 0, skipped: 0, warnings: [], startedAt: report.startedAt, finishedAt: report.finishedAt, report,
+    nodeResults: [{ nodeId: 'pay', kind: 'request', state: 'passed', invocationId: 'call', nodeVisitId: 'current' }],
+  } }, global: { plugins: [language()] } });
+  await flushPromises();
+  expect(wrapper.text()).toContain('case-current');
+  expect(wrapper.text()).not.toContain('case-other');
+});
+
 async function runView(result: RunResult) {
   const api = createMemoryApi(); api.seedWorkspace();
   const workspace = useWorkspaceStore(api); await workspace.open(await api.wsPickDirectory());
@@ -136,6 +153,24 @@ describe('P3 report presentation', () => {
     expect(rows[0]!.text()).toContain('信息'); expect(rows[0]!.get('.console-message').text()).toBe(result.console[0]!.message);
     expect(rows[1]!.text()).toContain('错误'); expect(rows[1]!.find('img').exists()).toBe(false); expect(wrapper.find('time').exists()).toBe(false);
     i18n.global.locale.value = 'en'; await flushPromises(); expect(rows[1]!.text()).toContain('Error');
-    await wrapper.setProps({ result: { ...result, console: [] } }); await flushPromises(); expect(wrapper.findAll('[data-testid="console-entry"]')).toHaveLength(0); expect(wrapper.get('[data-testid="response-console"]').text()).toContain('no console capture capability');
+    await wrapper.setProps({ result: { ...result, console: [] } }); await flushPromises(); expect(wrapper.findAll('[data-testid="console-entry"]')).toHaveLength(0); expect(wrapper.get('[data-testid="response-console"]').text()).toContain('not collected');
   });
+});
+
+it("opens a workflow node console even when the full request was not retained", async () => {
+  const evidence: SafeExecutionEvidence = {
+    ...proof(), state: "not-collected", scriptDiagnostics: "not-collected", consoleStatus: "captured",
+    console: [{ source: "post", level: "debug", message: "after checkout", rowIndex: 2, at: "2026-12-15T05:20:00.023Z" }],
+    identity: { ...proof().identity, suiteRow: 1, rowIndex: 2 },
+  };
+  const wrapper = mount(CaseEvidencePanel, { props: { evidence }, global: { plugins: [language()] } });
+  const panel = wrapper.get('[data-testid="evidence-console"]');
+  expect(panel.get("summary").text()).toContain("控制台");
+  expect(wrapper.get('[data-testid="evidence-suite-row"]').text()).toContain("2");
+  expect(wrapper.get('[data-testid="evidence-row"]').text()).toContain("3");
+  expect(wrapper.text()).toContain("pay");
+  await panel.get("summary").trigger("click");
+  await flushPromises();
+  expect(panel.get('[data-testid="console-entry"]').text()).toContain("after checkout");
+  expect(wrapper.find('.scripts-note').exists()).toBe(false);
 });

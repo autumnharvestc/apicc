@@ -1,3 +1,4 @@
+import { createExecutionConsole } from "../report/console.js";
 import { createHash, randomUUID } from "node:crypto";
 import { cloneDefinitionValue } from "../assets/context.js";
 import { createProjectSnapshot, type ProjectSnapshot } from "../assets/snapshot.js";
@@ -287,7 +288,9 @@ export async function runDebugExecution(
     requestSettings: { ...plan.invocation.settings, ...options.requestSettings },
     failFast: false,
   });
+  const debugConsole = createExecutionConsole();
   const runOptions: RunnerOptions = {
+    debugConsole,
     requireResolvedAddress: plan.invocation.mode !== "case",
     ...(plan.invocation.environmentId === undefined ? {} : { environmentId: plan.invocation.environmentId }),
     caseSelection: plan.caseSelection,
@@ -318,6 +321,7 @@ export async function runDebugExecution(
     plan,
     runId,
     run: evidence.projectRun(run),
+    logs: debugConsole.snapshot(),
     collector,
     markers: collector.markers(),
     projectionReliable: collector.projectionReliable() && !evidence.boundary().businessUnavailable,

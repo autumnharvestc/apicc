@@ -57,6 +57,7 @@ export interface SuiteRunnerOptions {
   observeHttp?: (event: Parameters<NonNullable<RunnerOptions["observeHttp"]>>[0]) => void | Promise<void>;
   workspaceRoot?: string;
   signal?: AbortSignal;
+  observeContainerConsole?: RunnerOptions["observeContainerConsole"];
   observeCaseExecution?: (execution: Parameters<NonNullable<RunnerOptions["observeCaseExecution"]>>[0], identity: Parameters<NonNullable<RunnerOptions["observeCaseExecution"]>>[1] & { suiteRunId: string; entryId: string; suiteRow?: number; nodeId?: string }) => void | Promise<void>;
 }
 
@@ -103,6 +104,8 @@ export class SuiteRunner {
         if (stopped) { entries.push({ entryId: entry.id, kind: entry.kind, ...provenance, ...(suiteRow === undefined ? {} : { suiteRow }), status: "skipped", skipReason: stopped, cases: [] }); continue; }
         const result: SuiteEntryResult = { entryId: entry.id, kind: entry.kind, ...provenance, ...(suiteRow === undefined ? {} : { suiteRow }), status: "passed", cases: [] };
         const session = (this.deps.createSession ?? createHttpSession)();
+        const observeContainerConsole: NonNullable<RunnerOptions["observeContainerConsole"]> = (record, identity) =>
+          options.observeContainerConsole?.(record, { ...identity, suiteRunId, entryId: entry.id, suiteRow });
         const observer = async (value: Parameters<NonNullable<RunnerOptions["observeCaseExecution"]>>[0], identity: Parameters<NonNullable<RunnerOptions["observeCaseExecution"]>>[1] & { nodeId?: string }) => {
           requestFacts.requestStarted += Number(value.requestStarted === true); requestFacts.requestCompleted += Number(value.requestCompleted === true);
           await options.observeCaseExecution?.(value, { ...identity, suiteRunId, entryId: entry.id, ...(suiteRow === undefined ? {} : { suiteRow }) });
@@ -115,12 +118,12 @@ export class SuiteRunner {
             const locator = entry.cases[0]!.locator;
             const runner = new CollectionRunner({ registry: this.deps.registry, bus: createEventBus(), failFast: plan.failFast, requestSettings: options.requestSettings, timeouts: { connectTimeoutMs: 10000, totalTimeoutMs: 30000, signal: options.signal } });
             const value = await runner.run(execution, locator.collectionId, { environmentId: plan.environmentId, workspaceRoot: options.workspaceRoot, httpSession: session,
-              caseSelection: { apiId: locator.apiId, caseId: locator.caseId, folderIds: locator.folderIds, scope: locator.scope }, preparedRowIndex: suiteRow, observeCaseExecution: observer, observeHttp });
+              caseSelection: { apiId: locator.apiId, caseId: locator.caseId, folderIds: locator.folderIds, scope: locator.scope }, preparedRowIndex: suiteRow, observeCaseExecution: observer, observeContainerConsole, observeHttp });
             actual = value.cases; warnings.push(...(value.warnings ?? []));
             if (value.failed > 0) result.status = "failed";
           } else {
             const value = await new WorkflowRunner({ registry: this.deps.registry, failFast: plan.failFast }).run(execution, entry.workflowId!, { environmentId: plan.environmentId,
-              workspaceRoot: options.workspaceRoot, httpSession: session, signal: options.signal, requestSettings: options.requestSettings, preparedRowIndex: suiteRow, observeCaseExecution: observer, observeHttp });
+              workspaceRoot: options.workspaceRoot, httpSession: session, signal: options.signal, requestSettings: options.requestSettings, preparedRowIndex: suiteRow, observeCaseExecution: observer, observeContainerConsole, observeHttp });
             // Noop and unvisited nodes are entry metadata, never fabricated passing case rows.
             actual = workflowCaseRows(value).filter((outcome) => outcome.locator !== undefined);
             warnings.push(...value.warnings);

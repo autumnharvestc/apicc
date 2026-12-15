@@ -11,6 +11,7 @@ import { createHttpSession, type HttpSession } from "../http/session.js";
 import type { ExecutableRequest, ProtocolClient } from "../plugin/types.js";
 import { assertStressTargetAllowed, isLoopbackStressOrigin, normalizeStressPolicy, StressSafetyError } from "./safety.js";
 import { createStressCaseVuSession } from "./caseSession.js";
+import { createStressConsoleSampler, type StressConsoleSampler } from "./console.js";
 import { validateWorkflowRunOptions } from "../workflow/plan.js";
 import { assertScriptRequirements, collectionScriptRequirements, workflowScriptRequirements } from "../runner/scriptRequirements.js";
 import { RequestSettingsOverrideSchema, type RequestSettingsOverride } from "../request/settings.js";
@@ -31,6 +32,8 @@ async function createResources(createClient: () => ManagedProtocolClient | Promi
 }
 
 export interface StressWorkflowSessionDeps {
+  consoleSampler?: StressConsoleSampler;
+  scenario?: number;
   registry: PluginRegistry;
   evidence: ReturnType<typeof createExecutionEvidenceCollector>;
   workspaceRoot?: string;
@@ -65,6 +68,10 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
     recordTarget: target => host.gate.recordTarget?.(target),
   };
   const observe = context?.observe ?? host.observe;
+  const phase = () => context?.phase ?? host.observation().phase;
+  // The runner appends container cleanup to the last case after its observer runs. Defer reading
+  // its counters until then, without retaining entire requests and responses for the full load test.
+  let pendingLogs: Array<() => void> | undefined;
   const stamp = () => ({ ...(context?.observation ?? host.observation)(), stageId: context?.stageId ?? null,
     ...("vuId" in host ? { vuId: String(host.vuId) } : {}), ...(context ? { iterationId: context.iterationId } : {}) });
   let outputs: Readonly<Record<string, JsonValue>> = {};
@@ -79,6 +86,16 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
     const source = binding?.action === "publish" && root.executionVersion === 2 ? root.outputs[binding.variable] : undefined;
     let extracted: unknown, rows = 0, failed = false;
     const result = await runner.runPrepared(target, { environmentId: target.plan.environmentId, ...(root.executionVersion === 2 ? { inputs } : {}), signal,
+      shouldCaptureConsole: deps.consoleSampler ? () => deps.consoleSampler!.reserve(phase()) : () => false,
+      observeContainerConsole(capture, identity) {
+        const workflowId = identity.workflowId ?? identity.invocationPath?.at(-1)?.workflowId ?? root.id;
+        const node = target.plan.workflows.find(flow => flow.id === workflowId)?.nodes.find(item => item.id === identity.nodeId);
+        deps.consoleSampler?.record({
+          phase: phase(), scenario: deps.scenario, workflowId, nodeId: identity.nodeId, attempt: identity.attempt,
+          vuId: "vuId" in host ? String(host.vuId) : undefined, iterationId: context?.iterationId,
+          caseId: identity.locator?.caseId ?? (node?.kind === "request" ? node.caseId : undefined),
+        }, capture);
+      },
       readonlyInput: binding?.value === undefined ? undefined : { name: binding.variable, value: String(binding.value) },
       requestSettings: deps.requestSettings,
       httpSession: resources.httpSession,
@@ -98,6 +115,11 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
         if (source?.kind === "ref" && value.extractionsCommitted)
           extracted = value.extractionOutcomes?.find(item => item.name === source.path[0] && item.status === "extracted" && item.published)?.value;
         const workflowId = identity.invocationPath?.at(-1)?.workflowId ?? root.id;
+        if (value.console) (pendingLogs ??= []).push(() => deps.consoleSampler?.record({
+          phase: phase(), scenario: deps.scenario, workflowId, nodeId: identity.nodeId,
+          attempt: identity.attempt, vuId: "vuId" in host ? String(host.vuId) : undefined, iterationId: context?.iterationId,
+          caseId: value.outcome.caseId, caseName: value.outcome.caseName,
+        }, value));
         deps.evidence.observe(value, { ...identity, workflowId, stressRunId: host.runId,
           ...("vuId" in host ? { vuId: String(host.vuId) } : {}), ...(context ? { iterationId: context.iterationId, stageId: context.stageId } : {}) }, !!context?.keyBinding);
         observe({ kind: "case", ...stamp(), nodeKey: JSON.stringify([workflowId, identity.nodeId]), ok: value.outcome.passed, status: value.response?.status ?? 0,
@@ -113,7 +135,7 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
       ...(state !== "passed" ? { failureKind: state === "aborted" ? "aborted" as const : result.nodeResults.find((node) => node.state === "failed")?.failureKind ?? "config" } : {}) };
   } catch (error) {
     return { state: withdrawn || signal.aborted ? "aborted" : "failed", durationMs: host.clock.now() - begin, outputs: {}, failureKind: withdrawn || signal.aborted ? "aborted" : "config" };
-  }
+  } finally { pendingLogs?.forEach(record => record()); }
 }
 
 export function createStressWorkflowSession(target: PreparedWorkflowExecution, deps: StressWorkflowSessionDeps, options: StressWorkflowSessionOptions): StressVuSession {
@@ -139,7 +161,7 @@ export function createStressWorkflowSession(target: PreparedWorkflowExecution, d
   };
 }
 
-export interface PreparedStressHostDeps extends Omit<StressWorkflowSessionDeps, "resources"> {}
+export interface PreparedStressHostDeps extends Omit<StressWorkflowSessionDeps, "resources" | "consoleSampler" | "scenario"> { trial?: true }
 export interface PreparedStressHostOptions {
   requestSettings?: RequestSettingsOverride;
   confirmedTargetOrigins?: string[];
@@ -147,10 +169,11 @@ export interface PreparedStressHostOptions {
 }
 
 /** Assemble existing prepared runners under one owner per VU and one separate run owner. */
-export function createPreparedStressHost(prepared: PreparedStressExecution, deps: PreparedStressHostDeps, options: PreparedStressHostOptions = {}): Pick<StressExecutionDeps, "createVu" | "runLifecycle" | "closeRun"> {
+export function createPreparedStressHost(prepared: PreparedStressExecution, deps: PreparedStressHostDeps, options: PreparedStressHostOptions = {}): Pick<StressExecutionDeps, "createVu" | "runLifecycle" | "closeRun" | "consoleSampler"> {
   assertPreparedStressExecution(prepared);
   const { compiled, run } = prepared;
   deps.evidence.configureStressBudget(compiled.metricPlan.evidence);
+  const consoleSampler = createStressConsoleSampler(compiled.metricPlan.evidence, !!deps.trial, !!compiled.schedule.keyFlows);
   const requestSettings = RequestSettingsOverrideSchema.parse(options.requestSettings ?? deps.requestSettings ?? {});
   deps = { ...deps, requestSettings };
   for (const target of compiled.targets) {
@@ -182,9 +205,10 @@ export function createPreparedStressHost(prepared: PreparedStressExecution, deps
   const lifecycle = (workflowId: string, resources: StressSessionResources, host: StressLifecycleHostContext, inputs: Readonly<Record<string, JsonValue>>, signal: AbortSignal) => {
     const target = handles.get(workflowId);
     if (!target) throw new Error("Lifecycle workflow is outside the fixed prepared closure");
-    return executeObservedWorkflow(target, deps, resources, host, inputs, signal, authorize(host));
+    return executeObservedWorkflow(target, { ...deps, consoleSampler }, resources, host, inputs, signal, authorize(host));
   };
   return {
+    consoleSampler,
     async createVu(vuId, initialInputs, host) {
       if (!host) throw new Error("Prepared stress VU requires a host context");
       const owner = await factory(vuId);
@@ -204,17 +228,17 @@ export function createPreparedStressHost(prepared: PreparedStressExecution, deps
           inputs = host.reportLifecycle("vuSetup", result);
           if (result.state !== "passed") throw new Error("VU setup failed");
         }
-        const createSession = (target: typeof compiled.plan.target, inputs: typeof initialInputs, resources: StressSessionResources): StressVuSession => {
+        const createSession = (target: typeof compiled.plan.target, inputs: typeof initialInputs, resources: StressSessionResources, scenario?: number): StressVuSession => {
           if (target.kind === "workflow") {
             const handle = handles.get(target.workflowId)!;
-            return createStressWorkflowSession(handle, { ...deps, resources }, { host, initialInputs: inputs, beforeSend: authorize(host) });
+            return createStressWorkflowSession(handle, { ...deps, resources, consoleSampler, scenario }, { host, initialInputs: inputs, beforeSend: authorize(host) });
           } else {
             const engine = deps.registry.getScriptEngine("javascript");
             return createStressCaseVuSession({ run, fixedRun: true, collectionId: target.collectionId, apiId: target.apiId, caseId: target.caseId, environmentId: compiled.plan.environmentId }, {
               managedClient: resources.client, httpSession: resources.httpSession, workspaceRoot: deps.workspaceRoot, requestSettings, resolveProtocol: (request) => deps.registry.getProtocol(request),
               resolveSdkProtocol: (request) => deps.registry.getSdkProtocol(request),
               resolveAuth: (type) => deps.registry.getAuth(type), resolveAssert: (op) => deps.registry.getAssert(op), scriptEngine: engine,
-            }, { workerId: Number(vuId), requireAllocation: !!compiled.plan.dataAllocation, host, evidence: deps.evidence, initialInputs: inputs,
+            }, { workerId: Number(vuId), requireAllocation: !!compiled.plan.dataAllocation, host, evidence: deps.evidence, initialInputs: inputs, consoleSampler, scenario,
               concurrency: compiled.schedule.effective.maxRequestConcurrency, maxRps: compiled.schedule.effective.maxRps ?? undefined,
               confirmedTargetOrigins: options.confirmedTargetOrigins, authorizeRequest: authorize(host) });
           }
@@ -224,14 +248,15 @@ export function createPreparedStressHost(prepared: PreparedStressExecution, deps
         const owned = scenarios && counts ? scenarios[stressVuOwner(counts, vuId)] : undefined;
         const flow = owned?.keyFlow;
         if (!scenarios) sessions.push(createSession(compiled.plan.target, inputs, owner));
-        else for (const { target } of owned ? [owned] : scenarios) {
+        else for (const scenario of owned ? [owned] : scenarios) {
+          const { target } = scenario;
           // Inherit login cookies once, then isolate each scenario's cookies and script state.
           const httpSession = setup ? await owner.httpSession.fork() : createHttpSession();
           jars.push(httpSession);
           const values = target.kind === "workflow" ? StringRecordSchema(JsonValueSchema).parse(target.inputs ?? {}) : {};
           // Presence only for required V2 inputs. Every execution checks and replaces it.
           if (target.kind === "workflow" && flow && flow.action !== "publish") values[flow.variable] = null;
-          sessions.push(createSession(target, values, { client: owner.client, httpSession }));
+          sessions.push(createSession(target, values, { client: owner.client, httpSession }, scenarios.indexOf(scenario)));
         }
         let closing: Promise<void> | undefined;
         return { async execute(context) {

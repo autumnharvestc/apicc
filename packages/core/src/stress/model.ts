@@ -1,3 +1,4 @@
+import { consoleFields } from "../report/consoleModel.js";
 import { z } from "zod";
 import { endpointsSchema, latencyValues } from "./endpointSchema.js";
 import type { StressTargetPolicy } from "../domain/model.js";
@@ -12,6 +13,7 @@ export const EvidenceIdentitySchema = z.object({ projectId: z.string(), definiti
     invocationPath: z.array(z.object({ workflowId: z.string(), nodeId: z.string().optional(), branchId: z.string().optional(), iteration: z.number().int().nonnegative().optional(), handler: z.enum(["onError", "finally"]).optional() }).strict()).optional(),
     suiteRunId: z.string().optional(), entryId: z.string().optional(), suiteRow: z.number().optional(), rowIndex: z.number().optional(), nodeId: z.string().optional(), workflowId: z.string().optional(), environmentId: z.string().optional(), dataDigest: z.string().optional(), datasetId: z.string().optional() }).strict();
 export const SafeExecutionEvidenceSchema: z.ZodType<SafeExecutionEvidence> = z.object({
+  ...consoleFields, console: consoleFields.console.optional(),
   identity: EvidenceIdentitySchema,
   state: z.enum(["collected", "not-collected", "omitted"]), truncated: z.boolean(), scriptDiagnostics: z.enum(["existing-assertions-only", "not-collected"]),
   timings: z.object({ requestMs: z.number(), scriptMs: z.number(), iterationMs: z.number() }).strict().optional(),

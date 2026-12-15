@@ -92,6 +92,7 @@ export interface HttpRuntimeOptions {
   /** Called after redirect policy has transformed the next request, before that hop is sent. */
   beforeRedirect?: (request: ExecutableRequest, context: { status: number; from: string; to: string; originChanged: boolean }) => void | Promise<void>;
   /** Receives internal request observations; consumers must sanitize before persistence or IPC. */
+  connection?: (code: "proxy" | "direct" | "tls-verified" | "tls-unverified" | "connected", details: string) => void;
   observe?: (event: HttpHopObservation) => void | Promise<void>;
 }
 
@@ -168,7 +169,11 @@ export interface PmApi {
   assert(condition: boolean, message: string): void;
 }
 
-export interface ScriptContext { pm: PmApi }
+export interface ScriptContext {
+  pm: PmApi;
+  /** Owned by the current execution. Never replace the process console. */
+  log?: (level: "log" | "info" | "debug" | "warn" | "error", args: unknown[]) => void;
+}
 
 export interface ScriptEngine {
   language: string;

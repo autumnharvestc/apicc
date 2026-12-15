@@ -18,6 +18,24 @@ function language() { const { i18n } = createI18nInstance(); i18n.global.locale.
 const legacy = () => computeReport([{ requestStarted: true, requestCompleted: true, requestTimeMs: 10, status: 200, ok: true }], { concurrency: 1, startedAt: 0, finishedAt: 1000 });
 
 describe('P3b stress presentation', () => {
+  it("shows bounded sample context, translated trial labels and the actual log after reopening", async () => {
+    const report = stressV2Report(), i18n = language();
+    report.consoleSamples = { limit: 2, omitted: 4, samples: [{ vuId: "1", iterationId: "2",
+      caseId: "checkout-case", workflowId: "workflow", nodeId: "pay", phase: "measurement",
+      status: "captured", entries: [{ at: "2026-12-01T00:00:00.012Z", source: "pre", level: "warn", message: "order <pending>" }] }] };
+    const view = mount(StressReportView, { props: { report: JSON.parse(JSON.stringify(report)) }, global: { plugins: [i18n] } });
+    const section = view.get('[data-testid="stress-console"]');
+    for (const text of ["压测日志采样", "最多 2 组", "未保留 4 组", "迭代 2", "checkout-case", "pay", "order <pending>"]) expect(section.text()).toContain(text);
+    expect(section.find("pending").exists()).toBe(false);
+    report.load.trial = true;
+    await view.setProps({ report });
+    expect(section.text()).toContain("试跑日志");
+    i18n.global.locale.value = "en"; await flushPromises();
+    for (const text of ["Trial logs", "Iteration 2", "order <pending>"]) expect(section.text()).toContain(text);
+    await view.setProps({ report: stressV2Report() });
+    expect(view.get('[data-testid="stress-console"]').text()).toContain("Not collected");
+  });
+
   it("shows measured endpoint percentiles and expands localized failure groups independently of evidence samples", async () => {
     const report = stressV2Report(), i18n = language();
     report.requests = { started: 6, completed: 6, eligibleCompleted: 6, failed: 6 };

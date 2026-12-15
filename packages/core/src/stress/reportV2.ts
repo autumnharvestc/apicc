@@ -1,4 +1,5 @@
 import { sameStressTarget } from "./scenarios.js";
+import { ConsoleEntrySchema } from "../report/consoleModel.js";
 import { z } from "zod";
 import { StressLatencyMetricSchema, StressRequestsSchema, unavailable, validEndpointTotals } from "./endpointSchema.js";
 export { StressLatencyMetricSchema, StressRequestsSchema, StressUnavailableReasonSchema } from "./endpointSchema.js";
@@ -8,6 +9,15 @@ import { stressScheduleDurationMs, StressPlanSchema, StressPlanWireSchema, Stres
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const ms = z.number().finite().nonnegative();
 export const StressPhaseSchema = z.enum(["setup", "vu-setup", "warmup", "measurement", "drain", "vu-teardown", "teardown"]);
+export const StressConsoleSamplesSchema = z.object({
+  limit: count.min(1).max(20), omitted: count,
+  samples: z.array(z.object({
+    phase: StressPhaseSchema, scenario: count.max(15).optional(), vuId: z.string().optional(), iterationId: z.string().optional(),
+    caseId: z.string().optional(), caseName: z.string().optional(), workflowId: z.string().optional(), nodeId: z.string().optional(), attempt: count.optional(),
+    status: z.enum(["captured", "failed", "omitted"]), omitted: count.optional(), entries: z.array(ConsoleEntrySchema).max(100),
+  }).strict()).max(20),
+}).strict();
+export type StressConsoleSamples = z.infer<typeof StressConsoleSamplesSchema>;
 export const StressCompletenessReasonSchema = z.enum([
   "auto-stop", "data-exhausted", "cancelled", "drain-timeout", "warmup-drain-timeout", "setup-failed", "vu-setup-failed", "teardown-failed", "vu-teardown-failed",
   "worker-missing", "worker-failed", "worker-incompatible", "snapshot-missing", "snapshot-duplicate", "snapshot-invalid",
@@ -91,9 +101,13 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
   timeline: z.object({ bucketWidthMs: ms.min(1000), aligned: z.boolean(), uncertaintyMs: ms, buckets: z.array(StressTimelineBucketSchema).max(120) }).strict(),
   nodes: z.array(StressNodeSummarySchema).max(513), load: StressLoadSummarySchema, statistics: StressStatisticsSchema,
   lifecycle: z.array(StressLifecycleSummarySchema).max(2002), completeness: StressCompletenessSchema,
+  consoleSamples: StressConsoleSamplesSchema.optional(),
   distributed: z.object({ protocolVersion: z.literal(3), workers: count.min(1), dataComplete: z.boolean(), timeAligned: z.boolean() }).strict().optional(),
 }).strict().superRefine((report, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
+  if (report.consoleSamples && (report.consoleSamples.samples.length > report.consoleSamples.limit
+    || report.consoleSamples.samples.some(sample => sample.scenario !== undefined && !report.plan.scenarios?.[sample.scenario])))
+    issue(["consoleSamples"], "Invalid stress console sample count or scenario");
   if (report.endpoints && (!validEndpointTotals(report.endpoints, report.requests, report.caseRows.failed, report.caseRows.failures,
     report.eligibleFailureCounts, report.statusDist, report.errorKinds)
     || report.endpoints.some(row => !row.requests.eligibleCompleted && row.latency.availability === "available")))

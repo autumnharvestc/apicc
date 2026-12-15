@@ -18,7 +18,7 @@ import CaseEvidencePanel from "./CaseEvidencePanel.vue";
  * 「完整身份与高级详情」。组件内零 store/工厂调用；耗时无 outcome（noop/skipped）
  * 与无 error 以「—」占位。
  */
-const props = withDefaults(defineProps<{ open: boolean; result: WorkflowRunResult | null; projectLocator?: ProjectLocator | null; embedded?: boolean; inheritedReportingMode?: WorkflowRunResult['reportingMode']; ai?: import('../stores/ai.js').AiStore }>(), { embedded: false });
+const props = withDefaults(defineProps<{ open: boolean; result: WorkflowRunResult | null; projectLocator?: ProjectLocator | null; embedded?: boolean; inheritedRows?: ReadonlyMap<string, CaseOutcome[]>; inheritedReportingMode?: WorkflowRunResult['reportingMode']; ai?: import('../stores/ai.js').AiStore }>(), { embedded: false });
 const emit = defineEmits<{ close: []; locate: [identity: EvidenceIdentity] }>();
 const { t, te } = useI18n();
 function analyzeReport() {
@@ -85,9 +85,21 @@ interface ResultRow {
   key: string;
 }
 
-/** 展开节点的全部实际数据行；旧报告无 outcomes 时回退 outcome。 */
+// 体积受限的报告可省略节点上的重复行。子流程和重试必须按调用和访问身份取回。
+const visitKey = (item: NodeResult | CaseOutcome) => JSON.stringify([item.invocationId, item.nodeVisitId, item.nodeId]);
+const reportRows = computed(() => {
+  if (props.inheritedRows) return props.inheritedRows;
+  const index = new Map<string, CaseOutcome[]>();
+  for (const row of props.result?.report?.cases ?? []) {
+    const key = visitKey(row);
+    const group = index.get(key);
+    if (group) group.push(row);
+    else index.set(key, [row]);
+  }
+  return index;
+});
 const rows = computed<ResultRow[]>(() => props.result?.nodeResults.flatMap((node) => {
-  const outcomes = node.outcomes?.length ? node.outcomes : node.outcome ? [node.outcome] : [];
+  const outcomes = node.outcomes?.length ? node.outcomes : node.outcome ? [node.outcome] : reportRows.value.get(visitKey(node)) ?? [];
   const identity = JSON.stringify([node.invocationId, node.invocationPath, node.nodeVisitId, node.nodeId]);
   if (outcomes.length === 0) return [{ node, state: node.state, key: `${identity}:0` }];
   const expanded: ResultRow[] = outcomes.map((outcome, index) => ({
@@ -151,6 +163,7 @@ function formatMs(ms: number): string {
         </template>
       </a-alert>
       <!-- 主视图：步骤表（顺序 / 状态胶囊 / 耗时 / 失败原因；行内展开证据 = 输入输出摘要） -->
+      <CaseEvidencePanel v-for="(attachment, i) in result.report?.containerEvidence" :key="'container-' + i" :evidence="attachment" />
       <a-table
         :scroll="{ x: 860 }"
         :data-source="rows"
@@ -205,8 +218,8 @@ function formatMs(ms: number): string {
           <p v-for="attempt in node.attempts" :key="attempt.attempt">{{ t('wf.control.attempt', { n: attempt.attempt }) }} · {{ label(attempt.state) }} · {{ attempt.error?.message }}</p>
           <p v-for="branch in node.branches" :key="branch.invocationId">{{ branch.branchId }} · {{ label(branch.state) }}<template v-if="branchRole(node, branch)"> · {{ branchRole(node, branch) }}</template> · {{ label(branch.cause) }} <span v-if="branch.cleanupFailed">{{ t('wf.control.cleanupFailed') }}</span></p>
           <p v-for="(event, index) in node.policyEvents" :key="index">{{ label(event.type) }}<template v-if="'cause' in event"> · {{ label(event.cause) }}</template></p>
-          <details v-for="child in node.childInvocations" :key="child.invocationId" open><summary>{{ t('wf.control.invocation') }} · {{ child.workflowName }} · {{ label(child.verdict) }}</summary><WfResultDrawer embedded :open="true" :result="child" :inherited-reporting-mode="displayReportingMode" :project-locator="projectLocator" @locate="emit('locate', $event)" /></details>
-          <details v-for="child in node.policyInvocations" :key="`${child.role}:${child.result.invocationId}`" open><summary>{{ t(`wf.control.${child.role}`) }} · {{ label(child.result.verdict) }}</summary><WfResultDrawer embedded :open="true" :result="child.result" :inherited-reporting-mode="displayReportingMode" :project-locator="projectLocator" @locate="emit('locate', $event)" /></details>
+          <details v-for="child in node.childInvocations" :key="child.invocationId" open><summary>{{ t('wf.control.invocation') }} · {{ child.workflowName }} · {{ label(child.verdict) }}</summary><WfResultDrawer embedded :inherited-rows="reportRows" :open="true" :result="child" :inherited-reporting-mode="displayReportingMode" :project-locator="projectLocator" @locate="emit('locate', $event)" /></details>
+          <details v-for="child in node.policyInvocations" :key="`${child.role}:${child.result.invocationId}`" open><summary>{{ t(`wf.control.${child.role}`) }} · {{ label(child.result.verdict) }}</summary><WfResultDrawer embedded :inherited-rows="reportRows" :open="true" :result="child.result" :inherited-reporting-mode="displayReportingMode" :project-locator="projectLocator" @locate="emit('locate', $event)" /></details>
         </details>
       </div>
       <!-- 次级：完整身份与高级详情（默认折叠；原始事件轨迹与调用身份在此） -->

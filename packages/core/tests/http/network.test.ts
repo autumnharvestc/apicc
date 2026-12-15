@@ -385,6 +385,7 @@ describe("prepared network HTTP transport", () => {
       expect(Object.keys(proxyNetwork.credentialVersions).sort()).toEqual([
         clientKeyRefA.id, clientKeyRefB.id, proxyPasswordRef.id,
       ].sort());
+      const diagnostics: string[] = [];
       const proxyResponse = await directClient.execute(httpRequest(
         `https://127.0.0.1:${portOf(firstTarget)}/redirect`,
         { "Proxy-Authorization": "Bearer caller-value" },
@@ -392,8 +393,12 @@ describe("prepared network HTTP transport", () => {
         connectTimeoutMs: 1_500,
         totalTimeoutMs: 5_000,
         followRedirects: true,
-        runtime: { network: proxyNetwork },
+        runtime: { network: proxyNetwork, connection: (code, detail) => diagnostics.push(code + " " + detail) },
       });
+      expect(diagnostics.filter(x => x.startsWith("proxy "))).toEqual(["proxy HTTPS", "proxy HTTPS"]);
+      expect(diagnostics.filter(x => x.startsWith("tls-verified"))).toHaveLength(2);
+      expect(diagnostics.some(x => x.startsWith("connected") && x.includes("TLSv"))).toBe(true);
+      expect(diagnostics.join(" ")).not.toContain(proxyPassword);
       expect(proxyResponse.status).toBe(200);
       expect(JSON.parse(proxyResponse.bodyText)).toEqual({ authorized: true, client: "APICC Task2 Synthetic Client B" });
 

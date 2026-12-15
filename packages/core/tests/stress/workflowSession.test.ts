@@ -23,6 +23,8 @@ import { createStressWorkflowSession, createPreparedStressHost } from "../../src
 import type { StressVuHostContext, StressMetricEvent } from "../../src/stress/execution.js";
 import { createHttpClient } from "../../src/http/client.js";
 import { runStressPlan } from "../../src/stress/plannedRunner.js";
+import { parseStressReport } from "../../src/stress/reportV2.js";
+import { renderStressHtml } from "../../src/stress/html.js";
 import { workflowPlanRequests } from "../../src/workflow/plan.js";
 import { testDataSelectionsForRequests } from "../../src/testing/data.js";
 import { createPluginCatalog } from "../../src/plugin/catalog.js";
@@ -33,7 +35,7 @@ import { createPluginRegistry } from "../../src/plugin/registry.js";
 const clock: StressClock = { now: () => performance.now(), wallNow: () => Date.now(), sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) };
 
 async function noScriptFixture(workflow = false, lifecycle = false, configure?: (project: ReturnType<typeof createContractExecutionProject>) => void,
-  compileOptions?: import("../../src/stress/execution.js").StressCompileOptions, iterations = 1) {
+  compileOptions?: import("../../src/stress/execution.js").StressCompileOptions, iterations = 1, vus = 1) {
   const project = createContractExecutionProject("http://127.0.0.1:18080");
   const collection = project.collections[0]!, outer = collection.folders[0]!, inner = outer.folders[0]!;
   for (const container of [collection, outer, inner]) { container.preOperations = []; container.postOperations = []; }
@@ -47,7 +49,7 @@ async function noScriptFixture(workflow = false, lifecycle = false, configure?: 
   const snapshot = createProjectSnapshot(project);
   const compiled = compileStressPlan(snapshot, StressPlanSchema.parse({ formatVersion: 1,
     target: workflow ? { kind: "workflow", workflowId: "plain" } : { kind: "case", collectionId: ids.collection, apiId: ids.contract, caseId: ids.case },
-    environmentId: ids.environment, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: iterations },
+    environmentId: ids.environment, load: { kind: "constant-vus", vus }, maxVus: vus, termination: { maxIterations: iterations },
     ...(lifecycle ? { lifecycle: Object.fromEntries(["setup", "vuSetup", "vuTeardown", "teardown"].map(role => [role, { workflowId: role }])) } : {}) }), compileOptions);
   const preparedTestData = await prepareTestData(snapshot, compiled.targets.flatMap(target => [...target.dataSelections]), { workspaceRoot: process.cwd() });
   return bindPreparedStressExecution(compiled, { snapshot, preparedTestData, credentialBindings: { versions: {}, resolve() { throw new Error("unused"); } } });
@@ -90,6 +92,75 @@ async function preparedFixture(baseUrl: string) {
 }
 
 describe("stress workflow host wiring", () => {
+  async function runLogFixture(prepared: Awaited<ReturnType<typeof noScriptFixture>>, trial?: true) {
+    const evidence = createExecutionEvidenceCollector({ projectId: ids.project, definitionRevision: prepared.compiled.definitionRevision }, ["secret-credential"]);
+    const host = createPreparedStressHost(prepared, { registry: createDefaultRegistry(), evidence, trial,
+      createManagedClient: () => ({ name: "http", canHandle: () => true, async close() {},
+        async execute() { return { status: 200, headers: {}, bodyText: "private-body", timeMs: 1 }; } }) });
+    return runStressPlan(prepared, { ...host, runId: "log", clock, evidence,
+      metrics: createStressAccumulator(prepared.compiled.metricPlan, "log"), signal: new AbortController().signal,
+      gate: createStressRequestGate({ clock, maxConcurrency: prepared.compiled.plan.maxVus, authorizeRequest() {} }) });
+  }
+
+  it("reserves measurement samples when eight VUs run folder setup before the first request", async () => {
+    const prepared = await noScriptFixture(false, false, project => {
+      const folder = project.collections[0]!.folders[0]!.folders[0]!;
+      folder.preOperations = [{ id: "before", type: "script", content: 'pm.variables.set("a", "ready")' }];
+      folder.apis[0]!.cases[0]!.preOperations = [{ id: "log", type: "script", content: 'console.log(pm.variables.get("a"))' }];
+    }, {}, 16, 8);
+    const report = await runLogFixture(prepared);
+    expect(report.requests.completed).toBe(16);
+    expect(report.consoleSamples?.samples).toHaveLength(8);
+    expect(report.consoleSamples?.samples.some(sample => sample.phase === "measurement" && sample.entries.some(entry => entry.message === "ready"))).toBe(true);
+  });
+
+  it("counts omitted workflow cleanup messages even after the last case result was observed", async () => {
+    const prepared = await noScriptFixture(true, false, project => {
+      project.collections[0]!.folders[0]!.folders[0]!.postOperations = [{ id: "cleanup", type: "script",
+        content: 'for (let i = 0; i < 150; i++) console.log("line-" + i); throw new Error("cleanup failed")' }];
+    });
+    const report = await runLogFixture(prepared, true);
+    const sample = report.consoleSamples?.samples[0];
+    expect(sample?.entries.at(-1)).toMatchObject({ code: "script-failed", message: "cleanup failed" });
+    expect(sample?.omitted).toBeGreaterThan(50);
+  });
+
+  it("preserves a throwing workflow container log when there is no case row", async () => {
+    const prepared = await noScriptFixture(true, false, project => {
+      project.collections[0]!.folders[0]!.folders[0]!.preOperations = [{ id: "before", type: "script",
+        content: 'console.warn("pre secret-credential"); throw new Error("setup failed")' }];
+    });
+    const report = await runLogFixture(prepared, true);
+    expect(report.requests.started).toBe(0);
+    expect(report.consoleSamples?.samples).toMatchObject([{ phase: "measurement", nodeId: "http", workflowId: "plain",
+      entries: expect.arrayContaining([expect.objectContaining({ message: "pre [REDACTED]" }),
+        expect.objectContaining({ code: "script-failed", message: "setup failed" })]) }]);
+  });
+
+  it.each([false, true])("retains bounded, redacted console samples for successful cases (workflow %s)", async workflow => {
+    const prepared = await noScriptFixture(workflow, false, project => {
+      const api = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+      api.cases[0]!.preOperations = [{ id: "pre", type: "script", content: 'console.info("before <tag> secret-credential")' }];
+      api.cases[0]!.postOperations = [{ id: "post", type: "script", content: 'console.warn("after")' }];
+    }, { evidenceMaxSamples: 2 }, 5);
+    const report = await runLogFixture(prepared);
+    expect(report.requests.completed).toBe(5);
+    expect(report.failureEvidence).toEqual([]);
+    expect(report.consoleSamples).toMatchObject({ limit: 2, omitted: 3, samples: ["1", "2"].map(iterationId => ({
+      vuId: "1", iterationId, caseId: ids.case, phase: "measurement",
+      ...(workflow ? { nodeId: "http", workflowId: "plain" } : {}),
+      entries: expect.arrayContaining([expect.objectContaining({ source: "pre", level: "info", message: "before <tag> [REDACTED]" }),
+        expect.objectContaining({ source: "post", level: "warn", message: "after" })]),
+    })) });
+    const serialized = JSON.stringify(report);
+    expect(serialized).not.toMatch(/secret-credential|private-body/);
+    const restored = parseStressReport(JSON.parse(serialized));
+    const html = renderStressHtml(restored);
+    expect(html).toContain("before &lt;tag&gt; [REDACTED]");
+    expect(html).not.toContain("<tag>");
+    expect(html).toContain("压测日志采样");
+  });
+
   it("preserves a workflow node timeout while queued behind an RPS limit", async () => {
     const prepared = await noScriptFixture(true, false, project => {
       project.workflows[0] = WorkflowSchema.parse({ id: "plain", name: "plain", executionVersion: 2, status: "enabled",
@@ -264,7 +335,8 @@ describe("stress workflow host wiring", () => {
       createManagedClient: () => client, managedClient: client, httpSession,
       resolveProtocol: (request) => registry.getProtocol(request), resolveAuth: (type) => registry.getAuth(type), resolveAssert: (op) => registry.getAssert(op), scriptEngine: registry.getScriptEngine("javascript")!,
     }, { workerId: 1 });
-    await session.execute(); await session.close(); await session.close();
+    const unsampled = await session.execute(); await session.close(); await session.close();
+    expect(unsampled.console).toBeUndefined();
     expect(closes).toBe(0);
     await httpSession.storeResponseCookies("http://localhost/", [["set-cookie", "still=owned"]]);
     expect(await httpSession.getCookieHeader("http://localhost/")).toBe("still=owned");

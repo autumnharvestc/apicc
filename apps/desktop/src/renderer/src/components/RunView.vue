@@ -135,6 +135,7 @@ async function selectObservation(record: Record<string, any>) {
           <a-button v-if="selectedCollectionLocator" data-testid="collaboration-publish-current" @click="shareReport">{{ t('collaboration.publishToProject') }}</a-button>
         </div>
         <RunSummaryView :result="run.result" @locate="locateCase" />
+        <CaseEvidencePanel v-for="(attachment, i) in run.result?.containerEvidence" :key="'container-' + i" :evidence="attachment" />
         <CaseEvidencePanel v-for="entry in reportingUnits(run.result).diagnostics" :key="JSON.stringify([entry.entryId,entry.suiteRow])" :evidence="reportEntryEvidence(run.result, entry)" :disabled="run.running" :inspect="run.inspectEvidence" :rerun="run.rerunEvidence" @locate="emit('locate-evidence', $event)" />
       </div>
       <div class="result-table">

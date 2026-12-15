@@ -71,11 +71,14 @@ it.each([[1, ""], [2, ""], [1, "publish"], [2, "borrow"], [1, "consume"], [1, "c
   try {
     const url = "http://127.0.0.1:" + (server.address() as {port:number}).port;
     const { plan, project } = fixture(url);
-    const prepared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "stress", plan }, profile: "no-script",
+    if (!failure) project.collections[0]!.folders[0]!.folders[0]!.apis[1]!.cases[0]!.preOperations = [{
+      id: "private-key", type: "script", content: 'console.log("borrowed", pm.variables.get("orderId"))',
+    }];
+    const prepared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "stress", plan }, profile: failure ? "no-script" : "trusted-core-script",
       stressRun: { workerCount, confirmedTargetOrigins: [url] } });
     const data = await prepareTestData(prepared.snapshot, testDataSelectionsForRequests(prepared.snapshot, prepared.selections, prepared.environmentId), { workspaceRoot: process.cwd() });
     const output = await invokeExecution(prepared, { preparedTestData: data, credentialBindings: { versions: {}, resolve() { throw new Error("Unexpected credential lookup"); } } }, workerCount === 1 ? { signal: controller.signal } : { stress: { workers: {
-      count: workerCount, timeoutMs: 15000, configuration: { project, plan, data, credentialVersions: {}, requestSettings: prepared.requestSettings },
+      count: workerCount, timeoutMs: 15000, configuration: { project, plan, data, credentialVersions: {}, requestSettings: prepared.requestSettings, profile: prepared.profile },
       argsFor: identity => [fileURLToPath(new URL("./fixtures/stress-worker.mjs", import.meta.url)), identity.runId, identity.workerId],
     } } });
     expect(violations).toEqual([]);
@@ -99,6 +102,14 @@ it.each([[1, ""], [2, ""], [1, "publish"], [2, "borrow"], [1, "consume"], [1, "c
       scenarios: [{ passed: 2 }, { passed: 9 }, { passed: 2, observation: { poolEmpty: true } }] } });
     const report = StressReportV2Schema.parse(output.result);
     const html = renderStressHtml(report);
+    const logs = report.consoleSamples!;
+    expect(logs.samples).toHaveLength(8);
+    expect(logs.omitted).toBe(5);
+    expect(logs.samples.flatMap(sample => sample.entries)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "response" }), expect.objectContaining({ code: "script-start" }),
+    ]));
+    expect(JSON.stringify(output) + html).not.toContain("borrowed");
+    expect(html).toContain("仅保留系统事件");
     expect(html).toContain("Key 池");
     expect(html).toContain("未清理");
     expect(html).toContain("修改");

@@ -8,6 +8,7 @@ import type { DesktopStressReport } from "../../../shared/types.js";
 import type { StressTarget, StressReportV2, StressLatencyMetric, StressNumericMetric, StressExecutionSummary } from "@apicc/core";
 import { stressArrivalWindowNotices } from "@apicc/core/schema";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
+import ExecutionConsole from "./ExecutionConsole.vue";
 import StressScenarioReport from "./StressScenarioReport.vue";
 import StressTrendView from "./StressTrendView.vue";
 import StressDataAllocation from "./StressDataAllocation.vue";
@@ -398,6 +399,33 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         <p v-for="notice in stressArrivalWindowNotices(v2)" :key="notice.code" data-testid="stress-arrival-window-notice"><strong v-if="notice.scenarioNames">{{ notice.scenarioNames.join(" / ") }} · </strong>{{ t(`stress.workbench.arrivalWindow.${notice.code}`) }}</p>
       </section>
       <StressEndpointView :key="v2.runId" :rows="v2.endpoints" :code="code" />
+      <section class="fact-section stress-console" data-testid="stress-console" :key="'console-' + v2.runId">
+        <h4>{{ t(v2.load.trial ? 'stressConsole.trial' : 'stressConsole.sampled') }}</h4>
+        <p v-if="!v2.consoleSamples" class="section-hint">{{ t('stressPresentation.notCollected') }}</p>
+        <template v-else>
+          <p v-if="v2.plan.scenarios?.[0]?.keyFlow" class="section-hint">{{ t('stressConsole.keys') }}</p>
+          <p class="section-hint">
+            {{ t('stressConsole.limit', { count: v2.consoleSamples.samples.length, limit: v2.consoleSamples.limit }) }}
+            <span v-if="v2.consoleSamples.omitted"> · {{ t('stressConsole.omitted', { count: v2.consoleSamples.omitted }) }}</span>
+          </p>
+          <p v-if="!v2.consoleSamples.samples.length">{{ t('stressConsole.noSamples') }}</p>
+          <details v-for="(sample, i) in v2.consoleSamples.samples" :key="i" :open="i === 0">
+            <summary>
+              <span v-if="sample.scenario !== undefined">{{ v2.scenarios?.[sample.scenario]?.name }} · </span>
+              <span v-if="!v2.load.trial || sample.phase !== 'measurement'">{{ code(sample.phase) }} · </span>
+              <span v-if="sample.vuId">VU {{ sample.vuId }} · </span>
+              <span v-if="sample.iterationId">{{ t('stressConsole.iteration', { id: sample.iterationId }) }} · </span>
+              <span v-if="sample.nodeId">{{ sample.workflowId }} / {{ sample.nodeId }} · </span>
+              <span v-if="sample.attempt">{{ t('stressConsole.attempt', { n: sample.attempt }) }} · </span>
+              <span v-if="sample.caseId">{{ t('stress.case') }} {{ sample.caseName || sample.caseId }}</span>
+              <span v-else>{{ t('executionConsole.sources.script') }}</span>
+              <small v-if="sample.caseName"> ({{ sample.caseId }})</small>
+              · {{ t('stressConsole.entries', { n: sample.entries.length }) }}
+            </summary>
+            <ExecutionConsole :entries="sample.entries" :status="sample.status" :omitted="sample.omitted" />
+          </details>
+        </template>
+      </section>
       <details v-if="v2.nodes.length" open><summary>{{ t('stress.workbench.nodes') }} ({{ v2.nodes.length }})</summary><p class="section-hint">{{ t('stress.workbench.otherHint') }}</p>
         <div class="table-scroll" tabindex="0" :aria-label="t('stress.workbench.nodes')"><table data-testid="stress-nodes"><thead><tr>
           <th>{{ t('stress.workbench.node') }}</th><th>{{t('stressReportUi.visits')}}</th><th>{{t('stressPresentation.passed')}}</th><th>{{t('stressPresentation.failed')}}</th><th>{{t('stressPresentation.aborted')}}</th><th>{{t('stressReportUi.skipped')}}</th><th>{{t('stressReportUi.eligibleRequests')}}</th><th>{{t('stressReportUi.failedRequests')}}</th><th>HTTP p95</th><th>{{ t('stress.workbench.node') }} p95</th>
@@ -528,6 +556,10 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
   line-height: 1.6;
 }
 .stress-report p { margin: 6px 0; }
+.stress-console { min-width: 0; }
+.stress-console details { padding-block: 7px; border-top: 1px solid var(--divider); }
+.stress-console details[open] summary { margin-bottom: 8px; }
+.stress-console small { font-weight: normal; color: var(--text-muted); }
 .stress-report h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text); }
 .analyze-button { min-height:28px; padding:3px 10px; border:1px solid var(--border); background:var(--bg); border-radius:6px; font:inherit; color:var(--text); cursor:pointer; }
 .analyze-button:hover:not(:disabled) {color:var(--accent); border-color:var(--accent)}

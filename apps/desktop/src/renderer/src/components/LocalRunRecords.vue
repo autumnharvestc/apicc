@@ -221,6 +221,7 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
             <p v-if="runReport.trace.truncated" class="muted">{{ t('wf.control.truncated',{shown:runReport.trace.events.length,total:runReport.trace.totalEvents}) }}</p>
             <details class="trace-raw"><summary>{{ t('onlineExecution.raw') }}</summary><pre>{{ rawTrace }}</pre></details>
           </details>
+          <CaseEvidencePanel v-for="(attachment, i) in runReport?.containerEvidence" :key="'container-' + i" :evidence="attachment" />
           <CaseEvidencePanel v-for="entry in reportingUnits(runReport).diagnostics" :key="JSON.stringify([entry.entryId,entry.suiteRow])" :evidence="reportEntryEvidence(runReport,entry)" :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running" @locate="emit('locate-evidence',$event)" />
           <details v-for="(row,index) in runReport.cases" :key="index" class="case-entry" :id="caseDetailId(index)">
             <summary><span class="case-name">{{ row.apiName }} / {{ row.caseName }}</span>

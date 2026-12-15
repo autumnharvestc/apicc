@@ -10,6 +10,11 @@ const runtime = test('apps/collaboration-runtime/tests/');
 const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 'Test.java';
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  { ...rule('受控脚本运行时与任务投递', /^(?:packages\/(?:core\/src\/(?:sandbox\/jsEngine|plugin\/types)|plugin-sdk\/src\/index|execution\/src\/contract\/runtime)\.ts|packages\/execution\/build-identity-sources\.json|server\/src\/test\/resources\/scheduling\/job-control-batch\.json)$/,
+    execution('contract'), execution('scheduled-jobs-contract'), desktop('main/onlineScheduling'), java('execution/ExecutionJobsApi')), quickPriority: true },
+  { ...rule('压测子进程夹具', /^packages\/execution\/tests\/fixtures\/stress-worker\.mjs$/, execution('stress')), includeTest: true },
+  rule('控制台采集与历史', /core\/src\/(?:report\/console(?:Model)?|sandbox\/jsEngine|http\/connectionInfo|credentials\/headerMarkers)\.ts/,
+    core('debug/service'), core('debug/history'), core('http/network'), panel('reportPresentation'), panel('OnlineDebugHistory')),
   { ...rule('HTTP 地址与压测目标确认', /^packages\/core\/src\/(?:request\/(?:address|materialize)|stress\/(?:safety|caseSession)|runner\/caseExecutor|http\/client)\.ts$/,
     'packages/cli/tests/stress-special-url.test.ts'), quickPriority: true },
   { ...rule('跨端报告样例', /core\/tests\/(?:helpers\/stressReport|collaboration\/fixtures)\.ts|collaboration-runtime-fixtures\.json|core\/src\/stress\/(?:reportV2|model)\.ts|collaboration-runtime\/(?:tests\/parity\.test|src\/protocol)\.ts/,

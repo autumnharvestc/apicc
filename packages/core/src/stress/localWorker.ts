@@ -9,7 +9,7 @@ import { StressPhaseSchema, StressRequestsSchema, StressCompletenessReasonSchema
 import { createStressWorkerPeer, STRESS_WORKER_PENDING_BYTES, stressWorkerRequest, sameStressClockDomain, StressClockDomainSchema, type StressClockDomainBinding, type StressWorkerChannel, type StressWorkerPeer } from "./workerProtocol.js";
 
 export interface StressWorkerRuntime {
-  readonly host: Pick<StressExecutionDeps, "createVu" | "closeRun">;
+  readonly host: Pick<StressExecutionDeps, "createVu" | "closeRun" | "consoleSampler">;
   readonly metricPlan: StressMetricPlan;
   readonly lifecycle?: StressPlan["lifecycle"];
   readonly evidence: StressExecutionDeps["evidence"];
@@ -138,7 +138,8 @@ export function serveLocalStressWorker(channel: StressWorkerChannel, identity: {
     if (command.type === "marker-ready") { if (!drained || readyMarkers) throw new Error("worker-incompatible"); readyMarkers = true; return { type: "marker-ready", markers: runtime.evidence.markers() }; }
     if (command.type === "marker-union") {
       if (!readyMarkers || unionDone) throw new Error("worker-incompatible"); unionDone = true; runtime.evidence.addMarkers(command.markers);
-      return { type: "evidence", samples: runtime.evidence.projectSamples() };
+      return { type: "evidence", samples: runtime.evidence.projectSamples(),
+        consoleSamples: runtime.host.consoleSampler?.project(runtime.evidence.boundary()) };
     }
     if (command.type === "shutdown") { if (!unionDone) throw new Error("worker-incompatible"); return { type: "shutdown" }; }
     throw new Error("worker-incompatible");

@@ -1,3 +1,6 @@
+import { createDebugHistoryOwnerKey, createDebugHistoryStore } from "../../src/debug/history.js";
+import { WorkflowRunner } from "../../src/workflow/runner.js";
+import { createExecutionEvidenceCollector } from "../../src/report/evidence.js";
 import { createServer, type Server } from "node:http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,6 +47,10 @@ beforeAll(async () => {
       ...(typeof request.headers["x-free-scope"] === "string" ? { freeScope: request.headers["x-free-scope"] } : {}),
       ...(typeof request.headers["x-module-operation"] === "string" ? { moduleOperation: request.headers["x-module-operation"] } : {}),
     });
+    if (path.startsWith("/redirect-console?")) {
+      response.writeHead(302, { location: "/next-console", "set-cookie": "sid=prior-cookie-42" }).end();
+      return;
+    }
     response.setHeader("content-type", "application/octet-stream");
     response.setHeader("set-cookie", `sid=${observedSessionCookie}; HttpOnly; SameSite=Lax`);
     response.end(Buffer.from(path.startsWith("/rows/one")
@@ -94,6 +101,77 @@ function execution(project: ContractProject) {
 }
 
 describe("Core debug service", () => {
+  it("captures real script output and route, preserving ownership and sanitized history after reload", async () => {
+    const project = createContractExecutionProject(baseUrl);
+    const module = project.collections[0]!;
+    module.preOperations = [{id:"m-pre",type:"script",content:'console.info("before module")'}];
+    module.postOperations = [{id:"m-post",type:"script",content:'console.debug("after module")'}];
+    const tc = module.folders[0]!.folders[0]!.apis[0]!.cases[0]!;
+    tc.requestOverride = requestAt("/console-case");
+    tc.preOperations = [{id:"c-pre",type:"script",content:'console.log("case", 7, {password:"hidden-pass", tag:"ok"}); console.warn("synthetic-marker", "synthetic-session-secret");'}];
+    tc.postOperations = [{id:"c-post",type:"script",content:'console.error("after response", pm.response.status)'}];
+    const plan = prepareDebugExecution(createProjectSnapshot(project), { mode:"case",locator:ids,case:{...ids,caseId:tc.id,scope:tc.scope} });
+    const result = await runDebugExecution(plan, { ...execution(project).run,snapshot:plan.snapshot }, {registry:createDefaultRegistry(),credentialMarkers:["synthetic-marker"]});
+    expect(result.run.passed).toBe(1);
+    expect(result.consoleStatus).toBe("captured");
+    expect(result.console.filter(x=>!x.code).map(x=>x.level)).toEqual(["info","log","warn","error","debug"]);
+    expect(result.console).toContainEqual(expect.objectContaining({ message: "after response 200", source: "post" }));
+    expect(result.console.every(x=> x.at && Number.isFinite(Date.parse(x.at)))).toBe(true);
+    expect(result.console).toEqual(expect.arrayContaining([
+      expect.objectContaining({source:"pre",message:"before module"}),
+      expect.objectContaining({source:"pre",message:expect.stringMatching(/case 7 .*tag.*ok/)}),
+      expect.objectContaining({code:"direct"}), expect.objectContaining({code:"connected",message:expect.stringContaining("127.0.0.1")}),
+      expect.objectContaining({source:"post",message:"after module"}),
+    ]));
+    expect(JSON.stringify(result.console)).not.toMatch(/hidden-pass|synthetic-marker|synthetic-session-secret/);
+    const root = mkdtempSync(join(tmpdir(),"apicc-console-")); tempDirs.push(root);
+    const ownerKey = await createDebugHistoryOwnerKey(root, {sourceKind:"asset",mode:"case",case:{...ids,caseId:tc.id,scope:tc.scope}});
+    const record = await createDebugHistoryStore({root}).append(result,{ownerKey});
+    const reloaded = await createDebugHistoryStore({root}).getOwned(record!.historyId,ownerKey);
+    expect(reloaded.record?.result.console).toEqual(result.console);
+    expect(hits.filter(p=>p==="/console-case?global=global-value")).toHaveLength(1);
+  });
+
+  it("records redirects only when followed and binds extracted names to the actual workflow node", async () => {
+    const project = createContractExecutionProject(baseUrl);
+    const asset = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+    const tc = asset.cases[0]!;
+    tc.requestOverride = requestAt("/redirect-console");
+    tc.preOperations = [{ id: "first", type: "script", content: 'console.log("checkout")' }];
+    tc.extractors = [{id:"content", name:"mime", method:"value", selector:{target:"header",headerName:"content-type"}}];
+    const snapshot = createProjectSnapshot(project);
+    const evidence = createExecutionEvidenceCollector({projectId:ids.projectId,definitionRevision:snapshot.definitionRevision}, []);
+    const workflow = await new WorkflowRunner({ registry:createDefaultRegistry() }).run(
+      { ...execution(project).run, snapshot }, contractExecutionIds.workflow, {
+        requestSettings:{ followRedirects: true },
+        observeCaseExecution: (result, identity) => evidence.observe(result, identity),
+      });
+    const row = evidence.projectWorkflow(workflow).report!.cases[0]!;
+    expect(row.passed).toBe(true);
+    expect(row.evidence?.identity).toMatchObject({nodeId:contractExecutionIds.requestNode,locator:{caseId:tc.id}});
+    expect(row.evidence?.console?.filter(x=>x.source === "request").map(x=>x.message)).toEqual(["HTTP 302","HTTP 200"]);
+    expect(row.evidence?.console).toEqual(expect.arrayContaining([
+      expect.objectContaining({message:"checkout",source:"pre"}),
+      expect.objectContaining({code:"redirect"}), expect.objectContaining({code:"extracted",message:"mime"}),
+    ]));
+  });
+
+  it("retains console before a module error without sending and limits output without running getters",async()=>{
+    const project=createContractExecutionProject(baseUrl);
+    project.collections[0]!.preOperations=[{id:"before-error",type:"script",content:
+      'console.log({get unsafe(){throw Error("getter")}, ok:42});console.warn("huge".repeat(4000));for(let i=0;i<200;i++) console.log(i);throw Error("module stopped")'}];
+    const {plan,run}=execution(project); const before=hits.length;
+    const result=await runDebugExecution(plan,run,{registry:createDefaultRegistry()});
+    expect(hits).toHaveLength(before);
+    expect(result.failureKind).toBe("script");
+    expect(result.consoleOmitted).toBeGreaterThan(0);
+    expect(result.console.length).toBeLessThanOrEqual(100);
+    expect(result.console.some(x=>x.message.includes("42"))).toBe(true);
+    expect(result.console.some(x=>x.code==="too-large")).toBe(true);
+    expect(result.console.at(-1)).toMatchObject({code:"script-failed",level:"error",message:expect.stringContaining("module stopped")});
+  });
+
+
   it("R1 I-2 restores intact captured parameters when debug evidence budgets are configured", async () => {
     const project = createContractExecutionProject(baseUrl); const snapshot = createProjectSnapshot(project);
     const plan = prepareDebugExecution(snapshot, { mode: "request", locator: ids, environmentId: contractExecutionIds.environment, request: requestAt("/budget-replay"), parameters: { p: "abc" }, fields: [] });
@@ -373,6 +451,10 @@ describe("Core debug service", () => {
       credentialMarkers: ["synthetic-marker"],
     });
 
+    const loggedRows = result.console.filter(entry => entry.code === "response").map(entry => entry.rowIndex);
+    expect(loggedRows.slice(0, 2)).toEqual([0, 1]);
+    expect(loggedRows).toEqual(rows.slice(0, loggedRows.length).map((_, index) => index));
+    expect(result.consoleOmitted).toBeGreaterThan(0);
     const replayInvocation = createDebugReplayInvocation({
       formatVersion: 2,
       historyId: "10000000-0000-4000-8000-000000000099",
@@ -826,4 +908,54 @@ describe("Core debug service", () => {
     expect(summaryBytes).toBeLessThanOrEqual(1024 * 1024);
     expect(body.fields[1]?.truncated).toBe(true);
   });
+});
+
+it("keeps split bearer tokens, credential labels and redirect cookies out of every workflow projection", async () => {
+  const project = createContractExecutionProject(baseUrl);
+  const tc = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.cases[0]!;
+  tc.requestOverride = requestAt("/redirect-console");
+  project.globals!.headers = [
+    { key: "Authorization", value: "Bearer marker-plain-42", enabled: true },
+    { key: "X-Api-Key", value: "api-marker-42", enabled: true },
+    { key: "sessionId", value: "session-marker-42", enabled: true },
+  ];
+  tc.preOperations = [{id: "pre",type:"script",content:'console.log("password", "hide-me-42");console.log(pm.request.headers.Authorization.split(" ")[1]);'}];
+  tc.postOperations = [{id: "post",type:"script",content:'console.log("prior-cookie-42");console.log("api-marker-42");console.log("session-marker-42");throw new Error("token=hidden-failure-42")'}];
+  const snapshot = createProjectSnapshot(project);
+  const collector = createExecutionEvidenceCollector({ projectId: ids.projectId, definitionRevision: snapshot.definitionRevision }, []);
+  const flow = await new WorkflowRunner({registry:createDefaultRegistry()}).run({ ...execution(project).run, snapshot }, contractExecutionIds.workflow,
+    { requestSettings:{followRedirects:true}, httpSession:createHttpSession(), observeCaseExecution:collector.observe });
+  const result = collector.projectWorkflow(flow);
+  expect(result.report?.cases[0]?.failureKind).toBe("script");
+  expect(result.report?.cases[0]?.evidence?.console?.some(log=>log.code==="script-failed")).toBe(true);
+  expect(JSON.stringify(result)).not.toMatch(/marker-plain-42|hide-me-42|prior-cookie-42|hidden-failure-42|api-marker-42|session-marker-42/);
+});
+
+it("does not sacrifice the actual script failure to the console byte limit",async()=>{
+  const project=createContractExecutionProject(baseUrl);
+  project.collections[0]!.preOperations=[{id:"overflow",type:"script",content:
+    'for(let i=0;i<7;i++)console.log("a".repeat(4095));throw Error("e".repeat(4096))'}];
+  const {plan,run}=execution(project);
+  const result=await runDebugExecution(plan,run,{registry:createDefaultRegistry()});
+  expect(result.console.at(-1)?.code).toBe("script-failed");
+  expect(result.consoleOmitted).toBeGreaterThan(0);
+});
+
+it("keeps a failing module console on its workflow node without inventing a case or HTTP request", async () => {
+  const project = createContractExecutionProject(baseUrl);
+  project.collections[0]!.preOperations = [{id:"fail",type:"script",content:'console.log("module entered"); throw Error("password=hidden-failure-42")'}];
+  const snapshot = createProjectSnapshot(project);
+  const collector = createExecutionEvidenceCollector({ projectId: ids.projectId, definitionRevision: snapshot.definitionRevision }, []);
+  const before = hits.length;
+  const flow = await new WorkflowRunner({registry:createDefaultRegistry()}).run({ ...execution(project).run, snapshot }, contractExecutionIds.workflow,
+    { observeContainerConsole: collector.observeContainerConsole, observeCaseExecution: collector.observe });
+  const result = collector.projectWorkflow(flow);
+  expect(hits).toHaveLength(before);
+  expect(result.report?.cases).toHaveLength(0);
+  expect(result.report?.containerEvidence).toHaveLength(1);
+  const evidence = result.report!.containerEvidence![0]!;
+  expect(evidence.identity).toMatchObject({nodeId: contractExecutionIds.requestNode});
+  expect(evidence.console?.map(item=>item.message)).toContain("module entered");
+  expect(evidence.console?.at(-1)?.code).toBe("script-failed");
+  expect(JSON.stringify(result)).not.toContain("hidden-failure-42");
 });

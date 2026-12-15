@@ -8,7 +8,7 @@ import { htmlReporter } from "../../src/report/html.js";
 import { junitReporter } from "../../src/report/junit.js";
 import type { RunResult } from "../../src/report/types.js";
 import { itCompliesWithReporterContract } from "../contracts/reporter.contract.js";
-import { createExecutionEvidenceCollector, createEvidenceBudget, projectExecutionEvidence } from "../../src/report/evidence.js";
+import { redactExecutionOutput, createExecutionEvidenceCollector, createEvidenceBudget, projectExecutionEvidence } from "../../src/report/evidence.js";
 import { createCredentialOutputSanitizer } from "../../src/credentials/output.js";
 import type { CaseExecutionResult } from "../../src/runner/caseExecutor.js";
 import { reportEntryEvidence } from "../../src/report/units.js";
@@ -25,6 +25,40 @@ const sample: RunResult = {
 };
 
 describe("C1 final evidence boundary", () => {
+  it("reapplies new private markers to every report and node alias without rewriting the source", () => {
+    const identity = { projectId: "p", definitionRevision: "rev", nodeId: "node" };
+    const collector = createExecutionEvidenceCollector(identity, []);
+    const item = execution("body");
+    item.console = [{ level: "log", message: "late-marker" }];
+    item.consoleStatus = "captured";
+    collector.observe(item);
+    collector.observeContainerConsole({ console: item.console }, identity);
+    const report = collector.projectRun({ ...sample, cases: [item.outcome] });
+    const boundary = createCredentialOutputSanitizer(["late-marker"]);
+    const flow = { workflowId: "w", workflowName: "flow", warnings: [], report,
+      nodeResults: [{ nodeId: "node", outcome: report.cases[0], outcomes: report.cases }] };
+    expect(report.cases[0]?.evidence?.console?.[0]?.message).toBe("late-marker");
+    const clean = redactExecutionOutput(flow, boundary);
+    expect(JSON.stringify(clean)).not.toContain("late-marker");
+    expect(clean.report.cases[0]?.evidence?.console?.[0]?.level).toBe("log");
+    expect(report.cases[0]?.evidence?.console?.[0]?.message).toBe("late-marker");
+  });
+  it("preserves the final failure and the report ceiling before sampling noisy script logs", () => {
+    const collector = createExecutionEvidenceCollector({ projectId: "p", definitionRevision: "rev" }, []);
+    const cases = Array.from({ length: 20 }, (_, row) => {
+      const value = execution("body");
+      value.outcome = { ...sample.cases[row === 19 ? 1 : 0]!, row };
+      value.console = [{ level: "log", message: "z".repeat(4096) }];
+      value.consoleStatus = "captured";
+      collector.observe(value);
+      return value.outcome;
+    });
+    const safe = collector.projectRun({ ...sample, cases, total: 20, passed: 19 }, { caseBytes: 8192, reportBytes: 16384 });
+    expect(safe.cases.at(-1)?.error).toBe(sample.cases[1]!.error);
+    expect(safe.cases.at(-1)?.evidence?.console?.[0]?.message).toBe("z".repeat(4096));
+    expect(safe.evidenceOmitted).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(safe))).toBeLessThanOrEqual(16384);
+  });
   it("budgets the first trace projection before visiting omitted business messages", () => {
     let reads = 0;
     const events = Array.from({ length: 12 }, () => ({ type: "node-end" as const, nodeId: "E", get message() { reads++; return "E".repeat(256); } }));

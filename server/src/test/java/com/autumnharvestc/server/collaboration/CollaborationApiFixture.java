@@ -31,7 +31,7 @@ abstract class CollaborationApiFixture {
     static final String CONTRACT="10000000-0000-4000-8000-000000000001";
     static final String BUILD="a".repeat(64);
     static final String EMPTY="4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945";
-    static final String SCRIPT="afaf628a48532cff1e1e9264f328830ea1678b877853e324bab040039d0721d0";
+    static final String SCRIPT="ef00a81f74f7fc3bf22ad4ba46d4c0f27182e03283cdafd65f2f1628d6e99f85";
     static final String RUNTIME="node-22.19.0-v8-12.4.254.21-node.29-script-"+SCRIPT;
     static final long SOURCE_LIMIT=16*1024*1024;
     @Autowired MockMvc mvc;

@@ -84,7 +84,7 @@ export async function runCollection(
       ...(env ? { environmentId: env.id } : {}),
       workspaceRoot: root,
       httpSession,
-      observeCaseExecution: evidence.observe,
+      observeContainerConsole: evidence.observeContainerConsole, observeCaseExecution: evidence.observe,
     });
     const filename = `run-${collection.id}-${randomUUID()}.json`;
     const { workspaceId, groupId, projectId } = captured.locator;

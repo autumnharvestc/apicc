@@ -1,3 +1,4 @@
+import { createExecutionConsole, scriptDiagnostic, type ExecutionConsole } from "../report/console.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { monotonicFactory } from "ulid";
@@ -55,6 +56,9 @@ export interface RunnerOptions {
   workspaceRoot?: string;
   /** Explicit run/session cookie scope; CollectionRunner never creates a process-global jar. */
   httpSession?: HttpSession;
+  shouldCaptureConsole?: () => boolean;
+  debugConsole?: ExecutionConsole;
+  observeContainerConsole?: (record: import("../report/consoleModel.js").ConsoleRecord, identity: Partial<import("../report/types.js").EvidenceIdentity>) => void;
   observeHttp?: (event: HttpHopObservation, identity: {
     caseId: string;
     scope: string;
@@ -170,12 +174,29 @@ export class CollectionRunner {
       resolver.setRuntime(k, v);
     }
     // M10 操作执行：run 级上下文（无请求）；容器前置操作自上而下、后置操作自下而上。
-    const runOperations = (folders: readonly DeepReadonly<ContractFolder>[], ops: readonly DeepReadonly<Operation>[]): void => {
+    // Container output belongs to the first/last observed row in that scope. Debug also
+    // needs its own uninterrupted stream for failures before the first row exists.
+    const reserve = () => opts.debugConsole ?? (opts.shouldCaptureConsole?.() === false ? false : createExecutionConsole());
+    let pending: ExecutionConsole | false | undefined;
+    let last: { capture: ExecutionConsole | false; execution: CaseExecutionResult } | undefined;
+    const flushUnattached = () => {
+      if (!opts.debugConsole && pending) opts.observeContainerConsole?.(pending.snapshot(), {});
+      pending = undefined;
+    };
+    const runOperations = (scope: "module" | "folder", phase: "pre" | "post", ops: readonly DeepReadonly<Operation>[]): void => {
       const operationResolver = createResolver(envVars, collection.variables, project.variables);
       restorePersisted(operationResolver, persisted);
       for (const operation of ops) {
         for (const [name, binding] of extractionState.bindings) operationResolver.setRuntime(name, binding.text);
-        if (operation.type === "script") engine!.run(operation.content, this.buildContext(operationResolver, envVars, undefined, undefined, persisted, persistedSnapshot, extractionState));
+        if (operation.type !== "script") continue;
+        const context = this.buildContext(operationResolver, envVars, undefined, undefined, persisted, persistedSnapshot, extractionState);
+        const target = phase === "post" && pending === undefined ? last : undefined;
+        const capture = target?.capture ?? (pending ??= reserve());
+        if (!capture) engine!.run(operation.content, context);
+        else {
+          try { capture.script(engine!, operation.content, context, phase, scope); }
+          finally { if (target && !opts.debugConsole) Object.assign(target.execution, capture.snapshot()); }
+        }
       }
     };
 
@@ -229,6 +250,8 @@ export class CollectionRunner {
         for (const rowIndex of rowIndexes) {
           if (this.deps.timeouts.signal?.aborted) return;
           const rowParameters = Object.freeze({ ...tc.parameters, ...(rows[rowIndex] ?? {}) });
+          const capture = pending ?? reserve();
+          pending = undefined;
           const execution = await executeCase({
             asset, assetContext: selectedRun.snapshot.context, credentialBindings: selectedRun.credentialBindings,
           ...(selectedRun.network === undefined ? {} : { network: selectedRun.network }),
@@ -245,7 +268,7 @@ export class CollectionRunner {
             requestGate: opts.requestGate,
             resolveAuth: (type) => this.deps.registry.getAuth(type),
             resolveAssert: (op) => this.deps.registry.getAssert(op),
-            scriptEngine: engine,
+            capture, scriptEngine: engine,
             timeouts: this.deps.timeouts,
             requestSettings: this.deps.requestSettings,
             workspaceRoot: opts.workspaceRoot,
@@ -259,6 +282,9 @@ export class CollectionRunner {
             }),
             bus: this.deps.bus,
           });
+          last = { capture, execution };
+          // The debug result projects a single bounded stream, not duplicate raw row logs.
+          if (opts.debugConsole) { delete execution.console; delete execution.consoleStatus; delete execution.consoleOmitted; }
           await opts.observeCaseExecution?.(execution, {
             apiId: api.id,
             apiName: api.metadata.name,
@@ -285,21 +311,29 @@ export class CollectionRunner {
         chain.length > opts.caseSelection.folderIds.length
         || chain.some((item, index) => item.id !== opts.caseSelection!.folderIds[index])
       )) return;
-      runOperations(chain, folder.preOperations);
-      for (const asset of folder.apis) {
-        if (state.stopped) return;
-        await runApi(asset, chain);
+      const outside = last;
+      last = undefined;
+      try {
+        runOperations("folder", "pre", folder.preOperations);
+        for (const asset of folder.apis) {
+          if (state.stopped) return;
+          await runApi(asset, chain);
+        }
+        for (const sub of folder.folders) {
+          if (state.stopped) return;
+          await processFolder(sub, chain);
+        }
+        runOperations("folder", "post", folder.postOperations);
+      } finally {
+        // An empty or failing folder must not leak its logs into an unrelated sibling.
+        flushUnattached();
+        last ??= outside;
       }
-      for (const sub of folder.folders) {
-        if (state.stopped) return;
-        await processFolder(sub, chain);
-      }
-      runOperations(chain, folder.postOperations);
     };
 
     try {
       // Module preOperations run once before any asset; module postOperations run after descendants.
-      runOperations([], collection.preOperations);
+      runOperations("module", "pre", collection.preOperations);
       for (const asset of collection.apis) {
         if (state.stopped) break;
         await runApi(asset, []);
@@ -308,11 +342,11 @@ export class CollectionRunner {
         if (state.stopped) break;
         await processFolder(folder, []);
       }
-      runOperations([], collection.postOperations);
+      runOperations("module", "post", collection.postOperations);
     } catch (e) {
       if (e instanceof CollectionRunError) throw e;
-      throw new CollectionRunError(e instanceof Error ? e.message : String(e), partialResult(), "script");
-    }
+      throw new CollectionRunError(scriptDiagnostic(e instanceof Error ? e.message : String(e)), partialResult(), "script");
+    } finally { flushUnattached(); }
 
     const result: RunResult = {
       collectionId: collection.id, collectionName: collection.name, envName: env?.name,

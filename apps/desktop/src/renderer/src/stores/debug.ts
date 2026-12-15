@@ -1,6 +1,7 @@
 import { requestVersion, invocationSettings } from "../lib/requestVersion.js";
 import { validateRequestAddress } from "@apicc/core/request/address";
 import { buildSavedCaseInvocation } from "../execution/launch.js";
+import { consoleRun, consoleRunLimit, type ConsoleRun } from "../execution/consoleRun.js";
 import { createPinia, defineStore } from "pinia";
 import { watch } from "vue";
 import type { ApiccApi, DebugCancelResult } from "../../../shared/types.js";
@@ -142,6 +143,7 @@ export function useDebugStore(
       cancelRunId: null as string | null,
       activeResultKey: null as string | null,
       results: {} as Record<string, DebugResult>,
+      consoleByProject: {} as Record<string, ConsoleRun[]>,
       lastResultKey: null as string | null,
       error: null as string | null,
       activeProjectKey: null as string | null,
@@ -178,6 +180,18 @@ export function useDebugStore(
       },
     },
     actions: {
+      consoleRuns(root: string, project: ProjectLocator): ConsoleRun[] {
+        return this.consoleByProject[projectSessionKey(root, project)] ?? [];
+      },
+      rememberConsole(root: string, project: ProjectLocator, result: DebugResult) {
+        const run = consoleRun(result, project);
+        if (!run) return;
+        const previous = this.consoleRuns(root, project).filter(item => item.runId !== run.runId);
+        this.consoleByProject[projectSessionKey(root, project)] = [run, ...previous].slice(0, consoleRunLimit);
+      },
+      evictConsole(root: string, project: ProjectLocator) {
+        delete this.consoleByProject[projectSessionKey(root, project)];
+      },
       hasUnresolvedRestoreInput(sessionKey: string, generation: number): boolean {
         if (!editor || editor.activeKey !== sessionKey) return false;
         const session = editor.sessions[sessionKey];
@@ -434,6 +448,7 @@ export function useDebugStore(
             state.sentVersion = invocation && invocation.mode !== "case"
               ? requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId) : undefined;
             state.result = result;
+            this.rememberConsole(tab.root, tab.project, result);
             state.responseExchangeOrder = null;
             state.responseScrollByPanel = {};
           }
@@ -868,6 +883,7 @@ export function useDebugStore(
           onSettled?.(result, null);
           if (contextIsCurrent() && epoch === this.sendEpoch) {
             this.results[resultKey] = result;
+            this.rememberConsole(root, locator, result);
             this.lastResultKey = resultKey;
           }
         } catch (error) {

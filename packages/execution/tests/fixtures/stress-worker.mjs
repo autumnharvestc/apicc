@@ -3,7 +3,7 @@ import { prepareExecution, createExecutionRegistry, processStressWorkerChannel, 
 
 const identity = { runId: process.argv[2], workerId: process.argv[3] };
 const peer = serveLocalStressWorker(processStressWorkerChannel(), identity, async configuration => {
-  const prepared = prepareExecution({ snapshot: createProjectSnapshot(configuration.project), target: { kind: "stress", plan: configuration.plan }, profile: "no-script", requestSettings: configuration.requestSettings });
+  const prepared = prepareExecution({ snapshot: createProjectSnapshot(configuration.project), target: { kind: "stress", plan: configuration.plan }, profile: configuration.profile ?? "no-script", requestSettings: configuration.requestSettings });
   const credentialBindings = { versions: configuration.credentialVersions, resolve: () => configuration.token };
   const execution = bindPreparedStressExecution(prepared.stressPlan, { snapshot: prepared.snapshot, credentialBindings, preparedTestData: configuration.data });
   const registry = createExecutionRegistry({ profile: prepared.profile });

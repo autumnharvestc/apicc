@@ -982,7 +982,7 @@ export async function runCli(
       let runError: string | undefined;
       const httpSession = createHttpSession();
       try {
-        result = await runner.run(runPrepared.run, collection.id, { environmentId: env.id, workspaceRoot: root, httpSession, observeCaseExecution: evidence.observe });
+        result = await runner.run(runPrepared.run, collection.id, { environmentId: env.id, workspaceRoot: root, httpSession, observeContainerConsole: evidence.observeContainerConsole, observeCaseExecution: evidence.observe });
       } catch (error) {
         if (!(error instanceof CollectionRunError)) throw error;
         result = error.partialResult;
@@ -1080,7 +1080,7 @@ export async function runCli(
           workspaceRoot: root,
           httpSession,
           ...overrides, signal: controller.signal,
-          observeCaseExecution: (execution, identity) => evidence.observe(execution, { ...identity, entryId: identity.nodeId }),
+          observeContainerConsole: evidence.observeContainerConsole, observeCaseExecution: (execution, identity) => evidence.observe(execution, { ...identity, entryId: identity.nodeId }),
         }));
       } finally {
         await httpSession.close();

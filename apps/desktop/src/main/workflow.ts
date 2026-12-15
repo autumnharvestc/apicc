@@ -47,7 +47,7 @@ export function createWorkflowController(session: ReturnType<typeof createSessio
       session.assertDraftWriteContext(context);
       const rawResult = await new WorkflowRunner({ registry, failFast: false, strict: input.strict ?? true }).run(withData.run, workflow.id, {
         workspaceRoot: context.root, environmentId: env?.id, httpSession, signal: abort.signal, inputs: input.inputs, invocationId: id,
-        observeCaseExecution: (execution, identity) => evidence!.observe(execution, { ...identity, entryId: identity.nodeId }),
+        observeContainerConsole: evidence!.observeContainerConsole, observeCaseExecution: (execution, identity) => evidence!.observe(execution, { ...identity, entryId: identity.nodeId }),
       });
       // Close the owner session before final output, with every started child already drained.
       await httpSession.close(); httpSession = undefined;

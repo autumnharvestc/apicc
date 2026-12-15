@@ -290,7 +290,7 @@ export function createStressControllerWithHost(
         // Dynamic templates/redirects can only be checked at the first real hop. End this attempt immediately.
         if (target.confirmation === "rejected") controller.abort();
       } };
-      const host = createPreparedStressHost(execution, { registry, evidence, workspaceRoot: root,
+      const host = createPreparedStressHost(execution, { registry, evidence, trial: input.trial, workspaceRoot: root,
         ...(deps.createManagedClient ? { createManagedClient: (id: string) => deps.createManagedClient!(Number(id), plan.connectionMode) } : {}) }, { confirmedTargetOrigins });
       try {
         const result = await runStressPlan(execution, { ...host, runId, clock, gate, metrics: createStressAccumulator(compiled.metricPlan, runId), evidence, signal: controller.signal, onProgress });
