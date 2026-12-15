@@ -78,7 +78,7 @@ public class CollaborationRuntimeClient {
             if(response.statusCode()!=200){
                 String errorCode=value.path("code").asText();
                 boolean expectedError=java.util.Set.of("sync-read","sync-plan","sync-resolve","sync-rollback").contains(operation)
-                    || (response.statusCode()==400&&operation.equals("classify-asset-mutation")&&errorCode.equals("PUBLICATION_SOURCE_INVALID"));
+                    || (response.statusCode()==400&&operation.equals("classify-asset-mutation")&&java.util.Set.of("PUBLICATION_SOURCE_INVALID","WORKFLOW_CHANGE_INVALID").contains(errorCode));
                 if(expectedError&&protocol.validError(value)&&request.path("requestId").equals(value.path("requestId")))throw new Failure(errorCode);
                 throw new Failure("RPC_RESPONSE_INVALID");
             }

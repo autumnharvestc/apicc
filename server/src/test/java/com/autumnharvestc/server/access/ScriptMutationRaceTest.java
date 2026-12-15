@@ -259,4 +259,24 @@ class ScriptMutationRaceTest extends AccessHttpFixture {
             pending.get(5,TimeUnit.SECONDS).andExpect(status().isOk());assertThat(revision(f)).isEqualTo(2);assertThat(state.calls.get()).isEqualTo(1);assertThat(state.mismatch.get()).isFalse();
         }
     }
+
+    @org.junit.jupiter.api.Test
+    void disconnectedRuntimeStillProtectsWorkflowReferences() {
+        var after=json.createArrayNode();
+        after.addObject().put("path","project.yaml").put("content","workflows: [{id: parent, status: enabled, nodes: [{kind: subflow, workflowId: gone}]}]");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> WorkflowWriteGuard.check(json.createArrayNode(),after))
+            .isInstanceOf(com.autumnharvestc.server.core.ApiException.class);
+    }
+    @org.junit.jupiter.api.Test
+    void scriptPermissionCannotOverrideRejectedWorkflowGraph() throws Exception {
+        var f=scope(); member(f,"EDITOR",0).andExpect(status().isOk()); seed(f,true);
+        var sample=variant("metadata");
+        var state=expect(sample.path("afterFiles"),sample.path("result"),true,false);
+        state.failureStatus=400;
+        state.failureCode="WORKFLOW_CHANGE_INVALID";
+        var before=stored(f);
+        atomic(f,sample.path("afterFiles")).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("invalid_workflow"));
+        assertThat(stored(f)).isEqualTo(before);
+    }
 }

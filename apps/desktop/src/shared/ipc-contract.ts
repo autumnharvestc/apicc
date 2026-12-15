@@ -322,7 +322,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.DesignPreview]: z.tuple([DesignPreviewInputSchema]),
   [IpcChannel.WfList]: z.tuple([ProjectLocatorSchema]),
   [IpcChannel.WfGet]: z.tuple([WorkflowLocatorSchema]),
-  [IpcChannel.WfCreate]: z.tuple([z.object({ locator: ProjectLocatorSchema, name: z.string() }).strict()]),
+  [IpcChannel.WfCreate]: z.tuple([z.object({ locator: ProjectLocatorSchema, template: WorkflowSchema.optional(), name: z.string() }).strict()]),
   [IpcChannel.WfDelete]: z.tuple([WorkflowLocatorSchema]),
   [IpcChannel.WfRename]: z.tuple([WorkflowLocatorSchema, z.string()]),
   [IpcChannel.WfSave]: z.tuple([WorkflowLocatorSchema, WorkflowSchema]),

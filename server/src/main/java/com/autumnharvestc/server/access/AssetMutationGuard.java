@@ -42,6 +42,7 @@ public class AssetMutationGuard {
         boolean scripts=access.resolve(caller.id(),ws,project).capabilities().contains(Capability.SCRIPT_EDIT);
         if(!properties.isEnabled()) {
             if(!scripts)throw denied("脚本分类服务未启用，无法确认本次资产变更不含脚本");
+            WorkflowWriteGuard.check(beforeFiles, afterFiles);
             return new Classification("classification-disabled",List.copyOf(changedPaths));
         }
         var payload=json.createObjectNode();payload.set("beforeFiles",beforeFiles);payload.set("afterFiles",afterFiles);
@@ -53,9 +54,11 @@ public class AssetMutationGuard {
             var locations=new ArrayList<String>();result.path("locations").forEach(location->locations.add(location.textValue()));
             return new Classification(changed?"script-changed":"script-unchanged",List.copyOf(locations));
         } catch(CollaborationRuntimeClient.Failure failure) {
+            if ("WORKFLOW_CHANGE_INVALID".equals(failure.code())) throw WorkflowWriteGuard.invalid();
             if(initialContractProjectId!=null&&"PUBLICATION_SOURCE_INVALID".equals(failure.code()))
                 throw new ApiException(HttpStatus.BAD_REQUEST,"invalid_project_assets","首次保存需要完整、有效的项目资产");
             if(!scripts)throw denied("脚本分类不可用或项目布局无法解析，无法确认本次变更不含脚本");
+            WorkflowWriteGuard.check(beforeFiles, afterFiles);
             return new Classification("classification-unavailable",List.copyOf(changedPaths));
         }
     }

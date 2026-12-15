@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ApiAsset } from "../../src/contract/model.js";
 import type { ContractCollection, ContractProject } from "../../src/contract/workspace.js";
 import type { TestCase } from "../../src/domain/common.js";
-import { findProjectApi, selectWorkflowCollection } from "../../src/workflow/references.js";
+import { workflowConsumers, assertWorkflowReferences, findProjectApi, selectWorkflowCollection } from "../../src/workflow/references.js";
 import { compileWorkflowPlan, workflowPlanRequests } from "../../src/workflow/plan.js";
 import { WorkflowSchema } from "../../src/workflow/model.js";
 import { ContractWorkspaceSchema } from "../../src/contract/workspace.js";
@@ -138,4 +138,15 @@ describe("workflow project references", () => {
     expect(selected.folders[0]!.folders?.[0]!.apis[0]!.cases).toEqual([target.cases[0]]);
     expect(collection.folders[0]!.folders[0]!.apis.map((candidate) => candidate.contract.id)).toEqual(["target", "other"]);
   });
+});
+
+it("protects workflow consumers, including nested flows, suites and stress lifecycle", () => {
+  const flow=(id:string,child?:string)=>WorkflowSchema.parse({id,name:id,executionVersion:2,nodes:child?[{id:"n",kind:"subflow",workflowId:child}]:[]});
+  const before={workflows:[flow("A"),flow("B","A"),flow("C","B")],
+    suites:[{name:"suite",id:"S",selection:{kind:"explicit",entries:[{kind:"workflow",workflowId:"C"}]}}],
+    stressPlans:[{name:"plan",id:"P",plan:{target:{kind:"case"},lifecycle:{vuSetup:{workflowId:"A"}}}}]} as unknown as ContractProject;
+  expect(workflowConsumers(before,"A").map(x=>x.name).sort()).toEqual(["B","C","plan","suite"]);
+  const broken={...before,workflows:before.workflows.slice(1)};
+  expect(()=>assertWorkflowReferences(before,broken)).toThrow(/referenced workflow/);
+  expect(()=>assertWorkflowReferences(before,{...broken,workflows:[],suites:[],stressPlans:[]})).not.toThrow();
 });

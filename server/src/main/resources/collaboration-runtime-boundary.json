@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "coreBuildIdentity": "c08acc3af815f098430506b43356e264f810ae6dacd40e1029cad893e9850066",
+  "coreBuildIdentity": "bee32d99a827f7deb477cbffa91014755e4eedbffbacdfaedbeea35d4e200689",
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "anyOf": [
@@ -16488,6 +16488,7 @@
           "RPC_PLAN_UNAVAILABLE",
           "RPC_PLAN_DIGEST_MISMATCH",
           "RPC_PLAN_UNSAFE",
+          "WORKFLOW_CHANGE_INVALID",
           "PUBLICATION_SOURCE_INVALID",
           "PUBLICATION_INPUT_INVALID",
           "PUBLICATION_SCOPE_INVALID",

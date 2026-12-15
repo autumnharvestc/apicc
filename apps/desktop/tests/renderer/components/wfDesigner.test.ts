@@ -1317,6 +1317,19 @@ describe("WfDesigner 工作流列表删除", () => {
     return { ...ctx, created };
   }
 
+  it("复制草稿使用独立身份，搜索与改名不影响原件", async () => {
+    const ctx = await mountWithItem("orders");
+    const id=ctx.created.id;
+    await ctx.wrapper.get('[data-testid="wf-copy"][data-id="'+id+'"]').trigger("click");
+    await vi.waitFor(()=>expect(ctx.wfList.items.some(item=>item.id!==id && item.name==="orders (2)")).toBe(true));
+    await ctx.wrapper.get('[data-testid="wf-rename"][data-id="'+id+'"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-rename-input"]').setValue("payments");
+    await ctx.wrapper.get('[data-testid="wf-rename-save"]').trigger("click");
+    await vi.waitFor(()=>expect(ctx.wfList.items.find(i=>i.id===id)?.name).toBe("payments"));
+    await ctx.wrapper.get('[data-testid="wf-search"]').setValue("payment");
+    expect(ctx.wrapper.findAll('[data-testid="wf-list-item"]')).toHaveLength(1);
+  });
+
   it("列表项「删除」动作钮 → 确认对话框；确认后 wfDelete 被调、列表项消失", async () => {
     const ctx = await mountWithItem("待删流");
     const calls: unknown[] = [];

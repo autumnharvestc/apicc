@@ -1,3 +1,4 @@
+import { guardWorkflowRemoval as guardWorkflowCallers } from "@apicc/core/workflow/references";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -426,16 +427,7 @@ function guardWorkflowReferences(project: ContractProject, apiIds: ReadonlySet<s
   }
 }
 
-function guardWorkflowCallers(project: ContractProject, workflowId: string): void {
-  const references = projectAssetContext(project).referencesTo({ kind: "workflow", id: workflowId });
-  if (references.length === 0) return;
-  const callers = references.map((reference) => {
-    const name = project.workflows.find((workflow) => workflow.id === reference.ownerId)?.name
-      ?? project.suites?.find((suite) => suite.id === reference.ownerId)?.name ?? reference.ownerId;
-    return `${name} (${reference.path})`;
-  });
-  throw new Error(`Cannot delete referenced workflow; workflow/suite callers remain: ${callers.join(", ")}`);
-}
+
 
 function sourceAssetNames(project: ContractProject): ContractProject {
   const result = clone(project);
@@ -1763,13 +1755,13 @@ function setContainerOperations(
     return mutate((candidate) => ({ value: setContainerOperations(candidate, locator, input) }));
   }
 
-  async function createWorkflow(locatorValue: ProjectLocator, rawName: string): Promise<Workflow> {
+  async function createWorkflow(locatorValue: ProjectLocator, rawName: string, template?: Workflow): Promise<Workflow> {
     const locator = parseLocator(ProjectLocatorSchema, locatorValue, "project");
     return mutate((candidate) => {
       const { project } = locateProjectInCandidate(candidate, locator);
       const id = newId("workflow", undefined, project.id);
       if (project.workflows.some((item) => item.id === id)) throw new Error(`Target identity collision for workflow:${id}`);
-      const workflow = WorkflowSchema.parse({ id, name: sanitizeNodeName(rawName), status: "draft", nodes: [], edges: [], executionVersion: 2 });
+      const workflow = WorkflowSchema.parse({ ...template, id, name: sanitizeNodeName(rawName), status: "draft", executionVersion: 2 });
       project.workflows.push(workflow);
       return { value: workflow };
     });

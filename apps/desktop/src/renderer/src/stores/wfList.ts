@@ -36,15 +36,28 @@ export function useWfListStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         if (epoch !== this.loadEpoch || getContext().root !== root || !sameProject(this.projectLocator, fixed)) return;
         this.items = items;
       },
-      async create(name: string, projectLocator: ProjectLocator): Promise<Workflow> {
+      async create(name: string, projectLocator: ProjectLocator, template?: Workflow): Promise<Workflow> {
         this.assertWritable();
         const root = getContext().root;
         if (!root) throw new Error("尚未选择本地工作区");
         const locator = copyProject(projectLocator);
         if (this.root !== root || !this.projectLocator) throw new Error("工作流列表上下文已变化");
-        const workflow = await api.wfCreate({ locator, name });
+        const workflow = await api.wfCreate({ locator, name, ...(template ? { template: JSON.parse(JSON.stringify(template)) } : {}) });
         if (root === getContext().root && this.root === root && sameProject(this.projectLocator, locator)) await this.load(root, locator);
         return workflow;
+      },
+      async copy(item: WorkflowSummary) {
+        const root = this.root;
+        const { workflow } = await api.wfGet(copyWorkflow(item.locator));
+        if (root !== getContext().root || !sameProject(this.projectLocator, item.locator)) return;
+        return this.create(workflow.name + " (2)", item.locator, workflow);
+      },
+      async rename(item: WorkflowSummary, name: string) {
+        this.assertWritable();
+        const root = this.root;
+        if (!root || root !== getContext().root || !sameProject(this.projectLocator, item.locator)) return;
+        await api.wfRename(copyWorkflow(item.locator), name.trim());
+        if (root === getContext().root && sameProject(this.projectLocator, item.locator)) await this.load(root, item.locator);
       },
       async remove(locator: WorkflowLocator, confirm: ConfirmFn) {
         this.assertWritable();

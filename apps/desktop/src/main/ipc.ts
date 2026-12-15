@@ -1,3 +1,4 @@
+import { workflowConsumers } from "@apicc/core/workflow/references";
 import { handleOnlineSynchronization } from './online/synchronization.js';
 import { createDesktopSyncProviders, type SyncProviderOptions } from './sync/providers.js';
 import { createSynchronizationHost } from './sync/ipc.js';
@@ -1163,7 +1164,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
         return project.workflows.map((workflow) => ({
           id: workflow.id,
           name: workflow.name,
-          status: workflow.status,
+          consumers: workflowConsumers(project, workflow.id), status: workflow.status,
           locator: { ...locator, workflowId: workflow.id },
         } satisfies WorkflowSummary)) satisfies IpcResultMap[typeof IpcChannel.WfList];
       }
@@ -1175,7 +1176,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
       }
       case IpcChannel.WfCreate: {
         const input = a[0] as WfCreateInput;
-        return await session.createWorkflow(input.locator, input.name) satisfies IpcResultMap[typeof IpcChannel.WfCreate];
+        return await session.createWorkflow(input.locator, input.name, input.template) satisfies IpcResultMap[typeof IpcChannel.WfCreate];
       }
       case IpcChannel.WfDelete:
         await session.deleteWorkflow(a[0] as WorkflowLocator);

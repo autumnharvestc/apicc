@@ -460,3 +460,26 @@ describe("unload", () => {
     expect(design.validationErrors).toEqual([]);
   });
 });
+
+it("reconciles applied online definitions and keeps a dirty deleted workflow across tabs", async () => {
+  const {api,design,projectNode} = await seeded();
+  const project=projectNode.locator;
+  const original=await seedWorkflow(api,project);
+  design.activatePosition(root,project,[original]);
+  await design.load(root,workflowLocator(project,original.id));
+  const next={...original,name:"remote"};
+  design.reconcileOnline([next]);
+  expect(design.workflow?.name).toBe("remote");
+  expect(design.dirty).toBe(false);
+  design.update({...next,name:"local"});
+  design.reconcileOnline([next]);
+  expect(design.diskConflict).toBeNull();
+  design.reconcileOnline([original]);
+  await expect(design.save()).rejects.toThrow("disk-draft-blocked");
+  design.activatePosition("",null,[]);
+  design.activatePosition(root,project,[]);
+  expect(design.workflow?.name).toBe("local");
+  expect(design.diskConflict?.reason).toBe("deleted");
+  design.diskConflict!.restore!();
+  expect(design.workflow).toBeNull();
+});

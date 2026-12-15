@@ -84,3 +84,66 @@ export function selectWorkflowCollection(location: ProjectApiLocation, testCase:
     folders: cloneFolderPath(folders, api, testCase),
   };
 }
+
+export interface WorkflowConsumer {
+  id: string; name: string; kind: "workflow" | "suite" | "stress"; direct: boolean;
+}
+
+/** Reverse traversal includes handlers and the setup / teardown phases of saved plans. */
+export function workflowConsumers(project: DeepReadonly<ContractProject>, id: string): WorkflowConsumer[] {
+  const incoming = new Map<string, WorkflowConsumer[]>();
+  function add(target: string, kind: WorkflowConsumer["kind"], owner: { id: string; name: string }) {
+    const next = incoming.get(target) ?? [];
+    next.push({ kind, id: owner.id, name: owner.name, direct: target === id });
+    incoming.set(target, next);
+  }
+  for (const item of project.workflows) for (const node of item.nodes)
+    for (const call of workflowCalls(node)) add(call.workflowId, "workflow", item);
+  for (const suite of project.suites ?? []) if (suite.selection.kind !== "query") {
+    for (const entry of suite.selection.entries) if (entry.kind === "workflow") add(entry.workflowId, "suite", suite);
+  }
+  for (const item of project.stressPlans ?? []) {
+    for (const { target } of item.plan.scenarios ?? [item.plan])
+      if (target.kind === "workflow") add(target.workflowId, "stress", item);
+    for (const phase of Object.values(item.plan.lifecycle ?? {}))
+      if (phase) add(phase.workflowId, "stress", item);
+  }
+  const entries = new Map<string, WorkflowConsumer>();
+  const queue = [id];
+  for (const current of queue) for (const owner of incoming.get(current) ?? []) {
+    const key = owner.kind + "/" + owner.id;
+    if (entries.has(key) || (owner.kind === "workflow" && owner.id === id)) continue;
+    entries.set(key, owner);
+    if (owner.kind === "workflow") queue.push(owner.id);
+  }
+  return [...entries.values()];
+}
+
+export function guardWorkflowRemoval(project: DeepReadonly<ContractProject>, id: string) {
+  const consumers = workflowConsumers(project, id);
+  if (consumers.length) throw new Error("Cannot delete referenced workflow: " + consumers.map(x => x.name).join(", "));
+}
+
+export function assertWorkflowReferences(before: DeepReadonly<ContractProject>, after: DeepReadonly<ContractProject>) {
+  const current = new Set(after.workflows.map(item => item.id));
+  if (current.size !== after.workflows.length) throw new Error("Duplicate workflow identity");
+  for (const flow of after.workflows) {
+    if (flow.status === "draft") continue;
+    for (const node of flow.nodes) for (const call of workflowCalls(node)) {
+      if (!current.has(call.workflowId)) guardWorkflowRemoval(after, call.workflowId);
+    }
+  }
+  const check = (target: string) => {
+    if (!current.has(target)) throw new Error("Missing referenced workflow: " + target);
+  };
+  for (const suite of after.suites ?? []) if (suite.selection.kind === "explicit") {
+    for (const item of suite.selection.entries) if (item.kind === "workflow") check(item.workflowId);
+  }
+  for (const item of after.stressPlans ?? []) {
+    for (const { target } of item.plan.scenarios ?? [item.plan]) if (target.kind === "workflow") check(target.workflowId);
+    for (const phase of Object.values(item.plan.lifecycle ?? {})) if (phase) check(phase.workflowId);
+  }
+  for (const item of before.workflows) {
+    if (!current.has(item.id)) guardWorkflowRemoval(after, item.id);
+  }
+}

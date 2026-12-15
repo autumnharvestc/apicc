@@ -44,6 +44,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       runHistory: [] as Array<{ locator: WorkflowLocator; root: string; invocationId: string; result: WorkflowRunResult }>,
       loadEpoch: 0,
       diskEpoch: 0,
+      onlineConflictSource: shallowRef<Workflow | null>(null),
       diskConflict: null as DiskDraftConflict | null,
     }),
     getters: {
@@ -59,7 +60,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         parked.delete(projectSessionKey(root, project));
         if (owner === projectSessionKey(root, project)) { this.unload(); owner = ""; }
       },
-      activatePosition(root: string, project: ProjectLocator | null, workflows: readonly Workflow[], readOnly = false) {
+      activatePosition(root: string, project: ProjectLocator | null, workflows: readonly Workflow[], _readOnly = false) {
         const target = project ? projectSessionKey(root, project) : "";
         if (owner === target) return;
         if (this.locator && this.root && this.workflow) parked.set(projectSessionKey(this.root, this.locator), {
@@ -72,21 +73,41 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         if (!saved) return;
         parked.delete(target);
         const current = workflows.find(item => item.id === saved.locator.workflowId);
-        if (!current) { this.positionUnavailable = true; return; }
-        const dirty = JSON.stringify(saved.workflow) !== saved.snapshot && !readOnly;
+        const dirty = JSON.stringify(saved.workflow) !== saved.snapshot;
+        if (!dirty && !current) { this.positionUnavailable = true; return; }
         this.root = root; this.locator = saved.locator;
-        this.workflow = dirty ? saved.workflow : jsonCopy(current);
-        this.snapshot = dirty ? saved.snapshot : JSON.stringify(current);
-        this.selectedNode = this.workflow.nodes.some(item => item.id === saved.node) ? saved.node : null;
-        this.selectedEdge = this.workflow.edges.some(item => item.id === saved.edge) ? saved.edge : null;
+        this.workflow = saved.workflow;
+        this.snapshot = saved.snapshot;
+        this.selectedNode = saved.node; this.selectedEdge = saved.edge;
         this.viewport = saved.viewport;
-        if (dirty && !sameDiskValue(current, JSON.parse(saved.snapshot))) {
-          const epoch = this.loadEpoch;
-          this.diskConflict = { name: current.name, reason: "changed", restore: () => {
-            if (epoch !== this.loadEpoch || owner !== target) return;
-            this.workflow = jsonCopy(current); this.snapshot = JSON.stringify(current); this.diskConflict = null;
-          } };
+        this.reconcileOnline(workflows);
+      },
+      // Only a confirmed, applied project may replace the editor baseline. A preview is advisory.
+      reconcileOnline(workflows: readonly Workflow[]) {
+        if (!this.locator || !this.workflow || this.root !== getContext().root) return;
+        this.onlineConflictSource = null;
+        const remote = workflows.find(item => item.id === this.workflowId);
+        if (remote && sameDiskValue(remote, JSON.parse(this.snapshot))) {
+          this.diskConflict = null;
+          return;
         }
+        const epoch = this.loadEpoch;
+        const revision = ++this.diskEpoch;
+        const restore = () => {
+          if (epoch !== this.loadEpoch || revision !== this.diskEpoch) return;
+          if (!remote) { this.unload(); this.positionUnavailable = true; return; }
+          this.workflow = jsonCopy(remote);
+          this.snapshot = JSON.stringify(this.workflow);
+          this.runResult = null;
+          this.diskConflict = null;
+          this.validationErrors = []; this.warnings = [];
+          if (!remote.nodes.some(n => n.id === this.selectedNode)) this.selectedNode = null;
+          if (!remote.edges.some(e => e.id === this.selectedEdge)) this.selectedEdge = null;
+        };
+        if (this.dirty && !sameDiskValue(this.workflow, remote)) {
+          this.onlineConflictSource = remote ? jsonCopy(remote) : null;
+          this.diskConflict = { reason: remote ? "changed" : "deleted", name: this.workflow.name, restore };
+        } else restore();
       },
       assertWritable() {
         if (getContext().readOnly) throw new Error("工作区处于只读模式，不能修改工作流");
@@ -125,6 +146,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         this.locator = null;
         this.workflow = null;
         this.snapshot = "";
+        this.onlineConflictSource = null;
         this.diskConflict = null;
         this.saving = false;
         this.validationErrors = [];

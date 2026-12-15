@@ -18,7 +18,7 @@ import {
   Input as AInput,
   Select as ASelect,
 } from "ant-design-vue";
-import { ArrowLeftOutlined, DeleteOutlined, DeploymentUnitOutlined, PlusOutlined } from "@ant-design/icons-vue";
+import { CopyOutlined, EditOutlined, ArrowLeftOutlined, DeleteOutlined, DeploymentUnitOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import type { EvidenceIdentity, JsonValue, NodeState, WorkflowNode, WorkflowStatus, WorkflowV2 } from "@apicc/core";
 import { JsonValueSchema } from "@apicc/core/schema";
 import type { WorkflowSummary } from "../../../shared/types.js";
@@ -112,6 +112,45 @@ const workflowOptions = computed(() => {
     ? props.wfList.items : props.workspace.findProject(project)?.workflows ?? [];
 });
 
+const remote = computed(() => design.value.onlineConflictSource);
+const differences = computed(() => {
+  if (!remote.value || !wf.value) return [];
+  const other = remote.value;
+  const rows: string[] = [];
+  for (const node of wf.value.nodes) {
+    const match = other.nodes.find(n => n.id === node.id);
+    if (JSON.stringify(node) === JSON.stringify(match)) continue;
+    const keys = new Set([...Object.keys(node), ...Object.keys(match ?? {})]);
+    const changes = Array.from(keys).filter(k => JSON.stringify(Reflect.get(node, k)) !== JSON.stringify(Reflect.get(match ?? {}, k)));
+    rows.push((node.label || t('wf.control.kinds.'+node.kind)) + ' · ' + (match ? changes.map(change => t('wf.manage.'+(['delayMs','apiId','caseId','label','position','policy'].includes(change) ? change : 'properties'))).join(', ') : t('wf.manage.localOnly')));
+  }
+  for (const node of other.nodes) if (!wf.value.nodes.some(n => n.id === node.id)) rows.push((node.label || t('wf.control.kinds.'+node.kind)) + ' · ' + t('wf.manage.remoteOnly'));
+  for (const key of ['edges','limits','inputs','outputs','status','name'] as const)
+    if (JSON.stringify(wf.value[key]) !== JSON.stringify(other[key])) rows.push(t('wf.manage.'+key));
+  return rows;
+});
+watch(() => [props.workspace.root, props.projectLocator?.projectId], () => {
+  search.value = ""; editing.value = ""; usages.value = ""; deleteTarget.value = null; onDiscardCancel();
+});
+const search = ref("");
+const editing = ref("");
+const edited = ref("");
+const managing = ref(false);
+const usages = ref("");
+const filteredItems = computed(() => props.wfList.items.filter(item => item.name.toLowerCase().includes(search.value.trim().toLowerCase())));
+async function manage(action: () => Promise<unknown>) {
+  if (managing.value || props.workspace.readOnly) return;
+  managing.value = true;
+  try { await action(); editing.value = ""; }
+  catch (error) { props.reportError(error); }
+  finally { managing.value = false; }
+}
+async function saveCopy() {
+  const flow = wf.value, target = designProjectLocator.value, epoch = design.value.loadEpoch;
+  if (!flow || !target || props.workspace.readOnly) return;
+  const created = await props.wfList.create(flow.name + " (2)", target, flow);
+  if (design.value.loadEpoch === epoch && wf.value === flow) await selectWorkflow({ ...target, workflowId: created.id });
+}
 const newName = ref("");
 async function createAndOpen() {
   const name = newName.value.trim();
@@ -160,6 +199,7 @@ function openReference(workflowId: string) {
 const deleteTarget = ref<(WorkflowSummary & { root: string }) | null>(null);
 const deleteOpen = computed(() => deleteTarget.value !== null);
 function askDelete(item: WorkflowSummary) {
+  if (item.consumers?.length) { usages.value = item.id; return; }
   deleteTarget.value = { ...item, root: props.workspace.root };
 }
 function onDeleteCancel() {
@@ -181,6 +221,7 @@ async function onDeleteConfirm() {
 async function save() {
   try {
     await props.workflowDesign.save();
+    if (props.projectLocator) await props.wfList.load(props.workspace.root, props.projectLocator);
   } catch (e) {
     props.reportError(e);
   }
@@ -200,6 +241,7 @@ async function changeStatus(action: LifecycleAction) {
   pendingAction.value = action;
   try {
     await props.workflowDesign.setStatus(ACTION_TARGET[action]);
+    if (props.projectLocator) await props.wfList.load(props.workspace.root, props.projectLocator);
   } catch (e) {
     props.reportError(e);
   } finally {
@@ -595,7 +637,8 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
     <!-- 未选工作流：空态 + 列表入口（项目内工作流的新建与打开） -->
     <div v-if="!wf" class="wf-empty" data-testid="wf-empty">
       <p v-if="design.positionUnavailable" role="status" class="wf-issue">{{ t("workbenchPosition.unavailable") }}</p>
-      <EmptyState :text="t('wf.empty')" />
+      <EmptyState v-if="!wfList.items.length" :text="t('wf.empty')" />
+      <h2 v-else>{{ t('wf.manage.workflow') }}</h2>
       <div class="wf-create">
         <a-input
           v-model:value="newName"
@@ -609,18 +652,37 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
           {{ t("wf.create") }}
         </a-button>
       </div>
+      <input v-if="wfList.items.length" v-model="search" type="search" class="wf-search" data-testid="wf-search" :placeholder="t('wf.manage.search')" />
+      <p v-if="search && !filteredItems.length">{{ t('wf.manage.none') }}</p>
       <ul v-if="wfList.items.length" class="wf-items">
         <!-- 行内悬停动作钮（审查 I3 删除）：li 承载 hover 显隐，按钮不嵌套在打开列表项内 -->
-        <li v-for="item in wfList.items" :key="item.id" class="wf-item-row">
+        <li v-for="item in filteredItems" :key="item.id">
+          <form v-if="editing === item.id" class="wf-item-row" @submit.prevent="edited.trim() && manage(() => wfList.rename(item, edited))">
+            <input v-model="edited" class="wf-search" data-testid="wf-rename-input" :aria-label="t('wf.manage.rename')" @keydown.esc="editing = ''" />
+            <a-button size="small" :disabled="managing" @click="editing = ''">{{ t('common.cancel') }}</a-button>
+            <a-button size="small" html-type="submit" data-testid="wf-rename-save" :disabled="!edited.trim() || managing" @click.prevent="manage(() => wfList.rename(item, edited))">{{ t('wf.save') }}</a-button>
+          </form>
+          <div v-else class="wf-item-row">
           <button type="button" class="wf-item" data-testid="wf-list-item" :data-id="item.id" :title="item.name" @click="selectWorkflow(item.locator)">
             <span class="wf-item-name">{{ item.name }}</span>
             <span class="pill" :class="'is-' + item.status">{{ t(`wf.status.${item.status}`) }}</span>
           </button>
+          <button v-if="item.consumers?.length" class="wf-usage" type="button" @click="usages = usages === item.id ? '' : item.id">{{ t("wf.manage.usage") }} · {{ item.consumers.length }}</button>
           <span class="wf-item-actions">
+            <button type="button" class="wf-item-act" data-testid="wf-rename" :data-id="item.id" :disabled="workspace.readOnly || managing" :title="t('wf.manage.rename')" :aria-label="t('wf.manage.rename')" @click="editing = item.id; edited = item.name"><EditOutlined /></button>
+            <button type="button" class="wf-item-act" data-testid="wf-copy" :data-id="item.id" :disabled="workspace.readOnly || managing" :title="t('wf.manage.copy')" :aria-label="t('wf.manage.copy')" @click="manage(() => wfList.copy(item))"><CopyOutlined /></button>
             <button type="button" class="wf-item-act" data-testid="wf-item-delete" :data-id="item.id" :title="`${t('wf.delete')} ${item.name}`" :aria-label="`${t('wf.delete')} ${item.name}`" :disabled="workspace.readOnly" @click="askDelete(item)">
               <DeleteOutlined aria-hidden="true" />
             </button>
           </span>
+          </div>
+          <div v-if="usages === item.id" class="wf-uses">
+            <div v-for="use in item.consumers" :key="use.kind+use.id">
+              {{ t('wf.manage.' + use.kind) }} ·
+              <button v-if="use.kind === 'workflow'" type="button" class="wf-usage" @click="selectWorkflow({...item.locator, workflowId: use.id})">{{ use.name }}</button>
+              <span v-else>{{ use.name }}</span> {{ use.direct ? '' : t('wf.manage.indirect') }}
+            </div>
+          </div>
         </li>
       </ul>
       <p v-else class="wf-list-empty">{{ t("wf.listEmpty") }}</p>
@@ -728,6 +790,13 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
           <label v-for="(definition, name) in wf.inputs" :key="name" class="wf-run-input">{{ name }}<span v-if="definition.required" class="wf-required" aria-hidden="true"> *</span><input :value="Object.hasOwn(runInputs, name) ? JSON.stringify(runInputs[name]) : ''" :placeholder="definition.default === undefined ? t('wf.control.jsonValue') : JSON.stringify(definition.default)" :disabled="design.running" @change="setRunInput(name, $event)" /><span v-if="Object.hasOwn(inputErrors, name)" role="alert" class="wf-run-input-error">{{ inputErrors[name] }}</span></label>
         </div>
       </details>
+      <div v-if="externalRun && design.diskConflict" class="wf-conflict" role="alert">
+        <strong>{{ t('wf.manage.' + design.diskConflict.reason) }}</strong>
+        <span v-if="remote">{{ t('wf.manage.summary',{name:remote.name,n:remote.nodes.length,e:remote.edges.length}) }}</span>
+        <details v-if="differences.length"><summary>{{ t("wf.manage.compare") }}</summary><ul><li v-for="(diff,index) in differences" :key="index">{{ diff }}</li></ul></details>
+        <a-button :disabled="workspace.readOnly || managing" @click="manage(saveCopy)">{{ t('wf.manage.keep') }}</a-button>
+        <a-button :disabled="managing" @click="requestUnload(() => {})">{{ t('wf.manage.discard') }}</a-button>
+      </div>
       <details v-if="draftFindings.length" class="wf-draft-findings" data-testid="wf-draft-findings"><summary>{{ t('wf.control.findings') }} · {{ draftFindings.length }}</summary><ul><li v-for="(finding, index) in draftFindings" :key="index"><button v-if="finding.nodeId" type="button" class="wf-finding-node" @click="selectedNodeId = finding.nodeId; selectedEdgeId = null">{{ finding.nodeId }}</button><span class="wf-finding-field">{{ finding.field }}</span><span>{{ finding.message }}</span></li></ul></details>
 
       <!-- 启用校验错误（set-status 返回 errors 非空）：逐条展示，可关闭（store.dismissValidation） -->
@@ -869,6 +938,10 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 .wf-issue { margin: 0; color: var(--fail); font-size: 12px; overflow-wrap: anywhere; }
 .wf-issue-bar { flex: 1 0 100%; }
 .wf-hint { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.wf-search { max-width: 720px; width:100%; min-width:0; border:1px solid var(--border); padding:7px 10px; border-radius:6px; background:var(--surface); color:inherit; }
+.wf-usage { color:var(--accent); background:none; border:0; cursor:pointer; }
+.wf-uses { padding:8px 14px; line-height:2; background:var(--accent-weak); }
+.wf-conflict { display:flex; flex-wrap:wrap; gap:10px; padding:8px; align-items:center; background:var(--accent-weak); }
 .wf-empty { display: flex; flex-direction: column; gap: 16px; padding: 20px; overflow: auto; }
 .wf-create { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 720px; }
 .wf-new-name { flex: 1 1 180px; min-width: 0; }

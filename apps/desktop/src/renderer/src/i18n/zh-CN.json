@@ -1764,6 +1764,24 @@
     "refresh": "刷新"
   },
   "wf": {
+    "manage": {
+      "localOnly": "仅本地", "remoteOnly": "仅远端", "delayMs": "延时", "apiId": "接口", "caseId": "用例", "label": "节点名称", "position": "位置", "policy": "执行策略", "properties": "节点配置", "edges": "连线", "limits": "运行限制", "inputs": "输入", "outputs": "输出", "status": "状态", "name": "名称",
+      "search": "搜索工作流",
+      "rename": "重命名",
+      "copy": "复制",
+      "usage": "使用位置",
+      "changed": "远端已修改此工作流，当前草稿已保留",
+      "deleted": "远端已删除此工作流，当前草稿已保留",
+      "keep": "保存为副本",
+      "compare": "比较修改",
+      "discard": "放弃本地修改",
+      "workflow": "工作流",
+      "suite": "测试套件",
+      "stress": "压测计划",
+      "none": "没有匹配的工作流",
+      "summary": "远端 · {name} · {n} 个节点 · {e} 条连线",
+      "indirect": "间接引用"
+    },
     "control": {
       "logicalUnits": "逻辑报告单位",
       "nodeKind": "节点类型", "addNode": "添加节点",

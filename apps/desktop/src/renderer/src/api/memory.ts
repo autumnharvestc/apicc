@@ -1,3 +1,4 @@
+import { workflowConsumers } from "@apicc/core/workflow/references";
 import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -1475,7 +1476,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       return location.project.workflows.map((workflow) => ({
         id: workflow.id,
         name: workflow.name,
-        status: workflow.status,
+        consumers: workflowConsumers(location.project, workflow.id), status: workflow.status,
         locator: { ...locator, workflowId: workflow.id },
       }));
     },
@@ -1489,7 +1490,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
 
     async wfCreate(input: WfCreateInput): Promise<Workflow> {
       await ensureReady();
-      return session.createWorkflow(input.locator, input.name);
+      return session.createWorkflow(input.locator, input.name, input.template);
     },
 
     async wfDelete(locator: WorkflowLocator): Promise<void> {

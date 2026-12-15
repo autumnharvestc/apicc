@@ -1764,6 +1764,24 @@
     "refresh": "Refresh"
   },
   "wf": {
+    "manage": {
+      "localOnly": "Local only", "remoteOnly": "Remote only", "delayMs": "Delay", "apiId": "API", "caseId": "Case", "label": "Label", "position": "Position", "policy": "Policy", "properties": "Configuration", "edges": "Connections", "limits": "Limits", "inputs": "Inputs", "outputs": "Outputs", "status": "Status", "name": "Name",
+      "search": "Search workflows",
+      "rename": "Rename",
+      "copy": "Duplicate",
+      "usage": "Used by",
+      "changed": "Remote workflow changed. Your draft is preserved.",
+      "deleted": "Remote workflow deleted. Your draft is preserved.",
+      "keep": "Save a copy",
+      "compare": "Compare changes",
+      "discard": "Discard local changes",
+      "workflow": "Workflow",
+      "suite": "Suite",
+      "stress": "Load plan",
+      "none": "No matching workflows",
+      "summary": "Remote · {name} · {n} nodes · {e} connections",
+      "indirect": "Indirect"
+    },
     "control": {
       "logicalUnits": "Logical reporting units",
       "nodeKind": "Node kind", "addNode": "Add node",

@@ -102,7 +102,7 @@ export const ResponseSchema = z.union([success("project-document"), success("pro
 export const runtimeErrorCodes = new Set([...syncErrorCodes,
   "RPC_UNAUTHORIZED", "RPC_NOT_FOUND", "RPC_METHOD_NOT_ALLOWED", "RPC_BUSY", "RPC_INTERNAL_ERROR",
   "RPC_INVALID_REQUEST", "RPC_INPUT_DIGEST_MISMATCH", "RPC_MESSAGE_TOO_LARGE", "RPC_DEADLINE_EXCEEDED", "RPC_CANCELLED", "RPC_INVALID_OUTPUT", "RPC_DUPLICATE_PATH", "RPC_POLICY_MISMATCH", "RPC_PLAN_UNAVAILABLE", "RPC_PLAN_DIGEST_MISMATCH", "RPC_PLAN_UNSAFE",
-  "PUBLICATION_SOURCE_INVALID", "PUBLICATION_INPUT_INVALID", "PUBLICATION_SCOPE_INVALID", "PUBLICATION_POLICY_INVALID", "PUBLICATION_ARTIFACT_TOO_LARGE",
+  "WORKFLOW_CHANGE_INVALID", "PUBLICATION_SOURCE_INVALID", "PUBLICATION_INPUT_INVALID", "PUBLICATION_SCOPE_INVALID", "PUBLICATION_POLICY_INVALID", "PUBLICATION_ARTIFACT_TOO_LARGE",
 ]);
 export const ErrorSchema = z.object({ code: z.enum([...runtimeErrorCodes] as [string, ...string[]]), requestId: z.string(), retryable: z.literal(false) }).strict();
 export function parsePayload<O extends Operation>(operation: O, value: unknown): z.infer<typeof payloadSchemas[O]> {

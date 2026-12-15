@@ -398,11 +398,11 @@ export interface ImportApplyResult { committed: boolean; undoToken?: string; sum
 export interface ImportUndoInput { undoToken: string }
 
 /** wf:list 行摘要：工作流列表（侧树「工作流」分组与列表视图共用，规格 §3）。 */
-export interface WorkflowSummary { id: string; name: string; status: WorkflowStatus; locator: WorkflowLocator }
+export interface WorkflowSummary { consumers?: import("@apicc/core/workflow/references").WorkflowConsumer[]; id: string; name: string; status: WorkflowStatus; locator: WorkflowLocator }
 /** wf:get 返回：完整工作流 + 所属项目 id（设计器级联数据按项目定位）。 */
 export interface WorkflowDetail { workflow: Workflow; locator: WorkflowLocator }
 /** wf:create 入参：目标项目 + 工作流名（同项目重名拒绝「工作流已存在: name」）。 */
-export interface WfCreateInput { locator: ProjectLocator; name: string }
+export interface WfCreateInput { locator: ProjectLocator; name: string; template?: Workflow }
 /**
  * wf:set-status 返回：迁移后的工作流 + 启用校验错误/警告。
  * published→enabled 校验未过时 workflow 为状态不变的原工作流、errors 非空；

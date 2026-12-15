@@ -1,3 +1,4 @@
+import { WorkflowSchema } from "../../src/workflow/model.js";
 import { describe, expect, it } from "vitest";
 import { classifyAssetMutation } from "../../src/collaboration/mutation.js";
 import { decodeContractProjectFiles, encodeContractProjectFiles } from "../../src/storage/contractFiles.js";
@@ -60,4 +61,16 @@ describe("script-sensitive mutation of fixed decoded assets", () => {
     await expect(classifyAssetMutation(ordinary, scripted, allowed)).rejects.toThrow("PUBLICATION_SOURCE_INVALID");
     await expect(classifyAssetMutation(new Map([["legacy.json", "{}"]]), ordinary, allowed)).rejects.toThrow("PUBLICATION_SOURCE_INVALID");
   });
+});
+
+it("rejects child removal, a late parent and invalid first publication in real project files", async () => {
+  const project = documentProject();
+  const parent = WorkflowSchema.parse({id:"parent",name:"parent",executionVersion:2,status:"enabled",
+    nodes:[{id:"call",kind:"subflow",workflowId:"child"}]});
+  const child = WorkflowSchema.parse({id:"child",name:"child",executionVersion:2,status:"published",nodes:[{id:"n",kind:"noop"}]});
+  const broken = files({...project,workflows:[parent]});
+  for (const before of [[parent,child],[]]) {
+    await expect(classifyAssetMutation(files({...project,workflows:before}),broken)).rejects.toThrow("WORKFLOW_CHANGE_INVALID");
+  }
+  await expect(classifyAssetMutation(new Map(),broken,{ initialContractProjectId: project.id })).rejects.toThrow("WORKFLOW_CHANGE_INVALID");
 });

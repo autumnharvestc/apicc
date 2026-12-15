@@ -1,3 +1,4 @@
+import { workflowConsumers, guardWorkflowRemoval } from "@apicc/core/workflow/references";
 import { suiteCaseChoices } from "../../../shared/testing.js";
 import { shallowReactive, watch } from "vue";
 import { ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apicc/core/schema";
@@ -70,7 +71,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     return createProjectAssetContext({ projectId: project().id, assets: apiEntries().map(entry => entry.asset),
       models: project().models, components: project().components, datasets: project().datasets, suites: project().suites, project: project() }).referencesTo(id);
   }
-  const assertApiScope = (where: ApiLocator) => {
+  const assertApiScope = (where: ProjectLocator) => {
     const current = locator();
     if (where.workspaceId !== current.workspaceId || where.groupId !== current.groupId || where.projectId !== current.projectId) throw new Error("online-session-changed");
   };
@@ -199,12 +200,17 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     saveDataset: async input => { assertDatasetContext(input.context); const asset = DatasetAssetSchema.parse(input.asset); await change(draft => { draft.datasets = [...(draft.datasets ?? []).filter(item => item.id !== asset.id), asset]; }); return testingView(); },
     saveSuite: async input => { assertDatasetContext(input.context); const asset = SuiteAssetSchema.parse(input.asset); await change(draft => { draft.suites = [...(draft.suites ?? []).filter(item => item.id !== asset.id), asset]; }); return testingView(); },
     deleteTestingAsset: async input => { assertDatasetContext(input.context); const target = input.target; await change(draft => { if (target.kind === "dataset") draft.datasets = draft.datasets?.filter(item => item.id !== target.locator.datasetId); else draft.suites = draft.suites?.filter(item => item.id !== target.locator.suiteId); }); return testingView(); },
-    wfList: async () => project().workflows.map(workflow => ({ id: workflow.id, name: workflow.name, status: workflow.status, locator: { ...locator(), workflowId: workflow.id } })),
+    wfList: async () => project().workflows.map(workflow => ({ consumers: workflowConsumers(project(), workflow.id), id: workflow.id, name: workflow.name, status: workflow.status, locator: { ...locator(), workflowId: workflow.id } })),
     wfGet: async where => { const workflow = project().workflows.find(item => item.id === where.workflowId); if (!workflow) throw new Error("workflow-not-found"); return { workflow: clone(workflow), locator: where }; },
     wfCreate: async input => {
       if (readOnly()) throw new Error("online-project-read-only");
       const root = editorRoot();
       if (!sameProjectSaveValue(input.locator, locator())) throw new Error("online-session-changed");
+      if (input.template) {
+        const copy = WorkflowSchema.parse({ ...input.template, id: crypto.randomUUID(), name: input.name, status: "draft" });
+        await change(draft => { draft.workflows.push(copy); });
+        return copy;
+      }
       const signature = input.name;
       const prior = workflowReceipts.get(root);
       if (prior?.signature === signature) { workflowReceipts.delete(root); return clone(prior.workflow); }
@@ -216,9 +222,26 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       workflowReceipts.delete(root);
       return workflow;
     },
-    wfSave: async (where, value) => { const workflow = WorkflowSchema.parse(value); await change(draft => { const index = draft.workflows.findIndex(item => item.id === where.workflowId); if (index < 0 || workflow.id !== where.workflowId) throw new Error("workflow-not-found"); draft.workflows[index] = workflow; }); return clone(workflow); },
-    wfSetStatus: async (where, status) => { await change(draft => { const workflow = draft.workflows.find(item => item.id === where.workflowId); if (!workflow) throw new Error("workflow-not-found"); workflow.status = status; }); return { workflow: clone(project().workflows.find(item => item.id === where.workflowId)!), errors: [], warnings: [] }; },
-    wfDelete: async where => { await change(draft => { draft.workflows = draft.workflows.filter(item => item.id !== where.workflowId); }); },
+    wfRename: async (where, name) => {
+      assertApiScope(where);
+      if (!name.trim()) throw new Error("workflow-name-required");
+      await change(draft => {
+        const item = draft.workflows.find(w => w.id === where.workflowId);
+        if (!item) throw new Error("workflow-not-found");
+        item.name = name.trim();
+      });
+      return clone(project().workflows.find(w => w.id === where.workflowId)!);
+    },
+    wfSave: async (where, value) => {
+      assertApiScope(where);
+      const workflow = WorkflowSchema.parse(value);
+      const original = confirmed().workflows.find(item => item.id === where.workflowId);
+      if (!original || (workflowDesign.workflowId === where.workflowId && (workflowDesign.diskConflict ||
+        !sameProjectSaveValue(original, JSON.parse(workflowDesign.snapshot))))) throw new Error("version_conflict");
+      workflow.status = original.status;
+      await change(draft => { const index = draft.workflows.findIndex(item => item.id === where.workflowId); if (index < 0 || workflow.id !== where.workflowId) throw new Error("workflow-not-found"); draft.workflows[index] = workflow; }); return clone(workflow); },
+    wfSetStatus: async (where, status) => { assertApiScope(where); await change(draft => { const workflow = draft.workflows.find(item => item.id === where.workflowId); if (!workflow) throw new Error("workflow-not-found"); workflow.status = status; }); return { workflow: clone(project().workflows.find(item => item.id === where.workflowId)!), errors: [], warnings: [] }; },
+    wfDelete: async where => { assertApiScope(where); await change(draft => { guardWorkflowRemoval(draft, where.workflowId); draft.workflows = draft.workflows.filter(item => item.id !== where.workflowId); }); },
     apiGet: async where => {
       assertApiScope(where);
       const root = editorRoot();
@@ -341,7 +364,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       scopes.delete(root); await testing.evict(root, project);
     }
   }
-  const stop = watch(() => [editorRoot(), execution.project, readOnly()], () => {
+  const stop = watch(() => [editorRoot(), execution.project, readOnly(), workflowDesign.saving, execution.saved] as const, (next, previous) => {
     const root = editorRoot();
     if (editor.activeKey && editor.sessions[editor.activeKey]?.root !== root) editor.activeKey = null;
     if (!execution.project) {
@@ -350,7 +373,9 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       workspace.reset(); return;
     }
     scopes.set(root, { context: execution.context!, project: locator() });
-    workflowDesign.activatePosition(root, locator(), execution.latestView?.project?.workflows ?? project().workflows, readOnly());
+    workflowDesign.activatePosition(root, locator(), project().workflows, readOnly());
+    if (!workflowDesign.saving) workflowDesign.reconcileOnline(execution.confirmedProject()?.workflows ?? project().workflows);
+    if (previous && previous[0] === next[0] && previous[1] === next[1] && previous[2] === next[2]) return;
     workspace.root = editorRoot(); workspace.opened = true; workspace.readOnly = readOnly();
     (workspace as unknown as { workspace: ContractWorkspace | null }).workspace = facade(); workspace.name = project().name;
     const tree = toTreeNode(facade()); if (tree.kind === "root") workspace.tree = tree;
@@ -362,9 +387,6 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   function validatePosition(latest: ContractProject) {
     if (!execution.project || latest.id !== project().id) return;
     testing.validateSelection(latest);
-    if (workflowDesign.root === editorRoot() && workflowDesign.workflowId && !latest.workflows.some(wf => wf.id === workflowDesign.workflowId)) {
-      workflowDesign.unload(); workflowDesign.positionUnavailable = true;
-    }
     const env = environmentDraftsFor(envs).get(projectSessionKey(editorRoot(), locator()));
     if (env?.pane && env.pane !== "gvars" && env.pane !== "gparams" && !latest.environments.some(item => item.id === env.pane)) {
       env.pane = "gvars"; envs.select(null); execution.error = "workbenchPosition.unavailable";
