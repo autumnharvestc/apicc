@@ -572,7 +572,7 @@ describe("online execution main boundary", () => {
     });
     try {
       await expect(f.host.handle({ context, operation: 'run', runId: '00000000-0000-4000-8000-000000000122', location: { kind: 'agent', agentId: '5' }, target: { kind: 'stress', plan: project.stressPlans![0]!.plan }, expectedVersion: '1', runConfig: { stress: { workerCount: 2, confirmedTargetOrigins: ['http://127.0.0.1:8123'] } }, materials: { projectId: '33', credentials: [], attachments: [] }, localOnlyRefIds: [] })).resolves.toMatchObject({ agentId: '5', jobId: '99' });
-      expect(f.requests.find(row => row.url.endsWith('/jobs') && row.method === 'POST')?.body).toMatchObject({ runConfig: { stress: { workerCount: 2, confirmedTargetOrigins: ['http://127.0.0.1:8123'] } }, preparation: { dispatchKind: 'dedicated-task', stressBinding: { stage: 'compiled-limits', reservation: { jobs: 1, processes: 3, vus: 2, requestConcurrency: 2, maxRps: 1000, metricMemoryBytes: 201326592 } } } });
+      expect(f.requests.find(row => row.url.endsWith('/jobs') && row.method === 'POST')?.body).toMatchObject({ runConfig: { stress: { workerCount: 2, confirmedTargetOrigins: ['http://127.0.0.1:8123'] } }, preparation: { dispatchKind: 'dedicated-task', stressBinding: { stage: 'compiled-limits', reservation: { jobs: 1, processes: 3, vus: 2, requestConcurrency: 8, maxRps: 1000, metricMemoryBytes: 201326592 } } } });
     } finally { await f.host.close(); }
   });
   // Ignoring stressRun or executing in main silently loses topology and process ownership.

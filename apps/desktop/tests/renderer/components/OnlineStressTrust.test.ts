@@ -280,11 +280,13 @@ it("isolates visible target lists and applies the same worker limit and blank-or
 it("shows the plan's effective local concurrency and does not mistake the admission RPS bound for a configured rate", async () => {
   const f = await fixture();
   try {
-    f.store.agents = {agents:[], defaultAgentId:null, canManageScripts:false, policyVersion:"1", policy:{...defaultPolicyConfig,maxStressRequestConcurrency:5}};
+    // 4 VUs × 4 leaf requests per workflow. Admission must check both sides of that bound.
+    f.store.agents = {agents:[], defaultAgentId:null, canManageScripts:false, policyVersion:"1", policy:{...defaultPolicyConfig,maxStressRequestConcurrency:16}};
     await flushPromises();
-    expect(f.input("preview").text()).toContain("请求并发 ≤ 4 请求");
+    expect(f.input("preview").text()).toContain("请求并发 ≤ 16 请求");
+    expect(f.input("preview").text()).not.toContain("超出当前准入上限");
     expect(f.input("preview").text()).toContain("未设置请求速率上限");
-    f.store.agents = {...f.store.agents, policyVersion:"2", policy:{...defaultPolicyConfig,maxStressRequestConcurrency:3}};
+    f.store.agents = {...f.store.agents, policyVersion:"2", policy:{...defaultPolicyConfig,maxStressRequestConcurrency:15}};
     await f.input("origins").setValue(origin);
     expect(f.input("confirm").attributes("disabled")).toBeDefined();
     expect(f.input("preview").text()).toContain("准入上限");
@@ -355,7 +357,7 @@ it("reviews and retries a one-worker trial without changing the saved load, life
     expect(f.input("confirm-trial").text()).toContain("开始试跑");
     f.i18n.global.locale.value = "en"; await flushPromises();
     expect(preview.text()).toContain("1 VU · 1 iteration · 1 worker");
-    expect(preview.findAll(".limits span").map(item => item.text())).toContain("Request concurrency ≤ 1 request");
+    expect(preview.findAll(".limits span").map(item => item.text())).toContain("Request concurrency ≤ 4 requests");
     expect(preview.text()).toContain("setup and cleanup");
     await f.input("origins").setValue(origin);
     expect(f.calls).toHaveLength(0);
@@ -416,7 +418,8 @@ it("explains the trial drain override before authorization while preserving the 
 it("admits the temporary load separately and abandons trial review on cancel, edit or saved version change", async () => {
   const f = await fixture();
   try {
-    f.store.agents = {agents:[],defaultAgentId:null,canManageScripts:false,policyVersion:"1",policy:{...defaultPolicyConfig,maxStressRequestConcurrency:1}};
+    // A trial uses one VU but retains all four workflow request slots.
+    f.store.agents = {agents:[],defaultAgentId:null,canManageScripts:false,policyVersion:"1",policy:{...defaultPolicyConfig,maxStressRequestConcurrency:4}};
     await f.input("origins").setValue(origin);
     expect(f.input("confirm").attributes("disabled")).toBeDefined();
     await f.click("trial"); await f.input("origins").setValue(origin);
