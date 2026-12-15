@@ -105,7 +105,7 @@ export function makeWorkspace(): ContractWorkspace {
       },
       { id: IDS.secondCollection, name: "second collection", apis: [makeApi(IDS.secondApi, "second API")] },
     ],
-    workflows: [{
+    workflows: [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: IDS.workflow,
       name: "request flow",
       status: "draft",

@@ -9,16 +9,12 @@ import { validateWorkflowStructure } from "./validate.js";
 import type { PreparedTestData } from "../testing/dataModel.js";
 import { JsonValueSchema, StringRecordSchema } from "../contract/schemaNode.js";
 
-export interface WorkflowPlanOptions { environmentId?: string; allowDraft?: boolean; strict?: boolean; legacyRootReferenceMode?: "report" }
+export interface WorkflowPlanOptions { environmentId?: string; allowDraft?: boolean }
 /** Pure run-only overrides; hosts call before credential or data preparation. */
 export function validateWorkflowRunOptions(workflow: DeepReadonly<Workflow>, options: { inputs?: unknown; maxConcurrency?: number; timeoutMs?: number } = {}) {
   const { inputs, maxConcurrency, timeoutMs } = options;
   for (const [name, value, max] of [["maxConcurrency", maxConcurrency, 32], ["timeoutMs", timeoutMs, 3600000]] as const) {
     if (value !== undefined && (!Number.isInteger(value) || value < 1 || value > max)) throw new Error(`Invalid workflow ${name}: 1..${max}`);
-  }
-  if (workflow.executionVersion !== 2) {
-    if (inputs !== undefined || maxConcurrency !== undefined || timeoutMs !== undefined) throw new Error("Workflow run overrides require executionVersion 2");
-    return;
   }
   if (inputs !== undefined) {
     if (!StringRecordSchema(JsonValueSchema).safeParse(inputs).success) throw new Error("Workflow inputs must be a JSON object with only JSON values");
@@ -27,7 +23,6 @@ export function validateWorkflowRunOptions(workflow: DeepReadonly<Workflow>, opt
   for (const name of Object.keys(supplied)) if (!Object.hasOwn(workflow.inputs, name)) throw new Error(`Unknown workflow input ${name}`);
   for (const [name, definition] of Object.entries(workflow.inputs)) if (definition.required && definition.default === undefined && !Object.hasOwn(supplied, name)) throw new Error(`Missing workflow input ${name}`);
 }
-export interface WorkflowPlanReferenceDiagnostic { readonly nodeId: string; readonly code: "request-reference" | "case-reference"; readonly logicalMissing: boolean }
 export interface WorkflowPlanCall {
   readonly callerWorkflowId: string;
   readonly nodeId: string;
@@ -64,7 +59,6 @@ export interface CompiledWorkflowPlan {
   readonly workflows: readonly DeepReadonly<Workflow>[];
   readonly calls: readonly WorkflowPlanCall[];
   readonly selections: readonly WorkflowPlanRequestSelection[];
-  readonly referenceDiagnostics: readonly WorkflowPlanReferenceDiagnostic[];
   readonly conservativeExecutions: {
     readonly upperBound: number | null;
     readonly exact: false;
@@ -90,7 +84,6 @@ export function inspectWorkflowClosure(project: DeepReadonly<ContractProject>, r
   const selections: WorkflowPlanRequestSelection[] = [];
   const requestIndexes = new Map<string, number>();
   const nodeSelections = new Map<string, number>();
-  const referenceDiagnostics: WorkflowPlanReferenceDiagnostic[] = [];
   const active = new Set<string>();
   const heights = new Map<string, number>();
   if (options.environmentId !== undefined && project.environments.filter((item) => item.id === options.environmentId).length !== 1) fail("environment-reference", "环境不存在或有歧义");
@@ -105,7 +98,6 @@ export function inspectWorkflowClosure(project: DeepReadonly<ContractProject>, r
     const result = WorkflowSchema.safeParse(raw);
     if (!result.success) fail("workflow-schema", result.error.message, id);
     const workflow = result.data;
-    const reportReferences = purpose === "execution" && id === rootWorkflowId && workflow.executionVersion !== 2 && options.legacyRootReferenceMode === "report";
     if (workflow.status === "draft" && !options.allowDraft) fail("workflow-draft", `draft 工作流 ${id} 需要 allowDraft`, id);
     const issues = validateWorkflowStructure(workflow).filter((issue) => issue.level === "error");
     if (!workflow.nodes.length) fail("empty-workflow", "工作流没有任何节点", id);
@@ -118,7 +110,6 @@ export function inspectWorkflowClosure(project: DeepReadonly<ContractProject>, r
       if (node.kind === "request") {
         const candidates = allApiMatches(project, node.apiId);
         if (!node.apiId || !node.caseId || candidates !== 1) {
-          if (reportReferences && candidates <= 1) { referenceDiagnostics.push({ nodeId: node.id, code: "request-reference", logicalMissing: true }); continue; }
           fail("request-reference", `接口/用例不存在或有歧义: ${node.apiId}/${node.caseId}`, id, node.id);
         }
         const location = findProjectApi(project, node.apiId)!;
@@ -126,7 +117,6 @@ export function inspectWorkflowClosure(project: DeepReadonly<ContractProject>, r
         // Compilation still resolves exactly one physical case for this invocation's environment.
         const selected = purpose === "enablement" ? location.api.cases.filter((candidate) => candidate.id === node.caseId)
           : selectEffectiveCases(location.api.cases, resolveExecutionEnvironment(project, location.collection.id, options.environmentId).chain, node.caseId);
-        if (selected.length === 0 && reportReferences) { referenceDiagnostics.push({ nodeId: node.id, code: "case-reference", logicalMissing: !location.api.cases.some((testCase) => testCase.id === node.caseId) }); continue; }
         if (selected.length === 0 || (purpose === "execution" && selected.length !== 1)
           || selected.some((testCase) => location.api.cases.filter((candidate) => candidate.id === testCase.id && candidate.scope === testCase.scope).length !== 1)) fail("case-reference", `用例不存在或 scope 有歧义: ${node.caseId}`, id, node.id);
         const retry = "policy" in node ? node.policy?.retry : undefined;
@@ -157,11 +147,9 @@ export function inspectWorkflowClosure(project: DeepReadonly<ContractProject>, r
         const childHeight = visit(call.workflowId);
         maxChildHeight = Math.max(maxChildHeight, childHeight);
         const child = workflows.get(call.workflowId)!;
-        if (child.executionVersion === 2) {
-          for (const name of Object.keys(call.inputs)) if (!Object.hasOwn(child.inputs, name)) fail("input-mapping", `未知子输入 ${name}`, id, node.id);
-          for (const [name, definition] of Object.entries(child.inputs)) if (definition.required && definition.default === undefined && !Object.hasOwn(call.inputs, name)) fail("input-required", `缺少必填子输入 ${name}`, id, node.id);
-          for (const name of Object.keys(call.outputs)) if (!Object.hasOwn(child.outputs, name)) fail("output-mapping", `未知子输出 ${name}`, id, node.id);
-        }
+        for (const name of Object.keys(call.inputs)) if (!Object.hasOwn(child.inputs, name)) fail("input-mapping", `未知子输入 ${name}`, id, node.id);
+        for (const [name, definition] of Object.entries(child.inputs)) if (definition.required && definition.default === undefined && !Object.hasOwn(call.inputs, name)) fail("input-required", `缺少必填子输入 ${name}`, id, node.id);
+        for (const name of Object.keys(call.outputs)) if (!Object.hasOwn(child.outputs, name)) fail("output-mapping", `未知子输出 ${name}`, id, node.id);
         const targets = Object.values(call.outputs);
         if (new Set(targets).size !== targets.length) fail("output-conflict", "多个输出写同一目标", id, node.id);
         calls.push({ callerWorkflowId: id, nodeId: node.id, ...call });
@@ -174,7 +162,7 @@ export function inspectWorkflowClosure(project: DeepReadonly<ContractProject>, r
     return resultHeight;
   };
   visit(rootWorkflowId);
-  return { workflowIds, workflows, calls, selections, nodeSelections, referenceDiagnostics };
+  return { workflowIds, workflows, calls, selections, nodeSelections };
 }
 
 export function compileWorkflowPlan(snapshot: ProjectSnapshot, workflowId: string, options: WorkflowPlanOptions = {}): CompiledWorkflowPlan {
@@ -219,7 +207,6 @@ export function compileWorkflowPlan(snapshot: ProjectSnapshot, workflowId: strin
   const total = terms.reduce((sum, term) => sum + (term.maxCalls ?? 0) * term.maxAttempts * (term.dataRows ?? 0), 0);
   const plan: CompiledWorkflowPlan = { projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, rootWorkflowId: workflowId,
     ...(options.environmentId === undefined ? {} : { environmentId: options.environmentId }), workflowIds: closure.workflowIds, workflows: [...closure.workflows.values()], calls: closure.calls, selections: closure.selections,
-    referenceDiagnostics: closure.referenceDiagnostics,
     conservativeExecutions: { upperBound: requiresPreparedData || overflow || !Number.isSafeInteger(total) ? null : total, exact: false, requiresPreparedData, outerIterations: "caller-supplied", terms } };
   freeze(plan);
   owners.set(plan, snapshot);

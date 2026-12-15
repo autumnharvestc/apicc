@@ -1763,13 +1763,13 @@ function setContainerOperations(
     return mutate((candidate) => ({ value: setContainerOperations(candidate, locator, input) }));
   }
 
-  async function createWorkflow(locatorValue: ProjectLocator, rawName: string, executionVersion?: 1 | 2): Promise<Workflow> {
+  async function createWorkflow(locatorValue: ProjectLocator, rawName: string): Promise<Workflow> {
     const locator = parseLocator(ProjectLocatorSchema, locatorValue, "project");
     return mutate((candidate) => {
       const { project } = locateProjectInCandidate(candidate, locator);
       const id = newId("workflow", undefined, project.id);
       if (project.workflows.some((item) => item.id === id)) throw new Error(`Target identity collision for workflow:${id}`);
-      const workflow = WorkflowSchema.parse({ id, name: sanitizeNodeName(rawName), status: "draft", nodes: [], edges: [], ...(executionVersion === undefined ? {} : { executionVersion }) });
+      const workflow = WorkflowSchema.parse({ id, name: sanitizeNodeName(rawName), status: "draft", nodes: [], edges: [], executionVersion: 2 });
       project.workflows.push(workflow);
       return { value: workflow };
     });

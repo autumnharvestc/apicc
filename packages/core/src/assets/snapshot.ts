@@ -108,14 +108,12 @@ function workflowOptionalFields(value: unknown): WeakMap<object, ReadonlySet<str
   if (!value || typeof value !== "object" || !("workflows" in value) || !Array.isArray(value.workflows)) return fields;
   const add = (object: unknown, keys: string[]) => { if (object && typeof object === "object") fields.set(object, new Set(keys)); };
   for (const workflow of value.workflows as ContractProject["workflows"]) {
-    add(workflow, workflow.executionVersion === 2 ? ["nodes", "edges", "status", "inputs", "outputs", "limits"] : ["nodes", "edges", "status", "executionVersion"]);
-    if (workflow.executionVersion === 2) {
-      add(workflow.limits, ["maxConcurrency", "timeoutMs"]);
-      for (const definition of Object.values(workflow.inputs ?? {})) add(definition, ["default"]);
-    }
+    add(workflow, ["nodes", "edges", "status", "inputs", "outputs", "limits"]);
+    add(workflow.limits, ["maxConcurrency", "timeoutMs"]);
+    for (const definition of Object.values(workflow.inputs ?? {})) add(definition, ["default"]);
     for (const node of workflow.nodes ?? []) {
       add(node, ["label", "position", ...(node.kind === "request" || node.kind === "noop" ? ["apiId", "caseId"] : []),
-        ...(workflow.executionVersion === 2 ? ["policy"] : []), ...(node.kind === "subflow" || node.kind === "loop" ? ["inputs", "outputs"] : []),
+        "policy", ...(node.kind === "subflow" || node.kind === "loop" ? ["inputs", "outputs"] : []),
         ...(node.kind === "loop" ? ["count", "while", "until", "maxIterations"] : [])]);
       if (node.kind === "parallel") for (const branch of node.branches) add(branch, ["inputs", "outputs"]);
       if ("policy" in node) {
@@ -125,7 +123,7 @@ function workflowOptionalFields(value: unknown): WeakMap<object, ReadonlySet<str
         if (node.kind === "request") add(node.policy?.retry, ["maxAttempts", "retryOn", "delayMs", "backoff", "allowRepeatSideEffects"]);
       }
     }
-    for (const edge of workflow.edges ?? []) add(edge, workflow.executionVersion === 2 ? ["port"] : ["condition"]);
+    for (const edge of workflow.edges ?? []) add(edge, ["port"]);
   }
   return fields;
 }
@@ -151,7 +149,6 @@ function isFormalOptionalProjectField(parent: Record<string, unknown>, key: stri
   if (parent.formatVersion === 1 && Array.isArray(parent.columns) && key === "description") return true;
   if (parent.kind === "query" && ["collectionIds", "caseTags"].includes(key)) return true;
   if ((kind === "request" || kind === "noop") && ["apiId", "caseId", "label", "position"].includes(key)) return true;
-  if (Object.hasOwn(parent, "from") && Object.hasOwn(parent, "to") && key === "condition") return true;
   if (Array.isArray(parent.assertions) && Object.hasOwn(parent, "parameters")
     && ["dataDriver", "requestOverride", "requestSettingsOverride", "tags", "extractors"].includes(key)) return true;
   if (Array.isArray(parent.trustedOrigins) && Array.isArray(parent.deniedOrigins)

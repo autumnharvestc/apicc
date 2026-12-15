@@ -205,11 +205,11 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       if (readOnly()) throw new Error("online-project-read-only");
       const root = editorRoot();
       if (!sameProjectSaveValue(input.locator, locator())) throw new Error("online-session-changed");
-      const signature = JSON.stringify([input.name, input.executionVersion]);
+      const signature = input.name;
       const prior = workflowReceipts.get(root);
       if (prior?.signature === signature) { workflowReceipts.delete(root); return clone(prior.workflow); }
       const workflow = WorkflowSchema.parse({ id: crypto.randomUUID(), name: input.name, status: "draft",
-        ...(input.executionVersion === 2 ? { executionVersion: 2, inputs: {}, outputs: {} } : {}), nodes: [], edges: [] });
+        executionVersion: 2, nodes: [], edges: [] });
       const saved = await execution.saveAssetEdit({ kind: "workflow-create", workflow }, confirmed(), "workflow-create", workflow.name,
         () => workflowReceipts.set(root, { signature, workflow }));
       if (!saved) throw new Error("online-save-feedback");

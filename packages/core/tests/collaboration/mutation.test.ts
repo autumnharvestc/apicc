@@ -6,25 +6,12 @@ import { documentProject } from "./fixtures.js";
 const files = (project: ReturnType<typeof documentProject>) => encodeContractProjectFiles(project).files;
 describe("script-sensitive mutation of fixed decoded assets", () => {
   // Break caught: looking only at current API scripts misses inherited or deleted script-bearing material.
-  it.each(["collection", "ancestor-folder", "case", "legacy-condition", "subflow-condition", "deleted-ancestor"])("finds actual %s script changes", async (kind) => {
+  it.each(["collection", "ancestor-folder", "case", "deleted-ancestor"])("finds actual %s script changes", async (kind) => {
     const before = documentProject(); const after = structuredClone(before);
     const folder = after.collections[0]!.folders[0]!.folders[0]!;
     if (kind === "collection") after.collections[0]!.preOperations.push({ id: "module-script", type: "script", content: "pm.test('new',()=>true)" });
     if (kind === "ancestor-folder") folder.preOperations[0]!.content += "\npm.test('new',()=>true)";
     if (kind === "case") folder.apis[0]!.cases[0]!.postOperations.push({ id: "new-case-hook", type: "script", content: "pm.test('new',()=>true)" });
-    if (kind === "legacy-condition") {
-      before.workflows[0]!.edges.push({ id: "edge", from: "a", to: "b", condition: "true" });
-      after.workflows[0]!.edges.push({ id: "edge", from: "a", to: "b", condition: "false" });
-    }
-    if (kind === "subflow-condition") {
-      before.workflows = [{ id: "root", name: "root", status: "enabled", executionVersion: 2,
-        nodes: [{ id: "call", kind: "subflow", workflowId: "child", inputs: {}, outputs: {} }], edges: [], inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 } },
-        { id: "child", name: "child", status: "enabled", nodes: [{ id: "a", kind: "noop" }, { id: "b", kind: "noop" }], edges: [{ id: "child-js", from: "a", to: "b", condition: "true" }] }];
-      after.workflows = structuredClone(before.workflows);
-      const child = after.workflows[1]!;
-      if (child.executionVersion === 2) throw new Error("legacy child fixture required");
-      child.edges[0]!.condition = "false";
-    }
     if (kind === "deleted-ancestor") after.collections[0]!.folders = [];
     const beforeFiles = files(before); const afterFiles = files(after);
     for (const snapshot of [beforeFiles, afterFiles]) {
@@ -47,7 +34,7 @@ describe("script-sensitive mutation of fixed decoded assets", () => {
     const before = documentProject();
     before.workflows = [{ id: "root", name: "root", status: "enabled", executionVersion: 2,
       nodes: [{ id: "call", kind: "subflow", workflowId: "child-a", inputs: {}, outputs: {} }], edges: [], inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 } },
-      ...["child-a", "child-b"].map((id) => ({ id, name: id, status: "enabled" as const, nodes: [{ id: "a", kind: "noop" as const }, { id: "b", kind: "noop" as const }], edges: [{ id: "condition", from: "a", to: "b", condition: "true" }] }))];
+      ...["child-a", "child-b"].map((id) => ({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id, name: id, status: "enabled" as const, nodes: [{ id: "a", kind: "noop" as const }, { id: "b", kind: "noop" as const }], edges: [{ id: "condition", from: "a", to: "b" }] }))];
     const after = structuredClone(before); const node = after.workflows[0]!.nodes[0]!;
     if (node.kind !== "subflow") throw new Error("subflow fixture required");
     node.workflowId = "child-b";

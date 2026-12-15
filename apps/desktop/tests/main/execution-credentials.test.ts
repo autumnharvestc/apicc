@@ -144,13 +144,13 @@ describe("desktop execution credential wiring", () => {
     try {
       const workspace = session.workspace!; const project = projectOne(workspace); const asset = findApi(project, IDS.deepApi)!;
       const childId = uuid(94); const parentId = uuid(95);
-      project.workflows.push({ id: childId, name: "child", status: "enabled", nodes: [{ id: "request", kind: "request", apiId: IDS.deepApi, caseId: asset.cases[0]!.id }], edges: [] });
+      project.workflows.push({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: childId, name: "child", status: "enabled", nodes: [{ id: "request", kind: "request", apiId: IDS.deepApi, caseId: asset.cases[0]!.id }], edges: [] });
       project.workflows.push(Core.WorkflowSchema.parse({ id: parentId, name: "parent", status: "enabled", executionVersion: 2, nodes: [{ id: "twice", kind: "loop", workflowId: childId, count: 2, inputs: {}, outputs: {} }], edges: [] }));
       const written = await fileStorage.save(temp.path, Core.ContractWorkspaceSchema.parse(workspace), { expectedRevision: session.revision!, deletions: [] });
       await session.refreshFromDisk({ root: session.root!, workspaceId: workspace.id, observedRevision: written.revision });
       const deps = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "", credentials: { secretStore: secretStore.store, networkPrivateRoot } });
       const locator = { workspaceId: LOCATOR.workspaceId, groupId: LOCATOR.groupId, projectId: LOCATOR.projectId, workflowId: parentId };
-      const ordinary = await deps.handle(IpcChannel.WfRun, null, { locator, envName: "dev", strict: true }) as Core.WorkflowRunResult;
+      const ordinary = await deps.handle(IpcChannel.WfRun, null, { locator, envName: "dev" }) as Core.WorkflowRunResult;
       expect(ordinary.verdict).toBe("passed");
       expect(secretStore.calls.filter((call) => call.method === "resolve")).toHaveLength(1);
       const testing = createTestingController(session, async () => createDefaultRegistry(), credentials, { render: false, persist: (_path, value) => ({ value }) });
@@ -171,7 +171,7 @@ describe("desktop execution credential wiring", () => {
       asset.cases[0]!.assertions = [{ id: "failure", target: "status", op: "eq", expected: "500" }];
       const datasetId = uuid(90); const entryId = uuid(91); const workflowId = "original-dependent-workflow";
       project.datasets = [{ formatVersion: 1, id: datasetId, name: "rows", columns: ["value"], rows: [{ value: "one" }, { value: "two" }] }];
-      project.workflows.push({ id: workflowId, name: "original workflow", status: "enabled", nodes: [{ id: "node", kind: "request", apiId: IDS.deepApi, caseId: asset.cases[0]!.id }], edges: [] });
+      project.workflows.push({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: workflowId, name: "original workflow", status: "enabled", nodes: [{ id: "node", kind: "request", apiId: IDS.deepApi, caseId: asset.cases[0]!.id }], edges: [] });
       const written = await fileStorage.save(temp.path, Core.ContractWorkspaceSchema.parse(workspace), { expectedRevision: session.revision!, deletions: [] });
       await session.refreshFromDisk({ root: session.root!, workspaceId: workspace.id, observedRevision: written.revision });
       const context = { root: temp.path, project: { workspaceId: LOCATOR.workspaceId, groupId: LOCATOR.groupId, projectId: LOCATOR.projectId }, revision: session.revision! };
@@ -666,7 +666,7 @@ describe("desktop execution credential wiring", () => {
         saveFile: async () => "",
         credentials: { secretStore: secretStore.store, networkPrivateRoot },
       });
-      const workflowResult = await atCapturedStartup(() => ipc.handle("wf:run", {}, { locator: workflowLocator, envName: environment.name, strict: true }));
+      const workflowResult = await atCapturedStartup(() => ipc.handle("wf:run", {}, { locator: workflowLocator, envName: environment.name }));
       expect(workflowResult.verdict).toBe("passed");
 
       const stress = createStressController(session, {}, credentials);
@@ -1060,7 +1060,7 @@ describe("desktop execution credential wiring", () => {
       saveFile: async () => "",
       credentials: { secretStore: secretStore.store, networkPrivateRoot },
     });
-    const result = await ipc.handle("wf:run", {}, { locator: workflowLocator, envName: "dev", strict: true });
+    const result = await ipc.handle("wf:run", {}, { locator: workflowLocator, envName: "dev" });
 
     expect(result.verdict).toBe("passed");
     expect(result.passed).toBe(1);
@@ -1094,7 +1094,7 @@ describe("desktop execution credential wiring", () => {
         { id: IDS.workflowNode, kind: "request", apiId: IDS.deepApi, caseId: IDS.sharedCase },
         { id: "missing-request", kind: "request", apiId: "missing-api", caseId: "missing-case" },
       ],
-      edges: [],
+      edges: [{ id: "next", from: IDS.workflowNode, to: "missing-request" }],
     });
     await session.setWorkflowStatus(workflowLocator, "published");
     const ipc = createIpcDeps({
@@ -1103,10 +1103,7 @@ describe("desktop execution credential wiring", () => {
       saveFile: async () => "",
       credentials: { secretStore: secretStore.store, networkPrivateRoot },
     });
-    const result = await ipc.handle("wf:run", {}, { locator: workflowLocator, strict: true });
-
-    expect(result.failed).toBe(1);
-    expect(result.skipped).toBe(1);
+    await expect(ipc.handle("wf:run", {}, { locator: workflowLocator })).rejects.toThrow(/request-reference|不存在/);
     expect(received).toHaveLength(0);
     expect(secretStore.calls).toHaveLength(0);
     await temp.dispose();

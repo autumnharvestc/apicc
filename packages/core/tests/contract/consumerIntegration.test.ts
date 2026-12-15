@@ -683,7 +683,7 @@ describe("project snapshot execution consumers", () => {
       { id: "first", kind: "request", apiId: contractExecutionIds.contract, caseId: contractExecutionIds.case },
       { id: "second", kind: "request", apiId: contractExecutionIds.contract, caseId: contractExecutionIds.case },
     ];
-    project.workflows[0]!.edges = [{ id: "first-to-second", from: "first", to: "second", condition: "prev.passed" }];
+    project.workflows[0]!.edges = [{ id: "first-to-second", from: "first", to: "second" }];
     const execution = executionWithReplaceableWrapper(project);
     const registry = createDefaultRegistry();
     const workflowRunner = new WorkflowRunner({ registry, environmentId: contractExecutionIds.environment });

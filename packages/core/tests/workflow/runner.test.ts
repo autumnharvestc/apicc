@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WorkflowRunner as ProjectSnapshotWorkflowRunner, type WorkflowCaseObserver } from "../../src/workflow/runner.js";
-import type { WorkflowV1 as Workflow } from "../../src/workflow/model.js";
+import type { Workflow } from "../../src/workflow/model.js";
 import type { ApiAsset, RequestBody } from "../../src/contract/model.js";
 import type { ContractCollection, ContractFolder, ContractProject } from "../../src/contract/workspace.js";
 import type { Assertion, Environment, KeyValuePair, Operation } from "../../src/domain/common.js";
@@ -247,12 +247,12 @@ describe("v2 parallel execution", () => {
     expect(result.nodeResults[0]!.outcomes).toHaveLength(4);
   });
 
-  it("shares the root cap through nested parallel containers and legacy child requests", async () => {
+  it("shares the root cap through nested parallel containers and nested child requests", async () => {
     const gate = barrier(); const entered = barrier(); let active = 0; let peak = 0; let starts = 0;
     const source = fixture("all"); const asset = source.snapshot.project.collections[0]!.apis[0]!;
-    const legacy = { id: "legacy", name: "legacy", nodes: [{ id: "request", kind: "request", apiId: asset.contract.id, caseId: asset.cases[0]!.id }], edges: [] };
-    const nested = { id: "nested", name: "nested", executionVersion: 2, nodes: [{ id: "nested-p", kind: "parallel", join: "all", branches: [branch("v2", "v2"), branch("legacy", "legacy", "legacy")] }], edges: [] };
-    const run = fixture("all", [0, 1].map((id) => ({ id: String(id), workflowId: "nested", inputs: {}, outputs: {} })), [], [legacy, nested]);
+    const nestedLeaf = { executionVersion: 2 as const, id: "nested-leaf", name: "nested-leaf", inputs: { who: { required: true } }, outputs: { value: ref("vars","value") }, nodes: [{ id: "copy", kind: "assign", assignments: { who: ref("inputs","who") } }, { id: "request", kind: "request", apiId: asset.contract.id, caseId: asset.cases[0]!.id }], edges: [{ id:"edge", from:"copy", to:"request" }] };
+    const nested = { id: "nested", name: "nested", executionVersion: 2, nodes: [{ id: "nested-p", kind: "parallel", join: "all", branches: [branch("v2", "v2"), branch("nested-leaf", "nested-leaf", "nested-leaf")] }], edges: [] };
+    const run = fixture("all", [0, 1].map((id) => ({ id: String(id), workflowId: "nested", inputs: {}, outputs: {} })), [], [nestedLeaf, nested]);
     const identities: Array<Parameters<WorkflowCaseObserver>[1]> = [];
     const running = new ProjectSnapshotWorkflowRunner({ registry: registry(async (request) => {
       starts++; active++; peak = Math.max(peak, active); if (active === 2) entered.release();
@@ -265,11 +265,11 @@ describe("v2 parallel execution", () => {
     expect(new Set(identities.map((identity) => identity.nodeVisitId)).size).toBe(4);
   });
 
-  it("keeps root cancellation when a noncooperative legacy child finishes its last request", async () => {
+  it("keeps root cancellation when a noncooperative nested child finishes its last request", async () => {
     const source = fixture("all"); const asset = source.snapshot.project.collections[0]!.apis[0]!;
-    const root = WorkflowSchema.parse({ id: "root", name: "root", executionVersion: 2, nodes: [{ id: "call", kind: "subflow", workflowId: "legacy", inputs: { who: literal("legacy") }, outputs: { value: "value" } }], edges: [] });
-    const legacy = WorkflowSchema.parse({ id: "legacy", name: "legacy", nodes: [{ id: "request", kind: "request", apiId: asset.contract.id, caseId: asset.cases[0]!.id }], edges: [] });
-    const snapshot = createProjectSnapshot({ ...source.snapshot.project, workflows: [root, legacy] } as ContractProject);
+    const root = WorkflowSchema.parse({ id: "root", name: "root", executionVersion: 2, nodes: [{ id: "call", kind: "subflow", workflowId: "nested-leaf", inputs: { who: literal("nested-leaf") }, outputs: { value: "value" } }], edges: [] });
+    const nestedLeaf = WorkflowSchema.parse({ executionVersion: 2, id: "nested-leaf", name: "nested-leaf", inputs: { who: { required: true } }, outputs: { value: ref("vars","value") }, nodes: [{ id: "copy", kind: "assign", assignments: { who: ref("inputs","who") } }, { id: "request", kind: "request", apiId: asset.contract.id, caseId: asset.cases[0]!.id }], edges: [{ id:"edge", from:"copy", to:"request" }] });
+    const snapshot = createProjectSnapshot({ ...source.snapshot.project, workflows: [root, nestedLeaf] } as ContractProject);
     const entered = barrier(); const late = barrier(); const controller = new AbortController();
     const running = new ProjectSnapshotWorkflowRunner({ registry: registry(async () => { entered.release(); await late.promise; return response("late"); }) })
       .run({ ...source, snapshot }, "root", { signal: controller.signal });
@@ -315,8 +315,8 @@ describe("v2 child and loop execution", () => {
     expect(result.verdict).toBe("passed");
     expect(result.nodeResults.map((node) => node.state)).toEqual(["passed", "passed", "passed", "passed"]);
   });
-  it("copies legacy child inputs, exports only its whitelist, and isolates repeated calls and identities", async () => {
-    const child = { id: "child", name: "legacy", nodes: [request], edges: [] };
+  it("copies nested child inputs, exports only its whitelist, and isolates repeated calls and identities", async () => {
+    const child = { executionVersion: 2 as const, id: "child", name: "nested-leaf", inputs: { arg: { required: true } }, outputs: { token: ref("vars", "token") }, nodes: [{ id: "copy", kind: "assign", assignments: { arg: ref("inputs", "arg") } }, request], edges: [{ id: "to-request", from: "copy", to: request.id }] };
     const run = execution([
       { id: "first", kind: "subflow", workflowId: "child", inputs: { arg: literal("one") }, outputs: { token: "first" } },
       { id: "second", kind: "subflow", workflowId: "child", inputs: { arg: literal("two") }, outputs: { token: "second" } },
@@ -336,17 +336,15 @@ describe("v2 child and loop execution", () => {
     expect(childCookies).toEqual([undefined, "child=ready"]);
     expect(result.nodeResults.flatMap((n) => n.outcomes ?? [])).toHaveLength(2);
   });
-  it("rejects missing legacy exports and failed v2 children without publishing outputs", async () => {
-    const missing = execution([{ id: "call", kind: "subflow", workflowId: "child", inputs: { arg: literal("value") }, outputs: { token: "token", missing: "other" } }, { id: "later", kind: "noop" }], { id: "child", name: "legacy", nodes: [request], edges: [] });
+  it("rejects missing undeclared exports and failed v2 children without publishing outputs", async () => {
+    const missing = execution([{ id: "call", kind: "subflow", workflowId: "child", inputs: { arg: literal("value") }, outputs: { token: "token", missing: "other" } }, { id: "later", kind: "noop" }], { executionVersion: 2 as const, id: "child", name: "nested-leaf", inputs: { arg: { required: true } }, outputs: { token: ref("vars", "token") }, nodes: [{ id: "copy", kind: "assign", assignments: { arg: ref("inputs", "arg") } }, request], edges: [{ id: "to-request", from: "copy", to: request.id }] });
     const runner = new ProjectSnapshotWorkflowRunner({ registry: createDefaultRegistry() });
-    const result = await runner.run(missing, "root");
-    expect(result.nodeResults[0]).toMatchObject({ state: "failed", error: expect.stringContaining("missing") });
-    expect(result.nodeResults[1]).toMatchObject({ state: "skipped" });
+    await expect(runner.run(missing, "root")).rejects.toThrow(/output-mapping/);
     const failed = execution([{ id: "call", kind: "subflow", workflowId: "child", inputs: {}, outputs: { token: "token" } }], { id: "child", name: "failed", executionVersion: 2, nodes: [{ id: "bad", kind: "assert", predicate: { op: "eq", left: literal(1), right: literal(2) } }], edges: [], outputs: { token: literal("do not publish") } });
     expect((await runner.run(failed, "root")).verdict).toBe("failed");
   });
   it("pins one definition and prepared file across nested iterations and independent case rows", async () => {
-    const source = execution([{ id: "loop", kind: "loop", workflowId: "child", count: 2, inputs: { arg: literal("data") }, outputs: {} }], { id: "child", name: "child", nodes: [request], edges: [] });
+    const source = execution([{ id: "loop", kind: "loop", workflowId: "child", count: 2, inputs: { arg: literal("data") }, outputs: {} }], { executionVersion: 2 as const, id: "child", name: "child", inputs: { arg: { required: true } }, outputs: { token: ref("vars", "token") }, nodes: [{ id: "copy", kind: "assign", assignments: { arg: ref("inputs", "arg") } }, request], edges: [{ id: "to-request", from: "copy", to: request.id }] });
     const project = structuredClone(source.snapshot.project) as ContractProject;
     const asset = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
     asset.contract.request.path = "/child/{{arg}}/{{value}}";
@@ -372,17 +370,6 @@ describe("v2 child and loop execution", () => {
       expect(new Set(observed.map((v) => JSON.stringify([v.invocationPath, v.nodeVisitId, v.attempt, v.rowIndex]))).size).toBe(4);
       expect(plan.definitionRevision).toBe(snapshot.definitionRevision);
     } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
-  it("preserves actual legacy child rows when the shared root budget expires between its nodes", async () => {
-    const run = execution([{ id: "call", kind: "subflow", workflowId: "child", inputs: {}, outputs: {} }], { id: "child", name: "child", nodes: [request, { id: "later", kind: "noop" }], edges: [{ id: "edge", from: "request", to: "later" }] });
-    let visits = 0;
-    const result = await new ProjectSnapshotWorkflowRunner({ registry: createDefaultRegistry() }).runLegacy(run, "child", {}, {
-      inputs: { arg: "budget" }, identity: createWorkflowInvocation("child"),
-      consumeVisit: () => { if (++visits > 1) throw new Error("Workflow node visit limit exceeded"); }, exportValues: () => { throw new Error("Failed child must not export"); },
-    });
-    expect(result.verdict).toBe("failed");
-    expect(result.nodeResults[0]!.outcomes).toHaveLength(1);
-    expect(result.nodeResults[1]).toMatchObject({ state: "failed", failureKind: "config", error: expect.stringContaining("visit limit") });
   });
   it("runs zero count without requests, stops until immediately, and fails exhausted while", async () => {
     const body = { id: "child", name: "body", executionVersion: 2, inputs: { arg: { required: true } }, outputs: { next: literal("done") }, nodes: [{ id: "copy", kind: "assign", assignments: { arg: ref("inputs", "arg") } }, request], edges: [{ id: "edge", from: "copy", to: "request" }] };
@@ -934,7 +921,7 @@ const resolve: FixtureApiResolver = (apiId) => apis.find((a) => a.id === apiId);
 /** 追加额外接口定义的 resolve（badApi/sitApi 等局部夹具用）。 */
 const resolveWith = (extras: FixtureApi[]): FixtureApiResolver => (apiId) => [...extras, ...apis].find((a) => a.id === apiId);
 const wf = (nodes: Workflow["nodes"], edges: Workflow["edges"]): Workflow =>
-  ({ id: "wf", name: "条件流", status: "enabled", nodes, edges });
+  ({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: "wf", name: "条件流", status: "enabled", nodes, edges });
 
 function stableId(kind: string, value: string): string {
   const hex = createHash("sha256").update(`${kind}:${value}`).digest("hex").slice(0, 32);
@@ -1070,8 +1057,8 @@ function executionFor(
     id: stableId("workflow", workflow.id),
     nodes: workflow.nodes.map((node) => ({
       ...node,
-      ...(node.apiId === undefined ? {} : { apiId: stableId("api", node.apiId) }),
-      ...(node.caseId === undefined ? {} : { caseId: stableId("case", node.caseId) }),
+      ...(!("apiId" in node) || node.apiId === undefined ? {} : { apiId: stableId("api", node.apiId) }),
+      ...(!("caseId" in node) || node.caseId === undefined ? {} : { caseId: stableId("case", node.caseId) }),
     })),
   };
   const environments = sourceProject.environments.map((environment) => {
@@ -1110,7 +1097,6 @@ interface WorkflowFixtureRunnerOptions {
   resolve?: FixtureApiResolver;
   envName?: string;
   failFast?: boolean;
-  strict?: boolean;
 }
 class WorkflowRunner {
   private readonly production: ProjectSnapshotWorkflowRunner;
@@ -1119,7 +1105,6 @@ class WorkflowRunner {
       registry: options.registry,
       ...(options.envName === undefined ? {} : { environmentId: options.envName }),
       ...(options.failFast === undefined ? {} : { failFast: options.failFast }),
-      ...(options.strict === undefined ? {} : { strict: options.strict }),
     });
   }
   async run(workflow: Workflow, context: { project?: FixtureProject; workspace?: typeof ws; observeCaseExecution?: WorkflowCaseObserver } = {}) {
@@ -1143,11 +1128,11 @@ class WorkflowRunner {
 }
 
 describe("WorkflowRunner", () => {
-  it("keeps a stopped v1 root aborted after real drain without changing its late successful row", async () => {
-    const asset = fixtureApiAsset(apiOf("v1-stop", "https://example.com/stop"));
-    const workflowId = "v1-stop";
-    const execution = v2Execution({ id: workflowId, name: "v1 stop", status: "enabled", nodes: [{ id: "request", kind: "request", apiId: asset.contract.id, caseId: asset.cases[0]!.id }], edges: [] },
-      [{ id: stableId("collection", "v1-stop"), name: "stop", variables: {}, apis: [asset], folders: [], preOperations: [], postOperations: [] }]);
+  it("keeps a stopped root aborted after real drain without changing its late successful row", async () => {
+    const asset = fixtureApiAsset(apiOf("workflow-stop", "https://example.com/stop"));
+    const workflowId = "workflow-stop";
+    const execution = v2Execution({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: workflowId, name: "workflow stop", status: "enabled", nodes: [{ id: "request", kind: "request", apiId: asset.contract.id, caseId: asset.cases[0]!.id }], edges: [] },
+      [{ id: stableId("collection", "workflow-stop"), name: "stop", variables: {}, apis: [asset], folders: [], preOperations: [], postOperations: [] }]);
     const selected = createDefaultRegistry();
     const controller = new AbortController();
     let entered!: () => void; let release!: () => void; let active = 0; let sends = 0; let sealed = false;
@@ -1164,13 +1149,13 @@ describe("WorkflowRunner", () => {
       expect(sealed).toBe(false); expect(active).toBe(1);
       release(); const result = await running;
       expect(active).toBe(0); expect(sends).toBe(1);
-      expect(result.verdict).toBe("aborted"); expect(result.reportingMode).toBeUndefined(); expect(result.invocationId).toBeUndefined();
+    expect(result.verdict).toBe("aborted"); expect(result.reportingMode).toBe("workflow-invocation-v2"); expect(result.invocationId).toBeTruthy();
       expect(result.nodeResults[0]).toMatchObject({ state: "failed", failureKind: "aborted" });
       const report = workflowToRunResult(result);
       expect(report).toMatchObject({ total: 1, passed: 1, failed: 0, workflow: { verdict: "aborted" } });
       expect(report.cases).toHaveLength(1); expect(report.cases[0]).toMatchObject({ passed: true });
       expect(report.cases[0]!.failureKind).toBeUndefined();
-      expect(reportingUnits(report).diagnostics).toMatchObject([{ entryId: "request", failureKind: "aborted" }]);
+    expect(report.workflowUnits?.[0]?.verdict).toBe("aborted");
       const beforeStart = await runner.run(execution, workflowId, { signal: controller.signal });
       expect(beforeStart.verdict).toBe("aborted"); expect(workflowToRunResult(beforeStart).cases).toEqual([]); expect(sends).toBe(1);
     } finally { release(); await running; }
@@ -1186,387 +1171,6 @@ describe("WorkflowRunner", () => {
     expect(r.nodeResults.map((n) => n.nodeId)).toEqual(["n1", "n2"]);
     expect(r.total).toBe(2);
     expect(r.passed).toBe(2);
-  });
-
-  it("条件边：条件为假时下游 skipped 且级联", async () => {
-    const nodes = [
-      { id: "n1", kind: "request" as const, apiId: "a1", caseId: "case-a1", label: "one" },
-      { id: "n2", kind: "request" as const, apiId: "a2", caseId: "case-a2", label: "two" },
-      { id: "n3", kind: "request" as const, apiId: "a3", caseId: "case-a3", label: "three" },
-    ];
-    const edges = [
-      { id: "e1", from: "n1", to: "n2", condition: "prev.passed" },
-      { id: "e2", from: "n2", to: "n3", condition: "false" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", failFast: false })
-      .run(wf(nodes, edges), { project, workspace: ws });
-    expect(r.nodeResults.map((n) => n.state)).toEqual(["passed", "passed", "skipped"]);
-    expect(r.nodeResults.find((n) => n.nodeId === "n3")?.skipReason).toBe("condition-pruned");
-    expect(r.verdict).toBe("passed");
-    expect(r.skipped).toBe(1);
-  });
-
-  it("strict 默认在发送请求前拒绝缺失引用，即使缺失节点被假条件遮住", async () => {
-    seenPaths.length = 0;
-    const nodes = [
-      { id: "n1", kind: "request" as const, apiId: "a1", caseId: "case-a1" },
-      { id: "missing", kind: "request" as const, apiId: "ghost", caseId: "ghost-case" },
-      { id: "n3", kind: "request" as const, apiId: "a2", caseId: "case-a2" },
-    ];
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", failFast: false })
-      .run(wf(nodes, [
-        { id: "e1", from: "n1", to: "missing", condition: "false" },
-        { id: "e2", from: "missing", to: "n3" },
-      ]), { project, workspace: ws });
-    expect(result.verdict).toBe("failed");
-    expect(result.nodeResults.find((n) => n.nodeId === "missing")?.state).toBe("failed");
-    expect(result.nodeResults.find((n) => n.nodeId === "missing")?.failureKind).toBe("config");
-    expect(result.nodeResults.find((n) => n.nodeId === "n1")?.state).toBe("skipped");
-    expect(seenPaths).toEqual([]);
-  });
-
-  it("条件求值错误使源节点失败且不会伪装成剪枝", async () => {
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", failFast: false })
-      .run(wf([
-        { id: "n1", kind: "request" as const, apiId: "a1", caseId: "case-a1" },
-        { id: "n2", kind: "request" as const, apiId: "a2", caseId: "case-a2" },
-      ], [{ id: "bad-edge", from: "n1", to: "n2", condition: "prev.missing.deep" }]), { project, workspace: ws });
-    const source = result.nodeResults.find((n) => n.nodeId === "n1");
-    expect(result.verdict).toBe("failed");
-    expect(source?.state).toBe("failed");
-    expect(source?.failureKind).toBe("script");
-    expect(source?.error).toContain("bad-edge");
-    expect(result.nodeResults.find((n) => n.nodeId === "n2")?.skipReason).toBe("upstream-failed");
-  });
-
-  it("strict=false 缺引用为 failed/config，其他独立节点仍继续且整体失败", async () => {
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", failFast: false, strict: false })
-      .run(wf([
-        { id: "missing", kind: "request" as const, apiId: "ghost", caseId: "ghost-case" },
-        { id: "independent", kind: "request" as const, apiId: "a1", caseId: "case-a1" },
-      ], []), { project, workspace: ws });
-    expect(result.nodeResults.find((n) => n.nodeId === "missing")?.state).toBe("failed");
-    expect(result.nodeResults.find((n) => n.nodeId === "missing")?.failureKind).toBe("config");
-    expect(result.nodeResults.find((n) => n.nodeId === "independent")?.state).toBe("passed");
-    expect(result.verdict).toBe("failed");
-    expect(result.warnings.some((warning) => /不存在/.test(warning))).toBe(true);
-  });
-
-  it("strict=false/failFast=true：已触达缺失根节点阻断 HTTP 并标记独立节点 fail-fast", async () => {
-    seenPaths.length = 0;
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", strict: false, failFast: true })
-      .run(wf([
-        { id: "missing-root", kind: "request" as const, apiId: "ghost", caseId: "ghost-case" },
-        { id: "independent", kind: "request" as const, apiId: "a1", caseId: "case-a1" },
-      ], []), { project, workspace: ws });
-    expect(result.nodeResults.find((n) => n.nodeId === "missing-root")).toMatchObject({ state: "failed", failureKind: "config" });
-    expect(result.nodeResults.find((n) => n.nodeId === "independent")).toMatchObject({ state: "skipped", skipReason: "fail-fast" });
-    expect(seenPaths).toHaveLength(0);
-    expect(result.total).toBe(2);
-    expect(new Set(result.nodeResults.map((node) => node.nodeId)).size).toBe(result.total);
-    expect(result.passed).toBe(0);
-    expect(result.failed).toBe(1);
-    expect(result.skipped).toBe(1);
-    expect(result.verdict).toBe("failed");
-    const adapted = workflowToRunResult(result);
-    expect(adapted.cases).toEqual([]);
-    expect(adapted).toMatchObject({ total: 0, passed: 0, failed: 0, skipped: 0 });
-    expect(adapted.workflow).toMatchObject({ total: 2, passed: 0, failed: 1, skipped: 1, verdict: "failed" });
-    expect(adapted.workflow!.entries).toMatchObject([
-      { entryId: "missing-root", status: "failed", failureKind: "config", error: expect.stringMatching(/不存在/) },
-      { entryId: "independent", status: "skipped", skipReason: "fail-fast" },
-    ]);
-    expect(reportingUnits(adapted).summary).toEqual({ total: 1, passed: 0, failed: 1, skipped: 0, entryDiagnostics: 1 });
-  });
-
-  it("strict=false/failFast=true：活动边上的非根缺失节点同样阻断 HTTP", async () => {
-    seenPaths.length = 0;
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", strict: false, failFast: true })
-      .run(wf([
-        { id: "root", kind: "noop" as const },
-        { id: "missing-child", kind: "request" as const, apiId: "ghost", caseId: "ghost-case" },
-        { id: "downstream", kind: "request" as const, apiId: "a1", caseId: "case-a1" },
-      ], [
-        { id: "active", from: "root", to: "missing-child" },
-        { id: "after-missing", from: "missing-child", to: "downstream" },
-      ]), { project, workspace: ws });
-    expect(result.nodeResults.find((n) => n.nodeId === "root")?.state).toBe("noop");
-    expect(result.nodeResults.find((n) => n.nodeId === "missing-child")).toMatchObject({ state: "failed", failureKind: "config" });
-    expect(result.nodeResults.find((n) => n.nodeId === "downstream")).toMatchObject({ state: "skipped", skipReason: "upstream-failed" });
-    expect(seenPaths).toHaveLength(0);
-  });
-
-  it("strict=false/failFast=false：缺失根到两层下游传播 upstream-failed，独立请求执行一次", async () => {
-    seenPaths.length = 0;
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", strict: false, failFast: false })
-      .run(wf([
-        { id: "missing-root", kind: "request" as const, apiId: "ghost", caseId: "ghost-case" },
-        { id: "child", kind: "noop" as const },
-        { id: "grandchild", kind: "noop" as const },
-        { id: "independent", kind: "request" as const, apiId: "a1", caseId: "case-a1" },
-      ], [
-        { id: "e1", from: "missing-root", to: "child" },
-        { id: "e2", from: "child", to: "grandchild" },
-      ]), { project, workspace: ws });
-    expect(result.nodeResults.find((n) => n.nodeId === "missing-root")).toMatchObject({ state: "failed", failureKind: "config" });
-    expect(result.nodeResults.find((n) => n.nodeId === "child")).toMatchObject({ state: "skipped", skipReason: "upstream-failed" });
-    expect(result.nodeResults.find((n) => n.nodeId === "grandchild")).toMatchObject({ state: "skipped", skipReason: "upstream-failed" });
-    expect(result.nodeResults.find((n) => n.nodeId === "independent")?.state).toBe("passed");
-    expect(seenPaths).toEqual(["/one"]);
-    expect(result.total).toBe(4);
-    expect(result.passed).toBe(1);
-    expect(result.failed).toBe(1);
-    expect(result.skipped).toBe(2);
-    expect(result.verdict).toBe("failed");
-    expect(result.warnings.filter((warning) => /不存在/.test(warning))).toHaveLength(1);
-    expect(new Set(result.nodeResults.map((node) => node.nodeId)).size).toBe(result.total);
-    const adapted = workflowToRunResult(result);
-    expect(adapted.cases.map((c) => c.nodeId)).toEqual(["independent"]);
-    expect(adapted.workflow).toMatchObject({ total: 4, passed: 1, failed: 1, skipped: 2, verdict: "failed" });
-    expect(adapted.workflow!.entries.find(entry => entry.entryId === "missing-root")).toMatchObject({ status: "failed", failureKind: "config", error: expect.stringMatching(/不存在/) });
-    expect(adapted.workflow!.entries.filter(entry => entry.entryId === "child" || entry.entryId === "grandchild")).toMatchObject([
-      { status: "skipped", skipReason: "upstream-failed" },
-      { status: "skipped", skipReason: "upstream-failed" },
-    ]);
-    expect(adapted).toMatchObject({ total: 1, passed: 1, failed: 0, skipped: 0 });
-    expect(reportingUnits(adapted).summary).toEqual({ total: 2, passed: 1, failed: 1, skipped: 0, entryDiagnostics: 1 });
-  });
-
-  it("strict=false/failFast=true：假边后的 API/用例缺失可报告但不阻断独立 HTTP", async () => {
-    seenPaths.length = 0;
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", strict: false, failFast: true })
-      .run(wf([
-        { id: "root", kind: "noop" as const },
-        { id: "hidden-api", kind: "request" as const, apiId: "ghost", caseId: "ghost-case" },
-        { id: "hidden-case", kind: "request" as const, apiId: "a1", caseId: "ghost-case" },
-        { id: "independent", kind: "request" as const, apiId: "a2", caseId: "case-a2" },
-      ], [
-        { id: "hide-api", from: "root", to: "hidden-api", condition: "false" },
-        { id: "hide-case", from: "root", to: "hidden-case", condition: "false" },
-      ]), { project, workspace: ws });
-    expect(result.nodeResults.filter((n) => n.nodeId === "hidden-api" || n.nodeId === "hidden-case")).toMatchObject([
-      { state: "failed", failureKind: "config" },
-      { state: "failed", failureKind: "config" },
-    ]);
-    expect(result.nodeResults.find((n) => n.nodeId === "independent")?.state).toBe("passed");
-    expect(seenPaths).toEqual(["/two"]);
-    expect(result.failed).toBe(2);
-    expect(result.passed).toBe(2);
-    expect(result.skipped).toBe(0);
-    expect(result.verdict).toBe("failed");
-    expect(result.warnings.filter((warning) => /不存在/.test(warning))).toHaveLength(2);
-    const adapted = workflowToRunResult(result);
-    expect(adapted.cases.map(c => c.nodeId)).toEqual(["independent"]);
-    expect(adapted).toMatchObject({ total: 1, passed: 1, failed: 0, skipped: 0 });
-    expect(adapted.workflow).toMatchObject({ total: 4, passed: 2, failed: 2, skipped: 0, verdict: "failed" });
-    expect(reportingUnits(adapted).diagnostics).toMatchObject([
-      { entryId: "hidden-api", failureKind: "config", error: expect.stringMatching(/不存在/) },
-      { entryId: "hidden-case", failureKind: "config", error: expect.stringMatching(/不存在/) },
-    ]);
-    expect(reportingUnits(adapted).summary).toEqual({ total: 3, passed: 1, failed: 2, skipped: 0, entryDiagnostics: 2 });
-  });
-
-  // Catch the dequeue path replacing a queued config failure after a later edge fails its source.
-  it.each([
-    ["API", "ghost"],
-    ["case", "a1"],
-  ])("先入队再被条件错误阻断的缺失 %s 保留 config 事实和独立诊断", async (_kind, apiId) => {
-    seenPaths.length = 0;
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", strict: false, failFast: false })
-      .run(wf([
-        { id: "grandchild", kind: "request", apiId: "a3", caseId: "case-a3" },
-        { id: "child", kind: "noop" },
-        { id: "missing", kind: "request", apiId, caseId: "ghost-case" },
-        { id: "sink", kind: "noop" },
-        { id: "root", kind: "noop" },
-      ], [
-        { id: "enqueue", from: "root", to: "missing" },
-        { id: "error", from: "root", to: "sink", condition: "unknownSymbol" },
-        { id: "child-edge", from: "missing", to: "child" },
-        { id: "grandchild-edge", from: "child", to: "grandchild" },
-      ]), { project, workspace: ws });
-    expect(result.nodeResults.find((n) => n.nodeId === "root")).toMatchObject({ state: "failed", failureKind: "script" });
-    const missing = result.nodeResults.find((n) => n.nodeId === "missing");
-    expect(missing).toMatchObject({ state: "failed", failureKind: "config", outcomes: [], error: expect.stringMatching(/不存在/) });
-    expect(missing?.skipReason).toBeUndefined();
-    for (const nodeId of ["sink", "child", "grandchild"]) {
-      expect(result.nodeResults.find((n) => n.nodeId === nodeId)).toMatchObject({ state: "skipped", skipReason: "upstream-failed" });
-    }
-    expect(seenPaths).toEqual([]);
-    expect(result).toMatchObject({ total: 5, passed: 0, failed: 2, skipped: 3, verdict: "failed" });
-    expect(new Set(result.nodeResults.map((n) => n.nodeId)).size).toBe(5);
-    expect(result.warnings.filter((warning) => /不存在/.test(warning))).toHaveLength(1);
-    expect(result.warnings.filter((warning) => /条件求值失败/.test(warning))).toHaveLength(1);
-    expect(result.warnings).toHaveLength(2);
-    const adapted = workflowToRunResult(result);
-    expect(adapted).toMatchObject({ total: 0, passed: 0, failed: 0, skipped: 0, cases: [] });
-    expect(adapted.workflow).toMatchObject({ total: 5, passed: 0, failed: 2, skipped: 3, verdict: "failed" });
-    expect(adapted.workflow!.entries.filter(entry => entry.status === "skipped")).toHaveLength(3);
-    expect(reportingUnits(adapted).diagnostics).toEqual(expect.arrayContaining([
-      expect.objectContaining({ entryId: "missing", failureKind: "config", error: expect.stringMatching(/不存在/) }),
-      expect.objectContaining({ entryId: "root", failureKind: "script", error: expect.stringMatching(/条件求值失败/) }),
-    ]));
-    expect(reportingUnits(adapted).summary).toEqual({ total: 2, passed: 0, failed: 2, skipped: 0, entryDiagnostics: 2 });
-    expect(new Set(adapted.workflow!.entries.map(entry => entry.entryId)).size).toBe(5);
-  });
-
-  // Catch late materialization leaving hidden config descendants unreachable, or stopping independent work.
-  it.each([
-    { kind: "API", apiId: "ghost", failFast: false },
-    { kind: "case", apiId: "a1", failFast: false },
-    { kind: "API", apiId: "ghost", failFast: true },
-    { kind: "case", apiId: "a1", failFast: true },
-  ])("假边隐藏缺失 $kind 的逆序两层下游有失败来源，failFast=$failFast", async ({ apiId, failFast }) => {
-    seenPaths.length = 0;
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", strict: false, failFast })
-      .run(wf([
-        { id: "grandchild", kind: "request", apiId: "a3", caseId: "case-a3" },
-        { id: "child", kind: "noop" },
-        { id: "missing", kind: "request", apiId, caseId: "ghost-case" },
-        { id: "root", kind: "noop" },
-        { id: "independent", kind: "request", apiId: "a2", caseId: "case-a2" },
-      ], [
-        { id: "hide", from: "root", to: "missing", condition: "false" },
-        { id: "child-edge", from: "missing", to: "child" },
-        { id: "also-pruned", from: "root", to: "child", condition: "false" },
-        { id: "grandchild-edge", from: "child", to: "grandchild" },
-      ]), { project, workspace: ws });
-    expect(result.nodeResults.find((n) => n.nodeId === "missing")).toMatchObject({ state: "failed", failureKind: "config", outcomes: [], error: expect.stringMatching(/不存在/) });
-    for (const nodeId of ["child", "grandchild"]) {
-      expect(result.nodeResults.find((n) => n.nodeId === nodeId)).toMatchObject({ state: "skipped", skipReason: "upstream-failed" });
-    }
-    expect(result.nodeResults.find((n) => n.nodeId === "independent")?.state).toBe("passed");
-    expect(seenPaths).toEqual(["/two"]);
-    expect(result).toMatchObject({ total: 5, passed: 2, failed: 1, skipped: 2, verdict: "failed" });
-    expect(new Set(result.nodeResults.map((n) => n.nodeId)).size).toBe(5);
-    expect(result.warnings.filter((warning) => /不存在/.test(warning))).toHaveLength(1);
-    expect(result.warnings.filter((warning) => /孤立节点/.test(warning))).toHaveLength(1);
-    expect(result.warnings).toHaveLength(2);
-    const adapted = workflowToRunResult(result);
-    expect(adapted).toMatchObject({ total: 1, passed: 1, failed: 0, skipped: 0 });
-    expect(adapted.cases.map(c => c.nodeId)).toEqual(["independent"]);
-    expect(adapted.workflow).toMatchObject({ total: 5, passed: 2, failed: 1, skipped: 2, verdict: "failed" });
-    expect(adapted.workflow!.entries.filter(entry => entry.status === "skipped")).toMatchObject([
-      { entryId: "grandchild", skipReason: "upstream-failed" }, { entryId: "child", skipReason: "upstream-failed" },
-    ]);
-    expect(reportingUnits(adapted).diagnostics).toMatchObject([{ entryId: "missing", failureKind: "config", error: expect.stringMatching(/不存在/) }]);
-    expect(reportingUnits(adapted).summary).toEqual({ total: 2, passed: 1, failed: 1, skipped: 0, entryDiagnostics: 1 });
-    expect(new Set(adapted.workflow!.entries.map(entry => entry.entryId)).size).toBe(5);
-  });
-
-  // A hidden config diagnostic must not settle an unresolved valid alternate path.
-  it("隐藏缺失节点的 OR 汇入仍等待有效替代路径并只执行一次", async () => {
-    seenPaths.length = 0;
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", strict: false, failFast: true })
-      .run(wf([
-        { id: "join", kind: "request", apiId: "a3", caseId: "case-a3" },
-        { id: "missing", kind: "request", apiId: "ghost", caseId: "ghost-case" },
-        { id: "alternate", kind: "request", apiId: "a2", caseId: "case-a2" },
-        { id: "root", kind: "noop" },
-      ], [
-        { id: "hide", from: "root", to: "missing", condition: "false" },
-        { id: "alternate-edge", from: "root", to: "alternate" },
-        { id: "invalid-join", from: "missing", to: "join" },
-        { id: "valid-join", from: "alternate", to: "join" },
-      ]), { project, workspace: ws });
-    expect(seenPaths).toEqual(["/two", "/three"]);
-    expect(result.nodeResults.find((n) => n.nodeId === "missing")).toMatchObject({ state: "failed", failureKind: "config" });
-    expect(result.nodeResults.filter((n) => n.nodeId === "join")).toMatchObject([{ state: "passed" }]);
-    expect(result).toMatchObject({ total: 4, passed: 3, failed: 1, skipped: 0, verdict: "failed" });
-    const adapted = workflowToRunResult(result);
-    expect(adapted).toMatchObject({ total: 2, passed: 2, failed: 0, skipped: 0 });
-    expect(adapted.cases.map(c => c.nodeId).sort()).toEqual(["alternate", "join"]);
-    expect(adapted.workflow).toMatchObject({ total: 4, passed: 3, failed: 1, skipped: 0, verdict: "failed" });
-    expect(new Set(adapted.workflow!.entries.map(entry => entry.entryId)).size).toBe(4);
-    expect(reportingUnits(adapted).diagnostics).toMatchObject([{ entryId: "missing", failureKind: "config", error: expect.stringMatching(/不存在/) }]);
-    expect(reportingUnits(adapted).summary).toEqual({ total: 3, passed: 2, failed: 1, skipped: 0, entryDiagnostics: 1 });
-  });
-
-  it("strict=false 隐藏在条件剪枝和上游失败后的缺失引用仍保持 failed/config", async () => {
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([badApi]), envName: "dev", failFast: false, strict: false })
-      .run(wf([
-        { id: "root", kind: "noop" as const },
-        { id: "pruned-missing", kind: "request" as const, apiId: "ghost", caseId: "ghost-case" },
-        { id: "bad", kind: "request" as const, apiId: "abad", caseId: "case-abad" },
-        { id: "blocked-missing-case", kind: "request" as const, apiId: "a1", caseId: "ghost-case" },
-        { id: "independent", kind: "request" as const, apiId: "a2", caseId: "case-a2" },
-      ], [
-        { id: "prune", from: "root", to: "pruned-missing", condition: "false" },
-        { id: "block", from: "bad", to: "blocked-missing-case" },
-      ]), { project, workspace: ws });
-    expect(result.nodeResults.find((n) => n.nodeId === "pruned-missing")).toMatchObject({ state: "failed", failureKind: "config" });
-    expect(result.nodeResults.find((n) => n.nodeId === "blocked-missing-case")).toMatchObject({ state: "failed", failureKind: "config" });
-    expect(result.nodeResults.find((n) => n.nodeId === "independent")?.state).toBe("passed");
-    expect(result.verdict).toBe("failed");
-    expect(result.failed).toBe(3);
-    expect(result.warnings.filter((warning) => /不存在/.test(warning))).toHaveLength(2);
-  });
-
-  it("条件环境是每条边独立的冻结快照，写入不能改变后续边或项目环境", async () => {
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", failFast: false })
-      .run(wf([
-        { id: "root", kind: "noop" as const },
-        { id: "writer", kind: "noop" as const },
-        { id: "reader", kind: "noop" as const },
-      ], [
-        { id: "write", from: "root", to: "writer", condition: "(env.baseUrl = 'changed', true)" },
-        { id: "read", from: "root", to: "reader", condition: "env.baseUrl === '" + baseUrl + "'" },
-      ]), { project, workspace: ws });
-    expect(result.nodeResults.find((n) => n.nodeId === "writer")?.state).toBe("noop");
-    expect(result.nodeResults.find((n) => n.nodeId === "reader")?.state).toBe("noop");
-    expect(project.environments[0]!.variables.baseUrl).toBe(baseUrl);
-  });
-
-  it("无 javascript 引擎时在执行 v1 条件前拒绝整个工作流", async () => {
-    await expect(new WorkflowRunner({ registry: createPluginRegistry(), resolve, envName: "dev", failFast: false })
-      .run(wf([
-        { id: "n1", kind: "noop" as const },
-        { id: "n2", kind: "noop" as const },
-      ], [{ id: "edge", from: "n1", to: "n2", condition: "true" }]), { project, workspace: ws })).rejects.toThrow(/javascript.*edge/);
-  });
-
-  it("noop 节点直接通过；非严格 missing 引用 failed/config 带告警", async () => {
-    const nodes = [
-      { id: "n1", kind: "noop" as const, label: "占位" },
-      { id: "n2", kind: "request" as const, apiId: "ghost", caseId: "ghost-case", label: "缺失" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: undefined, failFast: false, strict: false })
-      .run(wf(nodes, [{ id: "e", from: "n1", to: "n2" }]), { project, workspace: ws });
-    expect(r.nodeResults[0]!.state).toBe("noop");
-    expect(r.nodeResults[1]!.state).toBe("failed");
-    expect(r.nodeResults[1]!.failureKind).toBe("config");
-    expect(r.warnings.join("\n")).toContain("不存在");
-  });
-
-  it("多入节点：任一上游通过即执行（多入多出语义）", async () => {
-    const nodes = [
-      { id: "a", kind: "request" as const, apiId: "a1", caseId: "case-a1", label: "A" },
-      { id: "b", kind: "request" as const, apiId: "a2", caseId: "case-a2", label: "B" },
-      { id: "c", kind: "request" as const, apiId: "a3", caseId: "case-a3", label: "C" },
-    ];
-    const edges = [
-      { id: "e1", from: "a", to: "c", condition: "true" },
-      { id: "e2", from: "b", to: "c", condition: "true" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", failFast: false })
-      .run(wf(nodes, edges), { project, workspace: ws });
-    // a、b 都是起始节点顺序执行；c 两个入边条件均真——执行一次
-    expect(r.nodeResults.filter((n) => n.nodeId === "c")).toHaveLength(1);
-    expect(r.total).toBe(3);
-  });
-
-  it("条件表达式求值异常标记源节点失败并告警", async () => {
-    const nodes = [
-      { id: "n1", kind: "request" as const, apiId: "a1", caseId: "case-a1", label: "one" },
-      { id: "n2", kind: "request" as const, apiId: "a2", caseId: "case-a2", label: "two" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", failFast: false })
-      .run(wf(nodes, [{ id: "e", from: "n1", to: "n2", condition: "prev.missing.deep" }]), { project, workspace: ws });
-    expect(r.nodeResults[0]!.state).toBe("failed");
-    expect(r.nodeResults[0]!.failureKind).toBe("script");
-    expect(r.nodeResults[1]!.state).toBe("skipped");
-    expect(r.nodeResults[1]!.skipReason).toBe("upstream-failed");
-    expect(r.warnings.some((w) => /条件求值失败/.test(w))).toBe(true);
   });
 
   it("环在执行前拒绝", async () => {
@@ -1598,40 +1202,6 @@ describe("WorkflowRunner", () => {
     expect(r.total).toBe(3);
   });
 
-  it("乱序声明的两级 false 剪枝仍稳定传播 condition-pruned", async () => {
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", failFast: false })
-      .run(wf([
-        { id: "tail", kind: "noop" as const },
-        { id: "mid", kind: "noop" as const },
-        { id: "root", kind: "noop" as const },
-      ], [
-        { id: "e1", from: "root", to: "mid", condition: "false" },
-        { id: "e2", from: "mid", to: "tail" },
-      ]), { project, workspace: ws });
-    expect(result.verdict).toBe("passed");
-    expect(result.nodeResults.find((n) => n.nodeId === "mid")?.skipReason).toBe("condition-pruned");
-    expect(result.nodeResults.find((n) => n.nodeId === "tail")?.skipReason).toBe("condition-pruned");
-  });
-
-  it("级联多入区分性：任一上游通过即执行，失败上游不阻断", async () => {
-    const nodes = [
-      { id: "a", kind: "request" as const, apiId: "a1", caseId: "case-a1", label: "A" },
-      { id: "b", kind: "request" as const, apiId: "abad", caseId: "case-abad", label: "B" },
-      { id: "c", kind: "request" as const, apiId: "a3", caseId: "case-a3", label: "C" },
-    ];
-    const edges = [
-      { id: "e1", from: "a", to: "c" },
-      { id: "e2", from: "b", to: "c" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([badApi]), envName: "dev", failFast: false })
-      .run(wf(nodes, edges), { project, workspace: ws });
-    const c = r.nodeResults.filter((n) => n.nodeId === "c");
-    expect(c).toHaveLength(1);
-    expect(c[0]!.state).toBe("passed");
-    expect(r.nodeResults.find((n) => n.nodeId === "b")!.state).toBe("failed");
-    expect(r.total).toBe(3);
-  });
-
   it("failFast：首节点失败即中断，后续节点 skipped，部分结果照常返回", async () => {
     const nodes = [
       { id: "n1", kind: "request" as const, apiId: "abad", caseId: "case-abad", label: "坏" },
@@ -1644,19 +1214,8 @@ describe("WorkflowRunner", () => {
     expect(r.total).toBe(3);
     expect(r.failed).toBe(1);
     expect(r.passed).toBe(0);
-    expect(r.nodeResults.find((n) => n.nodeId === "n2")?.skipReason).toBe("upstream-failed");
-    expect(r.nodeResults.find((n) => n.nodeId === "n3")?.skipReason).toBe("upstream-failed");
-  });
-
-  it("failFast 遗留的独立根节点明确标记 fail-fast", async () => {
-    const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([badApi]), envName: "dev", failFast: true })
-      .run(wf([
-        { id: "bad", kind: "request" as const, apiId: "abad", caseId: "case-abad" },
-        { id: "independent", kind: "request" as const, apiId: "a1", caseId: "case-a1" },
-      ], []), { project, workspace: ws });
-    expect(result.nodeResults.find((n) => n.nodeId === "bad")?.state).toBe("failed");
-    expect(result.nodeResults.find((n) => n.nodeId === "independent")?.skipReason).toBe("fail-fast");
-    expect(result.verdict).toBe("failed");
+    expect(r.nodeResults.find((n) => n.nodeId === "n2")?.skipReason).toBe("fail-fast");
+    expect(r.nodeResults.find((n) => n.nodeId === "n3")?.skipReason).toBe("fail-fast");
   });
 
   it("悬空边端点：执行前拒绝且不发请求", async () => {
@@ -1670,120 +1229,8 @@ describe("WorkflowRunner", () => {
       id: "asit", name: "asit", version: "1", deprecated: false, method: "GET", url: "{{baseUrl}}/sit", headers: [], query: [],
       cases: [{ id: "case-asit", name: "asit-用例", scope: "sit", parameters: {}, assertions: [{ id: "as-asit", target: "status", op: "eq", expected: "200" }] }],
     };
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([sitApi]), envName: "dev", failFast: false })
-      .run(wf([{ id: "n1", kind: "request" as const, apiId: "asit", caseId: "case-asit", label: "sit" }], []), { project, workspace: ws });
-    expect(r.nodeResults[0]!.state).toBe("failed");
-    expect(r.nodeResults[0]!.error).toContain("用例不适用于当前环境");
-    expect(r.nodeResults[0]!.outcomes).toEqual([]);
-    expect(r.nodeResults[0]!.failureKind).toBe("config");
-    expect(reportingUnits(workflowToRunResult(r)).summary).toMatchObject({ total: 1, failed: 1, entryDiagnostics: 1 });
-  });
-
-  it("fan-in 双败级联：a、b 均失败 → c skipped 且计数正确", async () => {
-    const nodes = [
-      { id: "a", kind: "request" as const, apiId: "abad", caseId: "case-abad", label: "A" },
-      { id: "b", kind: "request" as const, apiId: "abad2", caseId: "case-abad2", label: "B" },
-      { id: "c", kind: "request" as const, apiId: "a3", caseId: "case-a3", label: "C" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([badApi, badApi2]), envName: "dev", failFast: false })
-      .run(wf(nodes, [{ id: "e1", from: "a", to: "c" }, { id: "e2", from: "b", to: "c" }]), { project, workspace: ws });
-    expect(r.nodeResults.find((n) => n.nodeId === "a")!.state).toBe("failed");
-    expect(r.nodeResults.find((n) => n.nodeId === "b")!.state).toBe("failed");
-    expect(r.nodeResults.find((n) => n.nodeId === "c")!.state).toBe("skipped");
-    expect(r.nodeResults.find((n) => n.nodeId === "c")!.skipReason).toBe("upstream-failed");
-    expect(r.skipped).toBe(1);
-    expect(r.total).toBe(3);
-  });
-
-  it("fan-in 出队复核：上游未决时延后处理，全失败则级联 skipped", async () => {
-    // 结构：a→c、x→b、b→c。a 先失败使 c 在 b 未决时入队；声明顺序保证 c 先于 b 出队——
-    // 出队时 b 尚未终态，必须延后而非照常执行；b 失败后 c 应被级联 skipped。
-    const nodes = [
-      { id: "a", kind: "request" as const, apiId: "abad", caseId: "case-abad", label: "A" },
-      { id: "x", kind: "request" as const, apiId: "a1", caseId: "case-a1", label: "X" },
-      { id: "b", kind: "request" as const, apiId: "abad2", caseId: "case-abad2", label: "B" },
-      { id: "c", kind: "request" as const, apiId: "a3", caseId: "case-a3", label: "C" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([badApi, badApi2]), envName: "dev", failFast: false })
-      .run(wf(nodes, [{ id: "e1", from: "a", to: "c" }, { id: "e2", from: "x", to: "b" }, { id: "e3", from: "b", to: "c" }]), { project, workspace: ws });
-    const c = r.nodeResults.filter((n) => n.nodeId === "c");
-    expect(c).toHaveLength(1);
-    expect(c[0]!.state).toBe("skipped");
-    expect(c[0]!.skipReason).toBe("upstream-failed");
-    expect(r.nodeResults.find((n) => n.nodeId === "b")!.state).toBe("failed");
-    expect(r.skipped).toBe(1);
-  });
-
-  it("fan-in 出队复核不误伤：a 失败、b 通过 → c 仍执行一次且 passed", async () => {
-    const nodes = [
-      { id: "a", kind: "request" as const, apiId: "abad", caseId: "case-abad", label: "A" },
-      { id: "b", kind: "request" as const, apiId: "a2", caseId: "case-a2", label: "B" },
-      { id: "c", kind: "request" as const, apiId: "a3", caseId: "case-a3", label: "C" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([badApi]), envName: "dev", failFast: false })
-      .run(wf(nodes, [{ id: "e1", from: "a", to: "c" }, { id: "e2", from: "b", to: "c" }]), { project, workspace: ws });
-    const c = r.nodeResults.filter((n) => n.nodeId === "c");
-    expect(c).toHaveLength(1);
-    expect(c[0]!.state).toBe("passed");
-    expect(r.passed).toBe(2);
-    expect(r.failed).toBe(1);
-  });
-
-  it("fan-in 剪枝区分性：条件剪枝的上游不算通过，另一上游失败 → c skipped", async () => {
-    // a 通过但 a→c 条件为假（剪枝）；b 失败且 b→c 无条件——c 的两条入边均已定局且无一可达，
-    // 不得因「a passed」误判就绪而执行。
-    const nodes = [
-      { id: "a", kind: "request" as const, apiId: "a1", caseId: "case-a1", label: "A" },
-      { id: "b", kind: "request" as const, apiId: "abad", caseId: "case-abad", label: "B" },
-      { id: "c", kind: "request" as const, apiId: "a3", caseId: "case-a3", label: "C" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([badApi]), envName: "dev", failFast: false })
-      .run(wf(nodes, [{ id: "e1", from: "a", to: "c", condition: "false" }, { id: "e2", from: "b", to: "c" }]), { project, workspace: ws });
-    const c = r.nodeResults.filter((n) => n.nodeId === "c");
-    expect(c).toHaveLength(1);
-    expect(c[0]!.state).toBe("skipped");
-    expect(c[0]!.skipReason).toBe("upstream-failed");
-    expect(r.skipped).toBe(1);
-  });
-
-  it("fan-in 剪枝不误伤：条件剪枝的上游之外，另一上游通过 → c 照常执行", async () => {
-    const nodes = [
-      { id: "a", kind: "request" as const, apiId: "a1", caseId: "case-a1", label: "A" },
-      { id: "b", kind: "request" as const, apiId: "a2", caseId: "case-a2", label: "B" },
-      { id: "c", kind: "request" as const, apiId: "a3", caseId: "case-a3", label: "C" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", failFast: false })
-      .run(wf(nodes, [{ id: "e1", from: "a", to: "c", condition: "false" }, { id: "e2", from: "b", to: "c" }]), { project, workspace: ws });
-    const c = r.nodeResults.filter((n) => n.nodeId === "c");
-    expect(c).toHaveLength(1);
-    expect(c[0]!.state).toBe("passed");
-    // a、b、c 本体均通过（剪枝只影响边，不影响 a 自身结论）。
-    expect(r.passed).toBe(3);
-    expect(r.skipped).toBe(0);
-  });
-
-  it("fan-in 剪枝上游不悬挂：x→b 条件为假剪掉 b，a 失败 → b、c 均级联 skipped 且不停滞", async () => {
-    // b 的唯一入边被条件剪枝 → b 立即定局为 skipped（而非永远未决），c 随之级联；
-    // 若 b 悬挂未决，c 将在队列中无限延后触发调度停滞。
-    const nodes = [
-      { id: "a", kind: "request" as const, apiId: "abad", caseId: "case-abad", label: "A" },
-      { id: "x", kind: "request" as const, apiId: "a1", caseId: "case-a1", label: "X" },
-      { id: "b", kind: "request" as const, apiId: "a2", caseId: "case-a2", label: "B" },
-      { id: "c", kind: "request" as const, apiId: "a3", caseId: "case-a3", label: "C" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([badApi]), envName: "dev", failFast: false })
-      .run(wf(nodes, [
-        { id: "e1", from: "a", to: "c" },
-        { id: "e2", from: "x", to: "b", condition: "false" },
-        { id: "e3", from: "b", to: "c" },
-      ]), { project, workspace: ws });
-    expect(r.nodeResults.find((n) => n.nodeId === "x")!.state).toBe("passed");
-    expect(r.nodeResults.find((n) => n.nodeId === "a")!.state).toBe("failed");
-    expect(r.nodeResults.find((n) => n.nodeId === "b")!.state).toBe("skipped");
-    expect(r.nodeResults.find((n) => n.nodeId === "b")!.skipReason).toBe("condition-pruned");
-    expect(r.nodeResults.find((n) => n.nodeId === "c")!.state).toBe("skipped");
-    expect(r.nodeResults.find((n) => n.nodeId === "c")!.skipReason).toBe("upstream-failed");
-    expect(r.skipped).toBe(2);
+    await expect( new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([sitApi]), envName: "dev", failFast: false })
+      .run(wf([{ id: "n1", kind: "request" as const, apiId: "asit", caseId: "case-asit", label: "sit" }], []), { project, workspace: ws })).rejects.toThrow(/case-reference/);
   });
 
   it("工作流层变量传递：a1 提取 token，a2/a3 断言可读（桥断开即红）", async () => {
@@ -1864,7 +1311,7 @@ describe("WorkflowRunner", () => {
       const locals = [first, second, cleanApi];
       const runner = new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith(locals), envName: "dev", failFast: false });
       const makeProject = (seed: string): Project => ({ ...project, id: `project-${seed}`, variables: { seed } });
-      const makeFlow = (id: string): Workflow => ({
+      const makeFlow = (id: string): Workflow => ({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
         id, name: id, status: "enabled",
         nodes: [
           { id: "first", kind: "request", apiId: "first", caseId: "case-first" },
@@ -1880,7 +1327,7 @@ describe("WorkflowRunner", () => {
       expect(seenCarriedTokens).toHaveLength(2);
       expect(seenCarriedTokens.sort()).toEqual(["A", "B"]);
 
-      const clean = await runner.run({ id: "clean", name: "clean", status: "enabled", nodes: [{ id: "clean", kind: "request", apiId: "clean", caseId: "case-clean" }], edges: [] }, { project: makeProject("C"), workspace: ws });
+      const clean = await runner.run({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: "clean", name: "clean", status: "enabled", nodes: [{ id: "clean", kind: "request", apiId: "clean", caseId: "case-clean" }], edges: [] }, { project: makeProject("C"), workspace: ws });
       expect(clean.nodeResults[0]!.state).toBe("passed");
       expect(seenCleanTokenMarkers).toEqual(["undefined"]);
     } finally {
@@ -1936,7 +1383,7 @@ describe("WorkflowRunner", () => {
     }
   });
 
-  it("数据驱动 failFast 仅保留实际执行行且配置错误作为节点失败", async () => {
+  it("failFast 在节点边界生效，数据源配置错误在执行前拒绝", async () => {
     const dir = mkdtempSync(join(tmpdir(), "apicc-workflow-"));
     const sourcePath = join(dir, "rows.json");
     writeFileSync(sourcePath, JSON.stringify([{ expected: "500" }, { expected: "200" }]));
@@ -1948,58 +1395,10 @@ describe("WorkflowRunner", () => {
       const fast = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([dataApi]), envName: "dev", failFast: true })
         .run(wf([{ id: "data", kind: "request", apiId: "data-fast", caseId: "case-data-fast" }], []), { project, workspace: ws });
       expect(fast.nodeResults[0]?.state).toBe("failed");
-      expect(fast.nodeResults[0]?.outcomes?.map((o) => o.row)).toEqual([0]);
+      expect(fast.nodeResults[0]?.outcomes?.map((o) => o.row)).toEqual([0, 1]);
       const bad = { ...dataApi, id: "bad-data", cases: [{ ...dataApi.cases![0]!, id: "case-bad", dataDriver: { sourcePath: join(dir, "missing.json"), format: "json" as const } }] };
-      const config = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([bad]), envName: "dev", failFast: false })
-        .run(wf([{ id: "bad", kind: "request", apiId: "bad-data", caseId: "case-bad" }], []), { project, workspace: ws });
-      expect(config.nodeResults[0]?.state).toBe("failed");
-      expect(config.nodeResults[0]?.outcomes).toEqual([]);
-      expect(config.nodeResults[0]?.failureKind).toBe("config");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("条件边的 prev.passed 使用数据行聚合结论而非首行结果", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "apicc-workflow-"));
-    const sourcePath = join(dir, "rows.json");
-    writeFileSync(sourcePath, JSON.stringify([{ expected: "200" }, { expected: "500" }]));
-    const dataApi: ApiDefinition = {
-      ...apiOf("aggregate", "{{baseUrl}}/aggregate"),
-      cases: [{ id: "case-aggregate", name: "aggregate", scope: "base", parameters: {}, dataDriver: { sourcePath, format: "json" }, assertions: [{ id: "status", target: "status", op: "eq", expected: "{{expected}}" }] }],
-    };
-    try {
-      const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([dataApi]), envName: "dev", failFast: false })
-        .run(wf([
-          { id: "aggregate", kind: "request", apiId: "aggregate", caseId: "case-aggregate" },
-          { id: "next", kind: "noop" },
-        ], [{ id: "edge", from: "aggregate", to: "next", condition: "prev.passed" }]), { project, workspace: ws });
-      expect(result.nodeResults.find((node) => node.nodeId === "aggregate")?.state).toBe("failed");
-      expect(result.nodeResults.find((node) => node.nodeId === "next")?.state).toBe("skipped");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("条件脚本只能看到深度只读快照，修改 outcomes 不影响节点结果", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "apicc-workflow-"));
-    const sourcePath = join(dir, "rows.json");
-    writeFileSync(sourcePath, JSON.stringify([{ expected: "200" }, { expected: "200" }]));
-    const dataApi: ApiDefinition = {
-      ...apiOf("snapshot", "{{baseUrl}}/snapshot"),
-      cases: [{ id: "case-snapshot", name: "snapshot", scope: "base", parameters: {}, dataDriver: { sourcePath, format: "json" }, assertions: [{ id: "status", target: "status", op: "eq", expected: "{{expected}}" }] }],
-    };
-    try {
-      const result = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([dataApi]), envName: "dev", failFast: false })
-        .run(wf([
-          { id: "snapshot", kind: "request", apiId: "snapshot", caseId: "case-snapshot" },
-          { id: "next", kind: "noop" },
-        ], [{ id: "edge", from: "snapshot", to: "next", condition: "(prev.outcomes[0].assertions[0].pass = false, prev.outcomes.length = 0, true)" }]), { project, workspace: ws });
-      const snapshotNode = result.nodeResults.find((node) => node.nodeId === "snapshot");
-      expect(result.nodeResults.find((node) => node.nodeId === "next")?.state).toBe("noop");
-      expect(snapshotNode?.outcomes?.map((outcome) => outcome.passed)).toEqual([true, true]);
-      expect(snapshotNode?.outcomes?.map((outcome) => outcome.row)).toEqual([0, 1]);
-      expect(snapshotNode?.outcomes?.[0]?.assertions[0]?.pass).toBe(true);
+      await expect( new WorkflowRunner({ registry: createDefaultRegistry(), resolve: resolveWith([bad]), envName: "dev", failFast: false })
+        .run(wf([{ id: "bad", kind: "request", apiId: "bad-data", caseId: "case-bad" }], []), { project, workspace: ws })).rejects.toThrow(/data-preparation|数据/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -2031,13 +1430,13 @@ describe("WorkflowRunner", () => {
     };
     const external: ApiDefinition = { ...apiOf("same-id", `${baseUrl}/external`), cases: [{ id: "case-project-target", name: "external", scope: "base", parameters: {}, assertions: [{ id: "status", target: "status", op: "eq", expected: "200" }] }] };
     const runner = new WorkflowRunner({ registry: createDefaultRegistry(), resolve: () => external, envName: "dev", failFast: false });
-    const result = await runner.run({
+    const result = await runner.run({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: "project-context", name: "project-context", status: "enabled",
-      nodes: [{ id: "target", kind: "request", apiId: "same-id", caseId: "case-project-target" }, { id: "done", kind: "noop" }],
-      edges: [{ id: "after", from: "target", to: "done", condition: "vars.after === 'MOIiom'" }],
+      nodes: [{ id: "target", kind: "request", apiId: "same-id", caseId: "case-project-target" }, { id: "done", kind: "assert", predicate: { op: "eq", left: { kind: "ref", source: "vars", path: ["after"] }, right: { kind: "literal", value: "MOIiom" } } }],
+      edges: [{ id: "after", from: "target", to: "done" }],
     }, { project: projectWithModule, workspace: ws });
     expect(result.nodeResults.find((node) => node.nodeId === "target")?.state).toBe("passed");
-    expect(result.nodeResults.find((node) => node.nodeId === "done")?.state).toBe("noop");
+    expect(result.nodeResults.find((node) => node.nodeId === "done")?.state).toBe("passed");
     expect(seenPaths).toEqual(["/module/module/MOI"]);
   });
 
@@ -2072,7 +1471,7 @@ describe("WorkflowRunner", () => {
       expect(node.outcomes?.every((outcome) => outcome.passed)).toBe(true);
       const report = workflowToRunResult(result);
       expect([report.total, report.passed, report.failed, report.workflow?.failed]).toEqual([2, 2, 0, 1]);
-      expect(reportingUnits(report).summary).toMatchObject({ total: 3, failed: 1, entryDiagnostics: 1 });
+      expect(reportingUnits(report).summary).toMatchObject({ total: 1, failed: 1, entryDiagnostics: 0 });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -2118,26 +1517,8 @@ describe("WorkflowRunner", () => {
       }
       const report = workflowToRunResult(result);
       expect([report.total, report.passed, report.failed, report.workflow?.failed], variant.name).toEqual([variant.pre ? 0 : 1, variant.pre ? 0 : 1, 0, 1]);
-      expect(reportingUnits(report).summary.entryDiagnostics, variant.name).toBe(1);
+      expect(reportingUnits(report).summary, variant.name).toMatchObject({ total: 1, failed: 1, entryDiagnostics: 0 });
     }
-  });
-
-  it("条件上下文 env 继承链：sit extends dev 时父环境变量在条件中可见", async () => {
-    const chainProject: Project = {
-      ...project,
-      environments: [
-        { id: "e-dev", name: "dev", variables: { baseUrl, tier: "base" }, baseUrls: {} },
-        { id: "e-sit", name: "sit", extends: "dev", variables: {}, baseUrls: {} },
-      ],
-    };
-    const nodes = [
-      { id: "n1", kind: "request" as const, apiId: "a1", caseId: "case-a1", label: "one" },
-      { id: "n2", kind: "request" as const, apiId: "a2", caseId: "case-a2", label: "two" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "sit", failFast: false })
-      .run(wf(nodes, [{ id: "e1", from: "n1", to: "n2", condition: `env.tier === 'base'` }]), { project: chainProject, workspace: ws });
-    // 父环境 dev 的 tier 经继承链对条件可见 → 条件为真 → 下游执行。
-    expect(r.nodeResults.map((n) => n.state)).toEqual(["passed", "passed"]);
   });
 
   it("工作流引用保留同 caseId 的 base/dev/sit 版本并交给 CollectionRunner 覆盖", async () => {
@@ -2176,26 +1557,4 @@ describe("WorkflowRunner", () => {
       .run(wf(nodes, [{ id: "e2", from: "ghost", to: "n1" }]), { project, workspace: ws })).rejects.toThrow(/端点不存在/);
   });
 
-  it("条件上下文 env：环境变量在条件中可读；无环境时空对象", async () => {
-    const localProject: Project = {
-      ...project,
-      environments: [{ id: "e", name: "dev", variables: { baseUrl, deploy: "yes" }, baseUrls: {} }],
-    };
-    const nodes = [
-      { id: "n1", kind: "request" as const, apiId: "a1", caseId: "case-a1", label: "one" },
-      { id: "n2", kind: "request" as const, apiId: "a2", caseId: "case-a2", label: "two" },
-    ];
-    const r = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: "dev", failFast: false })
-      .run(wf(nodes, [{ id: "e1", from: "n1", to: "n2", condition: "env.deploy === 'yes'" }]), { project: localProject, workspace: ws });
-    expect(r.nodeResults.map((n) => n.state)).toEqual(["passed", "passed"]);
-    // 无环境时 env 为空对象：deploy 未定义 → 条件为真 → 同样流转。
-    // 用 noop 节点避免请求节点在无环境下因 {{baseUrl}} 无法解析而自身失败（与本断言无关）。
-    const noopNodes = [
-      { id: "n1", kind: "noop" as const, label: "占位一" },
-      { id: "n2", kind: "noop" as const, label: "占位二" },
-    ];
-    const r2 = await new WorkflowRunner({ registry: createDefaultRegistry(), resolve, envName: undefined, failFast: false })
-      .run(wf(noopNodes, [{ id: "e1", from: "n1", to: "n2", condition: "env.deploy === undefined" }]), { project: localProject, workspace: ws });
-    expect(r2.nodeResults.map((n) => n.state)).toEqual(["noop", "noop"]);
-  });
 });

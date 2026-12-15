@@ -26,7 +26,7 @@ async function fixture(origin='http://127.0.0.1:1'){
   collection.postOperations=[{id:'after',type:'script',content:'throw new Error("SCHEDULE-MUST-NOT-EXECUTE");'}];
   api.cases[0]!.preOperations=[];api.contract.request={protocol:'http',method:'GET',baseUrl:origin,path:'/target',pathParams:[],query:[],headers:[],cookies:[],auth:{kind:'bearer',token:{id:'api-token',policy:'test-auto'}},body:{kind:'none'}};
   api.cases[0]!.dataDriver={sourcePath:'rows.csv',format:'csv'};
-  project.workflows=[{id:workflowId,name:'Saved workflow',status:'enabled',nodes:[{id:'request',kind:'request',apiId:api.contract.id,caseId:api.cases[0]!.id}],edges:[]}];
+  project.workflows=[{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },id:workflowId,name:'Saved workflow',status:'enabled',nodes:[{id:'request',kind:'request',apiId:api.contract.id,caseId:api.cases[0]!.id}],edges:[]}];
   project.suites=[{formatVersion:1,id:suiteId,name:'Saved suite',tags:[],failFast:false,reporters:['json'],selection:{kind:'explicit',entries:[{id:'10000000-0000-4000-8000-000000000093',kind:'workflow',workflowId}]}}];
   let version='1';let credentialVersion='1';const snapshots=new Map<string,unknown>();const calls:Array<{url:string,method:string,body:unknown}>=[];
   const attachment={refId:'rows',version:'1',hash:createHash('sha256').update('value\na\n').digest('hex')};

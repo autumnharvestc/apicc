@@ -7,7 +7,7 @@ import { inspectWorkflowClosure } from "../workflow/plan.js";
 import type { PluginRegistry } from "../plugin/registry.js";
 
 /** Core-owned semantic locations. File/hash mapping belongs to the execution host. */
-export interface CoreScriptRequirement { scriptId: string; content: string; kind: "pre" | "post" | "condition"; location: string }
+export interface CoreScriptRequirement { scriptId: string; content: string; kind: "pre" | "post"; location: string }
 const declarations = new WeakMap<CoreScriptRequirement, object>();
 function requirement(value: CoreScriptRequirement, declaration: object): CoreScriptRequirement { declarations.set(value, declaration); return value; }
 /** Repeated references may share a declaration; distinct declarations cannot share its stable ID. */
@@ -47,15 +47,9 @@ export function collectionScriptRequirements(snapshot: ProjectSnapshot, collecti
   visit(collection, []); return mergeScriptRequirements(result);
 }
 export function workflowScriptRequirements(snapshot: ProjectSnapshot, workflowId: string, environmentId?: string): CoreScriptRequirement[] {
-  const closure = inspectWorkflowClosure(snapshot.project, workflowId, { environmentId, allowDraft: true, legacyRootReferenceMode: "report" });
+  const closure = inspectWorkflowClosure(snapshot.project, workflowId, { environmentId, allowDraft: true });
   const result: CoreScriptRequirement[] = [];
   for (const selection of closure.selections) result.push(...collectionScriptRequirements(snapshot, selection.collectionId, { environmentId, caseSelection: selection }));
-  for (const workflow of closure.workflows.values()) if (workflow.executionVersion !== 2) for (const edge of workflow.edges) if (edge.condition?.trim()) {
-    // Closure validation parses workflow copies. Bind back to the immutable declaration,
-    // so two callers of the same child condition share its actual source identity.
-    const declaration = snapshot.project.workflows.find(flow => flow.id === workflow.id)!.edges.find(candidate => candidate.id === edge.id)!;
-    result.push(requirement({ scriptId: `workflow/${workflow.id}/edge/${edge.id}`, content: edge.condition, kind: "condition", location: `workflow/${workflow.id}/edge/${edge.id}` }, declaration));
-  }
   return mergeScriptRequirements(result);
 }
 export function assertScriptRequirements(registry: PluginRegistry, requirements: readonly CoreScriptRequirement[]): void {

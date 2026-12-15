@@ -28,18 +28,25 @@ function projectFixture() {
 }
 
 describe("project-relative contract files", () => {
-  it("maps lifecycle, subflow, handler and v1-condition scripts to their real frozen sources", async () => {
+  it("maps lifecycle, subflow, and handler scripts to their real frozen sources", async () => {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const collection = project.collections[0]!; const api = collection.apis[0]!;
-    collection.preOperations = []; api.cases[0]!.preOperations = [];
-    const condition = (id: string) => WorkflowSchema.parse({ id, name: id, status: "enabled", nodes: [{ id: "start", kind: "noop" }, { id: "end", kind: "noop" }], edges: [{ id: "condition", from: "start", to: "end", condition: "true" }] });
-    project.workflows = [condition("setup-condition"), condition("handler-condition"), WorkflowSchema.parse({ id: "root", name: "root", status: "enabled", executionVersion: 2,
-      nodes: [{ id: "child", kind: "subflow", workflowId: "setup-condition", policy: { finally: { workflowId: "handler-condition" } } }], edges: [] })];
+    collection.preOperations = [{ id: "nested-script", type: "script", content: "true" }]; api.cases[0]!.preOperations = [];
+    const cleanup = { ...api.cases[0]!, id: "cleanup", name: "cleanup", postOperations: [{ id: "cleanup-script", type: "script" as const, content: "true" }] };
+    api.cases.push(cleanup);
+    const request = (id: string, caseId: string) => WorkflowSchema.parse({ executionVersion: 2, id, name: id, status: "enabled",
+      nodes: [{ id: "start", kind: "request", apiId: api.contract.id, caseId }] });
+    project.workflows = [request("setup-flow", api.cases[0]!.id), request("handler-flow", cleanup.id), WorkflowSchema.parse({ id: "root", name: "root", status: "enabled", executionVersion: 2,
+      nodes: [{ id: "child", kind: "subflow", workflowId: "setup-flow", policy: { finally: { workflowId: "handler-flow" } } }], edges: [] })];
     const target = { kind: "stress" as const, plan: StressPlanSchema.parse({ formatVersion: 1, target: { kind: "workflow", workflowId: "root" },
-      load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 }, lifecycle: { setup: { workflowId: "setup-condition" }, vuSetup: { workflowId: "root" }, vuTeardown: { workflowId: "root" }, teardown: { workflowId: "setup-condition" } } }) };
+      load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 }, lifecycle: { setup: { workflowId: "setup-flow" }, vuSetup: { workflowId: "root" }, vuTeardown: { workflowId: "root" }, teardown: { workflowId: "setup-flow" } } }) };
     const value = await prepareProjectFiles(onlineAssets(project), { target, profile: "trusted-core-script" });
-    expect(value.scriptRequirements.map(item => item.scriptId).sort()).toEqual(["workflow/handler-condition/edge/condition", "workflow/setup-condition/edge/condition"]);
-    expect(value.scriptRequirements.every(item => item.source.filePath === "project.yaml")).toBe(true);
+    expect(value.scriptRequirements).toHaveLength(2);
+    const setup = value.scriptRequirements.find(item => item.scriptId === "collection/" + collection.id + "/pre/nested-script");
+    expect(setup?.source.filePath).toMatch(/collection\.yaml$/);
+    const handler = value.scriptRequirements.find(item => item.scriptId.endsWith("/post/cleanup-script"));
+    expect(handler?.kind).toBe("post");
+    expect(handler?.source.filePath).toContain("/cases/");
     await expect(prepareProjectFiles(onlineAssets(project), { target, profile: "no-script" })).rejects.toThrow(/script/i);
   });
   it("freezes the real Core request limit instead of the administrative admission upper bound", async () => {
@@ -130,7 +137,7 @@ describe("project-relative contract files", () => {
     await expect(prepareProjectFiles(assets, debugInput())).rejects.toThrow(/hash|bytes/);
   });
 
-  it("keeps a verifiable empty script digest and locates v1 conditions in the actual project metadata", async () => {
+  it("keeps a verifiable empty script digest and treats declarative predicates as script-free", async () => {
     const project = projectFixture();
     project.collections[0]!.preOperations = [];
     project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.cases[0]!.preOperations = [];
@@ -138,9 +145,11 @@ describe("project-relative contract files", () => {
     expect(empty.scriptRequirements).toEqual([]);
     expect(empty.scriptPlanDigest).toBe(hash("[]"));
     const workflowId = "00000000-0000-4000-8000-000000000092";
-    project.workflows = [{ id: workflowId, name: "condition", status: "enabled", nodes: [{ id: "a", kind: "noop" }, { id: "b", kind: "noop" }], edges: [{ id: "conditional", from: "a", to: "b", condition: "true" }] }];
-    const assets = onlineAssets(project);
-    const condition = await prepareProjectFiles(assets, { target: { kind: "workflow", workflowId }, profile: "trusted-core-script" });
-    expect(condition.scriptRequirements).toEqual([{ scriptId: `workflow/${workflowId}/edge/conditional`, contentHash: hash("true"), kind: "condition", source: { filePath: "project.yaml", fileHash: assets.files.find(file => file.path === "project.yaml")!.hash } }]);
+    project.workflows = [WorkflowSchema.parse({ executionVersion: 2, id: workflowId, name: "condition", status: "enabled",
+      nodes: [{ id: "a", kind: "condition", predicate: { op: "exists", value: { kind: "literal", value: true } } }, { id: "b", kind: "noop" }],
+      edges: [{ id: "branch", from: "a", to: "b", port: "true" }] })];
+    const branch = await prepareProjectFiles(onlineAssets(project), { target: { kind: "workflow", workflowId }, profile: "no-script" });
+    expect(branch.scriptRequirements).toEqual([]);
+    expect(branch.scriptPlanDigest).toBe(hash("[]"));
   });
 });

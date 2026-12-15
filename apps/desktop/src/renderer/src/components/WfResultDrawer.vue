@@ -4,7 +4,6 @@ import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Drawer as ADrawer, Table as ATable, Tag as ATag } from "ant-design-vue";
 import type { CaseOutcome, EvidenceIdentity, NodeResult, NodeState, WorkflowRunResult, WorkflowTraceEvent } from "@apicc/core";
 import type { ProjectLocator } from "../../../shared/locations.js";
-import { reportingUnits } from "@apicc/core/report/units";
 import { workflowCaseRows, workflowToRunResult } from "@apicc/core/workflow/adapter";
 import { caseEvidenceIdentity } from '../ai/evidenceNavigation.js';
 import { stateTagColor } from "../wf/wfCanvas.js";
@@ -106,8 +105,8 @@ const rows = computed<ResultRow[]>(() => props.result?.nodeResults.flatMap((node
     node, outcome, state: outcome.skipped ? "skipped" as const : outcome.passed ? "passed" as const : "failed" as const,
     key: `${identity}:${JSON.stringify([outcome.invocationId, outcome.nodeVisitId, outcome.attempt, outcome.locator, outcome.row, index])}`,
   }));
-  // 条件/路由失败不能改写已经通过的 HTTP 数据行；追加独立节点诊断行。
-  if (!isV2.value && reportingUnits(workflowToRunResult(props.result!)).diagnostics.some((entry) => entry.entryId === node.nodeId)) {
+  // 清理等节点级失败不能改写已完成的请求，也不能被成功的请求行掩盖。
+  if (node.state === "failed" && !expanded.some(row => row.state === "failed")) {
     expanded.push({
       node,
       state: "failed", key: `${identity}:diagnostic`,
@@ -143,7 +142,7 @@ function formatMs(ms: number): string {
       <section v-if="isV2 || embedded" class="wf-summary">
         <p class="wf-verdict" data-testid="wf-logical-verdict">{{ t('wf.control.logicalVerdict') }}: <strong class="pill" :class="verdictTone(result.verdict)">{{ label(result.verdict) }}</strong> · {{ t('wf.control.rawRows') }}: <span class="num">{{ facts?.total ?? 0 }}</span> · {{ t('wf.control.rawFailed') }}: <span class="num">{{ facts?.failed ?? 0 }}</span></p>
         <dl class="wf-facts">
-          <div><dt>{{ t('wf.control.mode') }}</dt><dd>{{ label(displayReportingMode ?? 'v1') }}</dd></div>
+          <div><dt>{{ t('wf.control.mode') }}</dt><dd>{{ displayReportingMode ? label(displayReportingMode) : '—' }}</dd></div>
           <div><dt>{{ t('wf.colNode') }}</dt><dd>{{ result.workflowName }}</dd></div>
         </dl>
       </section>
@@ -179,7 +178,7 @@ function formatMs(ms: number): string {
           <template v-if="column.key === 'step'"><span class="num step">{{ index + 1 }}</span></template>
           <template v-else-if="column.key === 'label'">
             <span v-if="record.key.endsWith(':diagnostic')">{{ t('executionLabels.entry-diagnostic') }} · </span>
-            <span class="wf-result-label">{{ record.outcome?.caseName || record.node.label || record.node.nodeId }}</span>
+            <span class="wf-result-label">{{ record.node.label || record.outcome?.caseName || record.node.nodeId }}<template v-if="record.node.label && record.outcome?.caseName && record.node.label !== record.outcome.caseName"> · {{ record.outcome.caseName }}</template></span>
           </template>
           <template v-else-if="column.key === 'state'">
             <a-tag :color="stateTagColor(record.state)" data-testid="wf-result-state" class="wf-state-tag">
@@ -211,7 +210,8 @@ function formatMs(ms: number): string {
       <!-- 次级：节点诊断（默认折叠；摘要行直接可读） -->
       <div v-if="isV2 || embedded" class="wf-call-list">
         <details v-for="node in result.nodeResults" :key="JSON.stringify([node.invocationId, node.nodeVisitId, node.nodeId])" class="wf-call-node">
-          <summary>{{ node.label || node.nodeId }} · {{ label(node.state) }} · {{ t('wf.control.visit') }} {{ node.nodeVisitId ?? '—' }}</summary>
+          <summary>{{ node.label || node.nodeId }} · {{ label(node.state) }}</summary>
+          <p v-if="node.nodeVisitId">{{ t('wf.control.visit') }} {{ node.nodeVisitId }}</p>
           <p v-if="node.primaryError">{{ t('wf.control.primary') }}: {{ node.primaryError.code }} · {{ node.primaryError.message }}</p>
           <p v-if="node.recoveredError" data-testid="wf-recovered">{{ t('wf.control.recovered') }}: {{ node.recoveredError.code }} · {{ node.recoveredError.message }}</p>
           <p v-for="(error, index) in node.secondaryErrors" :key="index">{{ t('wf.control.secondary') }}: {{ error.code }} · {{ error.message }}</p>

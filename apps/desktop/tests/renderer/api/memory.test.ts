@@ -227,7 +227,7 @@ describe("memory 替身正式工作流入口", () => {
     const created = await normalizedApi.wsCreate(`${directory}/.`, "normalized root");
     const project = await normalizedApi.nodeCreate({ kind: "project", parent: { workspaceId: created.workspace.id, groupId: created.workspace.groups[0]!.id }, name: "normalized project" });
     if (project.kind !== "project") throw new Error("Expected normalized project");
-    const normalizedWorkflow = await normalizedApi.wfCreate({ locator: project.locator, name: "normalized workflow", executionVersion: 2 });
+    const normalizedWorkflow = await normalizedApi.wfCreate({ locator: project.locator, name: "normalized workflow" });
     const normalizedLocator = { ...project.locator, workflowId: normalizedWorkflow.id };
     await normalizedApi.wfSave(normalizedLocator, WorkflowSchema.parse({ ...normalizedWorkflow, nodes: [{ id: "noop", kind: "noop" }] }));
     await normalizedApi.wfSetStatus(normalizedLocator, "published");
@@ -295,15 +295,15 @@ describe("memory 替身正式工作流入口", () => {
       await running.catch(() => undefined);
     }
   });
-  it("用完整 WorkflowLocator 假执行已发布工作流", async () => {
+  it("阻止空流程执行并用完整 WorkflowLocator 执行已发布工作流", async () => {
     const fixture = await contractAssetFixture();
     const workflow = await fixture.api.wfCreate({ locator: fixture.projectLocator, name: "可运行工作流" });
     const locator = { ...fixture.projectLocator, workflowId: workflow.id };
     await fixture.api.wfSetStatus(locator, "published");
-
+    await expect(fixture.api.wfRun({ locator })).rejects.toThrow(/empty-workflow|没有任何节点/);
+    await fixture.api.wfSave(locator, { ...workflow, status: "published", nodes: [{ id: "wait", kind: "noop" }] });
     const result = await fixture.api.wfRun({ locator });
-
-    expect(result).toMatchObject({ workflowId: workflow.id, workflowName: "可运行工作流", status: "published", nodeResults: [] });
+    expect(result).toMatchObject({ workflowId: workflow.id, workflowName: "可运行工作流", status: "published", nodeResults: [{ nodeId: "wait", state: "noop" }] });
   });
 
   it("拒绝把存在的工作流 ID 用于另一个项目的完整定位", async () => {

@@ -712,7 +712,7 @@ describe("desktop contract workspace session", () => {
       });
 
       const workflowLocator = { ...project, workflowId: IDS.workflow };
-      await session.saveWorkflow(workflowLocator, {
+      await session.saveWorkflow(workflowLocator, { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
         id: IDS.workflow, name: "saved flow", status: "enabled",
         nodes: [{ id: IDS.workflowNode, kind: "request", apiId: IDS.sharedApi, caseId: IDS.sharedCase }], edges: [],
       });

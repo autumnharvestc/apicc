@@ -66,7 +66,7 @@ export function validateWorkflowKeyFlow(snapshot: ProjectSnapshot, root: DeepRea
   // for file-backed rows whose count is unavailable at plan compilation.
   if (requests.some(item => item.testCase.dataDriver)) throw new StressKeyConfigurationError(
     "key-dataset", scenario, flow.variable, "用于 Key 阶段的工作流请求不能绑定数据驱动用例");
-  if (root.executionVersion !== 2 || requests.length !== 1 ||
+  if (requests.length !== 1 ||
       root.nodes.filter(n => n.kind === "request").length !== 1 ||
       root.nodes.some(n => !["request", "assign", "assert", "delay", "noop"].includes(n.kind) ||
         ("policy" in n && n.policy && (n.policy.onError || n.policy.finally || ("retry" in n.policy && n.policy.retry))))) throw invalid();

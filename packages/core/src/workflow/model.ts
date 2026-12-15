@@ -64,10 +64,6 @@ const workflowNames = <Value>(schema: z.ZodType<Value>) => StringRecordSchema(sc
 const mappingFields = { inputs: workflowNames(WorkflowValueSchema).default({}), outputs: workflowNames(z.string().min(1)).default({}) };
 export const WorkflowCallSchema = z.object({ workflowId: z.string().min(1), ...mappingFields }).strict();
 export const WorkflowBranchSchema = WorkflowCallSchema.extend({ id: z.string().min(1) });
-const LegacyNodeSchema = z.discriminatedUnion("kind", [
-  z.object({ ...nodeFields, kind: z.literal("request"), apiId: z.string().optional(), caseId: z.string().optional() }).strict(),
-  z.object({ ...nodeFields, kind: z.literal("noop"), apiId: z.string().optional(), caseId: z.string().optional() }).strict(),
-]);
 export const WorkflowNodeSchema = z.discriminatedUnion("kind", [
   z.object({ ...nodeFields, kind: z.literal("request"), apiId: z.string().optional(), caseId: z.string().optional(), policy: WorkflowRequestPolicySchema.optional() }).strict(),
   z.object({ ...nodeFields, kind: z.literal("noop"), apiId: z.string().optional(), caseId: z.string().optional(), policy: WorkflowPolicySchema.optional() }).strict(),
@@ -82,13 +78,11 @@ export const WorkflowNodeSchema = z.discriminatedUnion("kind", [
 ]);
 export type WorkflowNode = z.infer<typeof WorkflowNodeSchema>;
 const edgeFields = { id: z.string(), from: z.string(), to: z.string() };
-const LegacyEdgeSchema = z.object({ ...edgeFields, condition: z.string().optional() }).strict();
-export const WorkflowEdgeSchema = z.object({ ...edgeFields, condition: z.string().optional(), port: z.enum(["true", "false"]).optional() }).strict();
+export const WorkflowEdgeSchema = z.object({ ...edgeFields, port: z.enum(["true", "false"]).optional() }).strict();
 export type WorkflowEdge = z.infer<typeof WorkflowEdgeSchema>;
 const workflowFields = { id: z.string(), name: z.string(), status: WorkflowStatusSchema.default("draft") };
-export const WorkflowV1Schema = z.object({ ...workflowFields, executionVersion: z.literal(1).optional(), nodes: z.array(LegacyNodeSchema).default([]), edges: z.array(LegacyEdgeSchema).default([]) }).strict();
 export const WorkflowV2Schema = z.object({ ...workflowFields, executionVersion: z.literal(2), nodes: z.array(WorkflowNodeSchema).default([]),
-  edges: z.array(z.object({ ...edgeFields, port: z.enum(["true", "false"]).optional() }).strict()).default([]),
+  edges: z.array(WorkflowEdgeSchema).default([]),
   inputs: workflowNames(z.object({ required: z.boolean(), default: JsonValueSchema.optional() }).strict()).default({}),
   outputs: workflowNames(WorkflowValueSchema).default({}),
   limits: z.object({ maxConcurrency: z.number().int().min(1).max(32).default(4), timeoutMs: z.number().int().min(1).max(3600000).default(300000) }).strict().default({ maxConcurrency: 4, timeoutMs: 300000 }),
@@ -99,7 +93,6 @@ export const WorkflowV2Schema = z.object({ ...workflowFields, executionVersion: 
     if (node.count !== undefined && node.count > node.maxIterations) context.addIssue({ code: "custom", path: ["nodes", index, "count"], message: "count exceeds maxIterations" });
   });
 });
-export const WorkflowSchema = z.union([WorkflowV1Schema, WorkflowV2Schema]);
+export const WorkflowSchema = WorkflowV2Schema;
 export type Workflow = z.infer<typeof WorkflowSchema>;
-export type WorkflowV1 = z.infer<typeof WorkflowV1Schema>;
 export type WorkflowV2 = z.infer<typeof WorkflowV2Schema>;

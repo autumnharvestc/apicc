@@ -83,9 +83,9 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
   try {
     const root = target.plan.workflows.find((flow) => flow.id === target.plan.rootWorkflowId)!;
     const binding = context?.keyBinding;
-    const source = binding?.action === "publish" && root.executionVersion === 2 ? root.outputs[binding.variable] : undefined;
+    const source = binding?.action === "publish" ? root.outputs[binding.variable] : undefined;
     let extracted: unknown, rows = 0, failed = false;
-    const result = await runner.runPrepared(target, { environmentId: target.plan.environmentId, ...(root.executionVersion === 2 ? { inputs } : {}), signal,
+    const result = await runner.runPrepared(target, { environmentId: target.plan.environmentId, inputs, signal,
       shouldCaptureConsole: deps.consoleSampler ? () => deps.consoleSampler!.reserve(phase()) : () => false,
       observeContainerConsole(capture, identity) {
         const workflowId = identity.workflowId ?? identity.invocationPath?.at(-1)?.workflowId ?? root.id;
@@ -141,7 +141,7 @@ async function executeObservedWorkflow(target: PreparedWorkflowExecution, deps: 
 export function createStressWorkflowSession(target: PreparedWorkflowExecution, deps: StressWorkflowSessionDeps, options: StressWorkflowSessionOptions): StressVuSession {
   assertPreparedWorkflowExecution(target);
   const root = target.plan.workflows.find((flow) => flow.id === target.plan.rootWorkflowId)!;
-  validateWorkflowRunOptions(root, root.executionVersion === 2 ? { inputs: options.initialInputs } : Object.keys(options.initialInputs).length ? { inputs: options.initialInputs } : {});
+  validateWorkflowRunOptions(root, { inputs: options.initialInputs });
   let owned: Promise<OwnedResources> | undefined;
   const resources = () => deps.resources ? Promise.resolve(deps.resources) : owned ??= createResources(() => deps.createManagedClient?.(options.host.vuId) ?? createHttpClient());
   let running: Promise<StressIterationResult> | undefined;

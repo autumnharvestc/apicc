@@ -17,7 +17,7 @@ const signal = () => new AbortController().signal;
 function projectFixture(configure?: (project: ContractProject) => void) {
   const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
   project.collections[0]!.preOperations = []; project.collections[0]!.apis[0]!.cases[0]!.preOperations = [];
-  project.workflows = [{ id: '00000000-0000-4000-8000-000000000091', name: 'No requests', status: 'enabled', nodes: [{ id: 'only', kind: 'noop' }], edges: [] }];
+  project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: '00000000-0000-4000-8000-000000000091', name: 'No requests', status: 'enabled', nodes: [{ id: 'only', kind: 'noop' }], edges: [] }];
   configure?.(project);
   const files = [...encodeContractProjectFiles(project).files].map(([path, content]) => ({ path, content, version: '1', hash: createHash('sha256').update(content).digest('hex'), size: Buffer.byteLength(content) }));
   return { project, assets: { ...context.scope, format: 'contract-files-v1' as const, contractProjectId: project.id, version: '1', manifestHash: projectAssetsManifestHash(files), files } };

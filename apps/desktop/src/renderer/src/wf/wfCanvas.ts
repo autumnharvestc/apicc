@@ -34,9 +34,8 @@ export interface WfNodeData {
   caseName?: string;
 }
 
-/** 画布边自定义 data（属性面板编辑 condition 时回写 applyEdgeAdd/缓冲用）。 */
+/** 画布边自定义 data。 */
 export interface WfEdgeData {
-  condition?: string;
   edge: WorkflowEdge;
 }
 
@@ -128,7 +127,7 @@ export function toFlowElements(
       target: edge.to,
       sourceHandle: "port" in edge ? edge.port : undefined,
       type: "wfEdge" as const,
-      data: { condition: "condition" in edge ? edge.condition : undefined, edge },
+      data: { edge },
     })),
   };
 }
@@ -153,21 +152,17 @@ export function applyNodeRemove(workflow: Workflow, nodeId: string): Workflow {
   });
 }
 
-/** 画布连线入参（Vue Flow @connect 事件形状；condition 由属性面板后续编辑补写）。 */
+/** 画布连线入参（Vue Flow @connect 事件形状）。 */
 export interface WfEdgeAddInput {
   source: string;
   target: string;
-  condition?: string;
   port?: "true" | "false";
 }
 
 /**
  * 追加边（不可变）。校验：
  * - 自环拒绝（source === target）；
- * - 重复拒绝：去重口径对齐 core validate 的 duplicate-edge（from+to+condition 完全一致
- *   即重复）。另有无条件边与任意条件边同端点对冲突的补充口径——画布连线先建无条件边、
- *   条件在属性面板补写，若放行会立即产生「无条件+有条件」并行冗余边（无条件边恒流转，
- *   条件边永不生效）；同端点对不同确定条件的并行边不冲突（与 core validate 同口径放行）。
+ * - 同一起点、终点和分支端口只允许一条边。
  */
 export function applyEdgeAdd(workflow: Workflow, input: WfEdgeAddInput): Workflow {
   if (input.source === input.target) {
@@ -177,15 +172,13 @@ export function applyEdgeAdd(workflow: Workflow, input: WfEdgeAddInput): Workflo
     (e) =>
       e.from === input.source &&
       e.to === input.target &&
-      (workflow.executionVersion === 2 ? ("port" in e ? e.port : undefined) === input.port
-        : (("condition" in e ? e.condition : undefined) === input.condition || !("condition" in e) || e.condition === undefined || input.condition === undefined)),
+      e.port === input.port,
   );
   if (duplicate) {
-    throw new Error(`边已存在: ${input.source} → ${input.target}（同 from-to-condition 的边不可重复创建）`);
+    throw new Error(`边已存在: ${input.source} → ${input.target}（同端点和端口的边不可重复创建）`);
   }
   const edge: WorkflowEdge = { id: crypto.randomUUID(), from: input.source, to: input.target };
-  if (workflow.executionVersion === 2 && input.port) edge.port = input.port;
-  if (input.condition !== undefined) edge.condition = input.condition;
+  if (input.port) edge.port = input.port;
   return checkedWorkflowEdit({ ...workflow, edges: [...workflow.edges, edge] });
 }
 
@@ -242,20 +235,5 @@ export function applyNodeMove(workflow: Workflow, nodeId: string, position: { x:
     nodes: workflow.nodes.map((n) =>
       n.id === nodeId ? { ...n, position: { x: position.x, y: position.y } } : n,
     ),
-  });
-}
-
-/** 写回边条件（不可变）：空串/undefined 清除 condition 键（对齐模型的 optional 语义）。 */
-export function applyEdgeCondition(workflow: Workflow, edgeId: string, condition: string | undefined): Workflow {
-  const text = condition?.trim();
-  return checkedWorkflowEdit({
-    ...workflow,
-    edges: workflow.edges.map((e) => {
-      if (e.id !== edgeId) return e;
-      const next: WorkflowEdge = { ...e };
-      delete next.condition;
-      if (text) next.condition = text;
-      return next;
-    }),
   });
 }

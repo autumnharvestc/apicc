@@ -78,7 +78,7 @@ describe("online project update ownership", () => {
   });
   it("keeps an unresolved save fenced after a verification permission error", async () => {
     const initial = projectView("1", project.name);
-    const workflow = { id: workflowId, name: "Saved while response was lost", status: "draft" as const, nodes: [], edges: [] };
+    const workflow = { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: workflowId, name: "Saved while response was lost", status: "draft" as const, nodes: [], edges: [] };
     const fixed = { ...initial, project: { ...initial.project!, workflows: [...initial.project!.workflows, workflow] },
       assets: { ...initial.assets, version: "2" } };
     const calls: Array<Extract<OnlineExecutionInput, { operation: "saveAssetEdit" }>> = [];

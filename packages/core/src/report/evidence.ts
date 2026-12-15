@@ -491,9 +491,14 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     if (options.limits?.workflowMetadataBytes !== undefined) {
       const metadataBytes = () => Buffer.byteLength(JSON.stringify({ workflow: safe.workflow, workflowUnits: safe.workflowUnits, trace: safe.trace }));
       while (safe.trace?.events.length && metadataBytes() > options.limits.workflowMetadataBytes) { safe.trace.events.pop(); safe.trace.truncated = true; safe.evidenceOmitted = true; }
-      if (metadataBytes() > options.limits.workflowMetadataBytes && safe.workflow) {
+      if (metadataBytes() > options.limits.workflowMetadataBytes) {
         const marker = boundedSafeText("[omitted metadata: budget]", { ...budget, remaining: budget.valueBytes + 128 });
-        safe.workflow.entries = safe.workflow.entries.map(entry => ({ ...entry, label: entry.label === undefined ? undefined : marker, error: entry.error === undefined ? undefined : marker }));
+        if (safe.workflow) safe.workflow.entries = safe.workflow.entries.map(entry => ({ ...entry, label: entry.label === undefined ? undefined : marker, error: entry.error === undefined ? undefined : marker }));
+        // Invocation summaries can repeat a large error already elided on the node.
+        if (safe.workflowUnits && metadataBytes() > options.limits.workflowMetadataBytes) {
+          safe.workflowUnits = safe.workflowUnits.map(unit => unit.error === undefined ? unit : { ...unit, error: marker });
+        }
+        safe.evidenceOmitted = true;
       }
       if (metadataBytes() > options.limits.workflowMetadataBytes) throw new Error("Workflow metadata identity framing exceeds capacity");
     }
@@ -560,7 +565,6 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
   function projectWorkflow(raw: WorkflowRunResult): WorkflowRunResult {
     const configured = options.limits !== undefined;
     const shared = createEvidenceBudget(options.limits);
-    // The legacy singular outcome aliases the first row in IPC. Reserve both copies.
     const { report, appendLogs } = configured ? stageRun(workflowToRunResult(raw), {}, shared) : stageRun(workflowToRunResult(raw), { caseBytes: 128 * 1024, reportBytes: 4 * 1024 * 1024 });
     // Node metadata and its aliases share the other half of the same 16 MiB ceiling.
     const metadataLimit = options.limits?.workflowMetadataBytes ?? 4 * 1024 * 1024;
@@ -571,14 +575,12 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     const safe = redactWorkflowOutput(raw, { ...sanitizer, redactText: (value) => diagnosticText(value, sanitizer, metadataBudget) }, metadataBudget, false);
     if (!configured) safe.warnings = report.warnings ?? [];
     safe.report = report;
-    const entries = new Map(report.workflow?.entries.map((entry) => [entry.entryId, entry]));
     const rows = new Map<string, CaseOutcome[]>();
     const key = (item: { nodeId?: string; nodeVisitId?: string; invocationId?: string }) => JSON.stringify([item.invocationId, item.nodeVisitId, item.nodeId]);
     for (const item of report.cases) { const group = rows.get(key(item)); if (group) group.push(item); else rows.set(key(item), [item]); }
     const attach = (flow: WorkflowRunResult) => {
       for (const node of flow.nodeResults) {
-        node.outcomes = rows.get(key(node)) ?? []; node.outcome = raw.invocationId ? undefined : node.outcomes[0];
-        if (!raw.invocationId && !configured) node.error = entries.get(node.nodeId)?.error;
+        node.outcomes = rows.get(key(node)) ?? []; node.outcome = undefined;
         node.childInvocations?.forEach(attach); node.policyInvocations?.forEach((child) => attach(child.result));
       }
     };
@@ -590,13 +592,13 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
       while (safe.trace.events.length && metadataBytes() > metadataLimit) { safe.trace.events.pop(); safe.trace.truncated = true; report.evidenceOmitted = true; }
       if (metadataBytes() > metadataLimit) { safe.trace = undefined; report.trace = undefined; report.evidenceOmitted = true; }
     }
-    let copies = raw.invocationId ? 2 : 3;
+    let copies = 2;
     if (Buffer.byteLength(JSON.stringify(safe)) > shared.reportBytes) {
       // The report is canonical. Drop duplicate row aliases before abandoning real facts.
       const omitAliases = (flow: WorkflowRunResult) => { for (const node of flow.nodeResults) { node.outcomes = undefined; node.outcome = undefined; node.childInvocations?.forEach(omitAliases); node.policyInvocations?.forEach(child => omitAliases(child.result)); } };
       omitAliases(safe); report.evidenceOmitted = true; copies = 1;
     }
-    // The report, node.outcomes and legacy node.outcome serialize the same attachments.
+    // The report and node.outcomes serialize the same attachments.
     appendLogs(Math.floor((shared.reportBytes - Buffer.byteLength(JSON.stringify(safe))) / copies));
     if (Buffer.byteLength(JSON.stringify(safe)) > shared.reportBytes) throw new Error("Workflow evidence report exceeds capacity");
     return safe;

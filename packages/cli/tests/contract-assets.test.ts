@@ -305,11 +305,11 @@ describe("contract workspace CLI/MCP consumption", () => {
       expect((await fileStorage.load(fixtureRoot)).workspace.groups[0]!.projects[0]!.workflows[0]).toEqual(project.workflows[0]);
     } finally { release?.(); process.exitCode = 0; process.chdir(previousCwd); rmSync(fixtureRoot, { recursive: true, force: true }); }
   });
-  it("returns nonzero for a stopped standalone v1 root while preserving the late passed row and drain", async () => {
+  it("returns nonzero for a stopped standalone workflow while preserving the late passed row and drain", async () => {
     const ws = workspace(); const project = ws.groups[0]!.projects[0]!;
     const id = "00000000-0000-4000-8000-000000000097";
-    project.workflows = [{ id, name: "v1 stop", status: "enabled", nodes: [{ id: "request", kind: "request", apiId: deepApiId, caseId }], edges: [] }];
-    const fixtureRoot = mkdtempSync(join(tmpdir(), "apicc-v1-stop-cli-")); const initial = await fileStorage.load(fixtureRoot);
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id, name: "workflow stop", status: "enabled", nodes: [{ id: "request", kind: "request", apiId: deepApiId, caseId }], edges: [] }];
+    const fixtureRoot = mkdtempSync(join(tmpdir(), "apicc-workflow-stop-cli-")); const initial = await fileStorage.load(fixtureRoot);
     await fileStorage.save(fixtureRoot, ws, { expectedRevision: initial.revision, deletions: [] });
     const previousCwd = process.cwd(); const out = join(fixtureRoot, ".apicc", "runs");
     const selected = createDefaultRegistry(); let release!: () => void; let entered!: () => void; let active = 0; let calls = 0;
@@ -329,7 +329,7 @@ describe("contract workspace CLI/MCP consumption", () => {
       expect(active).toBe(0); expect(calls).toBe(1);
       const report = JSON.parse(readFileSync(join(out, readdirSync(out).find((file) => file.startsWith("workflow-"))!), "utf8")) as RunResult;
       expect(report.workflow?.verdict).toBe("aborted"); expect(code).toBe(1);
-      expect(report.reportingMode).toBeUndefined(); expect(report.cases).toHaveLength(1);
+      expect(report.reportingMode).toBe("workflow-invocation-v2"); expect(report.cases).toHaveLength(1);
       expect(report.cases[0]).toMatchObject({ passed: true }); expect(report.cases[0]!.failureKind).toBeUndefined();
       expect(report).toMatchObject({ total: 1, passed: 1, failed: 0 });
       expect(report.workflow?.entries).toMatchObject([{ entryId: "request", status: "failed", failureKind: "aborted" }]);
@@ -343,7 +343,7 @@ describe("contract workspace CLI/MCP consumption", () => {
     asset.contract.request.auth = { kind: "bearer", token: { id: "child-token", policy: "test-auto" } };
     const childId = "00000000-0000-4000-8000-000000000094"; const parentId = "00000000-0000-4000-8000-000000000095";
     const core = await import("@apicc/core");
-    project.workflows = [{ id: childId, name: "child", status: "enabled", nodes: [{ id: "request", kind: "request", apiId: deepApiId, caseId }], edges: [] }, core.WorkflowSchema.parse({ id: parentId, name: "parent", status: "enabled", executionVersion: 2, nodes: [{ id: "loop", kind: "loop", workflowId: childId, count: 2, inputs: {}, outputs: {} }], edges: [] })];
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: childId, name: "child", status: "enabled", nodes: [{ id: "request", kind: "request", apiId: deepApiId, caseId }], edges: [] }, core.WorkflowSchema.parse({ id: parentId, name: "parent", status: "enabled", executionVersion: 2, nodes: [{ id: "loop", kind: "loop", workflowId: childId, count: 2, inputs: {}, outputs: {} }], edges: [] })];
     const fixtureRoot = mkdtempSync(join(tmpdir(), "apicc-b1-cli-"));
     const initial = await fileStorage.load(fixtureRoot); await fileStorage.save(fixtureRoot, fixtureWorkspace, { expectedRevision: initial.revision, deletions: [] });
     const previousCwd = process.cwd(); let resolves = 0;
@@ -593,7 +593,7 @@ describe("contract workspace CLI/MCP consumption", () => {
     settingsApi.cases[0]!.requestOverride = settingsOverride;
     settingsApi.cases[0]!.requestSettingsOverride = { headersTimeoutMs: 80 };
     project.collections[0]!.apis = [loginApi, settingsApi];
-    project.workflows = [{
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: "00000000-0000-4000-8000-000000000091",
       name: "consume-effective-case",
       status: "enabled",

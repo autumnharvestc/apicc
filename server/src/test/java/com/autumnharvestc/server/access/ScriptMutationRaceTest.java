@@ -107,7 +107,7 @@ class ScriptMutationRaceTest extends AccessHttpFixture {
     }
 
     // A role-only atomic write must fail for all actual script surfaces, including deletion of owners.
-    @ParameterizedTest @ValueSource(strings={"collection-script","ancestor-script","case-script","child-condition","delete-ancestor","delete-collection"})
+    @ParameterizedTest @ValueSource(strings={"collection-script","ancestor-script","case-script","case-post-script","delete-ancestor","delete-collection"})
     void atomicScriptMutationIsDeniedAndPreservesRealRevision(String name) throws Exception {
         var f=scope();member(f,"EDITOR",0).andExpect(status().isOk());seed(f,true);var sample=variant(name);var state=expect(sample.path("afterFiles"),sample.path("result"),false,false);positiveRpc(state);denyScript(f);
         var beforeFiles=stored(f);long revisionBefore=revision(f);var response=atomic(f,sample.path("afterFiles"));var afterFiles=stored(f);long revisionAfter=revision(f);
@@ -150,7 +150,7 @@ class ScriptMutationRaceTest extends AccessHttpFixture {
     }
     @ParameterizedTest @ValueSource(strings={"script","ordinary","unavailable"})
     void configuredClassificationAuditHasTrueLocationsAndRevision(String kind) throws Exception {
-        var f=scope();member(f,"EDITOR",0).andExpect(status().isOk());seed(f,true);var sample=variant(kind.equals("script")?"child-condition":"metadata");var state=expect(sample.path("afterFiles"),sample.path("result"),kind.equals("unavailable"),false);if(!state.fail)positiveRpc(state);
+        var f=scope();member(f,"EDITOR",0).andExpect(status().isOk());seed(f,true);var sample=variant(kind.equals("script")?"case-post-script":"metadata");var state=expect(sample.path("afterFiles"),sample.path("result"),kind.equals("unavailable"),false);if(!state.fail)positiveRpc(state);
         atomic(f,sample.path("afterFiles")).andExpect(status().isOk());
         var rows=jdbc.query("SELECT asset_summary,asset_locations_json,asset_before_revision,asset_after_revision,version FROM execution_management_audit WHERE actor_id=? AND scope_id=? AND action='asset.change'",(r,n)->Map.of("summary",r.getString(1),"locations",r.getString(2),"before",r.getString(3),"after",r.getString(4),"version",r.getLong(5)),Long.valueOf(f.target().id()),Long.valueOf(f.project()));
         assertThat(rows).singleElement().satisfies(row->{assertThat(row.get("summary")).isEqualTo(kind.equals("unavailable")?"classification-unavailable":kind.equals("script")?"script-changed":"script-unchanged");assertThat(parse((String)row.get("locations"))).isEqualTo(kind.equals("unavailable")?json.valueToTree(List.of("project.yaml")):sample.path("result").path("locations"));assertThat(row.get("before")).isEqualTo(fixture.path("beforeManifest").asText());assertThat(row.get("after")).isEqualTo(sample.path("afterManifest").asText());assertThat(row.get("version")).isEqualTo(2L);});

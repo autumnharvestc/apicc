@@ -23,7 +23,7 @@ public class ScriptGrantService {
         agents.requireExecution(caller,snapshot.assets().workspaceId(),snapshot.assets().projectId());
         var files=new HashMap<String,com.autumnharvestc.server.execution.ExecutionDtos.AssetFile>();for(var file:snapshot.assets().files())files.put(file.path(),file);
         for(var script:actualRequirements){
-            if(script==null||script.source()==null||script.kind()==null||!Set.of("pre","post","condition").contains(script.kind()))throw error(HttpStatus.BAD_REQUEST,"validation_failed","实际脚本来源或种类无效");
+            if(script==null||script.source()==null||script.kind()==null||!Set.of("pre","post").contains(script.kind()))throw error(HttpStatus.BAD_REQUEST,"validation_failed","实际脚本来源或种类无效");
             var file=files.get(script.source().filePath());
             if(file==null||!Objects.equals(file.hash(),script.source().fileHash())||!Objects.equals(file.hash(),com.autumnharvestc.server.core.Hashes.sha256HexUtf8(file.content())))throw error(HttpStatus.CONFLICT,"script_source_mismatch","实际脚本来源与固定快照文件摘要不符");
         }

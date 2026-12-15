@@ -13,19 +13,19 @@ const before = createContractExecutionProject("https://synthetic.invalid");
 const childId = "child-a\nline\\tail\rend";
 before.workflows = [{ id: "root", name: "root", status: "enabled", executionVersion: 2,
   nodes: [{ id: "call", kind: "subflow", workflowId: childId, inputs: {}, outputs: {} }], edges: [], inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 } },
-  ...[childId, "child-b"].map(id => ({ id, name: "child", status: "enabled", nodes: [{ id: "a", kind: "noop" }, { id: "b", kind: "noop" }], edges: [{ id: "condition", from: "a", to: "b", condition: "true" }] }))];
+  ...[childId, "child-b"].map(id => ({ executionVersion: 2, id, name: "child", status: "enabled", nodes: [{ id: "a", kind: "noop" }, { id: "b", kind: "noop" }], edges: [{ id: "next", from: "a", to: "b" }] }))];
 const entries = files => [...files].sort(([a], [b]) => a.localeCompare(b)).map(([path, content]) => ({ path, content }));
 const identity = files => createHash("sha256").update(JSON.stringify(entries(files))).digest("hex");
 const beforeFiles = encodeContractProjectFiles(before).files;
 const manifest = files => createHash("sha256").update([...files].sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, content]) => `${path}\0${beforeFiles.has(path) && beforeFiles.get(path) !== content ? 2 : 1}\0${createHash("sha256").update(content).digest("hex")}\0${Buffer.byteLength(content)}\n`).join("")).digest("hex");
 const cases = [];
-for (const name of ["collection-script", "ancestor-script", "case-script", "child-condition", "delete-ancestor", "delete-collection", "metadata", "subflow-reference"]) {
+for (const name of ["collection-script", "ancestor-script", "case-script", "case-post-script", "delete-ancestor", "delete-collection", "metadata", "subflow-reference"]) {
   const after = structuredClone(before);
   const collection = after.collections[0], folder = collection.folders[0].folders[0];
   if (name === "collection-script") collection.preOperations.push({ id: "new-script", type: "script", content: "pm.test('changed',()=>true)" });
   if (name === "ancestor-script") folder.preOperations[0].content += "\npm.test('changed',()=>true)";
-  if (name === "case-script") folder.apis[0].cases[0].postOperations.push({ id: "case-hook", type: "script", content: "pm.test('changed',()=>true)" });
-  if (name === "child-condition") after.workflows[1].edges[0].condition = "false";
+  if (name === "case-script") folder.apis[0].cases[0].preOperations.push({ id: "case-hook", type: "script", content: "pm.test('changed',()=>true)" });
+  if (name === "case-post-script") folder.apis[0].cases[0].postOperations.push({ id: "post", type: "script", content: "pm.test('post', () => true)" });
   if (name === "delete-ancestor") collection.folders = [];
   if (name === "delete-collection") after.collections = [];
   if (name === "metadata") after.name = "script is ordinary metadata";

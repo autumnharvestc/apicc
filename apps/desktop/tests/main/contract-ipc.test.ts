@@ -79,9 +79,9 @@ describe("complete-locator IPC bridge", () => {
   it("keeps the light workflow IPC schema in exact acceptance/default parity with Core", () => {
     const locator = { ...locators().project, workflowId: IDS.workflow };
     const validInputs: unknown[] = [
-      { id: "minimal", name: "minimal workflow" },
+      { id: "minimal", name: "minimal workflow", executionVersion: 2 },
       { id: "v2", name: "v2", executionVersion: 2, nodes: [{ id: "wait", kind: "delay", delayMs: 0 }], edges: [], inputs: {}, outputs: {} },
-      {
+      { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
         id: "all-optional-fields",
         name: "all optional fields",
         status: "published",
@@ -89,7 +89,7 @@ describe("complete-locator IPC bridge", () => {
           { id: "request-node", kind: "request", apiId: IDS.sharedApi, caseId: IDS.sharedCase, label: "request", position: { x: 12.5, y: -4 } },
           { id: "noop-node", kind: "noop", label: "pause", position: { x: 0, y: 1 } },
         ],
-        edges: [{ id: "edge", from: "request-node", to: "noop-node", condition: "success" }],
+        edges: [{ id: "edge", from: "request-node", to: "noop-node" }],
       },
     ];
     for (const input of validInputs) {
@@ -97,19 +97,21 @@ describe("complete-locator IPC bridge", () => {
       const ipc = parseIpcArgs(IpcChannel.WfSave, [locator, input]);
       expect(ipc[1]).toEqual(core);
     }
-    expect(parseIpcArgs(IpcChannel.WfSave, [locator, validInputs[0]])[1]).toEqual({
+    expect(parseIpcArgs(IpcChannel.WfSave, [locator, validInputs[0]])[1]).toEqual({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: "minimal", name: "minimal workflow", status: "draft", nodes: [], edges: [],
     });
 
     const invalidInputs: unknown[] = [
-      { id: "unknown-workflow-field", name: "invalid", extra: true },
-      { id: "unknown-node-field", name: "invalid", nodes: [{ id: "node", kind: "noop", extra: true }] },
-      { id: "unknown-edge-field", name: "invalid", edges: [{ id: "edge", from: "a", to: "b", extra: true }] },
-      { id: "unknown-position-field", name: "invalid", nodes: [{ id: "node", kind: "noop", position: { x: 0, y: 0, extra: true } }] },
-      { id: "bad-status", name: "invalid", status: "paused" },
-      { id: "bad-kind", name: "invalid", nodes: [{ id: "node", kind: "delay" }] },
-      { id: "bad-field-type", name: "invalid", nodes: [{ id: "node", kind: "request", apiId: 7 }] },
-      { id: "bad-position-type", name: "invalid", nodes: [{ id: "node", kind: "noop", position: { x: "0", y: 0 } }] },
+      { id: "missing-version", name: "invalid" },
+      { id: "old-version", name: "invalid", executionVersion: 1 },
+      { id: "unknown-workflow-field", name: "invalid", executionVersion: 2, extra: true },
+      { id: "unknown-node-field", name: "invalid", executionVersion: 2, nodes: [{ id: "node", kind: "noop", extra: true }] },
+      { id: "unknown-edge-field", name: "invalid", executionVersion: 2, edges: [{ id: "edge", from: "a", to: "b", extra: true }] },
+      { id: "unknown-position-field", name: "invalid", executionVersion: 2, nodes: [{ id: "node", kind: "noop", position: { x: 0, y: 0, extra: true } }] },
+      { id: "bad-status", name: "invalid", executionVersion: 2, status: "paused" },
+      { id: "bad-kind", name: "invalid", executionVersion: 2, nodes: [{ id: "node", kind: "delay" }] },
+      { id: "bad-field-type", name: "invalid", executionVersion: 2, nodes: [{ id: "node", kind: "request", apiId: 7 }] },
+      { id: "bad-position-type", name: "invalid", executionVersion: 2, nodes: [{ id: "node", kind: "noop", position: { x: "0", y: 0 } }] },
     ];
     for (const input of invalidInputs) {
       const coreAccepts = CoreWorkflowSchema.safeParse(input).success;
@@ -999,8 +1001,9 @@ describe("complete-locator IPC bridge", () => {
       expect(await deps.handle(IpcChannel.WfSetStatus, null, createdLocator, "published")).toMatchObject({ workflow: { id: created.id, status: "published" }, errors: [] });
       await deps.handle(IpcChannel.WfDelete, null, createdLocator);
 
-      const v2 = await deps.handle(IpcChannel.WfCreate, null, { locator: project, name: "v2 draft", executionVersion: 2 });
-      expect(created.executionVersion).toBeUndefined(); // legacy callers still create v1
+      const v2 = await deps.handle(IpcChannel.WfCreate, null, { locator: project, name: "structured draft" });
+      expect(created.executionVersion).toBe(2);
+    expect(() => parseIpcArgs(IpcChannel.WfCreate, [{ locator: project, name: "unsupported", executionVersion: 1 }])).toThrow();
       expect(v2).toMatchObject({ executionVersion: 2, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 } });
       const v2Locator = { ...project, workflowId: v2.id };
       const v2Draft = CoreWorkflowSchema.parse({ ...v2, nodes: [{ id: "one", kind: "noop" }, { id: "two", kind: "noop" }], inputs: { count: { required: true, default: 0 } }, outputs: { count: { kind: "ref", source: "inputs", path: ["count"] } } });
@@ -1326,7 +1329,7 @@ describe("complete-locator IPC bridge", () => {
     const workflow = { ...locators().project, workflowId: IDS.workflow };
     const debug = { locator: api, caseId: IDS.sharedCase, envName: null };
     const runCollection = { locator: collection, envName: null };
-    const runWorkflow = { locator: workflow, envName: null, strict: true };
+    const runWorkflow = { locator: workflow, envName: null };
     const stress = {
       locator: api,
       caseId: IDS.sharedCase,
@@ -1507,7 +1510,7 @@ describe("complete-locator IPC bridge", () => {
       expect(collectionResult.cases.find((outcome) => outcome.apiId === slowApiId)?.passed).toBe(false);
 
       requests.length = 0;
-      const workflowResult = await deps.handle(IpcChannel.WfRun, null, { locator: workflowLocator, envName: null, strict: true }) as {
+      const workflowResult = await deps.handle(IpcChannel.WfRun, null, { locator: workflowLocator, envName: null }) as {
         nodeResults: Array<{ nodeId: string; state: string }>;
       };
       const workflowUpload = requests.find((request) => request.path === "/upload");

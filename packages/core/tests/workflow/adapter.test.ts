@@ -41,7 +41,7 @@ describe("workflowToRunResult", () => {
     expect(r.skipped).toBe(0);
     expect(r.failed).toBe(1);
     expect(r.cases[1]!.assertions.some((a) => !a.pass)).toBe(true);
-    expect(reportingUnits(r).summary).toMatchObject({ total: 2, failed: 1, entryDiagnostics: 0 });
+    expect(reportingUnits(r).summary).toMatchObject({ total: 1, failed: 1, entryDiagnostics: 0 });
     expect(r.warnings).toEqual(["边 n2 → n3 条件不满足"]);
   });
 
@@ -74,12 +74,12 @@ describe("workflowToRunResult", () => {
     expect(r.workflow?.entries[2]).toMatchObject({ entryId: "pruned", state: "skipped" });
   });
 
-  it("节点失败但实际请求行通过时使用独立 NON-HTTP 报告单元", () => {
+  it("清理失败但请求行通过时保留两者并判定调用失败", () => {
     const r = workflowToRunResult({
-      ...sample,
+      ...sample, invocationId: "cleanup", verdict: "failed", reportingMode: "workflow-invocation-v2",
       nodeResults: [{
         nodeId: "route", label: "路由", kind: "request", state: "failed",
-        failureKind: "script", error: "条件脚本失败",
+        failureKind: "script", error: "清理脚本失败",
         outcomes: [{ apiId: "a", apiName: "请求", caseId: "c", caseName: "成功行", row: 7, passed: true, durationMs: 2, assertions: [] }],
       }],
       total: 0, passed: 0, failed: 0, skipped: 0,
@@ -87,12 +87,12 @@ describe("workflowToRunResult", () => {
 
     expect(r.cases).toHaveLength(1);
     expect(r.cases[0]!.passed).toBe(true);
-    expect(r.workflow?.entries[0]).toMatchObject({ entryId: "route", failureKind: "script", error: "条件脚本失败" });
+    expect(r.workflow?.entries[0]).toMatchObject({ entryId: "route", failureKind: "script", error: "清理脚本失败" });
     expect(r.failed).toBe(0);
-    expect(reportingUnits(r).summary).toEqual({ total: 2, passed: 1, failed: 1, skipped: 0, entryDiagnostics: 1 });
+    expect(reportingUnits(r).summary).toEqual({ total: 1, passed: 0, failed: 1, skipped: 0, entryDiagnostics: 0 });
   });
 
-  it("保留旧版单 outcome 形状并给相同接口的节点附带 nodeId", () => {
+  it("支持单个 outcome并给相同接口的节点附带 nodeId", () => {
     const r = workflowToRunResult({
       ...sample,
       nodeResults: [

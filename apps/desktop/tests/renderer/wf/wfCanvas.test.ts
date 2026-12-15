@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { toFlowElements, applyNodeAdd, applyNodeRemove, applyNodeUpdate, applyNodeMove, applyEdgeAdd, applyEdgeCondition, applyEdgePort, applyEdgeRemove, colorForState, nodeStatesFromRunResult, stateTagColor } from "../../../src/renderer/src/wf/wfCanvas.js";
+import { toFlowElements, applyNodeAdd, applyNodeRemove, applyNodeUpdate, applyNodeMove, applyEdgeAdd, applyEdgePort, applyEdgeRemove, colorForState, nodeStatesFromRunResult, stateTagColor } from "../../../src/renderer/src/wf/wfCanvas.js";
 import { WorkflowSchema } from "@apicc/core/schema";
 import type { NodeResult, Workflow, WorkflowRunResult } from "@apicc/core";
 
-const wf: Workflow = {
+const wf: Workflow = { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
   id: "w", name: "流", status: "enabled",
   nodes: [
     { id: "n1", kind: "request", apiId: "a1", caseId: "c1", label: "登录", position: { x: 0, y: 0 } },
     { id: "n2", kind: "noop", label: "占位", position: { x: 200, y: 0 } },
   ],
-  edges: [{ id: "e1", from: "n1", to: "n2", condition: "prev.passed" }],
+  edges: [{ id: "e1", from: "n1", to: "n2", port: "true" }],
 };
 
 describe("toFlowElements", () => {
@@ -29,11 +29,11 @@ describe("toFlowElements", () => {
     expect(changed.edges[0]).toMatchObject({ port: "false" });
     expect(source.edges).toHaveLength(0);
   });
-  it("Workflow → Vue Flow 元素：节点带 position/自定义 data，边带 condition 标签数据", () => {
+  it("Workflow → Vue Flow 元素：节点带 position/自定义 data，边带端口数据", () => {
     const { nodes, edges } = toFlowElements(wf);
     expect(nodes).toHaveLength(2);
     expect(nodes[0]).toMatchObject({ id: "n1", position: { x: 0, y: 0 }, data: { node: wf.nodes[0], missing: false } });
-    expect(edges[0]).toMatchObject({ id: "e1", source: "n1", target: "n2", data: { condition: "prev.passed" } });
+    expect(edges[0]).toMatchObject({ id: "e1", source: "n1", target: "n2", data: { edge: { port: "true" } } });
   });
   it("missing 标注：apiIds 集合不含节点引用时 missing=true", () => {
     const { nodes } = toFlowElements(wf, { apiIds: new Set(["other"]) });
@@ -64,14 +64,14 @@ describe("编辑变换（不可变：返回新缓冲）", () => {
     expect(b.nodes.some((n) => n.id === "n1")).toBe(false);
     expect(b.edges.some((e) => e.from === "n1" || e.to === "n1")).toBe(false);
   });
-  it("applyEdgeAdd 拒绝自环与重复（同 from-to-condition）", () => {
+  it("applyEdgeAdd 拒绝自环与重复（同 from-to-port）", () => {
     expect(() => applyEdgeAdd(wf, { source: "n1", target: "n1" })).toThrow(/自环/);
-    expect(() => applyEdgeAdd(wf, { source: "n1", target: "n2", condition: undefined })).toThrow(/已存在/);
+    expect(() => applyEdgeAdd(wf, { source: "n1", target: "n2", port: "true" })).toThrow(/已存在/);
   });
-  it("applyEdgeAdd 成功追加（不同 condition 并行边不冲突）且原缓冲不变", () => {
-    const b = applyEdgeAdd(wf, { source: "n1", target: "n2", condition: "prev.failed" });
+  it("applyEdgeAdd 成功追加（不同 port 并行边不冲突）且原缓冲不变", () => {
+    const b = applyEdgeAdd(wf, { source: "n1", target: "n2", port: "false" });
     expect(b.edges).toHaveLength(2);
-    expect(b.edges.at(-1)).toMatchObject({ from: "n1", to: "n2", condition: "prev.failed" });
+    expect(b.edges.at(-1)).toMatchObject({ from: "n1", to: "n2", port: "false" });
     expect(b.edges.at(-1)!.id).toBeTruthy();
     expect(b).not.toBe(wf);
     expect(wf.edges).toHaveLength(1);
@@ -145,12 +145,12 @@ describe("编辑变换·属性面板与拖拽（任务 4）", () => {
     expect(moved).not.toBe(original); // 新对象——Vue Flow 原地改旧引用不再波及缓冲
     expect(wf.nodes[0]!.position).toBe(original); // 原缓冲不动
   });
-  it("applyEdgeCondition 写回条件表达式（空串清除 condition 键）", () => {
-    const set = applyEdgeCondition(wf, "e1", "prev.failed");
-    expect(set.edges[0]!).toMatchObject({ condition: "prev.failed" });
-    const cleared = applyEdgeCondition(set, "e1", "");
-    expect(cleared.edges[0]).toEqual({ id: "e1", from: "n1", to: "n2" }); // 无 condition 键
-    expect(Object.keys(cleared.edges[0]!)).not.toContain("condition");
-    expect(wf.edges[0]!.condition).toBe("prev.passed"); // 原缓冲不变
+  it("applyEdgePort 更新和清除分支端口", () => {
+    const set = applyEdgePort(wf, "e1", "false");
+    expect(set.edges[0]!).toMatchObject({ port: "false" });
+    const cleared = applyEdgePort(set, "e1");
+    expect(cleared.edges[0]).toEqual({ id: "e1", from: "n1", to: "n2" }); // 无 port 键
+    expect(Object.keys(cleared.edges[0]!)).not.toContain("port");
+    expect(wf.edges[0]!.port).toBe("true"); // 原缓冲不变
   });
 });

@@ -217,15 +217,14 @@ describe("WfDesigner 装配", () => {
     expect(ctx.wfList.items.some(item => item.id === created.id)).toBe(true);
   });
   it("G10 an explicit nested invocation mode wins when its parent has no recorded mode", () => {
-    // The current contract has only the explicit v2 value; legacy is absence, not another enum.
     const child: WorkflowRunResult = { workflowId: 'child', workflowName: 'Explicit child', status: 'enabled', invocationId: 'explicit-child', parentInvocationId: 'root', invocationPath: [{ workflowId: 'root' }, { workflowId: 'child' }], reportingMode: 'workflow-invocation-v2', verdict: 'passed', nodeResults: [], total: 0, passed: 0, failed: 0, skipped: 0, warnings: [], startedAt: 'start', finishedAt: 'end' };
-    const result: WorkflowRunResult = { ...child, workflowId: 'root', workflowName: 'Legacy parent', invocationId: 'root', parentInvocationId: undefined, reportingMode: undefined, nodeResults: [{ nodeId: 'call', label: 'Nested call', kind: 'subflow', state: 'passed', childInvocations: [child] }] };
+    const result: WorkflowRunResult = { ...child, workflowId: 'root', workflowName: 'Parent without mode', invocationId: 'root', parentInvocationId: undefined, reportingMode: undefined, nodeResults: [{ nodeId: 'call', label: 'Nested call', kind: 'subflow', state: 'passed', childInvocations: [child] }] };
     const original = JSON.stringify(result);
     for (const locale of ['zh-CN', 'en'] as const) {
       const { i18n } = createI18nInstance(); i18n.global.locale.value = locale;
       const panel = mount(WfResultDrawer, { props: { open: true, result, embedded: true }, global: { plugins: [i18n] } });
       expect(panel.get('[data-testid="wf-invocation-explicit-child"]').text()).toContain(locale === 'zh-CN' ? '调用级工作流报告' : 'Workflow invocation report');
-      expect(panel.text()).toContain(locale === 'zh-CN' ? '旧版报告' : 'Legacy report'); panel.unmount();
+      expect(panel.text()).not.toContain(locale === 'zh-CN' ? '旧版报告' : 'Legacy report'); panel.unmount();
     }
     expect(JSON.stringify(result)).toBe(original);
   });
@@ -249,8 +248,6 @@ describe("WfDesigner 装配", () => {
       expect.soft(or.text()).toContain(locale === "zh-CN" ? "实际胜出" : "Recorded winner");
       expect(or.text()).toContain(locale === "zh-CN" ? "落败" : "Loser");
       expect(panel.text()).toContain("User child"); panel.unmount();
-      const legacy = mount(WfResultDrawer, { props: { open: true, result: child, embedded: true }, global: { plugins: [i18n] } });
-      expect(legacy.text()).toContain(locale === "zh-CN" ? "旧版报告" : "Legacy report"); legacy.unmount();
     }
     expect(JSON.stringify(result)).toBe(original);
   });
@@ -428,7 +425,7 @@ describe("WfDesigner 装配", () => {
     await ctx.wrapper.get('[data-testid="wf-new-create"]').trigger("click");
     await waitForWorkflowLoad(ctx);
     expect(ctx.design.workflow?.executionVersion).toBe(2);
-    const child = await ctx.wfList.create("legacy child", ctx.projectLocator);
+    const child = await ctx.wfList.create("nested child", ctx.projectLocator);
     for (const kind of ["parallel", "loop", "subflow"]) {
       await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue(kind);
       await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
@@ -474,14 +471,15 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design, workspace } = ctx;
     await createAndOpenWorkflow(ctx, "只读工作流");
-    await wrapper.find('[data-testid="wf-add-noop"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await saveWorkflowFromUi(ctx);
     await selectNode(wrapper, 0);
     const workflowBefore = JSON.stringify(design.workflow);
 
     workspace.readOnly = true;
     await nextTick();
-    for (const testid of ["wf-add-request", "wf-add-noop", "wf-save", "wf-publish", "wf-enable", "wf-retract"]) {
+    for (const testid of ["wf-kind-select", "wf-add-node", "wf-save", "wf-publish", "wf-enable", "wf-retract"]) {
       expect((wrapper.get(`[data-testid="${testid}"]`).element as HTMLButtonElement).disabled, testid).toBe(true);
     }
     expect(wrapper.find('.wf-property-interaction').attributes("inert")).toBeDefined();
@@ -489,7 +487,8 @@ describe("WfDesigner 装配", () => {
     const propertyPanel = wrapper.findComponent(WfPropertyPanel);
     propertyPanel.vm.$emit("node-change", { label: "readonly mutation" });
     await nextTick();
-    await wrapper.find('[data-testid="wf-add-noop"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     expect(JSON.stringify(design.workflow)).toBe(workflowBefore);
 
     await wrapper.find('[data-testid="wf-back-to-list"]').trigger("click");
@@ -553,8 +552,10 @@ describe("WfDesigner 装配", () => {
     await createAndOpenWorkflow(ctx, "流");
     expect(wrapper.findAll('[data-testid="wf-node"]')).toHaveLength(0);
 
-    await wrapper.find('[data-testid="wf-add-request"]').trigger("click");
-    await wrapper.find('[data-testid="wf-add-noop"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await nextTick();
     expect(design.workflow!.nodes).toHaveLength(2);
     expect(design.workflow!.nodes[0]!.kind).toBe("request");
@@ -568,7 +569,8 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design, bindIndex, caseId, caseName } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await flushPromises();
     // 模拟属性面板改绑：经 applyNodeUpdate 写缓冲（panel→designer 事件链路在下一用例断言）
     const apiId = [...bindIndex.apiIds][0]!;
@@ -583,7 +585,8 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-testid="wf-panel-node"]').exists()).toBe(false);
 
@@ -600,7 +603,8 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design, bindIndex, caseId } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await flushPromises();
     // 级联 options 契约：集合→接口→用例 来自 memory 种子
     const panel = wrapper.findComponent(WfPropertyPanel);
@@ -624,7 +628,8 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design, bindIndex } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await flushPromises();
     // 新增未绑定 request 节点：apiId 不在项目接口集合 → missing
     expect(wrapper.find('[data-testid="wf-node"].wf-node-missing').exists()).toBe(true);
@@ -638,8 +643,10 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.find('[data-testid="wf-add-request"]').trigger("click");
-    await wrapper.find('[data-testid="wf-add-noop"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await flushPromises();
     const ids = design.workflow!.nodes.map((n) => n.id);
     design.update(applyEdgeAdd(design.workflow!, { source: ids[0]!, target: ids[1]! }));
@@ -659,7 +666,8 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, api, design } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await flushPromises();
     expect(design.dirty).toBe(true);
 
@@ -680,24 +688,39 @@ describe("WfDesigner 装配", () => {
     expect((errors2[0] as Error).message).toBe("落盘失败（测试注入）");
   });
 
-  it("选中边 → 条件 textarea 显示既有值，修改写回缓冲并置 dirty", async () => {
+  it("普通连线不提供条件分支端口", async () => {
+    const ctx = await mountDesigner();
+    await createAndOpenWorkflow(ctx, "顺序流");
+    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    for (let i = 0; i < 2; i++) await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    const wf = ctx.design.workflow!;
+    ctx.design.update(applyEdgeAdd(wf, { source: wf.nodes[0]!.id, target: wf.nodes[1]!.id }));
+    await nextTick();
+    await ctx.wrapper.get(".vue-flow__edge").trigger("click");
+    await nextTick();
+    expect(ctx.wrapper.get('[data-testid="wf-panel-edge"]').find("select").exists()).toBe(false);
+  });
+
+  it("选中边 → 分支端口 显示既有值，修改写回缓冲并置 dirty", async () => {
     const ctx = await mountDesigner();
     const { wrapper, design } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.find('[data-testid="wf-add-request"]').trigger("click");
-    await wrapper.find('[data-testid="wf-add-noop"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("condition");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await flushPromises();
     const ids = design.workflow!.nodes.map((n) => n.id);
-    design.update(applyEdgeAdd(design.workflow!, { source: ids[0]!, target: ids[1]!, condition: "prev.passed" }));
+    design.update(applyEdgeAdd(design.workflow!, { source: ids[0]!, target: ids[1]!, port: "true" }));
     await nextTick();
 
     await wrapper.find('.vue-flow__edge').trigger("click");
     await nextTick();
     expect(wrapper.find('[data-testid="wf-panel-edge"]').exists()).toBe(true);
-    const cond = wrapper.find('[data-testid="wf-edge-condition"]');
-    expect((cond.element as HTMLTextAreaElement).value).toBe("prev.passed");
-    await cond.setValue("vars.ok === true");
-    expect(design.workflow!.edges[0]!).toMatchObject({ condition: "vars.ok === true" });
+    const cond = wrapper.find('[data-testid="wf-edge-port"]');
+    expect((cond.element as HTMLSelectElement).value).toBe("true");
+    await cond.setValue("false");
+    expect(design.workflow!.edges[0]!).toMatchObject({ port: "false" });
     expect(design.dirty).toBe(true);
   });
 });
@@ -745,7 +768,8 @@ describe("WfDesigner 离开与切项目", () => {
   it("切换项目遇 dirty → 确认对话框：取消保留，确认丢弃", async () => {
     const ctx = await mountWithFlow();
     const projectB = await addProjectB(ctx);
-    await ctx.wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     expect(ctx.design.dirty).toBe(true);
 
     await ctx.wrapper.setProps({ projectLocator: projectB.locator });
@@ -825,12 +849,14 @@ describe("WfDesigner 生命周期与校验错误", () => {
   it("dirty → 三个生命周期按钮全部禁用并提示先保存（published 态的启用钮被 dirty 阻断）", async () => {
     const ctx = await mountWithFlow();
     // 先落盘发布（clean published），再加节点制造 dirty：此时状态本允许「启用」
-    await ctx.wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await saveWorkflowFromUi(ctx);
     await clickStatus(ctx, "wf-publish");
     expect(ctx.design.dirty).toBe(false);
 
-    await ctx.wrapper.find('[data-testid="wf-add-noop"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     expect(ctx.design.dirty).toBe(true);
     const btns = lifecycleButtons(ctx);
     for (const key of ["publish", "enable", "retract"] as const) {
@@ -842,7 +868,8 @@ describe("WfDesigner 生命周期与校验错误", () => {
   it("启用校验失败 → wf-errors 逐条展示错误且状态不变；关闭后收起", async () => {
     const ctx = await mountWithFlow("流程乙");
     // 未绑定接口/用例的请求节点：启用校验必出「缺少接口/用例引用」错误
-    await ctx.wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await saveWorkflowFromUi(ctx);
     await clickStatus(ctx, "wf-publish");
     expect(ctx.wrapper.find('[data-testid="wf-errors"]').exists()).toBe(false);
@@ -865,7 +892,8 @@ describe("WfDesigner 生命周期与校验错误", () => {
   it("绑定节点的工作流发布→启用成功→解除启用 → Tag 依次 已发布/已启用/已发布", async () => {
     const ctx = await mountWithFlow("流程丙");
     // 一个绑定种子接口/用例的请求节点：满足启用校验（不依赖「0 节点可启用」的旧语义）
-    await ctx.wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     ctx.design.update(applyNodeUpdate(ctx.design.workflow!, ctx.design.workflow!.nodes[0]!.id, {
       apiId: [...ctx.bindIndex.apiIds][0]!,
       caseId: ctx.caseId,
@@ -903,7 +931,8 @@ describe("WfDesigner 生命周期与校验错误", () => {
   it("启用失败 → 修复绑定 → 再启用成功 → wf-errors 消失（store 成功清空语义锁定）", async () => {
     const ctx = await mountWithFlow("流程丁");
     // 未绑定 request 节点：保存 → 发布 → 启用失败（errors 可见）
-    await ctx.wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await saveWorkflowFromUi(ctx);
     await clickStatus(ctx, "wf-publish");
     await clickStatus(ctx, "wf-enable");
@@ -952,12 +981,16 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
   async function mountRunnableFlow(name = "运行流") {
     const ctx = await mountDesigner();
     await createAndOpenWorkflow(ctx, name);
-    await ctx.wrapper.find('[data-testid="wf-add-request"]').trigger("click");
-    await ctx.wrapper.find('[data-testid="wf-add-noop"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     ctx.design.update(applyNodeUpdate(ctx.design.workflow!, ctx.design.workflow!.nodes[0]!.id, {
       apiId: [...ctx.bindIndex.apiIds][0]!,
       caseId: ctx.caseId,
     }));
+    const [source, target] = ctx.design.workflow!.nodes;
+    ctx.design.update(applyEdgeAdd(ctx.design.workflow!, { source: source!.id, target: target!.id }));
     await saveWorkflowFromUi(ctx);
     await setStatusFromUi(ctx, "wf-publish");
     expect(ctx.design.workflow!.status).toBe("published");
@@ -995,7 +1028,7 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     const original = ctx.api.wfRun.bind(ctx.api);
     ctx.api.wfRun = async (input) => { calls.push([input]); return original(input); };
     await runWorkflowFromUi(ctx);
-    expect(calls).toStrictEqual([[{ locator: ctx.design.locator, envName: undefined, root: ctx.root, invocationId: expect.any(String) }]]);
+    expect(calls).toStrictEqual([[{ locator: ctx.design.locator, envName: undefined, root: ctx.root, inputs: {}, invocationId: expect.any(String) }]]);
     expect(ctx.design.running).toBe(false);
     expect(ctx.design.runResult).not.toBeNull();
     expect(ctx.design.runResult!.nodeResults.map((n) => n.nodeId))
@@ -1122,7 +1155,7 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     expect(drawerState()).toBe("open");
     const rows = document.body.querySelectorAll('[data-testid="wf-result-node"]');
     expect(rows).toHaveLength(2);
-    expect(rows[0]!.textContent).toContain("请求节点"); // label 列
+    expect(rows[0]!.textContent).toContain("请求 · base");
     expect(rows[0]!.querySelector('[data-testid="wf-result-state"]')!.classList.contains("ant-tag-success"))
       .toBe(true); // passed Tag 复用 colorForState 语义（绿）
     expect(rows[1]!.querySelector('[data-testid="wf-result-state"]')!.classList.contains("ant-tag-processing"))
@@ -1212,8 +1245,9 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     const ids = ctx.design.workflow!.nodes.map((n) => n.id);
     ctx.api.wfRun = async () => ({
       workflowId: ctx.design.workflow!.id, workflowName: ctx.design.workflow!.name, status: "published",
+      reportingMode: "workflow-invocation-v2", invocationId: "cleanup", verdict: "failed",
       nodeResults: [{
-        nodeId: ids[0]!, kind: "request", state: "failed", failureKind: "script", error: "路由条件失败", outcomes: [
+        nodeId: ids[0]!, kind: "request", state: "failed", failureKind: "script", error: "清理脚本失败", outcomes: [
           { apiId: "a", apiName: "a", caseId: "c", caseName: "行1", row: 0, passed: true, durationMs: 1, assertions: [] },
           { apiId: "a", apiName: "a", caseId: "c", caseName: "行2", row: 1, passed: true, durationMs: 1, assertions: [] },
         ],
@@ -1225,11 +1259,11 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     expect(rows).toHaveLength(4); // 两个 HTTP 行 + 独立诊断 + noop skipped
     expect(rows[0]!.textContent).toContain("行1");
     expect(rows[0]!.textContent).not.toContain("脚本失败");
-    expect(rows[0]!.textContent).not.toContain("路由条件失败");
+    expect(rows[0]!.textContent).not.toContain("清理脚本失败");
     expect(rows[1]!.textContent).toContain("行2");
     const diagnostic = Array.from(rows).find((row) => row.textContent?.includes("非请求条目诊断"));
     expect(diagnostic?.textContent).toContain("脚本失败");
-    expect(diagnostic?.textContent).toContain("路由条件失败");
+    expect(diagnostic?.textContent).toContain("清理脚本失败");
   });
 
   it("环境选择：选项来自当前项目 envs；选中后 wfRun 携带 envName；切流重置回无环境", async () => {
@@ -1249,7 +1283,7 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     ctx.api.wfRun = async (input) => { calls.push([input]); return original(input); };
     chooseSelect(ctx.wrapper, "wf-run-env", "dev");
     await runWorkflowFromUi(ctx);
-    expect(calls[0]).toStrictEqual([{ locator: ctx.design.locator, envName: "dev", root: ctx.root, invocationId: expect.any(String) }]);
+    expect(calls[0]).toStrictEqual([{ locator: ctx.design.locator, envName: "dev", root: ctx.root, inputs: {}, invocationId: expect.any(String) }]);
 
     // 切走再切回（load 重置会话态）：环境选择不跨流残留
     await ctx.wrapper.find('[data-testid="wf-back-to-list"]').trigger("click");
@@ -1258,7 +1292,7 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     await ctx.wrapper.findAll('[data-testid="wf-list-item"]')[0]!.trigger("click");
     await waitForWorkflowLoad(ctx);
     await runWorkflowFromUi(ctx);
-    expect(calls[1]).toStrictEqual([{ locator: ctx.design.locator, envName: undefined, root: ctx.root, invocationId: expect.any(String) }]);
+    expect(calls[1]).toStrictEqual([{ locator: ctx.design.locator, envName: undefined, root: ctx.root, inputs: {}, invocationId: expect.any(String) }]);
     expect((calls[1]![0] as { invocationId: string }).invocationId).not.toBe((calls[0]![0] as { invocationId: string }).invocationId);
   });
 

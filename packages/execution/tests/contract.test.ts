@@ -177,6 +177,12 @@ describe("task and message contract", () => {
       expect(() => validateDispatchBinding({ ...task, debugSessionId: "session" }, { ...binding, ...patch })).toThrow();
     }
   });
+  it("accepts only pre and post operation script requirements", () => {
+    const requirement = { scriptId: "operation:key", contentHash: hash, source: { filePath: "project.yaml", fileHash: hash } };
+    for (const kind of ["pre", "post", "condition"]) {
+      expect(AgentMessageV1Schema.safeParse({ ...start, executionProfile: "trusted-core-script", scriptGrantVersion: "1", scriptRequirements: [{ ...requirement, kind }] }).success).toBe(kind !== "condition");
+    }
+  });
   it("narrows progress and completion and requires cleanup before release", () => {
     expect(AgentMessageV1Schema.safeParse(start).success).toBe(true);
     expect(AgentMessageV1Schema.safeParse({ ...start, executionProfile: "trusted-core-script" }).success).toBe(false);

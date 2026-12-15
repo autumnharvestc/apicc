@@ -125,7 +125,7 @@ describe("project snapshots", () => {
       content: { "application/json": { schema: undefined, examples: [] } },
     }];
     explicitUndefined.workflows[0].nodes.push({ id: "optional-node", kind: "noop", label: undefined, position: undefined });
-    explicitUndefined.workflows[0].edges.push({ id: "optional-edge", from: "optional-node", to: "optional-node", condition: undefined });
+    explicitUndefined.workflows[0].edges.push({ id: "optional-edge", from: "optional-node", to: "optional-node", port: undefined });
     explicitUndefined.stressPolicy.maxConcurrency = undefined;
     explicitUndefined.stressPolicy.maxRps = undefined;
 

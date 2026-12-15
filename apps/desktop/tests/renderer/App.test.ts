@@ -177,7 +177,7 @@ async function mountOnlineRequestApp(withStress = false) {
   project.models = []; project.components = []; project.workflows = [];
   if (withStress) {
     const workflowId = '00000000-0000-4000-8000-000000000091';
-    project.workflows = [{ id: workflowId, name:'Scenario',status:'enabled',nodes:[{id:'noop',kind:'noop'}],edges:[] }];
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: workflowId, name:'Scenario',status:'enabled',nodes:[{id:'noop',kind:'noop'}],edges:[] }];
     project.stressPlans = [{formatVersion:1,id:'saved',name:'Saved',updatedAt:1,plan:StressPlanSchema.parse({formatVersion:1,
       target:{kind:'workflow',workflowId},load:{kind:'constant-vus',vus:1},termination:{maxIterations:1}})}];
   }
@@ -3173,7 +3173,7 @@ describe("App 侧树切换工作流 dirty 确认（审查 I1）", () => {
     const loadA = captureWorkflowLoad(design);
     await wrapper.findAll('[data-testid="tree-workflow"]').find((node) => node.text().includes("证据脏草稿"))!.trigger("click");
     await loadA.settle(); loadA.restore();
-    await wrapper.get('[data-testid="wf-add-request"]').trigger("click"); await flushPromises();
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click"); await flushPromises();
     expect(design.dirty).toBe(true);
     const draft = JSON.stringify(design.workflow);
     const selected = wrapper.findComponent(SideTree).props("tree") as ReturnType<typeof useTreeStore>;
@@ -3221,7 +3221,7 @@ describe("App 侧树切换工作流 dirty 确认（审查 I1）", () => {
     await wfNode("脏缓冲流").trigger("click");
     await loadA.settle();
     loadA.restore();
-    await wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+    await wrapper.find('[data-testid="wf-add-node"]').trigger("click");
     await flushPromises();
     const designOf = () =>
       wrapper.findComponent(WfDesigner).props("workflowDesign") as {
@@ -4837,7 +4837,7 @@ describe("App 已打开项目的工作位置", () => {
       expect(tabA.classes()).toContain("active");
       await wrapper.findAll('[data-testid="tree-workflow"]').find((n) => n.text().includes("切签脏流"))!.trigger("click");
       await flushPromises();
-      await wrapper.find('[data-testid="wf-add-request"]').trigger("click");
+      await wrapper.find('[data-testid="wf-add-node"]').trigger("click");
       await flushPromises();
       expect(designStore.dirty).toBe(true);
       expect(designStore.workflowId).toBe(wfA.id);

@@ -57,10 +57,13 @@ it("R1 I-4 rejects a case ceiling smaller than immutable case and evidence frami
 
 it("F7b workflow metadata shares a configured ceiling with its aliases", () => {
   const collector = createExecutionEvidenceCollector({ projectId: "p", definitionRevision: "r" }, [], { limits: { valueBytes: 2048, reportBytes: 16000, workflowMetadataBytes: 1000 } });
-  const projected = collector.projectWorkflow({ workflowId: "wf", workflowName: "workflow", status: "enabled", nodeResults: [{ nodeId: "n", kind: "noop", state: "failed", error: "actual failure ".repeat(400) }], total: 1, passed: 0, failed: 1, skipped: 0, warnings: [], startedAt: "", finishedAt: "" });
+  const projected = collector.projectWorkflow({ workflowId: "wf", invocationId: "call", verdict: "failed", workflowName: "workflow", status: "enabled", nodeResults: [{ nodeId: "n", kind: "noop", state: "failed", error: "actual failure ".repeat(400) }], total: 1, passed: 0, failed: 1, skipped: 0, warnings: [], startedAt: "", finishedAt: "" });
   const metadata = { ...projected, report: undefined, nodeResults: projected.nodeResults.map(node => ({ ...node, outcome: undefined, outcomes: undefined })) };
   expect(Buffer.byteLength(JSON.stringify(metadata))).toBeLessThanOrEqual(1000);
   expect(projected.nodeResults[0]!.state).toBe("failed");
+  expect(projected.report?.evidenceOmitted).toBe(true);
+  expect(projected.report?.workflowUnits).toMatchObject([{ invocationId: "call", verdict: "failed", error: expect.stringContaining("omitted") }]);
+  expect(Buffer.byteLength(JSON.stringify({ workflow: projected.report?.workflow, workflowUnits: projected.report?.workflowUnits }))).toBeLessThanOrEqual(1000);
   expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThanOrEqual(16000);
 });
 

@@ -65,7 +65,7 @@ function projectFixture(saved = false, updateFailure: boolean | string = false, 
   const execution = online.execution;
   const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
   const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
-  project.workflows = [{ id: '00000000-0000-4000-8000-000000000091', name: 'Saved workflow', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
+  project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: '00000000-0000-4000-8000-000000000091', name: 'Saved workflow', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
   execution.activate(context); execution.setVisible(true); execution.project = project; execution.saved = JSON.stringify(project);
   execution.view = { project, problems: [], assets: { ...context.scope, format: 'contract-files-v1', contractProjectId: project.id, version: '1', manifestHash: 'a'.repeat(64), files: [] } };
   execution.agents = scheduleAgents();
@@ -723,7 +723,7 @@ it('discards a server preview that finishes after its rule or zone has changed',
 });
 it('discards a refresh preparation that finishes after its execution inputs changed', async () => {
   const f = projectFixture(true); let release!: () => void; f.delayPrepare(new Promise<void>(resolve => { release = resolve; }));
-  const otherId = '00000000-0000-4000-8000-000000000092'; f.execution.project!.workflows.push({ id: otherId, name: 'Other', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }); f.execution.saved = JSON.stringify(f.execution.project);
+  const otherId = '00000000-0000-4000-8000-000000000092'; f.execution.project!.workflows.push({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: otherId, name: 'Other', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }); f.execution.saved = JSON.stringify(f.execution.project);
   try {
     await inspectSaved(f); await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click'); await flushPromises();
     await f.view.get('[data-testid="schedule-target"]').setValue('workflow:' + otherId); release(); await flushPromises();
@@ -898,7 +898,7 @@ it('loads more schedules and explicitly deletes only the selected decimal versio
 
 it('revokes enable consent and a prepared refresh when execution input changes while keeping risk tied to the fixed snapshot', async () => {
   const f = projectFixture(true); const otherWorkflow = '00000000-0000-4000-8000-000000000092';
-  f.execution.project!.workflows.push({ id: otherWorkflow, name: 'Different target', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }); f.execution.saved = JSON.stringify(f.execution.project);
+  f.execution.project!.workflows.push({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: otherWorkflow, name: 'Different target', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }); f.execution.saved = JSON.stringify(f.execution.project);
   try {
     await inspectSaved(f); await f.view.get('[data-testid="schedule-risk-confirm"]').setValue(true);
     await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click'); await flushPromises();

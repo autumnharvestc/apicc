@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { WorkflowEdgeSchema, WorkflowSchema, WorkflowStatusSchema, WorkflowPredicateSchema, type WorkflowPredicate } from "../../src/workflow/model.js";
 
 describe("工作流 schema", () => {
+  it("只接受当前工作流格式，拒绝缺省版本、旧版定义与条件脚本边", () => {
+    const flow = { id: "workflow", name: "workflow", nodes: [{ id: "a", kind: "noop" }], edges: [] };
+    expect(WorkflowSchema.safeParse(flow).success).toBe(false);
+    expect(WorkflowSchema.safeParse({ ...flow, executionVersion: 1 }).success).toBe(false);
+    expect(WorkflowSchema.safeParse({ ...flow, executionVersion: 2 }).success).toBe(true);
+    expect(WorkflowSchema.safeParse({ ...flow, executionVersion: 2, edges: [{ id: "e", from: "a", to: "b", condition: "true" }] }).success).toBe(false);
+  });
   it("preserves own dictionary names through v2 JSON round trips and rejects empty names", () => {
     const raw = JSON.parse('{"id":"names","name":"names","executionVersion":2,"inputs":{"__proto__":{"required":true}},"outputs":{"__proto__":{"kind":"literal","value":"token"}},"nodes":[{"id":"assign","kind":"assign","assignments":{"__proto__":{"kind":"literal","value":"token"}}},{"id":"call","kind":"subflow","workflowId":"child","inputs":{"__proto__":{"kind":"literal","value":"token"}},"outputs":{"__proto__":"result"}}]}');
     const parsed = WorkflowSchema.parse(raw);
@@ -47,7 +54,7 @@ describe("工作流 schema", () => {
     expect(configured.nodes.map((node) => node.kind)).toEqual(["request", "assign", "assert", "condition", "subflow", "loop", "parallel"]);
   });
   it("接受合法工作流并填充默认值", () => {
-    const wf = WorkflowSchema.parse({
+    const wf = WorkflowSchema.parse({ executionVersion: 2,
       id: "w1", name: "下单流程",
       nodes: [
         { id: "n1", kind: "request", apiId: "a1", caseId: "c1", label: "登录" },
@@ -61,19 +68,19 @@ describe("工作流 schema", () => {
   });
 
   it("拒绝未知字段与非法状态/节点类型", () => {
-    expect(() => WorkflowSchema.parse({ id: "w", name: "x", nonsense: 1 })).toThrow();
+    expect(() => WorkflowSchema.parse({ executionVersion: 2, id: "w", name: "x", nonsense: 1 })).toThrow();
     expect(() => WorkflowStatusSchema.parse("archived")).toThrow();
-    expect(() => WorkflowSchema.parse({ id: "w", name: "x", nodes: [{ id: "n", kind: "timer" }], edges: [] })).toThrow();
+    expect(() => WorkflowSchema.parse({ executionVersion: 2, id: "w", name: "x", nodes: [{ id: "n", kind: "timer" }], edges: [] })).toThrow();
     // position 内层对象同样 strict：未知字段报错防静默丢失（R1 修复）
     expect(() =>
-      WorkflowSchema.parse({ id: "w", name: "x", nodes: [{ id: "n", kind: "request", apiId: "a", caseId: "c", position: { x: 1, y: 2, z: 3 } }], edges: [] }),
+      WorkflowSchema.parse({ executionVersion: 2, id: "w", name: "x", nodes: [{ id: "n", kind: "request", apiId: "a", caseId: "c", position: { x: 1, y: 2, z: 3 } }], edges: [] }),
     ).toThrow();
     // 边元素未知字段直接拒绝（R1 补 strict 拒绝路径直测）
     expect(() => WorkflowEdgeSchema.parse({ id: "e", from: "a", to: "b", nonsense: 1 })).toThrow();
   });
 
   it("position 字段（M2-B 预留）合法且可选", () => {
-    const wf = WorkflowSchema.parse({
+    const wf = WorkflowSchema.parse({ executionVersion: 2,
       id: "w", name: "x",
       nodes: [{ id: "n", kind: "request", apiId: "a", caseId: "c", position: { x: 10, y: -20 } }],
       edges: [],

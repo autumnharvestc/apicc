@@ -208,13 +208,16 @@ describe("stress workflow host wiring", () => {
     expect(sent).toEqual(["http://127.0.0.1:18080/plain"]);
   });
 
-  it.each(["case-post", "inherited-post", "lifecycle-condition"])("rejects the complete scripted closure before any HTTP request: %s", async (kind) => {
+  it.each(["case-post", "inherited-post", "lifecycle-post"])("rejects the complete scripted closure before any HTTP request: %s", async (kind) => {
     const prepared = await noScriptFixture(false, true, project => {
       if (kind === "case-post") project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.cases[0]!.postOperations.push({ id: "script", type: "script", content: "true" });
       if (kind === "inherited-post") project.collections[0]!.postOperations.push({ id: "script", type: "script", content: "true" });
-      if (kind === "lifecycle-condition") project.workflows[4] = WorkflowSchema.parse({ id: "teardown", name: "teardown", status: "enabled", executionVersion: 1,
-        nodes: [{ id: "http", kind: "request", apiId: ids.contract, caseId: ids.case }, { id: "next", kind: "request", apiId: ids.contract, caseId: ids.case }],
-        edges: [{ id: "condition", from: "http", to: "next", condition: "true" }] });
+      if (kind === "lifecycle-post") {
+        const api = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+        api.cases.push({ ...structuredClone(api.cases[0]!), id: "cleanup", postOperations: [{ id: "cleanup-script", type: "script", content: "true" }] });
+        project.workflows[4] = WorkflowSchema.parse({ id: "teardown", name: "teardown", status: "enabled", executionVersion: 2,
+          nodes: [{ id: "http", kind: "request", apiId: ids.contract, caseId: "cleanup" }] });
+      }
     });
     let requests = 0;
     const evidence = createExecutionEvidenceCollector({ projectId: ids.project, definitionRevision: prepared.compiled.definitionRevision }, []);
@@ -306,8 +309,7 @@ describe("stress workflow host wiring", () => {
     }
   });
 
-  // A lost final-request hook used to dispatch both legacy roots and v2 legacy children.
-  it("blocks the actual final request in a v1 root and a v1 child of v2", async () => {
+  it("blocks the actual final request in both a root and a nested workflow", async () => {
     const project = createContractExecutionProject("http://localhost:18080");
     project.workflows.push(WorkflowSchema.parse({ id: "parent", name: "parent", executionVersion: 2,
       nodes: [{ id: "child", kind: "subflow", workflowId: ids.workflow }], edges: [] }));
@@ -319,9 +321,9 @@ describe("stress workflow host wiring", () => {
     const options = { environmentId: ids.environment, beforeSend: (request: Parameters<NonNullable<CaseExecutionDeps["beforeSend"]>>[0]) => {
       urls.push(request.url); throw new Error("denied-final-target");
     } };
-    const legacy = await runner.run(run, ids.workflow, options);
+    const rootResult = await runner.run(run, ids.workflow, options);
     const child = await runner.run(run, "parent", options);
-    expect([legacy.verdict, child.verdict]).toEqual(["failed", "failed"]);
+    expect([rootResult.verdict, child.verdict]).toEqual(["failed", "failed"]);
     expect(sent).toBe(0);
     expect(urls).toEqual(["http://localhost:18080/nested/items", "http://localhost:18080/nested/items"]);
   });

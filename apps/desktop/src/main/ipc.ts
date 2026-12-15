@@ -1175,7 +1175,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
       }
       case IpcChannel.WfCreate: {
         const input = a[0] as WfCreateInput;
-        return await session.createWorkflow(input.locator, input.name, input.executionVersion) satisfies IpcResultMap[typeof IpcChannel.WfCreate];
+        return await session.createWorkflow(input.locator, input.name) satisfies IpcResultMap[typeof IpcChannel.WfCreate];
       }
       case IpcChannel.WfDelete:
         await session.deleteWorkflow(a[0] as WorkflowLocator);

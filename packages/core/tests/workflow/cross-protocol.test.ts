@@ -10,9 +10,9 @@ import { createContractExecutionProject, contractExecutionIds } from "../helpers
 
 /**
  * Workflow production path: a referenced snapshot WebSocket API extracts a
- * runtime value, a condition edge carries it, and a referenced HTTP API consumes it.
+ * runtime value, a workflow edge carries it, and a referenced HTTP API consumes it.
  */
-describe("WorkflowRunner cross protocol (WS → conditional edge → HTTP)", () => {
+describe("WorkflowRunner cross protocol (WS → workflow edge → HTTP)", () => {
   let httpServer: Server;
   let httpBaseUrl = "";
   let wss: WebSocketServer;
@@ -89,13 +89,13 @@ describe("WorkflowRunner cross protocol (WS → conditional edge → HTTP)", () 
     };
     project.collections[0]!.folders = [];
     project.collections[0]!.apis = [wsAsset, httpAsset];
-    project.workflows = [{
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: "workflow-cross-protocol", name: "cross protocol", status: "enabled",
       nodes: [
         { id: "ws", kind: "request", apiId: wsApiId, caseId: "case-ws", label: "ws" },
         { id: "http", kind: "request", apiId: httpApiId, caseId: "case-http", label: "http" },
       ],
-      edges: [{ id: "ws-to-http", from: "ws", to: "http", condition: "prev.passed" }],
+      edges: [{ id: "ws-to-http", from: "ws", to: "http" }],
     }];
     const run: ProjectExecutionRun = {
       snapshot: createProjectSnapshot(project),

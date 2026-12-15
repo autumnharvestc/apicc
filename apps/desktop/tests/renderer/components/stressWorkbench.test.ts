@@ -151,7 +151,7 @@ describe("stress workbench report", () => {
     const f = await contractAssetFixture(), online = createOnlineStore({ api: f.api }), execution = online.execution;
     const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
-    project.workflows = [{ id: '00000000-0000-4000-8000-000000000091', name: 'Online scenario', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: '00000000-0000-4000-8000-000000000091', name: 'Online scenario', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
     project.stressPlans = [{ formatVersion: 1, id: 'saved', name: 'Online saved plan', updatedAt: 0, plan: StressPlanSchema.parse({ formatVersion: 1, target: { kind: 'workflow', workflowId: project.workflows[0]!.id }, load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 1 } }) }];
     execution.activate(context); execution.setVisible(true); execution.project = project; execution.saved = JSON.stringify(project); execution.view = { project, problems: [], assets: { ...context.scope, format: 'contract-files-v1', contractProjectId: project.id, version: '1', manifestHash: 'a'.repeat(64), files: [] } };
     const adapter = createOnlineProjectAdapter(execution, f.api, () => true, () => true), { i18n } = createI18nInstance();

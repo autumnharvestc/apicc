@@ -72,18 +72,18 @@ it("runs the three existing Core entries with a genuinely engine-free registry",
   }
 });
 
-it("rejects actual ancestor, selected case, handler and v1-condition scripts in preparation before target requests", () => {
+it("rejects actual ancestor, selected case, and handler scripts in preparation before target requests", () => {
   const start = hits;
-  for (const kind of ["ancestor", "case", "onError", "finally", "condition"] as const) {
+  for (const kind of ["ancestor", "case", "onError", "finally"] as const) {
     const { project, collection, asset, invocation } = fixture(); let target: PrepareExecutionInput["target"] = { kind: "debug", invocation };
     if (kind === "ancestor") collection.postOperations = [{ id: "post", type: "script", content: "pm.assert(true, 'ok')" }];
     if (kind === "case") asset.cases[0]!.postOperations = [{ id: "post", type: "script", content: "pm.assert(true, 'ok')" }];
     if (kind === "onError" || kind === "finally") {
-      project.workflows.push(WorkflowSchema.parse({ id: "handler", name: "handler", status: "enabled", nodes: [{ id: "a", kind: "noop" }, { id: "b", kind: "noop" }], edges: [{ id: "cond", from: "a", to: "b", condition: "true" }] }));
+      asset.cases.push({ ...asset.cases[0]!, id: "cleanup", postOperations: [{ id: "post", type: "script", content: "pm.assert(true, 'ok')" }] });
+      project.workflows.push(WorkflowSchema.parse({ executionVersion: 2, id: "handler", name: "handler", status: "enabled", nodes: [{ id: "cleanup", kind: "request", apiId: asset.contract.id, caseId: "cleanup" }] }));
       project.workflows[0] = WorkflowSchema.parse({ id: workflowId, name: "root", status: "enabled", executionVersion: 2, nodes: [{ id: "request", kind: "request", apiId: asset.contract.id, caseId: ids.case, policy: { [kind]: { workflowId: "handler", ...(kind === "onError" ? { mode: "recover" } : {}) } } }], edges: [] });
       target = { kind: "workflow", workflowId };
     }
-    if (kind === "condition") { project.workflows[0]!.nodes.push({ id: "end", kind: "noop" }); project.workflows[0]!.edges.push({ id: "cond", from: ids.requestNode, to: "end", condition: "true" }); target = { kind: "workflow", workflowId }; }
     expect(() => prepareExecution({ snapshot: createProjectSnapshot(project), target, profile: "no-script" })).toThrow(/script|javascript/);
   }
   expect(hits).toBe(start);
@@ -126,12 +126,12 @@ it("R1 I-1 rejects conflicting declarations with the same stable script identity
   const { project, collection, invocation } = fixture(); const before = hits;
   collection.preOperations = [{ id: "shared", type: "script", content: "pm.variables.set('shared','runs')" }];
   project.workflows[0]!.nodes.push({ id: "end", kind: "noop" });
-  project.workflows[0]!.edges.push({ id: "shared-condition", from: ids.requestNode, to: "end", condition: "true" });
+  project.workflows[0]!.edges.push({ id: "shared-next", from: ids.requestNode, to: "end" });
   const callers = ["10000000-0000-4000-8000-000000000094", "10000000-0000-4000-8000-000000000095"];
   for (const id of callers) project.workflows.push(WorkflowSchema.parse({ id, name: "caller", executionVersion: 2, status: "enabled", nodes: [{ id: "child", kind: "subflow", workflowId }], edges: [] }));
   project.suites![0]!.selection = { kind: "explicit", entries: callers.map((id, index) => ({ id: `10000000-0000-4000-8000-00000000009${index + 6}`, kind: "workflow", workflowId: id })) };
   const shared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "suite", suiteId, allowDraft: false }, profile: "trusted-core-script" });
-  expect(shared.scriptRequirements).toHaveLength(2);
+  expect(shared.scriptRequirements).toHaveLength(1);
   collection.preOperations = [
     { id: "duplicate", type: "script", content: "pm.variables.set('first','runs')" },
     { id: "duplicate", type: "script", content: "pm.variables.set('second','runs')" },

@@ -331,7 +331,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const targets = plan.scenarios?.map(s => s.target) ?? [plan.target];
       const parallelism = Math.max(...targets.map(target => {
         const workflow = target.kind === "workflow" && project?.workflows.find(item => item.id === target.workflowId);
-        return workflow && workflow.executionVersion === 2 ? workflow.limits.maxConcurrency : 1;
+        return workflow ? workflow.limits.maxConcurrency : 1;
       }));
       // Core derives defaults from the workflow. Local execution checks the compiled schedule against
       // policy afterwards, while the agent also caps default reservations at admission.

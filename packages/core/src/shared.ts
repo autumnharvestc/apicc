@@ -302,7 +302,7 @@ export * from "./workflow/trace.js";
 export * from "./workflow/plan.js";
 export { validateWorkflowStructure, transitionWorkflowStatus, validateEnablement, type ValidationIssue } from "./workflow/validate.js";
 export { workflowImpact, type WorkflowImpactEntry } from "./workflow/impact.js";
-export { WorkflowRunner, type WorkflowRunResult, type NodeResult, type NodeState, type NodeSkipReason, type ConditionVerdict, type WorkflowRunnerOptions, type WorkflowRunOptions } from "./workflow/runner.js";
+export { WorkflowRunner, type WorkflowRunResult, type NodeResult, type NodeState, type NodeSkipReason, type WorkflowRunnerOptions, type WorkflowRunOptions } from "./workflow/runner.js";
 export { findProjectApi, selectWorkflowCollection, type ProjectApiLocation } from "./workflow/references.js";
 export { workflowToRunResult } from "./workflow/adapter.js";
 export { mergedEnvVars } from "./domain/envChain.js";

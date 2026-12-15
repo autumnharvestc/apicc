@@ -34,7 +34,6 @@ import {
   type Environment,
   type LoadProblem,
   type ModelAsset,
-  type NodeResult,
   type ProtocolClient,
   type RunResult,
   type SecretRef,
@@ -1490,7 +1489,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
 
     async wfCreate(input: WfCreateInput): Promise<Workflow> {
       await ensureReady();
-      return session.createWorkflow(input.locator, input.name, input.executionVersion);
+      return session.createWorkflow(input.locator, input.name);
     },
 
     async wfDelete(locator: WorkflowLocator): Promise<void> {
@@ -1531,38 +1530,17 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
         const env = loc.project.environments.find((e) => e.name === input.envName);
         if (!env) throw new Error(`未找到环境: ${input.envName}`);
       }
-      // 固定成功样例：request 节点 → passed（合成 outcome，不发请求）、noop 节点 → noop；
-      // nodeResults 按实际节点 id 生成，任务 7 运行着色可据此断言 stateClass 映射。
-      if (loc.workflow.executionVersion === 2) {
-        const invocationId = input.invocationId ?? randomUUID();
-        if (workflowContexts.has(invocationId)) throw new Error("Workflow invocation already active");
-        const captured = { logicalRoot: root, epoch: workflowEpoch };
-        workflowContexts.set(invocationId, captured);
-        try {
-          // The memory UI may use an alias while the shared controller owns a private temp root.
-          const result = await workflowRuns.run({ ...input, invocationId, root: session.captureDraftWriteContext().root });
-          return { ...result, warnings: [...result.warnings, "内存演示：使用合成协议响应，不代表真实网络执行验收"] };
-        } finally {
-          if (workflowContexts.get(invocationId) === captured) workflowContexts.delete(invocationId);
-        }
+      const invocationId = input.invocationId ?? randomUUID();
+      if (workflowContexts.has(invocationId)) throw new Error("Workflow invocation already active");
+      const captured = { logicalRoot: root, epoch: workflowEpoch };
+      workflowContexts.set(invocationId, captured);
+      try {
+        // The memory UI may use an alias while the shared controller owns a private temp root.
+        const result = await workflowRuns.run({ ...input, invocationId, root: session.captureDraftWriteContext().root });
+        return { ...result, warnings: [...result.warnings, "内存演示：使用合成协议响应，不代表真实网络执行验收"] };
+      } finally {
+        if (workflowContexts.get(invocationId) === captured) workflowContexts.delete(invocationId);
       }
-      const startedAt = new Date().toISOString();
-      const nodeResults: NodeResult[] = loc.workflow.nodes.map((n) =>
-        n.kind === "noop"
-          ? { nodeId: n.id, label: n.label, kind: "noop", state: "noop" }
-          : {
-              nodeId: n.id, label: n.label, kind: "request", state: "passed",
-              outcome: {
-                apiId: n.apiId ?? "", apiName: "", caseId: n.caseId ?? "", caseName: "",
-                passed: true, durationMs: 0, assertions: [],
-              },
-            },
-      );
-      return {
-        workflowId: loc.workflow.id, workflowName: loc.workflow.name, status: loc.workflow.status,
-        nodeResults, total: nodeResults.length, passed: nodeResults.length, failed: 0, skipped: 0,
-        warnings: ["内存演示：v1 合成节点结果，不代表真实网络执行验收"], startedAt, finishedAt: startedAt,
-      };
     },
 
     async wfCancel(input): Promise<boolean> {

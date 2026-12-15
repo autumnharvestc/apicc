@@ -166,7 +166,7 @@ describe("stress plan transfer", () => {
       targets: [{ label: "Local flow", target }], reportError: (e: unknown) => { throw e; } }, global });
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const onlineId = crypto.randomUUID();
-    project.workflows = [{ id: onlineId, name: "Online flow", status: "enabled", nodes: [{ id: "noop", kind: "noop" }], edges: [] }];
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: onlineId, name: "Online flow", status: "enabled", nodes: [{ id: "noop", kind: "noop" }], edges: [] }];
     const existing = { formatVersion: 1 as const, id: "saved", name: "Existing", updatedAt: 1,
       plan: StressPlanSchema.parse({ ...original.plan, target: { kind: "workflow", workflowId: onlineId } }) };
     project.stressPlans = [existing];

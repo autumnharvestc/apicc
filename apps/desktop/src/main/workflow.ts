@@ -33,9 +33,9 @@ export function createWorkflowController(session: ReturnType<typeof createSessio
       validateWorkflowRunOptions(workflow, { inputs: input.inputs });
       const env = input.envName ? snapshot.project.environments.find((candidate) => candidate.name === input.envName) : undefined;
       if (input.envName && !env) throw new Error(`未找到环境: ${input.envName}`);
-      const plan = compileWorkflowPlan(snapshot, workflow.id, { environmentId: env?.id, ...(workflow.executionVersion === 2 ? {} : { legacyRootReferenceMode: "report" as const }) });
+      const plan = compileWorkflowPlan(snapshot, workflow.id, { environmentId: env?.id });
       const selected = workflowPlanRequests(snapshot, plan);
-      const selections = (input.strict ?? true) && plan.referenceDiagnostics.some((item) => item.logicalMissing) ? [] : selected;
+      const selections = selected;
       const { workspaceId, groupId, projectId } = input.locator;
       const project = { workspaceId, groupId, projectId };
       const prepared = await credentials.prepareRunForRequests(project, snapshot, selections, { workspaceRoot: context.root, environmentId: env?.id, signal: abort.signal });
@@ -45,7 +45,7 @@ export function createWorkflowController(session: ReturnType<typeof createSessio
       evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, workflowId: workflow.id, environmentId: env?.id, dataDigest: withData.run.preparedTestData?.digest }, prepared.markers);
       httpSession = createHttpSession(); const registry = await registrySource();
       session.assertDraftWriteContext(context);
-      const rawResult = await new WorkflowRunner({ registry, failFast: false, strict: input.strict ?? true }).run(withData.run, workflow.id, {
+      const rawResult = await new WorkflowRunner({ registry, failFast: false }).run(withData.run, workflow.id, {
         workspaceRoot: context.root, environmentId: env?.id, httpSession, signal: abort.signal, inputs: input.inputs, invocationId: id,
         observeContainerConsole: evidence!.observeContainerConsole, observeCaseExecution: (execution, identity) => evidence!.observe(execution, { ...identity, entryId: identity.nodeId }),
       });

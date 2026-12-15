@@ -231,7 +231,7 @@ describe('online execution readable projection', () => {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const environmentId = '00000000-0000-4000-8000-000000000019';
     project.environments = [{ id: environmentId, name: 'Selected online environment', variables: {}, baseUrls: {} }];
-    project.workflows = [{ id: '00000000-0000-4000-8000-000000000091', name: 'Online workflow', status: 'enabled', nodes: [{ id: 'only', kind: 'noop' }], edges: [] }];
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: '00000000-0000-4000-8000-000000000091', name: 'Online workflow', status: 'enabled', nodes: [{ id: 'only', kind: 'noop' }], edges: [] }];
     let submitted: OnlineExecutionInput | undefined;
     const api = { assertionOperators: async () => [], onlineExecution: async (input: OnlineExecutionInput) => { if (input.operation !== 'run') throw new Error('Unexpected operation'); submitted = input; return failureResult(input.runId); } } as unknown as ApiccApi;
     const online = createOnlineStore({ api }); const execution = online.execution;

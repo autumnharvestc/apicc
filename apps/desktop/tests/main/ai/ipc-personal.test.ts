@@ -85,7 +85,7 @@ it("registers only the owner's actual latest collection, suite and native workfl
   const root = directory(), workspace = makeWorkspace(), project = workspace.groups[0]!.projects[0]!;
   project.collections[0]!.apis = []; project.collections[0]!.folders = [];
   const workflowId = "00000000-0000-4000-8000-000000009001", suiteId = "00000000-0000-4000-8000-000000009002";
-  project.workflows = [{ id: workflowId, name: "no external execution", status: "enabled", nodes: [{ id: "noop", kind: "noop" }], edges: [] }];
+  project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: workflowId, name: "no external execution", status: "enabled", nodes: [{ id: "noop", kind: "noop" }], edges: [] }];
   project.suites = [{ formatVersion: 1, id: suiteId, name: "noop workflow selection", tags: [], selection: { kind: "explicit", entries: [{ id: "00000000-0000-4000-8000-000000009003", kind: "workflow", workflowId }] }, failFast: false, reporters: ["json"] }];
   await persistWorkspace(root, workspace); await f.deps.handle("ws:open", {}, root);
   const source = { kind: "local" as const, project: { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne } };
@@ -100,10 +100,14 @@ it("registers only the owner's actual latest collection, suite and native workfl
   await expect(f.invoke("ai:start", { sender: f.owner }, { previewId: previewA.previewId, operationId: randomUUID(), selection: { source, editGeneration: 1, business: { purpose: "report-analysis", report: { kind: "current", expectedReportDigest: digestA } } } })).rejects.toThrow(/current-report-changed/);
   await expect(prepareReport(digestA)).rejects.toThrow();
   const previewB = await prepareReport(digestB); expect(previewB.preview.source.report?.reportId).not.toBe(previewA.preview.source.report?.reportId);
-  const workflow = await f.invoke("wf:run", { sender: f.owner }, { locator: { ...source.project, workflowId }, invocationId: randomUUID(), root });
+  const invocationId = randomUUID();
+  const workflow = await f.invoke("wf:run", { sender: f.owner }, { locator: { ...source.project, workflowId }, invocationId, root });
   expect(workflow).toMatchObject({ verdict: "passed", report: undefined });
   const previewC = await prepareReport(await aiReportDigest(workflow));
-  expect(previewC.preview.evidence).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "request-summary", state: "legacy", value: null })]));
+  expect(previewC.preview.evidence).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: "request-summary", state: "collected", value: { requestStarted: 0, requestCompleted: 0, httpExchanges: 0 } }),
+    expect.objectContaining({ kind: "workflow-units", state: "collected", value: [expect.objectContaining({ workflowId, invocationId, verdict: "passed" })] }),
+  ]));
   expect(f.calls).toHaveLength(0);
   await expect(f.invoke("ai:prepare-assistance", { sender: f.owner }, { selection: { source, editGeneration: 1, business: { purpose: "report-analysis", report: { kind: "run", file: "old.json" } } }, bodySelection: [] })).rejects.toThrow(/归属|unattributable/);
 });

@@ -27,7 +27,7 @@ export async function runStressPlan(prepared: PreparedStressExecution, deps: Str
     if (plan.target.kind === "case") { if (Object.values(inputs).some((value) => typeof value !== "string")) throw new Error("Case initial inputs must be strings"); }
     else {
       const workflow = compiled.workflowPlans[0]!.workflows.find((w) => w.id === compiled.workflowPlans[0]!.rootWorkflowId)!;
-      validateWorkflowRunOptions(workflow, workflow.executionVersion === 2 ? { inputs } : {});
+      validateWorkflowRunOptions(workflow, { inputs });
     }
   };
   const collector = createGeneratorMetricsCollector();

@@ -17,7 +17,7 @@ enableAutoUnmount(afterEach);
 function panelFixture(port: Parameters<typeof createOnlineExecutionStore>[0], empty = false, phases = false) {
   const store = createOnlineExecutionStore(port);
   const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
-  project.workflows = [{ id: '00000000-0000-4000-8000-000000000091', name: 'Scenario', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
+  project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: '00000000-0000-4000-8000-000000000091', name: 'Scenario', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
   project.stressPlans = [{ formatVersion: 1, id: 'saved', name: 'Saved scenario', updatedAt: 0, plan: StressPlanSchema.parse({ formatVersion: 1, target: { kind: 'workflow', workflowId: project.workflows[0]!.id }, load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 1 } }) }];
   if (empty) { project.workflows = []; project.collections = []; project.stressPlans = []; }
   if (phases) {
@@ -642,7 +642,7 @@ describe('online stress plan entry', () => {
   it('shows saved plan, location, environment, run and stop with loopback semantics', async () => {
     const store = createOnlineExecutionStore({ onlineExecution: async () => [] });
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
-    project.workflows = [{ id: '00000000-0000-4000-8000-000000000091', name: 'Scenario', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: '00000000-0000-4000-8000-000000000091', name: 'Scenario', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
     project.stressPlans = [{ formatVersion: 1, id: 'saved', name: 'Saved scenario', updatedAt: 0, plan: StressPlanSchema.parse({ formatVersion: 1, target: { kind: 'workflow', workflowId: project.workflows[0]!.id }, load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 1 } }) }];
     store.project = project;
     const { i18n } = createI18nInstance();

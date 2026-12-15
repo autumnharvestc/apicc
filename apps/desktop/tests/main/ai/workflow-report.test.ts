@@ -13,7 +13,7 @@ it.each(["injected", "disk"] as const)("awaits trusted native/public workflow re
   const root = mkdtempSync(join(tmpdir(), "apicc-t9-workflow-report-")), session = createSession();
   try {
     const workspace = makeWorkspace(), project = workspace.groups[0]!.projects[0]!;
-    project.workflows = [{ id: IDS.workflow, name: "no external request", status: "enabled", nodes: [{ id: "noop", kind: "noop" }], edges: [] }];
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: IDS.workflow, name: "no external request", status: "enabled", nodes: [{ id: "noop", kind: "noop" }], edges: [] }];
     await persistWorkspace(root, workspace); await session.open(root);
     const credentials = createCredentialHost(session, () => ({ put: async () => {}, remove: async () => {}, resolve: async () => "", version: async () => "", status: async () => "available" }));
     const owner = {}; let calls = 0, persists = 0, delivered = false, persistedReport: RunResult | undefined;

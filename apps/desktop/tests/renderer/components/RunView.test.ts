@@ -402,7 +402,7 @@ describe("RunView", () => {
 
   it("runs an input workflow from its saved revision, and requires fresh origin consent after switching the load-test environment", async () => {
     const { wrapper, api, workspace, project } = await mountRunView();
-    const first = await api.wfCreate({locator:project.locator,name:"Checkout",executionVersion:2});
+    const first = await api.wfCreate({locator:project.locator,name:"Checkout"});
     if (first.executionVersion !== 2) throw new Error("missing workflow v2");
     const where = {...project.locator,workflowId:first.id};
     await api.wfSave(where,{...first,inputs:{customer:{required:true}},nodes:[{id:"visit",kind:"noop"}]});
@@ -438,7 +438,7 @@ describe("RunView", () => {
 
   it("uses an explicit saved stress environment over a different project default", async () => {
     const { wrapper, api, workspace, project } = await mountRunView();
-    const workflow = await api.wfCreate({ locator: project.locator, name: "Saved stress target", executionVersion: 2 });
+    const workflow = await api.wfCreate({ locator: project.locator, name: "Saved stress target" });
     const where = { ...project.locator, workflowId: workflow.id };
     await api.wfSave(where, { ...workflow, nodes: [{ id: "noop", kind: "noop" }] });
     await api.wfSetStatus(where, "published"); await api.wfSetStatus(where, "enabled");

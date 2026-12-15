@@ -11,9 +11,9 @@ const ws: ContractWorkspace = {
       globals: { query: [], headers: [], cookies: [], body: [] }, environments: [], collections: [],
       stressPolicy: {}, models: [], components: [],
       workflows: [
-        { id: "wf1", name: "已启用流", status: "enabled",
+        { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: "wf1", name: "已启用流", status: "enabled",
           nodes: [{ id: "n1", kind: "request", apiId: "a1", caseId: "c1", label: "登录" }], edges: [] },
-        { id: "wf2", name: "草稿流", status: "draft",
+        { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: "wf2", name: "草稿流", status: "draft",
           nodes: [{ id: "n2", kind: "request", apiId: "a1", caseId: "c9", label: "引用缺失" }], edges: [] },
       ],
     }],

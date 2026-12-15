@@ -19,7 +19,7 @@ it.each(['selection','remount'] as const)('launches the saved stress environment
   execution.activate({scope,ownerId:'7',serverId:'https://control.test/api/v1'}); execution.setVisible(true);
   const project=ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
   const planEnvironment='00000000-0000-4000-8000-000000000019', projectEnvironment='00000000-0000-4000-8000-000000000029';
-  project.workflows = [{id:"00000000-0000-4000-8000-000000000091",name:"Saved workflow",status:"enabled",nodes:[{id:"noop",kind:"noop"}],edges:[]}];
+  project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },id:"00000000-0000-4000-8000-000000000091",name:"Saved workflow",status:"enabled",nodes:[{id:"noop",kind:"noop"}],edges:[]}];
   project.environments=[{id:planEnvironment,name:'Bound plan environment',variables:{},baseUrls:{}},{id:projectEnvironment,name:'Other project environment',variables:{},baseUrls:{}}];
   project.stressPlans=[{formatVersion:1,id:'bound-stress-environment',name:'Bound plan',updatedAt:0,plan:StressPlanSchema.parse({formatVersion:1,target:{kind:'workflow',workflowId:'00000000-0000-4000-8000-000000000091'},environmentId:planEnvironment,load:{kind:'constant-vus',vus:1},termination:{maxIterations:1}})}];
   execution.project=project; execution.saved=JSON.stringify(project); execution.environmentId=projectEnvironment;
@@ -91,7 +91,7 @@ it("keeps online selection read-only, preserves the exact dispatched case and on
   const linuxId = "00000000-0000-4000-8000-000000000055";
   project.environments = [{id:linuxId,name:"Linux",variables:{},baseUrls:{}}];
   asset.cases = ["First", "Second"].map((name, index) => ({id:"case-"+index,name,scope:"base",parameters:{},assertions:[],preOperations:[],postOperations:[]}));
-  project.workflows = [{ id: "00000000-0000-4000-8000-000000000091", name: "Enabled", status: "enabled", nodes: [{id:"noop",kind:"noop"}], edges: [] }];
+  project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: "00000000-0000-4000-8000-000000000091", name: "Enabled", status: "enabled", nodes: [{id:"noop",kind:"noop"}], edges: [] }];
   project.stressPlans = [{ formatVersion: 1, id:"saved", name:"Saved plan", updatedAt:0, plan: StressPlanSchema.parse({
     formatVersion:1, target:{kind:"workflow",workflowId:project.workflows[0]!.id}, load:{kind:"constant-vus",vus:1},termination:{maxIterations:1},
   })}];

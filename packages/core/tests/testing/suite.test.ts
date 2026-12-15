@@ -80,8 +80,8 @@ describe("B2 suite selection and orchestration", () => {
     const { project, asset } = fixture(); delete project.suites![0]!.datasetId;
     project.workflows = workflowReportScenarios(asset.contract.id, asset.cases[0]!.id);
     project.suites![0]!.selection = { kind: "explicit", entries: project.workflows.slice(0, 3).map((flow, index) => ({ id: `10000000-0000-4000-8000-00000000010${index}`, kind: "workflow" as const, workflowId: flow.id })) };
-    project.workflows.push(core.WorkflowSchema.parse({ id: "legacy", name: "legacy", status: "enabled", nodes: [{ id: "legacy-request", kind: "request", apiId: asset.contract.id, caseId: asset.cases[0]!.id }], edges: [] }));
-    project.suites![0]!.selection.entries.push({ id: entryId, kind: "case", collectionId: ids.collection, folderIds: [ids.outerFolder, ids.innerFolder], apiId: asset.contract.id, caseId: asset.cases[0]!.id }, { id: workflowEntryId, kind: "workflow", workflowId: "legacy" });
+    project.workflows.push(core.WorkflowSchema.parse({ executionVersion: 2, id: "single", name: "single", status: "enabled", nodes: [{ id: "single-request", kind: "request", apiId: asset.contract.id, caseId: asset.cases[0]!.id }], edges: [] }));
+    project.suites![0]!.selection.entries.push({ id: entryId, kind: "case", collectionId: ids.collection, folderIds: [ids.outerFolder, ids.innerFolder], apiId: asset.contract.id, caseId: asset.cases[0]!.id }, { id: workflowEntryId, kind: "workflow", workflowId: "single" });
     const snapshot = core.createProjectSnapshot(project); const plan = core.resolveSuitePlan(snapshot, suiteId);
     const data = await core.prepareTestData(snapshot, plan.selections, { workspaceRoot: process.cwd() });
     const selected = registry([]); let calls = 0;
@@ -91,7 +91,7 @@ describe("B2 suite selection and orchestration", () => {
     expect(result.cases.filter((row) => !row.passed)).toHaveLength(2);
     const report = core.suiteToRunResult(result); expect(report.reportingMode).toBe("mixed-suite-v2");
     expect(core.reportingUnits(report).summary).toMatchObject({ total: 5, passed: 5, failed: 0 });
-    expect(report.workflowUnits).toHaveLength(3); expect(report.failed).toBe(2);
+    expect(report.workflowUnits).toHaveLength(4); expect(report.failed).toBe(2);
     expect(report.requestFacts).toEqual({ requestStarted: 5, requestCompleted: 5, httpExchanges: 0 });
     expect(report.trace?.events.filter((event) => event.type === "branch-winner").map((event) => event.branchId)).toEqual(["good"]);
     expect(report.trace?.events.filter((event) => event.type === "branch-end")).toHaveLength(2);
@@ -101,7 +101,7 @@ describe("B2 suite selection and orchestration", () => {
     expect(handler.childInvocation!.invocationPath.at(-1)?.handler).toBe("onError");
     const abort = new AbortController(); abort.abort();
     const stopped = await new core.SuiteRunner({ registry: selected }).run({ snapshot, credentialBindings: credentials, preparedTestData: data }, plan, { signal: abort.signal });
-    expect(core.reportingUnits(core.suiteToRunResult(stopped)).summary).toMatchObject({ total: 3, failed: 0, skipped: 3 });
+    expect(core.reportingUnits(core.suiteToRunResult(stopped)).summary).toMatchObject({ total: 4, failed: 0, skipped: 4 });
   });
   it("does not treat an internally cancelled OR loser as a user-aborted suite", async () => {
     const { project, asset } = fixture(); delete project.suites![0]!.datasetId;
@@ -254,6 +254,7 @@ describe("B2 suite selection and orchestration", () => {
     const { project } = fixture();
     project.suites![0]!.selection = { kind: "explicit", entries: [{ id: workflowEntryId, kind: "workflow", workflowId: ids.workflow }] };
     project.workflows[0]!.nodes = Array.from({ length: 6 }, (_, index) => ({ id: `node-${index}`, kind: "request", apiId: ids.contract, caseId: ids.case }));
+    project.workflows[0]!.edges = Array.from({ length: 5 }, (_, i) => ({ id: "edge-" + i, from: "node-" + i, to: "node-" + (i + 1) }));
     project.datasets![0]!.rows = Array.from({ length: 10000 }, () => ({ value: "one" }));
     const snapshot = core.createProjectSnapshot(project); const plan = core.resolveSuitePlan(snapshot, suiteId);
     const data = await core.prepareTestData(snapshot, plan.selections, { workspaceRoot: process.cwd() });

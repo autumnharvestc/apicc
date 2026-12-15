@@ -67,7 +67,7 @@ describe("online:* 频道接线", () => {
   it.each(['current', 'relogin', 'other-window', 'relogin-report', 'other-window-report'])('previews the actual online local execution in its owning window without a filesystem root: %s', async change => {
     const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } }, owner = {}, runId = randomUUID();
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
-    project.workflows = [{ id: '00000000-0000-4000-8000-000000000091', name: 'No target traffic', status: 'enabled', nodes: [{ id: 'only', kind: 'noop' }], edges: [] }];
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: '00000000-0000-4000-8000-000000000091', name: 'No target traffic', status: 'enabled', nodes: [{ id: 'only', kind: 'noop' }], edges: [] }];
     const files = [...encodeContractProjectFiles(project).files].map(([path, content]) => ({ path, content, version: '1', hash: createHash('sha256').update(content).digest('hex'), size: Buffer.byteLength(content) }));
     const assets = { ...context.scope, format: 'contract-files-v1', contractProjectId: project.id, version: '1', manifestHash: projectAssetsManifestHash(files), files };
     const f = setup(req => {
@@ -98,7 +98,7 @@ describe("online:* 频道接线", () => {
     try {
       const workspace = makeWorkspace(), project = workspace.groups[0]!.projects[0]!, workflowId = randomUUID(), suiteId = randomUUID();
       project.collections[0]!.apis = []; project.collections[0]!.folders = [];
-      project.workflows = [{ id: workflowId, name: 'no external execution', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
+      project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: workflowId, name: 'no external execution', status: 'enabled', nodes: [{ id: 'noop', kind: 'noop' }], edges: [] }];
       project.suites = [{ formatVersion: 1, id: suiteId, name: 'selected noop', tags: [], selection: { kind: 'explicit', entries: [{ id: randomUUID(), kind: 'workflow', workflowId }] }, failFast: false, reporters: ['json'] }];
       await persistWorkspace(root, workspace); await f.session.open(root);
       await f.deps.handle('online:login', {}, { baseUrl: 'https://control.test', username: 'alice', password: 'password8' }); await f.deps.handle('online:workspace:open', {}, { workspaceId: '11', name: 'Workspace', myRole: 'EDITOR' });

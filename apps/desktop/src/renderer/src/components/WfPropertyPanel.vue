@@ -8,8 +8,6 @@ import {
   Form as AForm,
   FormItem as AFormItem,
   Input as AInput,
-  Switch as ASwitch,
-  Textarea as ATextarea,
 } from "ant-design-vue";
 import { DeleteOutlined, NodeIndexOutlined } from "@ant-design/icons-vue";
 import type { WfEdgeData, WfNodeData, WfNodePatch } from "../wf/wfCanvas.js";
@@ -19,8 +17,8 @@ import WfControlFields from "./WfControlFields.vue";
 
 /**
  * 设计器右侧属性面板（M2-B 任务 4）：无选中 → 提示；节点选中 → label 输入 /
- * 接口用例 a-cascader 改绑（options 由组合根按当前项目树构造）/「空过占位」kind
- * 切换 / 删除节点；边选中 → condition a-textarea + 可用变量与语法提示。
+ * 接口用例 a-cascader 改绑（options 由组合根按当前项目树构造）及
+ * 删除节点；选中边时编辑条件节点的分支端口。
  * 自身无缓冲：所有编辑经事件上抛 WfDesigner，由 wfCanvas 变换写回 store（置 dirty
  * 语义经快照比对自动派生）。noop 切换保留 apiId/caseId（切回 request 不丢绑定）。
  */
@@ -33,7 +31,6 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   "node-change": [patch: WfNodePatch];
-  "edge-condition": [condition: string];
   "remove-node": [];
   "workflow-change": [workflow: WorkflowV2];
   "edge-port": [port?: "true" | "false"];
@@ -42,6 +39,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 /** cascader 受控 value：由当前绑定反查路径（只绑接口为两段，未绑定为空）。 */
+const fromCondition = computed(() => props.workflow?.nodes.some(node => node.id === props.edgeData?.edge.from && node.kind === "condition"));
 const bindPath = computed(() => {
   const node = props.nodeData?.node;
   return node && (node.kind === "request" || node.kind === "noop") ? findBindPath(props.bindOptions, node.apiId, node.caseId) : [];
@@ -57,9 +55,6 @@ function onBind(value: unknown) {
   emit("node-change", { apiId: path[1] ?? undefined, caseId: path[2] ?? undefined });
 }
 
-function onKindToggle(checked: unknown) {
-  emit("node-change", { kind: checked ? "noop" : "request" });
-}
 
 /** 节点 id 短显（完整值在 title）；草稿诊断按 id 指向节点，面板内可见便于对照。 */
 function shortId(id: string) {
@@ -74,7 +69,7 @@ function shortId(id: string) {
       <NodeIndexOutlined class="panel-hint-icon" aria-hidden="true" />
       <p class="hint">{{ t("wf.panelEmpty") }}</p>
     </div>
-    <WfControlFields v-if="workflow?.executionVersion === 2" mode="workflow" :workflow="workflow" @workflow="emit('workflow-change', $event)" />
+    <WfControlFields v-if="workflow" mode="workflow" :workflow="workflow" @workflow="emit('workflow-change', $event)" />
   </div>
 
   <!-- 节点选中 -->
@@ -110,15 +105,8 @@ function shortId(id: string) {
           @change="onBind"
         />
       </a-form-item>
-      <a-form-item v-if="workflow?.executionVersion !== 2 && (nodeData.node.kind === 'request' || nodeData.node.kind === 'noop')" :label="t('wf.noopSwitch')">
-        <a-switch
-          :checked="nodeData.node.kind === 'noop'"
-          data-testid="wf-node-noop"
-          @change="onKindToggle"
-        />
-      </a-form-item>
     </a-form>
-    <WfControlFields v-if="workflow?.executionVersion === 2" :key="nodeData.node.id" :node="nodeData.node" :workflows="workflows" @node="emit('node-change', $event)" @navigate="emit('navigate', $event)" />
+    <WfControlFields v-if="workflow" :key="nodeData.node.id" :node="nodeData.node" :workflows="workflows" @node="emit('node-change', $event)" @navigate="emit('navigate', $event)" />
     <div class="panel-danger">
       <a-button danger block data-testid="wf-node-delete" @click="emit('remove-node')">
         <DeleteOutlined aria-hidden="true" />
@@ -130,27 +118,15 @@ function shortId(id: string) {
   <!-- 边选中 -->
   <div v-else class="panel panel-edge" data-testid="wf-panel-edge">
     <a-form layout="vertical" class="panel-form">
-      <a-form-item v-if="workflow?.executionVersion !== 2" :label="t('wf.condition')">
-        <a-textarea
-          :value="edgeData?.edge.condition ?? ''"
-          :rows="4"
-          data-testid="wf-edge-condition"
-          :placeholder="t('wf.conditionPlaceholder')"
-          @change="emit('edge-condition', ($event.target as HTMLTextAreaElement).value)"
-        />
-      </a-form-item>
-      <a-form-item v-else :label="t('wf.control.port')">
-        <select :value="edgeData?.edge.port ?? ''" data-testid="wf-edge-port" @change="emit('edge-port', (($event.target as HTMLSelectElement).value || undefined) as 'true' | 'false' | undefined)">
-          <option value="">{{ t("wf.control.normalPort") }}</option>
-          <option value="true">{{ t("wf.control.truePort") }}</option>
-          <option value="false">{{ t("wf.control.falsePort") }}</option>
+      <a-form-item :label="t('wf.control.port')">
+        <select v-if="fromCondition || edgeData?.edge.port" :value="edgeData?.edge.port ?? ''" data-testid="wf-edge-port" @change="emit('edge-port', (($event.target as HTMLSelectElement).value || undefined) as 'true' | 'false' | undefined)">
+          <option value="" :disabled="fromCondition">{{ t("wf.control.normalPort") }}</option>
+          <option v-if="fromCondition" value="true">{{ t("wf.control.truePort") }}</option>
+          <option v-if="fromCondition" value="false">{{ t("wf.control.falsePort") }}</option>
         </select>
+        <span v-else>{{ t("wf.control.normalPort") }}</span>
       </a-form-item>
     </a-form>
-    <div v-if="workflow?.executionVersion !== 2" class="edge-hints" data-testid="wf-edge-vars">
-      <p>{{ t("wf.varsHint") }}</p>
-      <p>{{ t("wf.syntaxHint") }}</p>
-    </div>
   </div>
 </template>
 
@@ -199,16 +175,4 @@ function shortId(id: string) {
 .panel-form :deep(.ant-form-item-label > label) { color: var(--text-secondary); font-size: 12px; }
 .panel-form select { width: 100%; }
 .panel-danger { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--divider); }
-.edge-hints {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--subtle);
-  color: var(--text-muted);
-  font-size: 12px;
-}
-.edge-hints p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
 </style>

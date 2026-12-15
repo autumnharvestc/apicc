@@ -175,6 +175,14 @@ test('relative imports, type imports, dynamic literals and deleted sources resol
   assert.deepEqual(p.gaps, []);
 });
 
+test('workflow asset mutation fixtures select the Java consumers', () => {
+  for (const name of ['generate-asset-mutation-fixtures.mjs', 'asset-mutation-fixtures.json']) {
+    const plan = analyze(['server/src/test/resources/' + name]);
+    assert.ok(Object.keys(plan.tests).some(f => f.endsWith('/ScriptMutationRaceTest.java')));
+    assert.ok(Object.keys(plan.tests).some(f => f.endsWith('/CollaborationPolicyTest.java')));
+  }
+});
+
 test('CI132 regression: a shared Core helper changes both the Vitest producer and the Java consumer', () => {
   const p = analyze(['packages/core/tests/helpers/stressReport.ts']);
   assert.ok(p.tests['apps/collaboration-runtime/tests/parity.test.ts'].some(r => r.includes('collaboration/fixtures.ts')));

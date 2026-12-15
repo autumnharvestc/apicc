@@ -1012,14 +1012,13 @@ export async function runCli(
     .argument("<workflowPath>", "工作流完整 UUID 路径（groups/<groupId>/projects/<projectId>/workflows/<workflowId>）")
     .option("--env <name>", "环境名称")
     .option("--force-draft", "允许运行草稿（跳过生命周期与启用校验，仅结构校验）", false)
-    .option("--no-strict", "缺失引用不中断独立节点诊断（本次结果仍失败）")
     .option("--inputs <json>", "本次工作流 JSON 输入")
     .option("--concurrency <n>", "本次叶子并发数（1..32）", (value: string) => parsePositiveIntegerOption(value, "--concurrency", 32))
     .option("--timeout-ms <n>", "本次总期限毫秒（1..3600000）", (value: string) => parsePositiveIntegerOption(value, "--timeout-ms", 3600000))
     .option("--reporters <list>", "报告格式，逗号分隔", "html")
     .option("--runs-dir <dir>", "运行历史输出目录")
     .option("--evidence <mode>", "证据正文 none,failures,all", "failures")
-    .action(async (workflowPath: string, opts: { inputs?: string; concurrency?: number; timeoutMs?: number; env?: string; forceDraft: boolean; strict: boolean; reporters: string; runsDir?: string; evidence: "none" | "failures" | "all" }) => {
+    .action(async (workflowPath: string, opts: { inputs?: string; concurrency?: number; timeoutMs?: number; env?: string; forceDraft: boolean; reporters: string; runsDir?: string; evidence: "none" | "failures" | "all" }) => {
       if (!["none", "failures", "all"].includes(opts.evidence)) throw new Error("证据模式仅支持 none,failures,all");
       const root = findWorkspaceRoot(process.cwd());
       if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
@@ -1038,9 +1037,9 @@ export async function runCli(
       const overrides = { ...(opts.inputs === undefined ? {} : { inputs: parseJsonOption(opts.inputs, "--inputs") as Readonly<Record<string, import("@apicc/core").JsonValue>> }), maxConcurrency: opts.concurrency, timeoutMs: opts.timeoutMs };
       validateWorkflowRunOptions(workflow, overrides);
       const snapshot = createProjectSnapshot(project);
-      const plan = compileWorkflowPlan(snapshot, workflow.id, { environmentId: env?.id, allowDraft: opts.forceDraft, ...(workflow.executionVersion === 2 ? {} : { legacyRootReferenceMode: "report" as const }) });
+      const plan = compileWorkflowPlan(snapshot, workflow.id, { environmentId: env?.id, allowDraft: opts.forceDraft });
       const selected = workflowPlanRequests(snapshot, plan);
-      const credentialSelections = opts.strict && plan.referenceDiagnostics.some((item) => item.logicalMissing) ? [] : selected;
+      const credentialSelections = selected;
       const controller = new AbortController(); const cancel = () => controller.abort();
       process.on("SIGINT", cancel); process.on("SIGTERM", cancel);
       try {
@@ -1068,11 +1067,11 @@ export async function runCli(
       const evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, workflowId: workflow.id, environmentId: env?.id, dataDigest: runPrepared?.run.preparedTestData?.digest }, runPrepared?.secrets ?? [], { mode: opts.evidence });
       if (!runPrepared) {
         const now = new Date().toISOString();
-        wfr = evidence.projectWorkflow({ ...(workflow.executionVersion === 2 ? { ...createWorkflowInvocation(workflow.id), requestFacts: { requestStarted: 0, requestCompleted: 0, httpExchanges: 0 } } : {}),
+        wfr = evidence.projectWorkflow({ ...createWorkflowInvocation(workflow.id), requestFacts: { requestStarted: 0, requestCompleted: 0, httpExchanges: 0 },
           workflowId: workflow.id, workflowName: "[aborted before execution preparation completed]", status: workflow.status, verdict: "aborted", startedAt: now, finishedAt: now,
           total: 0, passed: 0, failed: 0, skipped: 0, warnings: ["Execution preparation cancelled; no requests started."], nodeResults: [] });
       } else {
-      const runner = new WorkflowRunner({ registry, environmentId: env?.id, failFast: false, strict: opts.strict });
+      const runner = new WorkflowRunner({ registry, environmentId: env?.id, failFast: false });
       const httpSession = createHttpSession();
       try {
         wfr = evidence.projectWorkflow(await runner.run(runPrepared.run, workflow.id, {
@@ -1108,8 +1107,8 @@ export async function runCli(
         }
       }
       safeLog(`节点统计：总计 ${wfr.total} · 通过 ${wfr.passed} · 失败 ${wfr.failed} · 跳过 ${wfr.skipped}`);
-      safeLog(`最终调用：${wfr.verdict ?? (wfr.failed ? "failed" : "passed")} · 真实执行行 ${result.total} · 历史失败行 ${result.failed}`);
-      process.exitCode = reportFailure || !runPrepared || wfr.verdict === "aborted" || (wfr.invocationId ? wfr.verdict !== "passed" : wfr.verdict === "failed" || wfr.failed > 0) ? 1 : 0;
+      safeLog(`最终调用：${wfr.verdict} · 真实执行行 ${result.total} · 历史失败行 ${result.failed}`);
+      process.exitCode = reportFailure || !runPrepared || wfr.verdict !== "passed" ? 1 : 0;
       } finally { process.removeListener("SIGINT", cancel); process.removeListener("SIGTERM", cancel); }
     });
 

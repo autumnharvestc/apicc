@@ -92,7 +92,7 @@ function workspaceWithNonEmptyPersistenceFields(): ContractWorkspace {
     { id: "node-create-user", kind: "request", apiId: api.contract.id, caseId: testCase.id, label: "Create user", position: { x: 24, y: 40 } },
     { id: "node-finished", kind: "noop", label: "Finished", position: { x: 280, y: 40 } },
   ];
-  workflow.edges = [{ id: "edge-create-finished", from: "node-create-user", to: "node-finished", condition: "status == 201" }];
+  workflow.edges = [{ id: "edge-create-finished", from: "node-create-user", to: "node-finished" }];
 
   return ContractWorkspaceSchema.parse(value);
 }
@@ -476,13 +476,18 @@ describe("fileStorage — Task 4 contract file adapter", () => {
       { id: "node-finished", kind: "noop", label: "Finished", position: { x: 280, y: 40 } },
     ]);
     expect(workflow.edges).toEqual([
-      { id: "edge-create-finished", from: "node-create-user", to: "node-finished", condition: "status == 201" },
+      { id: "edge-create-finished", from: "node-create-user", to: "node-finished" },
     ]);
     expect(api.cases[0]!.parameters).toEqual({ userId: "17", tenant: "case-tenant" });
     expect(loaded.revision).toBe(saved.revision);
   });
 
-  it("invalid inline workflow data marks the project read-only and preserves project.yaml", async () => {
+  it.each([
+    ["invalid status", { executionVersion: 2, status: "unknown" }],
+    ["unversioned", {}],
+    ["retired version", { executionVersion: 1 }],
+    ["retired edge script", { executionVersion: 2, edges: [{ id: "old", from: "first", to: "next", condition: "true" }] }],
+  ] as const)("invalid inline workflow (%s) blocks writes and preserves project.yaml", async (_reason, fields) => {
     const root = temporaryRoot("bad-inline-workflow");
     const source = workspace();
     await saveNew(root, source);
@@ -490,7 +495,7 @@ describe("fileStorage — Task 4 contract file adapter", () => {
     const relativePath = projectMetadataFilePath(group.id, project.id);
     const absolutePath = join(root, relativePath);
     const raw = editYaml(absolutePath, (document) => {
-      document.workflows = [{ id: "bad-workflow", name: "Broken", status: "unknown", nodes: [], edges: [] }];
+      document.workflows = [{ id: "bad-workflow", name: "Broken", status: "draft", nodes: [{ id: "first", kind: "noop" }, { id: "next", kind: "noop" }], edges: [{ id: "next", from: "first", to: "next" }], ...fields }];
     });
 
     const loaded = await adapter.load(root);

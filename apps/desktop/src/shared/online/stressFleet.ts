@@ -31,7 +31,7 @@ export function prepareFleet(project: ContractProject, agents: ProjectExecutionA
   });
   const defaults = plan.maxVus * Math.max(...(plan.scenarios ?? [plan]).map(({target}) => {
     const workflow = target.kind === "workflow" && project.workflows.find(flow=>flow.id === target.workflowId);
-    return workflow && workflow.executionVersion === 2 ? workflow.limits.maxConcurrency : 1;
+    return workflow ? workflow.limits.maxConcurrency : 1;
   }));
   const concurrency = Math.min(1000, project.stressPolicy.maxConcurrency ?? 1000, ...selected.map(item => item.policy.maxStressRequestConcurrency));
   const rps = Math.min(project.stressPolicy.maxRps ?? Infinity, ...selected.map(item => item.policy.maxStressRps));

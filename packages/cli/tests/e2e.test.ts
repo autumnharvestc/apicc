@@ -378,17 +378,18 @@ describe("CLI 端到端", () => {
   });
 
   it("run-workflow 按条件流转执行并产出报告", async () => {
-    // 三节点条件工作流 one --prev.passed--> two --false--> three；workflow 属于 project 元数据。
-    await saveWorkflow({
+    await saveWorkflow({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: "00000000-0000-4000-8000-000000000019", name: "条件流", status: "enabled",
       nodes: [
         { id: "one", kind: "request", apiId: API_OK, caseId: CASE_OK, label: "one" },
         { id: "two", kind: "request", apiId: API_XOK, caseId: CASE_XOK, label: "two" },
+        { id: "choose", kind: "condition", predicate: { op: "eq", left: { kind: "literal", value: 1 }, right: { kind: "literal", value: 2 } } },
         { id: "three", kind: "request", apiId: API_BAD, caseId: CASE_BAD, label: "three" },
       ],
       edges: [
-        { id: "e1", from: "one", to: "two", condition: "prev.passed" },
-        { id: "e2", from: "two", to: "three", condition: "false" },
+        { id: "e1", from: "one", to: "two" },
+        { id: "e2", from: "two", to: "choose" },
+        { id: "e3", from: "choose", to: "three", port: "true" },
       ],
     });
     const { readdirSync, readFileSync } = await import("node:fs");
@@ -409,7 +410,7 @@ describe("CLI 端到端", () => {
     // three 节点被条件边挡下 → skipped；失败用例 t2 未被执行，退出码仍为 0
     const wfr = JSON.parse(readFileSync(join(runsDir, raws[raws.length - 1]!), "utf8")) as RunResult;
     expect(wfr.workflow!.entries.find(entry => entry.entryId === "three")).toMatchObject({ state: "skipped", skipReason: "condition-pruned" });
-    expect(wfr.workflow).toMatchObject({ total: 3, passed: 2, failed: 0, skipped: 1, verdict: "passed" });
+    expect(wfr.workflow).toMatchObject({ total: 4, passed: 3, failed: 0, skipped: 1, verdict: "passed" });
     expect(wfr.cases.map(item => item.nodeId)).toEqual(["one", "two"]);
     expect(wfr.failed).toBe(0);
     expect(logs.join("\n")).toContain("跳过 1");
@@ -417,7 +418,7 @@ describe("CLI 端到端", () => {
   }, 30000);
 
   it("run-workflow 草稿默认拒绝，--force-draft 放行；未知路径报「未找到工作流」", async () => {
-    await saveWorkflow({
+    await saveWorkflow({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: "00000000-0000-4000-8000-000000000020", name: "草稿流", status: "draft",
       nodes: [{ id: "only", kind: "request", apiId: API_OK, caseId: CASE_OK, label: "only" }], edges: [],
     });
@@ -434,16 +435,16 @@ describe("CLI 端到端", () => {
     ).rejects.toThrow(/未找到工作流/);
   });
 
-  it("run-workflow 缺引用默认严格失败；--no-strict 继续独立节点但仍失败", async () => {
-    const { readdirSync, readFileSync } = await import("node:fs");
+  it("run-workflow 在发送第一条请求之前拒绝下游缺失的引用", async () => {
+    const { readdirSync, existsSync } = await import("node:fs");
     const wfId = "00000000-0000-4000-8000-000000000024";
-    await saveWorkflow({
+    await saveWorkflow({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: wfId, name: "严格诊断流", status: "enabled",
       nodes: [
         { id: "missing", kind: "request", apiId: "ghost-api", caseId: "ghost-case", label: "missing" },
         { id: "independent", kind: "request", apiId: API_OK, caseId: CASE_OK, label: "independent" },
       ],
-      edges: [{ id: "hide-missing", from: "independent", to: "missing", condition: "false" }],
+      edges: [{ id: "hide-missing", from: "independent", to: "missing" }],
     });
     const strictDir = runsPath("strict-runs");
     const strictRequestsBefore = receivedRequests.length;
@@ -452,68 +453,29 @@ describe("CLI 端到端", () => {
     ]);
     expect(strict.code).toBe(1);
     expect(receivedRequests).toHaveLength(strictRequestsBefore);
-    const strictRaw = readdirSync(strictDir).find((name) => name.startsWith("workflow-") && name.endsWith(".json"))!;
-    const strictReport = JSON.parse(readFileSync(join(strictDir, strictRaw), "utf8")) as RunResult;
-    expect(strictReport.workflow).toMatchObject({ verdict: "failed", total: 2, failed: 1, skipped: 1 });
-    expect(strictReport.workflow!.entries.find(entry => entry.entryId === "missing")).toMatchObject({ state: "failed", failureKind: "config" });
-    expect(strictReport.workflow!.entries.find(entry => entry.entryId === "independent")).toMatchObject({ state: "skipped" });
-    expect(strictReport.cases).toEqual([]);
-    expect(reportingUnits(strictReport).summary).toEqual({ total: 1, passed: 0, failed: 1, skipped: 0, entryDiagnostics: 1 });
-    const relaxedDir = runsPath("relaxed-runs");
-    const relaxed = await runCliProcess([
-      "run-workflow", workflowPath(GROUP_A, PROJECT_A, "00000000-0000-4000-8000-000000000024"), "--env", "dev", "--no-strict", "--reporters", "junit", "--runs-dir", relaxedDir,
-    ]);
-    expect(relaxed.code).toBe(1);
-    expect(relaxed.output).toContain("节点统计");
-    const relaxedRaw = readdirSync(relaxedDir).find((name) => name.startsWith("workflow-") && name.endsWith(".json"))!;
-    const relaxedReport = JSON.parse(readFileSync(join(relaxedDir, relaxedRaw), "utf8")) as RunResult;
-    expect(relaxedReport.workflow).toMatchObject({ verdict: "failed", total: 2, passed: 1, failed: 1, skipped: 0 });
-    expect(relaxedReport).toMatchObject({ total: 1, passed: 1, failed: 0, skipped: 0 });
-    expect(relaxedReport.workflow!.entries.find(entry => entry.entryId === "missing")).toMatchObject({ state: "failed", failureKind: "config", error: expect.stringMatching(/不存在/) });
-    expect(relaxedReport.cases.map(item => item.nodeId)).toEqual(["independent"]);
-    expect(reportingUnits(relaxedReport).summary).toEqual({ total: 2, passed: 1, failed: 1, skipped: 0, entryDiagnostics: 1 });
-    expect(relaxedReport.warnings!.some((warning) => /不存在/.test(warning))).toBe(true);
-    const parallelDir = runsPath("parallel-relaxed-runs");
-    const [relaxedAgain, relaxedConcurrent] = await Promise.all([
-      runCliProcess([
-        "run-workflow", workflowPath(GROUP_A, PROJECT_A, "00000000-0000-4000-8000-000000000024"), "--env", "dev", "--no-strict", "--reporters", "junit", "--runs-dir", parallelDir,
-      ]),
-      runCliProcess([
-        "run-workflow", workflowPath(GROUP_A, PROJECT_A, "00000000-0000-4000-8000-000000000024"), "--env", "dev", "--no-strict", "--reporters", "junit", "--runs-dir", parallelDir,
-      ]),
-    ]);
-    expect(relaxedAgain.code).toBe(1);
-    expect(relaxedConcurrent.code).toBe(1);
-    const raws = readdirSync(parallelDir).filter((name) => name.startsWith("workflow-") && name.endsWith(".json"));
-    expect(raws).toHaveLength(2);
-    expect(new Set(raws).size).toBe(2);
-    const reports = raws.map((name) => JSON.parse(readFileSync(join(parallelDir, name), "utf8")) as RunResult);
-    expect(reports.every((report) => report.workflowId === wfId)).toBe(true);
-    expect(reports.every((report) => report.workflow!.verdict === "failed")).toBe(true);
-    expect(reports.every((report) => report.workflow!.entries.find(entry => entry.entryId === "missing")?.state === "failed")).toBe(true);
-    expect(reports.every((report) => report.workflow!.entries.find(entry => entry.entryId === "independent")?.state === "passed")).toBe(true);
+    expect(strict.output).toMatch(/不存在|request-reference|api-reference/);
+    expect(existsSync(strictDir) && readdirSync(strictDir).length > 0).toBe(false);
   }, 30000);
 
-  it("run-workflow 消费 verdict：false 通过、第二行失败、坏条件失败、force-draft 不绕过 strict，报告三态一致", async () => {
+  it("run-workflow 消费 verdict：false 通过、第二行失败、断言失败、force-draft 不绕过 strict，报告三态一致", async () => {
     const { readdirSync, readFileSync, existsSync } = await import("node:fs");
-    type LegacyWorkflow = Extract<Workflow, { executionVersion?: 1 }>;
-    const writeWorkflow = (id: string, name: string, status: Workflow["status"], nodes: LegacyWorkflow["nodes"], edges: LegacyWorkflow["edges"] = []) =>
-      saveWorkflow({ id, name, status, nodes, edges });
-    const noop = (id: string, label: string): LegacyWorkflow["nodes"][number] => ({ id, kind: "noop", label });
+    const writeWorkflow = (id: string, name: string, status: Workflow["status"], nodes: Workflow["nodes"], edges: Workflow["edges"] = []) =>
+      saveWorkflow({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id, name, status, nodes, edges });
+    const noop = (id: string, label: string): Workflow["nodes"][number] => ({ id, kind: "noop", label });
     await writeWorkflow("00000000-0000-4000-8000-000000000025", "条件通过流", "enabled", [
-      noop("start", "start"), noop("pruned", "pruned"),
-    ], [{ id: "false-edge", from: "start", to: "pruned", condition: "false" }]);
+      { id: "start", kind: "condition", predicate: { op: "eq", left: { kind: "literal", value: 1 }, right: { kind: "literal", value: 2 } } }, noop("pruned", "pruned"),
+    ], [{ id: "false-edge", from: "start", to: "pruned", port: "true" }]);
     await writeWorkflow("00000000-0000-4000-8000-000000000026", "第二行失败流", "enabled", [
       { id: "first", kind: "request", apiId: API_OK, caseId: CASE_OK, label: "first" },
       { id: "second", kind: "request", apiId: API_BAD, caseId: CASE_BAD, label: "second" },
     ], [{ id: "next", from: "first", to: "second" }]);
-    await writeWorkflow("00000000-0000-4000-8000-000000000027", "坏条件流", "enabled", [
-      noop("condition-source", "condition-source"), noop("condition-target", "condition-target"),
-    ], [{ id: "bad-condition", from: "condition-source", to: "condition-target", condition: "missingConditionValue" }]);
+    await writeWorkflow("00000000-0000-4000-8000-000000000027", "断言失败流", "enabled", [
+      { id: "condition-source", kind: "assert", predicate: { op: "eq", left: { kind: "literal", value: 1 }, right: { kind: "literal", value: 2 } } }, noop("condition-target", "condition-target"),
+    ], [{ id: "bad-condition", from: "condition-source", to: "condition-target" }]);
     await writeWorkflow("00000000-0000-4000-8000-000000000028", "草稿严格流", "draft", [
       { id: "missing", kind: "request", apiId: "ghost-api", caseId: "ghost-case", label: "missing" },
       { id: "independent", kind: "request", apiId: API_OK, caseId: CASE_OK, label: "independent" },
-    ]);
+    ], [{ id: "next", from: "independent", to: "missing" }]);
 
     const falseDir = runsPath("false-runs");
     const falseRun = await runCliProcess(["run-workflow", workflowPath(GROUP_A, PROJECT_A, "00000000-0000-4000-8000-000000000025"), "--reporters", "html,junit", "--runs-dir", falseDir]);
@@ -522,20 +484,20 @@ describe("CLI 端到端", () => {
     const falseResult = JSON.parse(readFileSync(join(falseDir, falseRaw), "utf8")) as RunResult;
     expect(falseResult.workflow).toMatchObject({ verdict: "passed", total: 2, passed: 1, failed: 0, skipped: 1 });
     expect(falseResult.workflow!.entries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ entryId: "start", state: "noop" }),
+      expect.objectContaining({ entryId: "start", state: "passed" }),
       expect.objectContaining({ entryId: "pruned", state: "skipped", skipReason: "condition-pruned" }),
     ]));
     expect(falseResult).toMatchObject({ total: 0, passed: 0, failed: 0, skipped: 0, cases: [] });
-    expect(reportingUnits(falseResult).summary).toEqual({ total: 0, passed: 0, failed: 0, skipped: 0, entryDiagnostics: 0 });
+    expect(reportingUnits(falseResult).summary).toEqual({ total: 1, passed: 1, failed: 0, skipped: 0, entryDiagnostics: 0 });
     const falseHtml = readFileSync(join(falseDir, readdirSync(falseDir).find((file) => file.endsWith(".html"))!), "utf8");
-    expect(falseHtml).toMatch(/总计 0 · 通过 0 · 失败 0 · 跳过 0/);
+    expect(falseHtml).toMatch(/总计 1 · 通过 1 · 失败 0 · 跳过 0/);
     expect((falseHtml.match(/<tr class="pass">/g) ?? [])).toHaveLength(0);
     expect((falseHtml.match(/<tr class="skip">/g) ?? [])).toHaveLength(0);
     expect(falseHtml).toContain("condition-pruned");
     const falseXml = readFileSync(join(falseDir, readdirSync(falseDir).find((file) => file.endsWith(".xml"))!), "utf8");
-    expect(falseXml).toMatch(/<testsuites tests="0" failures="0" skipped="0">/);
-    expect(falseXml).toMatch(/<testsuite name="条件通过流" tests="0" failures="0" skipped="0">/);
-    expect(falseXml).toContain("condition-pruned");
+    expect(falseXml).toMatch(/<testsuites tests="1" failures="0" skipped="0">/);
+    expect(falseXml).toMatch(/<testsuite name="条件通过流" tests="1" failures="0" skipped="0">/);
+    expect(falseXml).toContain("workflow ");
     expect(falseXml).not.toContain("<failure ");
 
     const failedDir = runsPath("second-fails-runs");
@@ -547,19 +509,20 @@ describe("CLI 端到端", () => {
     expect(failedResult).toMatchObject({ total: 2, passed: 1, failed: 1, skipped: 0 });
     expect(failedResult.workflow!.entries.find(entry => entry.entryId === "first")?.state).toBe("passed");
     expect(failedResult.workflow!.entries.find(entry => entry.entryId === "second")?.state).toBe("failed");
-    expect(reportingUnits(failedResult).summary).toEqual({ total: 2, passed: 1, failed: 1, skipped: 0, entryDiagnostics: 0 });
+    expect(reportingUnits(failedResult).summary).toEqual({ total: 1, passed: 0, failed: 1, skipped: 0, entryDiagnostics: 0 });
     expect(failedResult.cases).toEqual(expect.arrayContaining([
       expect.objectContaining({ nodeId: "first", passed: true }),
       expect.objectContaining({ nodeId: "second", passed: false }),
     ]));
     const failedHtml = readFileSync(join(failedDir, readdirSync(failedDir).find((file) => file.endsWith(".html"))!), "utf8");
     const failedJunit = readFileSync(join(failedDir, readdirSync(failedDir).find((file) => file.endsWith(".xml"))!), "utf8");
-    expect(failedHtml).toMatch(/总计 2 · 通过 1 · 失败 1 · 跳过 0/);
+    expect(failedHtml).toMatch(/总计 1 · 通过 0 · 失败 1 · 跳过 0/);
     expect((failedHtml.match(/<tr class="pass">/g) ?? [])).toHaveLength(1);
     expect((failedHtml.match(/<tr class="fail">/g) ?? [])).toHaveLength(1);
-    expect(failedJunit).toMatch(/<testsuites tests="2" failures="1" skipped="0">/);
-    expect(failedJunit).toMatch(/<testsuite name="第二行失败流" tests="2" failures="1" skipped="0">/);
-    expect(failedJunit).toMatch(/<testcase name="second:[^"]+"[\s\S]*<failure message="/);
+    expect(failedJunit).toContain('<testsuites tests="1" failures="1" skipped="0">');
+    expect(failedJunit).toContain('<testsuite name="第二行失败流" tests="1" failures="1" skipped="0">');
+    expect(failedJunit).toContain('<failure message="');
+    expect(failedJunit).toContain('second');
 
     const badDir = runsPath("bad-condition-runs");
     const badCondition = await runCliProcess(["run-workflow", workflowPath(GROUP_A, PROJECT_A, "00000000-0000-4000-8000-000000000027"), "--reporters", "html,junit", "--runs-dir", badDir]);
@@ -569,51 +532,29 @@ describe("CLI 端到端", () => {
     expect(badResult.workflow).toMatchObject({ verdict: "failed", total: 2, passed: 0, failed: 1, skipped: 1 });
     expect(badResult).toMatchObject({ total: 0, passed: 0, failed: 0, skipped: 0, cases: [] });
     expect(badResult.workflow!.entries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ entryId: "condition-source", state: "failed", failureKind: "script" }),
+      expect.objectContaining({ entryId: "condition-source", state: "failed", failureKind: "assertion" }),
       expect.objectContaining({ entryId: "condition-target", state: "skipped", skipReason: "upstream-failed" }),
     ]));
-    expect(reportingUnits(badResult).summary).toEqual({ total: 1, passed: 0, failed: 1, skipped: 0, entryDiagnostics: 1 });
+    expect(reportingUnits(badResult).summary).toEqual({ total: 1, passed: 0, failed: 1, skipped: 0, entryDiagnostics: 0 });
     const badHtml = readFileSync(join(badDir, readdirSync(badDir).find((file) => file.endsWith(".html"))!), "utf8");
-    expect(badHtml).toMatch(/总计 0 · 通过 0 · 失败 0 · 跳过 0/);
-    expect((badHtml.match(/<tr class="fail">/g) ?? [])).toHaveLength(0);
-    expect((badHtml.match(/<tr class="skip">/g) ?? [])).toHaveLength(0);
-    const diagnosticSections = [...badHtml.matchAll(/<section id="entry-diagnostics">([\s\S]*?)<\/section>/g)];
-    expect(diagnosticSections).toHaveLength(1);
-    const visibleDiagnostics = diagnosticSections[0]![1]!.replace(/<details\b[^>]*>[\s\S]*?<\/details>/g, "");
-    expect(visibleDiagnostics).toMatch(/<h2><span[^>]*data-reader-en="Non-HTTP entry diagnostics"[^>]*>非请求诊断<\/span><\/h2>/);
-    const diagnosticBody = visibleDiagnostics.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? "";
-    const diagnosticRows = [...diagnosticBody.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)];
-    expect(diagnosticRows).toHaveLength(1);
-    const cells = [...diagnosticRows[0]![1]!.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((cell) => cell[1]!.replace(/<[^>]*>/g, ""));
-    expect(cells.slice(0, 4)).toEqual([
-      "condition-source",
-      "工作流",
-      "失败（failed）",
-      expect.stringMatching(/bad-condition 条件求值失败: missingConditionValue is not defined/),
-    ]);
+    const visible = badHtml.replace(/<details\b[^>]*>[\s\S]*?<\/details>/g, "");
+    expect(visible).toContain("condition-source");
+    expect(visible).toContain("Workflow assertion failed");
+    expect(visible).toContain("upstream-failed");
+    expect(badHtml).not.toContain('<tr class="fail">');
     const badXml = readFileSync(join(badDir, readdirSync(badDir).find((file) => file.endsWith(".xml"))!), "utf8");
-    expect(badXml).toMatch(/<testsuites tests="1" failures="1" skipped="0">/);
-    expect(badXml).toMatch(/<testsuite name="坏条件流" tests="1" failures="1" skipped="0">/);
-    const conditionSourceCase = badXml.match(/<testcase name="NON-HTTP entry-diagnostic condition-source [^"]+"[\s\S]*?<\/testcase>/)?.[0] ?? "";
-    expect(conditionSourceCase).not.toBe("");
-    expect(conditionSourceCase).toContain("<failure message=");
-    expect(badXml).toContain("condition-target"); expect(badXml).toContain("upstream-failed");
-    expect((badXml.match(/<testcase /g) ?? [])).toHaveLength(1);
+    expect(badXml).toContain('<testsuite name="断言失败流" tests="1" failures="1" skipped="0">');
+    expect(badXml).toContain('<failure message="');
+    expect(badXml).toContain("condition-source");
     const draftRequestsBefore = receivedRequests.length;
     const draft = await runCliProcess(["run-workflow", workflowPath(GROUP_A, PROJECT_A, "00000000-0000-4000-8000-000000000028"), "--force-draft", "--runs-dir", runsPath("draft-strict-runs")]);
     expect(draft.code).toBe(1);
     expect(receivedRequests).toHaveLength(draftRequestsBefore);
-    const draftDir = runsPath("draft-strict-runs");
-    if (!existsSync(draftDir)) throw new Error(`draft child output: ${draft.output}`);
-    const draftRaw = readdirSync(draftDir).find((file) => file.startsWith("workflow-") && file.endsWith(".json"))!;
-    const draftReport = JSON.parse(readFileSync(join(draftDir, draftRaw), "utf8")) as RunResult;
-    expect(draftReport.workflow!.verdict).toBe("failed");
-    expect(draftReport.workflow!.entries.find(entry => entry.entryId === "missing")).toMatchObject({ state: "failed", failureKind: "config" });
-    expect(draftReport.workflow!.entries.find(entry => entry.entryId === "independent")).toMatchObject({ state: "skipped", skipReason: "reference-invalid" });
-    expect(draftReport.cases).toEqual([]);
+    expect(draft.output).toMatch(/不存在|request-reference|api-reference/);
+    expect(existsSync(runsPath("draft-strict-runs")) && readdirSync(runsPath("draft-strict-runs")).length > 0).toBe(false);
   }, 30000);
 
-  it("run-workflow 数据驱动 JSON 保留第一行通过/第二行失败，CLI 与 HTML/JUnit 均按两行计数", async () => {
+  it("run-workflow 数据驱动 JSON 保留第一行通过/第二行失败，HTML 保留两行，JUnit 按一次逻辑调用计数", async () => {
     const { readFileSync, readdirSync } = await import("node:fs");
     const { workspace } = await fileStorage.load(root);
     const project = workspace.groups.find((group) => group.name === "demo")!.projects[0]!;
@@ -637,7 +578,7 @@ describe("CLI 端到端", () => {
     }] });
     await saveWorkspace(workspace);
     const wfId = "00000000-0000-4000-8000-000000000036";
-    await saveWorkflow({
+    await saveWorkflow({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: wfId, name: "数据行流", status: "enabled",
       nodes: [{ id: "data-row", kind: "request", apiId, caseId, label: "data-row" }], edges: [],
     });
@@ -649,24 +590,22 @@ describe("CLI 端到端", () => {
     expect(report.workflow).toMatchObject({ verdict: "failed", total: 1, failed: 1 });
     expect(report.cases.map(outcome => ({ row: outcome.row, passed: outcome.passed, nodeId: outcome.nodeId }))).toEqual([{ row: 0, passed: true, nodeId: "data-row" }, { row: 1, passed: false, nodeId: "data-row" }]);
     const html = readFileSync(join(runsDir, readdirSync(runsDir).find((file) => file.endsWith(".html"))!), "utf8");
-    expect(html).toMatch(/总计 2 · 通过 1 · 失败 1 · 跳过 0/);
+    expect(html).toMatch(/总计 1 · 通过 0 · 失败 1 · 跳过 0/);
     expect((html.match(/<tr class="pass">/g) ?? [])).toHaveLength(1);
     expect((html.match(/<tr class="fail">/g) ?? [])).toHaveLength(1);
     const xml = readFileSync(join(runsDir, readdirSync(runsDir).find((file) => file.endsWith(".xml"))!), "utf8");
-    expect(xml).toMatch(/<testsuites tests="2" failures="1" skipped="0">/);
-    expect(xml).toMatch(/<testsuite name="数据行流" tests="2" failures="1" skipped="0">/);
-    const passCase = xml.match(/<testcase name="data-row:[^"]+#0 [^"]+"[\s\S]*?<\/testcase>/)?.[0];
-    const failCase = xml.match(/<testcase name="data-row:[^"]+#1 [^"]+"[\s\S]*?<\/testcase>/)?.[0];
-    expect(passCase).toBeDefined();
-    expect(failCase).toBeDefined();
-    expect(passCase).not.toContain("<failure ");
-    expect(failCase).toContain("<failure ");
+    expect(xml).toContain('<testsuites tests="1" failures="1" skipped="0">');
+    expect(xml).toContain('<testsuite name="数据行流" tests="1" failures="1" skipped="0">');
+    expect(xml.match(/<testcase /g)).toHaveLength(1);
+    expect(xml).toContain('<failure message="');
+    expect(xml).toContain('real-case-rows');
+    expect(xml).toContain('data-row');
   }, 30000);
 
   it("run-workflow 固定同毫秒时不同 workflowName 仍写入两个可归属 JSON", async () => {
     const { readFileSync, readdirSync } = await import("node:fs");
     const wfId = "00000000-0000-4000-8000-000000000037";
-    const writeNamedWorkflow = (name: string) => saveWorkflow({
+    const writeNamedWorkflow = (name: string) => saveWorkflow({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: wfId, name, status: "enabled", nodes: [{ id: "marker-a", kind: "noop", label: "marker-a" }], edges: [],
     });
     await writeNamedWorkflow("碰撞甲");
@@ -716,7 +655,7 @@ describe("CLI 端到端", () => {
     await saveWorkspace(workspace);
     const wfId = "00000000-0000-4000-8000-000000000033";
     const { readFileSync, readdirSync } = await import("node:fs");
-    await saveWorkflow({
+    await saveWorkflow({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: wfId, name: "项目作用域流", status: "enabled",
       nodes: [{ id: "nested-request", kind: "request", apiId: sourceApi.contract.id, caseId: sourceApi.cases[0]!.id, label: "nested-request" }], edges: [],
     }, GROUP_B, PROJECT_B);

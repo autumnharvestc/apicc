@@ -11,7 +11,7 @@ const { t } = useI18n();
 const label = useLaunchMessages();
 const entered = reactive<Record<string, string>>(Object.create(null));
 const definitions = computed(() => {
-  const declared: Array<[string, { required: boolean; default?: JsonValue; removed?: boolean }]> = !props.fixedInputs && props.workflow.executionVersion === 2 ? Object.entries(props.workflow.inputs) : [];
+  const declared: Array<[string, { required: boolean; default?: JsonValue; removed?: boolean }]> = !props.fixedInputs ? Object.entries(props.workflow.inputs) : [];
   const names = new Set(declared.map(([name]) => name));
   // Saved scheduling inputs remain visible when the current definition has removed a name.
   return [...declared, ...[...new Set([...Object.keys(props.initialInputs ?? {}), ...Object.keys(props.initialDraft ?? {})])].filter(name => !names.has(name)).map(name => [name, { required: false, removed: !props.fixedInputs }] as [string, { required: boolean; default?: JsonValue; removed?: boolean }])];
@@ -35,7 +35,7 @@ const checked = computed(() => {
     try { values.push([name, JsonValueSchema.parse(JSON.parse(text))]); }
     catch { errors.set(name, t("wf.control.invalidJson")); }
   }
-  return { inputs: props.workflow.executionVersion === 2 || definitions.value.length ? Object.fromEntries(values) : undefined, errors };
+  return { inputs: Object.fromEntries(values), errors };
 });
 watchEffect(() => emit("change", checked.value.inputs, checked.value.errors.size === 0));
 </script>

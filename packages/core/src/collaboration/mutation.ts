@@ -38,10 +38,5 @@ function scriptSurface(project: ContractProject): Map<string, string> {
     for (const folder of container.folders) visit(folder, `${path}.folders[${folder.id}]`);
   };
   for (const collection of project.collections) visit(collection, `collections[${collection.id}]`);
-  for (const workflow of project.workflows) {
-    for (const edge of workflow.edges) {
-      if ("condition" in edge && edge.condition !== undefined) values.set(`workflows[${workflow.id}].edges[${edge.id}].condition`, edge.condition);
-    }
-  }
   return values;
 }

@@ -98,7 +98,7 @@ export class SuiteRunner {
       for (const entry of plan.entries) {
         if (options.signal?.aborted) stopped = "aborted";
         const provenance = entry.kind === "workflow" ? { workflowId: entry.workflowId } : { caseLocator: entry.cases[0]?.locator };
-        const unit: NonNullable<SuiteRunResult["workflowUnits"]>[number] | undefined = entry.kind === "workflow" && execution.snapshot.project.workflows.find((flow) => flow.id === entry.workflowId)?.executionVersion === 2
+        const unit: NonNullable<SuiteRunResult["workflowUnits"]>[number] | undefined = entry.kind === "workflow"
           ? { entryId: entry.id, suiteRow, workflowId: entry.workflowId!, verdict: stopped ? "skipped" : "passed" } : undefined;
         if (unit) workflowUnits.push(unit);
         if (stopped) { entries.push({ entryId: entry.id, kind: entry.kind, ...provenance, ...(suiteRow === undefined ? {} : { suiteRow }), status: "skipped", skipReason: stopped, cases: [] }); continue; }
@@ -112,7 +112,6 @@ export class SuiteRunner {
         };
         const observeHttp = async (event: Parameters<NonNullable<RunnerOptions["observeHttp"]>>[0]) => { if (event.type === "request") requestFacts.httpExchanges++; await options.observeHttp?.(event); };
         let actual: CaseOutcome[] = [];
-        let structuredWorkflow = false;
         try {
           if (entry.kind === "case") {
             const locator = entry.cases[0]!.locator;
@@ -127,7 +126,6 @@ export class SuiteRunner {
             // Noop and unvisited nodes are entry metadata, never fabricated passing case rows.
             actual = workflowCaseRows(value).filter((outcome) => outcome.locator !== undefined);
             warnings.push(...value.warnings);
-            structuredWorkflow = value.invocationId !== undefined;
             if (unit) { unit.invocationId = value.invocationId; unit.error = value.nodeResults.find((node) => node.state === "failed")?.error; }
             if (value.trace) {
               const allowance = 20000 - trace.events.length; trace.events.push(...value.trace.events.slice(0, allowance).map((event) => ({ ...event, entryId: entry.id, suiteRow })));
@@ -135,7 +133,7 @@ export class SuiteRunner {
             }
             if (value.verdict === "aborted") {
               result.status = "aborted"; stopped = "aborted";
-            } else if (structuredWorkflow ? value.verdict !== "passed" : value.verdict === "failed" || value.failed > 0) {
+            } else if (value.verdict !== "passed") {
               result.status = "failed";
               result.error = value.nodeResults.find((node) => node.state === "failed" && node.error)?.error;
             }
@@ -147,7 +145,7 @@ export class SuiteRunner {
         } finally {
           try { await session.close(); } catch { warnings.push("套件条目会话关闭失败"); }
         }
-        if (options.signal?.aborted || (!structuredWorkflow && actual.some((outcome) => outcome.failureKind === "aborted"))) { result.status = "aborted"; stopped = "aborted"; }
+        if (options.signal?.aborted || (entry.kind === "case" && actual.some((outcome) => outcome.failureKind === "aborted"))) { result.status = "aborted"; stopped = "aborted"; }
         result.cases = actual.map((outcome) => ({ ...outcome, suiteRunId, entryId: entry.id, ...(suiteRow === undefined ? {} : { suiteRow }), definitionRevision: plan.definitionRevision }));
         if (unit) { unit.verdict = result.status; unit.error = result.error ?? unit.error; }
         cases.push(...result.cases); entries.push(result);

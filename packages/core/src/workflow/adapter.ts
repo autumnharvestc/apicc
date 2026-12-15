@@ -35,9 +35,9 @@ export function workflowToRunResult(wfr: WorkflowRunResult): RunResult {
   const passed = cases.filter((c) => !c.skipped && c.passed).length;
   const failed = cases.filter((c) => !c.skipped && !c.passed).length;
   return {
-    ...(wfr.invocationId ? { reportingMode: "workflow-invocation-v2" as const,
-      executionIdentity: { projectId: "", definitionRevision: "", workflowId: wfr.workflowId, invocationId: wfr.invocationId, parentInvocationId: wfr.parentInvocationId, invocationPath: wfr.invocationPath },
-      workflowUnits: [{ entryId: wfr.workflowId, workflowId: wfr.workflowId, invocationId: wfr.invocationId, verdict: wfr.verdict ?? (wfr.failed ? "failed" : "passed"), error: wfr.nodeResults.find((node) => node.state === "failed")?.error }], requestFacts: wfr.requestFacts, trace: wfr.trace } : {}),
+    reportingMode: "workflow-invocation-v2",
+    executionIdentity: { projectId: "", definitionRevision: "", workflowId: wfr.workflowId, invocationId: wfr.invocationId, parentInvocationId: wfr.parentInvocationId, invocationPath: wfr.invocationPath },
+    workflowUnits: [{ entryId: wfr.workflowId, workflowId: wfr.workflowId, invocationId: wfr.invocationId, verdict: wfr.verdict ?? (wfr.failed ? "failed" : "passed"), error: wfr.nodeResults.find((node) => node.state === "failed")?.error }], requestFacts: wfr.requestFacts, trace: wfr.trace,
     kind: "workflow", workflowId: wfr.workflowId,
     workflow: { verdict: wfr.verdict, total: wfr.total, passed: wfr.passed, failed: wfr.failed, skipped: wfr.skipped,
       entries: wfr.nodeResults.map((node) => ({ entryId: node.nodeId, kind: "workflow", workflowId: wfr.workflowId, nodeKind: node.kind, label: node.label, state: node.state, skipReason: node.skipReason, failureKind: node.failureKind, status: node.state === "noop" ? "passed" : node.state, ...(node.error ? { error: node.error } : {}) })) },

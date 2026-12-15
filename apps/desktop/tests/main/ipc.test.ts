@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { ContractProjectSchema, StressPlanSchema, WorkflowV1Schema, WorkflowSchema, createDefaultRegistry, fileStorage, type WorkflowV1 } from "@apicc/core";
+import { ContractProjectSchema, StressPlanSchema, WorkflowSchema, createDefaultRegistry, fileStorage } from "@apicc/core";
 import { createWorkflowController } from "../../src/main/workflow.js";
 import { listRuns, readRun } from "../../src/main/runs.js";
 import { createExecutionOutputBoundary, persistExecutionJson } from "../../src/main/executionOutput.js";
@@ -265,8 +265,8 @@ function workflowLocator(project: CreatedProject, workflow: Workflow): WorkflowL
   return { ...project.locator, workflowId: workflow.id };
 }
 
-async function createWorkflow(deps: ReturnType<typeof createIpcDeps>, project: CreatedProject, name: string): Promise<WorkflowV1> {
-  return WorkflowV1Schema.parse(await deps.handle("wf:create", {}, { locator: project.locator, name }));
+async function createWorkflow(deps: ReturnType<typeof createIpcDeps>, project: CreatedProject, name: string): Promise<Workflow> {
+  return WorkflowSchema.parse(await deps.handle("wf:create", {}, { locator: project.locator, name }));
 }
 
 async function saveWorkflow(deps: ReturnType<typeof createIpcDeps>, project: CreatedProject, workflow: Workflow): Promise<Workflow> {
@@ -277,7 +277,7 @@ async function setWorkflowStatus(deps: ReturnType<typeof createIpcDeps>, project
   return deps.handle("wf:set-status", {}, workflowLocator(project, workflow), status);
 }
 
-async function runWorkflow(deps: ReturnType<typeof createIpcDeps>, project: CreatedProject, workflow: Workflow, options: { envName?: string | null; strict?: boolean } = {}): Promise<WorkflowRunResult> {
+async function runWorkflow(deps: ReturnType<typeof createIpcDeps>, project: CreatedProject, workflow: Workflow, options: { envName?: string | null } = {}): Promise<WorkflowRunResult> {
   return deps.handle("wf:run", {}, { locator: workflowLocator(project, workflow), ...options });
 }
 
@@ -857,7 +857,7 @@ describe("工作流 IPC", () => {
     const missing = { ...project.locator, workflowId: "00000000-0000-4000-8000-000000009999" };
     await expect(deps.handle("wf:get", {}, missing)).rejects.toThrow(/Workflow not found/);
     await expect(deps.handle("wf:delete", {}, missing)).rejects.toThrow(/Workflow not found/);
-    await expect(deps.handle("wf:save", {}, missing, { id: missing.workflowId, name: "x", status: "draft", nodes: [], edges: [] })).rejects.toThrow(/Workflow not found/);
+    await expect(deps.handle("wf:save", {}, missing, { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: missing.workflowId, name: "x", status: "draft", nodes: [], edges: [] })).rejects.toThrow(/Workflow not found/);
     await expect(deps.handle("wf:set-status", {}, missing, "published")).rejects.toThrow(/Workflow not found/);
   });
 
@@ -910,23 +910,6 @@ describe("工作流 IPC", () => {
     expect(rawFiles[0]).not.toBe(rawFiles[1]);
   });
 
-  it("wf:run 接受 strict=false 并保留缺引用失败结论", async () => {
-    const { deps, project, api } = await setupWf();
-    const wf = await createWorkflow(deps, project, "严格诊断流");
-    await saveWorkflow(deps, project, {
-      ...wf,
-      nodes: [
-        { id: "missing", kind: "request", apiId: "ghost-api", caseId: "ghost-case" },
-        { id: "independent", kind: "request", apiId: api.contract.id, caseId: api.cases[0]!.id },
-      ],
-    });
-    await setWorkflowStatus(deps, project, wf, "published");
-    const result = await runWorkflow(deps, project, wf, { strict: false });
-    expect(result.nodeResults.find((node: { nodeId: string }) => node.nodeId === "missing")?.state).toBe("failed");
-    expect(result.nodeResults.find((node: { nodeId: string }) => node.nodeId === "independent")?.state).toBe("failed");
-    expect(result.nodeResults.find((node: { nodeId: string; failureKind?: string }) => node.nodeId === "independent")?.failureKind).toBe("transport");
-    expect(result.verdict).toBe("failed");
-  });
 
   it("wf:run 同毫秒两次落盘仍各有 UUID 文件且内容归属可读", async () => {
     const { deps, dir, project } = await setupWf();
@@ -1035,36 +1018,33 @@ describe("工作流 IPC", () => {
     }
   });
 
-  it("wf:run 默认 strict、条件剪枝与坏条件都保留 verdict/诊断", async () => {
+  it("wf:run 引用校验、分支剪枝与断言失败保留诊断", async () => {
     const { deps, project, api } = await setupWf();
     const missing = await createWorkflow(deps, project, "默认严格流");
     await saveWorkflow(deps, project, { ...missing, nodes: [
       { id: "missing", kind: "request", apiId: "ghost-api", caseId: "ghost-case" },
       { id: "independent", kind: "request", apiId: api.contract.id, caseId: api.cases[0]!.id },
-    ] });
+    ], edges: [{ id: "seq", from: "missing", to: "independent" }] });
     await setWorkflowStatus(deps, project, missing, "published");
-    const strict = await runWorkflow(deps, project, missing);
-    expect(strict.verdict).toBe("failed");
-    expect(strict.nodeResults.find((node: { nodeId: string }) => node.nodeId === "missing")?.state).toBe("failed");
-    expect(strict.nodeResults.find((node: { nodeId: string }) => node.nodeId === "independent")?.state).toBe("skipped");
+    await expect(runWorkflow(deps, project, missing)).rejects.toThrow(/request-reference|不存在/);
 
     const branch = await createWorkflow(deps, project, "剪枝流");
     await saveWorkflow(deps, project, { ...branch, nodes: [
-      { id: "source", kind: "noop" }, { id: "pruned", kind: "noop" },
-    ], edges: [{ id: "false", from: "source", to: "pruned", condition: "false" }] });
+      { id: "source", kind: "condition", predicate: { op: "eq", left: { kind: "literal", value: 1 }, right: { kind: "literal", value: 2 } } }, { id: "pruned", kind: "noop" },
+    ], edges: [{ id: "false", from: "source", to: "pruned", port: "true" }] });
     await setWorkflowStatus(deps, project, branch, "published");
     const branched = await runWorkflow(deps, project, branch);
     expect(branched.verdict).toBe("passed");
     expect(branched.nodeResults.find((node: { nodeId: string }) => node.nodeId === "pruned")?.skipReason).toBe("condition-pruned");
 
-    const bad = await createWorkflow(deps, project, "坏条件流");
+    const bad = await createWorkflow(deps, project, "断言失败流");
     await saveWorkflow(deps, project, { ...bad, nodes: [
-      { id: "source", kind: "noop" }, { id: "target", kind: "noop" },
-    ], edges: [{ id: "bad", from: "source", to: "target", condition: "missingConditionValue" }] });
+      { id: "source", kind: "assert", predicate: { op: "eq", left: { kind: "literal", value: 1 }, right: { kind: "literal", value: 2 } } }, { id: "target", kind: "noop" },
+    ], edges: [{ id: "bad", from: "source", to: "target" }] });
     await setWorkflowStatus(deps, project, bad, "published");
     const badResult = await runWorkflow(deps, project, bad);
     expect(badResult.verdict).toBe("failed");
-    expect(badResult.nodeResults.find((node: { nodeId: string }) => node.nodeId === "source")).toMatchObject({ state: "failed", failureKind: "script" });
+    expect(badResult.nodeResults.find((node: { nodeId: string }) => node.nodeId === "source")).toMatchObject({ state: "failed", failureKind: "assertion" });
     expect(badResult.nodeResults.find((node: { nodeId: string }) => node.nodeId === "target")?.state).toBe("skipped");
   });
 

@@ -22,7 +22,7 @@ export const ProjectRelativePathSchema = z.string().min(1).refine(p => !p.includ
 export const ScriptRequirementSchema = z.object({
   scriptId: OpaqueIdSchema, contentHash: HashSchema,
   source: z.object({ filePath: ProjectRelativePathSchema, fileHash: HashSchema }).strict(),
-  kind: z.enum(["pre", "post", "condition"]),
+  kind: z.enum(["pre", "post"]),
 }).strict();
 export const ScriptDispatchShape = {
   scriptPlanDigest: HashSchema, scriptGrantVersion: ConfigVersionSchema.optional(),

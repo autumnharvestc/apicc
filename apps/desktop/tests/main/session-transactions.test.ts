@@ -471,7 +471,7 @@ describe("desktop session file transactions", () => {
       projectOne(workspace).workflows[0].nodes[0] = {
         id: IDS.workflowNode, kind: "request", apiId: IDS.secondApi, caseId: IDS.sharedCase,
       };
-      projectTwo(workspace).workflows = [{
+      projectTwo(workspace).workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
         id: uuid(970), name: "other project caller", status: "draft",
         nodes: [{ id: uuid(971), kind: "request", apiId: IDS.sharedApi, caseId: IDS.sharedCase }], edges: [],
       }];

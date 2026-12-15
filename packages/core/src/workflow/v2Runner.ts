@@ -5,7 +5,7 @@ import { createEventBus } from "../events/bus.js";
 import { mergedEnvVars } from "../domain/envChain.js";
 import { assertWorkflowPlanOwner, compileWorkflowPlan, validateWorkflowRunOptions, type CompiledWorkflowPlan } from "./plan.js";
 import { findProjectApi } from "./references.js";
-import { WorkflowRunner, runSingleNode, type NodeResult, type WorkflowRunnerOptions, type WorkflowRunResult } from "./runner.js";
+import { type WorkflowRunner, runSingleNode, type NodeResult, type WorkflowRunnerOptions, type WorkflowRunResult } from "./runner.js";
 import { evaluateWorkflowPredicate, resolveWorkflowValue, WORKFLOW_MISSING } from "./predicate.js";
 import { createWorkflowScope, type WorkflowScope } from "./scope.js";
 import { createWorkflowInvocation, createWorkflowNodeIdentity, type WorkflowInvocationIdentity } from "./trace.js";
@@ -22,14 +22,13 @@ export type WorkflowV2RunOptions = Parameters<WorkflowRunner["run"]>[2];
 export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: string, deps: WorkflowRunnerOptions, options: WorkflowV2RunOptions = {}, preparedPlan?: CompiledWorkflowPlan): Promise<WorkflowRunResult> {
   const now = options.monotonicNow ?? (() => performance.now());
   const environmentId = options.environmentId ?? deps.environmentId;
-  const plan = preparedPlan ?? compileWorkflowPlan(execution.snapshot, workflowId, { environmentId, allowDraft: true, strict: deps.strict });
+  const plan = preparedPlan ?? compileWorkflowPlan(execution.snapshot, workflowId, { environmentId, allowDraft: true });
   if (preparedPlan) assertWorkflowPlanOwner(execution.snapshot, preparedPlan);
   for (const flow of plan.workflows) for (const node of flow.nodes) {
-    if (!["request", "noop", "assign", "delay", "assert", "condition", "subflow", "loop", "parallel"].includes(node.kind)) throw new Error(`v2 ${node.kind} 尚未实现 (unsupported kind ${node.kind})`);
+    if (!["request", "noop", "assign", "delay", "assert", "condition", "subflow", "loop", "parallel"].includes(node.kind)) throw new Error(`${node.kind} 尚未实现 (unsupported kind ${node.kind})`);
   }
   if (!preparedPlan || options.preparedRowIndex !== undefined) validateWorkflowPlanData(execution.snapshot, plan, execution.preparedTestData, { preparedRowIndex: options.preparedRowIndex });
   const root = plan.workflows.find((flow) => flow.id === workflowId)!;
-  if (root.executionVersion !== 2) throw new Error("Expected v2 workflow");
   validateWorkflowRunOptions(root, options);
   const trace: import("./trace.js").WorkflowTrace = { events: [], truncated: false, totalEvents: 0 };
   const emit = (event: import("./trace.js").WorkflowTraceEvent) => { trace.totalEvents++; if (trace.events.length < 20000) trace.events.push(event); else trace.truncated = true; };
@@ -80,20 +79,10 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
   async function invoke(id: string, supplied: Readonly<Record<string, JsonValue>>, invocation: WorkflowInvocationIdentity,
     context: { signal: AbortSignal; httpSession: HttpSession; runner: CollectionRunner; error?: Readonly<Record<string, JsonValue>> } = rootContext): Promise<{ result: WorkflowRunResult; frame: WorkflowScope }> {
   const workflow = plan.workflows.find((flow) => flow.id === id)!;
-  const invocationDeadline = createWorkflowDeadline(context.signal, invocation.parentInvocationId && workflow.executionVersion === 2 ? workflow.limits.timeoutMs : undefined, "invocation-timeout");
+  const invocationDeadline = createWorkflowDeadline(context.signal, invocation.parentInvocationId ? workflow.limits.timeoutMs : undefined, "invocation-timeout");
   context = { ...context, signal: invocationDeadline.signal, runner: makeRunner(invocationDeadline.signal) };
   const { signal, httpSession } = context;
   try {
-  if (workflow.executionVersion !== 2) {
-    const frame = createWorkflowScope({ inputs: supplied, env, error: context.error });
-    const result = await new WorkflowRunner(deps).runLegacy(execution, id, { ...options, signal, httpSession }, {
-      inputs: frame.context().inputs as Record<string, JsonValue>, identity: invocation,
-      consumeVisit: () => { if (signal.aborted) throw signal.reason; consumeVisit(); }, runLeaf: scheduler.runLeaf,
-      observeTrace: emit,
-      exportValues: (vars) => frame.stage({ vars }),
-    });
-    return { result, frame };
-  }
   const inputs = new Map<string, JsonValue>();
   for (const [name, definition] of Object.entries(workflow.inputs)) {
     const provided = Object.hasOwn(supplied, name) ? supplied[name] : definition.default;
@@ -162,7 +151,7 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
                   finished = { result: child.result };
                   if (child.result.verdict === "passed" && !controllers[index]!.signal.aborted) {
                     const definition = plan.workflows.find((flow) => flow.id === branch.workflowId)!;
-                    const exported = definition.executionVersion === 2 ? expressions(definition.outputs, child.frame) : child.frame.context().vars;
+                    const exported = expressions(definition.outputs, child.frame);
                     const outputs = new Map<string, JsonValue>();
                     for (const [name, target] of Object.entries(branch.outputs)) {
                       if (!Object.hasOwn(exported, name)) throw new Error(`Missing child output ${name}`);
@@ -257,7 +246,7 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
                 break;
               }
               const definition = plan.workflows.find((flow) => flow.id === node.workflowId)!;
-              const exported = definition.executionVersion === 2 ? expressions(definition.outputs, child.frame) : child.frame.context().vars;
+              const exported = expressions(definition.outputs, child.frame);
               const batch = new Map<string, JsonValue>();
               for (const [name, target] of Object.entries(node.outputs)) {
                 if (!Object.hasOwn(exported, name)) throw new Error(`Missing child output ${name}`);

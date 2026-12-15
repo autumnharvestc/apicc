@@ -50,7 +50,6 @@ export async function prepareProjectFiles(rawAssets: unknown, input: Omit<Prepar
     };
     visit(collection, []);
   }
-  for (const workflow of project.workflows) for (const edge of workflow.edges) sourcePaths.set(`workflow/${workflow.id}/edge/${edge.id}`, "project.yaml");
   const fileByPath = new Map(assets.files.map(file => [file.path, file]));
   // Merge Core declarations before source mapping; conflicting stable IDs must not be overwritten.
   const scriptRequirements = mergeScriptRequirements(prepared.scriptRequirements).map(requirement => {

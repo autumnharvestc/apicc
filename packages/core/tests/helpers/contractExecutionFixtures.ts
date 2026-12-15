@@ -129,7 +129,7 @@ export function createContractExecutionProject(baseUrl: string): ContractProject
       }],
       apis: [],
     }],
-    workflows: [{
+    workflows: [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
       id: ids.workflow,
       name: "snapshot-workflow",
       status: "enabled",

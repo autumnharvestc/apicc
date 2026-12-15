@@ -402,7 +402,7 @@ export interface WorkflowSummary { id: string; name: string; status: WorkflowSta
 /** wf:get 返回：完整工作流 + 所属项目 id（设计器级联数据按项目定位）。 */
 export interface WorkflowDetail { workflow: Workflow; locator: WorkflowLocator }
 /** wf:create 入参：目标项目 + 工作流名（同项目重名拒绝「工作流已存在: name」）。 */
-export interface WfCreateInput { locator: ProjectLocator; name: string; executionVersion?: 1 | 2 }
+export interface WfCreateInput { locator: ProjectLocator; name: string }
 /**
  * wf:set-status 返回：迁移后的工作流 + 启用校验错误/警告。
  * published→enabled 校验未过时 workflow 为状态不变的原工作流、errors 非空；
@@ -412,7 +412,7 @@ export interface WfSetStatusResult { workflow: Workflow; errors: string[]; warni
 /** wf:impact 入参：按用例/接口 id 反查工作流引用（规格 §3.1 影响分析）。 */
 export type WfImpactInput = WorkflowImpactLocator;
 /** wf:run 入参：envName 按环境名引用（与 DebugInput 同语义，规格 §6）。 */
-export interface WfRunInput { previewRevision?: string; locator: WorkflowLocator; envName?: string | null; strict?: boolean; invocationId?: string; root?: string; inputs?: Readonly<Record<string, import("@apicc/core").JsonValue>> }
+export interface WfRunInput { previewRevision?: string; locator: WorkflowLocator; envName?: string | null; invocationId?: string; root?: string; inputs?: Readonly<Record<string, import("@apicc/core").JsonValue>> }
 export interface WfCancelInput { locator: WorkflowLocator; invocationId: string; root: string }
 
 export interface ApiccApi extends TestingApi {

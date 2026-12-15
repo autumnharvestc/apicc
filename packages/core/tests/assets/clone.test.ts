@@ -191,7 +191,7 @@ function sourceProject() {
     { id: "node-api-nested", kind: "request", apiId: nestedApi.contract.id, caseId: "nested-case" },
   ];
   project.workflows[0].edges = [
-    { id: "edge-one", from: "node-api-one", to: "node-api-two", condition: "literal node-api-one" },
+    { id: "edge-one", from: "node-api-one", to: "node-api-two", port: "true" },
     { id: "edge-nested", from: "node-api-two", to: "node-api-nested" },
   ];
   project.variables = { marker: api.contract.id };
@@ -390,7 +390,7 @@ describe("asset cloning", () => {
     expect(cloned.workflows[0].nodes[0]).toMatchObject({ apiId: clonedApiId, caseId: clonedCaseId, id: clonedNodeOneId });
     expect(cloned.workflows[0].nodes[1]).toMatchObject({ apiId: clonedSecondApiId, caseId: clonedSecondCaseId, id: clonedNodeTwoId });
     expect(cloned.workflows[0].nodes[2]).toMatchObject({ apiId: clonedNestedApiId, caseId: clonedNestedCaseId });
-    expect(cloned.workflows[0].edges[0]).toEqual({ id: clonedEdgeId, from: clonedNodeOneId, to: clonedNodeTwoId, condition: "literal node-api-one" });
+    expect(cloned.workflows[0].edges[0]).toEqual({ id: clonedEdgeId, from: clonedNodeOneId, to: clonedNodeTwoId, port: "true" });
     expect(cloned.workflows[0].edges[1]).toMatchObject({ from: clonedNodeTwoId, to: mapped(result.idMap, "workflowNode", "node-api-nested", "workflow-fixture") });
     expect(cloned.collections[0].apis[0].documentation).toBe(`literal ${source.apiId}`);
     expect(clonedRequest.baseUrl).toBe(`https://example.test/${source.collectionId}`);

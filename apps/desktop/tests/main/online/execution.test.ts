@@ -60,7 +60,7 @@ function stressConfigurationFixture() {
 function assetsFixture(configure?: (project: ContractProject) => void) {
   const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
   project.collections[0]!.preOperations = []; project.collections[0]!.apis[0]!.cases[0]!.preOperations = [];
-  project.workflows = [{ id: "00000000-0000-4000-8000-000000000091", name: "No target requests", status: "enabled", nodes: [{ id: "only", kind: "noop" }], edges: [] }];
+  project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: "00000000-0000-4000-8000-000000000091", name: "No target requests", status: "enabled", nodes: [{ id: "only", kind: "noop" }], edges: [] }];
   configure?.(project);
   const files = [...encodeContractProjectFiles(project).files].map(([path, content]) => ({ path, content, version: "1", hash: createHash("sha256").update(content).digest("hex"), size: Buffer.byteLength(content) }));
   return { project, assets: { ...context.scope, format: "contract-files-v1" as const, contractProjectId: project.id, version: "1", manifestHash: projectAssetsManifestHash(files), files } };
@@ -99,7 +99,7 @@ describe("online execution main boundary", () => {
   it("saves a stale formal API edit while an unrelated workflow already exists on the server", async () => {
     const baseline = assetsFixture();
     const remote = assetsFixture(project => {
-      project.workflows.push({ id: "00000000-0000-4000-8000-000000000092", name: "Concurrent workflow", status: "draft", nodes: [], edges: [] });
+      project.workflows.push({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: "00000000-0000-4000-8000-000000000092", name: "Concurrent workflow", status: "draft", nodes: [], edges: [] });
     });
     const submitted = structuredClone(baseline.project);
     submitted.collections[0]!.apis[0]!.contract.metadata.description = "Saved by another client";
@@ -124,7 +124,7 @@ describe("online execution main boundary", () => {
   });
   it("collaborative save retries only the exact version race and uses a group-fenced delta", async () => {
     const baseline = assetsFixture();
-    const workflow = { id: randomUUID(), name: "Queued workflow", status: "draft" as const, nodes: [], edges: [] };
+    const workflow = { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: randomUUID(), name: "Queued workflow", status: "draft" as const, nodes: [], edges: [] };
     const merged = assetsFixture(project => { project.workflows.push(workflow); });
     let puts = 0;
     const f = await fixture((url, init) => {
@@ -145,7 +145,7 @@ describe("online execution main boundary", () => {
   });
   it("collaborative save keeps an uncertain workflow intent fixed through GET-only verification", async () => {
     const baseline = assetsFixture();
-    const workflow = { id: randomUUID(), name: "Workflow after lost receipt", status: "draft" as const, nodes: [], edges: [] };
+    const workflow = { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: randomUUID(), name: "Workflow after lost receipt", status: "draft" as const, nodes: [], edges: [] };
     const stored = assetsFixture(project => { project.workflows.push(workflow); });
     let wrote = false, canVerify = false;
     const f = await fixture((url, init) => {
@@ -184,7 +184,7 @@ describe("online execution main boundary", () => {
     });
     try {
       await expect(f.host.handle({ context, operation: "saveAssetEdit", intentId: randomUUID(), contractProjectId: baseline.project.id, baseVersion: "1", change: {
-        kind: "workflow-create", workflow: { id: randomUUID(), name: "Prepared", status: "draft", nodes: [], edges: [] },
+        kind: "workflow-create", workflow: { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: randomUUID(), name: "Prepared", status: "draft", nodes: [], edges: [] },
       } })).resolves.toEqual({ status: "rejected", reason: "authorization" });
       await f.session.getTreeView("11");
       await f.session.getTreeView("11");

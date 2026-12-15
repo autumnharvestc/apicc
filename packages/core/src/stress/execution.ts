@@ -90,7 +90,7 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
         validateWorkflowKeyFlow(snapshot, root, compiled.selections, scenario.name, keyFlow);
         validateWorkflowRunOptions(root, { inputs: publishing ? target.inputs : { ...target.inputs, [keyFlow.variable]: null } });
       } else if (plan.scenarios) validateWorkflowRunOptions(root, target.inputs === undefined ? {} : { inputs: target.inputs });
-      if (root.executionVersion === 2) rootParallelism = Math.max(rootParallelism, root.limits.maxConcurrency);
+      rootParallelism = Math.max(rootParallelism, root.limits.maxConcurrency);
     }
   }
   for (const role of ["setup", "vuSetup", "vuTeardown", "teardown"] as const) {
@@ -101,7 +101,7 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
     validateWorkflowRunOptions(workflow, step.inputs === undefined ? {} : { inputs: step.inputs });
     if ("outputs" in step && step.outputs) {
       const mapping = step.outputs;
-      if (workflow.executionVersion !== 2 || Object.keys(mapping).some((key) => !Object.hasOwn(workflow.outputs, key))) throw new Error("Lifecycle output mapping references an undeclared output");
+      if (Object.keys(mapping).some((key) => !Object.hasOwn(workflow.outputs, key))) throw new Error("Lifecycle output mapping references an undeclared output");
       if (new Set(Object.values(mapping)).size !== Object.values(mapping).length) throw new Error("Lifecycle output mapping has duplicate input destinations");
     }
   }
@@ -110,10 +110,10 @@ export function compileStressPlan(snapshot: ProjectSnapshot, input: StressPlan, 
     const mappings = [plan.lifecycle?.setup?.outputs ?? {}, plan.lifecycle?.vuSetup?.outputs ?? {}];
     const supplied = { ...(plan.target.inputs ?? {}) };
     for (const mapping of mappings) for (const destination of Object.values(mapping)) {
-      if (root.executionVersion !== 2 || !Object.hasOwn(root.inputs, destination)) throw new Error("Lifecycle mapping targets an undeclared workflow input");
+      if (!Object.hasOwn(root.inputs, destination)) throw new Error("Lifecycle mapping targets an undeclared workflow input");
       supplied[destination] = null; // Presence only: actual mapped values are checked before VU initialization.
     }
-    validateWorkflowRunOptions(root, root.executionVersion === 2 ? { inputs: supplied } : plan.target.inputs === undefined ? {} : { inputs: plan.target.inputs });
+    validateWorkflowRunOptions(root, { inputs: supplied });
   }
   checkAllocationTargets(snapshot, plan, targets);
   const snapshotPolicy = snapshot.project.stressPolicy;

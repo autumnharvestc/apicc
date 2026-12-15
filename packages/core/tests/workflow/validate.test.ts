@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { transitionWorkflowStatus, validateEnablement, validateWorkflowStructure } from "../../src/workflow/validate.js";
-import { WorkflowSchema, type Workflow, type WorkflowV1 } from "../../src/workflow/model.js";
+import { WorkflowSchema, type Workflow } from "../../src/workflow/model.js";
 import type { Workspace } from "../../src/domain/model.js";
 import type { ApiAsset } from "../../src/contract/model.js";
 import type { ContractCollection, ContractFolder, ContractProject } from "../../src/contract/workspace.js";
 
-function wf(nodes: WorkflowV1["nodes"], edges: WorkflowV1["edges"]): WorkflowV1 {
-  return { id: "w", name: "wf", status: "draft", nodes, edges };
+function wf(nodes: Workflow["nodes"], edges: Workflow["edges"]): Workflow {
+  return { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: "w", name: "wf", status: "draft", nodes, edges };
 }
 const req = (id: string) => ({ id, kind: "request" as const, apiId: `a-${id}`, caseId: `c-${id}` });
 
@@ -32,14 +32,14 @@ describe("validateWorkflowStructure", () => {
 
   it("单节点工作区不报 isolated-node", () => {
     const issues = validateWorkflowStructure(wf([req("only")], []));
-    expect(issues.some((i) => i.level === "warning" && i.code === "isolated-node")).toBe(false);
+    expect(issues.some((i) => i.level === "error" && i.code === "isolated-node")).toBe(false);
     expect(issues).toEqual([]);
   });
 
   it("同向不同条件的多条边合法（多条件分支，不报 duplicate-edge）", () => {
-    const issues = validateWorkflowStructure(wf([req("a"), req("b")], [
-      { id: "e1", from: "a", to: "b", condition: "prev.passed" },
-      { id: "e2", from: "a", to: "b", condition: "false" },
+    const issues = validateWorkflowStructure(wf([{ id: "a", kind: "condition", predicate: { op: "exists", value: { kind: "literal", value: true } } }, req("b")], [
+      { id: "e1", from: "a", to: "b", port: "true" },
+      { id: "e2", from: "a", to: "b", port: "false" },
     ]));
     expect(issues.some((i) => i.level === "warning" && i.code === "duplicate-edge")).toBe(false);
   });
@@ -51,8 +51,7 @@ describe("validateWorkflowStructure", () => {
       { id: "e3", from: "ghost", to: "a" },
     ]));
     const errors = issues.filter((i) => i.level === "error");
-    expect(errors.length).toBe(2);
-    expect(errors.every((i) => i.code === "edge-endpoint")).toBe(true);
+    expect(errors.map(issue => issue.code).sort()).toEqual(["edge-endpoint", "edge-endpoint", "entry-count"]);
     expect(issues.some((i) => i.code === "cycle")).toBe(false);
   });
 
@@ -61,15 +60,15 @@ describe("validateWorkflowStructure", () => {
     expect(issues.some((i) => i.level === "error" && i.code === "edge-endpoint")).toBe(true);
   });
 
-  it("孤立节点报 warning", () => {
+  it("孤立节点报 error", () => {
     const issues = validateWorkflowStructure(wf([req("a"), req("lonely")], []));
-    expect(issues.some((i) => i.level === "warning" && i.code === "isolated-node")).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.code === "isolated-node")).toBe(true);
   });
 
   it("重复边报 warning（同 from-to 多条合法用于多条件，完全同向同条件才告警）", () => {
     const issues = validateWorkflowStructure(wf([req("a"), req("b")], [
-      { id: "e1", from: "a", to: "b", condition: "prev.passed" },
-      { id: "e2", from: "a", to: "b", condition: "prev.passed" },
+      { id: "e1", from: "a", to: "b", port: "true" },
+      { id: "e2", from: "a", to: "b", port: "true" },
     ]));
     expect(issues.some((i) => i.level === "warning" && i.code === "duplicate-edge")).toBe(true);
   });
@@ -79,15 +78,15 @@ describe("validateWorkflowStructure", () => {
       req("a"), req("a"), req("b"),
     ], [
       { id: "same", from: "a", to: "b" },
-      { id: "same", from: "a", to: "b", condition: "true" },
+      { id: "same", from: "a", to: "b", port: "true" },
     ]));
     expect(issues.filter((i) => i.level === "error").map((i) => i.code)).toEqual(expect.arrayContaining(["duplicate-node-id", "duplicate-edge-id"]));
   });
 });
 
 // 生命周期/启用校验共用的单一定义辅助（合并原 wf 局部函数，status 缺省 published）。
-const wfFactory = (nodes: WorkflowV1["nodes"], edges: WorkflowV1["edges"], status: Workflow["status"] = "published"): WorkflowV1 =>
-  ({ id: "w", name: "wf", status, nodes, edges });
+const wfFactory = (nodes: Workflow["nodes"], edges: Workflow["edges"], status: Workflow["status"] = "published"): Workflow =>
+  ({ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: "w", name: "wf", status, nodes, edges });
 
 function apiAsset(apiId: string, name: string, caseIds: readonly string[]): ApiAsset {
   return {
@@ -187,7 +186,7 @@ describe("validateEnablement", () => {
   it("全部节点引用存在且图合法 → ok", () => {
     const wf = wfFactory([req("n1")], []);
     // n1 引用 a-n1/c-n1（workspaceWith 已含）
-    const r = validateEnablement(wf, workspaceWith([{ id: "a-n1" }], [{ id: "c-n1", apiId: "a-n1" }]));
+    const r = validateEnablement(wf, workspace(project("owner", [collection("c", [apiAsset("a-n1", "target", ["c-n1"])])], [wf])));
     expect(r.ok).toBe(true);
   });
 
@@ -211,15 +210,14 @@ describe("validateEnablement", () => {
     expect(r.errors.some((e) => /不可达/.test(e))).toBe(true);
   });
 
-  it("孤立节点不触发可达性 error：仍仅 warning，ok 不受影响", () => {
+  it("孤立节点阻止启用", () => {
     const wf = wfFactory([req("a"), req("b"), req("z")], [{ id: "e1", from: "a", to: "b" }]);
     const r = validateEnablement(wf, workspaceWith(
       [{ id: "a-a" }, { id: "a-b" }, { id: "a-z" }],
       [{ id: "c-a", apiId: "a-a" }, { id: "c-b", apiId: "a-b" }, { id: "c-z", apiId: "a-z" }],
     ));
-    expect(r.ok).toBe(true);
-    expect(r.errors.some((e) => /不可达/.test(e))).toBe(false);
-    expect(r.warnings.some((w) => /孤立节点/.test(w))).toBe(true);
+    expect(r.ok).toBe(false);
+    expect(r.errors.some((e) => /孤立节点/.test(e))).toBe(true);
   });
 
   it("显式 project 限制引用查找，不跨项目命中相同 API ID", () => {
@@ -228,7 +226,8 @@ describe("validateEnablement", () => {
     const other = project("other", [collection("c", [apiAsset("a-n1", "other-api", ["c-n1"])])]);
     const workspaceWithDuplicateId = workspace(selected, other);
     expect(validateEnablement(workflow, workspaceWithDuplicateId, selected).errors.some((e) => /不存在/.test(e))).toBe(true);
-    expect(validateEnablement(workflow, workspaceWithDuplicateId).ok).toBe(true);
+    expect(validateEnablement(workflow, workspaceWithDuplicateId, other).ok).toBe(true);
+    expect(validateEnablement(workflow, workspaceWithDuplicateId).ok).toBe(false);
   });
 
   it("workspace 独立验证递归查找任意深度文件夹", () => {

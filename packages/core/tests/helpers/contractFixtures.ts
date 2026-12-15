@@ -355,7 +355,7 @@ export function workspaceFixture(): Record<string, unknown> {
           }],
           apis: [api],
         }],
-        workflows: [{ id: "workflow-fixture", name: "Create user", status: "draft", nodes: [], edges: [] }],
+        workflows: [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: "workflow-fixture", name: "Create user", status: "draft", nodes: [], edges: [] }],
         stressPolicy: { trustedOrigins: [], deniedOrigins: [] },
         models: [modelAssetFixture()],
         components: componentFixtures(),

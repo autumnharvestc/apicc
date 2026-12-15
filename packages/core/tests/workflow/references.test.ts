@@ -30,22 +30,19 @@ function project(collections: ContractCollection[]): ContractProject {
 }
 
 describe("workflow project references", () => {
-  it("reports legacy root logical and physical reference gaps while v2 closures remain strict", () => {
+  it("rejects unresolved logical and scoped cases on roots and nested calls", () => {
     const owner = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const asset = owner.collections[0]!.apis[0]!;
     asset.cases = [testCase("valid"), { ...testCase("scoped"), scope: "prod" }];
-    owner.workflows = [WorkflowSchema.parse({ id: "legacy", name: "legacy", status: "enabled", nodes: [
-      { id: "valid", kind: "request", apiId: asset.contract.id, caseId: "valid" },
-      { id: "logical", kind: "request", apiId: asset.contract.id, caseId: "missing" },
-      { id: "physical", kind: "request", apiId: asset.contract.id, caseId: "scoped" },
-    ], edges: [] })];
-    const snapshot = createProjectSnapshot(owner);
-    expect(() => compileWorkflowPlan(snapshot, "legacy")).toThrow(/case-reference/);
-    const plan = compileWorkflowPlan(snapshot, "legacy", { legacyRootReferenceMode: "report" });
-    expect(plan.referenceDiagnostics).toEqual([{ nodeId: "logical", code: "case-reference", logicalMissing: true }, { nodeId: "physical", code: "case-reference", logicalMissing: false }]);
-    expect(workflowPlanRequests(snapshot, plan).map((item) => item.testCase?.id)).toEqual(["valid"]);
-    owner.workflows.unshift(WorkflowSchema.parse({ id: "root", name: "root", status: "enabled", executionVersion: 2, nodes: [{ id: "call", kind: "subflow", workflowId: "legacy" }] }));
-    expect(() => compileWorkflowPlan(createProjectSnapshot(owner), "root", { strict: false, legacyRootReferenceMode: "report" })).toThrow(/case-reference/);
+    for (const caseId of ["missing", "scoped"]) {
+      const child = WorkflowSchema.parse({ executionVersion: 2, id: "child", name: "child", status: "enabled",
+        nodes: [{ id: "invalid", kind: "request", apiId: asset.contract.id, caseId }] });
+      const root = WorkflowSchema.parse({ id: "root", name: "root", status: "enabled", executionVersion: 2,
+        nodes: [{ id: "call", kind: "subflow", workflowId: child.id }] });
+      owner.workflows = [root, child];
+      const snapshot = createProjectSnapshot(owner);
+      for (const id of [child.id, root.id]) expect(() => compileWorkflowPlan(snapshot, id)).toThrow(/case-reference/);
+    }
   });
   it("checks logical references for enablement while compiling physical cases only for the selected environment", () => {
     const workspace = ContractWorkspaceSchema.parse(workspaceFixture());
@@ -61,9 +58,9 @@ describe("workflow project references", () => {
     expect(compileWorkflowPlan(snapshot, "root", { environmentId: prodId }).selections.map((selection) => selection.scope)).toEqual(["prod"]);
     expect(() => compileWorkflowPlan(snapshot, "root")).toThrow(/case-reference/);
     expect(validateEnablement(root, workspace, owner).errors).toEqual([]);
-    const legacy = WorkflowSchema.parse({ id: "legacy", name: "legacy", status: "published", nodes: [request] });
-    root = WorkflowSchema.parse({ ...root, nodes: [{ id: "call", kind: "subflow", workflowId: "legacy" }] });
-    owner.workflows = [root, legacy];
+    const nestedLeaf = WorkflowSchema.parse({ executionVersion: 2, id: "nestedLeaf", name: "nestedLeaf", status: "published", nodes: [request] });
+    root = WorkflowSchema.parse({ ...root, nodes: [{ id: "call", kind: "subflow", workflowId: "nestedLeaf" }] });
+    owner.workflows = [root, nestedLeaf];
     snapshot = createProjectSnapshot(owner);
     expect(compileWorkflowPlan(snapshot, "root", { environmentId: prodId }).selections.map((selection) => selection.scope)).toEqual(["prod"]);
     expect(validateEnablement(root, workspace, owner).errors).toEqual([]);
@@ -99,7 +96,7 @@ describe("workflow project references", () => {
   it("rejects a missing parallel child before execution or secret access", async () => {
     const owner = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     owner.workflows = [WorkflowSchema.parse({ id: "v2", name: "v2", executionVersion: 2, nodes: [{ id: "parallel", kind: "parallel", join: "all", branches: [{ id: "a", workflowId: "child" }, { id: "b", workflowId: "missing" }] }] }),
-      WorkflowSchema.parse({ id: "child", name: "child", nodes: [{ id: "end", kind: "noop" }] })];
+      WorkflowSchema.parse({ executionVersion: 2, id: "child", name: "child", nodes: [{ id: "end", kind: "noop" }] })];
     const snapshot = createProjectSnapshot(owner);
     let secretAccesses = 0;
     await expect(new WorkflowRunner({ registry: createDefaultRegistry() }).run({ snapshot, credentialBindings: { resolve: () => { secretAccesses++; throw new Error("Unexpected secret access"); }, versions: {} } }, "v2")).rejects.toThrow(/missing.*不存在|不存在.*missing/);

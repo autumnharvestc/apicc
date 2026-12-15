@@ -86,9 +86,9 @@ export function projectAiAsset(snapshot: ProjectSnapshot, selection: AiAssetSele
       }
       case "workflows": {
         const selected = project.workflows.find(item => item.id === selection.id);
-        if (selected) asset = { id: selected.id, name: selected.name, status: selected.status, executionVersion: selected.executionVersion ?? 1,
-          nodes: selected.nodes.map(item => node(item as DeepReadonly<WorkflowNode>)), edges: selected.edges.map(edge => ({ id: edge.id, from: edge.from, to: edge.to, port: "port" in edge ? edge.port : undefined, ...( "condition" in edge && edge.condition ? { conditionOmitted: true } : {}) })),
-          ...(selected.executionVersion === 2 ? { inputs: Object.fromEntries(Object.entries(selected.inputs).map(([name, value]) => [name, { required: value.required, ...(value.default === undefined ? {} : { default: safeAiValue(value.default, name) }) }])), outputs: mappings(selected.outputs), limits: { maxConcurrency: selected.limits.maxConcurrency, timeoutMs: selected.limits.timeoutMs } } : {}) };
+        if (selected) asset = { id: selected.id, name: selected.name, status: selected.status, executionVersion: selected.executionVersion,
+          nodes: selected.nodes.map(item => node(item as DeepReadonly<WorkflowNode>)), edges: selected.edges.map(edge => ({ id: edge.id, from: edge.from, to: edge.to, port: edge.port })),
+          inputs: Object.fromEntries(Object.entries(selected.inputs).map(([name, value]) => [name, { required: value.required, ...(value.default === undefined ? {} : { default: safeAiValue(value.default, name) }) }])), outputs: mappings(selected.outputs), limits: { maxConcurrency: selected.limits.maxConcurrency, timeoutMs: selected.limits.timeoutMs } };
         break;
       }
     }

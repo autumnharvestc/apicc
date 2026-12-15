@@ -21,7 +21,7 @@ const field = (key: string) => '[data-testid="online-stress-' + key + '"]';
 const workflowId = "00000000-0000-4000-8000-000000000091";
 function projectFixture() {
   const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
-  project.workflows = [{ id: workflowId, name: "Flow", status: "enabled", nodes: [{ id: "noop", kind: "noop" }], edges: [] }];
+  project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: workflowId, name: "Flow", status: "enabled", nodes: [{ id: "noop", kind: "noop" }], edges: [] }];
   const plan = StressPlanSchema.parse({ formatVersion: 1, target: { kind: "workflow", workflowId }, maxVus: 4,
     load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 10 }, dataPolicy: "node-selection" });
   project.stressPlans = ["A", "B"].map(id => ({ formatVersion: 1, id, name: "Plan " + id, plan: structuredClone(plan), updatedAt: 1 }));

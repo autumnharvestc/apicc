@@ -29,7 +29,6 @@ import type { useWorkspaceStore } from "../stores/workspace.js";
 import { apiCaseKey, apiLocatorKey, sameProjectLocator, type WfBindIndex } from "../wf/wfBindings.js";
 import {
   applyEdgeAdd,
-  applyEdgeCondition,
   applyEdgeRemove,
   applyEdgePort,
   createDesignerNode,
@@ -114,7 +113,6 @@ const workflowOptions = computed(() => {
 });
 
 const newName = ref("");
-const createVersion = ref<1 | 2>(2);
 async function createAndOpen() {
   const name = newName.value.trim();
   const projectLocator = props.projectLocator;
@@ -122,7 +120,7 @@ async function createAndOpen() {
   if (!name || !projectLocator || props.workspace.readOnly || props.wfList.root !== root
     || !sameProjectLocator(props.wfList.projectLocator, projectLocator)) return;
   try {
-    const created = await props.wfList.create(name, projectLocator, createVersion.value);
+    const created = await props.wfList.create(name, projectLocator);
     if (props.workspace.root !== root || !sameProjectLocator(props.projectLocator, projectLocator)) return;
     await props.workflowDesign.load(root, { ...projectLocator, workflowId: created.id });
     clearSelection();
@@ -243,7 +241,7 @@ const resultOpen = ref(false);
 const runInputs = ref<Record<string, JsonValue>>({});
 const inputErrors = ref<Record<string, string>>({});
 function definedRunInputs<T>(values: Record<string, T>): Record<string, T> {
-  const definitions = wf.value?.executionVersion === 2 ? wf.value.inputs : null;
+  const definitions = wf.value?.inputs;
   return Object.fromEntries(Object.entries(values).filter(([name]) => definitions && Object.hasOwn(definitions, name)));
 }
 function syncRunInputDefinitions() {
@@ -251,7 +249,7 @@ function syncRunInputDefinitions() {
   inputErrors.value = definedRunInputs(inputErrors.value);
 }
 watch(
-  () => wf.value?.executionVersion === 2 ? Object.keys(wf.value.inputs) : [],
+  () => Object.keys(wf.value?.inputs ?? {}),
   syncRunInputDefinitions,
   { flush: "sync" },
 );
@@ -285,9 +283,9 @@ async function onRun() {
   const targetRoot = design.value.root;
   const targetGeneration = design.value.loadEpoch;
   try {
-    if (props.externalRun && wf.value) { await props.externalRun(wf.value, wf.value.executionVersion === 2 ? definedRunInputs(runInputs.value) : undefined); return; }
+    if (props.externalRun && wf.value) { await props.externalRun(wf.value, definedRunInputs(runInputs.value)); return; }
     if (effectiveEnvironment.value.problem) return;
-    await design.value.run(effectiveEnvironment.value.name, wf.value?.executionVersion === 2 ? definedRunInputs(runInputs.value) : undefined);
+    await design.value.run(effectiveEnvironment.value.name, definedRunInputs(runInputs.value));
   } catch (e) {
     if (design.value.loadEpoch === targetGeneration && design.value.root === targetRoot) props.reportError(e);
     return;
@@ -419,17 +417,13 @@ const flowNodes = computed(() => {
 });
 
 /** 条件摘要（画布边标签）：截断 24 字符（规格 §4）。 */
-function conditionSummary(condition?: string): string {
-  if (!condition) return "";
-  return condition.length > 24 ? `${condition.slice(0, 24)}…` : condition;
-}
 
 const flowEdges = computed(() => {
   const w = wf.value;
   if (!w) return [];
   return toFlowElements(w).edges.map((e) => ({
     ...e,
-    label: conditionSummary(e.data.condition),
+    label: e.data.edge.port === "true" ? t("wf.control.truePort") : e.data.edge.port === "false" ? t("wf.control.falsePort") : "",
     selected: e.id === selectedEdgeId.value,
     class: edgeIssueIds.value.has(e.id) ? "wf-edge-issue" : undefined,
   }));
@@ -447,7 +441,7 @@ const selectedReferences = computed(() => {
 // Local draft hints are advisory. Authoritative closure/preparation validation remains in Core.
 const draftFindings = computed(() => {
   const workflow = wf.value;
-  if (workflow?.executionVersion !== 2) return [];
+  if (!workflow) return [];
   const findings: Array<{ nodeId?: string; field: string; message: string }> = [];
   const add = (nodeId: string | undefined, field: string, key: string) => findings.push({ nodeId, field, message: t(`wf.control.${key}`) });
   const entries = workflow.nodes.filter(node => !workflow.edges.some(edge => edge.to === node.id));
@@ -504,7 +498,7 @@ function addNode(kind: WorkflowNode["kind"]) {
   const w = wf.value;
   if (!w) return;
   design.value.update(
-    applyNodeAdd(w, { ...createDesignerNode(kind, workflowOptions.value.find(item => item.id !== w.id)?.id ?? w.id), label: w.executionVersion === 2 ? t(`wf.control.kinds.${kind}`) : kind === 'request' ? t('wf.newRequest') : t('wf.newNoop') }),
+    applyNodeAdd(w, { ...createDesignerNode(kind, workflowOptions.value.find(item => item.id !== w.id)?.id ?? w.id), label: t(`wf.control.kinds.${kind}`) }),
   );
 }
 
@@ -523,12 +517,6 @@ function removeSelectedNode() {
   clearSelection();
 }
 
-function onEdgeConditionChange(condition: string) {
-  if (props.workspace.readOnly) return;
-  const w = wf.value;
-  if (!w || !selectedEdgeId.value) return;
-  design.value.update(applyEdgeCondition(w, selectedEdgeId.value, condition));
-}
 
 function onConnect({ source, target, sourceHandle }: Connection) {
   if (props.workspace.readOnly) return;
@@ -609,7 +597,6 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
       <p v-if="design.positionUnavailable" role="status" class="wf-issue">{{ t("workbenchPosition.unavailable") }}</p>
       <EmptyState :text="t('wf.empty')" />
       <div class="wf-create">
-        <select v-model="createVersion" data-testid="wf-create-version" :disabled="workspace.readOnly" :aria-label="t('wf.control.version')"><option :value="2">{{ t('wf.control.v2') }}</option><option :value="1">{{ t('wf.control.v1') }}</option></select>
         <a-input
           v-model:value="newName"
           class="wf-new-name"
@@ -654,9 +641,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
         </div>
         <div class="wf-actions">
           <div class="wf-group">
-            <template v-if="wf.executionVersion === 2"><select v-model="nodeKind" class="wf-kind-select" data-testid="wf-kind-select" :disabled="workspace.readOnly" :aria-label="t('wf.control.nodeKind')"><option v-for="kind in kinds" :key="kind" :value="kind">{{ t(`wf.control.kinds.${kind}`) }}</option></select><a-button size="small" data-testid="wf-add-node" :disabled="workspace.readOnly" @click="addNode(nodeKind)">{{ t('wf.control.addNode') }}</a-button></template>
-            <template v-else><a-button size="small" data-testid="wf-add-request" :disabled="workspace.readOnly" @click="addNode('request')">{{ t("wf.addRequest") }}</a-button>
-            <a-button size="small" data-testid="wf-add-noop" :disabled="workspace.readOnly" @click="addNode('noop')">{{ t("wf.addNoop") }}</a-button></template>
+            <select v-model="nodeKind" class="wf-kind-select" data-testid="wf-kind-select" :disabled="workspace.readOnly" :aria-label="t('wf.control.nodeKind')"><option v-for="kind in kinds" :key="kind" :value="kind">{{ t(`wf.control.kinds.${kind}`) }}</option></select><a-button size="small" data-testid="wf-add-node" :disabled="workspace.readOnly" @click="addNode(nodeKind)">{{ t('wf.control.addNode') }}</a-button>
           </div>
           <span class="wf-sep" aria-hidden="true"></span>
           <div class="wf-group">
@@ -737,13 +722,12 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
         </div>
         <p v-if="externalRunIssue || effectiveEnvironment.problem" role="status" class="wf-issue wf-issue-bar">{{ externalRunIssue || effectiveEnvironment.problem }}</p>
       </div>
-      <details v-if="wf.executionVersion === 2 && Object.keys(wf.inputs).length" class="wf-run-inputs" data-testid="wf-run-inputs">
+      <details v-if="Object.keys(wf.inputs).length" class="wf-run-inputs" data-testid="wf-run-inputs">
         <summary>{{ t('wf.control.runInputs') }}</summary>
         <div class="wf-run-input-grid">
           <label v-for="(definition, name) in wf.inputs" :key="name" class="wf-run-input">{{ name }}<span v-if="definition.required" class="wf-required" aria-hidden="true"> *</span><input :value="Object.hasOwn(runInputs, name) ? JSON.stringify(runInputs[name]) : ''" :placeholder="definition.default === undefined ? t('wf.control.jsonValue') : JSON.stringify(definition.default)" :disabled="design.running" @change="setRunInput(name, $event)" /><span v-if="Object.hasOwn(inputErrors, name)" role="alert" class="wf-run-input-error">{{ inputErrors[name] }}</span></label>
         </div>
       </details>
-      <p v-if="wf.executionVersion !== 2" class="wf-version-hint">{{ t('wf.control.legacyHint') }}</p>
       <details v-if="draftFindings.length" class="wf-draft-findings" data-testid="wf-draft-findings"><summary>{{ t('wf.control.findings') }} · {{ draftFindings.length }}</summary><ul><li v-for="(finding, index) in draftFindings" :key="index"><button v-if="finding.nodeId" type="button" class="wf-finding-node" @click="selectedNodeId = finding.nodeId; selectedEdgeId = null">{{ finding.nodeId }}</button><span class="wf-finding-field">{{ finding.field }}</span><span>{{ finding.message }}</span></li></ul></details>
 
       <!-- 启用校验错误（set-status 返回 errors 非空）：逐条展示，可关闭（store.dismissValidation） -->
@@ -806,9 +790,9 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
           <div v-if="flowNodes.length === 0" class="wf-canvas-empty" data-testid="wf-canvas-empty">
             <DeploymentUnitOutlined class="wf-canvas-empty-icon" aria-hidden="true" />
             <p>{{ t("wf.canvasEmpty") }}</p>
-            <button v-if="!workspace.readOnly" type="button" class="wf-canvas-empty-action" @click="addNode(wf.executionVersion === 2 ? nodeKind : 'request')">
+            <button v-if="!workspace.readOnly" type="button" class="wf-canvas-empty-action" @click="addNode(nodeKind)">
               <PlusOutlined aria-hidden="true" />
-              {{ wf.executionVersion === 2 ? t('wf.control.addNode') : t('wf.addRequest') }}
+              {{ t('wf.control.addNode') }}
             </button>
           </div>
         </div>
@@ -823,7 +807,6 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
               :workflow="wf"
               :workflows="workflowOptions"
               @node-change="onNodeChange"
-              @edge-condition="onEdgeConditionChange"
               @remove-node="removeSelectedNode"
               @workflow-change="workflowChange"
               @edge-port="edgePort"
@@ -970,7 +953,6 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 .wf-run-input { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
 .wf-required { color: var(--fail); }
 .wf-run-input-error { color: var(--fail); font-size: 12px; }
-.wf-version-hint { margin: 6px 12px; font-size: 12px; color: var(--text-muted); }
 .wf-draft-findings { flex-shrink: 0; max-height: 16vh; overflow: auto; padding: 6px 12px; border-bottom: 1px solid var(--divider); font-size: 12px; overflow-wrap: anywhere; }
 .wf-draft-findings ul { margin: 6px 0 2px; padding-left: 18px; }
 .wf-draft-findings li { margin: 2px 0; line-height: 1.6; }
