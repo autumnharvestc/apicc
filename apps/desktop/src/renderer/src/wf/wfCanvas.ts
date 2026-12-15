@@ -26,6 +26,7 @@ export interface WfNodeData {
   /** request 节点引用的 apiId 不在当前项目接口集合内（红框标注）；noop 恒 false。 */
   missing: boolean;
   stateClass: WfStateClass;
+  stopped?: boolean;
   /**
    * 接口名/用例名（任务 4 预注入契约）：由调用方在 toFlowElements 之后按名称索引解析
    * 填入，画布节点组件不做查找（简报裁定：resolve 移出画布）。

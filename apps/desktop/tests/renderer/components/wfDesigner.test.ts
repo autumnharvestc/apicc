@@ -1232,6 +1232,34 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     expect(document.body.textContent).toContain("上游失败");
   });
 
+  it("区分流程超时与请求传输失败", async()=>{
+    const ctx=await mountRunnableFlow();
+    const wf=ctx.design.workflow!;
+    ctx.api.wfRun=async()=>({
+      workflowId:wf.id,workflowName:wf.name,status:"published",
+      nodeResults:[{nodeId:wf.nodes[0]!.id,kind:"delay",state:"failed",failureKind:"transport",error:"Workflow root timeout",
+        primaryError:{cause:"root-timeout",code:"root-timeout",failureKind:"transport",message:"Workflow root timeout"}}],
+      total:1,passed:0,failed:1,skipped:0,warnings:[],startedAt:"",finishedAt:"",
+    });
+    await runWorkflowFromUi(ctx);
+    expect(document.querySelector(".wf-result-error")?.textContent).toContain("工作流超时");
+    expect(document.querySelector(".wf-result-error")?.textContent).not.toContain("传输失败");
+  });
+
+  it("中止节点在画布及抽屉均显示已停止", async()=>{
+    const ctx=await mountRunnableFlow();
+    const wf=ctx.design.workflow!;
+    ctx.api.wfRun=async()=>({
+      workflowId:wf.id,workflowName:wf.name,status:"published",
+      nodeResults:[{nodeId:wf.nodes[0]!.id,kind:"delay",state:"failed",failureKind:"transport",error:"Workflow user abort",
+        primaryError:{cause:"user-abort",code:"user-abort",failureKind:"transport",message:"Workflow user abort"}}],
+      total:1,passed:0,failed:1,skipped:0,warnings:[],startedAt:"",finishedAt:"",
+    });
+    await runWorkflowFromUi(ctx);
+    expect(ctx.wrapper.find(".wf-node-state").text()).toBe("已停止");
+    expect(document.querySelector('[data-testid="wf-result-state"]')?.textContent).toContain("已停止");
+  });
+
   it("抽屉显示无 outcome 节点的 failureKind 与 error", async () => {
     const ctx = await mountRunnableFlow();
     const ids = ctx.design.workflow!.nodes.map((n) => n.id);
@@ -1438,4 +1466,32 @@ it("chooses and selects a new node, appends in context, then undoes and redoes b
   await ctx.wrapper.get('[data-testid="wf-redo"]').trigger("click");
   expect(ctx.design.workflow!.nodes).toHaveLength(2);
   expect(ctx.design.workflow!.edges).toHaveLength(1);
+});
+
+it("runs each remembered input once with its declared type and preserves the submitted definition",async()=>{
+  const ctx=await mountDesigner();
+  await createAndOpenWorkflow(ctx,"sets");
+  ctx.design.update({...ctx.design.workflow!,inputs:{item:{required:true}},nodes:[{id:"step",kind:"noop"}]});
+  await saveWorkflowFromUi(ctx);
+  await setStatusFromUi(ctx,"wf-publish");
+  const before=ctx.design.snapshot;
+  const seen:unknown[]=[];
+  const run=ctx.api.wfRun.bind(ctx.api);
+  ctx.api.wfRun=async input=>{seen.push(input.inputs);return run(input);};
+  const control=ctx.wrapper.get(".wf-run-input input");
+  for(const value of ["hello","false"]){
+    await control.setValue(value.slice(0,1));
+    expect((ctx.wrapper.get(".wf-run-inputs").element as HTMLDetailsElement).open).toBe(true);
+    await control.setValue(value);
+    await ctx.wrapper.get('[data-testid="wf-set-name"]').setValue(value);
+    await ctx.wrapper.get('[data-testid="wf-remember"]').trigger("click");
+  }
+  await control.setValue("{");
+  await ctx.wrapper.findAll(".set-row")[1]!.get("button").trigger("click");
+  expect((ctx.wrapper.get(".wf-run-input input").element as HTMLInputElement).value).toBe("false");
+  await ctx.wrapper.get('[data-testid="wf-run-sets"]').trigger("click");
+  await vi.waitFor(()=>expect(seen).toEqual([{item:"hello"},{item:false}]),{timeout:5000});
+  await vi.waitFor(()=>expect(ctx.design.running).toBe(false));
+  expect(ctx.design.snapshot).toBe(before);
+  expect(ctx.design.dirty).toBe(false);
 });

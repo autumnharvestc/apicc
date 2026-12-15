@@ -3,6 +3,7 @@ import { computed, reactive, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import type { JsonValue, Workflow } from "@apicc/core";
 import { JsonValueSchema } from "@apicc/core/schema";
+import WfInput from "./WfInput.vue";
 import { useLaunchMessages } from "../execution/launchMessages.js";
 
 const props = defineProps<{ workflow: Workflow; initialInputs?: Readonly<Record<string, JsonValue>>; initialDraft?: Readonly<Record<string, string>>; fixedInputs?: boolean }>();
@@ -45,7 +46,7 @@ watchEffect(() => emit("change", checked.value.inputs, checked.value.errors.size
     <legend>{{ label("inputs") }}</legend>
     <label v-for="[name, definition] in definitions" :key="name">
       <span>{{ name }}<small v-if="definition.required && definition.default === undefined"> · {{ label('required') }}</small></span>
-      <input v-model="entered[name]" type="text" :placeholder="definition.default === undefined ? t('wf.control.jsonValue') : JSON.stringify(definition.default)" :aria-invalid="checked.errors.has(name)" @input="emit('edit')" />
+      <WfInput :name="name" :raw="entered[name]" :placeholder="definition.default===undefined ? name : JSON.stringify(definition.default)" :invalid="checked.errors.has(name)" @change="entered[name]=$event;emit('edit')" />
       <small v-if="checked.errors.has(name)" class="input-error">{{ checked.errors.get(name) }}</small>
     </label>
   </fieldset>

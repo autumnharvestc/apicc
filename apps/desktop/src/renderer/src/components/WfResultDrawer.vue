@@ -39,6 +39,18 @@ function branchRole(node: NodeResult, branch: NonNullable<NodeResult['branches']
   return branch.cause === 'or-superseded' || node.branches?.some(item => item.winner) ? t('wf.control.loser') : null;
 }
 /** 结论胶囊色调：只有通过 / 失败有语义色，其余保持中性。 */
+function failureText(node:NodeResult, row?:CaseOutcome) {
+  if(!row) {
+    const cause=node.primaryError?.cause;
+    if(cause==="user-abort")return t("wf.checks.cancel");
+    if(cause && cause!=="failure")return t("wf.cause."+cause);
+    if(node.error==="Workflow assertion failed")return t("wf.checks.assertion");
+  }
+  const item=row??node;
+  if(item.error && /^HTTP (响应失败|response)/i.test(item.error))return item.error;
+  const parts=[item.skipReason && label(item.skipReason),item.failureKind && label(item.failureKind),item.error].filter(Boolean);
+  return [...new Set(parts)].join(" · ")||"—";
+}
 function verdictTone(verdict: string | undefined) {
   return verdict === 'passed' ? 'is-pass' : verdict === 'failed' ? 'is-fail' : 'is-idle';
 }
@@ -192,18 +204,7 @@ function formatMs(ms: number): string {
           </template>
           <template v-else-if="column.key === 'error'">
             <span :class="{ 'wf-result-error': record.state === 'failed' && (record.outcome || record.node.primaryError?.cause !== 'user-abort') }">
-              <template v-if="record.outcome">
-                <template v-if="record.outcome.skipReason">{{ label(record.outcome.skipReason) }}</template>
-                <template v-if="record.outcome.failureKind">{{ label(record.outcome.failureKind) }} </template>
-                <template v-if="record.outcome.error">{{ record.outcome.error }}</template>
-                <template v-if="!record.outcome.skipReason && !record.outcome.failureKind && !record.outcome.error">—</template>
-              </template>
-              <template v-else>
-                <template v-if="record.node.primaryError?.cause === 'user-abort'">{{ t('wf.checks.cancel') }}</template>
-                <template v-else-if="record.node.error === 'Workflow assertion failed'">{{ t('wf.checks.assertion') }}</template>
-                <template v-else-if="record.node.failureKind || record.node.error">{{ record.node.failureKind && label(record.node.failureKind) }} {{ record.node.error }}</template>
-                <template v-if="!record.node.failureKind && !record.node.error">{{ label(record.node.skipReason) }}</template>
-              </template>
+              {{ failureText(record.node, record.outcome) }}
             </span>
           </template>
         </template>

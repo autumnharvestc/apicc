@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
+import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount, provide } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   BaseEdge,
@@ -39,6 +39,8 @@ import {
   type WfNodePatch,
 } from "../wf/wfCanvas.js";
 import EmptyState from "./EmptyState.vue";
+import WfInput from "./WfInput.vue";
+import { variableChoices, inputIssue, type NamedInputs } from "../wf/inputs.js";
 import {layoutSteps,placeStep,removal,type Placement} from "../wf/steps.js";
 import { UndoOutlined, RedoOutlined, AimOutlined, PartitionOutlined } from "@ant-design/icons-vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
@@ -82,6 +84,7 @@ const props = defineProps<{
   projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection;
   externalRunIssue?: string;
   externalState?: {runId:string;pending:boolean;canStop:boolean;error:string;result:import("@apicc/core").WorkflowRunResult|null};
+  externalScope?: string;
   externalStop?: ()=>Promise<void>;
   externalRun?: (workflow: import("@apicc/core").Workflow, inputs?: Readonly<Record<string, JsonValue>>) => Promise<void>;
 }>();
@@ -283,7 +286,13 @@ const runEnvOptions = computed(() => [
 
 /** 结果抽屉开关：运行完成自动打开（裁定）；顶栏「结果」按钮重开；关闭由抽屉 emit。 */
 const resultOpen = ref(false);
-const running=computed(()=>props.externalRun?!!props.externalState?.pending:design.value.running);
+const running=computed(()=>{
+  if(props.externalRun)return !!props.externalState?.pending;
+  const run=design.value.activeRun, loc=design.value.locator;
+  return !!(design.value.running && run && loc && run.epoch===design.value.loadEpoch && run.root===design.value.root
+    && sameProjectLocator(run.locator,loc) && run.locator.workflowId===loc.workflowId);
+});
+const busy=computed(()=>running.value||design.value.running);
 const visibleResult=computed(()=>design.value.diskConflict || design.value.dirty ? null :
   props.externalRun?props.externalState?.result??null:design.value.runResult);
 const progressLabel=computed(()=>{
@@ -292,10 +301,12 @@ const progressLabel=computed(()=>{
   if(!progress||design.value.dirty||design.value.diskConflict)return t('wf.canvas.working');
   return [current?.label|| (current && t('wf.control.kinds.'+current.kind)),t("wf.canvas.done",{n:progress.completed})].filter(Boolean).join(' · ');
 });
-let expectedRun="";
 watch(visibleResult,(current,old)=>{
   if(!current)resultOpen.value=false;
-  else if(props.externalRun && current!==old && expectedRun===props.externalState?.runId){resultOpen.value=true;expectedRun="";}
+  else if(props.externalRun && current!==old && receive && receive===props.externalState?.runId && !inBatch.value){
+    resultOpen.value=true;
+    receive=undefined;
+  }
 });
 
 const runInputs = ref<Record<string, JsonValue>>({});
@@ -313,8 +324,102 @@ watch(
   syncRunInputDefinitions,
   { flush: "sync" },
 );
-function setRunInput(name: string, event: Event) {
-  const text = (event.target as HTMLInputElement).value;
+type Entry = NamedInputs & {status?:string;record?:string};
+const sessionKey=computed(()=>JSON.stringify([design.value.root,design.value.locator]));
+const savedSets=computed<Entry[]>({
+  get:()=>design.value.inputSets[sessionKey.value]??[],
+  set:value=>{design.value.inputSets[sessionKey.value]=value;}
+});
+const entryName=ref("");
+const inputRevision=ref(0);
+const inBatch=ref(false);
+const batchEpoch=ref(-1);
+const ownedBatch=computed(()=>inBatch.value&&batchEpoch.value===design.value.loadEpoch);
+let cancelled=false;
+const requestInputIssue=computed(()=>wf.value&&inputIssue(wf.value,runInputs.value));
+const inputsOpen=ref(false);
+watch([requestInputIssue,sessionKey,()=>design.value.loadEpoch],([issue])=>{
+  if(issue)inputsOpen.value=true;
+},{immediate:true});
+const blockedSet=computed(()=>savedSets.value.find(row=>wf.value && inputIssue(wf.value,row.values)));
+function remember() {
+  const name=entryName.value.trim();
+  if(!name||!wf.value||requestInputIssue.value||Object.keys(inputErrors.value).length)return;
+  const row={name,values:JSON.parse(JSON.stringify(definedRunInputs(runInputs.value)))};
+  savedSets.value=[...savedSets.value.filter(e=>e.name!==name),row];
+  entryName.value="";
+}
+function applySet(row:Entry) {
+  inputRevision.value++;
+  entryName.value=row.name;
+  runInputs.value=JSON.parse(JSON.stringify(row.values));
+  inputErrors.value={};
+}
+let receive:string|undefined;
+async function runExternal(inputs: Record<string,JsonValue>,batch:boolean,active:()=>boolean) {
+  const previous=props.externalState?.runId;
+  if(!wf.value||!props.externalRun)return;
+  const submitted=props.externalRun(wf.value,inputs);
+  await nextTick();
+  const id=props.externalState?.runId;
+  await submitted;
+  await nextTick();
+  if(!id||id===previous||!active()||id!==props.externalState?.runId)return;
+  if(!batch){
+    receive=id;
+    if(props.externalState.result){resultOpen.value=true;receive=undefined;}
+    return;
+  }
+  while (props.externalState?.runId===id && active() && !cancelled) {
+    const state=props.externalState;
+    if(state.result)return state.result;
+    if(state.error||(!state.pending && !state.result))return;
+    await new Promise(resolve=>setTimeout(resolve,220));
+  }
+}
+let mounted=true;
+onBeforeUnmount(()=>{mounted=false;cancelled=true;});
+async function runSets() {
+  if(inBatch.value||busy.value||!wf.value||!savedSets.value.length||blockedSet.value||design.value.dirty||
+    wf.value.status==="draft"||design.value.saving||design.value.diskConflict||effectiveEnvironment.value.problem||props.externalRunIssue)return;
+  const key=sessionKey.value;
+  const generation=design.value.loadEpoch;
+  const version=design.value.snapshot;
+  const env=effectiveEnvironment.value.name;
+  const config=props.externalScope;
+  const active=()=>mounted&&sessionKey.value===key&&generation===design.value.loadEpoch&&version===design.value.snapshot&&
+    !design.value.dirty&&!design.value.diskConflict&&effectiveEnvironment.value.name===env&&config===props.externalScope;
+  savedSets.value=savedSets.value.map(row=>({name:row.name,values:row.values,status:"pending"}));
+  batchEpoch.value=design.value.loadEpoch;inBatch.value=true;cancelled=false;receive=undefined;
+  const rows=savedSets.value;
+  try{
+    for(const row of rows){
+      if(!active()||cancelled)break;
+      row.status="running";
+      try{
+        const result=props.externalRun?await runExternal(row.values,true,active):await design.value.run(env,row.values);
+        if(!active()){row.status="failed";break;}
+        if(result)row.record=props.externalRun?props.externalState?.runId:
+          ("archiveFile" in result && typeof result.archiveFile==="string"?result.archiveFile:undefined);
+        row.status=result?.verdict??(result?(result.failed?"failed":"passed"):"incomplete");
+        if(!result||result.verdict==="aborted")break;
+      }catch(error){row.status="incomplete";props.reportError(error);break;}
+    }
+  }finally{
+    for(const row of rows)if(row.status==="pending")row.status="cancelled";
+    inBatch.value=false;
+  }
+}
+function inspectSet(row:Entry) {
+  if(!row.record)return;
+  if(props.externalRun)emit('online-record',row.record);
+  else if(design.value.root && design.value.root===props.workspace.root && designProjectLocator.value &&
+      sameProjectLocator(designProjectLocator.value,props.projectLocator)) {
+    emit("open-run-record",{root:design.value.root,project:designProjectLocator.value,kind:"archive",id:row.record});
+  }
+}
+
+function setRunInput(name: string, text:string) {
   try {
     const entries = Object.entries(runInputs.value).filter(([key]) => key !== name);
     runInputs.value = Object.fromEntries(text === "" ? entries : [...entries, [name, JsonValueSchema.parse(JSON.parse(text))]]);
@@ -327,6 +432,9 @@ function setRunInput(name: string, event: Event) {
 watch(
   () => JSON.stringify([design.value.root, design.value.locator, design.value.loadEpoch]),
   () => {
+    receive=undefined;
+    entryName.value="";
+    inputRevision.value++;
     runEnv.value = "";
     resultOpen.value = false;
     runInputs.value = {};
@@ -337,7 +445,7 @@ watch(
 
 /** 顶栏「运行」：design.run 门控 draft/在途（store 内），链路拒绝统一转报错误通道。 */
 async function onRun() {
-  if (design.value.diskConflict || design.value.dirty || design.value.saving) return;
+  if (design.value.diskConflict || design.value.dirty || design.value.saving || inBatch.value || requestInputIssue.value) return;
   syncRunInputDefinitions();
   if (props.externalRunIssue || Object.keys(inputErrors.value).length) return;
   if (!props.externalRun) design.value.runResult = null;
@@ -346,11 +454,7 @@ async function onRun() {
   const targetGeneration = design.value.loadEpoch;
   try {
     if (props.externalRun && wf.value) {
-      const pending=props.externalRun(wf.value, definedRunInputs(runInputs.value));
-      await nextTick();
-      expectedRun=props.externalState?.runId??"";
-      await pending;
-      if(visibleResult.value && expectedRun===props.externalState?.runId)resultOpen.value=true;
+      await runExternal(definedRunInputs(runInputs.value), false, ()=>mounted && design.value.loadEpoch===targetGeneration);
       return;
     }
     if (effectiveEnvironment.value.problem) return;
@@ -366,7 +470,7 @@ async function onRun() {
     && design.value.loadEpoch === targetGeneration
     && JSON.stringify(design.value.locator) === JSON.stringify(targetLocator)) resultOpen.value = true;
 }
-async function stop() { try { if(props.externalStop)await props.externalStop();else await design.value.cancel(); } catch (error) { props.reportError(error); } }
+async function stop() { cancelled=true;try { if(props.externalStop)await props.externalStop();else await design.value.cancel(); } catch (error) { props.reportError(error); } }
 function workflowChange(value: WorkflowV2) { if (!props.workspace.readOnly) design.value.update(value); }
 function edgePort(port?: "true" | "false") {
   if (!props.workspace.readOnly && wf.value && selectedEdgeId.value) design.value.update(applyEdgePort(wf.value, selectedEdgeId.value, port));
@@ -374,7 +478,7 @@ function edgePort(port?: "true" | "false") {
 function locate(identity: EvidenceIdentity) {
   if (identity.locator) {
     const project = designProjectLocator.value;
-    if (project && design.value.root === props.workspace.root) emit('locate-evidence', identity, { ...project }, design.value.root);
+    if (project && design.value.root && (props.externalRun || design.value.root === props.workspace.root)) emit('locate-evidence', identity, { ...project }, design.value.root);
     return;
   }
   const id = identity.workflowId ?? identity.invocationPath?.at(-1)?.workflowId;
@@ -459,6 +563,7 @@ const flowNodes = computed(() => {
     apiIds: index?.apiIds ?? new Set<string>(),
     nodeStates: nodeStates.value,
   });
+  const stopped = new Set(visibleResult.value?.nodeResults.filter(row => row.primaryError?.cause === "user-abort").map(row => row.nodeId));
   // 名称预注入契约：画布节点不做查找，apiName/caseName 在此解析进 data；
   // selected 仅为画布选中反馈（与属性面板同一 store 选中态，不改任何数据）。
   return nodes.map((n) => ({
@@ -466,6 +571,7 @@ const flowNodes = computed(() => {
     selected: n.id === selectedNodeId.value || extra.value.includes(n.id),
     data: {
       ...n.data,
+      stopped: stopped.has(n.id),
       apiName: (() => {
         if (n.data.node.kind !== "request" && n.data.node.kind !== "noop") return undefined;
         const apiId = n.data.node.apiId;
@@ -501,6 +607,23 @@ const flowEdges = computed(() => {
 const selectedNodeData = computed(() =>
   selectedNodeId.value ? (flowNodes.value.find((n) => n.id === selectedNodeId.value)?.data ?? null) : null,
 );
+function resolveCase(apiId:string,caseId:string) {
+  const index=designBindIndex.value;
+  const candidates=index?.apiLocatorsById.get(apiId);
+  if(!index||candidates?.length!==1)return;
+  const locator=candidates[0]!;
+  const item=index.caseMeta?.get(apiCaseKey(locator,caseId));
+  if(item)return {locator,item};
+}
+provide('wf-choices',computed(()=>wf.value?variableChoices(wf.value,selectedNodeId.value,(api,caseId)=>resolveCase(api,caseId)?.item.names??[]):[]));
+const boundCase=computed(()=>{
+  const node=selectedNodeData.value?.node;
+  if(node?.kind!=="request"||!node.apiId||!node.caseId)return;
+  const found=resolveCase(node.apiId,node.caseId);
+  if(!found)return;
+  const {collectionId,folderIds,apiId,projectId}=found.locator;
+  return {projectId,definitionRevision:"",locator:{collectionId,folderIds:[...folderIds],apiId,caseId:node.caseId,scope:found.item.scope}};
+});
 const selectedReferences = computed(() => {
   const node = selectedNodeData.value?.node;
   if (!node) return [];
@@ -574,7 +697,7 @@ const groups: {key:string;items:Kind[]}[]=[
 ];
 const options = computed(()=>groups.map(g=>({...g,items:g.items.filter(k=>
   (t("wf.control.kinds."+k)+" "+k).toLowerCase().includes(query.value.trim().toLowerCase()))})).filter(g=>g.items.length));
-const editable=computed(()=>!props.workspace.readOnly && !design.value.saving && !!wf.value);
+const editable=computed(()=>!inBatch.value && !props.workspace.readOnly && !design.value.saving && !!wf.value);
 function hide() {menu.value=undefined; query.value="";}
 function outside(e:Event) {if (menu.value && !palette.value?.contains(e.target as Node)) hide();}
 onMounted(()=>{document.addEventListener("pointerdown",outside,true);});
@@ -692,6 +815,22 @@ function canvasKey(e:KeyboardEvent){
   if(!editable.value||pendingDelete.value)return;
   const key=e.key.toLowerCase();
   const modifier=e.metaKey||e.ctrlKey;
+  if (flow && (key==="delete"||key==="backspace"||modifier&&key==="d")) {
+    // Tab + Space, rectangle selection and pointer clicks all use Vue Flow's active selection.
+    const nodes=flow.getSelectedNodes.value.map(n=>n.id);
+    const edges=flow.getSelectedEdges.value.map(e=>e.id);
+    if(!nodes.length&&!edges.length)return;
+    if(modifier && key==="d"){
+      if(nodes.length!==1)return;
+      pick(nodes[0]!);duplicate();
+    } else if(nodes.length)removeNodes(nodes);
+    else if(wf.value){
+      const selected=new Set(edges);
+      design.value.update({...wf.value,edges:wf.value.edges.filter(edge=>!selected.has(edge.id))});
+      clearSelection();
+    }
+    e.preventDefault();e.stopPropagation();return;
+  }
   if(modifier && (key==="z"||key==="y")) travel(key==="y"||e.shiftKey);
   else if(modifier && key==="d")duplicate();
   else if(key==="delete"||key==="backspace"){
@@ -733,7 +872,12 @@ function onNodesChange(changes: NodeChange[]) {
   if (props.workspace.readOnly) return;
   const w = wf.value;
   if (!w) return;
-  removeNodes(changes.flatMap(change=>change.type==="remove"?[change.id]:[]));
+  const removed=changes.flatMap(change=>change.type==="remove"?[change.id]:[]);
+  if(removed.length){removeNodes(removed);return;}
+  let next=w;
+  for (const change of changes) if(change.type==="position" && change.dragging===false && change.position)
+    next=applyNodeMove(next,change.id,{...change.position});
+  if(next!==w)design.value.update(next);
 }
 
 function onEdgesChange(changes: EdgeChange[]) {
@@ -771,8 +915,8 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 
 <template>
   <div class="wf-designer" data-testid="wf-designer">
-    <div v-if="design.running && (!wf || design.activeRun?.epoch !== design.loadEpoch)" class="wf-inflight" data-testid="wf-background-run">
-      <span class="wf-inflight-text">{{ design.activeRun?.locator.workflowId }} · {{ t(design.stopping ? 'wf.control.stopping' : 'wf.run') }}</span>
+    <div v-if="design.running && !running" class="wf-inflight" data-testid="wf-background-run">
+      <span class="wf-inflight-text">{{ design.activeRun?.name || design.activeRun?.locator.workflowId }} · {{ t(design.stopping ? 'wf.control.stopping' : 'wf.run') }}</span>
       <button type="button" class="wf-ghost" :disabled="design.stopping" @click="stop">{{ t('wf.control.stop') }}</button>
     </div>
     <!-- 未选工作流：空态 + 列表入口（项目内工作流的新建与打开） -->
@@ -904,7 +1048,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
             <a-button
               size="small"
               data-testid="wf-run"
-              :disabled="!!externalRunIssue || !!effectiveEnvironment.problem || wf.status === 'draft' || !!design.diskConflict || design.dirty || design.saving || running || Object.keys(inputErrors).length > 0"
+              :disabled="!!externalRunIssue || !!effectiveEnvironment.problem || wf.status === 'draft' || !!design.diskConflict || design.dirty || design.saving || busy || inBatch || !!requestInputIssue || Object.keys(inputErrors).length > 0"
               :loading="running"
               :title="wf.status === 'draft' ? t('wf.runDraftDisabled') : undefined"
               @click="onRun"
@@ -912,7 +1056,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
               {{ t("wf.run") }}
             </a-button>
             <span v-if="running" role="status" data-testid="wf-progress">{{ progressLabel }}</span>
-            <a-button v-if="running" size="small" data-testid="wf-stop" :disabled="design.stopping || (externalState && !externalState.canStop)" @click="stop">{{ t(design.stopping ? 'wf.control.stopping' : 'wf.control.stop') }}</a-button>
+            <a-button v-if="running||ownedBatch" size="small" data-testid="wf-stop" :disabled="design.stopping || (externalState && !externalState.canStop)" @click="stop">{{ t(design.stopping ? 'wf.control.stopping' : 'wf.control.stop') }}</a-button>
             <a-button size="small" data-testid="wf-stress" :disabled="wf.status === 'draft' || !!design.diskConflict || design.dirty || design.saving || !design.locator || !!draftFindings.length" @click="design.locator && emit('stress-workflow', { ...design.locator })">{{ t('case.stress') }}</a-button>
             <!-- 「结果」：运行结果就绪后可打开结果抽屉（运行完成亦会自动打开） -->
             <a-button
@@ -930,10 +1074,28 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
         <p v-if="externalState?.error" role="alert" class="wf-issue wf-issue-bar">{{externalState.error}}</p>
         <p v-if="externalRunIssue || effectiveEnvironment.problem" role="status" class="wf-issue wf-issue-bar">{{ externalRunIssue || effectiveEnvironment.problem }}</p>
       </div>
-      <details v-if="Object.keys(wf.inputs).length" class="wf-run-inputs" data-testid="wf-run-inputs">
+      <details v-if="Object.keys(wf.inputs).length" :open="inputsOpen" @toggle="inputsOpen=($event.target as HTMLDetailsElement).open" class="wf-run-inputs" data-testid="wf-run-inputs">
         <summary>{{ t('wf.control.runInputs') }}</summary>
         <div class="wf-run-input-grid">
-          <label v-for="(definition, name) in wf.inputs" :key="name" class="wf-run-input">{{ name }}<span v-if="definition.required" class="wf-required" aria-hidden="true"> *</span><input :value="Object.hasOwn(runInputs, name) ? JSON.stringify(runInputs[name]) : ''" :placeholder="definition.default === undefined ? t('wf.control.jsonValue') : JSON.stringify(definition.default)" :disabled="design.running" @change="setRunInput(name, $event)" /><span v-if="Object.hasOwn(inputErrors, name)" role="alert" class="wf-run-input-error">{{ inputErrors[name] }}</span></label>
+          <label v-for="(definition, name) in wf.inputs" :key="name" class="wf-run-input"><span>{{name}}<span v-if="definition.required && definition.default === undefined" class="wf-required"> *</span> · {{t(Object.hasOwn(runInputs,name)?'wf.entry.value':definition.default!==undefined?'wf.entry.fallback':'wf.entry.empty')}}</span>
+            <WfInput :key="inputRevision" :name="name" :raw="Object.hasOwn(runInputs,name)?JSON.stringify(runInputs[name]):undefined"
+              :placeholder="definition.default===undefined ? name : JSON.stringify(definition.default)" :disabled="running||inBatch" :invalid="Object.hasOwn(inputErrors,name)"
+              @change="setRunInput(name,$event)" />
+            <span v-if="Object.hasOwn(inputErrors,name)" role="alert" class="wf-run-input-error">{{inputErrors[name]}}</span>
+          </label>
+        </div>
+        <div class="wf-presets">
+          <small>{{t("wf.entry.session")}}</small>
+          <input v-model="entryName" :placeholder="t('wf.entry.preset')" data-testid="wf-set-name" maxlength="60" />
+          <a-button size="small" data-testid="wf-remember" @click="remember" :disabled="inBatch||busy||!entryName.trim()||!!requestInputIssue||!!Object.keys(inputErrors).length">{{t(savedSets.some(s=>s.name===entryName.trim())?'wf.entry.replace':'wf.entry.save')}}</a-button>
+          <a-button v-if="savedSets.length" size="small" data-testid="wf-run-sets" @click="runSets" :disabled="inBatch||busy||!!blockedSet||wf.status==='draft'||design.dirty||design.saving||!!design.diskConflict||!!effectiveEnvironment.problem||!!externalRunIssue">{{t('wf.entry.runAll',{n:savedSets.length})}}</a-button>
+          <span role="alert" v-if="blockedSet">{{blockedSet.name}} · {{t('wf.entry.invalid')}}</span>
+          <span v-else-if="requestInputIssue">{{t('wf.entry.required',{name:requestInputIssue})}}</span>
+          <div v-for="row in savedSets" :key="row.name" class="set-row">
+            <a-button size="small" :disabled="inBatch||running" @click="applySet(row)">{{row.name}}</a-button>
+            <button v-if="row.status" class="wf-action" :disabled="!row.record || inBatch" @click="inspectSet(row)">{{ t('wf.setState.'+row.status) }}</button>
+            <a-button size="small" type="text" :aria-label="t('common.delete')" :disabled="inBatch" @click="savedSets=savedSets.filter(s=>s!==row)"><DeleteOutlined /></a-button>
+          </div>
         </div>
       </details>
       <div v-if="externalRun && design.diskConflict" class="wf-conflict" role="alert">
@@ -1040,6 +1202,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
         <aside class="wf-panel" data-testid="wf-panel">
           <div class="wf-property-interaction" :inert="workspace.readOnly" :aria-disabled="workspace.readOnly">
             <WfPropertyPanel
+              :can-visit="!!boundCase" @visit="boundCase && locate(boundCase)"
               :node-data="selectedNodeData"
               :edge-data="selectedEdgeData"
               :bind-options="designBindIndex?.options ?? []"
@@ -1057,7 +1220,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
       </div>
 
       <!-- 运行结果抽屉（任务 7）：纯展示，开关状态在本组件（运行完成自动打开） -->
-      <WfResultDrawer :ai="ai" :open="resultOpen" :result="visibleResult" :project-locator="designProjectLocator" @close="resultOpen = false" @locate="locate" />
+      <WfResultDrawer :ai="externalRun ? undefined : ai" :open="resultOpen" :result="visibleResult" :project-locator="designProjectLocator" @close="resultOpen = false" @locate="locate" />
     </template>
 
     <ConfirmDialog :open="!!pendingDelete" danger :title="t('wf.canvas.confirm',{n:pendingDelete?.ids.length,m:pendingDelete?.count})" :confirm-text="t('wf.deleteNode')" @confirm="confirmRemove" @cancel="pendingDelete=undefined" />
@@ -1107,7 +1270,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 .step-quick{position:absolute;right:2px;top:-26px;background:var(--bg);border:1px solid var(--border);border-radius:7px;display:flex;}
 .step-quick button{padding:4px 7px;}
 .step-quick button:last-child:hover{color:var(--fail)}
-.step-add,.edge-insert button{width:24px;height:24px;display:grid;place-items:center;color:var(--accent);border:1px solid var(--accent);border-radius:50%;padding:0}
+.step-host button.step-add,.edge-insert button{min-width:24px;width:24px;min-height:24px;height:24px;line-height:1;display:grid;place-items:center;color:var(--accent);border:1px solid var(--accent);border-radius:50%;padding:0}
 .step-add{position:absolute;bottom:-33px;transform:translateX(-50%);}
 .step-add:before{content:"";position:absolute;bottom:22px;height:9px;width:32px;pointer-events:none;}
 .wf-canvas-wrap:focus{outline:none}
@@ -1227,7 +1390,10 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 .wf-sep { flex: none; width: 1px; align-self: stretch; min-height: 18px; background: var(--divider); }
 .wf-kind-select { width: auto; min-width: 96px; }
 .wf-run-env { width: 140px; }
-.wf-run-inputs { flex-shrink: 0; max-height: 18vh; overflow: auto; padding: 6px 12px; border-bottom: 1px solid var(--divider); background: var(--subtle); }
+.wf-presets,.set-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.wf-presets input{width:125px;padding:4px 7px;border:1px solid var(--border);border-radius:5px;background:var(--bg);color:inherit}
+.set-row{background:var(--panel);border-radius:5px}
+.wf-run-inputs { flex-shrink: 0; max-height: 28vh; overflow: auto; padding: 6px 12px; border-bottom: 1px solid var(--divider); background: var(--subtle); }
 .wf-run-input-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px 12px; padding: 6px 0 2px; }
 .wf-run-input { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
 .wf-required { color: var(--fail); }

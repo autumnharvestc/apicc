@@ -170,7 +170,7 @@ const antdThemeConfig = computed(() => createAntdTheme(resolvedTheme.value));
 
 const { t } = useI18n();
 const workspace = useWorkspaceStore(apicc);
-const diskSubmission = guardLocalDiskWrites(apicc, () => workspace.hasPendingDiskRefresh(), () => workspace.observeAfterWrite());
+const diskSubmission = guardLocalDiskWrites(apicc, () => workspace.hasPendingDiskRefresh(), () => workspace.observeAfterWrite(), () => workflowDesign.invalidateResult());
 const localApi = diskSubmission.api;
 const tree = useTreeStore(localApi, workspace);
 const projectTransitionCount = ref(0);

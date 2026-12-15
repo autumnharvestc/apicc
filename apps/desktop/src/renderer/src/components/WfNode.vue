@@ -43,7 +43,7 @@ const kindIcon = computed(() => KIND_ICONS[props.data.node.kind]);
 const kindLabel = computed(() => t(`wf.control.kinds.${props.data.node.kind}`));
 /** 运行状态文字（未运行为空，不渲染胶囊）；着色仍只由 stateClass 决定。 */
 const stateTone = computed(() => props.data.stateClass.replace("wf-node-", ""));
-const stateLabel = computed(() => (stateTone.value ? t(`wf.nodeState.${stateTone.value}`) : ""));
+const stateLabel = computed(() => props.data.stopped ? t("wf.checks.cancel") : (stateTone.value ? t(`wf.nodeState.${stateTone.value}`) : ""));
 </script>
 
 <template>
@@ -68,6 +68,8 @@ const stateLabel = computed(() => (stateTone.value ? t(`wf.nodeState.${stateTone
       <template v-if="data.node.kind === 'request'">
         {{ data.apiName || t("wf.unbound") }}<template v-if="data.caseName"> · {{ data.caseName }}</template>
       </template>
+      <template v-else-if="data.node.kind === 'delay'">{{ data.node.delayMs }} ms</template>
+      <template v-else-if="data.node.kind === 'assign'">{{ Object.keys(data.node.assignments).join(' · ') || t("wf.unbound") }}</template>
       <template v-else-if="data.node.kind === 'noop'">{{ t("wf.noopRef") }}</template>
       <template v-else>{{ t(`wf.control.kinds.${data.node.kind}`) }}<template v-if="data.node.kind === 'parallel'"> · {{ data.node.branches.length }} · {{ t(data.node.join === 'all' ? 'wf.control.all' : 'wf.control.anySuccess') }}</template><template v-if="data.node.kind === 'loop'"> · {{ data.node.count ?? t('wf.control.while') }} / {{ data.node.maxIterations }}</template></template>
     </div>

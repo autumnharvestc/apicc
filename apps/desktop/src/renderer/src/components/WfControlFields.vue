@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, inject, type ComputedRef } from "vue";
 import { useI18n } from "vue-i18n";
 import type { JsonValue, WorkflowNode, WorkflowPredicate, WorkflowValue, WorkflowV2 } from "@apicc/core";
 import { JsonValueSchema, WorkflowPredicateSchema, WorkflowValueSchema } from "@apicc/core/schema";
@@ -26,6 +26,13 @@ const literal = (): WorkflowValue => ({ kind: "literal", value: null });
 const initialPredicate = (): WorkflowPredicate => ({ op: "eq", left: { kind: "ref", source: "vars", path: [] }, right: literal() });
 const sources = ["inputs", "vars", "env", "previous", "error", "loop"] as const;
 const ops = ["eq", "neq", "lt", "lte", "gt", "gte", "exists", "notExists", "and", "or", "not"] as const;
+const choices=inject<ComputedRef<ReturnType<typeof import("../wf/inputs.js").variableChoices>>>("wf-choices",computed(()=>[]));
+function chooseValue(event:Event) {
+  const el=event.target as HTMLSelectElement;
+  const choice=choices.value[el.selectedIndex-1];
+  if(choice)emit("value",{kind:"ref",source:choice.source,path:[choice.name]});
+  el.selectedIndex=0;
+}
 function text(event: Event) { return (event.target as HTMLInputElement).value; }
 function checked(event: Event) { return (event.target as HTMLInputElement).checked; }
 function guard(action: () => void) { try { action(); error.value = ""; } catch (e) { error.value = e instanceof Error ? e.message : String(e); } }
@@ -74,6 +81,10 @@ function setLoopMax(value: number) { if (props.node?.kind !== 'loop') return; if
         <span class="field-label">{{ t('wf.control.source') }}</span>
         <select :value="value.kind" data-testid="wf-value-kind" @change="valueKind(text($event))"><option value="literal">{{ t('wf.control.literal') }}</option><option value="ref">{{ t('wf.control.reference') }}</option></select>
       </label>
+      <select v-if="choices.length" data-testid="wf-choices" :aria-label="t('wf.entry.source')" @change="chooseValue">
+        <option value="">{{t('wf.entry.source')}}</option>
+        <option v-for="(choice,index) in choices" :key="index" :value="index">{{choice.owner || t('wf.entry.inputs')}} · {{choice.name}}</option>
+      </select>
       <template v-if="value.kind === 'ref'">
         <label class="field">
           <span class="field-label">{{ t('wf.control.source') }}</span>
@@ -222,7 +233,7 @@ function setLoopMax(value: number) { if (props.node?.kind !== 'loop') return; if
         </fieldset>
         <button type="button" class="row-add" data-testid="wf-branch-add" @click="addBranch"><PlusOutlined aria-hidden="true" /> {{ t('wf.control.addBranch') }}</button>
       </template>
-      <h4 class="group-title">{{ t('wf.control.policy') }}</h4>
+      <details class="wf-policy"><summary>{{ t('wf.control.policy') }}</summary>
       <label class="field">
         <span class="field-label">{{ t('wf.control.nodeTimeout') }}</span>
         <input type="number" min="1" max="3600000" :value="policy.timeoutMs ?? ''" data-testid="wf-node-timeout" @change="text($event) === '' ? setPolicy({ timeoutMs: undefined }) : number($event, value => setPolicy({ timeoutMs: value }), 1, 3600000)" />
@@ -266,7 +277,7 @@ function setLoopMax(value: number) { if (props.node?.kind !== 'loop') return; if
           </label>
         </template>
       </fieldset>
-      <p class="hint">{{ t('wf.control.cancelCleanupHint') }}</p>
+      </details>
     </template>
     <p v-if="error" role="alert" data-testid="wf-field-error" class="field-error">{{ error }}</p>
   </div>

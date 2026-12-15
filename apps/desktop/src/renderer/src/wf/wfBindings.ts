@@ -18,6 +18,7 @@ export interface WfBindIndex {
   apiNames: Map<string, string>;
   /** 完整 API 定位符 + case id key → 用例名。 */
   caseNames: Map<string, string>;
+  caseMeta?: Map<string, {scope:string; names:string[]}|null>;
   /** 供持久化的 Workflow API id 反解完整 API 位置；重复 id 保留全部以消除串名。 */
   apiLocatorsById: Map<string, ApiLocator[]>;
   /** 集合→接口→用例级联选项。 */
@@ -122,12 +123,17 @@ export async function buildBindIndex(
   collectProjectApis(project, entries);
   const casesByApi = new Map<string, BindOption[]>();
   const caseNames = new Map<string, string>();
+  const caseMeta = new Map<string,{scope:string;names:string[]}|null>();
   await Promise.all(entries.map(async (entry) => {
     const key = apiLocatorKey(entry.locator);
     try {
       const detail = await fetchCases(copyApi(entry.locator));
       casesByApi.set(key, detail.api.cases.map((item) => ({ value: item.id, label: item.name })));
-      for (const item of detail.api.cases) caseNames.set(apiCaseKey(entry.locator, item.id), item.name);
+      for (const item of detail.api.cases) {
+        const identity=apiCaseKey(entry.locator,item.id);
+        caseNames.set(identity,item.name);
+        caseMeta.set(identity,caseMeta.has(identity)?null:{scope:item.scope,names:(item.extractors??[]).map(rule=>rule.name)});
+      }
     } catch {
       casesByApi.set(key, []);
     }
@@ -158,7 +164,7 @@ export async function buildBindIndex(
       children: casesByApi.get(apiLocatorKey(entry.locator)) ?? [],
     });
   }
-  return { projectLocator: copyProject(projectLocator), apiIds, apiNames, caseNames, apiLocatorsById, options };
+  return { projectLocator: copyProject(projectLocator), apiIds, apiNames, caseNames, caseMeta, apiLocatorsById, options };
 }
 
 /** 将持久化 Workflow 中的 API/case ids 反查级联受控路径。 */

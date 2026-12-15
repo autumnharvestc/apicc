@@ -23,6 +23,7 @@ import WfControlFields from "./WfControlFields.vue";
  * 语义经快照比对自动派生）。noop 切换保留 apiId/caseId（切回 request 不丢绑定）。
  */
 const props = defineProps<{
+  canVisit?: boolean;
   nodeData: WfNodeData | null;
   edgeData: WfEdgeData | null;
   bindOptions: BindOption[];
@@ -31,6 +32,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   "node-change": [patch: WfNodePatch];
+  visit: [];
   "remove-node": [];
   "workflow-change": [workflow: WorkflowV2];
   "edge-port": [port?: "true" | "false"];
@@ -104,6 +106,7 @@ function shortId(id: string) {
           :placeholder="t('wf.bindingPlaceholder')"
           @change="onBind"
         />
+        <a-button v-if="canVisit" type="link" size="small" data-testid="wf-visit" @click="emit('visit')">{{ t('wf.entry.view') }}</a-button>
       </a-form-item>
     </a-form>
     <WfControlFields v-if="workflow" :key="nodeData.node.id" :node="nodeData.node" :workflows="workflows" @node="emit('node-change', $event)" @navigate="emit('navigate', $event)" />

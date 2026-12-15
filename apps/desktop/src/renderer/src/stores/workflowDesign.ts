@@ -32,6 +32,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       selectedNode: null as string | null, selectedEdge: null as string | null,
       viewport: { x: 0, y: 0, zoom: 1 }, positionUnavailable: false,
       locator: null as WorkflowLocator | null,
+      inputSets: {} as Record<string, Array<import("../wf/inputs.js").NamedInputs & {status?:string;record?:string}>>,
       past: shallowRef<Workflow[]>([]),
       future: shallowRef<Workflow[]>([]),
       workflow: shallowRef<Workflow | null>(null),
@@ -43,10 +44,11 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       running: false,
       progress: null as { nodeId?: string; completed: number } | null,
       stopping: false,
-      activeRun: null as { locator: WorkflowLocator; root: string; invocationId: string; epoch: number } | null,
+      activeRun: null as { locator: WorkflowLocator; root: string; invocationId: string; epoch: number; name?:string } | null,
       runHistory: [] as Array<{ locator: WorkflowLocator; root: string; invocationId: string; result: WorkflowRunResult }>,
       loadEpoch: 0,
       diskEpoch: 0,
+      resultEpoch: 0,
       onlineConflictSource: shallowRef<Workflow | null>(null),
       diskConflict: null as DiskDraftConflict | null,
     }),
@@ -61,6 +63,10 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       },
       evictPosition(root: string, project: ProjectLocator) {
         parked.delete(projectSessionKey(root, project));
+        for (const key of Object.keys(this.inputSets)) {
+          const [savedRoot,locator]=JSON.parse(key);
+          if(savedRoot===root && locator && projectSessionKey(root,locator)===projectSessionKey(root,project))delete this.inputSets[key];
+        }
         if (owner === projectSessionKey(root, project)) { this.unload(); owner = ""; }
       },
       activatePosition(root: string, project: ProjectLocator | null, workflows: readonly Workflow[] | null, _readOnly = false) {
@@ -285,6 +291,11 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
           throw error;
         }
       },
+      invalidateResult(){
+        this.resultEpoch++;
+        this.runResult=null;
+        this.progress=null;
+      },
       async run(envName?: string, inputs?: Readonly<Record<string, JsonValue>>, saved?: { root: string; locator: WorkflowLocator; workflow: Workflow; revision: string }) {
         const workflow = saved?.workflow ?? this.workflow;
         const target = saved?.locator ?? this.locator;
@@ -302,11 +313,11 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         const epoch = this.loadEpoch;
         const locator = copyLocator(target);
         const definition = JSON.stringify(workflow);
-        const version = this.diskEpoch;
-        const belongs=()=>this.loadEpoch===epoch && version===this.diskEpoch && !this.diskConflict &&
+        const version = this.diskEpoch, invocationVersion=this.resultEpoch;
+        const belongs=()=>this.loadEpoch===epoch && version===this.diskEpoch && invocationVersion===this.resultEpoch && !this.diskConflict &&
           this.root===root && sameLocator(this.locator, locator) && definition===JSON.stringify(this.workflow);
         const invocationId = crypto.randomUUID();
-        this.activeRun = { locator, root, invocationId, epoch };
+        this.activeRun = { locator, root, invocationId, epoch, name:workflow.name };
         this.running = true;
         this.stopping = false;
         this.progress = null;
