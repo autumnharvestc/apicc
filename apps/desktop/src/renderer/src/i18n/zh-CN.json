@@ -1764,6 +1764,7 @@
     "refresh": "刷新"
   },
   "wf": {
+    "assignEmpty": "尚未设置变量",
     "cause": {
       "root-timeout": "工作流超时",
       "node-timeout": "节点超时",

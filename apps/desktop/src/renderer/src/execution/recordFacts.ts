@@ -8,10 +8,30 @@ type Output = OnlineLocalResult["output"];
 type Target = FullOnlineJob["task"]["target"];
 const recordedTimestamp = z.iso.datetime();
 
-export function workflowFailure(row: { error?: string; label?: string; nodeKind?: string; failureKind?: string } | undefined, assertionLabel: string) {
+// Persisted workflow entries carry a message, not the structured cancellation cause.
+// Translate only exact engine messages. Keep the original row for technical details.
+const workflowMessages = new Map([
+  ["This operation was aborted", "wf.checks.cancel"],
+  ["Invocation cancelled", "wf.checks.cancel"],
+  ["Invocation cancelled before execution", "wf.checks.cancel"],
+  ["Workflow user abort", "wf.checks.cancel"],
+  ["Workflow root timeout", "wf.cause.root-timeout"],
+  ["Workflow node-timeout", "wf.cause.node-timeout"],
+  ["Workflow invocation-timeout", "wf.cause.invocation-timeout"],
+  ["Workflow handler-timeout", "wf.cause.handler-timeout"],
+  ["Workflow cleanup-timeout", "wf.cause.cleanup-timeout"],
+  ["Workflow OR branch superseded", "wf.cause.or-superseded"],
+  ["Workflow node visit limit exceeded", "wf.cause.limit"],
+]);
+
+export function workflowFailure(
+  row: { error?: string; label?: string; nodeKind?: string; failureKind?: string } | undefined,
+  t: (key: string) => string,
+) {
   if (!row?.error) return undefined;
-  const reason = row.error === "Workflow assertion failed" && (row.nodeKind === "assert" || row.failureKind === "assertion")
-    ? assertionLabel : row.error;
+  const key = row.error === "Workflow assertion failed" && (row.nodeKind === "assert" || row.failureKind === "assertion")
+    ? "runRecords.workflowAssertion" : workflowMessages.get(row.error);
+  const reason = key ? t(key) : row.error;
   return row.label ? `${row.label} · ${reason}` : reason;
 }
 

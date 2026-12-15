@@ -1764,6 +1764,7 @@
     "refresh": "Refresh"
   },
   "wf": {
+    "assignEmpty": "No variables assigned",
     "cause": {
       "root-timeout": "Workflow timed out",
       "node-timeout": "Node timed out",

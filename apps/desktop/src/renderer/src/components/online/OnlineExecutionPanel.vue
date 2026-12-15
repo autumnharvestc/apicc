@@ -165,7 +165,7 @@ const failureText = computed(() => {
     const recorded = value.result.report?.workflow?.entries.find(row => row.error);
     const node = value.result.nodeResults.find(row => row.error);
     detail = value.result.report?.cases.flatMap(row => row.assertions).find(a => !a.pass)?.message
-      ?? workflowFailure(recorded ?? (node && {...node,nodeKind:node.kind}),t("runRecords.workflowAssertion"));
+      ?? workflowFailure(recorded ?? (node && {...node,nodeKind:node.kind}), t);
   }
   const code = report.value?.reasonCode ?? fullSelected.value?.summary?.reasonCode;
   return detail || (typeof code === "string" ? label(code) : "");

@@ -1450,6 +1450,15 @@ describe("WfPropertyPanel 级联改绑映射", () => {
   });
 });
 
+it("空赋值节点提示添加变量，不要求绑定接口", async () => {
+  const ctx = await mountDesigner();
+  await createAndOpenWorkflow(ctx, "assignment");
+  await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+  await ctx.wrapper.get('[data-testid="wf-pick-assign"]').trigger("click");
+  await flushPromises();
+  expect(ctx.wrapper.get('[data-testid="wf-node-ref"]').text()).toBe("尚未设置变量");
+});
+
 it("chooses and selects a new node, appends in context, then undoes and redoes both changes together", async () => {
   const ctx = await mountDesigner();
   await createAndOpenWorkflow(ctx, "quick");

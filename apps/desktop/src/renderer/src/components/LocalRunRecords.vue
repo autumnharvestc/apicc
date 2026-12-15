@@ -77,7 +77,7 @@ const facts = computed(() => {
   const elapsed = Number.isFinite(started) && Number.isFinite(finished) && finished >= started ? `${finished - started} ms` : msg("notRecorded");
   return { environment: r?.envName || (currentName ? t("runRecords.currentName",{name:currentName}) : id ? t("runRecords.environmentId",{id:shortRecordId(id)}) : hasBaseEvidence ? t("run.envNone") : msg("notRecorded")),
     id, rawReason: failedNode?.error,
-    reason: r?.cases.flatMap(v => v.assertions ?? []).find(a => !a.pass)?.message ?? workflowFailure(failedNode,t("runRecords.workflowAssertion"))
+    reason: r?.cases.flatMap(v => v.assertions ?? []).find(a => !a.pass)?.message ?? workflowFailure(failedNode, t)
       ?? r?.cases.find(v => v.error)?.error ?? r?.suite?.entries?.find(v => v.error)?.error,
     elapsed };
 });

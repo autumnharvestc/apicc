@@ -4,7 +4,7 @@ import { ContractWorkspaceSchema, DebugHistoryRecordSchema } from "@apicc/core/s
 import { workspaceFixture } from "../../../../packages/core/tests/helpers/contractFixtures.js";
 import { debugHistory } from "../../../../packages/core/tests/collaboration/fixtures.js";
 import { FullOnlineJobSchema, type OnlineProjectView } from "../../src/shared/online/execution.js";
-import { jobRecordFacts } from "../../src/renderer/src/execution/recordFacts.js";
+import { jobRecordFacts, workflowFailure } from "../../src/renderer/src/execution/recordFacts.js";
 
 const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
 const collection = project.collections[0]!, asset = collection.apis[0]!;
@@ -67,5 +67,24 @@ describe("recorded debug identity", () => {
     expect(facts(saved,undefined,view).targetName).toBe("Nested API");
     expect(facts({...saved,locator},undefined,view).targetName).toBeUndefined();
     expect(facts({...saved,locator:{...saved.locator,groupId:"other"}},undefined,view).targetName).toBeUndefined();
+  });
+});
+
+describe("工作流历史摘要", () => {
+  const translate = (key:string) => key;
+  it.each([
+    ["Workflow root timeout", "wf.cause.root-timeout"],
+    ["Workflow node-timeout", "wf.cause.node-timeout"],
+    ["This operation was aborted", "wf.checks.cancel"],
+    ["Invocation cancelled", "wf.checks.cancel"],
+    ["Invocation cancelled before execution", "wf.checks.cancel"],
+    ["Workflow user abort", "wf.checks.cancel"],
+    ["Workflow assertion failed", "runRecords.workflowAssertion"],
+    ["HTTP response: 503", "HTTP response: 503"],
+    ["constructor", "constructor"],
+  ])("识别内核生成的固定原因，保留其他原文 %s", (error, reason) => {
+    const row = { label: "订单", error, nodeKind: "assert" };
+    expect(workflowFailure(row, translate)).toBe("订单 · " + reason);
+    expect(row.error).toBe(error);
   });
 });
