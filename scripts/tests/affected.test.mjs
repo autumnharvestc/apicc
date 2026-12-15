@@ -4,9 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import { snapshot, delta } from '../lib/affected/git.mjs';
-import { plan, jobs, rules, isTest, checkJavaReports } from '../lib/affected/plan.mjs';
-import { evidence, feedback, indexHistory, mergeHistory } from '../lib/affected/history.mjs';
+import { snapshot, delta, hash } from '../lib/affected/git.mjs';
+import { plan, jobs, rules, isTest, checkJavaReports, pendingGap } from '../lib/affected/plan.mjs';
+import { bindCandidate, evidence, feedback, indexHistory, mergeHistory } from '../lib/affected/history.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const desktop = 'apps/desktop';
@@ -58,6 +58,44 @@ test('CI133: quick verification runs the desktop consumers of preflight, report 
       assert.ok(p.tests[path], file + ' should run ' + path);
     }
   }
+});
+
+test('CI139: a crowded Quick still exercises both response hosts when the shared console changes', () => {
+  const component = desktop + '/src/renderer/src/components/';
+  const workspace = desktop + '/tests/renderer/components/onlineWorkspace.test.ts';
+  const app = desktop + '/tests/renderer/App.test.ts';
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 42);
+  for (const file of ['ProjectConsole.vue', 'online/OnlineProjectAssets.vue', 'ResponseViewer.vue']) {
+    const p = analyze([component + file, ...crowd], {quick:true});
+    assert.ok(p.tests[workspace], file);
+    assert.ok(commands(p).some(c => c.includes('vitest.mjs apps/desktop ') && c.includes(workspace)));
+    if (!file.startsWith('online/')) assert.ok(p.tests[app]);
+    assert.equal(Object.keys(p.tests).length, 16);
+    assert.ok(Object.keys(p.pending).length);
+  }
+});
+
+test('Quick promotes interactions through Vue owners without privileging unrelated selector strings', t => {
+  const dir = sandbox(t);
+  const child = desktop + '/src/Widget.vue', host = desktop + '/src/Host.vue';
+  const interaction = desktop + '/tests/widgetHost.test.ts', unrelated = desktop + '/tests/another.test.ts';
+  const crowd = Array.from({length:41}, (_,i) => desktop + '/tests/direct' + i + '.test.ts');
+  const entries = {
+    [child]: '<template><button data-testid="toggle"/></template>',
+    [host]: '<script setup>import Widget from "./Widget.vue"</script><template><Widget/></template>',
+    [interaction]: `import Host from '../src/Host.vue'; await wrapper.get('[data-testid="toggle"]').trigger('click');`,
+    [unrelated]: `import Host from '../src/Host.vue'; await wrapper.get('[data-testid="other"]').trigger('click');`,
+    ...Object.fromEntries(crowd.map(f => [f,''])),
+  };
+  for (const [file, body] of Object.entries(entries)) {
+    mkdirSync(join(dir, file, '..'), {recursive:true});
+    writeFileSync(join(dir,file), body);
+  }
+  const p = plan({root:dir, files:Object.keys(entries), changes:[child,...crowd], quick:true, extra:[crowd.at(-1)]});
+  assert.ok(p.tests[interaction]);
+  assert.ok(p.tests[crowd.at(-1)]);
+  assert.ok(p.pending[unrelated]);
+  assert.equal(Object.keys(p.tests).length, 16);
 });
 
 test('CI137: address changes keep the real CLI target-confirmation test in a crowded quick run', () => {
@@ -204,6 +242,75 @@ test('CI log replay resolves package-local names, deduplicates TS failures and d
   assert.deepEqual(feedback(data,multi).corrections, {});
   assert.ok(feedback(data,multi,[origin]).corrections[failed]);
   assert.throws(() => feedback(data,multi,['unknown']));
+});
+
+test('pre-commit evidence needs the exact clean candidate, base and bytes', () => {
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), content = {[origin]:hash('original')};
+  const report = {head:base, base, digest:hash(JSON.stringify(content))};
+  const candidate = {head,base,content};
+  assert.equal(bindCandidate(report,candidate,true,head).head,head);
+  assert.equal(report.head,base);
+  assert.throws(() => bindCandidate(report,candidate,false,head));
+  assert.throws(() => bindCandidate(report,candidate,true,base));
+  assert.throws(() => bindCandidate(report,{...candidate,base:head},true,head));
+  assert.throws(() => bindCandidate(report,{...candidate,content:{[origin]:hash('changed')}},true,head));
+});
+
+test('CI139: completed capped Quick can attribute failures without becoming a successful baseline', () => {
+  const head = 'b'.repeat(40);
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 42);
+  const p = analyze([origin,...crowd], {quick:true});
+  const checks = jobs(p);
+  const report = {...p, head, status:'incomplete', passed:false, checks, results:checks.map(c=>({...c,code:0,signal:null}))};
+  const ran = Object.keys(p.tests)[0], deferred = Object.keys(p.pending).at(-1);
+  const omitted = 'scripts/tests/affected.test.mjs';
+  const ci = {heads:[head], failures:[ran,deferred,omitted], typeErrors:['TS1234'], unresolved:[], coverage:{}};
+  const info = feedback(ci,report,[origin]);
+  assert.deepEqual(info.selected,[ran]);
+  assert.deepEqual(info.pending,[deferred]);
+  assert.deepEqual(info.omitted,[omitted]);
+  assert.deepEqual(info.typeErrors,ci.typeErrors);
+  assert.equal(report.passed,false);
+  assert.equal(report.status,'incomplete');
+  assert.deepEqual(Object.keys(info.corrections),[omitted]);
+  assert.deepEqual(Object.keys(info.priorities),[deferred]);
+  const history = indexHistory(mergeHistory(null, {},info.corrections,info.priorities));
+  const next = analyze([origin,...crowd], {quick:true,history});
+  assert.ok(next.tests[deferred].some(r => r.startsWith('历史CI 待验证')));
+  assert.ok(next.tests[omitted].some(r => r.startsWith('历史CI 漏选')));
+  assert.equal(Object.keys(next.tests).length,16);
+  const multi = {...report,changes:[...report.changes, desktop+'/src/main/stress.ts']};
+  assert.deepEqual(feedback(ci,multi).priorities,{});
+  assert.deepEqual(feedback(ci,multi,[origin]).priorities,info.priorities);
+  assert.throws(() => feedback(ci,multi,['unknown']));
+  assert.throws(() => feedback(ci,{...report,head:'c'.repeat(40)}));
+  for (const patch of [
+    {status:'planned'}, {status:'failed'}, {status:'changed-during-run'}, {passed:true}, {blocked:['blocked']},
+    {pending:{}}, {gaps:[...p.gaps,'缺少执行证据']}, {results:[]}, {results:report.results.slice(1)},
+    {checks:checks.slice(0,-1), results:report.results.slice(0,-1)},
+    ...[{code:1},{signal:'SIGTERM'},{error:'cannot start'},{args:[]}].map(bad=>({results:[{...report.results[0],...bad},...report.results.slice(1)]})),
+  ]) assert.throws(() => feedback(ci,{...report,...patch}));
+});
+
+test('Quick feedback only accepts an actual limit split, including the smaller Java budget', () => {
+  const head = 'a'.repeat(40);
+  const ci = {heads:[head], failures:[], typeErrors:[], unresolved:[], coverage:{}};
+  const java = files.filter(f => f.endsWith('.java') && isTest(f)).slice(0,13);
+  const js = files.filter(f => f.startsWith(desktop+'/tests/') && isTest(f)).slice(0,41);
+  const receipt = (all, count) => {
+    const entries = all.map(f => [f,['直接修改']]);
+    const tests = Object.fromEntries(entries.slice(0,count)), pending = Object.fromEntries(entries.slice(count));
+    const p = {changes:all,modules:['server',desktop],tests,pending,blocked:[],gaps:[pendingGap(all.length-count)]};
+    const checks = jobs(p);
+    return {...p,head,status:'incomplete',passed:false,checks,results:checks.map(c=>({...c,code:0}))};
+  };
+  assert.throws(() => feedback(ci,receipt(js.slice(0,2),1)));
+  assert.throws(() => feedback(ci,receipt(js.slice(0,40),16)));
+  assert.throws(() => feedback(ci,receipt(js,15)));
+  assert.throws(() => feedback(ci,receipt(java,3)));
+  assert.throws(() => feedback(ci,receipt([...java,js[0]],4)));
+  assert.equal(feedback(ci,receipt(java,4)).reportStatus,'incomplete');
+  assert.equal(feedback(ci,receipt(js,16)).reportStatus,'incomplete');
 });
 
 test('real package and runner scripts keep the CI131 checks in effect', () => {

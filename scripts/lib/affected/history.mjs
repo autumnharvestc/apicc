@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { isTest } from './plan.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { deferredTests, exceedsLimit, isTest, jobs, pendingGap } from './plan.mjs';
+import { hash } from './git.mjs';
 
 const sha = /^[0-9a-f]{40}$/;
 const source = f => /^(?:apps|packages)\/[\w-]+\/(?:src|tests)\/|^server\/src\/|^scripts\//.test(f) && !isTest(f);
@@ -59,11 +61,40 @@ export function evidence(path, files) {
   return {heads:[...heads], failures:[...failures], typeErrors:[...errors], unresolved:[...unresolved], coverage};
 }
 
+// Bind pre-commit evidence to the exact clean CI candidate without modifying the saved receipt.
+export function bindCandidate(report, candidate, clean, head) {
+  if (candidate.head !== head || !clean || candidate.base !== report.base ||
+      report.digest !== hash(JSON.stringify(candidate.content))) {
+    throw Error('提交前报告无法与 CI 候选对应');
+  }
+  return {...report, head:candidate.head};
+}
+
+function completedQuick(report) {
+  const ran = Object.keys(report.tests ?? {}), pending = Object.keys(report.pending ?? {});
+  const all = [...ran,...pending];
+  if (report.status !== 'incomplete' || report.passed !== false || !pending.length ||
+      report.blocked?.length !== 0 || !isDeepStrictEqual(report.gaps, [pendingGap(pending.length)]) ||
+      !all.every(isTest) || !exceedsLimit(all) || !isDeepStrictEqual(deferredTests(all), pending) ||
+      pending.some(t => Object.hasOwn(report.tests,t))) return false;
+  // A partial, skipped or interrupted command list is not execution evidence.
+  const expected = jobs(report);
+  return expected.length > 0 && isDeepStrictEqual(report.checks, expected) &&
+    report.results?.length === expected.length && expected.every(({tool,args},i) => {
+      const result = report.results[i];
+      return result?.code === 0 && !result.signal && !result.error && result.tool === tool && isDeepStrictEqual(result.args,args);
+    });
+}
+
 export function feedback(observed, report, links = []) {
   const {heads, failures, typeErrors, unresolved} = observed;
-  const omitted = [], selected = [], corrections = {};
-  if (report && (!report.passed || report.status !== 'passed' || heads.length !== 1 || heads[0] !== report.head)) {
-    throw Error('CI 与成功验证报告的提交不一致，拒绝归因');
+  const omitted = [], selected = [], pending = [], corrections = {}, priorities = {};
+  if (report && (heads.length !== 1 || !sha.test(report.head) || heads[0] !== report.head)) {
+    throw Error('CI 与验证报告的提交不一致，拒绝归因');
+  }
+  if (report && !(report.status === 'passed' && report.passed === true && !Object.keys(report.pending ?? {}).length)
+      && !completedQuick(report)) {
+    throw Error('仅可对照成功报告或仅因快速核查上限而不完整且所选检查全部成功的报告');
   }
   if (links.length && !report) throw Error('请提供匹配的验证报告');
   if (report) {
@@ -71,33 +102,36 @@ export function feedback(observed, report, links = []) {
     if (links.some(f => !candidates.includes(f))) throw Error('反馈来源不在受验证的源码中');
     for (const test of failures) {
       if (Object.hasOwn(report.tests, test)) { selected.push(test); continue; }
-      omitted.push(test);
+      const deferred = Object.hasOwn(report.pending ?? {}, test);
+      (deferred ? pending : omitted).push(test);
       const sources = links.length ? links : candidates.length === 1 ? candidates : [];
-      if (sources.length) corrections[test] = {head:report.head, sources};
+      if (sources.length) (deferred ? priorities : corrections)[test] = {head:report.head, sources};
     }
   }
-  return { heads, failures, typeErrors, unresolved, selected, omitted, corrections,
+  return { heads, failures, typeErrors, unresolved, selected, pending, omitted, corrections, priorities, reportStatus:report?.status,
     coverageFiles:Object.keys(observed.coverage).length, compared:!!report };
 }
 
 // Evidence can only add existing tests. It never removes a static edge or supplies a shell command.
-export function mergeHistory(stored, coverage, corrections) {
-  const next = { coverage:{...stored?.coverage}, corrections:{...stored?.corrections} };
+export function mergeHistory(stored, coverage, corrections, priorities = {}) {
+  const next = { coverage:{...stored?.coverage}, corrections:{...stored?.corrections}, priorities:{...stored?.priorities} };
   for (const [test, data] of Object.entries(coverage)) {
     const previous = next.coverage[test];
     const recent = [data.sources, ...(previous?.recent ?? [])]
       .filter((set, i, all) => all.findIndex(s => JSON.stringify(s) === JSON.stringify(set)) === i).slice(0, 3);
     next.coverage[test] = {...data, recent, sources:[...new Set(recent.flat())].sort()};
   }
-  for (const [test, data] of Object.entries(corrections)) {
-    next.corrections[test] = {...data, sources:[...new Set([...(next.corrections[test]?.sources ?? []), ...data.sources])].sort()};
+  for (const [key, entries] of Object.entries({corrections,priorities})) {
+    for (const [test, data] of Object.entries(entries)) {
+      next[key][test] = {...data, sources:[...new Set([...(next[key][test]?.sources ?? []), ...data.sources])].sort()};
+    }
   }
   return next;
 }
 export function indexHistory(history) {
   const index = Object.create(null);
-  for (const [key, kind] of [['coverage','执行'], ['corrections','CI 漏选']]) {
-    for (const [test, entry] of Object.entries(history[key])) {
+  for (const [key, kind] of [['coverage','执行'], ['corrections','CI 漏选'], ['priorities','CI 待验证']]) {
+    for (const [test, entry] of Object.entries(history[key] ?? {})) {
       for (const file of entry.sources) (index[file] ??= []).push({test,kind});
     }
   }

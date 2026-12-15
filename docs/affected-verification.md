@@ -31,10 +31,11 @@ pwsh -NoProfile -File scripts/test-affected.ps1 -Base $base -Fresh -Explain
 ## 怎样选择
 
 1. Desktop 的源码与测试都跑普通 TypeScript 和 Vue 两项检查。管理端 build 自带类型检查。插件、Core、Execution、协作运行时等按依赖顺序重建。Core 运行时及相关契约变更额外检查两个 Java Schema 和协作边界。Java 使用 Maven test-compile 和显式类名列表。
-2. 直接修改的测试必选。分析 TypeScript、Vue script、脚本的相对导入、静态可解析的动态导入、类型引用和工作区包导出。Java 按类型名反查引用，结合同名候选。反向链是可能受影响的范围，包含聚合导出造成的间接关联。
+2. 直接修改的测试必入候选。分析 TypeScript、Vue script、脚本的相对导入、静态可解析的动态导入、类型引用和工作区包导出。Java 按类型名反查引用，结合同名候选。反向链是可能受影响的范围，包含聚合导出造成的间接关联。
 3. `scripts/lib/affected/rules.mjs` 补充 IPC、环境、授权、压测、资产版本、同步、调度、公共界面、跨语言样例等关系。新增规则应有可执行路径及回归断言。类型检查、业务断言、实际界面验收各有用途。模板中的动态名称、反射、读文件和远程调用需要人工核对。
 4. 缺映射会保留缺口，手动补跑不能自动消除缺口。将稳定映射补回规则，并检查改名和删除的测试是否有对应替代。基础设施、依赖锁等大范围变化需要另行评估。
-5. 默认超过 40 个文件或 12 个 Java 类即停止。显式 `-Quick` 在超限时优先手动指定、直接修改、历史漏选和同名等候选，最多 16 个文件、其中最多 4 个 Java 类，保留其他项目并返回 2。上限是执行保护，不能据此判断覆盖充分。脚本不发起 Java 全套、全工作区测试、完整打包或部署门禁。
+5. 默认超过 40 个文件或 12 个 Java 类即停止。显式 `-Quick` 在超限时依次优先手动指定、关键业务规则、已核实的 CI 反馈、页面交互、直接修改和同名等候选。最多执行 16 个文件，其中最多 4 个 Java 类，其他项目列入 `pending` 并返回 2。逐项检查待验证清单，尤其是本批修改过的测试。脚本不发起 Java 全套、全工作区测试、完整打包或部署门禁。
+6. 响应栏与项目控制台影响本地和在线两个页面，关键交互由显式规则覆盖。其他 Vue 变更会在直接依赖和经过一层 Vue 宿主的测试中，按交互测试与组件共用的静态 `data-testid` 数量，最多提前两个文件。此启发式只改变超限时的顺序，动态选择器和间接封装仍需人工核对。
 
 ## 历史覆盖与 CI 反馈
 
@@ -47,12 +48,14 @@ Vitest 在隔离的测试文件结束时读取 V8 执行信息。采集的是文
 pwsh -NoProfile -File scripts/test-affected.ps1 -Feedback local/ci132-test.log -Explain
 # 导入已解压的覆盖记录
 pwsh -NoProfile -File scripts/test-affected.ps1 -Feedback local/ci-artifacts/affected
-# 用与 CI 同一候选的本地成功报告对照失败日志
+# 用与 CI 同一候选的成功报告或符合下述条件的快速核查报告对照失败日志
 pwsh -NoProfile -File scripts/test-affected.ps1 -Feedback local/ci-logs -ReportId $reportId -Explain
 # 审核后回填已确认的关联
 pwsh -NoProfile -File scripts/test-affected.ps1 -Feedback local/ci-logs -ReportId $reportId -LinkSource packages/core/tests/helpers/stressReport.ts
 ```
 
 - 反馈导入按提交核对。提交前的报告要求当前干净工作区已经是该 CI 提交，且相对原基线的内容摘要一致。PR 合并提交与分支 SHA 不同，不能混用。缺报告时可导入覆盖，但不推断漏选。
-- 已选仍失败时检查运行环境、顺序、并发与测试本身。类型错误单列。对照报告确认漏选且仅有一个候选来源时，导入可追加该关联。多个候选需指定核实过的来源，避免把同批无关改动一并归因。反馈记录见 `local/affected/feedback.json`。持续有效的规则应提交入库供其他工作区复用。
+- 允许对照仅因 `-Quick` 上限而 `incomplete` 的报告。候选数量和未执行清单须符合选测上限，所选命令、参数与逐步结果须完整匹配且全部成功。预览、执行中断、检测到文件变化、其他覆盖缺口和阻断均不能用于归因。反馈命令返回 0 只表示证据处理成功，原报告仍不完整，不能推进基线。
+- 从 CI139 修复版起，快速核查也比较执行前后的工作区快照。旧版快速核查缺少结束快照，对照历史报告可核查当时的选择和执行记录，无法追溯证明执行期间文件没有变化。
+- `selected` 表示已执行仍失败，检查运行环境、顺序、并发与测试本身。`pending` 表示已列入候选但未执行，核查排序并记录优先项。`omitted` 表示漏选，补充关联。类型错误单列。仅有一个候选来源时可自动关联，多个候选需通过 `-LinkSource` 指明已核实的来源。反馈记录见 `local/affected/feedback.json`。持续有效的规则应提交入库供其他工作区复用。
 - 本地历史与回填结果不替代原有 CI。不要通过删除断言、放宽校验、自动重写样例来消除差异。

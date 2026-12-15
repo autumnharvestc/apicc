@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { snapshot, delta, hash } from './lib/affected/git.mjs';
 import { plan, jobs, checkJavaReports } from './lib/affected/plan.mjs';
-import { evidence, feedback, indexHistory, mergeHistory } from './lib/affected/history.mjs';
+import { bindCandidate, evidence, feedback, indexHistory, mergeHistory } from './lib/affected/history.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
@@ -48,30 +48,34 @@ function importEvidence(current, stored) {
   let report = id && load(join(home, 'runs', id + '.json'));
   if (id && !report) throw Error('未找到验证报告');
   if (report && !report.clean) {
-    // Bind a pre-commit receipt only if this checkout is now exactly the CI candidate.
-    const candidate = snapshot(root, report.base);
-    if (candidate.head !== observed.heads[0] || !clean() || report.digest !== hash(JSON.stringify(candidate.content))) {
-      throw Error('提交前报告无法与 CI 候选对应');
-    }
-    report = {...report, head:candidate.head};
+    report = bindCandidate(report, snapshot(root, report.base), clean(), observed.heads[0]);
   }
   const info = feedback(observed, report, options['link-source']);
   const empty = !info.coverageFiles && !info.failures.length && !info.typeErrors.length;
   if (!options.explain && !empty) {
     mkdirSync(home, {recursive:true});
-    save(historyPath, mergeHistory(stored, observed.coverage, info.corrections));
+    save(historyPath, mergeHistory(stored, observed.coverage, info.corrections, info.priorities));
     save(join(home, 'feedback.json'), info);
   }
   if (options.json) console.log(JSON.stringify(info));
   else {
     log('实际执行覆盖', info.coverageFiles, '个测试文件，CI 提交', info.heads.join(', '));
     for (const error of info.typeErrors) log('类型错误', error);
-    for (const file of info.failures) log(!report ? '未对照验证报告' :
-      info.selected.includes(file) ? '已选中仍失败' : info.corrections[file] ? '漏选，关联 ' + info.corrections[file].sources.join(', ') : '漏选，需指定 -LinkSource', file);
+    if (info.reportStatus === 'incomplete') log('对照快速核查记录，仅用于归因，原报告仍为 incomplete');
+    for (const file of info.failures) {
+      if (!report) log('未对照验证报告', file);
+      else if (info.selected.includes(file)) log('已执行仍失败', file);
+      else {
+        const link = info.priorities[file] ?? info.corrections[file];
+        log(info.pending.includes(file) ? '已列入候选但未执行' : '漏选', file,
+          link ? '关联 ' + link.sources.join(', ') : '需指定 -LinkSource');
+      }
+    }
     for (const item of info.unresolved) log('未识别', item);
     if (empty) log('未找到可用测试证据');
   }
-  return empty || info.unresolved.length || info.failures.some(f => !report || (info.omitted.includes(f) && !info.corrections[f])) ? 2 : 0;
+  return empty || info.unresolved.length || info.failures.some(f =>
+    !report || (!info.selected.includes(f) && !info.corrections[f] && !info.priorities[f])) ? 2 : 0;
 }
 function clean() {
   const result = run('git', ['status','--porcelain','--untracked-files=normal'], true);
@@ -147,9 +151,9 @@ function main() {
       report.gaps.push(message);
     }
   }
-  if (p.gaps.length) return finish('incomplete', 2);
   const after = snapshot(root, options.base, tools());
   if (hash(JSON.stringify(current)) !== hash(JSON.stringify(after))) return finish('changed-during-run', 2);
+  if (p.gaps.length) return finish('incomplete', 2);
   const { files, ...state } = current;
   const observed = join(home, 'observations');
   const local = existsSync(observed) ? evidence(observed, current.files).coverage : {};

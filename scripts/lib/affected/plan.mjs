@@ -4,6 +4,24 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { rules } from './rules.mjs';
 export { rules };
+export const pendingGap = count => '快速核查未执行 ' + count + ' 个文件，详见 pending';
+export const exceedsLimit = files => files.length > 40 || files.filter(f => f.endsWith('.java')).length > 12;
+
+// Use the same cutoffs when scheduling and when checking an old Quick receipt.
+export function deferredTests(ordered) {
+  let count = 0, javaCount = 0;
+  const pending = [];
+  for (const file of ordered) {
+    const java = file.endsWith('.java');
+    if (count >= 16 || (java && javaCount >= 4)) {
+      pending.push(file);
+      continue;
+    }
+    count++;
+    if (java) javaCount++;
+  }
+  return pending;
+}
 
 const sdk = 'packages/plugin-sdk', core = 'packages/core', execution = 'packages/execution';
 const runtime = 'apps/collaboration-runtime', viewer = 'apps/share-viewer', desktop = 'apps/desktop';
@@ -19,10 +37,32 @@ export function isTest(file) {
     /^server\/src\/test\/java\/.*(?:Test|Tests)\.java$/.test(file);
 }
 
+// A new sibling control can change what a host test clicks even if that test was not edited.
+// This heuristic only reorders existing Vue dependency edges in a capped run.
+function interactionPriorities(root, hosts, reserved) {
+  const markers = new Map();
+  const controls = file => {
+    if (!markers.has(file)) {
+      const text = readFileSync(join(root,file), 'utf8');
+      const ids = [...text.matchAll(/\bdata-testid=["']([\w-]+)["']/g)].map(m => m[1]);
+      markers.set(file, file.endsWith('.vue') || /\.(trigger|click|setValue)\s*\(/.test(text) ? new Set(ids) : new Set());
+    }
+    return markers.get(file);
+  };
+  const scores = [];
+  for (const [test, views] of hosts) {
+    if (reserved.has(test)) continue;
+    const matched = [...controls(test)].filter(id => [...views].some(view => controls(view).has(id)));
+    if (matched.length) scores.push({test, count:matched.length});
+  }
+  return scores.sort((a,b) => b.count - a.count || a.test.localeCompare(b.test, 'en')).slice(0,2);
+}
+
 export function plan({root, files, changes, extra = [], history = {}, partial = [], quick = false}) {
   const present = new Set(files);
   const tests = {};
   const quickPriority = new Set();
+  const hosts = new Map();
   const modules = new Set();
   const gaps = [], blocked = partial.map(f => '暂存内容与工作区不一致 ' + f);
   const skipped = [];
@@ -50,6 +90,10 @@ export function plan({root, files, changes, extra = [], history = {}, partial = 
     }
     if (!isTest(file)) for (const [test, chain] of trace(file)) if (isTest(test) && present.has(test)) {
       add(test, '依赖 ' + chain.join(' → '));
+      if (quick && test.endsWith('.test.ts') && chain.length <= 3 && chain.slice(0,-1).every(f => f.endsWith('.vue'))) {
+        if (!hosts.has(test)) hosts.set(test, new Set());
+        for (const view of chain.slice(0,-1)) if (present.has(view)) hosts.get(test).add(view);
+      }
       hit = true;
     }
     if (!isTest(file) && /\.(?:ts|vue|java|mjs)$/.test(file)) {
@@ -79,36 +123,35 @@ export function plan({root, files, changes, extra = [], history = {}, partial = 
   }
   for (const file of extra) add(file, '手工补充');
   const selected = Object.keys(tests).sort();
-  let java = selected.filter(f => f.endsWith('.java'));
   const pending = {};
-  if (selected.length > 40 || java.length > 12) {
+  if (exceedsLimit(selected)) {
     if (!quick) blocked.push('超过定向上限（40 个文件或 12 个 Java 类），可用 -Quick 检查优先项');
     else {
       // Keep the full selection in the report. Do not turn a partial check into a reusable baseline.
+      const reserved = new Set([...extra, ...quickPriority, ...selected.filter(f => tests[f].some(r => r.startsWith('历史CI')))]);
+      for (const {test, count} of interactionPriorities(root, hosts, reserved)) {
+        tests[test].push('交互优先 · 与变更组件或宿主共用 ' + count + ' 个控件标识');
+      }
       const rank = file => Math.min(...tests[file].map(reason => {
         if (/^手工/.test(reason)) return 0;
         if (quickPriority.has(file)) return 0.5;
-        if (/^直接|^历史CI/.test(reason)) return 1;
+        if (/^历史CI/.test(reason)) return 0.6;
+        if (/^交互优先/.test(reason)) return 0.75;
+        if (/^直接/.test(reason)) return 1;
         if (/^同名/.test(reason)) return 2;
         if (/^规则/.test(reason)) return 3;
         if (/^包级/.test(reason)) return 20;
         if (/^历史/.test(reason)) return 5;
         return 1 + reason.split(' → ').length;
       }));
-      let count = 0, javaCount = 0;
-      for (const file of selected.sort((a,b) => rank(a) - rank(b))) {
-        if (count >= 16 || (file.endsWith('.java') && javaCount >= 4)) {
-          pending[file] = tests[file];
-          delete tests[file];
-          continue;
-        }
-        count++;
-        if (file.endsWith('.java')) javaCount++;
+      for (const file of deferredTests(selected.sort((a,b) => rank(a) - rank(b)))) {
+        pending[file] = tests[file];
+        delete tests[file];
       }
-      java = Object.keys(tests).filter(f => f.endsWith('.java'));
-      gaps.push('快速核查未执行 ' + Object.keys(pending).length + ' 个文件，详见 pending');
+      gaps.push(pendingGap(Object.keys(pending).length));
     }
   }
+  const java = Object.keys(tests).filter(f => f.endsWith('.java'));
   if (java.length && java.length === files.filter(f => isTest(f) && f.endsWith('.java')).length) blocked.push('禁止自动运行 Java 全套');
   for (const file of changes) {
     if (/^(?:pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|Dockerfile.*|server\/pom\.xml|deploy\/)/.test(file)) {

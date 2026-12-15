@@ -727,7 +727,9 @@ async function publish() { const item = props.localProjects.find(item => item.pr
                 <ProjectConsole v-if="projectConsole" :key="contextKey" :project="execution.project.name" :runs="projectConsole" />
                 <button class="ghost" data-testid="online-debug-history" @click="debugHistoryOpen = true">{{ t('debugLoop.historyTitle') }}</button>
                 <button v-if="debugSubmission" class="ghost" data-testid="online-debug-view-run" @click="action(showDebugRecord)">{{ t("projectWorkbench.viewRun") }}</button>
-                <button class="ghost" :aria-expanded="responseOpen" @click="responseOpen = !responseOpen">{{ t(responseOpen ? "responseWorkbench.collapse" : "responseWorkbench.expand") }}</button>
+                <button type="button" class="ghost" data-testid="response-expand-toggle"
+                  :aria-label="t(responseOpen ? 'responseWorkbench.collapseResponse' : 'responseWorkbench.expandResponse')"
+                  :aria-expanded="responseOpen" @click="responseOpen = !responseOpen">{{ t(responseOpen ? "responseWorkbench.collapse" : "responseWorkbench.expand") }}</button>
               </template>
             </ResponseViewer>
             <p v-if="debugJob" class="job-state" role="status"><span class="dot" :data-state="debugJob.state" aria-hidden="true"></span><span>{{ t('onlineExecution.state') }} · {{ t('onlineExecution.states.' + debugJob.state) }}</span></p>

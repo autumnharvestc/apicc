@@ -510,9 +510,18 @@ describe('online execution readable projection', () => {
       await wrapper.setProps({ view: 'api' });
       const response = wrapper.get('[data-testid="online-debug-response"]');
       expect(response.get('[data-testid="response-compact-status"]').text()).toBe(i18n.global.t('responseWorkbench.noResult'));
-      await response.get('button[aria-expanded="false"]').trigger('click');
+      const toggleResponse = async (expanded: boolean) => {
+        const toggle = response.get('[data-testid="response-expand-toggle"]');
+        expect(toggle.attributes('aria-expanded')).toBe(String(expanded));
+        expect(toggle.attributes('aria-label')).toBe(i18n.global.t(expanded ? 'responseWorkbench.collapseResponse' : 'responseWorkbench.expandResponse'));
+        expect(toggle.text()).toBe(i18n.global.t(expanded ? 'responseWorkbench.collapse' : 'responseWorkbench.expand'));
+        await toggle.trigger('click');
+        expect(toggle.attributes('aria-expanded')).toBe(String(!expanded));
+        expect(response.get('[data-testid="project-console-open"]').attributes('aria-expanded')).toBe('false');
+      };
+      await toggleResponse(false);
       expect(response.get('[data-testid="response-empty"]').isVisible()).toBe(true);
-      await response.get('button[aria-expanded="true"]').trigger('click');
+      await toggleResponse(true);
       const path = '/unsaved-snapshot';
       online.editorApi!.contract.request.path = path;
       const submit = vi.spyOn(api, 'onlineExecution').mockImplementation(async input => {
@@ -524,7 +533,7 @@ describe('online execution readable projection', () => {
       expect(submit.mock.calls.map(([input]) => input.operation)).toEqual(['run']);
       expect(submit.mock.calls[0]![0]).toMatchObject({ target: { kind: 'debug', invocation: { mode: 'request', locator: { collectionId: collection.id, apiId: first.contract.id }, request: { path } } } });
       expect(response.get('[role="alert"]').text()).toContain('Safe failure: missing declared material');
-      await response.get('button[aria-expanded="true"]').trigger('click');
+      await toggleResponse(true);
       expect(response.get('[data-testid="response-compact-status"]').text()).toContain('Safe failure: missing declared material');
       expect(online.editorDirty).toBe(true);
       await response.get('[data-testid="online-debug-history"]').trigger('click');
