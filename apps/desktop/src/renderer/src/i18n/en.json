@@ -1764,6 +1764,32 @@
     "refresh": "Refresh"
   },
   "wf": {
+    "canvas": {
+      "search": "Find a node",
+      "basic": "Common",
+      "flow": "Flow control",
+      "other": "Other",
+      "undo": "Undo",
+      "redo": "Redo",
+      "arrange": "Auto layout",
+      "fit": "Fit view",
+      "copy": "Copy",
+      "duplicate": "Duplicate",
+      "insert": "Insert step",
+      "append": "Append step",
+      "rename": "Rename",
+      "confirm": "Delete {n} node(s) and {m} connection(s)?",
+      "done": "{n} steps completed",
+      "working": "Running",
+      "empty": "No matching nodes"
+    },
+    "checks": {
+      "binding": "Select an API and a case",
+      "missing": "Case unavailable. Select another case.",
+      "cancel": "Stopped",
+      "restored": "Recovered",
+      "assertion": "Assertion did not match"
+    },
     "manage": {
       "localOnly": "Local only", "remoteOnly": "Remote only", "delayMs": "Delay", "apiId": "API", "caseId": "Case", "label": "Label", "position": "Position", "policy": "Policy", "properties": "Configuration", "edges": "Connections", "limits": "Limits", "inputs": "Inputs", "outputs": "Outputs", "status": "Status", "name": "Name",
       "search": "Search workflows",
@@ -1838,7 +1864,7 @@
       "skipped": "Skipped",
       "noop": "Noop"
     },
-    "enableValidationFailed": "Enablement validation failed",
+    "enableValidationFailed": "Workflow validation failed",
     "discardConfirm": "You have unsaved changes that will be discarded. Leave anyway?"
   },
   "home": {

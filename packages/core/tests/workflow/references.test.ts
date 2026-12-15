@@ -10,7 +10,7 @@ import { workspaceFixture } from "../helpers/contractFixtures.js";
 import { createProjectSnapshot } from "../../src/assets/snapshot.js";
 import { WorkflowRunner } from "../../src/workflow/runner.js";
 import { createDefaultRegistry } from "../../src/index.js";
-import { validateEnablement } from "../../src/workflow/validate.js";
+import { validateEnablement, guardPublishedWorkflows } from "../../src/workflow/validate.js";
 
 const testCase = (id: string): TestCase => ({ id, name: id, scope: "base", parameters: {}, preOperations: [], postOperations: [], assertions: [] });
 const api = (id: string): ApiAsset => ({
@@ -149,4 +149,28 @@ it("protects workflow consumers, including nested flows, suites and stress lifec
   const broken={...before,workflows:before.workflows.slice(1)};
   expect(()=>assertWorkflowReferences(before,broken)).toThrow(/referenced workflow/);
   expect(()=>assertWorkflowReferences(before,{...broken,workflows:[],suites:[],stressPlans:[]})).not.toThrow();
+});
+
+it("only the workflow being published can be a draft, not nested calls", () => {
+  const workspace = ContractWorkspaceSchema.parse(workspaceFixture());
+  const project = workspace.groups[0]!.projects[0]!;
+  const parent = WorkflowSchema.parse({id:"p",name:"p",executionVersion:2,nodes:[{id:"call",kind:"subflow",workflowId:"c"}]});
+  project.workflows=[parent,WorkflowSchema.parse({id:"c",name:"C",executionVersion:2,nodes:[{id:"n",kind:"noop"}]})];
+  expect(validateEnablement(parent,workspace,project).ok).toBe(false);
+  project.workflows[1]!.status="published";
+  expect(validateEnablement(parent,workspace,project).ok).toBe(true);
+});
+
+it("keeps saved suite invocations executable and permits incremental repair",()=>{
+  const root=WorkflowSchema.parse({id:"r",name:"root",status:"published",executionVersion:2,nodes:[{id:"n",kind:"noop"}]});
+  const project=ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+  project.workflows=[root];
+  project.suites=[{name:"suite",id:"S",selection:{kind:"explicit",entries:[{kind:"workflow",workflowId:"r"}]}}] as typeof project.suites;
+  const after={...project,workflows:[{...root,inputs:{abc:{required:true}}}]};
+  expect(()=>guardPublishedWorkflows(project,after)).toThrow(/测试套件/);
+  const broken=WorkflowSchema.parse({...root,id:"other",nodes:[{id:"ref",kind:"subflow",workflowId:"lost"}]});
+  const legacy={...project,workflows:[broken,{...broken,id:"r"}]};
+  const repaired={...project,workflows:[broken,root]};
+  expect(()=>assertWorkflowReferences(legacy,repaired)).not.toThrow();
+  expect(()=>guardPublishedWorkflows(legacy,repaired)).not.toThrow();
 });

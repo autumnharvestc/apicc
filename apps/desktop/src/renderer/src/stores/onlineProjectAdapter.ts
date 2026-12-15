@@ -1,7 +1,7 @@
 import { workflowConsumers, guardWorkflowRemoval } from "@apicc/core/workflow/references";
 import { suiteCaseChoices } from "../../../shared/testing.js";
 import { shallowReactive, watch } from "vue";
-import { ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apicc/core/schema";
+import { guardPublishedWorkflows, transitionWorkflowStatus, validateEnablement, ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apicc/core/schema";
 import { createProjectAssetContext } from "@apicc/core/assets/context";
 import type { ContractWorkspace, ContractProject, ContractCollection, ContractFolder, ApiAsset, Workflow } from "@apicc/core";
 import { findProjectSaveApi, sameProjectSaveValue, type ProjectApiTarget } from "@apicc/core/collaboration/project-save";
@@ -239,9 +239,33 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       if (!original || (workflowDesign.workflowId === where.workflowId && (workflowDesign.diskConflict ||
         !sameProjectSaveValue(original, JSON.parse(workflowDesign.snapshot))))) throw new Error("version_conflict");
       workflow.status = original.status;
-      await change(draft => { const index = draft.workflows.findIndex(item => item.id === where.workflowId); if (index < 0 || workflow.id !== where.workflowId) throw new Error("workflow-not-found"); draft.workflows[index] = workflow; }); return clone(workflow); },
-    wfSetStatus: async (where, status) => { assertApiScope(where); await change(draft => { const workflow = draft.workflows.find(item => item.id === where.workflowId); if (!workflow) throw new Error("workflow-not-found"); workflow.status = status; }); return { workflow: clone(project().workflows.find(item => item.id === where.workflowId)!), errors: [], warnings: [] }; },
-    wfDelete: async where => { assertApiScope(where); await change(draft => { guardWorkflowRemoval(draft, where.workflowId); draft.workflows = draft.workflows.filter(item => item.id !== where.workflowId); }); },
+       await change(draft => {
+        const index = draft.workflows.findIndex(item => item.id === where.workflowId);
+        if (index < 0 || workflow.id !== where.workflowId) throw new Error("workflow-not-found");
+        draft.workflows[index] = workflow;
+        guardPublishedWorkflows(project(),draft);
+      });
+      return clone(workflow);
+    },
+    wfSetStatus: async (where, status) => {
+      assertApiScope(where);
+      const current = project().workflows.find(item => item.id === where.workflowId);
+      if (!current || (workflowDesign.workflowId === where.workflowId &&
+        !sameProjectSaveValue(JSON.parse(workflowDesign.snapshot), current))) throw new Error("version_conflict");
+      const validation = validateEnablement(current, facade(), project());
+      if ((current.status === "draft" || status === "enabled") && !validation.ok)
+        return { workflow: clone(current), errors: validation.errors, warnings: validation.warnings };
+      const workflow = transitionWorkflowStatus(current, status, validation);
+      await change(draft => { draft.workflows = draft.workflows.map(item => item.id === where.workflowId ? workflow : item); });
+      return { workflow: clone(workflow), errors: [], warnings: validation.warnings };
+    },
+    wfDelete: async where => {
+      assertApiScope(where);
+      await change(draft => {
+        guardWorkflowRemoval(draft, where.workflowId);
+        draft.workflows = draft.workflows.filter(item => item.id !== where.workflowId);
+      });
+    },
     apiGet: async where => {
       assertApiScope(where);
       const root = editorRoot();

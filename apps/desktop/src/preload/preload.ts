@@ -134,6 +134,7 @@ const api: ApiccBridge = {
   wfSetStatus: (locator, next) => invoke(IpcChannel.WfSetStatus, locator, next),
   wfImpact: (input) => invoke(IpcChannel.WfImpact, input),
   wfRun: (input) => invoke(IpcChannel.WfRun, input),
+  wfProgress: (input) => invoke(IpcChannel.WfProgress, input),
   wfCancel: (input) => invoke(IpcChannel.WfCancel, input),
   authConfig: (baseUrl) => invoke(IpcChannel.OnlineAuthConfig, baseUrl),
   onlineRegister: (input) => invoke(IpcChannel.OnlineRegister, input),

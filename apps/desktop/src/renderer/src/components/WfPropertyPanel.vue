@@ -45,14 +45,14 @@ const bindPath = computed(() => {
   return node && (node.kind === "request" || node.kind === "noop") ? findBindPath(props.bindOptions, node.apiId, node.caseId) : [];
 });
 
-/** 改绑回写：选到接口层即生效（用例可后补）；清空解除绑定。 */
+/** 改绑回写：选到用例才生效；清空解除绑定。 */
 function onBind(value: unknown) {
   const path = Array.isArray(value) ? value.map(String) : [];
   if (path.length === 0) {
     emit("node-change", { apiId: undefined, caseId: undefined });
     return;
   }
-  emit("node-change", { apiId: path[1] ?? undefined, caseId: path[2] ?? undefined });
+  if (path.length === 3 && path.every(Boolean)) emit("node-change", { apiId: path[1], caseId: path[2] });
 }
 
 
@@ -77,6 +77,7 @@ function shortId(id: string) {
     <header class="panel-head">
       <span class="panel-kind">{{ t(`wf.control.kinds.${nodeData.node.kind}`) }}</span>
       <span class="panel-id" :title="nodeData.node.id">{{ shortId(nodeData.node.id) }}</span>
+      <a-button type="text" size="small" danger data-testid="wf-node-delete" :title="t('wf.deleteNode')" :aria-label="t('wf.deleteNode')" @click="emit('remove-node')"><DeleteOutlined /></a-button>
     </header>
     <a-alert
       v-if="nodeData.missing"
@@ -99,7 +100,6 @@ function shortId(id: string) {
         <a-cascader
           :value="bindPath"
           :options="bindOptions"
-          change-on-select
           data-testid="wf-node-bind"
           :placeholder="t('wf.bindingPlaceholder')"
           @change="onBind"
@@ -107,12 +107,7 @@ function shortId(id: string) {
       </a-form-item>
     </a-form>
     <WfControlFields v-if="workflow" :key="nodeData.node.id" :node="nodeData.node" :workflows="workflows" @node="emit('node-change', $event)" @navigate="emit('navigate', $event)" />
-    <div class="panel-danger">
-      <a-button danger block data-testid="wf-node-delete" @click="emit('remove-node')">
-        <DeleteOutlined aria-hidden="true" />
-        {{ t("wf.deleteNode") }}
-      </a-button>
-    </div>
+
   </div>
 
   <!-- 边选中 -->
@@ -133,7 +128,8 @@ function shortId(id: string) {
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
 .panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 12px; }
-.panel-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.panel-head > button{margin-left:auto}
+.panel-head { position:sticky;top:0;z-index:2;background:var(--bg);padding:4px 0;display: flex; align-items: center; gap: 8px; min-width: 0; }
 .panel-kind {
   display: inline-flex;
   align-items: center;

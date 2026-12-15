@@ -801,34 +801,37 @@ describe("工作流 IPC", () => {
 
   it("wf:set-status 启用校验失败返回诊断 DTO 且不提交；非法迁移仍 reject", async () => {
     const { deps, project, api, session } = await setupWf();
-    // 先用有效引用完成发布，再保存缺失引用；启用校验失败时状态不变。
     const wf = await createWorkflow(deps, project, "坏引用流");
-    await saveWorkflow(deps, project, { ...wf, nodes: [{ id: "n1", kind: "request", apiId: api.contract.id, caseId: api.cases[0]!.id }] });
-    const pub = await setWorkflowStatus(deps, project, wf, "published");
-    expect(pub.workflow.status).toBe("published");
-    await saveWorkflow(deps, project, { ...pub.workflow, nodes: [{ id: "n1", kind: "request", apiId: "ghost-api", caseId: "ghost-case" }] });
-    // 已发布工作流启用校验失败返回正式 DTO，不保存候选，也不改变 revision/活动状态。
+    const broken = [{ id:"n1", kind:"request" as const, apiId:"ghost-api", caseId:"ghost-case" }];
+    await saveWorkflow(deps, project, {...wf, nodes: broken});
     const before = await getWorkflow(deps, project, wf);
     const revisionBefore = session.revision;
-    const failed = await setWorkflowStatus(deps, project, wf, "enabled");
-    expect(failed.workflow).toEqual(before.workflow);
-    expect(failed.workflow.status).toBe("published");
-    expect(failed.errors.length).toBeGreaterThan(0);
-    expect(failed.warnings).toEqual(expect.any(Array));
-    expect(session.revision).toBe(revisionBefore);
-    expect(await getWorkflow(deps, project, wf)).toEqual(before);
+    for (const status of ["published","enabled"] as const) {
+      const denied = await setWorkflowStatus(deps,project,wf,status);
+      expect(denied.workflow).toEqual(before.workflow);
+      expect(denied.errors.join()).toMatch(/不存在/);
+      expect(denied.warnings).toEqual(expect.any(Array));
+      expect(session.revision).toBe(revisionBefore);
+    }
+    await saveWorkflow(deps,project,{...wf,nodes:[{id:"n1",kind:"request",apiId:api.contract.id,caseId:api.cases[0]!.id}]});
+    const pub = await setWorkflowStatus(deps, project, wf, "published");
+    expect(pub.workflow.status).toBe("published");
+    const revision = session.revision;
+    await expect(saveWorkflow(deps, project, { ...pub.workflow, nodes: broken })).rejects.toThrow(/不存在/);
+    expect(session.revision).toBe(revision);
+    expect((await getWorkflow(deps, project, wf)).workflow).toEqual(pub.workflow);
     // 非法迁移（draft→enabled 跳级）由 core 守卫直接抛错（UI 按钮禁用本不应触发）；
     // 流须含合法节点（启用校验可通过）才会到达迁移守卫——空流在启用校验即被拒（§5 第 5 条）
     const wf2 = await createWorkflow(deps, project, "跳级流");
     await saveWorkflow(deps, project, { ...wf2, nodes: [{ id: "n1", kind: "request", apiId: api.contract.id, caseId: api.cases[0]!.id }] });
     await expect(setWorkflowStatus(deps, project, wf2, "enabled")).rejects.toThrow(/非法状态迁移/);
-    // 空流也是已发布→启用的校验失败：返回可诊断 DTO，不改变生命周期状态。
+    // 空流程在发布和启用时均不得改变生命周期。
     const wf3 = await createWorkflow(deps, project, "空流");
-    await setWorkflowStatus(deps, project, wf3, "published");
+    expect((await setWorkflowStatus(deps, project, wf3, "published")).workflow.status).toBe("draft");
     const emptyFailure = await setWorkflowStatus(deps, project, wf3, "enabled");
-    expect(emptyFailure.workflow.status).toBe("published");
+    expect(emptyFailure.workflow.status).toBe("draft");
     expect(emptyFailure.errors).toContain("工作流没有任何节点，无法启用");
-    expect((await getWorkflow(deps, project, wf3)).workflow.status).toBe("published");
+    expect((await getWorkflow(deps, project, wf3)).workflow.status).toBe("draft");
     // 解除启用（enabled→published）合法；此处以 published 工作流验证 enabled 迁移守卫文案后补
     expect(await getWorkflow(deps, project, wf2)).toMatchObject({ workflow: { status: "draft" } });
   });
@@ -1025,8 +1028,10 @@ describe("工作流 IPC", () => {
       { id: "missing", kind: "request", apiId: "ghost-api", caseId: "ghost-case" },
       { id: "independent", kind: "request", apiId: api.contract.id, caseId: api.cases[0]!.id },
     ], edges: [{ id: "seq", from: "missing", to: "independent" }] });
-    await setWorkflowStatus(deps, project, missing, "published");
-    await expect(runWorkflow(deps, project, missing)).rejects.toThrow(/request-reference|不存在/);
+    const denied = await setWorkflowStatus(deps, project, missing, "published");
+    expect(denied.errors.join()).toMatch(/不存在/);
+    expect(denied.workflow.status).toBe("draft");
+    await expect(runWorkflow(deps, project, missing)).rejects.toThrow(/draft|草稿/);
 
     const branch = await createWorkflow(deps, project, "剪枝流");
     await saveWorkflow(deps, project, { ...branch, nodes: [

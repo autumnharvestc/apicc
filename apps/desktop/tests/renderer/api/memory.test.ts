@@ -299,9 +299,12 @@ describe("memory 替身正式工作流入口", () => {
     const fixture = await contractAssetFixture();
     const workflow = await fixture.api.wfCreate({ locator: fixture.projectLocator, name: "可运行工作流" });
     const locator = { ...fixture.projectLocator, workflowId: workflow.id };
-    await fixture.api.wfSetStatus(locator, "published");
-    await expect(fixture.api.wfRun({ locator })).rejects.toThrow(/empty-workflow|没有任何节点/);
+    const denied = await fixture.api.wfSetStatus(locator, "published");
+    expect(denied.workflow.status).toBe("draft");
+    expect(denied.errors.join()).toContain("没有任何节点");
+    await expect(fixture.api.wfRun({ locator })).rejects.toThrow(/草稿/);
     await fixture.api.wfSave(locator, { ...workflow, status: "published", nodes: [{ id: "wait", kind: "noop" }] });
+    await fixture.api.wfSetStatus(locator, "published");
     const result = await fixture.api.wfRun({ locator });
     expect(result).toMatchObject({ workflowId: workflow.id, workflowName: "可运行工作流", status: "published", nodeResults: [{ nodeId: "wait", state: "noop" }] });
   });

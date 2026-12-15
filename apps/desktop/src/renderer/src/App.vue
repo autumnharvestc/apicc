@@ -2005,8 +2005,7 @@ watch(
   () => {
     const context = selectedProjectContext.value;
     moduleMemory.activateProject(context?.root ?? workspace.root, context?.locator ?? null);
-    const project = context && workspace.workspace && diskProject(workspace.workspace, context.locator);
-    workflowDesign.activatePosition(context?.root ?? "", context?.locator ?? null, project?.workflows ?? [], workspace.readOnly);
+    workflowDesign.activatePosition(context?.root ?? "", context?.locator ?? null, null, workspace.readOnly);
     requestContextRoot = context?.root ?? "";
     requestProjectContext = context ? { ...context.locator } : null;
   },

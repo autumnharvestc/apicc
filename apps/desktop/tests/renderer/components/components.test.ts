@@ -663,6 +663,7 @@ describe("SideTree", () => {
     const seeded = await seedTreeWorkflow(api, workspace, "草稿流");
     const pub = await api.wfCreate({ locator: seeded.projectLocator, name: "已发布流" });
     const pubLocator: WorkflowLocator = { ...seeded.projectLocator, workflowId: pub.id };
+    await api.wfSave(pubLocator, { ...pub, nodes: [{ id: "n", kind: "noop" }] });
     await api.wfSetStatus(pubLocator, "published");
     // enabled 须过启用校验：绑定种子接口的真实用例（空流禁止启用）
     const en = await api.wfCreate({ locator: seeded.projectLocator, name: "已启用流" });

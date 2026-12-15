@@ -154,3 +154,16 @@ describe("编辑变换·属性面板与拖拽（任务 4）", () => {
     expect(wf.edges[0]!.port).toBe("true"); // 原缓冲不变
   });
 });
+
+import {layoutSteps, placeStep, removal} from "../../../src/renderer/src/wf/steps.js";
+it("appending, inserting and removing a linear step preserve the upstream false port", () => {
+  const first = WorkflowSchema.parse({ id:"flow",executionVersion:2,name:"flow",nodes:[{id:"condition",kind:"condition",predicate:{op:"exists",value:{kind:"literal",value:true}}}] });
+  const second=placeStep(first,{id:"b",kind:"delay",delayMs:2},{source:"condition",port:"false"});
+  const withStep=placeStep(second,{id:"a",kind:"noop"},{edge:second.edges[0]!.id});
+  expect(withStep.edges.map(e=>[e.from,e.to,e.port])).toEqual([["condition","a","false"],["a","b",undefined]]);
+  expect(removal(withStep,["a"]).next.edges).toEqual(second.edges.map(e=>expect.objectContaining({from:e.from,to:e.to,port:e.port})));
+  expect(removal(withStep,["a","b"]).complex).toBe(true);
+  expect(removal(withStep,["condition"]).complex).toBe(true);
+  expect(new Set(layoutSteps(withStep).nodes.map(n=>n.position?.y)).size).toBe(3);
+  expect(first.nodes).toHaveLength(1);
+});

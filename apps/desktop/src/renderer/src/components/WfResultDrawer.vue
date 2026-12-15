@@ -106,7 +106,7 @@ const rows = computed<ResultRow[]>(() => props.result?.nodeResults.flatMap((node
     key: `${identity}:${JSON.stringify([outcome.invocationId, outcome.nodeVisitId, outcome.attempt, outcome.locator, outcome.row, index])}`,
   }));
   // 清理等节点级失败不能改写已完成的请求，也不能被成功的请求行掩盖。
-  if (node.state === "failed" && !expanded.some(row => row.state === "failed")) {
+  if (node.state === "failed" && (node.primaryError?.cause === "user-abort" || !expanded.some(row => row.state === "failed"))) {
     expanded.push({
       node,
       state: "failed", key: `${identity}:diagnostic`,
@@ -181,8 +181,8 @@ function formatMs(ms: number): string {
             <span class="wf-result-label">{{ record.node.label || record.outcome?.caseName || record.node.nodeId }}<template v-if="record.node.label && record.outcome?.caseName && record.node.label !== record.outcome.caseName"> · {{ record.outcome.caseName }}</template></span>
           </template>
           <template v-else-if="column.key === 'state'">
-            <a-tag :color="stateTagColor(record.state)" data-testid="wf-result-state" class="wf-state-tag">
-              {{ t(`wf.nodeState.${record.state}`) }}
+            <a-tag :color="!record.outcome && record.node.primaryError?.cause === 'user-abort' ? 'default' : stateTagColor(record.state)" data-testid="wf-result-state" class="wf-state-tag">
+              {{ !record.outcome && record.node.primaryError?.cause === 'user-abort' ? t('wf.checks.cancel') : !record.outcome && record.node.recoveredError && record.state === 'passed' ? t('wf.checks.restored') : t(`wf.nodeState.${record.state}`) }}
             </a-tag>
           </template>
           <template v-else-if="column.key === 'row'"><span class="num">{{ record.outcome?.row === undefined ? '—' : record.outcome.row + 1 }}</span><span v-if="record.outcome?.attempt"> · {{ t('wf.control.attempt', { n: record.outcome.attempt }) }}</span></template>
@@ -191,16 +191,17 @@ function formatMs(ms: number): string {
             <span class="num">{{ record.outcome ? formatMs(record.outcome.durationMs) : "—" }}</span>
           </template>
           <template v-else-if="column.key === 'error'">
-            <span class="wf-result-error">
+            <span :class="{ 'wf-result-error': record.state === 'failed' && (record.outcome || record.node.primaryError?.cause !== 'user-abort') }">
               <template v-if="record.outcome">
                 <template v-if="record.outcome.skipReason">{{ label(record.outcome.skipReason) }}</template>
-                <template v-if="record.outcome.failureKind">{{ label(record.outcome.failureKind) }}</template>
+                <template v-if="record.outcome.failureKind">{{ label(record.outcome.failureKind) }} </template>
                 <template v-if="record.outcome.error">{{ record.outcome.error }}</template>
                 <template v-if="!record.outcome.skipReason && !record.outcome.failureKind && !record.outcome.error">—</template>
               </template>
               <template v-else>
-                <template v-if="record.node.failureKind">{{ label(record.node.failureKind) }}</template>
-                <template v-if="record.node.error">{{ record.node.error }}</template>
+                <template v-if="record.node.primaryError?.cause === 'user-abort'">{{ t('wf.checks.cancel') }}</template>
+                <template v-else-if="record.node.error === 'Workflow assertion failed'">{{ t('wf.checks.assertion') }}</template>
+                <template v-else-if="record.node.failureKind || record.node.error">{{ record.node.failureKind && label(record.node.failureKind) }} {{ record.node.error }}</template>
                 <template v-if="!record.node.failureKind && !record.node.error">{{ label(record.node.skipReason) }}</template>
               </template>
             </span>
@@ -210,7 +211,7 @@ function formatMs(ms: number): string {
       <!-- 次级：节点诊断（默认折叠；摘要行直接可读） -->
       <div v-if="isV2 || embedded" class="wf-call-list">
         <details v-for="node in result.nodeResults" :key="JSON.stringify([node.invocationId, node.nodeVisitId, node.nodeId])" class="wf-call-node">
-          <summary>{{ node.label || node.nodeId }} · {{ label(node.state) }}</summary>
+          <summary>{{ node.label || node.nodeId }} · {{node.primaryError?.cause==='user-abort'?t('wf.checks.cancel'):node.recoveredError?t('wf.checks.restored'):t('wf.nodeState.'+node.state)}}</summary>
           <p v-if="node.nodeVisitId">{{ t('wf.control.visit') }} {{ node.nodeVisitId }}</p>
           <p v-if="node.primaryError">{{ t('wf.control.primary') }}: {{ node.primaryError.code }} · {{ node.primaryError.message }}</p>
           <p v-if="node.recoveredError" data-testid="wf-recovered">{{ t('wf.control.recovered') }}: {{ node.recoveredError.code }} · {{ node.recoveredError.message }}</p>

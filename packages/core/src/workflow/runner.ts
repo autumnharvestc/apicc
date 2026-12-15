@@ -82,6 +82,7 @@ export interface WorkflowRunOptions extends Pick<RunnerOptions, "observeContaine
   signal?: AbortSignal;
   preparedRowIndex?: number;
   observeCaseExecution?: WorkflowCaseObserver;
+  onNodeStart?: (workflowId: string, nodeId: string) => void;
   observeNodeExecution?: (observation: WorkflowNodeObservation) => void;
   /** Host-only declared output boundary, consumed immediately by lifecycle owners. */
   observeOutputs?: (outputs: Readonly<Record<string, import("../contract/schemaNode.js").JsonValue>>) => void;

@@ -246,7 +246,7 @@ describe('online execution readable projection', () => {
       online.sessions[EXECUTION_CONTEXT.scope.workspaceId] = { workspace: { id: EXECUTION_CONTEXT.scope.workspaceId, name: 'Team', myRole: 'EDITOR' }, projects: [{ id: EXECUTION_CONTEXT.scope.projectId, name: project.name, myRole: 'EDITOR' }], tree: null, buffers: {}, activeEditorPath: null };
       await wrapper.setProps({ view: 'wf' }); await flushPromises();
       expect(wrapper.find('[data-testid="wf-run-env"]').exists()).toBe(false);
-      expect(wrapper.text()).toContain('运行环境使用项目底栏的选择');
+      expect(wrapper.find('[data-testid="wf-online-environment"]').exists()).toBe(false);
       await wrapper.get('[data-testid="wf-run"]').trigger('click'); await flushPromises();
       expect(submitted).toMatchObject({ operation: 'run', environmentId, target: { kind: 'workflow', workflowId: project.workflows[0]!.id } });
     } finally { wrapper.unmount(); adapter.stop(); execution.setVisible(false); }

@@ -1764,6 +1764,32 @@
     "refresh": "刷新"
   },
   "wf": {
+    "canvas": {
+      "search": "搜索节点",
+      "basic": "常用",
+      "flow": "控制流",
+      "other": "其他",
+      "undo": "撤销",
+      "redo": "重做",
+      "arrange": "自动布局",
+      "fit": "适应画布",
+      "copy": "副本",
+      "duplicate": "复制节点",
+      "insert": "插入节点",
+      "append": "添加后续节点",
+      "rename": "重命名",
+      "confirm": "删除 {n} 个节点及 {m} 条连线？",
+      "done": "完成 {n} 步",
+      "working": "运行中",
+      "empty": "未找到节点"
+    },
+    "checks": {
+      "binding": "请选择接口及用例",
+      "missing": "原用例已失效，请重新选择",
+      "cancel": "已停止",
+      "restored": "已恢复",
+      "assertion": "断言条件未满足"
+    },
     "manage": {
       "localOnly": "仅本地", "remoteOnly": "仅远端", "delayMs": "延时", "apiId": "接口", "caseId": "用例", "label": "节点名称", "position": "位置", "policy": "执行策略", "properties": "节点配置", "edges": "连线", "limits": "运行限制", "inputs": "输入", "outputs": "输出", "status": "状态", "name": "名称",
       "search": "搜索工作流",
@@ -1838,7 +1864,7 @@
       "skipped": "跳过",
       "noop": "空过"
     },
-    "enableValidationFailed": "启用校验未通过",
+    "enableValidationFailed": "工作流校验未通过",
     "discardConfirm": "当前有未保存修改，离开将丢弃，确定离开？"
   },
   "home": {

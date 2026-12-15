@@ -26,21 +26,56 @@ final class WorkflowWriteGuard {
         var yaml = new Yaml(new SafeConstructor(options));
         try {
             var project = map(yaml.load(next.getOrDefault("project.yaml", "{}")));
+            var previous = map(yaml.load(old.getOrDefault("project.yaml", "{}")));
             var ids = new HashSet<String>();
+            var active = new HashMap<String, Map<?, ?>>();
+            var deleted = new HashSet<String>();
+            for (var item : list(previous.get("workflows"))) if (map(item).get("id") instanceof String id) deleted.add(id);
             var flows = list(project.get("workflows"));
             for (var item : flows) {
                 var flow = map(item);
                 if (!(flow.get("id") instanceof String id) || !ids.add(id)) throw invalid();
-                if (!"draft".equals(flow.get("status")) && list(flow.get("nodes")).isEmpty()) throw invalid();
+                deleted.remove(id);
+                if (!"draft".equals(flow.get("status"))) {
+                    if (list(flow.get("nodes")).isEmpty()) throw invalid();
+                    active.put(id,flow);
+                }
             }
-            for (var item : flows) for (var node : list(map(item).get("nodes"))) {
-                var fields = map(node);
-                reference(fields, ids);
-                for (var branch : list(fields.get("branches"))) reference(branch, ids);
-                var policy = map(fields.get("policy"));
-                reference(policy.get("onError"), ids);
-                reference(policy.get("finally"), ids);
+            var indegree = new HashMap<String,Integer>();
+            var children = new HashMap<String,Set<String>>();
+            for (var item : flows) {
+                var owner = (String) map(item).get("id");
+                var calls = new HashSet<String>();
+                for (var node : list(map(item).get("nodes"))) {
+                    var fields = map(node);
+                    if (active.containsKey(owner) && "request".equals(fields.get("kind"))) {
+                        if (!(fields.get("apiId") instanceof String api) || api.isBlank()
+                            || !(fields.get("caseId") instanceof String test) || test.isBlank()) throw invalid();
+                    }
+                    var references = new ArrayList<Object>();
+                    references.add(fields);
+                    references.addAll(list(fields.get("branches")));
+                    var policy = map(fields.get("policy"));
+                    references.add(policy.get("onError"));
+                    references.add(policy.get("finally"));
+                    for (var ref : references) if (map(ref).get("workflowId") instanceof String target) {
+                        if (deleted.contains(target)) throw invalid();
+                        if (active.containsKey(owner)) {
+                            if (!active.containsKey(target)) throw invalid();
+                            if (calls.add(target)) indegree.merge(target,1,Integer::sum);
+                        }
+                    }
+                }
+                children.put(owner,calls);
             }
+            var ready = new ArrayDeque<String>();
+            for (var id : active.keySet()) if (!indegree.containsKey(id)) ready.add(id);
+            int visited=0;
+            while (!ready.isEmpty()) {
+                visited++;
+                for (var child : children.get(ready.remove())) if (indegree.merge(child,-1,Integer::sum)==0) ready.add(child);
+            }
+            if (visited!=active.size()) throw invalid();
             for (var item : list(project.get("stressPlans"))) {
                 var plan = map(map(item).get("plan"));
                 reference(plan.get("target"), ids);

@@ -1350,6 +1350,8 @@ describe("complete-locator IPC bridge", () => {
     const ownParsed = parseIpcArgs(IpcChannel.WfRun, [{ ...invocation, inputs: ownInputs }])[0];
     expect(Object.keys(ownParsed.inputs!)).toEqual(["__proto__", "constructor"]);
     const cancel = { locator: runWorkflow.locator, invocationId: invocation.invocationId, root: "C:/workspace" };
+    expect(parseIpcArgs(IpcChannel.WfProgress, [cancel])).toEqual([cancel]);
+    expect(() => parseIpcArgs(IpcChannel.WfProgress, [{...cancel, root: ""}])).toThrow();
     expect(parseIpcArgs(IpcChannel.WfCancel, [cancel])).toEqual([cancel]);
     expect(() => parseIpcArgs(IpcChannel.WfCancel, [{ ...cancel, extra: true }])).toThrow(/入参校验失败/);
     expect(parseIpcArgs(IpcChannel.StressRun, [stress])).toEqual([{ ...stress, confirmedTargetOrigins: ["https://api.example.test"] }]);

@@ -1,3 +1,4 @@
+import { guardPublishedWorkflows } from "@apicc/core/schema";
 import { guardWorkflowRemoval as guardWorkflowCallers } from "@apicc/core/workflow/references";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -827,6 +828,14 @@ export function createSession(options: SessionOptions = {}) {
     if (workspace.id !== workspaceId) throw new Error(`Workspace mismatch: expected ${workspace.id}, received ${workspaceId}`);
   }
 
+  function checkWorkflowDependencies(before:ContractWorkspace, after:ContractWorkspace) {
+    for (const group of after.groups) for (const next of group.projects) {
+      const prior=before.groups.find(g=>g.id===group.id)?.projects.find(p=>p.id===next.id);
+      if(!prior || (!next.workflows.length && !prior.workflows.length) || sameProjectSaveValue(prior,next))continue;
+      guardPublishedWorkflows(prior,next);
+    }
+  }
+
   function mutate<T>(operation: (candidate: ContractWorkspace, current: ActiveSession, replaying?: true) => MutationResult<T>, unit?: WorkspaceWriteUnit): Promise<T> {
     return enqueue(async () => {
       const current = requireActive();
@@ -835,6 +844,7 @@ export function createSession(options: SessionOptions = {}) {
       const result = operation(candidate, current);
       if (result.noCommit) return clone(result.value);
       const parsed = ContractWorkspaceSchema.parse(candidate);
+      checkWorkflowDependencies(current.workspace,parsed);
       if (unit && storage === fileStorage) {
         const disk = await stableWorkspace(current);
         let proposed = parsed;
@@ -844,6 +854,7 @@ export function createSession(options: SessionOptions = {}) {
           const rebased = clone(disk.workspace);
           const replayed = operation(rebased, current, true);
           proposed = ContractWorkspaceSchema.parse(rebased);
+          checkWorkflowDependencies(disk.workspace,proposed);
           deletions = replayed.deletions ?? [];
         }
         const delta = workspaceDefinitionDelta(disk.workspace, proposed, deletions);
@@ -1846,7 +1857,7 @@ function setContainerOperations(
       const current = single(found.project.workflows.filter((workflow) => workflow.id === locator.workflowId), `workflow ${locator.workflowId}`);
       if (!current) throw new Error(`Workflow not found: ${locator.workflowId}`);
       const enablement = validateEnablement(current, candidate, found.project);
-      if (current.status === "published" && status === "enabled" && !enablement.ok) {
+      if ((current.status === "draft" || status === "enabled") && !enablement.ok) {
         return {
           value: { workflow: current, errors: enablement.errors, warnings: enablement.warnings },
           noCommit: true,

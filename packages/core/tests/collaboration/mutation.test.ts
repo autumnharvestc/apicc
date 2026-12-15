@@ -13,7 +13,15 @@ describe("script-sensitive mutation of fixed decoded assets", () => {
     if (kind === "collection") after.collections[0]!.preOperations.push({ id: "module-script", type: "script", content: "pm.test('new',()=>true)" });
     if (kind === "ancestor-folder") folder.preOperations[0]!.content += "\npm.test('new',()=>true)";
     if (kind === "case") folder.apis[0]!.cases[0]!.postOperations.push({ id: "new-case-hook", type: "script", content: "pm.test('new',()=>true)" });
-    if (kind === "deleted-ancestor") after.collections[0]!.folders = [];
+    if (kind === "deleted-ancestor") {
+      after.collections[0]!.folders = [];
+      // Removing a referenced request alone must be rejected, even for script editors.
+      await expect(classifyAssetMutation(files(before),files(after))).rejects.toThrow("WORKFLOW_CHANGE_INVALID");
+      // A permitted compound removal still needs script classification.
+      before.workflows = []; after.workflows = [];
+      before.suites = []; after.suites = [];
+      before.stressPlans = []; after.stressPlans = [];
+    }
     const beforeFiles = files(before); const afterFiles = files(after);
     for (const snapshot of [beforeFiles, afterFiles]) {
       const decoded = await decodeContractProjectFiles(snapshot);

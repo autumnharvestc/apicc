@@ -86,7 +86,7 @@ export function colorForState(state?: NodeState): WfStateClass {
  */
 export function nodeStatesFromRunResult(result: Pick<WorkflowRunResult, "nodeResults">): Map<string, NodeState> {
   const states = new Map<string, NodeState>();
-  for (const r of result.nodeResults as NodeResult[]) states.set(r.nodeId, r.state);
+  for (const r of result.nodeResults as NodeResult[]) states.set(r.nodeId, r.primaryError?.cause === "user-abort" ? "skipped" : r.state);
   return states;
 }
 

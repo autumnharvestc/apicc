@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import { computed, nextTick, onBeforeUnmount, provide, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useWorkbenchPosition, workbenchPositionKey } from "../../stores/workbenchPosition.js";
@@ -549,6 +550,35 @@ const businessSubmission = computed(() => {
   const id = businessReceipts.get(businessKey.value);
   return id ? execution.value.submissions.find(item => item.runId === id) : undefined;
 });
+const workflowSnapshots=reactive(new Map<string,{id:string;version:unknown;workflow:Workflow}>());
+const workflowReceipt=computed(()=>moduleView.value==="wf"?businessSubmission.value:undefined);
+const workflowJob=computed(()=>{
+  const original=workflowReceipt.value?.job;
+  if(!original)return;
+  return execution.value.jobs.find(job=>job.jobId===original.jobId && job.executionId===original.executionId)??original;
+});
+const workflowArchive=useAgentResult(()=>!!workflowReceipt.value,()=>JSON.stringify([businessKey.value,workflowReceipt.value?.runId]),workflowJob);
+const workflowRunView=computed(()=>{
+  const receipt=workflowReceipt.value;
+  if(!receipt)return;
+  const snapshot=workflowSnapshots.get(businessKey.value);
+  const design=props.adapter.workflowDesign;
+  const output=receipt.result?.output??workflowArchive.report.value?.output;
+  const error=receipt.error||workflowArchive.error.value||(output?.kind==="failure"?output.error:"");
+  const job=workflowJob.value;
+  const pending=!error && (receipt.pending||workflowArchive.loading.value||!!job && job.state!=="ended" && !output);
+  const canStop=job ? !!job.canCancel && job.state!=="ended" && job.cancelState!=="requested" : receipt.runId===execution.value.activeLocalRunId;
+  const current=snapshot?.id===receipt.runId && snapshot.version===execution.value.view?.assets.version && !design.diskConflict && !design.dirty &&
+    sameProjectSaveValue(snapshot.workflow,design.workflow);
+  const result=current && output?.kind==="workflow" && output.result.workflowId===design.workflowId?output.result:null;
+  return {runId:receipt.runId,pending,canStop,error:error?issueText(error):"",result};
+});
+async function stopWorkflow() {
+  const record=workflowReceipt.value;
+  if (!record||!workflowRunView.value?.canStop)return;
+  if(workflowJob.value)await execution.value.cancel(workflowJob.value);
+  else if(record.runId===execution.value.activeLocalRunId)await execution.value.cancelLocal();
+}
 const caseReceipt = computed(() => moduleView.value === "test" && pane.value === "cases" && !caseUnavailable.value
   ? businessSubmission.value : undefined);
 const caseJob = computed(() => {
@@ -598,8 +628,16 @@ function stressCase(caseId: string) {
 }
 async function workflowRun(workflow: Workflow, inputs?: Readonly<Record<string, JsonValue>>) {
   if (businessRunIssue.value) throw new Error(businessRunIssue.value);
+  const current=execution.value.confirmedProject()?.workflows.find(item=>item.id===workflow.id);
+  if (props.adapter.workflowDesign.diskConflict || !current || !sameProjectSaveValue(current,workflow)) throw new Error(t('wf.manage.changed'));
   if (props.adapter.workflowDesign.dirty) throw new Error(t("wf.unsaved"));
-  await submitBusiness(() => runOnlineWorkflow(execution.value, workflow, inputs));
+  const owner=businessKey.value;
+  const version=execution.value.view?.assets.version;
+  const before=businessReceipts.get(owner);
+  const pending=submitBusiness(() => runOnlineWorkflow(execution.value, workflow, inputs));
+  const id=businessReceipts.get(owner);
+  if (id && before!==id) workflowSnapshots.set(owner,{id,version,workflow:JSON.parse(JSON.stringify(workflow))});
+  await pending;
 }
 function suitePreview(allowDraft: boolean) {
   const project = execution.value.project, suite = props.adapter.testing.suite, version = execution.value.view?.assets.version;
@@ -785,7 +823,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <ProjectAssetsPanel :key="contextKey" ref="assetsPanel" direct :assets="adapter.assets" :drafts="adapter.assetDrafts" :api="adapter.bridge" :read-only="readOnly" :credential-context-key="contextKey" />
         </a-modal>
         <EnvPanel v-if="moduleView === 'envs'" class="asset-scroll" :envs="adapter.envs" :workspace="adapter.workspace" :project-locator="adapter.locator()" :report-error="reportError" />
-        <WfDesigner v-if="moduleView === 'wf'" class="asset-scroll" :ai="ai" :workflow-design="adapter.workflowDesign" :wf-list="adapter.wfList" :workspace="adapter.workspace" :project-locator="adapter.locator()" :bind-index="bindIndex" :report-error="reportError" :external-run="workflowRun" :external-run-issue="businessRunIssue" @stress-workflow="loc => openStress({ kind: 'workflow', workflowId: loc.workflowId })" />
+        <WfDesigner v-if="moduleView === 'wf'" class="asset-scroll" :ai="ai" :workflow-design="adapter.workflowDesign" :wf-list="adapter.wfList" :workspace="adapter.workspace" :project-locator="adapter.locator()" :bind-index="bindIndex" :report-error="reportError" :external-run="workflowRun" :external-state="workflowRunView" :external-stop="stopWorkflow" @online-record="id=>action(()=>showBusinessRecord(id))" :external-run-issue="businessRunIssue" @stress-workflow="loc => openStress({ kind: 'workflow', workflowId: loc.workflowId })" />
         <TestWorkbench v-if="moduleView === 'test' || stressVisited" v-show="moduleView === 'test'" :pane="testPage" online :read-only="readOnly" @update:pane="page => action(() => changeTestPage(page))">
           <template v-if="testPage !== 'stress'" #navigation>
             <TestSidebar :workspace="adapter.workspace" :active-project-locator="adapter.locator()"
@@ -800,7 +838,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             :external-suite-preview="suitePreview" :external-suite-run="suiteRun" :suite-environment-id="execution.environmentId" :suggest-cases="ai ? () => ai!.fetchSuggestions() : undefined" @stress="stressCase" />
           <OnlineStressPanel ref="stressPanel" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @cases="pane='cases'" @workflow="emit('update:view','wf')" @record="id => action(() => showBusinessRecord(id))" />
         </TestWorkbench>
-        <div v-if="['wf','test'].includes(moduleView) && businessSubmission && !caseReceipt" class="toolbar" role="status">
+        <div v-if="moduleView==='test' && businessSubmission && !caseReceipt" class="toolbar" role="status">
           <span v-if="businessSubmission.pending" class="pill pill-warn">{{ t('projectWorkbench.waiting') }}</span>
           <button class="ghost" @click="action(() => showBusinessRecord(businessSubmission!.runId))">{{ t("projectWorkbench.viewRun") }}</button>
         </div>

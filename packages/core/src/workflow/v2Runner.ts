@@ -104,6 +104,7 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
       const nodeStarted = now();
       const identity = createWorkflowNodeIdentity(invocation);
       const result: NodeResult = { ...identity, nodeId: node.id, label: node.label, kind: node.kind, state: "passed" };
+      options.onNodeStart?.(id, node.id);
       emit({ ...identity, nodeId: node.id, type: "node-start" });
       const policyEvent = (event: import("./trace.js").WorkflowPolicyEvent) => {
         (result.policyEvents ??= []).push(event);

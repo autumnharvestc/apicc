@@ -44,6 +44,9 @@ beforeAll(() => {
       removeListener() {},
     }),
   });
+  // jsdom has no SVG layout. Vue Flow measures real edge labels after insertion.
+  if (!SVGElement.prototype.hasOwnProperty("getBBox"))
+    Object.defineProperty(SVGElement.prototype,"getBBox",{configurable:true,value:()=>new DOMRect(0,0,40,14)});
   globalThis.ResizeObserver = class {
     observe() {}
     unobserve() {}
@@ -145,6 +148,7 @@ async function waitForWorkflowLoad(ctx: DesignerContext): Promise<void> {
 }
 
 async function saveWorkflowFromUi(ctx: DesignerContext): Promise<void> {
+  await nextTick();
   ctx.clearLastWfSave();
   await ctx.wrapper.find('[data-testid="wf-save"]').trigger("click");
   await waitForTrackedPromise(ctx.getLastWfSave);
@@ -283,8 +287,8 @@ describe("WfDesigner 装配", () => {
       await ctx.wrapper.get('[data-testid="wf-input-add"]').trigger('click');
       await definition('input1').get('input').setValue(name);
     }
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue('noop');
-    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger('click');
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-noop"]').trigger("click");
     await saveWorkflowFromUi(ctx);
     await setStatusFromUi(ctx, 'wf-publish');
     await setStatusFromUi(ctx, 'wf-enable');
@@ -297,6 +301,7 @@ describe("WfDesigner 装配", () => {
     await runInput('badRename').setValue('{');
     expect((ctx.wrapper.get('[data-testid="wf-run"]').element as HTMLButtonElement).disabled).toBe(true);
 
+    await ctx.wrapper.get('[data-testid="wf-canvas"]').trigger("keydown",{key:"Escape"});
     await definition('old').get('button').trigger('click');
     await definition('bad').get('button').trigger('click');
     await definition('rename').get('input').setValue('new');
@@ -339,15 +344,15 @@ describe("WfDesigner 装配", () => {
     await limits[1]!.setValue('10000');
     await ctx.wrapper.get('[data-editor="workflow"] [data-testid="wf-map-add"]').trigger('click');
     await ctx.wrapper.get('[data-editor="workflow"] [data-testid="wf-value-literal"]').setValue('false');
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("condition");
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-condition"]').trigger("click");
     await selectNode(ctx.wrapper, 0);
     await ctx.wrapper.get('[data-testid="wf-predicate-op"]').setValue("exists");
     await ctx.wrapper.get('[data-testid="wf-value-kind"]').setValue("ref");
     await ctx.wrapper.get('[data-testid="wf-value-source"]').setValue("inputs");
     await ctx.wrapper.get('[data-testid="wf-value-path"]').setValue('["input1"]');
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     await selectNode(ctx.wrapper, 1);
     await ctx.wrapper.get('[data-testid="wf-retry-enable"]').setValue(true);
     expect(ctx.wrapper.get('[data-testid="wf-retry-hint"]').text()).toContain("全部选中数据行");
@@ -363,8 +368,8 @@ describe("WfDesigner 装配", () => {
     await ctx.wrapper.get('[data-testid="wf-edge-port"]').setValue('false');
     expect(ctx.wrapper.get('[data-testid="wf-draft-findings"]').text()).toContain('condition');
     await ctx.wrapper.get('[data-testid="wf-edge-port"]').setValue('true');
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("parallel");
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-parallel"]').trigger("click");
     await selectNode(ctx.wrapper, 2);
     for (const button of ctx.wrapper.findAll('[data-testid="wf-output-add"]')) await button.trigger("click");
     expect(ctx.wrapper.get('[data-testid="wf-draft-findings"]').text()).toContain("输出目标冲突");
@@ -427,8 +432,8 @@ describe("WfDesigner 装配", () => {
     expect(ctx.design.workflow?.executionVersion).toBe(2);
     const child = await ctx.wfList.create("nested child", ctx.projectLocator);
     for (const kind of ["parallel", "loop", "subflow"]) {
-      await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue(kind);
       await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-'+kind+'"]').trigger("click");
     }
     await selectNode(ctx.wrapper, 0);
     await ctx.wrapper.get('[data-testid="wf-join"]').setValue("any-success");
@@ -449,8 +454,8 @@ describe("WfDesigner 装配", () => {
     expect(ctx.design.workflow?.name).toBe('v2 controls');
     await bodyClick('dialog-cancel'); // referenced navigation uses the existing dirty confirmation
     for (const kind of ['assign', 'delay', 'assert']) {
-      await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue(kind);
-      await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger('click');
+      await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-'+kind+'"]').trigger("click");
     }
     await selectNode(ctx.wrapper, 3);
     await ctx.wrapper.get('[data-testid="wf-map-add"]').trigger('click');
@@ -471,15 +476,15 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design, workspace } = ctx;
     await createAndOpenWorkflow(ctx, "只读工作流");
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-noop"]').trigger("click");
     await saveWorkflowFromUi(ctx);
     await selectNode(wrapper, 0);
     const workflowBefore = JSON.stringify(design.workflow);
 
     workspace.readOnly = true;
     await nextTick();
-    for (const testid of ["wf-kind-select", "wf-add-node", "wf-save", "wf-publish", "wf-enable", "wf-retract"]) {
+    for (const testid of ["wf-add-node", "wf-save", "wf-publish", "wf-enable", "wf-retract"]) {
       expect((wrapper.get(`[data-testid="${testid}"]`).element as HTMLButtonElement).disabled, testid).toBe(true);
     }
     expect(wrapper.find('.wf-property-interaction').attributes("inert")).toBeDefined();
@@ -487,8 +492,8 @@ describe("WfDesigner 装配", () => {
     const propertyPanel = wrapper.findComponent(WfPropertyPanel);
     propertyPanel.vm.$emit("node-change", { label: "readonly mutation" });
     await nextTick();
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    expect(wrapper.find('[data-testid="wf-pick-noop"]').exists()).toBe(false);
     expect(JSON.stringify(design.workflow)).toBe(workflowBefore);
 
     await wrapper.find('[data-testid="wf-back-to-list"]').trigger("click");
@@ -552,10 +557,10 @@ describe("WfDesigner 装配", () => {
     await createAndOpenWorkflow(ctx, "流");
     expect(wrapper.findAll('[data-testid="wf-node"]')).toHaveLength(0);
 
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    await wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-noop"]').trigger("click");
     await nextTick();
     expect(design.workflow!.nodes).toHaveLength(2);
     expect(design.workflow!.nodes[0]!.kind).toBe("request");
@@ -569,8 +574,8 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design, bindIndex, caseId, caseName } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     await flushPromises();
     // 模拟属性面板改绑：经 applyNodeUpdate 写缓冲（panel→designer 事件链路在下一用例断言）
     const apiId = [...bindIndex.apiIds][0]!;
@@ -585,10 +590,10 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     await flushPromises();
-    expect(wrapper.find('[data-testid="wf-panel-node"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="wf-panel-node"]').exists()).toBe(true);
 
     await selectNode(wrapper, 0);
     expect(wrapper.find('[data-testid="wf-panel-node"]').exists()).toBe(true);
@@ -603,8 +608,8 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design, bindIndex, caseId } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     await flushPromises();
     // 级联 options 契约：集合→接口→用例 来自 memory 种子
     const panel = wrapper.findComponent(WfPropertyPanel);
@@ -628,8 +633,8 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design, bindIndex } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     await flushPromises();
     // 新增未绑定 request 节点：apiId 不在项目接口集合 → missing
     expect(wrapper.find('[data-testid="wf-node"].wf-node-missing').exists()).toBe(true);
@@ -643,10 +648,10 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    await wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-noop"]').trigger("click");
     await flushPromises();
     const ids = design.workflow!.nodes.map((n) => n.id);
     design.update(applyEdgeAdd(design.workflow!, { source: ids[0]!, target: ids[1]! }));
@@ -666,8 +671,8 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, api, design } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     await flushPromises();
     expect(design.dirty).toBe(true);
 
@@ -682,6 +687,8 @@ describe("WfDesigner 装配", () => {
     const errors2: unknown[] = [];
     api.wfSave = async () => { throw new Error("落盘失败（测试注入）"); };
     await wrapper.setProps({ reportError: (e: unknown) => errors2.push(e) });
+    expect(wrapper.get('[data-testid="wf-save"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="wf-node-label"]').setValue("edit again");
     await wrapper.find('[data-testid="wf-save"]').trigger("click");
     await vi.waitFor(() => expect(errors2).toHaveLength(1));
     expect(errors2).toHaveLength(1);
@@ -691,8 +698,10 @@ describe("WfDesigner 装配", () => {
   it("普通连线不提供条件分支端口", async () => {
     const ctx = await mountDesigner();
     await createAndOpenWorkflow(ctx, "顺序流");
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
-    for (let i = 0; i < 2; i++) await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-noop"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-noop"]').trigger("click");
     const wf = ctx.design.workflow!;
     ctx.design.update(applyEdgeAdd(wf, { source: wf.nodes[0]!.id, target: wf.nodes[1]!.id }));
     await nextTick();
@@ -705,10 +714,10 @@ describe("WfDesigner 装配", () => {
     const ctx = await mountDesigner();
     const { wrapper, design } = ctx;
     await createAndOpenWorkflow(ctx, "流");
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("condition");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
-    await wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    await wrapper.get('[data-testid="wf-pick-condition"]').trigger("click");
     await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-noop"]').trigger("click");
     await flushPromises();
     const ids = design.workflow!.nodes.map((n) => n.id);
     design.update(applyEdgeAdd(design.workflow!, { source: ids[0]!, target: ids[1]!, port: "true" }));
@@ -768,8 +777,8 @@ describe("WfDesigner 离开与切项目", () => {
   it("切换项目遇 dirty → 确认对话框：取消保留，确认丢弃", async () => {
     const ctx = await mountWithFlow();
     const projectB = await addProjectB(ctx);
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     expect(ctx.design.dirty).toBe(true);
 
     await ctx.wrapper.setProps({ projectLocator: projectB.locator });
@@ -831,6 +840,8 @@ describe("WfDesigner 生命周期与校验错误", () => {
 
   it("发布成功 → wfSetStatus(locator, published)，状态 Tag 翻转，按钮矩阵随行", async () => {
     const ctx = await mountWithFlow();
+    ctx.design.update({ ...ctx.design.workflow!, nodes: [{kind:"noop",id:"node"}] });
+    await saveWorkflowFromUi(ctx);
     const calls: unknown[][] = [];
     const original = ctx.api.wfSetStatus.bind(ctx.api);
     ctx.api.wfSetStatus = async (locator, next) => { calls.push([locator, next]); return original(locator, next); };
@@ -849,14 +860,14 @@ describe("WfDesigner 生命周期与校验错误", () => {
   it("dirty → 三个生命周期按钮全部禁用并提示先保存（published 态的启用钮被 dirty 阻断）", async () => {
     const ctx = await mountWithFlow();
     // 先落盘发布（clean published），再加节点制造 dirty：此时状态本允许「启用」
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-noop"]').trigger("click");
     await saveWorkflowFromUi(ctx);
     await clickStatus(ctx, "wf-publish");
     expect(ctx.design.dirty).toBe(false);
 
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-noop"]').trigger("click");
     expect(ctx.design.dirty).toBe(true);
     const btns = lifecycleButtons(ctx);
     for (const key of ["publish", "enable", "retract"] as const) {
@@ -865,23 +876,21 @@ describe("WfDesigner 生命周期与校验错误", () => {
     }
   });
 
-  it("启用校验失败 → wf-errors 逐条展示错误且状态不变；关闭后收起", async () => {
+  it("发布校验失败 → wf-errors 逐条展示错误且状态不变；关闭后收起", async () => {
     const ctx = await mountWithFlow("流程乙");
     // 未绑定接口/用例的请求节点：启用校验必出「缺少接口/用例引用」错误
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     await saveWorkflowFromUi(ctx);
     await clickStatus(ctx, "wf-publish");
-    expect(ctx.wrapper.find('[data-testid="wf-errors"]').exists()).toBe(false);
 
-    await clickStatus(ctx, "wf-enable");
     expect(ctx.design.validationErrors.length).toBeGreaterThan(0);
     const alert = ctx.wrapper.find('[data-testid="wf-errors"]');
     expect(alert.exists()).toBe(true);
     expect(alert.text()).toContain("缺少接口/用例引用");
     expect(ctx.wrapper.findAll('[data-testid="wf-error-item"]')).toHaveLength(ctx.design.validationErrors.length);
-    expect(ctx.design.workflow!.status).toBe("published"); // API 层保证状态不变
-    expect(ctx.wrapper.find('[data-testid="wf-status"]').text()).toContain("已发布");
+    expect(ctx.design.workflow!.status).toBe("draft"); // API 层保证状态不变
+    expect(ctx.wrapper.find('[data-testid="wf-status"]').text()).toContain("草稿");
 
     await ctx.wrapper.find('[data-testid="wf-errors-close"]').trigger("click");
     await flushPromises();
@@ -892,8 +901,8 @@ describe("WfDesigner 生命周期与校验错误", () => {
   it("绑定节点的工作流发布→启用成功→解除启用 → Tag 依次 已发布/已启用/已发布", async () => {
     const ctx = await mountWithFlow("流程丙");
     // 一个绑定种子接口/用例的请求节点：满足启用校验（不依赖「0 节点可启用」的旧语义）
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     ctx.design.update(applyNodeUpdate(ctx.design.workflow!, ctx.design.workflow!.nodes[0]!.id, {
       apiId: [...ctx.bindIndex.apiIds][0]!,
       caseId: ctx.caseId,
@@ -916,26 +925,24 @@ describe("WfDesigner 生命周期与校验错误", () => {
     expect(retracted.retract.attributes("disabled")).toBeDefined();
   });
 
-  it("空工作流（0 节点）启用被拒 → wf-errors 含「没有任何节点」且状态不变（规格 §5 第 5 条）", async () => {
+  it("空工作流（0 节点）发布被拒 → wf-errors 含「没有任何节点」且状态不变（规格 §5 第 5 条）", async () => {
     const ctx = await mountWithFlow("空流程");
     await clickStatus(ctx, "wf-publish");
-    await clickStatus(ctx, "wf-enable");
-    expect(ctx.design.workflow!.status).toBe("published"); // API 层保证状态不变
-    expect(ctx.wrapper.find('[data-testid="wf-status"]').text()).toContain("已发布");
+    expect(ctx.design.workflow!.status).toBe("draft"); // API 层保证状态不变
+    expect(ctx.wrapper.find('[data-testid="wf-status"]').text()).toContain("草稿");
     expect(ctx.design.validationErrors.some((e) => /没有任何节点/.test(e))).toBe(true);
     const alert = ctx.wrapper.find('[data-testid="wf-errors"]');
     expect(alert.exists()).toBe(true);
     expect(alert.text()).toContain("没有任何节点");
   });
 
-  it("启用失败 → 修复绑定 → 再启用成功 → wf-errors 消失（store 成功清空语义锁定）", async () => {
+  it("发布失败 → 修复绑定 → 发布和启用成功 → wf-errors 消失（store 成功清空语义锁定）", async () => {
     const ctx = await mountWithFlow("流程丁");
-    // 未绑定 request 节点：保存 → 发布 → 启用失败（errors 可见）
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
+    // 未绑定 request 节点：保存 → 发布失败（errors 可见）
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     await saveWorkflowFromUi(ctx);
     await clickStatus(ctx, "wf-publish");
-    await clickStatus(ctx, "wf-enable");
     expect(ctx.design.validationErrors.length).toBeGreaterThan(0);
     expect(ctx.wrapper.find('[data-testid="wf-errors"]').exists()).toBe(true);
 
@@ -945,6 +952,7 @@ describe("WfDesigner 生命周期与校验错误", () => {
       caseId: ctx.caseId,
     }));
     await saveWorkflowFromUi(ctx);
+    await clickStatus(ctx, "wf-publish");
     await clickStatus(ctx, "wf-enable");
     expect(ctx.design.workflow!.status).toBe("enabled");
     expect(ctx.design.validationErrors).toHaveLength(0);
@@ -953,6 +961,8 @@ describe("WfDesigner 生命周期与校验错误", () => {
 
   it("set-status 在途 → 三个生命周期按钮禁用；落地后恢复矩阵", async () => {
     const ctx = await mountWithFlow();
+    ctx.design.update({ ...ctx.design.workflow!, nodes: [{kind:"noop",id:"node"}] });
+    await saveWorkflowFromUi(ctx);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const original = ctx.api.wfSetStatus.bind(ctx.api);
@@ -981,10 +991,10 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
   async function mountRunnableFlow(name = "运行流") {
     const ctx = await mountDesigner();
     await createAndOpenWorkflow(ctx, name);
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("request");
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
-    await ctx.wrapper.get('[data-testid="wf-kind-select"]').setValue("noop");
+    await ctx.wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-noop"]').trigger("click");
     ctx.design.update(applyNodeUpdate(ctx.design.workflow!, ctx.design.workflow!.nodes[0]!.id, {
       apiId: [...ctx.bindIndex.apiIds][0]!,
       caseId: ctx.caseId,
@@ -1395,14 +1405,14 @@ describe("WfPropertyPanel 级联改绑映射", () => {
     });
   }
 
-  it("cascader change → node-change（path[1]→apiId、path[2]→caseId；两段=只绑接口）", async () => {
+  it("cascader change → node-change（path[1]→apiId、path[2]→caseId；两段不得改写原用例）", async () => {
     const wrapper = await mountPanel();
     const cascader = wrapper.findComponent(ACascader);
     cascader.vm.$emit("change", ["col1", "a1", "c1"]);
     cascader.vm.$emit("change", ["col1", "a1"]);
     const events = wrapper.emitted<{ apiId?: string; caseId?: string }>("node-change")!;
     expect(events[0]).toStrictEqual([{ apiId: "a1", caseId: "c1" }]);
-    expect(events[1]).toStrictEqual([{ apiId: "a1", caseId: undefined }]);
+    expect(events).toHaveLength(1);
   });
 
   it("清空级联 → 解除绑定（apiId/caseId 均清除）", async () => {
@@ -1410,4 +1420,22 @@ describe("WfPropertyPanel 级联改绑映射", () => {
     wrapper.findComponent(ACascader).vm.$emit("change", []);
     expect(wrapper.emitted("node-change")![0]).toStrictEqual([{ apiId: undefined, caseId: undefined }]);
   });
+});
+
+it("chooses and selects a new node, appends in context, then undoes and redoes both changes together", async () => {
+  const ctx = await mountDesigner();
+  await createAndOpenWorkflow(ctx, "quick");
+  await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+  await ctx.wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
+  const source = ctx.design.workflow!.nodes[0]!.id;
+  expect(ctx.design.selectedNode).toBe(source);
+  await ctx.wrapper.get('[data-testid="wf-append"]').trigger("click");
+  await ctx.wrapper.get('[data-testid="wf-pick-delay"]').trigger("click");
+  expect(ctx.design.workflow!.edges[0]?.from).toBe(source);
+  await ctx.wrapper.get('[data-testid="wf-undo"]').trigger("click");
+  expect(ctx.design.workflow!.nodes).toHaveLength(1);
+  expect(ctx.design.workflow!.edges).toHaveLength(0);
+  await ctx.wrapper.get('[data-testid="wf-redo"]').trigger("click");
+  expect(ctx.design.workflow!.nodes).toHaveLength(2);
+  expect(ctx.design.workflow!.edges).toHaveLength(1);
 });

@@ -250,7 +250,7 @@ describe("workflowDesign store", () => {
 
   it("setStatus 失败：validationErrors 可见且状态不变；dismissValidation 清除", async () => {
     const { api, design, projectNode } = await seeded();
-    // 引用不存在的接口/用例 → published→enabled 启用校验失败（errors 非空、状态不变）
+    // 引用不存在的接口/用例 → 草稿发布前校验失败（errors 非空、状态不变）
     const wf = await seedWorkflow(api, projectNode.locator, "坏引用流", {
       nodes: [{ id: "n1", kind: "request", apiId: "no-api", caseId: "no-case", label: "登录" }],
     });
@@ -258,13 +258,13 @@ describe("workflowDesign store", () => {
     expect(design.root).toBe(root);
     expect(design.locator).toEqual(workflowLocator(projectNode.locator, wf.id));
     await design.setStatus("published");
-    expect(design.workflow!.status).toBe("published");
-    await design.setStatus("enabled");
+    expect(design.workflow!.status).toBe("draft");
+
     expect(design.validationErrors.length).toBeGreaterThan(0);
-    expect(design.workflow!.status).toBe("published");
+    expect(design.workflow!.status).toBe("draft");
     design.dismissValidation();
     expect(design.validationErrors).toEqual([]);
-    expect(design.workflow!.status).toBe("published");
+    expect(design.workflow!.status).toBe("draft");
   });
 
   it("run：draft 直接把草稿提示存 error 不调 api（api 层同文案抛错，双保险）", async () => {
@@ -482,4 +482,22 @@ it("reconciles applied online definitions and keeps a dirty deleted workflow acr
   expect(design.diskConflict?.reason).toBe("deleted");
   design.diskConflict!.restore!();
   expect(design.workflow).toBeNull();
+});
+
+it("an earlier run completes in history without colouring a modified definition", async () => {
+  const { api, design, projectNode } = await seeded();
+  const flow = await seedWorkflow(api, projectNode.locator, "revision A", {nodes:[{id:"n",kind:"noop"}]});
+  await loadWorkflow(design, projectNode.locator, flow);
+  await design.setStatus("published");
+  const original = api.wfRun.bind(api);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  api.wfRun = async input => { const result = await original(input); await gate; return result; };
+  const pending = design.run();
+  design.update({...design.workflow!,name:"revision B"});
+  await design.save();
+  release();
+  await pending;
+  expect(design.runResult).toBeNull();
+  expect(design.runHistory).toHaveLength(1);
 });

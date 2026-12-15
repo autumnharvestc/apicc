@@ -1544,6 +1544,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       }
     },
 
+    async wfProgress() { return null; },
     async wfCancel(input): Promise<boolean> {
       await ensureReady();
       const captured = workflowContexts.get(input.invocationId);

@@ -142,7 +142,8 @@ function workspace(...projects: ContractProject[]): Workspace {
 
 describe("transitionWorkflowStatus", () => {
   it("draft→published→enabled 合法；跳级拒绝", () => {
-    expect(transitionWorkflowStatus(wfFactory([], [], "draft"), "published").status).toBe("published");
+    expect(() => transitionWorkflowStatus(wfFactory([], [], "draft"), "published")).toThrow(/发布校验/);
+    expect(transitionWorkflowStatus(wfFactory([], [], "draft"), "published", {ok:true,errors:[],warnings:[]}).status).toBe("published");
     expect(() => transitionWorkflowStatus(wfFactory([], [], "draft"), "enabled")).toThrow(/draft.*enabled/);
   });
   it("published→enabled 需启用校验通过（注入校验结果）", () => {
@@ -158,7 +159,7 @@ describe("transitionWorkflowStatus", () => {
 
 describe("validateEnablement", () => {
   it("rejects indirect recursive and missing child references without rejecting a shared child", () => {
-    const child = WorkflowSchema.parse({ id: "child", name: "child", executionVersion: 2, nodes: [{ id: "end", kind: "noop" }] });
+    const child = WorkflowSchema.parse({ id: "child", name: "child", status: "published", executionVersion: 2, nodes: [{ id: "end", kind: "noop" }] });
     const root = WorkflowSchema.parse({ id: "root", name: "root", executionVersion: 2, nodes: [{ id: "fork", kind: "parallel", join: "all", branches: [
       { id: "one", workflowId: "child" }, { id: "two", workflowId: "child" },
     ] }] });

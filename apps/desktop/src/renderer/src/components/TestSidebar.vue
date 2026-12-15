@@ -22,7 +22,7 @@ const props = defineProps<{
   apiAvailable?: (locator: ApiLocator) => boolean;
   pane: TestingPane;
   testing?: TestingStore;
-  scenarios: Array<{ id: string; name: string; locator: WorkflowLocator }>;
+  scenarios: Array<{ status?: string; id: string; name: string; locator: WorkflowLocator }>;
   reportError: (e: unknown) => void;
 }>();
 const emit = defineEmits<{
@@ -124,7 +124,7 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
             <span tabindex="0" class="scenario-name" :title="w.name"><DeploymentUnitOutlined class="scenario-icon" /><span class="scenario-text">{{ w.name }}</span></span>
           </a-tooltip>
           <a-tooltip :title="t('stress.workbench.title')">
-            <a-button size="small" type="text" class="row-action" data-testid="test-scenario-stress" @click.stop="emit('stress-workflow', w.locator)">{{ t("case.stress") }}</a-button>
+            <a-button size="small" type="text" class="row-action" data-testid="test-scenario-stress" :disabled="w.status === 'draft'" @click.stop="emit('stress-workflow', w.locator)">{{ t("case.stress") }}</a-button>
           </a-tooltip>
           <a-button size="small" type="text" class="row-action" :data-testid="`test-scenario-run-${encodeURIComponent(JSON.stringify(w.locator))}`" @click="emit('open-workflow', w.locator)">
             {{ t("case.run") }}

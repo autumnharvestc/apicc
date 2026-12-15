@@ -93,6 +93,7 @@ export const IpcChannel = {
   WfSetStatus: "wf:set-status",
   WfImpact: "wf:impact",
   WfRun: "wf:run",
+  WfProgress: "wf:progress",
   WfCancel: "wf:cancel",
   StressRun: "stress:run",
   StressPreflight: "stress:preflight",

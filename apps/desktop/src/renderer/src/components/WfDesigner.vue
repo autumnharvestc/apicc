@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   BaseEdge,
   VueFlow,
   getBezierPath,
-  type Connection,
+  type Connection, type VueFlowStore,
   type EdgeChange,
   type EdgeMouseEvent,
   type NodeChange,
@@ -32,15 +32,15 @@ import {
   applyEdgeRemove,
   applyEdgePort,
   createDesignerNode,
-  applyNodeAdd,
   applyNodeMove,
-  applyNodeRemove,
   applyNodeUpdate,
   nodeStatesFromRunResult,
   toFlowElements,
   type WfNodePatch,
 } from "../wf/wfCanvas.js";
 import EmptyState from "./EmptyState.vue";
+import {layoutSteps,placeStep,removal,type Placement} from "../wf/steps.js";
+import { UndoOutlined, RedoOutlined, AimOutlined, PartitionOutlined } from "@ant-design/icons-vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import WfNode from "./WfNode.vue";
 import WfPropertyPanel from "./WfPropertyPanel.vue";
@@ -81,12 +81,14 @@ const props = defineProps<{
   ai?: import('../stores/ai.js').AiStore;
   projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection;
   externalRunIssue?: string;
+  externalState?: {runId:string;pending:boolean;canStop:boolean;error:string;result:import("@apicc/core").WorkflowRunResult|null};
+  externalStop?: ()=>Promise<void>;
   externalRun?: (workflow: import("@apicc/core").Workflow, inputs?: Readonly<Record<string, JsonValue>>) => Promise<void>;
 }>();
 const { t } = useI18n();
 import type { LocalRunRecordTarget } from "../execution/localLaunch.js";
 import { useLaunchMessages } from "../execution/launchMessages.js";
-const emit = defineEmits<{ "locate-evidence": [identity: EvidenceIdentity, project: ProjectLocator, root: string]; "stress-workflow": [locator: WorkflowLocator]; "open-run-record": [target: LocalRunRecordTarget] }>();
+const emit = defineEmits<{ "online-record":[id:string]; "locate-evidence": [identity: EvidenceIdentity, project: ProjectLocator, root: string]; "stress-workflow": [locator: WorkflowLocator]; "open-run-record": [target: LocalRunRecordTarget] }>();
 const launchLabel = useLaunchMessages();
 
 const design = computed(() => props.workflowDesign);
@@ -253,6 +255,7 @@ async function changeStatus(action: LifecycleAction) {
 const selectedNodeId = computed({ get: () => design.value.selectedNode, set: value => { design.value.selectedNode = value; } });
 const selectedEdgeId = computed({ get: () => design.value.selectedEdge, set: value => { design.value.selectedEdge = value; } });
 function clearSelection() {
+  extra.value=[];
   selectedNodeId.value = null;
   selectedEdgeId.value = null;
 }
@@ -280,6 +283,21 @@ const runEnvOptions = computed(() => [
 
 /** 结果抽屉开关：运行完成自动打开（裁定）；顶栏「结果」按钮重开；关闭由抽屉 emit。 */
 const resultOpen = ref(false);
+const running=computed(()=>props.externalRun?!!props.externalState?.pending:design.value.running);
+const visibleResult=computed(()=>design.value.diskConflict || design.value.dirty ? null :
+  props.externalRun?props.externalState?.result??null:design.value.runResult);
+const progressLabel=computed(()=>{
+  const progress=design.value.progress;
+  const current=wf.value?.nodes.find(n=>n.id===progress?.nodeId);
+  if(!progress||design.value.dirty||design.value.diskConflict)return t('wf.canvas.working');
+  return [current?.label|| (current && t('wf.control.kinds.'+current.kind)),t("wf.canvas.done",{n:progress.completed})].filter(Boolean).join(' · ');
+});
+let expectedRun="";
+watch(visibleResult,(current,old)=>{
+  if(!current)resultOpen.value=false;
+  else if(props.externalRun && current!==old && expectedRun===props.externalState?.runId){resultOpen.value=true;expectedRun="";}
+});
+
 const runInputs = ref<Record<string, JsonValue>>({});
 const inputErrors = ref<Record<string, string>>({});
 function definedRunInputs<T>(values: Record<string, T>): Record<string, T> {
@@ -319,13 +337,22 @@ watch(
 
 /** 顶栏「运行」：design.run 门控 draft/在途（store 内），链路拒绝统一转报错误通道。 */
 async function onRun() {
+  if (design.value.diskConflict || design.value.dirty || design.value.saving) return;
   syncRunInputDefinitions();
   if (props.externalRunIssue || Object.keys(inputErrors.value).length) return;
+  if (!props.externalRun) design.value.runResult = null;
   const targetLocator = design.value.locator ? { ...design.value.locator } : null;
   const targetRoot = design.value.root;
   const targetGeneration = design.value.loadEpoch;
   try {
-    if (props.externalRun && wf.value) { await props.externalRun(wf.value, definedRunInputs(runInputs.value)); return; }
+    if (props.externalRun && wf.value) {
+      const pending=props.externalRun(wf.value, definedRunInputs(runInputs.value));
+      await nextTick();
+      expectedRun=props.externalState?.runId??"";
+      await pending;
+      if(visibleResult.value && expectedRun===props.externalState?.runId)resultOpen.value=true;
+      return;
+    }
     if (effectiveEnvironment.value.problem) return;
     await design.value.run(effectiveEnvironment.value.name, definedRunInputs(runInputs.value));
   } catch (e) {
@@ -333,13 +360,13 @@ async function onRun() {
     return;
   }
   // 运行完成自动打开结果抽屉；切流守卫同 store（await 期间换流，旧流结果不弹）。
-  if (design.value.runResult && targetLocator && targetRoot
+  if (!design.value.dirty && design.value.runResult && targetLocator && targetRoot
     && props.workspace.root === targetRoot && design.value.root === targetRoot
     && sameProjectLocator(props.projectLocator, targetLocator)
     && design.value.loadEpoch === targetGeneration
     && JSON.stringify(design.value.locator) === JSON.stringify(targetLocator)) resultOpen.value = true;
 }
-async function stop() { try { await design.value.cancel(); } catch (error) { props.reportError(error); } }
+async function stop() { try { if(props.externalStop)await props.externalStop();else await design.value.cancel(); } catch (error) { props.reportError(error); } }
 function workflowChange(value: WorkflowV2) { if (!props.workspace.readOnly) design.value.update(value); }
 function edgePort(port?: "true" | "false") {
   if (!props.workspace.readOnly && wf.value && selectedEdgeId.value) design.value.update(applyEdgePort(wf.value, selectedEdgeId.value, port));
@@ -422,7 +449,7 @@ watch(
 // 运行着色（任务 7）：runResult.nodeResults → nodeStates（nodeId→state）注入 stateClass
 // （colorForState：passed 绿/failed 红/skipped 灰/noop 蓝）；纯重算不触碰 position。
 const nodeStates = computed<Map<string, NodeState> | undefined>(() =>
-  design.value.runResult ? nodeStatesFromRunResult(design.value.runResult) : undefined,
+  visibleResult.value ? nodeStatesFromRunResult(visibleResult.value) : undefined,
 );
 const flowNodes = computed(() => {
   const w = wf.value;
@@ -436,7 +463,7 @@ const flowNodes = computed(() => {
   // selected 仅为画布选中反馈（与属性面板同一 store 选中态，不改任何数据）。
   return nodes.map((n) => ({
     ...n,
-    selected: n.id === selectedNodeId.value,
+    selected: n.id === selectedNodeId.value || extra.value.includes(n.id),
     data: {
       ...n.data,
       apiName: (() => {
@@ -490,6 +517,13 @@ const draftFindings = computed(() => {
   if (entries.length !== 1) add(undefined, 'nodes', 'entryCount');
   for (const node of workflow.nodes) {
     const edges = workflow.edges.filter(edge => edge.from === node.id);
+    if (node.kind === 'request') {
+      const candidates = node.apiId && designBindIndex.value?.apiLocatorsById.get(node.apiId);
+      const locator = candidates && candidates.length === 1 && candidates[0];
+      const key = !node.apiId || !node.caseId ? 'binding'
+        : designBindIndex.value && (!locator || !designBindIndex.value.caseNames.has(apiCaseKey(locator, node.caseId))) ? 'missing' : '';
+      if (key) findings.push({ nodeId: node.id, field: 'caseId', message: t('wf.checks.' + key) });
+    }
     if (node.kind === 'condition') {
       if (edges.some(edge => !edge.port) || new Set(edges.map(edge => edge.port)).size !== edges.length) add(node.id, 'edges.port', 'conditionPorts');
     } else if (edges.length > 1) add(node.id, 'edges', 'fanOut');
@@ -524,26 +558,148 @@ const selectedEdgeData = computed(() =>
 );
 
 // —— 画布事件 → wfCanvas 变换 → store 缓冲 ——
-function onNodeClick({ node }: NodeMouseEvent) {
-  selectedNodeId.value = node.id;
-  selectedEdgeId.value = null;
+type Kind = WorkflowNode["kind"];
+const canvas = ref<HTMLElement>();
+const palette = ref<HTMLElement>();
+const searchBox = ref<HTMLInputElement>();
+let flow: VueFlowStore | undefined;
+const menu = ref<{x:number;y:number;where:Placement;context?:string}>();
+const query=ref("");
+const extra=ref<string[]>([]);
+const pendingDelete=ref<{ids:string[];count:number;original: string}>();
+const groups: {key:string;items:Kind[]}[]=[
+  {key:"basic",items:["request","assign","assert","delay"]},
+  {key:"flow",items:["condition","subflow","loop","parallel"]},
+  {key:"other",items:["noop"]},
+];
+const options = computed(()=>groups.map(g=>({...g,items:g.items.filter(k=>
+  (t("wf.control.kinds."+k)+" "+k).toLowerCase().includes(query.value.trim().toLowerCase()))})).filter(g=>g.items.length));
+const editable=computed(()=>!props.workspace.readOnly && !design.value.saving && !!wf.value);
+function hide() {menu.value=undefined; query.value="";}
+function outside(e:Event) {if (menu.value && !palette.value?.contains(e.target as Node)) hide();}
+onMounted(()=>{document.addEventListener("pointerdown",outside,true);});
+onBeforeUnmount(()=>{document.removeEventListener("pointerdown",outside,true);});
+watch(()=>[design.value.loadEpoch, design.value.workflowId, props.workspace.readOnly],()=>{hide();extra.value=[];pendingDelete.value=undefined;});
+function openMenu(e:MouseEvent|TouchEvent, where:Placement={}, context?:string) {
+  e.preventDefault();
+  if (!editable.value) return;
+  const p="touches" in e ? e.changedTouches[0] : e;
+  if(!p) return;
+  menu.value={x:Math.max(4,Math.min(window.innerWidth-234,p.clientX)),y:Math.max(4,Math.min(window.innerHeight-(context?172:458),p.clientY+6)),where,context};
+  void nextTick(()=>{searchBox.value?.focus();});
 }
-function onEdgeClick({ edge }: EdgeMouseEvent) {
-  selectedEdgeId.value = edge.id;
-  selectedNodeId.value = null;
+function pick(id:string) {
+  selectedNodeId.value=id;
+  selectedEdgeId.value=null;
+  extra.value=[];
+  canvas.value?.focus({preventScroll:true});
 }
-
-const nodeKind = ref<WorkflowNode["kind"]>("request");
-const kinds: WorkflowNode["kind"][] = ["request", "noop", "assign", "delay", "assert", "condition", "subflow", "loop", "parallel"];
-function addNode(kind: WorkflowNode["kind"]) {
-  if (props.workspace.readOnly) return;
-  const w = wf.value;
-  if (!w) return;
-  design.value.update(
-    applyNodeAdd(w, { ...createDesignerNode(kind, workflowOptions.value.find(item => item.id !== w.id)?.id ?? w.id), label: t(`wf.control.kinds.${kind}`) }),
-  );
+function onNodeClick({node,event}: NodeMouseEvent) {
+  const previous=[...extra.value,...(selectedNodeId.value?[selectedNodeId.value]:[])];
+  pick(node.id);
+  if (event && (event.shiftKey||event.ctrlKey||event.metaKey)) extra.value=previous.filter(id=>id!==node.id);
 }
-
+function onEdgeClick({edge}: EdgeMouseEvent) {
+  selectedEdgeId.value=edge.id; selectedNodeId.value=null; extra.value=[];
+  canvas.value?.focus({preventScroll:true});
+}
+function contextNode({node,event}:NodeMouseEvent){pick(node.id);openMenu(event,{},node.id);}
+function point(e:MouseEvent|TouchEvent){
+  const pos="touches" in e?e.changedTouches[0]:e;
+  const rect=canvas.value?.getBoundingClientRect();
+  return rect && pos ? flow?.project({x:pos.clientX-rect.left,y:pos.clientY-rect.top}) : undefined;
+}
+let dragging:Placement|undefined;
+function dragBegin(event: {nodeId?:string|null;handleType?:string|null;handleId?:string|null}) {
+  dragging = event.nodeId && event.handleType==="source" ? {source:event.nodeId,port:event.handleId==="true"||event.handleId==="false"?event.handleId:undefined} : undefined;
+}
+function dragEnd(e?:MouseEvent|TouchEvent){
+  const drop=dragging; dragging=undefined;
+  if (drop && e && e.target instanceof Element && e.target.classList.contains("vue-flow__pane") && !occupied(drop))
+    openMenu(e,{...drop,point:point(e)});
+}
+function occupied(where:Placement){return wf.value?.edges.some(edge=>edge.from===where.source && edge.port===where.port);}
+function append(e:MouseEvent,source:string,port?:"true"|"false") {
+  const next=wf.value?.edges.find(edge=>edge.from===source && edge.port===port);
+  openMenu(e,{source,port,edge:next?.id});
+}
+function reveal(id:string) {
+  pick(id);
+  void nextTick(()=>requestAnimationFrame(()=>{
+    const n=flow?.findNode(id);
+    if(!n||selectedNodeId.value!==id||!canvas.value) return;
+    const {x,y,zoom}=flow!.getViewport();
+    const left=x+n.position.x*zoom, top=y+n.position.y*zoom;
+    if(left<0 || top<0 || left+246*zoom>canvas.value.clientWidth || top+135*zoom>canvas.value.clientHeight)
+      void flow?.setCenter(n.position.x+112,n.position.y+55,{zoom,duration:160});
+  }));
+}
+function addNode(kind:Kind, copy?:WorkflowNode) {
+  const w=wf.value, target=menu.value?.where??{};
+  hide();
+  if (!w||!editable.value) return;
+  const created=createDesignerNode(kind,workflowOptions.value.find(item=>item.id!==w.id)?.id ?? w.id);
+  const label=t("wf.control.kinds."+kind);
+  const node=copy?{...JSON.parse(JSON.stringify(copy)),id:created.id,label:(copy.label||label)+" · "+t('wf.canvas.copy')}:{...created,label};
+  try {
+    const next=placeStep(w,node,target);
+    if(next===w)return;
+    design.value.update(next);
+    reveal(node.id);
+  }catch(error){props.reportError(error);}
+}
+function duplicate() {
+  const selected=selectedNodeData.value?.node;
+  if(selected) addNode(selected.kind,selected);
+}
+function renameNode() {
+  hide();
+  void nextTick(()=>canvas.value?.parentElement?.querySelector<HTMLInputElement>('[data-testid="wf-node-label"]')?.select());
+}
+function travel(forward=false) {
+  hide();
+  if (!editable.value) return;
+  design.value.travel(forward);
+  extra.value=[];
+  canvas.value?.focus({preventScroll:true});
+}
+function fit(){void flow?.fitView({padding:0.15,maxZoom:1.1,duration:180});}
+function arrange(){
+  if(!wf.value||!editable.value)return;
+  design.value.update(layoutSteps(wf.value));
+  void nextTick(fit);
+}
+function removeNodes(ids:string[]){
+  hide();
+  if(!editable.value||!wf.value||!ids.length)return;
+  const result=removal(wf.value,ids);
+  if(result.complex)pendingDelete.value={ids,count:result.affected,original:JSON.stringify(wf.value)};
+  else {design.value.update(result.next);clearSelection();}
+}
+function confirmRemove(){
+  const target=pendingDelete.value;
+  pendingDelete.value=undefined;
+  if (!editable.value || !target || !wf.value || JSON.stringify(wf.value)!==target.original)return;
+  design.value.update(removal(wf.value,target.ids).next);
+  clearSelection();
+}
+function removeSelectedNode(){
+  if(selectedNodeId.value)removeNodes([...extra.value,selectedNodeId.value]);
+}
+function canvasKey(e:KeyboardEvent){
+  if(e.target instanceof Element && e.target.closest('input,textarea,select,button,[contenteditable=true]'))return;
+  if(e.key==="Escape"){hide();clearSelection();return;}
+  if(!editable.value||pendingDelete.value)return;
+  const key=e.key.toLowerCase();
+  const modifier=e.metaKey||e.ctrlKey;
+  if(modifier && (key==="z"||key==="y")) travel(key==="y"||e.shiftKey);
+  else if(modifier && key==="d")duplicate();
+  else if(key==="delete"||key==="backspace"){
+    if(selectedEdgeId.value&&wf.value){design.value.update(applyEdgeRemove(wf.value,selectedEdgeId.value));clearSelection();}
+    else removeSelectedNode();
+  } else return;
+  e.preventDefault(); e.stopPropagation();
+}
 function onNodeChange(patch: WfNodePatch) {
   if (props.workspace.readOnly) return;
   const w = wf.value;
@@ -551,16 +707,8 @@ function onNodeChange(patch: WfNodePatch) {
   design.value.update(applyNodeUpdate(w, selectedNodeId.value, patch));
 }
 
-function removeSelectedNode() {
-  if (props.workspace.readOnly) return;
-  const w = wf.value;
-  if (!w || !selectedNodeId.value) return;
-  design.value.update(applyNodeRemove(w, selectedNodeId.value));
-  clearSelection();
-}
-
-
 function onConnect({ source, target, sourceHandle }: Connection) {
+  dragging=undefined;
   if (props.workspace.readOnly) return;
   const w = wf.value;
   if (!w || !source || !target) return;
@@ -573,11 +721,11 @@ function onConnect({ source, target, sourceHandle }: Connection) {
 }
 
 /** 拖拽落点写回：以新建 position 对象替换（浅共享交接，见 applyNodeMove 注释）。 */
-function onNodeDragStop({ node }: NodeDragEvent) {
+function onNodeDragStop({ node, nodes }: NodeDragEvent) {
   if (props.workspace.readOnly) return;
   const w = wf.value;
   if (!w) return;
-  design.value.update(applyNodeMove(w, node.id, { x: node.position.x, y: node.position.y }));
+  design.value.update((nodes?.length ? nodes : [node]).reduce<WorkflowV2>((flow,n)=>applyNodeMove(flow,n.id,{...n.position}),w));
 }
 
 /** 画布键盘删除（remove 变更）与属性面板删除同一变换；position/select 等变更不回写。 */
@@ -585,14 +733,7 @@ function onNodesChange(changes: NodeChange[]) {
   if (props.workspace.readOnly) return;
   const w = wf.value;
   if (!w) return;
-  let next = w;
-  for (const c of changes) {
-    if (c.type === "remove") next = applyNodeRemove(next, c.id);
-  }
-  if (next !== w) {
-    if (selectedNodeId.value && !next.nodes.some((n) => n.id === selectedNodeId.value)) selectedNodeId.value = null;
-    design.value.update(next);
-  }
+  removeNodes(changes.flatMap(change=>change.type==="remove"?[change.id]:[]));
 }
 
 function onEdgesChange(changes: EdgeChange[]) {
@@ -622,7 +763,7 @@ function edgeGeom(p: { sourceX: number; sourceY: number; targetX: number; target
 
 /** 生命周期组锁：dirty（防 setStatus 成功覆盖编辑缓冲）/保存或在途迁移时全组禁用。 */
 const lifecycleLocked = computed(
-  () => design.value.dirty || design.value.saving || pendingAction.value !== null,
+  () => !!design.value.diskConflict || design.value.dirty || design.value.saving || pendingAction.value !== null,
 );
 /** dirty 提示（原生 title，禁用态仍可见）；非 dirty 不出提示。 */
 const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : undefined));
@@ -703,12 +844,14 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
         </div>
         <div class="wf-actions">
           <div class="wf-group">
-            <select v-model="nodeKind" class="wf-kind-select" data-testid="wf-kind-select" :disabled="workspace.readOnly" :aria-label="t('wf.control.nodeKind')"><option v-for="kind in kinds" :key="kind" :value="kind">{{ t(`wf.control.kinds.${kind}`) }}</option></select><a-button size="small" data-testid="wf-add-node" :disabled="workspace.readOnly" @click="addNode(nodeKind)">{{ t('wf.control.addNode') }}</a-button>
+            <a-button size="small" data-testid="wf-add-node" :disabled="!editable" @click="openMenu($event)"><PlusOutlined /> {{ t('wf.control.addNode') }}</a-button>
+            <a-button type="text" size="small" data-testid="wf-undo" :aria-label="t('wf.canvas.undo')" :title="t('wf.canvas.undo')+' (Ctrl+Z)'" :disabled="!editable || !design.past.length" @click="travel()"><UndoOutlined /></a-button>
+            <a-button type="text" size="small" data-testid="wf-redo" :aria-label="t('wf.canvas.redo')" :title="t('wf.canvas.redo')+' (Ctrl+Y)'" :disabled="!editable || !design.future.length" @click="travel(true)"><RedoOutlined /></a-button>
           </div>
           <span class="wf-sep" aria-hidden="true"></span>
           <div class="wf-group">
-            <a-button size="small" type="primary" data-testid="wf-save" :loading="design.saving"
-              :disabled="workspace.readOnly || workspace.hasPendingDiskRefresh?.() || !!design.diskConflict" @click="save">
+            <a-button size="small" :type="design.dirty?'primary':'default'" data-testid="wf-save" :loading="design.saving"
+              :disabled="!design.dirty || workspace.readOnly || workspace.hasPendingDiskRefresh?.() || !!design.diskConflict" @click="save">
               {{ t("wf.save") }}
             </a-button>
           </div>
@@ -717,7 +860,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
           <div class="wf-group">
             <a-button
               size="small"
-              data-testid="wf-publish"
+              v-show="wf.status === 'draft'" data-testid="wf-publish"
               :disabled="workspace.readOnly || lifecycleLocked || wf.status !== 'draft'"
               :loading="pendingAction === 'publish'"
               :title="dirtyHint"
@@ -727,7 +870,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
             </a-button>
             <a-button
               size="small"
-              data-testid="wf-enable"
+              v-show="wf.status === 'published'" data-testid="wf-enable"
               :disabled="workspace.readOnly || lifecycleLocked || wf.status !== 'published'"
               :loading="pendingAction === 'enable'"
               :title="dirtyHint"
@@ -737,7 +880,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
             </a-button>
             <a-button
               size="small"
-              data-testid="wf-retract"
+              v-show="wf.status === 'enabled'" data-testid="wf-retract"
               :disabled="workspace.readOnly || lifecycleLocked || wf.status !== 'enabled'"
               :loading="pendingAction === 'retract'"
               :title="dirtyHint"
@@ -757,31 +900,34 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
               :options="runEnvOptions"
               data-testid="wf-run-env"
             />
-            <span v-else-if="externalRun" class="wf-hint" data-testid="wf-online-environment">{{ t('onlineExecution.workflowEnvironmentSource') }}</span>
+
             <a-button
               size="small"
               data-testid="wf-run"
-              :disabled="!!externalRunIssue || !!effectiveEnvironment.problem || wf.status === 'draft' || design.dirty || design.saving || design.running || Object.keys(inputErrors).length > 0"
-              :loading="design.running"
+              :disabled="!!externalRunIssue || !!effectiveEnvironment.problem || wf.status === 'draft' || !!design.diskConflict || design.dirty || design.saving || running || Object.keys(inputErrors).length > 0"
+              :loading="running"
               :title="wf.status === 'draft' ? t('wf.runDraftDisabled') : undefined"
               @click="onRun"
             >
               {{ t("wf.run") }}
             </a-button>
-            <a-button v-if="design.running" size="small" data-testid="wf-stop" :disabled="design.stopping" @click="stop">{{ t(design.stopping ? 'wf.control.stopping' : 'wf.control.stop') }}</a-button>
-            <a-button size="small" data-testid="wf-stress" :disabled="design.dirty || design.saving || !design.locator" @click="design.locator && emit('stress-workflow', { ...design.locator })">{{ t('case.stress') }}</a-button>
+            <span v-if="running" role="status" data-testid="wf-progress">{{ progressLabel }}</span>
+            <a-button v-if="running" size="small" data-testid="wf-stop" :disabled="design.stopping || (externalState && !externalState.canStop)" @click="stop">{{ t(design.stopping ? 'wf.control.stopping' : 'wf.control.stop') }}</a-button>
+            <a-button size="small" data-testid="wf-stress" :disabled="wf.status === 'draft' || !!design.diskConflict || design.dirty || design.saving || !design.locator || !!draftFindings.length" @click="design.locator && emit('stress-workflow', { ...design.locator })">{{ t('case.stress') }}</a-button>
             <!-- 「结果」：运行结果就绪后可打开结果抽屉（运行完成亦会自动打开） -->
             <a-button
               size="small"
               data-testid="wf-results"
-              :disabled="!design.runResult"
+              :disabled="!visibleResult"
               @click="resultOpen = true"
             >
               {{ t("wf.results") }}
             </a-button>
+            <a-button v-if="externalState" size="small" data-testid="wf-open-record" @click="emit('online-record',externalState.runId)">{{launchLabel("inspect")}}</a-button>
             <a-button v-if="record" size="small" data-testid="wf-open-record" @click="emit('open-run-record', record)">{{ launchLabel("inspect") }}</a-button>
           </div>
         </div>
+        <p v-if="externalState?.error" role="alert" class="wf-issue wf-issue-bar">{{externalState.error}}</p>
         <p v-if="externalRunIssue || effectiveEnvironment.problem" role="status" class="wf-issue wf-issue-bar">{{ externalRunIssue || effectiveEnvironment.problem }}</p>
       </div>
       <details v-if="Object.keys(wf.inputs).length" class="wf-run-inputs" data-testid="wf-run-inputs">
@@ -819,7 +965,11 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 
       <div class="wf-body">
         <!-- 中央画布（受控）：数据层唯一来源为 store 缓冲 -->
-        <div class="wf-canvas-wrap" data-testid="wf-canvas">
+        <div ref="canvas" class="wf-canvas-wrap" tabindex="0" data-testid="wf-canvas" @keydown="canvasKey">
+          <div class="canvas-tools">
+            <a-button size="small" :title="t('wf.canvas.fit')" :aria-label="t('wf.canvas.fit')" @click="fit"><AimOutlined /></a-button>
+            <a-button size="small" :title="t('wf.canvas.arrange')" :aria-label="t('wf.canvas.arrange')" data-testid="wf-layout" :disabled="!editable || !wf.nodes.length" @click="arrange"><PartitionOutlined /></a-button>
+          </div>
           <VueFlow
             :key="JSON.stringify([design.root, design.locator])"
             :default-viewport="design.viewport" @viewport-change-end="design.viewport = $event"
@@ -828,6 +978,11 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
             :auto-pan-on-connect="false"
             :nodes-draggable="!workspace.readOnly"
             :nodes-connectable="!workspace.readOnly"
+            :delete-key-code="null"
+            @init="(instance:VueFlowStore)=>flow=instance"
+            @node-context-menu="contextNode"
+            @pane-context-menu="openMenu($event,{point:point($event)})"
+            @connect-start="dragBegin" @connect-end="dragEnd"
             @node-click="onNodeClick"
             @edge-click="onEdgeClick"
             @pane-click="clearSelection"
@@ -837,7 +992,19 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
             @edges-change="onEdgesChange"
           >
             <template #node-wf="nodeProps">
-              <WfNode :data="nodeProps.data" />
+              <div class="step-host" :class="{active:nodeProps.selected}">
+                <WfNode :data="nodeProps.data" />
+                <div v-if="editable" class="step-quick nodrag nopan">
+                  <button type="button" :title="t('wf.canvas.duplicate')" @click.stop="pick(nodeProps.id);duplicate()"><CopyOutlined /></button>
+                  <button type="button" :title="t('wf.deleteNode')" @click.stop="removeNodes([nodeProps.id])"><DeleteOutlined /></button>
+                </div>
+                <template v-if="editable">
+                  <button v-for="port in (nodeProps.data.node.kind==='condition'?['true','false'] as const:[undefined])" :key="port"
+                    type="button" class="step-add nodrag nopan" data-testid="wf-append" :style="{left:port==='true'?'30%':port?'70%':'50%'}"
+                    :title="t(occupied({source:nodeProps.id,port})?'wf.canvas.insert':'wf.canvas.append')"
+                    @click.stop="append($event,nodeProps.id,port)"><PlusOutlined /></button>
+                </template>
+              </div>
             </template>
             <template #edge-wfEdge="edgeProps">
               <defs>
@@ -854,12 +1021,15 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
                 :marker-end="'url(#wf-arrow-' + edgeProps.id + ')'"
                 label-show-bg
               />
+              <foreignObject v-if="editable" class="edge-insert" width="26" height="26" :x="edgeGeom(edgeProps).labelX-13" :y="edgeGeom(edgeProps).labelY-13">
+                <button type="button" class="nodrag nopan" data-testid="wf-insert" :title="t('wf.canvas.insert')" @click.stop="openMenu($event,{edge:edgeProps.id})"><PlusOutlined /></button>
+              </foreignObject>
             </template>
           </VueFlow>
           <div v-if="flowNodes.length === 0" class="wf-canvas-empty" data-testid="wf-canvas-empty">
             <DeploymentUnitOutlined class="wf-canvas-empty-icon" aria-hidden="true" />
             <p>{{ t("wf.canvasEmpty") }}</p>
-            <button v-if="!workspace.readOnly" type="button" class="wf-canvas-empty-action" @click="addNode(nodeKind)">
+            <button v-if="!workspace.readOnly" type="button" class="wf-canvas-empty-action" @click="openMenu($event)">
               <PlusOutlined aria-hidden="true" />
               {{ t('wf.control.addNode') }}
             </button>
@@ -887,9 +1057,25 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
       </div>
 
       <!-- 运行结果抽屉（任务 7）：纯展示，开关状态在本组件（运行完成自动打开） -->
-      <WfResultDrawer :ai="ai" :open="resultOpen" :result="design.runResult" :project-locator="designProjectLocator" @close="resultOpen = false" @locate="locate" />
+      <WfResultDrawer :ai="ai" :open="resultOpen" :result="visibleResult" :project-locator="designProjectLocator" @close="resultOpen = false" @locate="locate" />
     </template>
 
+    <ConfirmDialog :open="!!pendingDelete" danger :title="t('wf.canvas.confirm',{n:pendingDelete?.ids.length,m:pendingDelete?.count})" :confirm-text="t('wf.deleteNode')" @confirm="confirmRemove" @cancel="pendingDelete=undefined" />
+    <div ref="palette" v-if="menu" class="wf-palette" :style="{top:menu.y+'px',left:menu.x+'px'}" @keydown.esc.stop="hide();canvas?.focus()">
+      <template v-if="menu.context">
+        <button @click="renameNode"><EditOutlined /> {{ t('wf.canvas.rename') }}</button>
+        <button @click="duplicate"><CopyOutlined /> {{ t('wf.canvas.duplicate') }}</button>
+        <button @click="removeSelectedNode"><DeleteOutlined /> {{ t('wf.deleteNode') }}</button>
+      </template>
+      <template v-else>
+        <input ref="searchBox" v-model="query" :placeholder="t('wf.canvas.search')" @keydown.enter.prevent="options[0]?.items[0] && addNode(options[0].items[0])" />
+        <section v-for="group in options" :key="group.key">
+          <small>{{t('wf.canvas.'+group.key)}}</small>
+          <button v-for="kind in group.items" :key="kind" :data-testid="'wf-pick-'+kind" @click="addNode(kind)"><PlusOutlined /> {{ t('wf.control.kinds.'+kind) }}</button>
+        </section>
+        <small v-if="!options.length">{{t('wf.canvas.empty')}}</small>
+      </template>
+    </div>
     <!-- 离开确认（返回列表/换项目遇 dirty）：确认丢弃后卸载编辑会话 -->
     <ConfirmDialog :open="confirmOpen"
       danger :confirm-text="t('common.discardChanges')" :title="t('wf.discardConfirm')" @confirm="onDiscardConfirm" @cancel="onDiscardCancel" />
@@ -906,6 +1092,26 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 </template>
 
 <style scoped src="../styles/editor-controls.css"></style>
+<style scoped>
+.wf-palette {position:fixed; z-index:1050; width:222px; padding:8px; border:1px solid var(--border); border-radius:10px; background:var(--bg);box-shadow:0 8px 28px #15234224;max-height:min(448px,88vh);overflow:auto;}
+.wf-palette input{box-sizing:border-box;width:100%;padding:6px 9px;border-radius:6px;background:transparent;color:inherit;border:1px solid var(--border)}
+.wf-palette small{display:block;color:var(--text-subtle);margin:7px 8px 2px}
+.wf-palette button,.step-quick button,.step-add,.edge-insert button{cursor:pointer;color:inherit;background:var(--bg);border:0;border-radius:6px;}
+.wf-palette button{display:flex;align-items:center;gap:9px;width:100%;padding:6px 8px;}
+.wf-palette button:hover,.wf-palette button:focus-visible,.step-quick button:hover,.step-add:hover,.edge-insert button:hover{background:var(--accent-weak);color:var(--accent);}
+.wf-palette button .anticon{color:var(--accent);}
+.canvas-tools{position:absolute;bottom:12px;left:12px;z-index:4;display:flex;gap:4px}
+.step-host{position:relative;}
+.step-quick,.step-add,.edge-insert{visibility:hidden;}
+.step-host:hover :is(.step-quick,.step-add),.step-host.active :is(.step-quick,.step-add),.step-host:focus-within :is(.step-quick,.step-add),:deep(.vue-flow__edge:hover) .edge-insert,:deep(.vue-flow__edge.selected) .edge-insert{visibility:visible;}
+.step-quick{position:absolute;right:2px;top:-26px;background:var(--bg);border:1px solid var(--border);border-radius:7px;display:flex;}
+.step-quick button{padding:4px 7px;}
+.step-quick button:last-child:hover{color:var(--fail)}
+.step-add,.edge-insert button{width:24px;height:24px;display:grid;place-items:center;color:var(--accent);border:1px solid var(--accent);border-radius:50%;padding:0}
+.step-add{position:absolute;bottom:-33px;transform:translateX(-50%);}
+.step-add:before{content:"";position:absolute;bottom:22px;height:9px;width:32px;pointer-events:none;}
+.wf-canvas-wrap:focus{outline:none}
+</style>
 <style scoped>
 .wf-designer { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; container-type: inline-size; background: var(--workbench-background); color: var(--text); font-size: 13px; }
 .pill {
@@ -938,7 +1144,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 .wf-issue { margin: 0; color: var(--fail); font-size: 12px; overflow-wrap: anywhere; }
 .wf-issue-bar { flex: 1 0 100%; }
 .wf-hint { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
-.wf-search { max-width: 720px; width:100%; min-width:0; border:1px solid var(--border); padding:7px 10px; border-radius:6px; background:var(--surface); color:inherit; }
+.wf-search { max-width: 720px; width:100%; min-width:0; border:1px solid var(--border); padding:7px 10px; border-radius:6px; background:var(--bg); color:inherit; }
 .wf-usage { color:var(--accent); background:none; border:0; cursor:pointer; }
 .wf-uses { padding:8px 14px; line-height:2; background:var(--accent-weak); }
 .wf-conflict { display:flex; flex-wrap:wrap; gap:10px; padding:8px; align-items:center; background:var(--accent-weak); }

@@ -262,6 +262,19 @@ class ScriptMutationRaceTest extends AccessHttpFixture {
 
     @org.junit.jupiter.api.Test
     void disconnectedRuntimeStillProtectsWorkflowReferences() {
+        for (var value : java.util.List.of(
+                "[{id: a, status: published, nodes: [{kind: request, apiId: only}]}]",
+                "[{id: a, status: enabled, nodes: [{kind: subflow, workflowId: b}]}, {id: b, status: draft}]",
+                "[{id: a, status: enabled, nodes: [{kind: loop, workflowId: b}]}, {id: b, status: enabled, nodes: [{kind: subflow, workflowId: a}]}]")) {
+            var invalid = json.createArrayNode();
+            invalid.addObject().put("path","project.yaml").put("content","workflows: " + value);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> WorkflowWriteGuard.check(json.createArrayNode(),invalid))
+                .isInstanceOf(com.autumnharvestc.server.core.ApiException.class);
+        }
+        var draft = json.createArrayNode();
+        draft.addObject().put("path","project.yaml").put("content","workflows: [{id: a, status: draft, nodes: [{kind: subflow, workflowId: missing}]}]");
+        WorkflowWriteGuard.check(json.createArrayNode(),draft);
+
         var after=json.createArrayNode();
         after.addObject().put("path","project.yaml").put("content","workflows: [{id: parent, status: enabled, nodes: [{kind: subflow, workflowId: gone}]}]");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> WorkflowWriteGuard.check(json.createArrayNode(),after))

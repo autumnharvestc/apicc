@@ -2,7 +2,7 @@ import type { Workflow, WorkflowNode, WorkflowEdge } from "./model.js";
 import type { Project, Workspace } from "../domain/model.js";
 import type { DeepReadonly } from "../assets/context.js";
 import { findProjectApi } from "./references.js";
-import { inspectWorkflowClosure } from "./plan.js";
+import { inspectWorkflowClosure, validateWorkflowRunOptions, WorkflowPlanError } from "./plan.js";
 
 export interface ValidationIssue { level: "error" | "warning"; code: string; message: string }
 
@@ -103,9 +103,9 @@ export function transitionWorkflowStatus(
   if (!allowed.includes(next)) {
     throw new Error(`非法状态迁移: ${wf.status} → ${next}（允许: ${allowed.join(", ") || "无"}）`);
   }
-  if (next === "enabled") {
+  if (next === "enabled" || wf.status === "draft") {
     const check = enablement ?? { ok: false, errors: ["未提供启用校验结果"], warnings: [] };
-    if (!check.ok) throw new Error(`启用校验未通过: ${check.errors.join("; ")}`);
+    if (!check.ok) throw new Error(`${next === "enabled" ? "启用" : "发布"}校验未通过: ${check.errors.join("; ")}`);
   }
   return { ...wf, status: next };
 }
@@ -129,8 +129,20 @@ export function validateEnablement(wf: Workflow, workspace: Workspace, project?:
   const owner = project ?? workspace.groups.flatMap((group) => group.projects).find((candidate) => candidate.workflows.some((item) => item.id === wf.id));
   if (!owner) errors.push("工作流必须属于同一项目");
   else {
-    try { inspectWorkflowClosure({ ...owner, workflows: [...owner.workflows.filter((item) => item.id !== wf.id), wf] }, wf.id, { allowDraft: true }, "enablement"); }
-    catch (error) { errors.push(error instanceof Error ? error.message : String(error)); }
+    const candidate: Workflow = { ...wf, status: wf.status === "draft" ? "published" : wf.status };
+    try {
+      inspectWorkflowClosure({ ...owner, workflows: [...owner.workflows.filter(item => item.id !== wf.id), candidate] }, wf.id, {}, "enablement");
+    } catch (error) {
+      if (error instanceof WorkflowPlanError && error.code === "workflow-draft") {
+        const child = owner.workflows.find(item => item.id === error.workflowId);
+        errors.push(`子流程「${child?.name ?? ""}」尚未发布`);
+      } else if (!(error instanceof WorkflowPlanError && error.workflowId === wf.id
+          && ["request-reference","empty-workflow"].includes(error.code) && (error.code === "empty-workflow" ||
+          wf.nodes.some(n => n.kind === "request" && n.id === error.nodeId && (!n.apiId || !n.caseId))))) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!errors.includes(message)) errors.push(message);
+      }
+    }
   }
 
   // 三层查找：collections 直属 apis 与 folder apis 两种归属都要覆盖。
@@ -206,4 +218,48 @@ export function validateEnablement(wf: Workflow, workspace: Workspace, project?:
     }
   }
   return { ok: errors.length === 0, errors, warnings };
+}
+
+
+/** Validate all saved consumers, including changes to a referenced case or dataset.
+ * Existing unrelated invalid definitions must not prevent an incremental repair. */
+function checkPublished(project: Project, flow: Workflow) {
+  inspectWorkflowClosure(project, flow.id, {}, "enablement");
+  for (const suite of project.suites ?? []) {
+    if (suite.selection.kind === "explicit" && suite.selection.entries.some(e=>e.kind==="workflow" && e.workflowId===flow.id)) {
+      try {validateWorkflowRunOptions(flow);}
+      catch {throw new Error(`测试套件「${suite.name}」不能提供工作流「${flow.name}」的必填输入`);}
+    }
+  }
+  for (const {plan} of project.stressPlans ?? []) {
+    for (const {target,keyFlow} of plan.scenarios ?? [{target:plan.target,keyFlow:undefined}]) {
+      if (target.kind!=="workflow" || target.workflowId!==flow.id)continue;
+      const inputs={...target.inputs};
+      if(keyFlow && keyFlow.action!=="publish")inputs[keyFlow.variable]=null;
+      if(!plan.scenarios) for (const step of [plan.lifecycle?.setup,plan.lifecycle?.vuSetup]) {
+        for (const name of Object.values(step?.outputs??{}))inputs[name]=null;
+      }
+      validateWorkflowRunOptions(flow,{inputs});
+    }
+    for(const step of Object.values(plan.lifecycle??{})) if(step && step.workflowId===flow.id){
+      validateWorkflowRunOptions(flow,{inputs:step.inputs});
+      if("outputs" in step && Object.keys(step.outputs??{}).some(name=>!Object.hasOwn(flow.outputs,name)))
+        throw new Error("压测计划使用的工作流输出已失效");
+    }
+  }
+}
+
+export function guardPublishedWorkflows(before: Project | undefined, after: Project) {
+  for (const flow of after.workflows) {
+    if(flow.status==="draft")continue;
+    try {checkPublished(after,flow);}
+    catch(error) {
+      const prior=before?.workflows.find(x=>x.id===flow.id);
+      if(before && prior && JSON.stringify(prior)===JSON.stringify(flow)) {
+        try {checkPublished(before,prior);}
+        catch(old) {if(String(error)===String(old))continue;}
+      }
+      throw error;
+    }
+  }
 }

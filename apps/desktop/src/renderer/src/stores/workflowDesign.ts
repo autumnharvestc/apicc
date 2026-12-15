@@ -32,6 +32,8 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       selectedNode: null as string | null, selectedEdge: null as string | null,
       viewport: { x: 0, y: 0, zoom: 1 }, positionUnavailable: false,
       locator: null as WorkflowLocator | null,
+      past: shallowRef<Workflow[]>([]),
+      future: shallowRef<Workflow[]>([]),
       workflow: shallowRef<Workflow | null>(null),
       snapshot: "",
       saving: false,
@@ -39,6 +41,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       warnings: [] as string[],
       runResult: null as (WorkflowRunResult & { archiveFile?: string }) | null,
       running: false,
+      progress: null as { nodeId?: string; completed: number } | null,
       stopping: false,
       activeRun: null as { locator: WorkflowLocator; root: string; invocationId: string; epoch: number } | null,
       runHistory: [] as Array<{ locator: WorkflowLocator; root: string; invocationId: string; result: WorkflowRunResult }>,
@@ -60,7 +63,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         parked.delete(projectSessionKey(root, project));
         if (owner === projectSessionKey(root, project)) { this.unload(); owner = ""; }
       },
-      activatePosition(root: string, project: ProjectLocator | null, workflows: readonly Workflow[], _readOnly = false) {
+      activatePosition(root: string, project: ProjectLocator | null, workflows: readonly Workflow[] | null, _readOnly = false) {
         const target = project ? projectSessionKey(root, project) : "";
         if (owner === target) return;
         if (this.locator && this.root && this.workflow) parked.set(projectSessionKey(this.root, this.locator), {
@@ -72,15 +75,24 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         const saved = parked.get(target);
         if (!saved) return;
         parked.delete(target);
-        const current = workflows.find(item => item.id === saved.locator.workflowId);
+        const current = workflows?.find(item => item.id === saved.locator.workflowId);
         const dirty = JSON.stringify(saved.workflow) !== saved.snapshot;
-        if (!dirty && !current) { this.positionUnavailable = true; return; }
+        if (workflows && !dirty && !current) { this.positionUnavailable = true; return; }
         this.root = root; this.locator = saved.locator;
         this.workflow = saved.workflow;
         this.snapshot = saved.snapshot;
         this.selectedNode = saved.node; this.selectedEdge = saved.edge;
         this.viewport = saved.viewport;
-        this.reconcileOnline(workflows);
+        if(workflows) this.reconcileOnline(workflows);
+        else {
+          const epoch=this.loadEpoch;
+          this.saving=true;
+          void api.wfGet(copyLocator(saved.locator)).then(detail=>{
+            if(epoch===this.loadEpoch && this.root===root) this.reconcileOnline([detail.workflow]);
+          }).catch(()=>{
+            if(epoch===this.loadEpoch && this.root===root)this.reconcileOnline([]);
+          }).finally(()=>{if(epoch===this.loadEpoch)this.saving=false;});
+        }
       },
       // Only a confirmed, applied project may replace the editor baseline. A preview is advisory.
       reconcileOnline(workflows: readonly Workflow[]) {
@@ -96,6 +108,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         const restore = () => {
           if (epoch !== this.loadEpoch || revision !== this.diskEpoch) return;
           if (!remote) { this.unload(); this.positionUnavailable = true; return; }
+          this.past=[]; this.future=[];
           this.workflow = jsonCopy(remote);
           this.snapshot = JSON.stringify(this.workflow);
           this.runResult = null;
@@ -125,6 +138,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         this.root = root;
         this.locator = fixed;
         this.selectedNode = null; this.selectedEdge = null; this.viewport = { x: 0, y: 0, zoom: 1 }; this.positionUnavailable = false;
+        this.past=[]; this.future=[];
         this.workflow = JSON.parse(JSON.stringify(detail.workflow)) as Workflow;
         this.snapshot = JSON.stringify(this.workflow);
         this.diskConflict = null;
@@ -137,13 +151,32 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       update(workflow: Workflow) {
         this.assertWritable();
         this.assertCurrentRoot();
+        if (!this.workflow || sameDiskValue(this.workflow, workflow)) return;
+        this.past = [...this.past.slice(-49),this.workflow];
+        this.future = [];
         this.workflow = workflow;
+        this.validationErrors = [];
+      },
+      travel(forward: boolean) {
+        this.assertWritable();
+        this.assertCurrentRoot();
+        const from=forward?"future":"past", to=forward?"past":"future";
+        const target=this[from].at(-1);
+        if (!target || !this.workflow || this.saving) return;
+        this[to]=[...this[to].slice(-49),this.workflow];
+        this[from]=this[from].slice(0,-1);
+        this.workflow={...target,status:this.workflow.status};
+        this.runResult=null;
+        this.validationErrors=[];
+        if(!target.nodes.some(n=>n.id===this.selectedNode))this.selectedNode=null;
+        if(!target.edges.some(e=>e.id===this.selectedEdge))this.selectedEdge=null;
       },
       unload() {
         this.selectedNode = null; this.selectedEdge = null; this.viewport = { x: 0, y: 0, zoom: 1 }; this.positionUnavailable = false;
         this.loadEpoch += 1;
         this.root = null;
         this.locator = null;
+        this.past=[]; this.future=[];
         this.workflow = null;
         this.snapshot = "";
         this.onlineConflictSource = null;
@@ -183,6 +216,9 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         const diskEpoch = this.diskEpoch;
         const root = this.root;
         const locator = copyLocator(this.locator);
+        if (this.saving) return;
+        this.saving=true;
+        try {
         const result = await api.wfSetStatus(locator, next);
         if (epoch !== this.loadEpoch || diskEpoch !== this.diskEpoch || getContext().root !== root || !sameLocator(this.locator, locator)) return;
         if (result.workflow.status !== next) {
@@ -197,6 +233,10 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         this.warnings = result.warnings;
         this.workflow = this.dirty && this.workflow ? { ...this.workflow, status: result.workflow.status } : { ...result.workflow };
         this.snapshot = JSON.stringify(result.workflow);
+        this.runResult=null;
+        } finally {
+          if (epoch===this.loadEpoch) this.saving=false;
+        }
       },
       reconcileDiskRefresh(receipt: WorkspaceRefreshResult): void {
         if (getContext().root !== receipt.root) return;
@@ -209,6 +249,8 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         const epoch = this.diskEpoch;
         const restore = () => {
           if (this.root !== root || getContext().root !== root || !sameLocator(this.locator, locator) || this.diskEpoch !== epoch) return;
+          this.runResult = null;
+          this.past=[]; this.future=[];
           this.workflow = next ? jsonCopy(next) : null;
           this.snapshot = next ? JSON.stringify(next) : "";
           this.diskConflict = null;
@@ -249,7 +291,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         const root = saved?.root ?? this.root;
         if (this.running || !workflow || !target || !root) return;
         this.assertCurrentRoot(root);
-        if (root === this.root && sameLocator(this.locator, target) && (this.dirty || this.saving)) {
+        if (root === this.root && sameLocator(this.locator, target) && (this.dirty || this.saving || this.diskConflict)) {
           this.validationErrors = ["工作流有未保存修改，请先保存"];
           return;
         }
@@ -259,17 +301,34 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         }
         const epoch = this.loadEpoch;
         const locator = copyLocator(target);
+        const definition = JSON.stringify(workflow);
+        const version = this.diskEpoch;
+        const belongs=()=>this.loadEpoch===epoch && version===this.diskEpoch && !this.diskConflict &&
+          this.root===root && sameLocator(this.locator, locator) && definition===JSON.stringify(this.workflow);
         const invocationId = crypto.randomUUID();
         this.activeRun = { locator, root, invocationId, epoch };
         this.running = true;
         this.stopping = false;
+        this.progress = null;
+        let reading=false;
+        const interval = setInterval(async () => {
+          if (reading || this.loadEpoch !== epoch || !api.wfProgress) return;
+          reading=true;
+          try {
+            const value=await api.wfProgress({locator,root,invocationId});
+            if (belongs() && this.activeRun?.invocationId === invocationId) this.progress = value;
+          } catch { /* Progress is optional; execution settlement remains authoritative. */ }
+          finally { reading=false; }
+        },350);
         try {
           const result = await api.wfRun({ locator, envName, invocationId, root, ...(saved ? { previewRevision: saved.revision } : {}), ...(inputs ? { inputs: JSON.parse(JSON.stringify(inputs)) } : {}) });
           this.runHistory.push({ locator, root, invocationId, result });
           if (this.runHistory.length > RUN_HISTORY_LIMIT) this.runHistory.splice(0, this.runHistory.length - RUN_HISTORY_LIMIT);
-          if (epoch === this.loadEpoch && getContext().root === root && sameLocator(this.locator, locator)) this.runResult = result;
+          if (belongs() && getContext().root === root && definition === this.snapshot) this.runResult = result;
           return result;
         } finally {
+          clearInterval(interval);
+          this.progress = null;
           if (this.activeRun?.invocationId === invocationId) {
             this.running = false;
             this.stopping = false;

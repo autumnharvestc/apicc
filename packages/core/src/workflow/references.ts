@@ -127,19 +127,20 @@ export function guardWorkflowRemoval(project: DeepReadonly<ContractProject>, id:
 export function assertWorkflowReferences(before: DeepReadonly<ContractProject>, after: DeepReadonly<ContractProject>) {
   const current = new Set(after.workflows.map(item => item.id));
   if (current.size !== after.workflows.length) throw new Error("Duplicate workflow identity");
-  for (const flow of after.workflows) {
-    if (flow.status === "draft") continue;
-    for (const node of flow.nodes) for (const call of workflowCalls(node)) {
-      if (!current.has(call.workflowId)) guardWorkflowRemoval(after, call.workflowId);
-    }
-  }
-  const check = (target: string) => {
-    if (!current.has(target)) throw new Error("Missing referenced workflow: " + target);
+  const unchanged = (source: unknown, candidate: unknown) => before !== after && JSON.stringify(source)===JSON.stringify(candidate);
+  const check = (target:string) => {
+    if(!current.has(target)) throw new Error("Missing referenced workflow: " + target);
   };
-  for (const suite of after.suites ?? []) if (suite.selection.kind === "explicit") {
+  for (const flow of after.workflows) {
+    if(flow.status==="draft" || unchanged(before.workflows.find(w=>w.id===flow.id),flow)) continue;
+    for (const node of flow.nodes) for (const call of workflowCalls(node)) check(call.workflowId);
+  }
+  for (const suite of after.suites ?? []) if (suite.selection.kind === "explicit" &&
+      !unchanged(before.suites?.find(s=>s.id===suite.id)?.selection,suite.selection)) {
     for (const item of suite.selection.entries) if (item.kind === "workflow") check(item.workflowId);
   }
   for (const item of after.stressPlans ?? []) {
+    if(unchanged(before.stressPlans?.find(s=>s.id===item.id)?.plan,item.plan))continue;
     for (const { target } of item.plan.scenarios ?? [item.plan]) if (target.kind === "workflow") check(target.workflowId);
     for (const phase of Object.values(item.plan.lifecycle ?? {})) if (phase) check(phase.workflowId);
   }

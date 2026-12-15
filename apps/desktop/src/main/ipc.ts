@@ -1201,6 +1201,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
         const input = a[0] as WfRunInput;
         return workflowRuns.run(input, input.invocationId ? requireOwner(owner) : owner);
       }
+      case IpcChannel.WfProgress: return workflowRuns.progress(a[0] as import("../shared/types.js").WfCancelInput, requireOwner(owner));
       case IpcChannel.WfCancel: return workflowRuns.cancel(a[0] as import("../shared/types.js").WfCancelInput, requireOwner(owner));
       // 压测频道（M2-D3 任务 1）：run 返回最终报告 + 落盘文件名；stop 返回中止后的
       // 部分报告（abort 语义见 stress.ts）。返回前报告已深拷贝（DataCloneError 防御）。

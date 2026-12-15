@@ -1,3 +1,4 @@
+import { guardPublishedWorkflows } from "../workflow/validate.js";
 import { assertWorkflowReferences } from "../workflow/references.js";
 import { decodeContractProjectFiles } from "../storage/contractFiles.js";
 import type { ContractCollection, ContractFolder, ContractProject } from "../contract/workspace.js";
@@ -20,9 +21,10 @@ export async function classifyAssetMutation(
   const before = previous ? scriptSurface(previous) : new Map<string, string>();
   const candidate = await decode(afterFiles);
   if (initialId !== undefined && candidate.id !== initialId) throw new Error("PUBLICATION_SOURCE_INVALID");
-  {
-    try { assertWorkflowReferences(previous ?? candidate, candidate); } catch { throw new Error("WORKFLOW_CHANGE_INVALID"); }
-  }
+  try {
+    assertWorkflowReferences(previous ?? candidate, candidate);
+    guardPublishedWorkflows(previous, candidate);
+  } catch { throw new Error("WORKFLOW_CHANGE_INVALID"); }
   const after = scriptSurface(candidate);
   const locations = [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path)).sort();
   return { scriptChanged: locations.length > 0, locations };

@@ -14,7 +14,7 @@ export function createWorkflowController(session: ReturnType<typeof createSessio
   storage?: { persist(path: string, result: RunResult, project: ProjectLocator): { warning?: string } },
   onReport?: (owner: object | undefined, context: ReturnType<typeof session.captureDraftWriteContext>, project: ProjectLocator, native: RunResult, dto: WorkflowRunResult) => Promise<void>) {
   const defaultOwner = {};
-  const active = new Map<string, { owner: object; input: WfRunInput; context: ReturnType<typeof session.captureDraftWriteContext>; abort: AbortController }>();
+  const active = new Map<string, { owner: object; input: WfRunInput; context: ReturnType<typeof session.captureDraftWriteContext>; abort: AbortController; progress: {nodeId?: string; completed:number} }>();
   async function run(raw: WfRunInput, owner = defaultOwner): Promise<WorkflowRunResult & { archiveFile?: string }> {
     const input = structuredClone(raw); const id = input.invocationId ?? randomUUID();
     const context = session.captureDraftWriteContext();
@@ -24,7 +24,8 @@ export function createWorkflowController(session: ReturnType<typeof createSessio
     if (!found) throw new Error(`未找到工作流: ${JSON.stringify(input.locator)}`);
     if (found.workflow.status === "draft") throw new Error("工作流为草稿，请先发布启用");
     if (active.has(id)) throw new Error("Workflow invocation already active");
-    const abort = new AbortController(); active.set(id, { owner, input, context, abort });
+    const abort = new AbortController(); const progress: { nodeId?: string; completed: number } = { completed: 0 };
+    active.set(id, { owner, input, context, abort, progress });
     let output = createExecutionOutputBoundary([]);
     let evidence: ReturnType<typeof createExecutionEvidenceCollector> | undefined;
     let httpSession: ReturnType<typeof createHttpSession> | undefined;
@@ -47,6 +48,10 @@ export function createWorkflowController(session: ReturnType<typeof createSessio
       session.assertDraftWriteContext(context);
       const rawResult = await new WorkflowRunner({ registry, failFast: false }).run(withData.run, workflow.id, {
         workspaceRoot: context.root, environmentId: env?.id, httpSession, signal: abort.signal, inputs: input.inputs, invocationId: id,
+        onNodeStart(flowId, nodeId) { if (flowId === workflow.id) progress.nodeId = nodeId; },
+        observeNodeExecution(event) {
+          if (event.workflowId === workflow.id) { progress.completed++; delete progress.nodeId; }
+        },
         observeContainerConsole: evidence!.observeContainerConsole, observeCaseExecution: (execution, identity) => evidence!.observe(execution, { ...identity, entryId: identity.nodeId }),
       });
       // Close the owner session before final output, with every started child already drained.
@@ -74,16 +79,25 @@ export function createWorkflowController(session: ReturnType<typeof createSessio
       throw output.error(error);
     } finally { try { await httpSession?.close(); } finally { active.delete(id); } }
   }
-  async function cancel(input: WfCancelInput, owner = defaultOwner): Promise<boolean> {
+  function owned(input: WfCancelInput, owner: object) {
     const running = active.get(input.invocationId);
-    if (!running || running.owner !== owner || running.context.root !== input.root || JSON.stringify(running.input.locator) !== JSON.stringify(input.locator)) return false;
+    if (!running || running.owner !== owner || running.context.root !== input.root || JSON.stringify(running.input.locator) !== JSON.stringify(input.locator)) return undefined;
     try {
       const current = session.captureDraftWriteContext();
-      if (current.root !== running.context.root || current.generation !== running.context.generation) return false;
-    } catch { return false; }
+      if (current.root !== running.context.root || current.generation !== running.context.generation) return undefined;
+    } catch { return undefined; }
+    return running;
+  }
+  function progress(input: WfCancelInput, owner=defaultOwner) {
+    const run=owned(input,owner);
+    return run ? { ...run.progress } : null;
+  }
+  async function cancel(input: WfCancelInput, owner = defaultOwner): Promise<boolean> {
+    const running = owned(input,owner);
+    if (!running) return false;
     running.abort.abort(); return true;
   }
   function clearOwner(owner: object) { for (const running of active.values()) if (running.owner === owner) running.abort.abort(); }
   function abortActive() { for (const running of active.values()) running.abort.abort(); }
-  return { run, cancel, clearOwner, abortActive };
+  return { run, progress, cancel, clearOwner, abortActive };
 }
