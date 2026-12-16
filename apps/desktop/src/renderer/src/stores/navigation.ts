@@ -1,0 +1,87 @@
+import { computed, shallowReactive, ref, watch, type ComputedRef } from "vue";
+import type { ApiLocator } from "../../../shared/locations.js";
+import type { SwitchView } from "../viewSwitch.js";
+import type { WorkbenchPosition } from "./workbenchPosition.js";
+
+/** A location contains identifiers and presentation state only. Live edits belong to the editor stores. */
+export interface Place {
+  view: SwitchView;
+  title: string;
+  id?: string;
+  pane?: string;
+  locator?: ApiLocator;
+  item?: { caseId: string; scope: string };
+  report?: string;
+  jumped?: boolean;
+  node?: string | null;
+  edge?: string | null;
+  viewport?: { x: number; y: number; zoom: number };
+  search?: string;
+  apiSubView?: WorkbenchPosition["apiSubView"];
+  section?: WorkbenchPosition["requestSection"];
+  run?: Pick<WorkbenchPosition, "localRecord" | "onlineRecord" | "launchTarget" | "launchSearch" | "recordScrollTop" | "scheduleId" | "scheduleSearch" | "scheduleFilter" | "scheduleListScroll" | "scheduleDetailScroll" | "notification">;
+}
+export function placeKey(p: Place) {
+  const api = p.locator;
+  return JSON.stringify([p.view, p.pane, p.id, p.report, api && [api.collectionId,api.folderIds,api.apiId], p.item?.caseId, p.item?.scope]);
+}
+
+export function trail(limit = 60) {
+  const entries = shallowReactive<Place[]>([]);
+  const index = ref(-1);
+  function observe(place: Place) {
+    const copy = JSON.parse(JSON.stringify(place)) as Place;
+    const previous = entries[index.value];
+    if (previous && (placeKey(previous) === placeKey(place) ||
+      previous.report && !place.report && previous.view === "wf" && place.view === "wf" && previous.id === place.id &&
+      !place.jumped && previous.node === place.node)) {
+      entries[index.value] = copy;
+      return;
+    }
+    entries.splice(index.value + 1, entries.length, copy);
+    if (entries.length > limit) entries.shift();
+    index.value = entries.length - 1;
+  }
+  return { entries, index, observe };
+}
+
+export function useNavigation(owner: ComputedRef<WorkbenchPosition>, here: ComputedRef<Place | null>,
+  restore: (target: Place, valid: () => boolean) => Promise<boolean>, unavailable: () => void) {
+  const trails = new WeakMap<WorkbenchPosition, ReturnType<typeof trail>>();
+  const active = computed(() => {
+    const scope = owner.value;
+    if (!trails.has(scope)) trails.set(scope, trail());
+    return trails.get(scope)!;
+  });
+  const busy = ref(false);
+  let version = 0;
+  function interrupt() { version++; busy.value = false; }
+  watch(owner, interrupt, { flush: "sync" });
+  watch([active, here], ([list, place]) => {
+    if (!busy.value && place) list.observe(place);
+  }, { flush: "post", immediate: true });
+  async function go(index: number, destination?: Place) {
+    const list = active.value, target = destination ?? list.entries[index];
+    if (!target || !destination && index === list.index.value) return;
+    const ticket = ++version;
+    const valid = () => ticket === version && list === active.value;
+    busy.value = true;
+    try {
+      const ok = await restore(target, valid);
+      if (!valid()) return;
+      if (!ok) { unavailable(); return; }
+      if (destination) list.observe(target);
+      else list.index.value = index;
+    } catch { if (valid()) unavailable(); }
+    finally { if (valid()) busy.value = false; }
+  }
+  return { active, go, busy, interrupt };
+}
+
+export type DraftLink = {
+  key: string;
+  place: Place;
+  status?: string;
+  blocked?: boolean;
+  discard?: () => void;
+};

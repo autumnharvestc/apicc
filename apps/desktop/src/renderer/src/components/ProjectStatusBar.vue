@@ -93,6 +93,7 @@ function selectLocation(key: string) {
       <span class="current-value" :class="{ unavailable: locationIssue }">{{ locationName }}</span>
       <DownOutlined class="chevron" />
     </ActionMenu>
+    <slot />
   </footer>
 </template>
 

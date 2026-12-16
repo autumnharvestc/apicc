@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { FileOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import ActionMenu from "./ActionMenu.vue";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { JsonValue } from "@apicc/core";
 import type { TestingStore } from "../stores/testing.js";
@@ -10,7 +10,8 @@ import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
 const props = defineProps<{ testing: TestingStore; refreshingDisk?: boolean }>();
 const { t } = useI18n();
 const confirmDelete = (name: string) => window.confirm(t('editorActions.confirmDelete', { name }));
-const page = ref(0); const format = ref<"json" | "csv">("json"); const content = ref(""); const error = ref(""); const exported = ref<{ format: "json" | "csv"; text: string } | null>(null);
+const page = ref(0); const format = computed({get: () => props.testing.importFormat, set: value => { props.testing.importFormat = value; }});
+const content = computed({get: () => props.testing.importText, set: value => { props.testing.importText = value; }}); const error = ref(""); const exported = ref<{ format: "json" | "csv"; text: string } | null>(null);
 const errorIsTyped = ref(false);
 let actionSequence = 0;
 const manageColumns = ref(false);
@@ -22,12 +23,12 @@ const columns = computed({
 const resourceKey = computed(() => JSON.stringify([props.testing.view?.context.root, props.testing.view?.context.project, dataset.value?.id]));
 const pages = computed(() => Math.max(1, Math.ceil((dataset.value?.rows.length ?? 0) / 100)));
 const rows = computed(() => dataset.value?.rows.slice(page.value * 100, page.value * 100 + 100) ?? []);
-watch(resourceKey, () => { page.value = 0; manageColumns.value = false; content.value = ""; error.value = ""; errorIsTyped.value = false; exported.value = null; }, { immediate: true });
+watch(resourceKey, () => { page.value = 0; manageColumns.value = false; error.value = ""; errorIsTyped.value = false; exported.value = null; }, { immediate: true });
 watch(() => dataset.value?.rows.length, () => { page.value = Math.min(page.value, pages.value - 1); });
 watch(() => props.testing.saveFailure, (failure) => { if (!failure && errorIsTyped.value) { error.value = ""; errorIsTyped.value = false; } });
 watch([format, content], () => props.testing.invalidateImport(), { flush: 'sync' });
 watch(() => [dataset.value, props.testing.invalidCells, props.testing.pendingDatasetColumns], () => props.testing.invalidateImport(), { deep: true, flush: 'sync' });
-onBeforeUnmount(() => props.testing.invalidateImport());
+
 async function attempt(operation: () => unknown | Promise<unknown>) {
   const key = resourceKey.value, request = ++actionSequence;
   try { await operation(); if (request === actionSequence && key === resourceKey.value) { error.value = ""; errorIsTyped.value = false; } }

@@ -10,7 +10,7 @@
 | [工作流格式、编排和执行](workflow.md) | `8f9945e` 至 `a6841ac`，回归补充 `166733b` | 已实施。旧格式不再接收，保留原文件 |
 | [工作流结果与历史报告](workflow-results.md) | `7893856`、`a4a0a75` | 已实施。两张主样板、四张交互状态图、七个场景及后续发现 |
 | [增量验证与 CI 复盘](verification.md) | `c448a9c` 至 `a4a0a75` 中的验证改进 | 已实施。区分历史抽查、未执行项与远端任务 |
-| [导航和未保存项定稿](../../superpowers/specs/2026-12-16-workbench-navigation-design.md) · [四项优先问题与 22 条路径](navigation-review.md) | 审查基线 `a4a0a75` | **待实施**。顶栏历史取代各页面的来源返回按钮 |
+| [导航和未保存项定稿](../../superpowers/specs/2026-12-16-workbench-navigation-design.md) · [四项优先问题与 22 条路径](navigation-review.md) | 审查基线 `a4a0a75`，首批 `55ec557` | [分批实施与复验](navigation-implementation.md)。已接入桌面工作台，按路径区分实测范围与待办 |
 
 ## 怎样使用记录
 

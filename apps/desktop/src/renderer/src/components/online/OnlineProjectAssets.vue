@@ -65,10 +65,8 @@ const testPage = computed(() => pane.value === "cases" ? "api-cases" : pane.valu
 async function changeTestPage(page: TestingPane | "stress") {
   if (page === "scenario" || page === testPage.value) return;
   const owner = position.value;
-  if (pane.value === "stress" && stressPanel.value?.confirmLeave() === false) return;
   if ((pane.value === "datasets" || pane.value === "suites") && !await props.adapter.testing.leave()) return;
   if (owner !== position.value) return;
-  if (pane.value === "stress" && stressPanel.value?.dirtyStressPlanId) stressPanel.value.cancelPlan();
   pane.value = page === "api-cases" ? "cases" : page;
 }
 const selectedApi = computed({ get: () => position.value.onlineCaseApi, set: value => { position.value.onlineCaseApi = value; } });
@@ -77,7 +75,8 @@ const stressShortcut = ref<StressTarget>();
 const stressPanel = ref<InstanceType<typeof OnlineStressPanel>>();
 const assetsPanel = ref<InstanceType<typeof ProjectAssetsPanel>>();
 const stressState = computed(() => ({ dirty: !!stressPanel.value?.dirtyStressPlanId, saving: !!stressPanel.value?.saving }));
-defineExpose({ confirmLeave: () => stressPanel.value?.confirmLeave() ?? true, stressState });
+const recordsHost = ref<InstanceType<typeof OnlineRunRecordsHost>>();
+defineExpose({ stressDraft:computed(() => stressPanel.value?.stressDraft),discardStress:() => stressPanel.value?.cancelPlan(), canReturn:computed(() => !!recordsHost.value?.canReturn), backToNotification: () => recordsHost.value?.backToNotification(), restoreCase, restoreStress: (id:string) => stressPanel.value?.restorePlan(id), confirmLeave: () => stressPanel.value?.confirmLeave() ?? true, stressState });
 function closeAssets() {
   if (hasProjectAssetDrafts(props.adapter.assetDrafts) && !window.confirm(t('testing.discardConfirm'))) return;
   if (assetsPanel.value) assetsPanel.value.discardDrafts(); else props.adapter.discardAssetDrafts();
@@ -152,27 +151,46 @@ function issueText(code: string) {
 }
 const pendingApi = ref("");
 let caseRead = 0;
+async function locateRun(identity: import("@apicc/core").EvidenceIdentity) {
+  if (moduleView.value !== "run" || identity.projectId !== props.adapter.locator().projectId) return;
+  if (identity.locator) return visitWorkflowCase(identity);
+  const { workflowId, nodeId } = identity;
+  const owner = position.value, design = props.adapter.workflowDesign;
+  if (!workflowId || !await design.visit(props.adapter.editorRoot(), { ...props.adapter.locator(), workflowId },
+    () => owner === position.value && moduleView.value === "run", nodeId)) throw new Error(t("wf.report.missing"));
+  if (owner !== position.value || moduleView.value !== "run") return;
+  if (nodeId) { design.selectedNode = nodeId; design.selectedEdge = null; }
+  emit("update:view","wf");
+}
+async function restoreCase(where: ApiLocator, item: { caseId:string; scope:string } | undefined, valid: () => boolean) {
+  if (!valid()) return false;
+  const found = entries.value.find(entry => apiSessionKey("",entry.locator) === apiSessionKey("",where));
+  if (!found) return false;
+  const session = props.adapter.editor.sessions[apiSessionKey(props.adapter.editorRoot(), found.locator)];
+  if (item && !(session?.api ?? found.asset).cases.some(row => row.id === item.caseId && row.scope === item.scope)) return false;
+  const key = JSON.stringify(found.locator);
+  await pickApi(key);
+  if (!valid() || selectedApi.value !== key || JSON.stringify(props.adapter.editor.locator) !== key) return false;
+  if (item) {
+    props.adapter.cases.select(item.caseId,item.scope);
+    position.value.onlineCase = { api:key, caseId:item.caseId, scope:item.scope };
+  }
+  position.value.testReveal++;
+  pane.value = "cases";
+  emit("update:view","test");
+  return true;
+}
 async function visitWorkflowCase(identity:import("@apicc/core").EvidenceIdentity) {
+  const source = moduleView.value;
   const target=identity.locator, owner=contextKey.value;
-  if(!target||moduleView.value!=="wf" || identity.projectId!==props.adapter.locator().projectId)return;
+  if(!target|| (source !== "wf" && source !== "run") || identity.projectId!==props.adapter.locator().projectId)return;
   const found=entries.value.find(row=>row.locator.collectionId===target.collectionId && row.locator.apiId===target.apiId &&
     JSON.stringify(row.locator.folderIds)===JSON.stringify(target.folderIds));
   const session = found && props.adapter.editor.sessions[apiSessionKey(props.adapter.editorRoot(), found.locator)];
   if(!found || !(session?.api ?? found.asset).cases.some(item => item.id === target.caseId && item.scope === target.scope)
     || !findProjectSaveApi(execution.value.latestView?.project ?? execution.value.project!, found.locator)?.cases.some(item => item.id === target.caseId && item.scope === target.scope))
     throw new Error(t("wf.checks.missing"));
-  if(pane.value!=="cases")await changeTestPage("api-cases");
-  if(contextKey.value!==owner || pane.value!=="cases" || moduleView.value!=="wf")return;
-  const key=JSON.stringify(found.locator);
-  await pickApi(key);
-  if(contextKey.value!==owner||selectedApi.value!==key||moduleView.value!=="wf"||JSON.stringify(props.adapter.editor.locator)!==key)return;
-  const selected=props.adapter.editor.api?.cases.find(c=>c.id===target.caseId&&c.scope===target.scope);
-  if(!selected)throw new Error(t("wf.checks.missing"));
-  props.adapter.cases.select(selected.id,selected.scope);
-  position.value.onlineCase={api:key,caseId:selected.id,scope:selected.scope};
-  position.value.testReveal++;
-  emit("update:view","test");
-  return true;
+  return restoreCase(found.locator, target, () => contextKey.value === owner && moduleView.value === source);
 }
 function pickTestingApi(where: ApiLocator) {
   const key = apiSessionKey("", where);
@@ -938,7 +956,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
         </a-modal>
       </template>
     </template>
-        <OnlineRunRecordsHost v-if="runVisited" v-show="moduleView === 'run' && !!execution.project" :active="moduleView === 'run'" v-model:pane="runPane" :dirty-stress-plan-id="stressPanel?.dirtyStressPlanId" :online="online" :adapter="adapter" :ai="ai" :read-only="readOnly" :report-error="reportError" :open-project="openProject" @collaboration="emit('collaboration-result', $event)" @stress-plan="returnToStress" />
+        <OnlineRunRecordsHost ref="recordsHost" @locate="identity => action(() => locateRun(identity))" v-if="runVisited" v-show="moduleView === 'run' && !!execution.project" :active="moduleView === 'run'" v-model:pane="runPane" :dirty-stress-plan-id="stressPanel?.dirtyStressPlanId" :online="online" :adapter="adapter" :ai="ai" :read-only="readOnly" :report-error="reportError" :open-project="openProject" @collaboration="emit('collaboration-result', $event)" @stress-plan="returnToStress" />
   </section>
 </template>
 <style scoped src="../../styles/online-controls.css"></style>

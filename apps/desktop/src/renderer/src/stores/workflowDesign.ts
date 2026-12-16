@@ -19,9 +19,20 @@ function sameLocator(left: WorkflowLocator | null, right: WorkflowLocator): bool
     && left.projectId === right.projectId && left.workflowId === right.workflowId;
 }
 
+function refreshState(receipt: WorkspaceRefreshResult, locator: WorkflowLocator, local: Workflow, snapshot: string, dirty: boolean) {
+  const before = diskProject(receipt.previousWorkspace, locator);
+  const after = diskProject(receipt.workspace, locator);
+  const next = after?.workflows.find(item => item.id === locator.workflowId);
+  const conflict = dirty && (!next || !sameDiskValue(JSON.parse(snapshot), next)
+    || !sameDiskValue(localTestingDependencies(receipt.previousWorkspace, before, locator, local),
+      localTestingDependencies(receipt.workspace, after, locator, local)));
+  return { next, conflict };
+}
+
 export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWorkspaceContext = () => ({ root: "", readOnly: false })) {
   type ParkedWorkflow = {
     locator: WorkflowLocator; workflow: Workflow; snapshot: string;
+    conflict: boolean;
     past: Workflow[]; future: Workflow[]; validationErrors: string[]; warnings: string[];
     node: string | null; edge: string | null; viewport: { x: number; y: number; zoom: number };
   };
@@ -65,7 +76,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       capture(): ParkedWorkflow | null {
         if (!this.locator || !this.workflow) return null;
         return {
-          locator: this.locator, workflow: this.workflow, snapshot: this.snapshot,
+          locator: this.locator, workflow: this.workflow, snapshot: this.snapshot, conflict: !!this.diskConflict,
           past: this.past, future: this.future, validationErrors: this.validationErrors, warnings: this.warnings,
           node: this.selectedNode, edge: this.selectedEdge, viewport: this.viewport,
         };
@@ -110,23 +121,23 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         const dirty = JSON.stringify(saved.workflow) !== saved.snapshot;
         if (workflows && !dirty && !current) { this.positionUnavailable = true; return; }
         this.resume(root, saved);
-        if(workflows) this.reconcileOnline(workflows);
+        if (workflows) this.reconcileOnline(workflows, saved.conflict);
         else {
           const epoch=this.loadEpoch;
           this.saving=true;
           void api.wfGet(copyLocator(saved.locator)).then(detail=>{
-            if(epoch===this.loadEpoch && this.root===root) this.reconcileOnline([detail.workflow]);
+            if(epoch===this.loadEpoch && this.root===root) this.reconcileOnline([detail.workflow], saved.conflict);
           }).catch(()=>{
             if(epoch===this.loadEpoch && this.root===root)this.reconcileOnline([]);
           }).finally(()=>{if(epoch===this.loadEpoch)this.saving=false;});
         }
       },
       // Only a confirmed, applied project may replace the editor baseline. A preview is advisory.
-      reconcileOnline(workflows: readonly Workflow[]) {
+      reconcileOnline(workflows: readonly Workflow[], retainConflict = false) {
         if (!this.locator || !this.workflow || this.root !== getContext().root) return;
         this.onlineConflictSource = null;
         const remote = workflows.find(item => item.id === this.workflowId);
-        if (remote && sameDiskValue(remote, JSON.parse(this.snapshot))) {
+        if (!retainConflict && remote && sameDiskValue(remote, JSON.parse(this.snapshot))) {
           this.diskConflict = null;
           return;
         }
@@ -184,7 +195,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         if (saved) {
           shelves.delete(k);
           this.resume(root, saved);
-          this.reconcileOnline([detail.workflow]);
+          this.reconcileOnline([detail.workflow], saved.conflict);
         } else {
           this.root = root; this.locator = fixed;
           this.workflow = jsonCopy(detail.workflow); this.snapshot = JSON.stringify(this.workflow);
@@ -306,11 +317,23 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       reconcileDiskRefresh(receipt: WorkspaceRefreshResult): void {
         if (getContext().root !== receipt.root) return;
         this.diskEpoch += 1;
+        // A dependency can change while this editor is parked. Only keep the conflict flag.
+        // On reopening, reconcileOnline builds a fresh restore action for the live editor.
+        for (const drafts of [shelves, parked]) {
+          for (const [key, saved] of drafts) {
+            if (saved.conflict || !changed(saved)) continue;
+            const { locator, workflow } = saved;
+            const ownerKey = drafts === parked ? projectSessionKey(receipt.root, locator) : shelfKey(receipt.root, locator);
+            if (key !== ownerKey) continue;
+            if (refreshState(receipt, locator, workflow, saved.snapshot, true).conflict) {
+              drafts.set(key, { ...saved, conflict: true });
+            }
+          }
+        }
         if (this.root !== receipt.root || !this.locator || !this.workflow) return;
         const root = this.root, locator = copyLocator(this.locator);
-        const before = diskProject(receipt.previousWorkspace, locator), after = diskProject(receipt.workspace, locator);
-        const next = after?.workflows.find((item) => item.id === locator.workflowId);
         const local = this.workflow;
+        const { next, conflict } = refreshState(receipt, locator, local, this.snapshot, this.dirty);
         const epoch = this.diskEpoch;
         const restore = () => {
           if (this.root !== root || getContext().root !== root || !sameLocator(this.locator, locator) || this.diskEpoch !== epoch) return;
@@ -322,9 +345,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
           this.validationErrors = [];
           this.warnings = [];
         };
-        if (this.dirty && (this.diskConflict || !next || !sameDiskValue(JSON.parse(this.snapshot), next)
-          || !sameDiskValue(localTestingDependencies(receipt.previousWorkspace, before, locator, local),
-            localTestingDependencies(receipt.workspace, after, locator, local)))) {
+        if (this.dirty && (this.diskConflict || conflict)) {
           this.diskConflict = { reason: next ? "changed" : "deleted", name: local.name, restore };
         } else {
           if (!next) {

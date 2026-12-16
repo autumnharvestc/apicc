@@ -434,6 +434,20 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       checking = { token, promise };
       return promise;
     },
+    caseWritePending(locator: ApiLocator, item: {caseId:string;scope:string}) {
+      const context = store.context;
+      if (!context) return false;
+      // Keep this reactive even when another object's status replaces the current notice.
+      void store.saveFeedback;
+      return [...saveRecords(context).values()].some(record => {
+        if (record.feedback.status !== "saving" && record.feedback.status !== "unknown") return false;
+        const change = record.input.change;
+        return change.kind === "case" && change.target.apiId === locator.apiId &&
+          change.target.collectionId === locator.collectionId && sameProjectSaveValue(change.target.folderIds,locator.folderIds) &&
+          (change.submitted.id === item.caseId && change.submitted.scope === item.scope ||
+            change.deletes.some(row => row.caseId === item.caseId && row.scope === item.scope));
+      });
+    },
     hasUnresolvedAssetWrite(owner: { workspaceId: string; projectId: string; baseUrl?: string; ownerId?: string }, path?: string) {
       if (!owner.baseUrl || !owner.ownerId) return false;
       // A newer notification may replace saveFeedback while an earlier receipt is still missing.

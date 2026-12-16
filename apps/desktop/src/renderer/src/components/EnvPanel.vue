@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import type { KeyValuePair } from "@apicc/core";
 import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
 import { baseUrlPayload, environmentDraftsFor, normalizedVariables, parameterPayload, paramsToRows, recordToRows, variablePayload,
@@ -28,6 +29,7 @@ const props = defineProps<{
 }>();
 const { t } = useI18n();
 
+const position = useWorkbenchPosition();
 const pane = ref("gvars");
 const drafts = computed(() => environmentDraftsFor(props.envs));
 const projectKey = computed(() => props.projectLocator ? projectSessionKey(props.workspace.root, props.projectLocator) : "");
@@ -185,7 +187,7 @@ watch([projectKey, () => props.reviewMissingProject], () => {
   void loadEnvs();
 }, { immediate: true });
 watch([contextReady, () => props.envs.loadedRevision], syncDrafts, { immediate: true });
-watch([contextReady, () => props.envs.selectedEnvId, () => props.envs.loadedRevision], ([ready, id]) => {
+watch([contextReady, () => props.envs.selectedEnvId, () => props.envs.loadedRevision, () => scope.value?.pane], ([ready, id]) => {
   if (!ready || props.reviewMissingProject) return;
   const saved = scope.value?.pane;
   const requested = saved ?? id;
@@ -196,6 +198,11 @@ watch([contextReady, () => props.envs.selectedEnvId, () => props.envs.loadedRevi
   }
 }, { immediate: true });
 
+watch([pane,currentEnvironment,contextReady], () => {
+  if (!contextReady.value) return;
+  position.value.environmentPane = pane.value;
+  position.value.environmentTitle = currentEnvironment.value?.name ?? t("nav." + pane.value);
+}, { immediate: true });
 function selectEnvironment(env: EnvItem) {
   pane.value = env.id;
   if (scope.value) scope.value.pane = env.id;

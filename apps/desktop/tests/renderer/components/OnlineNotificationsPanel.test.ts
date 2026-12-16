@@ -7,6 +7,7 @@ import { ContractWorkspaceSchema } from '@apicc/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import { createOnlineStore } from '../../../src/renderer/src/stores/online.js';
 import { createOnlineProjectAdapter } from '../../../src/renderer/src/stores/onlineProjectAdapter.js';
+import OnlineRunRecordsHost from '../../../src/renderer/src/components/online/OnlineRunRecordsHost.vue';
 import OnlineProjectAssets from '../../../src/renderer/src/components/online/OnlineProjectAssets.vue';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 import type { ApiccApi } from '../../../src/shared/types.js';
@@ -252,7 +253,7 @@ it("opens a cross-project status beyond the recent page and restores the unread 
     expect(f.calls.find(c=>c.operation==='originalJob')).toMatchObject({context:{scope:{projectId:'44'}},jobId:'701',executionId:'702'});
     expect(f.view.get('[data-testid="selected-execution-facts"]').text()).toContain('702');
     expect(f.calls.filter(c=>['run','report','markNotificationRead'].includes(c.operation))).toEqual([]);
-    await f.view.get('[data-testid="return-notification"]').trigger('click'); await flushPromises();
+    await f.view.getComponent(OnlineRunRecordsHost).vm.backToNotification(); await flushPromises();
     expect(f.execution.context?.scope.projectId).toBe('33');
     expect(f.view.get('.notifications article[aria-current=true]').text()).toContain('Other project schedule');
     expect(f.online.schedules.notificationPages).toBe(2);
@@ -269,7 +270,7 @@ it("reads the exact schedule when the notification has no job and leaves its rea
     expect(f.online.schedules.selected).toMatchObject({id:'6',projectId:'33',name:'Linked schedule'});
     expect(f.calls.filter(c=>c.operation==='detail')).toEqual([{operation:'detail',context,id:'6'}]);
     expect(f.calls.filter(c=>['originalJob','report','markNotificationRead','run'].includes(c.operation))).toEqual([]);
-    await f.view.get('[data-testid="return-notification"]').trigger('click'); await flushPromises();
+    await f.view.getComponent(OnlineRunRecordsHost).vm.backToNotification(); await flushPromises();
     expect(f.view.get('.notifications article[aria-current=true]').text()).toContain('站内未读');
   } finally { f.execution.setVisible(false); }
 });

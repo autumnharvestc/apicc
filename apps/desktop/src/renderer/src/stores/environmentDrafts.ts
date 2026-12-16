@@ -170,6 +170,34 @@ export function hasEnvironmentDrafts(store: ReturnType<typeof useEnvsStore>, roo
       || !sameDiskValue(baseUrlPayload(environment.baseUrls), baseUrlPayload(environment.confirmedBaseUrls)));
 }
 
+export function unsavedEnvironments(store: ReturnType<typeof useEnvsStore>, root: string, locator: ProjectLocator) {
+  const draft = environmentDraftsFor(store).get(projectSessionKey(root, locator));
+  const items: Array<{ id:string; name?:string; feedback:SaveFeedback; discard:()=>void }> = [];
+  if (!draft) return items;
+  if (!sameDiskValue(variablePayload(draft.variableRows),normalizedVariables(draft.globals.variables))) {
+    items.push({ id:"gvars", feedback:draft.variableFeedback, discard:() => {
+      draft.variableRows = recordToRows(draft.globals.variables);
+    } });
+  }
+  if (!sameDiskValue(parameterPayload(draft.queryRows),parameterPayload(draft.globals.query)) ||
+      !sameDiskValue(parameterPayload(draft.headerRows),parameterPayload(draft.globals.headers))) {
+    items.push({ id:"gparams", feedback:draft.parameterFeedback, discard:() => {
+      draft.queryRows = paramsToRows(draft.globals.query);
+      draft.headerRows = paramsToRows(draft.globals.headers);
+    } });
+  }
+  for (const [id, env] of draft.environments) {
+    if (!sameDiskValue(variablePayload(env.rows),normalizedVariables(env.confirmedVariables)) ||
+        !sameDiskValue(baseUrlPayload(env.baseUrls),baseUrlPayload(env.confirmedBaseUrls))) {
+      items.push({ id, name:env.name, feedback:env.feedback, discard:() => {
+        env.rows = recordToRows(env.confirmedVariables); env.baseUrls = { ...env.confirmedBaseUrls };
+        env.pendingBaseUrls = false;
+      } });
+    }
+  }
+  return items;
+}
+
 export function evictEnvironmentDrafts(store: ReturnType<typeof useEnvsStore>, root: string, locator: ProjectLocator): void {
   projectDrafts.get(store)?.delete(projectSessionKey(root, locator));
 }

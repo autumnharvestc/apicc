@@ -200,6 +200,33 @@ describe("draft recovery after explicit disk refresh", () => {
     expect(workflow.runHistory).toMatchObject([{ locator: workflowLocator, root, result: previousRun }]);
   });
 
+  it.each(["before", "after"])("keeps a dependency conflict when the workflow was shelved %s refresh", async order => {
+    const before = makeWorkspace();
+    const flow = projectOne(before).workflows[0]!;
+    const target = { ...project, workflowId: flow.id };
+    const workflow = useWorkflowDesignStore({
+      wfGet: async () => ({ workflow: flow, locator: target }),
+      wfSave: vi.fn(),
+    } as unknown as ApiccApi, localContext);
+    await workflow.load(root, target);
+    workflow.update({ ...copy(flow), name: "unsaved" });
+    const after = copy(before);
+    projectOne(after).variables = { ...projectOne(after).variables, region: "changed" };
+    if (order === "before") expect(workflow.shelve()).toBe(true);
+    workflow.reconcileDiskRefresh(receipt(before, after));
+    if (order === "after") {
+      expect(workflow.diskConflict).toBeTruthy();
+      expect(workflow.shelve()).toBe(true);
+    }
+    expect(await workflow.visit(root, target)).toBe(true);
+    expect(workflow.workflow?.name).toBe("unsaved");
+    expect(workflow.diskConflict?.reason).toBe("changed");
+    await expect(workflow.save()).rejects.toThrow("disk-draft-blocked");
+    workflow.diskConflict!.restore!();
+    expect(workflow.workflow?.name).toBe(flow.name);
+    expect(workflow.dirty).toBe(false);
+  });
+
   it("reissues a late workflow read after refresh and confirms status without replacing edits made during the request", async () => {
     const before = makeWorkspace();
     const stale = projectOne(before).workflows[0]!;

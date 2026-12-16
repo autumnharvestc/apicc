@@ -126,6 +126,10 @@ watch([context, () => props.file], ([key, file], previous) => {
   if (previous?.[0] !== key) { closeDetail(); selectedFile.value = ""; rows.value = []; legacyOpen.value = false; baseline.value = ""; query.value = ""; }
   if (file || previous?.[0] !== key) void refresh(file);
 }, { immediate: true });
+watch(() => position.value.recordRestore, () => {
+  if (!position.value.localRecord) { closeDetail(); selectedFile.value = ""; }
+  else void refresh();
+});
 watch([baseline, stress, context], async (_, __, cleanup) => {
   comparison.value = null; let live = true; cleanup(() => { live = false; });
   if (!baseline.value || !stress.value || !selected.value || !trusted.value) return;
@@ -216,7 +220,7 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
         <StressReportView v-if="stress" :report="stress" :ai="trusted ? ai : undefined" :source="source" :report-ref="{kind:'stress',file:selected.file}" :baseline-ref="baseline ? {kind:'stress',file:baseline} : undefined" />
         <section v-if="stress && comparison"><h4>{{ t("stress.workbench.comparison") }}</h4><p>{{ t("stress.workbench.baseline") }} · {{ baseline }}</p><p v-if="!comparison.directlyComparable">{{ t("stress.workbench.notComparable") }}</p><p v-for="code in [...comparison.mismatches,...comparison.notices]" :key="code">{{ code==='environment-definition-not-compared' ? t('stressPresentation.environmentNotice') : te('stressPresentation.coreReasons.'+code) ? t('stressPresentation.coreReasons.'+code) : code }}</p><dl><div v-for="(v,k) in comparison.metrics" :key="k"><dt>{{ t("stressPresentation.metrics."+k) }}</dt><dd>{{ metric(k,v.base) }} → {{ metric(k,v.candidate) }}</dd></div></dl></section>
         <template v-if="runReport">
-          <WfResultDrawer v-if="workflowResult" embedded :open="true" :result="workflowResult" :location="t('onlineExecution.local')"
+          <WfResultDrawer v-if="workflowResult" :project-locator="trusted ? project : null" embedded :open="true" :result="workflowResult" :location="t('onlineExecution.local')"
             :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running"
             @locate="emit('locate-evidence',$event)" />
           <template v-else>

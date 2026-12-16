@@ -132,7 +132,7 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
 
       <template v-else-if="pane === 'scenario'">
         <div v-for="w in visibleScenarios" :key="JSON.stringify(w.locator)" class="scenario-row" :data-testid="`test-scenario-${encodeURIComponent(JSON.stringify(w.locator))}`">
-          <a-tooltip :title="w.name" :trigger="['hover', 'focus']" placement="right">
+          <a-tooltip :title="w.name" :trigger="['hover', 'focus']" placement="topLeft">
             <button type="button" @click="emit('open-workflow', w.locator)" class="scenario-name" :title="w.name"><DeploymentUnitOutlined class="scenario-icon" /><span class="scenario-text">{{ w.name }}</span></button>
           </a-tooltip>
           <a-tooltip :title="t('stress.workbench.title')">

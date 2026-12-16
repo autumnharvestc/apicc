@@ -190,7 +190,11 @@ async function runCase(identity: CaseIdentity) {
 }
 
 // 保存链路收口（任务 8 补课）：拒绝经可选 reportError 转报，不再作为未处理 rejection 静默吞没。
-async function saveCases() {
+function commitDeletions() {
+  const names = props.cases.pendingNames();
+  if (names.length && selected.value && window.confirm(t("nav.applyDeletions", { name:selected.value.name, cases:names.join("、") }))) void saveCases(true);
+}
+async function saveCases(includeDeletions = false) {
   if (props.readOnly || props.refreshingDisk || diskCaseBlocked.value || !selected.value || savingCurrent.value || props.canOperate?.() === false) return;
   if (validationError.value) {
     props.reportError?.(new Error(validationError.value));
@@ -203,7 +207,7 @@ async function saveCases() {
   saveError.value = "";
   diskFailure.value = null;
   try {
-    await props.cases.save();
+    await props.cases.save(includeDeletions);
   } catch (e) {
     // The online collaboration notice describes expected conflicts and unknown results for this draft.
     if (e instanceof Error && e.message === "online-save-feedback") return;
@@ -414,7 +418,11 @@ function removeOp(kind: "pre" | "post", index: number) {
           {{ t("case.remove") }}
         </a-button>
         <span v-if="saveState" class="status-chip" :class="`is-${saveState.tone}`">{{ saveState.text }}</span>
-        <a-button size="small" type="primary" data-testid="case-save" :disabled="readOnly || refreshingDisk || diskCaseBlocked || savingCurrent" @click="saveCases">{{ t("case.save") }}</a-button>
+        <a-button v-if="cases.pendingNames().length" danger size="small" data-testid="case-commit-deletions"
+              :disabled="readOnly || savingCurrent || !selected || diskCaseBlocked" @click="commitDeletions">
+              {{ t("nav.apply", { n: cases.pendingNames().length }) }}
+            </a-button>
+            <a-button size="small" type="primary" data-testid="case-save" :disabled="readOnly || refreshingDisk || diskCaseBlocked || savingCurrent" @click="saveCases()">{{ t("case.save") }}</a-button>
       </div>
 
       <div class="case-layout">
@@ -493,8 +501,12 @@ function removeOp(kind: "pre" | "post", index: number) {
               :disabled="!!runReason" @click="runCase(identityOf(selected))"><PlayCircleOutlined /> {{ t("case.run") }}</a-button>
             <a-button size="small" :data-testid="`case-stress-${selected.id}`" :data-case-id="selected.id"
               :disabled="stressDisabled" @click="selectCase(selected.id, selected.scope); emit('stress', selected.id)"><DashboardOutlined /> {{ t("case.stress") }}</a-button>
+            <a-button v-if="cases.pendingNames().length" danger size="small" data-testid="case-commit-deletions"
+              :disabled="readOnly || savingCurrent || !selected || diskCaseBlocked" @click="commitDeletions">
+              {{ t("nav.apply", { n: cases.pendingNames().length }) }}
+            </a-button>
             <a-button size="small" type="primary" data-testid="case-save" :disabled="readOnly || refreshingDisk || diskCaseBlocked || savingCurrent"
-              @click="saveCases">{{ t("case.save") }}</a-button>
+              @click="saveCases()">{{ t("case.save") }}</a-button>
             <ActionMenu test-id="case-detail-more" :label="t('requestWorkbench.more')"
               :items="[...caseActions(selected).filter(item => item.key === 'edit' || item.key === 'delete'), ...(suggestCases ? [{ key: 'suggest', label: t('ai.suggestBtn'), disabled: readOnly || ai?.suggestLoading }] : [])]"
               @select="onCaseAction($event, selected!)"><EllipsisOutlined /></ActionMenu>

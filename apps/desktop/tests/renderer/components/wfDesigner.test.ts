@@ -520,9 +520,13 @@ describe("WfDesigner 装配", () => {
     await ctx.wrapper.get('[data-testid="wf-onError-workflow"]').setValue(child.id);
     await ctx.wrapper.get('[data-testid="wf-error-mode"]').setValue('recover');
     await ctx.wrapper.get('[data-testid="wf-finally-workflow"]').setValue(child.id);
+    const parent = { ...ctx.design.locator! }, draft = JSON.stringify(ctx.design.workflow), past = ctx.design.past.length;
     await ctx.wrapper.get('[data-testid="wf-reference-open"]').trigger('click');
-    expect(ctx.design.workflow?.name).toBe('v2 controls');
-    await bodyClick('dialog-cancel'); // referenced navigation uses the existing dirty confirmation
+    await vi.waitFor(() => expect(ctx.design.workflowId).toBe(child.id));
+    expect(await ctx.design.visit(ctx.root, parent)).toBe(true);
+    await flushPromises();
+    expect(JSON.stringify(ctx.design.workflow)).toBe(draft);
+    expect(ctx.design.past).toHaveLength(past);
     for (const kind of ['assign', 'delay', 'assert']) {
       await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await ctx.wrapper.get('[data-testid="wf-pick-'+kind+'"]').trigger("click");
@@ -607,7 +611,36 @@ describe("WfDesigner 装配", () => {
     expect(wrapper.find('[data-testid="wf-canvas-empty"]').exists()).toBe(true); // 0 节点
   });
 
-  it("新建表单 → wfCreate + 设计器 load（画布容器渲染）", async () => {
+  it("新建回执迟到时保留用户后来打开的流程、草稿和撤销栈", async () => {
+    const ctx = await mountDesigner();
+    const { wrapper, design, wfList, projectLocator } = ctx;
+    const old = await wfList.create("已有流程", projectLocator);
+    const create = wfList.create.bind(wfList);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const delayed = vi.spyOn(wfList, "create").mockImplementationOnce(async (...args) => {
+      const result = await create(...args);
+      await gate;
+      return result;
+    });
+    await wrapper.get('[data-testid="wf-new-name"]').setValue("新流程");
+    await wrapper.get('[data-testid="wf-new-create"]').trigger("click");
+    await vi.waitFor(() => expect(wfList.items.some(row => row.name === "新流程")).toBe(true));
+    await wrapper.get(`[data-testid="wf-list-item"][data-id="${old.id}"]`).trigger("click");
+    await waitForWorkflowLoad(ctx);
+    design.update({ ...design.workflow!, name: "正在修改" });
+    ctx.clearLastWfGet();
+    release();
+    await delayed.mock.results[0]!.value;
+    await flushPromises();
+    await ctx.getLastWfGet();
+    await flushPromises();
+    expect(design.workflowId).toBe(old.id);
+    expect(design.workflow?.name).toBe("正在修改");
+    expect(design.past).toHaveLength(1);
+  });
+
+  it("新建表单 → wfCreate + 设计器 visit（画布容器渲染）", async () => {
     const ctx = await mountDesigner();
     const { wrapper, design } = ctx;
     ctx.clearLastWfCreate();
@@ -656,8 +689,41 @@ describe("WfDesigner 装配", () => {
     expect(nodeText).toContain(caseName);
     expect(design.runResult).toBeNull();
     await wrapper.get('[data-testid="wf-visit"]').trigger("click");
-    expect(wrapper.emitted("locate-evidence")?.[0]?.[0]).toMatchObject({ locator: { apiId, caseId } });
+    const visit = wrapper.emitted("locate-evidence")![0]!;
+    expect(visit[0]).toMatchObject({ locator: { apiId, caseId } });
+    (visit[3] as (ok: boolean) => void)(false);
+    await nextTick();
+    expect(wrapper.get('[data-testid="wf-panel"] [role="alert"]').text()).toBeTruthy();
+    await wrapper.get('[data-testid="wf-visit"]').trigger("click");
+    await nextTick();
+    expect(wrapper.find('[data-testid="wf-panel"] [role="alert"]').exists()).toBe(false);
     expect(design.dirty).toBe(true);
+  });
+
+  it("从用例后退重挂设计器时，已选择的请求节点可以直接打开", async () => {
+    const ctx = await mountDesigner();
+    await createAndOpenWorkflow(ctx, "导航");
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
+    await flushPromises();
+    await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await ctx.wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
+    await flushPromises();
+    const { design, bindIndex, caseId, wfList, workspace, projectLocator } = ctx;
+    expect(design.workflow!.nodes).toHaveLength(2);
+    const node = design.workflow!.nodes[0]!;
+    design.update(applyNodeUpdate(design.workflow!, node.id, { apiId: [...bindIndex.apiIds][0]!, caseId }));
+    await nextTick();
+    ctx.wrapper.unmount();
+    design.selectedNode = node.id;
+    const { i18n } = createI18nInstance();
+    const restored = mount(WfDesigner, {
+      props: { workflowDesign: design, bindIndex, wfList, workspace, projectLocator, reportError: vi.fn() },
+      global: { plugins: [i18n] },
+    });
+    await flushPromises();
+    expect(restored.find('[data-testid="wf-visit"]').exists()).toBe(true);
+    restored.unmount();
   });
 
   it("选中节点 → 属性面板 label 编辑写回缓冲并置 dirty", async () => {

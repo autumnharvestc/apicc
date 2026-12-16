@@ -206,6 +206,10 @@ it('retains a parked draft after deletion and refuses to delete a newer listed v
   await store.loadPlans();
   const retained = store.unsavedPlans.find(row => row.name === 'Local edit');
   expect(retained).toBeDefined();
+  expect(store.projectDrafts(f.root, f.projectLocator)).toContainEqual(
+    expect.objectContaining({ key: retained!.key, name: 'Local edit', conflict: true }),
+  );
+  expect(store.projectDrafts(f.root + '-other', f.projectLocator)).toEqual([]);
   store.reopenDraft(retained!.key);
   expect(store.planConflict).toBe(true);
   store.copyConflict();

@@ -58,7 +58,9 @@ function choosePlan(id: string) {
   if (saving.value || (id && !plans.value.some(item => item.id === id)) || !confirmLeave()) return;
   pick(id);
 }
+const autoFill = ref("");
 function pick(id: string) {
+  autoFill.value = "";
   pane.value="configuration"; open.value=false;
   position.value.onlineStressPlanId = id;
   selected.value = id;
@@ -93,8 +95,13 @@ function newPlan(shortcut?: StressTarget) {
   const target = shortcut ? targets.value.find(row => targetKey(row.target) === targetKey(shortcut))?.target : targets.value[0]?.target; if (!target) { error.value = t('onlineStressDraft.noTargets'); return; }
   pick('');
   selected.value = crypto.randomUUID();
+  position.value.onlineStressPlanId = selected.value;
   plan.value = StressPlanSchema.parse({ formatVersion: 1, target: clone(target), load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 10 } });
+  if (shortcut) autoFill.value = JSON.stringify(plan.value);
 }
+watch([name, editingInvalid, () => JSON.stringify(plan.value)], () => {
+  if (autoFill.value && (name.value !== "" || editingInvalid.value || JSON.stringify(plan.value) !== autoFill.value)) autoFill.value = "";
+}, { flush: "sync" });
 function target(value: StressTarget) {
   if (!plan.value || props.readOnly || props.execution.running) return;
   if (plan.value.dataPolicy) plan.value.dataPolicy = value.kind === 'case' ? 'vu-round-robin' : 'node-selection';
@@ -114,11 +121,11 @@ const conflict = computed(() => dirty.value && !sameProjectSaveValue(saved.value
 const saveReady = computed(() => writable.value && dirty.value && valid.value && !editingInvalid.value && targetAvailable.value && !!name.value.trim());
 function confirmLeave() {
   if (saving.value) return false;
-  if (!dirty.value) return true;
+  if (!dirty.value || autoFill.value) return true;
   return window.confirm(t("testing.discardConfirm"));
 }
 watch(() => props.shortcut, shortcut => { if (shortcut) newPlan(shortcut); }, { immediate: true });
-const dirtyStressPlanId = computed(() => dirty.value ? selected.value : null);
+const dirtyStressPlanId = computed(() => dirty.value && !autoFill.value ? selected.value : null);
 watch([position, plans, dirty, saving], ([memory, items]) => {
   if (saving.value || !project.value) return;
   const id = memory.onlineStressPlanId;
@@ -132,7 +139,16 @@ function reveal(id: string, runId: string) {
   linkedRecord.value = runId;
   return true;
 }
-defineExpose({ confirmLeave, cancelPlan, reveal, dirtyStressPlanId, saving, displayedError: error });
+function restorePlan(id:string) {
+  if (id === selected.value) return true;
+  if (dirtyStressPlanId.value || saving.value || !plans.value.some(row => row.id === id)) return false;
+  pick(id);
+  return true;
+}
+const stressDraft = computed(() => dirtyStressPlanId.value ? {
+  id:dirtyStressPlanId.value, name:name.value, saving:saving.value, conflict:conflict.value, error:error.value,
+} : null);
+defineExpose({ stressDraft, restorePlan, confirmLeave, cancelPlan, reveal, dirtyStressPlanId, saving, displayedError: error });
 const agent = computed(() => props.execution.location.kind === 'agent' ? props.execution.agents?.agents.find(row => props.execution.location.kind === 'agent' && row.id === props.execution.location.agentId) : undefined);
 const admissionRows=computed(()=>{const configuration=agent.value?.stressConfiguration;if(!configuration||!agent.value)return [];return [
   {label:t('stressPresentation.requestConcurrency'),scope:t('stressPresentation.agent'),value:configuration.agent.maxStressRequestConcurrency,unit:t('stressPresentation.requestUnit'),source:configuration.sources['agent.maxStressRequestConcurrency']},

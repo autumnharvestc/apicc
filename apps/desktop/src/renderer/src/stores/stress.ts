@@ -231,10 +231,25 @@ export function createStressStore(deps: {
         }
         this.denyPlanTarget();
       },
-      hasDraft(root: string, scope: ProjectLocator): boolean {
+      projectDrafts(root: string, scope: ProjectLocator) {
         const wanted = ownerKey(root, scope);
-        return Object.entries(this.planDrafts).some(([key, draft]) => ownerKey(draft.root, draft.scope) === wanted &&
-          (draft.saving || !!draft.incomplete || !!draft.remote || !!draft.deleted || !samePlanValue(key === this.planDraftKey && this.plan ? { name: this.planName, plan: this.plan } : draft, draft.baseline)));
+        return Object.entries(this.planDrafts).flatMap(([key,draft]) => {
+          if (ownerKey(draft.root,draft.scope) !== wanted) return [];
+          const value = key === this.planDraftKey && this.plan ? { name:this.planName,plan:this.plan } : draft;
+          const conflict = !!draft.remote || !!draft.deleted;
+          if (!draft.saving && !draft.incomplete && !conflict && samePlanValue(value,draft.baseline)) return [];
+          return [{ key,name:value.name,saving:draft.saving,conflict }];
+        });
+      },
+      discardDraft(key:string) {
+        const draft = this.planDrafts[key];
+        if (!draft || draft.saving || this.running || this.planSaving || this.planDeleting) return;
+        if (key === this.planDraftKey) { this.discardPlan(); return; }
+        delete this.planDrafts[key];
+        for (const [target,selected] of Object.entries(this.planTargetIndex)) if (selected === key) delete this.planTargetIndex[target];
+      },
+      hasDraft(root: string, scope: ProjectLocator): boolean {
+        return this.projectDrafts(root, scope).length > 0;
       },
       evict(root: string, scope: ProjectLocator, discard = false): boolean {
         const wanted = ownerKey(root, scope);

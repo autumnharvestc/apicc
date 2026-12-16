@@ -56,7 +56,7 @@ describe("cases store", () => {
     expect(api).not.toBe(fresh);
   });
 
-  it("save commits a staged physical-case deletion together with the selected case draft", async () => {
+  it("keeps a staged case deletion pending until it is explicitly submitted", async () => {
     const root = mkdtempSync(join(tmpdir(), "apicc-case-delete-"));
     const { api, fixture, editor, cases } = await seeded(root);
     const removed = editor.api!.cases[0]!;
@@ -64,6 +64,9 @@ describe("cases store", () => {
     cases.select(removed.id, removed.scope);
     expect(cases.removeCase(removed.id, removed.scope)).toBe(true);
     await cases.save();
+    expect((await api.apiGet(fixture.apiLocator)).api.cases).toContainEqual(removed);
+    expect(cases.pendingDeletes[editor.activeKey!]).toHaveLength(1);
+    await cases.save(true);
 
     const fresh = createMemoryApi({ root });
     await fresh.wsOpen(root);
@@ -149,7 +152,7 @@ describe("cases store", () => {
     });
 
     expect(cases.removeCase(referenced.id, referenced.scope)).toBe(true);
-    await expect(cases.save()).rejects.toThrow(/Cannot delete referenced API\/case; workflow callers remain/);
+    await expect(cases.save(true)).rejects.toThrow(/Cannot delete referenced API\/case; workflow callers remain/);
 
     expect(editor.dirty).toBe(true);
     expect((await api.apiGet(fixture.apiLocator)).api.cases).toContainEqual(referenced);

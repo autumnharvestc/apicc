@@ -38,6 +38,7 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
   const store = defineStore("cases", {
     state: () => ({
       selectedCase: null as CaseIdentity | null,
+      savingKeys: [] as string[],
       pendingDeletes: {} as Record<string, PendingCaseDelete[]>,
       pendingRestoreFields: {} as Record<string, PendingCaseFields[]>,
       overrideDrafts: new Map<string, { text: string; error: string }>(),
@@ -211,7 +212,17 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
           if ((JSON.parse(owner) as [string])[0] === key && matches({ caseId, scope })) this.overrideDrafts.delete(entry);
         }
       },
-      async save(): Promise<void> {
+      pendingNames(): string[] {
+        const key = editor.activeKey, session = key && editor.sessions[key];
+        if (!key || !session) return [];
+        const original = (JSON.parse(session.snapshot) as { cases: ApiTestCase[] }).cases;
+        return (this.pendingDeletes[key] ?? []).flatMap(item => {
+          if (item.kind !== "explicit" || item.generation !== session.generation) return [];
+          const row = original.find(c => c.id === item.caseId && c.scope === item.scope);
+          return row ? [row.name + " (" + row.scope + ")"] : [];
+        });
+      },
+      async save(includeDeletions = false): Promise<void> {
         const selectedIdentity = this.selectedCase ?? (editor.api?.cases[0] ? { caseId: editor.api.cases[0]!.id, scope: editor.api.cases[0]!.scope } : null);
         const identity = selectedIdentity ? { ...selectedIdentity } : null;
         if (!identity) return;
@@ -220,7 +231,7 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
         const pending = sessionKey && session
           ? reconcilePendingDeletes(this.pendingDeletes, sessionKey, session.generation, session.snapshot)
           : [];
-        const submitted = pending.filter((item) => (item.kind === "explicit" && !session?.diskConflicts?.[caseUnit(item)])
+        const submitted = pending.filter((item) => (includeDeletions && item.kind === "explicit" && !session?.diskConflicts?.[caseUnit(item)])
           || (item.kind === "scope-migration" && item.caseId === identity.caseId && item.replacementScope === identity.scope));
         const deletedCases = submitted.map(({ caseId, scope }) => ({ caseId, scope }));
         const selected = editor.api?.cases.find((testCase) => testCase.id === identity.caseId && testCase.scope === identity.scope);
@@ -246,7 +257,10 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
               return current.map((field) => ({ ...field }));
             })
           : [];
-        await editor.saveCaseDraft(identity, deletedCases, pendingFields);
+        if (!sessionKey || this.savingKeys.includes(sessionKey)) return;
+        this.savingKeys.push(sessionKey);
+        try { await editor.saveCaseDraft(identity, deletedCases, pendingFields); }
+        finally { this.savingKeys = this.savingKeys.filter(k => k !== sessionKey); }
         if (sessionKey && (editor.sessions[sessionKey]?.generation !== generation || editor.sessions[sessionKey]?.diskEpoch !== diskEpoch)) return;
         if (sessionKey) {
           // An application during the await replaces its record, even within the same generation.

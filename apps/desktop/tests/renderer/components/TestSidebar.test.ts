@@ -36,5 +36,12 @@ it.each(['zh-CN', 'en'] as const)('P3g clears only navigation search and restore
   await wrapper.get('button[data-testid="test-search-clear"]').trigger('click');
   await flushPromises();
   expect(wrapper.get('.scenario-name').attributes('title')).toBe('Scenario long name');
+  const locator = { ...project.locator, workflowId: 'long' };
+  await wrapper.get('.scenario-name').trigger('focus');
+  await wrapper.get('[data-testid^="test-scenario-run-"]').trigger('click');
+  expect(wrapper.emitted('run-workflow')).toEqual([[locator]]);
   expect(wrapper.emitted('open-workflow')).toBeUndefined();
+  await wrapper.get('.scenario-name').trigger('click');
+  expect(wrapper.emitted('open-workflow')).toEqual([[locator]]);
+  expect(wrapper.emitted('run-workflow')).toHaveLength(1);
 });

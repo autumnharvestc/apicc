@@ -6,6 +6,10 @@
 // 与搜索）→ 内容区」；接口模块（api）内含子视图页签（调试/设计/用例），调试子视图
 // 保持 main-split 上下结构（editor-pane / 可拖拽分割条 / viewer-pane）。
 import { ref, shallowRef, shallowReactive, reactive, computed, provide, watch, onMounted, onBeforeUnmount, nextTick, type ComponentPublicInstance } from "vue";
+import WorkbenchNavigation from "./components/WorkbenchNavigation.vue";
+import WorkbenchDrafts from "./components/WorkbenchDrafts.vue";
+import { placeKey, useNavigation, type Place, type DraftLink } from "./stores/navigation.js";
+import { clearReports, reportAvailable, reportForWorkflow } from "./stores/navigationReports.js";
 import { newWorkbenchPosition, workbenchPositionKey } from "./stores/workbenchPosition.js";
 import { EllipsisOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
@@ -80,7 +84,7 @@ import { hasOnlineEditorDrafts } from './stores/assetDrafts.js';
 import DebugHistory from "./components/DebugHistory.vue";
 import CasePanel from "./components/CasePanel.vue";
 import EnvPanel from "./components/EnvPanel.vue";
-import { evictEnvironmentDrafts, hasEnvironmentDrafts, reconcileEnvironmentDrafts } from "./stores/environmentDrafts.js";
+import { environmentDraftsFor, unsavedEnvironments, evictEnvironmentDrafts, hasEnvironmentDrafts, reconcileEnvironmentDrafts } from "./stores/environmentDrafts.js";
 import RunView from "./components/RunView.vue";
 import ImportWizard from "./components/ImportWizard.vue";
 import DesignPanel from "./components/DesignPanel.vue";
@@ -307,6 +311,7 @@ const plugins = createPluginsStore({ api: apicc });
 // 钩子 = lastApi 记忆按活跃签项目过滤恢复（restoreLastApiForTab，编排第③步 editor 上下文）；
 // 项目之间暂存各自的编辑位置，关闭时统一确认并驱逐草稿。
 const testing = createTestingStore(localApi, {
+  retainDrafts: true,
   confirmDiscard: () => window.confirm(t('testing.discardConfirm')),
   getActive: () => !isHome.value && !onlineMode.value && selectedProjectContext.value ? { root: selectedProjectContext.value.root, project: selectedProjectContext.value.locator, readOnly: localContext().readOnly } : null,
 });
@@ -1243,7 +1248,7 @@ async function onAiSuggest(trigger: HTMLElement) {
  * file → 只读原文；其余仅记录选中，裁定 B）；本地模式保持原行为——接口节点加载进编辑器
  * （不强制切模块：创建接口的 select 事件同样走此通道，保持所在模块不被踹走，
  * 行为与 M8 前对等；工作流节点除外——加载进工作流设计器并切到工作流模块，先例保留），
- * 缓冲 dirty 时先经确认对话框放行（审查 I1 修复），确认丢弃后才载入目标流，
+ * 工作流按完整身份保留编辑状态，成功打开新目标后再切换，
  * 不再静默覆盖未保存编辑。其余节点仅记录选中态。
  */
 async function onSelect(node: TreeNodeDTO | NodeCreatedDTO) {
@@ -1272,7 +1277,7 @@ async function onSelect(node: TreeNodeDTO | NodeCreatedDTO) {
 }
 let evidenceNavigation = 0;
 async function locateWorkflowEvidence(identity: import('@apicc/core').EvidenceIdentity, project: ProjectLocator, root: string, done?: (ok:boolean)=>void) {
-  if (workspace.root !== root || !selectedProjectLocator.value || !sameProjectLocator(selectedProjectLocator.value, project)) { reportError(new Error('运行证据不属于当前工作区/项目')); return; }
+  if (workspace.root !== root || !selectedProjectLocator.value || !sameProjectLocator(selectedProjectLocator.value, project)) { done?.(false); reportError(new Error('运行证据不属于当前工作区/项目')); return; }
   // A real case locator takes precedence over workflowId; use the existing dirty-aware case navigation.
   const ok = await locateExecutionEvidence({ ...identity, workflowId: undefined });
   done?.(ok===true);
@@ -1280,7 +1285,20 @@ async function locateWorkflowEvidence(identity: import('@apicc/core').EvidenceId
 async function locateExecutionEvidence(identity: import("@apicc/core").EvidenceIdentity) {
   const project = selectedProjectLocator.value;
   if (!project || project.projectId !== identity.projectId) { reportError(new Error("历史证据不属于当前项目")); return; }
-  if (identity.workflowId) { await requestWorkflowNavigation({ ...project, workflowId: identity.workflowId }, workspace.root); return; }
+  if (identity.workflowId && identity.nodeId && !identity.locator) {
+    const page = position.value, source = view.value;
+    const valid = () => page === position.value && source === view.value;
+    try {
+      if (!await workflowDesign.visit(workspace.root,{ ...project, workflowId:identity.workflowId },valid,identity.nodeId)) {
+        if (valid()) reportError(t("wf.report.missing"));
+        return;
+      }
+      if (!valid()) return;
+      workflowDesign.selectedNode = identity.nodeId; workflowDesign.selectedEdge = null; view.value = "wf";
+      return true;
+    } catch (e) { if (valid()) reportError(e); return; }
+  }
+  if (identity.workflowId && !identity.locator) { await requestWorkflowNavigation({ ...project, workflowId: identity.workflowId }, workspace.root); return; }
   if (!identity.locator) { reportError(new Error("旧记录未采集精确定位")); return; }
   const root = workspace.root;
   const token = ++evidenceNavigation;
@@ -1327,10 +1345,7 @@ async function locateExecutionEvidence(identity: import("@apicc/core").EvidenceI
   } catch (error) { reportError(error); }
 }
 
-// —— 工作流切换按完整 locator 捕获，确认等待期间不重新读取活动选中目标 ——
-const wfSwitchConfirmOpen = ref(false);
-let pendingSwitchLocator: { root: string; locator: WorkflowLocator } | null = null;
-
+// Reuse a live editing session for tree, report and scenario navigation.
 async function visitWorkflow(locator: WorkflowLocator) {
   const page = position.value, from = view.value;
   const valid = () => page === position.value && from === view.value && !isHome.value;
@@ -1340,42 +1355,7 @@ async function visitWorkflow(locator: WorkflowLocator) {
 }
 
 async function requestWorkflowNavigation(locator: WorkflowLocator, root: string) {
-  const captured = { workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId, workflowId: locator.workflowId };
-  if (workspace.root !== root) return;
-  const current = workflowDesign.locator;
-  // Locating the already-open workflow reveals its live buffer, never reloads a dirty draft.
-  if (workflowDesign.root === root && current && current.workspaceId === captured.workspaceId && current.groupId === captured.groupId
-    && current.projectId === captured.projectId && current.workflowId === captured.workflowId) { view.value = "wf"; return; }
-  if (workflowDesign.dirty) { pendingSwitchLocator = { root, locator: captured }; wfSwitchConfirmOpen.value = true; return; }
-  await openWorkflowInDesigner(captured, root);
-}
-
-async function openWorkflowInDesigner(locator: WorkflowLocator, root = workspace.root) {
-  if (workspace.root !== root) return;
-  view.value = "wf";
-  try {
-    await workflowDesign.load(root, { ...locator });
-  } catch (e) {
-    reportError(e);
-  }
-}
-
-function onWfSwitchConfirm() {
-  const target = pendingSwitchLocator;
-  pendingSwitchLocator = null;
-  wfSwitchConfirmOpen.value = false;
-  if (target && workspace.root === target.root) void openWorkflowInDesigner(target.locator, target.root);
-}
-
-function onWfSwitchCancel() {
-  pendingSwitchLocator = null;
-  wfSwitchConfirmOpen.value = false;
-  const locator = workflowDesign.locator;
-  if (locator && workflowDesign.root === workspace.root) {
-    const key = localTreeNodeKey({ source: "local", kind: "workflow", locator });
-    const node = findLocalNodeByKey(key);
-    if (node?.kind === "workflow") selectDirectoryNode(node);
-  }
+  if (root === workspace.root) await visitWorkflow(locator);
 }
 
 // M2-C 跟进：树摘要/wfList/设计器三方同步协议 + dirty 确认（侧树切换的确认放行已随
@@ -2281,6 +2261,7 @@ function onTestPickApi(locator: ApiLocator) {
 }
 
 function selectModule(next: SwitchView) {
+  navigation.interrupt();
   view.value = next;
   const context = selectedProjectContext.value;
   if (!context || onlineMode.value) return;
@@ -2733,13 +2714,325 @@ function onGlobalKeydown(event: KeyboardEvent) {
 onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
 onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
 
+
+// Project-local navigation. Only the identity of an editor travels through the history.
+watch(() => [online.execution.historyRestriction,online.execution.projectAccessLost] as const, ([restriction, lost]) => {
+  if (!restriction && !lost) return;
+  // An access downgrade must also evict resident views for inactive online tabs.
+  for (const { position: page, owner } of positions.values()) {
+    if (owner.includes("://")) clearReports(page);
+  }
+}, { flush:"sync" });
+const currentDesign = computed(() => onlineMode.value ? onlineProjectAdapter.workflowDesign : workflowDesign);
+const currentTesting = computed(() => onlineMode.value ? onlineProjectAdapter.testing : testing);
+const currentEditor = computed(() => onlineMode.value ? onlineProjectAdapter.editor : editor);
+const currentCases = computed(() => onlineMode.value ? onlineProjectAdapter.cases : cases);
+const navContext = computed(() => onlineMode.value ? online.execution.project && online.execution.context
+  ? { root: onlineProjectAdapter.editorRoot(), project: onlineProjectAdapter.locator() } : null
+  : selectedProjectLocator.value ? { root: workspace.root, project: selectedProjectLocator.value } : null);
+function casePlace(locator: ApiLocator, item?: { caseId: string; scope: string }): Place {
+  const ctx = navContext.value!;
+  const api = currentEditor.value.sessions[apiSessionKey(ctx.root,locator)]?.api;
+  const name = item && api?.cases.find(c => c.id === item.caseId && c.scope === item.scope)?.name;
+  return { view: "test", pane: "api-cases", title: [api?.contract.metadata.name || t("nav.cases"), name].filter(Boolean).join(" · "),
+    locator, item, search: position.value.testSearch };
+}
+const currentPlace = computed<Place | null>(() => {
+  const p = position.value, ctx = navContext.value, onlineHere = onlineMode.value;
+  if (isHome.value || !ctx || projectTransitionPending.value) return null;
+  const view = p.view, title = t("nav." + view);
+  const design = currentDesign.value, tests = currentTesting.value;
+  switch (view) {
+    case "wf": {
+      if (!design.locator || !design.workflow) return { view, title };
+      if (design.root !== ctx.root || !sameProjectLocator(ctx.project,design.locator)) return null;
+      const report = p.workflowReport || undefined;
+      if (report && !reportForWorkflow(p,report,design.locator.workflowId)) return null;
+      return { view, id: design.locator.workflowId, title: (report ? t("nav.result") + " · " : "") + design.workflow.name,
+        node: design.selectedNode, edge: design.selectedEdge, viewport: { ...design.viewport }, report, jumped:p.reportJump };
+    }
+    case "api": {
+      const tab = requestTabs.tabs[p.apiRequestId];
+      const id = onlineHere ? p.apiPath : tab?.tabId;
+      const api = onlineHere ? findOnlineDirectoryNode(onlineDirectoryRoot.value, n => n.kind === "api" && n.id === id)?.label :
+        tab?.source.kind === "asset" ? editor.sessions[apiSessionKey(ctx.root, tab.source.locator)]?.api.contract.metadata.name : tab ? t("nav.request") : "";
+      return { view, title: api || title, id: id || undefined, apiSubView: p.apiSubView, section: p.requestSection };
+    }
+    case "test": {
+      const pane = onlineHere ? p.onlineTestPane === "cases" ? "api-cases" : p.onlineTestPane : p.localStressOpen ? "stress" : moduleMemory.test.pane;
+      if (pane === "api-cases") {
+        const loc = onlineHere ? p.onlineCaseApi && JSON.parse(p.onlineCaseApi) as ApiLocator : testApiTarget.value;
+        if (loc && sameProjectLocator(loc,ctx.project)) {
+          if (currentEditor.value.activeKey !== apiSessionKey(ctx.root,loc)) return null;
+          const current = currentEditor.value;
+          const tab = !onlineHere && current.activeKey ? debug.requestTabForSession(current.activeKey) : null;
+          const selection = tab ? debug.requestTabState(tab).selectedCase : currentCases.value.selectedCase;
+          const rows = current.api?.cases;
+          const row = rows?.find(c => c.id === selection?.caseId && c.scope === selection.scope) ?? rows?.[0];
+          return casePlace(loc,row && { caseId:row.id,scope:row.scope });
+        }
+      }
+      const asset = pane === "datasets" ? tests.dataset : pane === "suites" ? tests.suite : null;
+      const id = pane === "stress" ? onlineHere ? p.onlineStressPlanId : p.localStressDraft : asset?.id;
+      return { view, pane, title: asset?.name || t("nav." + pane), id: id || undefined, search:p.testSearch };
+    }
+    case "envs": return { view, title: p.environmentTitle || t("nav.gvars"), id: p.environmentPane || "gvars" };
+    case "run": {
+      const { localRecord, onlineRecord, launchTarget, launchSearch, recordScrollTop, scheduleId, scheduleSearch, scheduleFilter,
+        scheduleListScroll, scheduleDetailScroll, notification, runPane: pane } = p;
+      const id = pane === "records" ? JSON.stringify(onlineHere ? onlineRecord : localRecord)
+        : pane === "notifications" ? notification?.eventId : pane === "schedules" ? scheduleId : launchTarget?.id;
+      return { view, pane, id, title: t("nav." + pane), run: { localRecord, onlineRecord, launchTarget, launchSearch, recordScrollTop,
+        scheduleId, scheduleSearch, scheduleFilter, scheduleListScroll, scheduleDetailScroll, notification } };
+    }
+  }
+});
+async function restorePlace(target: Place, valid: () => boolean) {
+  const ctx = navContext.value, p = position.value;
+  if (!ctx || !valid() || projectTransitionPending.value) return false;
+  const { view: dest, pane, id } = target;
+  if (dest === "wf") {
+    p.reportJump = false;
+    const design = currentDesign.value;
+    if (target.report && !reportAvailable(p, target.report)) return false;
+    if (id) {
+      if (!await design.visit(ctx.root, { ...ctx.project, workflowId: id }, valid, target.node ?? undefined) || !valid()) return false;
+      design.selectedNode = target.node ?? null;
+      design.selectedEdge = target.edge ?? null;
+      if (target.viewport) design.viewport = { ...target.viewport };
+    } else if (!design.shelve()) return false;
+    p.workflowReport = target.report ?? "";
+    view.value = dest;
+  } else if (dest === "api") {
+    if (onlineMode.value && id) {
+      const node = findOnlineDirectoryNode(onlineDirectoryRoot.value, n => n.kind === "api" && n.id === id);
+      if (!node || node.kind !== "api") return false;
+      await onSelect(node);
+      if (!valid() || position.value.apiPath !== id) return false;
+    } else if (id) {
+      const tab = requestTabs.tabs[id];
+      if (!tab || ctx.root !== tab.root || !sameProjectLocator(ctx.project,tab.project)) return false;
+      await activateRequestTab(id, false, valid);
+      if (!valid() || requestTabs.activeId !== id) return false;
+      p.apiRequestId = id;
+    }
+    view.value = dest;
+    p.apiSubView = target.apiSubView ?? "debug";
+    p.requestSection = target.section ?? "params";
+  } else if (dest === "test") {
+    if (target.locator && !target.item) {
+      if (!sameProjectLocator(ctx.project,target.locator)) return false;
+      if (onlineMode.value) {
+        if (!await onlineAssetsView.value?.restoreCase(target.locator,undefined,valid)) return false;
+      } else {
+        if (!findLocalNodeByKey(localTreeNodeKey({source:"local",kind:"api",locator:target.locator}))) return false;
+        await loadApiIntoEditor(target.locator,valid);
+        if (!valid()) return false;
+        moduleMemory.test.apiLocator = target.locator;
+        moduleMemory.test.pane = "api-cases"; moduleMemory.touch(); p.localStressOpen = false;
+        view.value = "test";
+      }
+    } else if (target.locator && target.item) {
+      if (!sameProjectLocator(ctx.project,target.locator)) return false;
+      if (onlineMode.value) {
+        if (!await onlineAssetsView.value?.restoreCase(target.locator, target.item, valid)) return false;
+      } else {
+        const { collectionId, apiId, folderIds } = target.locator;
+        if (!await locateExecutionEvidence({ projectId:ctx.project.projectId, definitionRevision:"", locator:{ collectionId, apiId, folderIds, ...target.item } })) return false;
+      }
+    } else {
+      if ((pane === "suites" || pane === "datasets") && id && !await currentTesting.value.select(pane === "suites" ? "suite" : "dataset", id)) return false;
+      if (!valid()) return false;
+      if (onlineMode.value) {
+        if (pane === "scenario") return false;
+        if (pane === "stress" && id && id !== p.onlineStressPlanId && !onlineAssetsView.value?.restoreStress(id)) return false;
+        p.onlineTestPane = pane === "stress" || pane === "datasets" || pane === "suites" ? pane : "cases";
+      } else {
+        p.localStressOpen = pane === "stress";
+        if (pane === "stress") {
+          p.localStressDraft = id ?? "";
+          if (id && stress.value.planDrafts[id]) stress.value.selectPlanDraft(id);
+        }
+        else { moduleMemory.test.pane = pane === "suites" || pane === "datasets" || pane === "scenario" ? pane : "api-cases"; moduleMemory.touch(); }
+      }
+      view.value = dest;
+    }
+    p.testSearch = target.search ?? "";
+  } else if (dest === "run" && target.run) {
+    if (onlineMode.value && pane === "notifications" && onlineAssetsView.value?.canReturn &&
+        target.run.notification?.eventId === online.schedules.returnTo?.position.eventId) {
+      await onlineAssetsView.value.backToNotification();
+      return valid() && p.runPane === "notifications";
+    }
+    if (onlineMode.value) {
+      online.schedules.navigationIntent++;
+      online.schedules.returnTo = null; online.schedules.paneRequest = null;
+      if (pane === "notifications") online.schedules.restorePosition = target.run.notification;
+    }
+    Object.assign(p, JSON.parse(JSON.stringify(target.run)));
+    p.recordListOnly = !p.onlineRecord; p.revealingRecord = false;
+    p.runPane = pane === "schedules" || pane === "notifications" || pane === "records" ? pane : "launch";
+    if (view.value === "run" && pane === "records") p.recordRestore++;
+    view.value = dest;
+  } else {
+    if (id) {
+      const store = onlineMode.value ? onlineProjectAdapter.envs : envs;
+      const draft = environmentDraftsFor(store).get(projectSessionKey(ctx.root, ctx.project));
+      if (!draft || (id !== "gvars" && id !== "gparams" && !draft.environments.has(id))) return false;
+      draft.pane = id;
+      p.environmentPane = id;
+    }
+    view.value = dest;
+  }
+  await nextTick();
+  return valid() && dest === view.value;
+}
+const navigation = useNavigation(position, currentPlace, restorePlace, () => reportError(t("workbenchPosition.unavailable")));
+const travel = navigation.active;
+// Explicit cross-project notification jumps carry one checked origin. Ordinary tab changes never join trails.
+const originIndex = computed(() => {
+  if (!onlineMode.value || view.value !== "run" || !onlineAssetsView.value?.canReturn) return -1;
+  const source = online.schedules.returnTo;
+  if (!source || position.value.runPane === "notifications") return -1;
+  if (source.context.scope.projectId === online.execution.context?.scope.projectId) return -1;
+  return Math.max(0, travel.value.index.value);
+});
+const navEntries = computed(() => {
+  if (originIndex.value < 0) return travel.value.entries;
+  const items = travel.value.entries.slice();
+  items.splice(originIndex.value,0,{view:"run",pane:"notifications",title:t("nav.notifications")});
+  return items;
+});
+function historyGo(index:number) {
+  const origin = originIndex.value;
+  if (origin >= 0 && index === origin) return onlineAssetsView.value?.backToNotification();
+  return navigation.go(origin >= 0 && index > origin ? index - 1 : index);
+}
+
+// The tray is a projection of the live stores. It never owns a second copy of the edits.
+const unsaved = computed<DraftLink[]>(() => {
+  const ctx = navContext.value;
+  if (!ctx || isHome.value) return [];
+  const { project, root } = ctx, result: DraftLink[] = [];
+  const design = currentDesign.value;
+  const status = (saving: boolean, conflict: unknown, failure?: unknown) =>
+    saving ? t("nav.saving") : conflict ? t("nav.conflict") : failure ? t("nav.failure") : undefined;
+  if (design.dirty && design.workflow && design.locator && design.root === root && sameProjectLocator(project,design.locator)) {
+    const id = design.locator.workflowId;
+    result.push({ key:"wf:"+id, place:{ view:"wf", title:design.workflow.name, id, node: design.selectedNode, viewport:design.viewport },
+      status:status(design.saving,design.diskConflict), blocked:design.saving || !!design.diskConflict,
+      discard: () => {
+        if (design.workflowId !== id || design.saving || design.diskConflict) return;
+        design.workflow = JSON.parse(design.snapshot);
+        design.past = []; design.future = []; design.validationErrors = []; design.warnings = [];
+        if (!design.workflow?.nodes.some(node => node.id === design.selectedNode)) design.selectedNode = null;
+        if (!design.workflow?.edges.some(edge => edge.id === design.selectedEdge)) design.selectedEdge = null;
+      } });
+  }
+  for (const saved of design.shelved(root, project)) {
+    const id = saved.locator.workflowId;
+    result.push({ key:"wf:"+id, place:{ view:"wf", title:saved.workflow.name, id, node:saved.node, viewport:saved.viewport },
+      blocked: saved.conflict, status: status(false, saved.conflict),
+      discard: () => design.discardShelved(root, saved.locator) });
+  }
+  const environmentStore = onlineMode.value ? onlineProjectAdapter.envs : envs;
+  for (const row of unsavedEnvironments(environmentStore,root,project)) {
+    const { pending, conflict, error } = row.feedback;
+    result.push({ key:"env:"+row.id, place:{ view:"envs", id:row.id, title:row.name ?? t("nav."+row.id) },
+      blocked:pending || !!conflict, status:status(pending,conflict,error), discard:() => {
+        row.discard(); row.feedback.saved = false; row.feedback.error = null; row.feedback.failure = undefined;
+      } });
+  }
+  if (onlineMode.value) {
+    const selected = onlineAssetsView.value?.stressDraft;
+    if (selected) result.push({key:"stress:"+selected.id,
+      place:{view:"test", pane:"stress", id:selected.id, title:selected.name || t("nav.stress")},
+      status:status(selected.saving,selected.conflict,selected.error), blocked:selected.saving || selected.conflict || online.execution.running,
+      discard:() => onlineAssetsView.value?.discardStress() });
+  } else {
+    for (const draft of stress.value.projectDrafts(root, project)) {
+      const store = stress.value;
+      result.push({ key:"stress:"+draft.key, place:{ view:"test", pane:"stress", id:draft.key,title:draft.name || t("nav.stress") },
+        blocked:draft.saving || store.running || store.planSaving || store.planDeleting || draft.conflict,
+        status:status(draft.saving,draft.conflict), discard:() => store.discardDraft(draft.key) });
+    }
+  }
+  const tests = currentTesting.value, asset = tests.dataset ?? tests.suite;
+  if (tests.current && asset && tests.dirty) {
+    const pane = tests.dataset ? "datasets" : "suites";
+    result.push({ key:pane+":"+asset.id, place:{ view:"test", pane, id:asset.id, title:asset.name || t("nav."+pane) },
+      status:status(tests.busy, tests.diskConflict, tests.saveFailure), blocked:tests.busy || !!tests.diskConflict, discard:() => tests.discard() });
+  }
+  if (tests.current) for (const other of tests.otherDrafts()) {
+    const pane = other.kind === "dataset" ? "datasets" : "suites";
+    result.push({ key:pane+":"+other.asset.id, place:{ view:"test", pane, id:other.asset.id, title:other.asset.name || t("nav."+pane) },
+      discard:() => tests.discardDraft(other.key) });
+  }
+  const edit = currentEditor.value, group = currentCases.value;
+  for (const [key, session] of Object.entries(edit.sessions)) {
+    if (session.root !== root || !sameProjectLocator(project,session.locator)) continue;
+    const base = JSON.parse(session.snapshot) as typeof session.api;
+    const live = session.api.cases, pending = group.pendingDeletes[key] ?? [];
+    const units = group.diskDraftUnits(key, session.generation);
+    for (const row of [...live, ...base.cases.filter(old => !live.some(c => c.id === old.id && c.scope === old.scope))]) {
+      const identity = { caseId: row.id, scope:row.scope };
+      const unit = caseUnit(identity);
+      const moves = pending.filter(item => item.kind === "scope-migration" && item.caseId === row.id && item.generation === session.generation);
+      if (moves.some(move => move.scope === row.scope)) continue;
+      const migration = moves.find(move => move.replacementScope === row.scope);
+      const original = base.cases.find(old => old.id === row.id && old.scope === (migration?.scope ?? row.scope));
+      const removed = !live.includes(row);
+      if (!removed && !units.includes(unit) && JSON.stringify(original) === JSON.stringify(row)) continue;
+      const link = casePlace(session.locator, removed && live[0] ? {caseId:live[0].id,scope:live[0].scope} : identity);
+      const unresolved = onlineMode.value && online.execution.caseWritePending(session.locator, identity);
+      const blocked = !!session.diskConflicts?.[unit] || group.savingKeys.includes(key) || unresolved;
+      result.push({ key: JSON.stringify([key,unit]), place: { ...link, title:session.api.contract.metadata.name + " · " + row.name },
+        status: unresolved ? t("nav.unconfirmed") : status(group.savingKeys.includes(key),session.diskConflicts?.[unit]) ?? (removed ? t("nav.removed") : undefined),
+        blocked, discard: () => {
+          const i = live.findIndex(c => c.id === row.id && c.scope === row.scope);
+          if (original) {
+            const restored = JSON.parse(JSON.stringify(original));
+            if (i < 0) live.splice(base.cases.indexOf(original),0,restored);
+            else live.splice(i,1,restored);
+          } else if (i >= 0) live.splice(i,1);
+          group.resolveDiskDraft(key,unit);
+          if (migration) group.resolveDiskDraft(key,caseUnit(migration));
+          if (edit.activeKey === key && group.selectedCase && caseUnit(group.selectedCase) === unit) {
+            const next = original ?? live[0];
+            group.selectedCase = next ? { caseId:next.id,scope:next.scope } : null;
+          }
+        } });
+    }
+    if (JSON.stringify({ ...session.api,cases:[] }) !== JSON.stringify({ ...base,cases:[] })) {
+      const tab = Object.values(requestTabs.tabs).find(tab => tab.root === root && tab.source.kind === "asset" && apiSessionKey(root,tab.source.locator) === key);
+      if (tab) result.push({ key, place:{ view:"api", id:tab.tabId, title:session.api.contract.metadata.name }, status:status(false,session.diskConflicts?.asset) });
+    }
+  }
+  for (const free of Object.values(edit.freeSessions)) {
+    if (free.root === root && sameProjectLocator(free.project,project) && hasLocalEditorDrafts(free))
+      result.push({ key:free.tabId, place:{view:"api",id:free.tabId,title:t("nav.request")} });
+  }
+  return result;
+});
+function dirtyPlace(place:Place) { return unsaved.value.some(item => placeKey(item.place) === placeKey(place)); }
+function discardItem(item:DraftLink) {
+  const current = unsaved.value.find(entry => entry.key === item.key);
+  if (!current || current.blocked || current.place.title !== item.place.title) return;
+  current.discard?.();
+}
+watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, { flush:"post" });
 </script>
 
 <template>
   <!-- autoInsertSpaceInButton=false：两个汉字的按钮不再被 antd 插空格（「登录」而不是「登 录」），与密集型工具的排版一致 -->
   <ConfigProvider :locale="antdLocale" :theme="antdThemeConfig" :auto-insert-space-in-button="false">
     <a-layout class="app" data-testid="app-root">
-      <TopBar :workspace="workspace" :api="apicc" :online="online" :plugins="plugins" :tabs="tabs" :ai="ai" :report-error="reportError" @open-palette="openPalette" />
+      <TopBar :workspace="workspace" :api="apicc" :online="online" :plugins="plugins" :tabs="tabs" :ai="ai" :report-error="reportError" @open-palette="openPalette">
+        <template #navigation>
+          <WorkbenchNavigation :active="!isHome && !projectTransitionPending" :entries="navEntries"
+            :index="travel.index.value + (originIndex >= 0 ? 1 : 0)" :dirty="dirtyPlace" @go="historyGo" />
+        </template>
+      </TopBar>
       <button v-if="backgroundStress && (backgroundStress !== stress || view !== 'test' || !testStressOpen)"
         data-testid="background-stress" class="background-stress" @click="showBackgroundStress().catch(reportError)">
         {{ t('stressTrust.background', { project: workspace.findProject(backgroundStress.planOwner!.scope)?.label }) }}
@@ -3167,21 +3460,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
       </div>
       <ProjectStatusBar v-if="!isHome && footerEnvironment" :owner="footerEnvironment.owner"
         :environment="footerEnvironment" :disabled="projectTransitionPending" :execution="onlineMode ? online.execution : undefined"
-        @details="onlineExecutionDetailsOpen = true" />
+        @details="onlineExecutionDetailsOpen = true">
+        <WorkbenchDrafts v-if="unsaved.length" :owner="position" :items="unsaved"
+          @visit="item => navigation.go(-1, item.place)" @discard="discardItem" />
+      </ProjectStatusBar>
       <OnlineExecutionDetails v-if="onlineExecutionDetailsOpen && onlineProjectEnvironment" :execution="online.execution"
         :open="onlineExecutionDetailsOpen" @close="onlineExecutionDetailsOpen = false" />
-    <!-- 侧树切换工作流的 dirty 丢弃确认（审查 I1）：a-modal 传送门渲染于 body -->
     <ConfirmDialog :open="!!resolvingDiskConflict"
       danger :confirm-text="t(resolvingDiskConflict?.reason === 'deleted' ? 'common.discardDraft' : 'common.reloadDiscard')" :title="t(resolvingDiskConflict?.reason === 'deleted' ? 'diskRefresh.discardRemoved' : 'diskRefresh.restore')" @confirm="finishDiskConflictResolution(true)" @cancel="finishDiskConflictResolution(false)">
       <p>{{ t(resolvingDiskConflict?.reason === "deleted" ? "diskRefresh.confirmDiscardRemoved" : "diskRefresh.confirmRestore", { name: resolvingDiskConflict?.name }) }}</p>
     </ConfirmDialog>
-    <ConfirmDialog
-      :open="wfSwitchConfirmOpen"
-      danger :confirm-text="t('common.discardChanges')"
-      :title="t('wf.discardConfirm')"
-      @confirm="onWfSwitchConfirm"
-      @cancel="onWfSwitchCancel"
-    />
     <ConfirmDialog
       :open="requestCloseConfirmOpen"
       danger :confirm-text="t('common.discardClose')"

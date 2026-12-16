@@ -316,10 +316,10 @@ async function openLocalDir(wrapper: VueWrapper) {
 }
 
 function captureWorkflowLoad(workflowDesign: ReturnType<typeof useWorkflowDesignStore>) {
-  const original = workflowDesign.load.bind(workflowDesign);
+  const original = workflowDesign.visit.bind(workflowDesign);
   let pending: ReturnType<typeof original> | null = null;
-  workflowDesign.load = (root, locator) => {
-    pending = original(root, locator);
+  workflowDesign.visit = (...args) => {
+    pending = original(...args);
     return pending;
   };
   return {
@@ -327,12 +327,12 @@ function captureWorkflowLoad(workflowDesign: ReturnType<typeof useWorkflowDesign
       return pending !== null;
     },
     async settle(): Promise<void> {
-      if (!pending) throw new Error("Tree selection did not invoke the real workflowDesign.load action");
+      if (!pending) throw new Error("Tree selection did not invoke the real workflowDesign.visit action");
       await pending;
       await flushPromises();
     },
     restore(): void {
-      workflowDesign.load = original;
+      workflowDesign.visit = original;
     },
   };
 }
@@ -1082,7 +1082,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         if (action === 'return') {
           await vi.waitFor(() => expect(online.execution.resultSelection).toMatchObject({kind:'agent', job:{ jobId:'701', executionId:'702', view:'active-status' }}));
           expect(wrapper.get('[data-testid="run-pane-records"]').attributes('aria-current')).toBe('page');
-          await wrapper.get('[data-testid="return-notification"]').trigger('click');
+          await wrapper.get('[data-testid="nav-back"]').trigger('click');
         }
         await vi.waitFor(() => expect(wrapper.get('.notifications article[aria-current="true"]').text()).toContain('Original notification'));
         expect(online.execution.context?.scope.projectId).toBe('33');
@@ -3162,8 +3162,8 @@ describe("ConfigProvider 消费侧（计划 1 遗留 T1①）", () => {
 });
 
 // —— 审查 I1：侧树切换工作流必须过 dirty 确认，编辑不得静默丢失 ——
-describe("App 侧树切换工作流 dirty 确认（审查 I1）", () => {
-  it("C1 Fix1 evidence locate keeps the same dirty workflow and confirms another captured workflow", async () => {
+describe("App 侧树切换工作流草稿保护（审查 I1）", () => {
+  it("C1 Fix1 evidence locate retains the same and another workflow without dropping undo", async () => {
     const wrapper = await mountApp(); await openLocalDir(wrapper);
     const project = projectByLabel(await failingApi.treeGet(), "示例项目");
     const wfA = await failingApi.wfCreate({ locator: project.locator, name: "证据脏草稿" });
@@ -3183,26 +3183,19 @@ describe("App 侧树切换工作流 dirty 确认（审查 I1）", () => {
       wrapper.findComponent(RunView).vm.$emit("locate-evidence", { projectId: project.id, definitionRevision: "historical", workflowId });
       await flushPromises();
     };
-    const sameLoad = captureWorkflowLoad(design);
     await emitLocate(wfA.id);
-    expect(sameLoad.called()).toBe(false); sameLoad.restore();
+    expect(JSON.stringify(design.workflow)).toBe(draft);
+    const history = design.past.length;
+    await emitLocate(wfB.id);
+    expect(design.workflowId).toBe(wfB.id);
+    expect(design.shelved(design.root!, project.locator)).toHaveLength(1);
+    expect(selected.selected).toEqual(oldSelection);
+    await emitLocate(wfA.id);
     expect(JSON.stringify(design.workflow)).toBe(draft);
     expect(design.dirty).toBe(true);
-    const blocked = captureWorkflowLoad(design);
-    await emitLocate(wfB.id);
-    expect(blocked.called()).toBe(false);
-    expect(JSON.stringify(design.workflow)).toBe(draft);
-    await expectBody("dialog-cancel").trigger("click"); await flushPromises(); blocked.restore();
-    expect(design.workflowId).toBe(wfA.id); expect(design.dirty).toBe(true);
-    expect(JSON.stringify(design.workflow)).toBe(draft);
-    expect(selected.selected).toEqual(oldSelection);
-    const confirmed = captureWorkflowLoad(design);
-    await emitLocate(wfB.id);
-    await expectBody("dialog-confirm").trigger("click");
-    await confirmed.settle(); confirmed.restore();
-    expect(design.workflowId).toBe(wfB.id); expect(design.dirty).toBe(false);
+    expect(design.past).toHaveLength(history);
   });
-  it("dirty 时点击另一工作流：确认前缓冲不变；取消保持；确认后新流载入", async () => {
+  it("切换工作流或返回列表再从侧树进入，保留修改和撤销栈", async () => {
     const wrapper = await mountApp();
     await openLocalDir(wrapper);
     await flushPromises();
@@ -3231,30 +3224,16 @@ describe("App 侧树切换工作流 dirty 确认（审查 I1）", () => {
       };
     expect(designOf().dirty).toBe(true);
 
-    // dirty 时点击流 B：确认框弹出，缓冲仍是 A（修复前：直接 load，编辑静默丢失）
-    const blockedLoad = captureWorkflowLoad(designStore);
-    await wfNode("切换目标流").trigger("click");
-    await flushPromises();
-    expect(designOf().workflowId).toBe(wfA.id);
-    expect(designOf().dirty).toBe(true);
-    expect(expectBody("dialog-cancel").exists()).toBe(true);
-    expect(expectBody("dialog-confirm").exists()).toBe(true);
-    expect(blockedLoad.called()).toBe(false);
-
-    // 取消：缓冲不变、不载入 B
-    await expectBody("dialog-cancel").trigger("click");
-    await flushPromises();
-    blockedLoad.restore();
-    expect(designOf().workflowId).toBe(wfA.id);
-    expect(designOf().dirty).toBe(true);
-
-    // 再点流 B 并确认丢弃：新流载入、dirty 复位
-    const confirmedLoad = captureWorkflowLoad(designStore);
-    await wfNode("切换目标流").trigger("click");
-    await flushPromises();
-    await expectBody("dialog-confirm").trigger("click");
-    await confirmedLoad.settle();
-    confirmedLoad.restore();
+    const before = JSON.stringify(designStore.workflow);
+    await wrapper.get('[data-testid="wf-back-to-list"]').trigger("click"); await flushPromises();
+    await wfNode("脏缓冲流").trigger("click"); await flushPromises();
+    expect(designStore.workflowId).toBe(wfA.id);
+    expect(JSON.stringify(designStore.workflow)).toBe(before);
+    expect(designStore.past.length).toBeGreaterThan(0);
+    expect(designStore.shelved(designStore.root!,project.locator)).toHaveLength(0);
+    await wfNode("切换目标流").trigger("click"); await flushPromises();
+    expect(document.body.querySelector('[data-testid="dialog-confirm"]')).toBeNull();
+    expect(designStore.shelved(designStore.root!,project.locator)).toHaveLength(1);
     expect(designOf().workflowId).toBe(wfB.id);
     expect(designOf().workflow?.name).toBe("切换目标流");
     expect(designOf().dirty).toBe(false);
@@ -4213,12 +4192,16 @@ describe("App 测试模块装配（M9-D）", () => {
     try {
       await wrapper.get('[data-testid="rail-run"]').trigger("click");
       wrapper.findComponent(RunView).vm.$emit("locate-evidence", identity); await flushPromises();
-      expect(wrapper.findComponent(RunView).exists()).toBe(true); expect(testing.dirty).toBe(true);
-      expect(memory.test.pane).toBe("suites"); expect(JSON.stringify(editor.api)).toBe(draft);
-      confirm.mockReturnValue(true);
-      wrapper.findComponent(RunView).vm.$emit("locate-evidence", identity);
       await vi.waitFor(() => expect(wrapper.findComponent(CasePanel).exists()).toBe(true));
-      assertLocated(); expect(testing.dirty).toBe(false);
+      assertLocated();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(testing.dirty).toBe(true);
+      expect(testing.suite?.name).toBe("尚未保存的套件");
+      expect(wrapper.get('[data-testid="nav-dirty"]').text()).toMatch(/未保存/);
+      await wrapper.get('[data-testid="nav-back"]').trigger("click"); await flushPromises();
+      expect(wrapper.findComponent(RunView).exists()).toBe(true);
+      await wrapper.get('[data-testid="nav-forward"]').trigger("click"); await flushPromises();
+      assertLocated();
     } finally { confirm.mockRestore(); }
   });
   it("opens the original case's exact history receipt and rejects another project's archive navigation", async () => {

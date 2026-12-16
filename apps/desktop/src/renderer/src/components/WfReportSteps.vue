@@ -127,7 +127,7 @@ function canView(row:CaseOutcome) { return props.canLocate && (row.locator || ro
                 </template>
                 <i v-if="step.rows.length>1 && row.evidence?.request"/>
                 <span v-if="step.rows.length>1 || step.node.label && !(row.evidence?.extractions?.length || step.references.length)">{{ row.apiName }} · {{ row.caseName }}</span>
-                <button v-if="canView(row)" class="aw-link aw-case" data-testid="wf-view-case" @click="emit('locate',step,row)">{{ t('wf.report.viewCase') }}</button>
+                <button v-if="step.rows.length === 1 && canView(row)" class="aw-link aw-case" data-testid="wf-view-case" @click="emit('locate',step,row)">{{ t('wf.report.viewCase') }}</button>
               </template>
             </template>
             <template v-else-if="step.node.kind==='condition' && step.node.facts?.matched!==undefined">
@@ -174,6 +174,8 @@ function canView(row:CaseOutcome) { return props.canLocate && (row.locator || ro
                   <span>{{ Math.round(row.evidence?.timings?.requestMs ?? row.durationMs) }} ms</span>
                   <span><button v-if="hasEvidence(row)" class="aw-link" :aria-expanded="showProof(step,group.n,i)" @click="emit('toggle',detailKey(step,group.n,i))">{{ t(showProof(step,group.n,i)?'wf.report.hideEvidence':'wf.report.evidence') }}</button>
                     <template v-else>{{ evidenceNotice(row) }}</template>
+                    <button v-if="step.rows.length > 1 && canView(row)" class="aw-link aw-case" data-testid="wf-view-case"
+                      @click="emit('locate',step,row)">{{ t('wf.report.viewCase') }}</button>
 
                   </span>
                 </div>

@@ -186,6 +186,27 @@ describe("current project testing center", () => {
     expect(panel.get('input[aria-label="Row 2 · toString"]').element).toHaveProperty('value','');
     expect(panel.get('input[aria-label="Row 2 · constructor"]').element).toHaveProperty('value','');
   });
+  it("retains invalid cells and two unsaved resources across navigation without writing", async () => {
+    const { api, root, projectLocator } = await testingCenter();
+    const store = createTestingStore(api, { retainDrafts:true, confirmDiscard:() => false });
+    await store.activate(root,projectLocator);
+    await store.newDataset("A");
+    const a = store.dataset!.id;
+    store.invalidCells = { "0:amount":"-" }; store.pendingDatasetColumns = "";
+    expect(await store.leave()).toBe(true);
+    await store.newSuite("B");
+    const b = store.suite!.id;
+    expect(store.invalidCells).toEqual({});
+    expect(await store.select("dataset", a)).toBe(true);
+    expect(store.invalidCells).toEqual({ "0:amount":"-" });
+    expect(store.pendingDatasetColumns).toBe("");
+    expect(await store.select("suite", b)).toBe(true);
+    expect(store.suite?.name).toBe("B");
+    expect(store.view?.datasets.some(row => row.id === a)).toBe(false);
+    await store.evict(root,projectLocator);
+    expect(store.hasDraft(root,projectLocator)).toBe(false);
+  });
+
   it("edits text and numbers without losing an invalid cell draft, empty string, null or missing keys", async () => {
     const { store, root, projectLocator, mountDataset, i18n, api } = await testingCenter();
     i18n.global.locale.value = "en";

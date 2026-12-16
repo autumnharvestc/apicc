@@ -100,6 +100,7 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
       {{ workspaceName }}
       <span class="workspace-full-name" aria-hidden="true">{{ workspaceName }}</span>
     </span>
+    <slot name="navigation" />
     <ProjectTabs class="project-navigation" :tabs="tabs" />
     <div class="topbar-tools">
       <button

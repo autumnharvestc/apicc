@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
+import { retainReport, recallReport } from "../stores/navigationReports.js";
 import { computed, ref, toRaw, watch, nextTick, onMounted, onBeforeUnmount, provide } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -157,20 +159,27 @@ async function saveCopy() {
   if (design.value.loadEpoch === epoch && wf.value === flow) await selectWorkflow({ ...target, workflowId: created.id });
 }
 const newName = ref("");
+const creating = ref(false);
 async function createAndOpen() {
+  if (creating.value || wf.value) return;
+  const epoch = props.workflowDesign.loadEpoch;
   const name = newName.value.trim();
   const projectLocator = props.projectLocator;
   const root = props.workspace.root;
   if (!name || !projectLocator || props.workspace.readOnly || props.wfList.root !== root
     || !sameProjectLocator(props.wfList.projectLocator, projectLocator)) return;
+  const current = () => mounted && props.workspace.root === root &&
+    sameProjectLocator(props.projectLocator, projectLocator) && props.workflowDesign.loadEpoch === epoch;
+  creating.value = true;
   try {
     const created = await props.wfList.create(name, projectLocator);
-    if (props.workspace.root !== root || !sameProjectLocator(props.projectLocator, projectLocator)) return;
-    await props.workflowDesign.load(root, { ...projectLocator, workflowId: created.id });
-    clearSelection();
+    if (!current() || wf.value) return;
     newName.value = "";
+    if (await props.workflowDesign.visit(root, { ...projectLocator, workflowId: created.id }, current)) clearSelection();
   } catch (e) {
-    props.reportError(e);
+    if (current()) props.reportError(e);
+  } finally {
+    creating.value = false;
   }
 }
 
@@ -180,7 +189,8 @@ async function selectWorkflow(locator: WorkflowLocator) {
   if (props.wfList.root !== root || !sameProjectLocator(props.wfList.projectLocator, projectLocator)
     || !sameProjectLocator(props.projectLocator, projectLocator)) return;
   try {
-    await props.workflowDesign.load(root, { ...locator });
+    const active = () => mounted && props.workspace.root === root && sameProjectLocator(props.projectLocator, projectLocator);
+    if (!await props.workflowDesign.visit(root, { ...locator }, active)) return;
     if (props.workspace.root !== root || props.workflowDesign.root !== root
       || JSON.stringify(props.workflowDesign.locator) !== JSON.stringify(locator)) return;
     clearSelection();
@@ -194,7 +204,7 @@ function openReference(workflowId: string) {
   if (!locator) return;
   const fixed = { ...locator, workflowId };
   if (workflowId === locator.workflowId) { clearSelection(); return; }
-  requestUnload(() => { void selectWorkflow(fixed); });
+  void selectWorkflow(fixed);
 }
 
 // —— 列表项删除（审查 I3：规格 D3 承诺删除/重命名，删除入口在此补齐）——
@@ -285,6 +295,7 @@ const runEnvOptions = computed(() => [
 ]);
 
 /** 结果抽屉开关：运行完成自动打开（裁定）；顶栏「结果」按钮重开；关闭由抽屉 emit。 */
+const workbench = useWorkbenchPosition();
 const resultOpen = ref(false);
 const locateIssue = ref("");
 const revisionNotice = ref(false);
@@ -302,6 +313,25 @@ const returnVisit = computed(()=>{
 });
 const showReturn = ref(false);
 const displayed = computed(()=>showReturn.value && returnVisit.value ? returnVisit.value.result : visibleResult.value);
+function restoreReport() {
+  const key = workbench.value.workflowReport;
+  if (!key) { resultOpen.value = false; return; }
+  const saved = recallReport(workbench.value, key);
+  const root = design.value.root, project = designProjectLocator.value;
+  if (saved && root && project && saved.result.workflowId === design.value.workflowId) {
+    returning.value = { ...saved, root, project: { ...project } };
+    openReport(true);
+  }
+}
+onMounted(restoreReport);
+watch(() => workbench.value.workflowReport, (key, old) => {
+  if (key !== old && (!resultOpen.value || !key)) restoreReport();
+}, { flush: "post" });
+function closeReport(jumped = false) {
+  resultOpen.value = false;
+  workbench.value.reportJump = jumped;
+  workbench.value.workflowReport = "";
+}
 function openReport(previous=false) {
   showReturn.value=previous;
   locateIssue.value="";
@@ -322,6 +352,10 @@ const progressLabel=computed(()=>{
   if(!progress||design.value.dirty||design.value.diskConflict)return t('wf.canvas.working');
   return [current?.label|| (current && t('wf.control.kinds.'+current.kind)),t("wf.canvas.done",{n:progress.completed})].filter(Boolean).join(' · ');
 });
+watch([resultOpen, displayed], ([open, result]) => {
+  if (open && result && !showReturn.value && workbench.value.view === "wf")
+    workbench.value.workflowReport = retainReport(workbench.value, { result, location:resultLocation.value });
+}, { flush:"post" });
 watch(visibleResult,(current,old)=>{
   if(!current && !showReturn.value)resultOpen.value=false;
   if(current && current!==old) { returning.value=undefined; showReturn.value=false; locateIssue.value=""; }
@@ -502,13 +536,19 @@ function workflowChange(value: WorkflowV2) { if (!props.workspace.readOnly) desi
 function edgePort(port?: "true" | "false") {
   if (!props.workspace.readOnly && wf.value && selectedEdgeId.value) design.value.update(applyEdgePort(wf.value, selectedEdgeId.value, port));
 }
+const bindingIssue = ref(false);
+let visitEpoch = 0;
 function visitBinding() {
+  const epoch = ++visitEpoch;
+  bindingIssue.value = false;
   const project = designProjectLocator.value, root = design.value.root, target = boundCase.value;
   if (!target || !project || !root || project.projectId !== target.projectId || root !== props.workspace.root) {
-    props.reportError(new Error(t("wf.checks.missing")));
+    bindingIssue.value = true;
     return;
   }
-  emit("locate-evidence", target, { ...project }, root);
+  emit("locate-evidence", target, { ...project }, root, ok => {
+    if (mounted && epoch === visitEpoch) bindingIssue.value = !ok;
+  });
 }
 async function locate(identity: EvidenceIdentity) {
   const project = designProjectLocator.value, root = design.value.root, result = displayed.value;
@@ -523,7 +563,7 @@ async function locate(identity: EvidenceIdentity) {
       return;
     }
     returning.value=origin;
-    resultOpen.value=false;
+    closeReport(true);
   };
   if (identity.locator) {
     emit("locate-evidence",identity,{...project},root,done);
@@ -588,7 +628,7 @@ function onDiscardCancel() {
 }
 /** 顶栏「返回列表」：卸载当前编辑会话回到空态列表（入口常驻可达）。 */
 function backToList() {
-  requestUnload(() => {});
+  if (props.workflowDesign.shelve()) clearSelection();
 }
 
 watch(
@@ -675,13 +715,18 @@ function resolveCase(apiId:string,caseId:string) {
   if(item)return {locator,item};
 }
 provide('wf-choices',computed(()=>wf.value?variableChoices(wf.value,selectedNodeId.value,(api,caseId)=>resolveCase(api,caseId)?.item.names??[]):[]));
-const boundCase=computed(()=>{
-  const node=selectedNodeData.value?.node;
+const boundCase = computed(() => {
+  // A restored selection exists before the canvas and multi-select state are mounted.
+  const node = wf.value?.nodes.find(item => item.id === selectedNodeId.value);
   if(node?.kind!=="request"||!node.apiId||!node.caseId)return;
   const found=resolveCase(node.apiId,node.caseId);
   if(!found)return;
   const {collectionId,folderIds,apiId,projectId}=found.locator;
   return {projectId,definitionRevision:"",locator:{collectionId,folderIds:[...folderIds],apiId,caseId:node.caseId,scope:found.item.scope}};
+});
+watch([selectedNodeId, boundCase], () => {
+  ++visitEpoch;
+  bindingIssue.value = false;
 });
 const selectedReferences = computed(() => {
   const node = selectedNodeData.value?.node;
@@ -989,10 +1034,10 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
           class="wf-new-name"
           data-testid="wf-new-name"
           :placeholder="t('wf.namePlaceholder')"
-          :disabled="workspace.readOnly"
+          :disabled="workspace.readOnly || creating"
           @press-enter="createAndOpen"
         />
-        <a-button type="primary" data-testid="wf-new-create" :disabled="workspace.readOnly || !newName.trim()" @click="createAndOpen">
+        <a-button type="primary" data-testid="wf-new-create" :disabled="workspace.readOnly || creating || !newName.trim()" @click="createAndOpen">
           {{ t("wf.create") }}
         </a-button>
       </div>
@@ -1118,8 +1163,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
             <a-button v-if="running||ownedBatch" size="small" data-testid="wf-stop" :disabled="design.stopping || (externalState && !externalState.canStop)" @click="stop">{{ t(design.stopping ? 'wf.control.stopping' : 'wf.control.stop') }}</a-button>
             <a-button size="small" data-testid="wf-stress" :disabled="wf.status === 'draft' || !!design.diskConflict || design.dirty || design.saving || !design.locator || !!draftFindings.length" @click="design.locator && emit('stress-workflow', { ...design.locator })">{{ t('case.stress') }}</a-button>
             <!-- 「结果」：运行结果就绪后可打开结果抽屉（运行完成亦会自动打开） -->
-            <a-button v-if="returnVisit && toRaw(returnVisit.result) !== toRaw(visibleResult)" size="small" data-testid="wf-return" @click="openReport(true)">{{ t("wf.report.back") }}</a-button>
-            <a-button v-if="visibleResult || !externalState?.stopStatus && !returnVisit"
+            <a-button v-if="visibleResult || !externalState?.stopStatus"
               size="small"
               data-testid="wf-results"
               :disabled="!visibleResult"
@@ -1265,6 +1309,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 
         <!-- 右侧属性面板（310px） -->
         <aside class="wf-panel" data-testid="wf-panel">
+          <div v-if="bindingIssue" role="alert" class="binding-issue">{{ t("nav.bindingMissing") }}</div>
           <div class="wf-property-interaction" :inert="workspace.readOnly" :aria-disabled="workspace.readOnly">
             <WfPropertyPanel
               :can-visit="!!boundCase" @visit="visitBinding"
@@ -1285,7 +1330,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
       </div>
 
       <!-- 运行结果抽屉（任务 7）：纯展示，开关状态在本组件（运行完成自动打开） -->
-      <WfResultDrawer :view-scope="design" :ai="externalRun ? undefined : ai" :open="resultOpen" :result="displayed" :location="showReturn && returnVisit ? returnVisit.location : resultLocation" :issue="locateIssue" @after-open="afterDrawer" :project-locator="designProjectLocator" @close="resultOpen = false" @locate="locate" />
+      <WfResultDrawer :view-scope="design" :ai="externalRun ? undefined : ai" :open="resultOpen" :result="displayed" :location="showReturn && returnVisit ? returnVisit.location : resultLocation" :issue="locateIssue" @after-open="afterDrawer" :project-locator="designProjectLocator" @close="closeReport()" @locate="locate" />
     </template>
 
     <ConfirmDialog :open="!!pendingDelete" danger :title="t('wf.canvas.confirm',{n:pendingDelete?.ids.length,m:pendingDelete?.count})" :confirm-text="t('wf.deleteNode')" @confirm="confirmRemove" @cancel="pendingDelete=undefined" />
@@ -1321,6 +1366,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
+.binding-issue { color: var(--danger, #c9302f); padding: 8px 12px; }
 .wf-palette {position:fixed; z-index:1050; width:222px; padding:8px; border:1px solid var(--border); border-radius:10px; background:var(--bg);box-shadow:0 8px 28px #15234224;max-height:min(448px,88vh);overflow:auto;}
 .wf-palette input{box-sizing:border-box;width:100%;padding:6px 9px;border-radius:6px;background:transparent;color:inherit;border:1px solid var(--border)}
 .wf-palette small{display:block;color:var(--text-subtle);margin:7px 8px 2px}

@@ -7,7 +7,7 @@ import { LocalWorkspaceError, type LocalWorkspaceFailure } from "../../../shared
 import { currentDiskRead, diskProject, sameDiskValue, type DiskDraftConflict } from "./diskDrafts.js";
 import { localTestingDependencies } from "../../../shared/workspace-testing-dependencies.js";
 
-export function createTestingStore(api: ApiccApi, options: { confirmDiscard: () => boolean; getActive?: () => { root: string; project: ProjectLocator; readOnly: boolean } | null }) {
+export function createTestingStore(api: ApiccApi, options: { retainDrafts?: boolean; confirmDiscard: () => boolean; getActive?: () => { root: string; project: ProjectLocator; readOnly: boolean } | null }) {
   let generation = 0;
   let activeKey = "";
   let readonlyOverride = false;
@@ -23,7 +23,25 @@ export function createTestingStore(api: ApiccApi, options: { confirmDiscard: () 
     dataset: DatasetAsset | null; suite: SuiteAsset | null; snapshot: string; creating: boolean;
     invalidCells: Record<string, string>; pendingDatasetColumns: string | null;
     dirty: boolean; revision: string;
+    importPreview?: Pick<DatasetAsset,"columns"|"rows"> | null;
+    basis?: string;
+    importText?: string;
+    importFormat?: "json" | "csv";
+    failure?: LocalWorkspaceFailure | null;
+    error?: string;
   };
+  const drafts = reactive(new Map<string, Selection>());
+  const draftKey = (kind:string, id:string) => JSON.stringify([activeKey,kind,id]);
+  function retain() {
+    const asset = store.dataset ?? store.suite;
+    if (!options.retainDrafts || !store.view || !asset || !store.dirty) return;
+    drafts.set(draftKey(store.dataset ? "dataset" : "suite",asset.id),{
+      dataset:store.dataset, suite:store.suite, snapshot:store.snapshot, creating:store.creating,
+      invalidCells:store.invalidCells, pendingDatasetColumns:store.pendingDatasetColumns, dirty:true,
+      revision:store.view.context.revision, importPreview:store.importPreview, basis:importBasis,
+      importText:store.importText, importFormat:store.importFormat, failure:store.saveFailure, error:store.error,
+    });
+  }
   const parked = reactive(new Map<string, Selection>());
   const store = reactive({
     view: null as TestingAssets | null,
@@ -41,12 +59,13 @@ export function createTestingStore(api: ApiccApi, options: { confirmDiscard: () 
     preview: null as SuitePreview | null,
     result: null as SuiteOutput | null,
     evidenceMode: "failures" as "none" | "failures" | "all",
+    importText: "", importFormat:"json" as "json" | "csv",
     importPreview: null as Pick<DatasetAsset, "columns" | "rows"> | null,
     pendingDatasetColumns: null as string | null,
     invalidCells: {} as Record<string, string>,
     get dirty(): boolean {
       const value = store.dataset ?? store.suite;
-      return !!value && (store.creating || JSON.stringify(value) !== store.snapshot || store.pendingDatasetColumns !== null || Object.keys(store.invalidCells).length > 0);
+      return !!value && (store.creating || !!store.dataset && !!store.importText || JSON.stringify(value) !== store.snapshot || store.pendingDatasetColumns !== null || Object.keys(store.invalidCells).length > 0);
     },
     get current(): boolean {
       const loaded = store.view?.context;
@@ -62,7 +81,14 @@ export function createTestingStore(api: ApiccApi, options: { confirmDiscard: () 
       if (discard) store.discard();
       return true;
     },
+    otherDrafts() {
+      return [...drafts].filter(([k]) => JSON.parse(k)[0] === activeKey).map(([key, draft]) => ({
+        key, kind: draft.dataset ? "dataset" as const : "suite" as const, asset:(draft.dataset ?? draft.suite)!,
+      }));
+    },
+    discardDraft(k:string) { if (JSON.parse(k)[0] === activeKey) drafts.delete(k); },
     async leave(confirmed = false) {
+      if (options.retainDrafts && !confirmed) return !store.transitioning;
       if (!confirmed && !store.confirmLeave()) return false;
       if (confirmed && store.dirty) store.discard();
       return navigate(() => true);
@@ -73,16 +99,18 @@ export function createTestingStore(api: ApiccApi, options: { confirmDiscard: () 
         if (store.dataset) store.dataset = JSON.parse(store.snapshot) as DatasetAsset;
         if (store.suite) store.suite = JSON.parse(store.snapshot) as SuiteAsset;
       }
-      store.creating = false; store.importPreview = null; generation++;
+      store.creating = false; store.importText = ""; store.importPreview = null; generation++;
       store.pendingDatasetColumns = null; store.invalidCells = {};
       store.diskConflict = null; store.saveFailure = null;
     },
     hasDraft(root: string, project: ProjectLocator) {
       const scope = key(root, project);
-      return scope === activeKey ? store.dirty : !!parked.get(scope)?.dirty;
+      return (scope === activeKey ? store.dirty : !!parked.get(scope)?.dirty) ||
+        [...drafts.keys()].some(k => JSON.parse(k)[0] === scope);
     },
     async evict(root: string, project: ProjectLocator) {
       parked.delete(key(root, project));
+      for (const k of drafts.keys()) if (JSON.parse(k)[0] === key(root, project)) drafts.delete(k);
       if (activeKey !== key(root, project)) return;
       return navigate(() => {
         generation++; activeKey = ""; store.view = null; store.dataset = null; store.suite = null; store.snapshot = ""; store.creating = false; store.importPreview = null; store.preview = null; store.result = null; store.running = false; store.busy = false;
@@ -98,13 +126,13 @@ export function createTestingStore(api: ApiccApi, options: { confirmDiscard: () 
         store.invalidateImport();
         if (retainSelection && activeKey !== target && store.view) {
           if (store.dataset || store.suite) parked.set(activeKey, {
-            dataset: store.dataset, suite: store.suite, snapshot: store.snapshot, creating: store.creating, dirty: store.dirty,
+            dataset: store.dataset, suite: store.suite, snapshot: store.snapshot, creating: store.creating, dirty: store.dirty, importText:store.importText, importFormat:store.importFormat,
             invalidCells: store.invalidCells, pendingDatasetColumns: store.pendingDatasetColumns, revision: store.view.context.revision,
           });
           else parked.delete(activeKey);
         }
         const token = ++generation;
-        activeKey = target; readonlyOverride = readOnly;
+        activeKey = target; readonlyOverride = readOnly; store.importText = ""; store.importFormat = "json";
         store.view = null; store.dataset = null; store.suite = null; store.snapshot = ""; store.creating = false;
         store.preview = null; store.result = null; store.importPreview = null; store.error = ""; store.busy = true; store.running = false;
         store.diskConflict = null; store.saveFailure = null;
@@ -132,6 +160,9 @@ export function createTestingStore(api: ApiccApi, options: { confirmDiscard: () 
             };
             if (saved.dirty && !readOnly && !view.readOnly) {
               store.dataset = saved.dataset; store.suite = saved.suite; store.snapshot = saved.snapshot;
+              store.importText = saved.importText ?? ""; store.importFormat = saved.importFormat ?? "json";
+              // Switching projects preserves the input but requires a fresh import preview.
+              store.importPreview = null; importBasis = "";
               store.creating = saved.creating; store.invalidCells = saved.invalidCells; store.pendingDatasetColumns = saved.pendingDatasetColumns;
               if (saved.creating ? !!current : !sameDiskValue(current, JSON.parse(saved.snapshot)) || !!saved.suite && view.context.revision !== saved.revision)
                 store.diskConflict = { reason: "changed", name: (saved.dataset ?? saved.suite)!.name, restore: restoreSaved };
@@ -160,10 +191,35 @@ export function createTestingStore(api: ApiccApi, options: { confirmDiscard: () 
       if (!store.current || !store.view) return false;
       if (!changing && (store.dataset?.id === id && kind === "dataset" || store.suite?.id === id && kind === "suite")) return true;
       const find = () => (kind === "dataset" ? store.view?.datasets : store.view?.suites)?.find(item => item.id === id);
-      if (id && !find() || !store.confirmLeave(false)) return false;
+      const retained = drafts.get(draftKey(kind,id));
+      if (id && !find() && !retained || (options.retainDrafts
+        ? store.busy || store.running || !!store.diskConflict : !store.confirmLeave(false))) return false;
       return navigate(() => {
         const asset = find();
-        if (!store.current || id && !asset) return false;
+        if (!store.current || id && !asset && !retained) return false;
+        retain(); store.importText = ""; store.importFormat = "json";
+        if (retained) {
+          drafts.delete(draftKey(kind,id));
+          generation++; store.dataset = retained.dataset; store.suite = retained.suite; store.snapshot = retained.snapshot;
+          store.creating = retained.creating; store.invalidCells = retained.invalidCells;
+          store.pendingDatasetColumns = retained.pendingDatasetColumns;
+          store.importText = retained.importText ?? ""; store.importFormat = retained.importFormat ?? "json";
+          store.importPreview = retained.importPreview ?? null;
+          importBasis = retained.basis ?? ""; store.saveFailure = retained.failure ?? null; store.error = retained.error ?? "";
+          store.preview = null; store.result = null;
+          if (retained.creating ? !!asset : !sameDiskValue(asset,JSON.parse(retained.snapshot))) {
+            const token = generation;
+            store.diskConflict = { reason:asset ? "changed":"deleted", name:(store.dataset ?? store.suite)!.name,
+              restore: () => {
+                if (generation !== token) return;
+                store.discard();
+                store.dataset = kind === "dataset" && asset ? clone(asset as DatasetAsset) : null;
+                store.suite = kind === "suite" && asset ? clone(asset as SuiteAsset) : null;
+                store.snapshot = asset ? JSON.stringify(asset) : "";
+              } };
+          }
+          return true;
+        }
         generation++; store.dataset = asset && kind === "dataset" ? clone(asset as DatasetAsset) : null; store.suite = asset && kind === "suite" ? clone(asset as SuiteAsset) : null;
         store.snapshot = asset ? JSON.stringify(asset) : ""; store.creating = false; store.preview = null; store.result = null; store.importPreview = null; store.error = ""; store.busy = false; store.running = false;
         store.diskConflict = null; store.saveFailure = null;
@@ -172,16 +228,18 @@ export function createTestingStore(api: ApiccApi, options: { confirmDiscard: () 
       });
     },
     async newDataset(name: string) {
-      writable(); if (!store.confirmLeave()) return false;
+      writable(); if (options.retainDrafts ? store.busy || store.running || !!store.diskConflict : !store.confirmLeave()) return false;
       return navigate(() => {
         writable();
+        retain(); store.importText = ""; store.importFormat = "json"; store.pendingDatasetColumns = null; store.invalidCells = {}; store.saveFailure = null; store.error = "";
         generation++; store.dataset = { formatVersion: 1, id: crypto.randomUUID(), name, columns: [], rows: [] }; store.suite = null; store.creating = true; store.snapshot = ""; store.importPreview = null; store.preview = null; store.result = null; store.busy = false; store.running = false; return true;
       });
     },
     async newSuite(name: string) {
-      writable(); if (!store.confirmLeave()) return false;
+      writable(); if (options.retainDrafts ? store.busy || store.running || !!store.diskConflict : !store.confirmLeave()) return false;
       return navigate(() => {
         writable();
+        retain(); store.importText = ""; store.importFormat = "json"; store.pendingDatasetColumns = null; store.invalidCells = {}; store.saveFailure = null; store.error = "";
         generation++; store.suite = { formatVersion: 1, id: crypto.randomUUID(), name, tags: [], failFast: false, reporters: ["html"], selection: { kind: "explicit", entries: [] } }; store.dataset = null; store.creating = true; store.snapshot = ""; store.importPreview = null; store.preview = null; store.result = null; store.busy = false; store.running = false; return true;
       });
     },
@@ -239,7 +297,7 @@ export function createTestingStore(api: ApiccApi, options: { confirmDiscard: () 
       writable();
       const preview = store.importPreview;
       if (!store.dataset || !preview || importState() !== importBasis) { store.invalidateImport(); return; }
-      store.invalidateImport();
+      store.invalidateImport(); store.importText = "";
       Object.assign(store.dataset, clone(preview)); store.pendingDatasetColumns = null; store.invalidCells = {};
     },
     async exportDataset(format: "csv" | "json") {

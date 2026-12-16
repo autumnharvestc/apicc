@@ -359,7 +359,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     return drafts;
   }
   const envs = useEnvsStore(bridge, getContext);
-  const testing = createTestingStore(bridge, { confirmDiscard, getActive: () => execution.project ? { ...getContext(), project: locator() } : null });
+  const testing = createTestingStore(bridge, { retainDrafts:true, confirmDiscard, getActive: () => execution.project ? { ...getContext(), project: locator() } : null });
   const workflowDesign = useWorkflowDesignStore(bridge, getContext); const wfList = useWfListStore(bridge, getContext);
   const editor = useEditorStore(bridge, getContext); const cases = useCasesStore(bridge, editor);
   const scopes = new Map<string, { context: OnlineExecutionContext; project: ProjectLocator }>();

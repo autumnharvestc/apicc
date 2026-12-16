@@ -24,7 +24,7 @@ import OnlineNotificationsPanel from "./OnlineNotificationsPanel.vue";
 const props = withDefaults(defineProps<{ online: ReturnType<typeof createOnlineStore>; adapter: ReturnType<typeof createOnlineProjectAdapter>;
   ai?: AiStore; readOnly?: boolean; dirtyStressPlanId?: string | null; pane: OnlineRunPane; active?: boolean; reportError: (e: unknown) => void;
   openProject?: (workspaceId: string, projectId: string) => Promise<boolean> }>(), { active: true });
-const emit = defineEmits<{ "update:pane": [pane: OnlineRunPane]; "stress-plan": [id: string, runId: string]; collaboration: [v: {context: OnlineExecutionContext; source: CollaborationLocalSource}] }>();
+const emit = defineEmits<{ locate: [identity: import("@apicc/core").EvidenceIdentity]; "update:pane": [pane: OnlineRunPane]; "stress-plan": [id: string, runId: string]; collaboration: [v: {context: OnlineExecutionContext; source: CollaborationLocalSource}] }>();
 const { t: stressMessage } = useI18n({ useScope: "local", messages: onlineStressMessages });
 const { t, te, locale } = useI18n();
 const msg = useRecordMessages();
@@ -232,7 +232,8 @@ async function notification(event: NotificationEvent, dest: "schedules"|"records
   }
 }
 watch(() => props.active && props.pane === "records" && e.value.visible && !e.value.busy && !e.value.projectAccessLost
-  ? JSON.stringify(e.value.context) : "", async (owner, _, cleanup) => {
+  ? JSON.stringify([e.value.context,workbench.value.recordRestore]) : "", async (identity, _, cleanup) => {
+  const owner = identity && JSON.stringify(e.value.context);
   const saved = workbench.value.onlineRecord, context = e.value.context;
   if (!owner || !saved || !context || schedules.value.returnTo || schedules.value.paneRequest) return;
   if (workbench.value.revealingRecord) { workbench.value.revealingRecord = false; return; }
@@ -268,14 +269,13 @@ async function backToNotification() {
     store.restorePosition=ref.position; store.paneRequest={context:ref.context,pane:"notifications"}; store.returnTo=null;
   } catch { if (n===store.navigationIntent) issue.value=msg("unavailable"); }
 }
+defineExpose({ canReturn, backToNotification });
 function changePane(pane: OnlineRunPane) { schedules.value.navigationIntent++; schedules.value.returnTo=null; schedules.value.paneRequest=null; position.value=null; go(pane); }
 function returnList() { workbench.value.onlineRecord = null; hideDetail.value=true; nextTick(() => list.value?.querySelector<HTMLElement>('[aria-current="true"] .record-link')?.focus()); }
 const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing.dirty || props.adapter.workflowDesign.dirty || props.online.editorDirty);
 </script>
 <template>
   <RunWorkbench online :pane="pane" data-testid="online-run-host" @navigate="changePane">
-    <button v-if="canReturn" class="return" data-testid="return-notification" @click="backToNotification">{{ msg("returnNotifications") }}</button>
-    <button v-else-if="position && pane==='records'" class="return" @click="position=null;go('schedules')">{{ msg("returnSchedule") }}</button>
     <p v-if="issue" role="alert">{{ issue }}</p>
     <OnlineRunLaunch v-if="pane==='launch'" :execution="e" :adapter="adapter" :read-only="readOnly" :dirty-stress-plan-id="dirtyStressPlanId" :report-error="reportError" @records="inspectLaunch" />
     <div v-show="pane==='records'" class="records-layout" data-testid="online-run-records"><aside ref="list" class="record-list" @scroll="workbench.recordScrollTop = ($event.currentTarget as HTMLElement).scrollTop">
@@ -312,7 +312,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
         <span v-if="selectedRow.verdict" class="verdict" :data-verdict="selectedRow.verdict">{{ code(selectedRow.verdict) }}</span>
         <button class="record-back" @click="returnList">{{ msg("back") }}</button></header>
       <StressFleetStatus v-if="!hideDetail && selectedJob && pane==='records'" :execution="e" :job="selectedJob" />
-      <p v-if="hideDetail || !selected">{{ msg("pick") }}</p><OnlineExecutionPanel v-show="!hideDetail && (selected || e.error)" :execution="e" report-only :ai="ai" @collaboration="emit('collaboration',$event)" />
+      <p v-if="hideDetail || !selected">{{ msg("pick") }}</p><OnlineExecutionPanel :project-locator="e.project && e.context && !e.projectAccessLost ? adapter.locator() : undefined" @locate="emit('locate',$event)" v-show="!hideDetail && (selected || e.error)" :execution="e" report-only :ai="ai" @collaboration="emit('collaboration',$event)" />
     </article></div>
     <OnlineSchedulesPanel v-if="pane==='schedules'" :execution="e" :schedules="schedules" :draft-dirty="dirty" @report="scheduleReport" />
     <OnlineNotificationsPanel v-if="pane==='notifications'" :schedules="schedules" @navigate="notification" />
