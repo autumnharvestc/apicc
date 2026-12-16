@@ -321,6 +321,9 @@
     "newSessionReady": "A new debug session will be used for the next request."
   },
   "testingUi": {
+    "submitting": "Submitting",
+    "priorRun": "Previous run · {status}",
+    "unavailable": "Result pending verification",
     "basic": "Basic information",
     "dataTable": "Data table",
     "actions": "Actions",
@@ -2228,7 +2231,7 @@
     "pickApi": "Pick an API on the left to manage cases",
     "backToCases": "Back to cases",
     "stressContext": "API stress",
-    "scenarioHint": "Pick a scenario (workflow) and click Run — scenarios are orchestrated in the designer.",
+    "scenarioHint": "Select a name to edit the workflow or Run to review the run settings.",
     "scenarioStressDeferred": "Scenario stress is coming soon",
     "title": "Test"
   },

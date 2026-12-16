@@ -321,6 +321,9 @@
     "newSessionReady": "已新建调试会话，下次发送将使用新会话。"
   },
   "testingUi": {
+    "submitting": "提交中",
+    "priorRun": "上次运行 · {status}",
+    "unavailable": "结果待查",
     "basic": "基本信息",
     "dataTable": "数据表",
     "actions": "操作",
@@ -2228,7 +2231,7 @@
     "pickApi": "从左侧选择一个接口管理用例",
     "backToCases": "返回用例",
     "stressContext": "接口压测",
-    "scenarioHint": "选择场景用例（工作流）后点「运行」——场景在设计器中编排与执行。",
+    "scenarioHint": "点击名称编辑工作流，点击「运行」选择执行配置。",
     "scenarioStressDeferred": "场景级压测即将上线",
     "title": "测试"
   },

@@ -264,6 +264,10 @@ describe("current project testing center", () => {
     await panel.get('.run-toolbar input[type="checkbox"]').setValue(true);
     await panel.get('[data-testid="suite-run"]').trigger('click'); await flushPromises();
     expect(externalRun).toHaveBeenCalledExactlyOnceWith(true); expect(localRun).not.toHaveBeenCalled();
+    await panel.setProps({ externalStatus: { state: 'passed', runId: 'suite-1' } });
+    expect(panel.get('[data-testid="suite-run-status"]').attributes("data-tone")).toBe("pass");
+    await panel.get('[data-testid="suite-open-record"]').trigger('click');
+    expect(panel.emitted('external-record')?.[0]).toEqual(['suite-1']);
     store.suite!.name = 'dirty'; await flushPromises(); expect(panel.get('[data-testid="suite-run"]').attributes('disabled')).toBeDefined();
     store.discard(); store.running = true; await flushPromises(); expect(panel.get('[data-testid="suite-run"]').attributes('disabled')).toBeDefined();
   });

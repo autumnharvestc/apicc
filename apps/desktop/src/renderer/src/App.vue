@@ -1295,6 +1295,13 @@ async function locateExecutionEvidence(identity: import("@apicc/core").EvidenceI
     && (!activated || (historyNavigationGeneration.value === activated.navigation
       && requestTabs.activeId === activated.tabId && requestTabs.isCurrent(activated.tabId, activated.generation, root)));
   try {
+    const target = identity.locator;
+    const session = editor.sessions[apiSessionKey(root, locator)];
+    const api = session?.api ?? (await apicc.apiGet(locator)).api;
+    if (!isCurrent() || historyNavigationGeneration.value !== navigation) return;
+    if (!api.cases.some(item => item.id === target.caseId && item.scope === target.scope)) {
+      reportError(new Error(t("wf.checks.missing"))); return;
+    }
     if (moduleMemory.test.pane !== "api-cases" && !(await testing.leave())) return;
     if (!isCurrent() || historyNavigationGeneration.value !== navigation) return;
     // Existing request/editor sessions retain their live dirty buffer; never reload to reveal it.
@@ -1314,6 +1321,7 @@ async function locateExecutionEvidence(identity: import("@apicc/core").EvidenceI
     moduleMemory.apiTree.lastApiLocator = { ...locator, folderIds: [...locator.folderIds] };
     moduleMemory.test.pane = "api-cases"; moduleMemory.touch();
     testStressOpen.value = false;
+    position.value.testReveal++;
     view.value = "test";
     return true;
   } catch (error) { reportError(error); }
@@ -1322,6 +1330,14 @@ async function locateExecutionEvidence(identity: import("@apicc/core").EvidenceI
 // —— 工作流切换按完整 locator 捕获，确认等待期间不重新读取活动选中目标 ——
 const wfSwitchConfirmOpen = ref(false);
 let pendingSwitchLocator: { root: string; locator: WorkflowLocator } | null = null;
+
+async function visitWorkflow(locator: WorkflowLocator) {
+  const page = position.value, from = view.value;
+  const valid = () => page === position.value && from === view.value && !isHome.value;
+  try {
+    if (await workflowDesign.visit(workspace.root, locator, valid) && valid()) view.value = "wf";
+  } catch (e) { if (valid()) reportError(e); }
+}
 
 async function requestWorkflowNavigation(locator: WorkflowLocator, root: string) {
   const captured = { workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId, workflowId: locator.workflowId };
@@ -2236,6 +2252,18 @@ async function captureLocalCase(name: string, source: RequestSource) {
   view.value = "test";
 }
 
+function prepareScenario(locator: WorkflowLocator) {
+  const project = selectedProjectLocator.value;
+  if (!project || !sameProjectLocator(project, locator) || !testScenarios.value.some(w => w.id === locator.workflowId)) {
+    reportError(new Error(t("workbenchPosition.unavailable")));
+    return;
+  }
+  position.value.runPane = "launch";
+  position.value.launchSearch = "";
+  position.value.launchTarget = { kind: "workflow", id: locator.workflowId };
+  selectModule("run");
+}
+
 function onTestPickApi(locator: ApiLocator) {
   testStressOpen.value = false;
   moduleMemory.test.apiLocator = { ...locator, folderIds: [...locator.folderIds] };
@@ -3056,7 +3084,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
           <!-- 测试模块（M11）：侧栏导航 + 主区用例面板/压测上下文 -->
           <TestWorkbench v-else-if="view === 'test'" :pane="testStressOpen ? 'stress' : moduleMemory.test.pane" :read-only="workspace.readOnly || !!testing.view?.readOnly" @update:pane="onTestPane">
             <template v-if="!testStressOpen" #navigation>
-          <TestSidebar
+          <TestSidebar :reveal="position.testReveal"
             :workspace="workspace"
             :active-project-locator="selectedProjectLocator"
             :active-api-locator="testApiTarget"
@@ -3065,7 +3093,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
             :testing="testing"
             :report-error="reportError"
             @pick-api="onTestPickApi"
-            @open-workflow="openWorkflowInDesigner"
+            @open-workflow="visitWorkflow"
+            @run-workflow="prepareScenario"
             @stress-workflow="onTestWorkflowStress"
           />
             </template>

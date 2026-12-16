@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { CloseOutlined, DatabaseOutlined, DeploymentUnitOutlined, DownOutlined, FileTextOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons-vue";
-import { computed, ref } from "vue";
+import { computed, ref, watch, nextTick } from "vue";
+import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import type { TestingPane } from "../../../shared/testing.js";
 import type { TestingStore } from "../stores/testing.js";
 import { useI18n } from "vue-i18n";
@@ -19,6 +20,7 @@ const props = defineProps<{
   workspace: ReturnType<typeof useWorkspaceStore>;
   activeProjectLocator: ProjectLocator | null;
   activeApiLocator: ApiLocator | null;
+  reveal?: number;
   apiAvailable?: (locator: ApiLocator) => boolean;
   pane: TestingPane;
   testing?: TestingStore;
@@ -28,11 +30,21 @@ const props = defineProps<{
 const emit = defineEmits<{
 
   "pick-api": [locator: ApiLocator];
+  "run-workflow": [locator: WorkflowLocator];
   "open-workflow": [locator: WorkflowLocator];
   "stress-workflow": [locator: WorkflowLocator];
 }>();
 const { t } = useI18n();
-const search = ref("");
+const position = useWorkbenchPosition();
+const search = computed({ get: () => position.value.testSearch, set: text => { position.value.testSearch = text; } });
+const list = ref<HTMLElement>();
+const revealed = ref<ApiLocator | null>(props.reveal ? props.activeApiLocator : null);
+watch(search, () => { revealed.value = null; });
+watch(() => [props.pane, props.activeApiLocator, props.reveal] as const, ([pane, target, seq], [oldPane, previous, oldSeq]) => {
+  if (pane !== "api-cases" || !target || (seq === oldSeq && oldPane === pane && sameApi(previous, target))) return;
+  revealed.value = target;
+  void nextTick(() => list.value?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: "nearest" }));
+});
 const searchInput = ref<HTMLInputElement | null>(null);
 function clearSearch() { search.value = ""; searchInput.value?.focus(); }
 const visibleScenarios = computed(() => props.scenarios.filter(item => matches(item.name)));
@@ -57,7 +69,7 @@ const modules = computed(() => {
     const visit = (node: LocalTreeNodeDTO, folders: string[]) => {
       if (node.kind === "api" && props.apiAvailable?.(node.locator) !== false) {
         const path = [...folders, node.label].join(" / ");
-        if (matches(path) || matches(module.label)) apis.push({
+        if (matches(path) || matches(module.label) || sameApi(revealed.value, node.locator)) apis.push({
           key: node.key, label: node.label, path, method: node.method ?? (node.protocol === "websocket" ? "WS" : undefined),
           locator: { ...node.locator, folderIds: [...node.locator.folderIds] },
         });
@@ -101,7 +113,7 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
       <button type="button" class="search-clear" data-testid="test-search-clear" :style="{ visibility: search ? 'visible' : 'hidden' }" :aria-label="t('testPresentation.clearSearch')" :title="t('testPresentation.clearSearch')" @click="clearSearch"><CloseOutlined /></button>
     </div></div>
 
-    <div class="test-list" data-testid="test-navigation-list">
+    <div ref="list" class="test-list" data-testid="test-navigation-list">
       <template v-if="pane === 'api-cases'">
         <div v-for="module in modules" :key="module.key" class="group-block">
           <div class="group-name"><DownOutlined class="group-caret" /><span class="group-label">{{ module.label }}</span><span class="group-count">{{ module.apis.length }}</span></div>
@@ -121,12 +133,12 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
       <template v-else-if="pane === 'scenario'">
         <div v-for="w in visibleScenarios" :key="JSON.stringify(w.locator)" class="scenario-row" :data-testid="`test-scenario-${encodeURIComponent(JSON.stringify(w.locator))}`">
           <a-tooltip :title="w.name" :trigger="['hover', 'focus']" placement="right">
-            <span tabindex="0" class="scenario-name" :title="w.name"><DeploymentUnitOutlined class="scenario-icon" /><span class="scenario-text">{{ w.name }}</span></span>
+            <button type="button" @click="emit('open-workflow', w.locator)" class="scenario-name" :title="w.name"><DeploymentUnitOutlined class="scenario-icon" /><span class="scenario-text">{{ w.name }}</span></button>
           </a-tooltip>
           <a-tooltip :title="t('stress.workbench.title')">
             <a-button size="small" type="text" class="row-action" data-testid="test-scenario-stress" :disabled="w.status === 'draft'" @click.stop="emit('stress-workflow', w.locator)">{{ t("case.stress") }}</a-button>
           </a-tooltip>
-          <a-button size="small" type="text" class="row-action" :data-testid="`test-scenario-run-${encodeURIComponent(JSON.stringify(w.locator))}`" @click="emit('open-workflow', w.locator)">
+          <a-button size="small" type="text" class="row-action" :data-testid="`test-scenario-run-${encodeURIComponent(JSON.stringify(w.locator))}`" @click="emit('run-workflow', w.locator)">
             {{ t("case.run") }}
           </a-button>
         </div>
@@ -226,6 +238,8 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
 .scenario-row:hover { background: var(--hover); }
 .scenario-name { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-md); }
 .scenario-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.scenario-name { padding: 0; border: none; background: none; cursor: pointer; text-align: start; font: inherit; }
+button.scenario-name:hover { color: var(--accent); }
 .scenario-icon { flex: none; font-size: 13px; color: var(--text-subtle); }
 /* 行内动作：默认隐藏，行悬停或键盘聚焦时出现 */
 .test-side .scenario-row .row-action { opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-std); }

@@ -1,5 +1,5 @@
 import { createPinia, defineStore } from "pinia";
-import { shallowRef } from "vue";
+import { shallowReactive, shallowRef } from "vue";
 import type { JsonValue, Workflow, WorkflowRunResult, WorkflowStatus } from "@apicc/core";
 import type { ApiccApi, WorkspaceRefreshResult } from "../../../shared/types.js";
 import type { ProjectLocator, WorkflowLocator } from "../../../shared/locations.js";
@@ -22,9 +22,14 @@ function sameLocator(left: WorkflowLocator | null, right: WorkflowLocator): bool
 export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWorkspaceContext = () => ({ root: "", readOnly: false })) {
   type ParkedWorkflow = {
     locator: WorkflowLocator; workflow: Workflow; snapshot: string;
+    past: Workflow[]; future: Workflow[]; validationErrors: string[]; warnings: string[];
     node: string | null; edge: string | null; viewport: { x: number; y: number; zoom: number };
   };
-  const parked = new Map<string, ParkedWorkflow>();
+  const parked = shallowReactive(new Map<string, ParkedWorkflow>());
+  const shelves = shallowReactive(new Map<string, ParkedWorkflow>());
+  const shelfKey = (root: string, locator: WorkflowLocator) => JSON.stringify([projectSessionKey(root, locator), locator.workflowId]);
+  const changed = (saved: ParkedWorkflow) => JSON.stringify(saved.workflow) !== saved.snapshot;
+  let intent = 0;
   let owner = "";
   return defineStore("workflowDesign", {
     state: () => ({
@@ -57,12 +62,34 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       dirty: (state) => state.workflow !== null && JSON.stringify(state.workflow) !== state.snapshot,
     },
     actions: {
+      capture(): ParkedWorkflow | null {
+        if (!this.locator || !this.workflow) return null;
+        return {
+          locator: this.locator, workflow: this.workflow, snapshot: this.snapshot,
+          past: this.past, future: this.future, validationErrors: this.validationErrors, warnings: this.warnings,
+          node: this.selectedNode, edge: this.selectedEdge, viewport: this.viewport,
+        };
+      },
+      resume(root: string, saved: ParkedWorkflow) {
+        this.root = root; this.locator = saved.locator;
+        this.workflow = saved.workflow; this.snapshot = saved.snapshot;
+        this.past = saved.past; this.future = saved.future;
+        this.validationErrors = saved.validationErrors; this.warnings = saved.warnings;
+        this.selectedNode = saved.node; this.selectedEdge = saved.edge; this.viewport = saved.viewport;
+      },
+      shelved(root: string, project: ProjectLocator) {
+        const scope = projectSessionKey(root, project);
+        return Array.from(shelves.entries()).filter(([k, item]) => JSON.parse(k)[0] === scope && changed(item)).map(([, item]) => item);
+      },
+      discardShelved(root: string, locator: WorkflowLocator) { shelves.delete(shelfKey(root, locator)); },
       hasParkedDraft(root: string, project: ProjectLocator) {
         const saved = parked.get(projectSessionKey(root, project));
-        return !!saved && JSON.stringify(saved.workflow) !== saved.snapshot;
+        return !!saved && changed(saved) || this.shelved(root, project).length > 0;
       },
       evictPosition(root: string, project: ProjectLocator) {
-        parked.delete(projectSessionKey(root, project));
+        const scope = projectSessionKey(root, project);
+        parked.delete(scope);
+        for (const k of shelves.keys()) if (JSON.parse(k)[0] === scope) shelves.delete(k);
         for (const key of Object.keys(this.inputSets)) {
           const [savedRoot,locator]=JSON.parse(key);
           if(savedRoot===root && locator && projectSessionKey(root,locator)===projectSessionKey(root,project))delete this.inputSets[key];
@@ -72,10 +99,8 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       activatePosition(root: string, project: ProjectLocator | null, workflows: readonly Workflow[] | null, _readOnly = false) {
         const target = project ? projectSessionKey(root, project) : "";
         if (owner === target) return;
-        if (this.locator && this.root && this.workflow) parked.set(projectSessionKey(this.root, this.locator), {
-          locator: this.locator, workflow: this.workflow, snapshot: this.snapshot,
-          node: this.selectedNode, edge: this.selectedEdge, viewport: this.viewport,
-        });
+        const leaving = this.capture();
+        if (leaving && this.root) parked.set(projectSessionKey(this.root, leaving.locator), leaving);
         this.unload();
         owner = target;
         const saved = parked.get(target);
@@ -84,11 +109,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         const current = workflows?.find(item => item.id === saved.locator.workflowId);
         const dirty = JSON.stringify(saved.workflow) !== saved.snapshot;
         if (workflows && !dirty && !current) { this.positionUnavailable = true; return; }
-        this.root = root; this.locator = saved.locator;
-        this.workflow = saved.workflow;
-        this.snapshot = saved.snapshot;
-        this.selectedNode = saved.node; this.selectedEdge = saved.edge;
-        this.viewport = saved.viewport;
+        this.resume(root, saved);
         if(workflows) this.reconcileOnline(workflows);
         else {
           const epoch=this.loadEpoch;
@@ -139,7 +160,39 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         const detail = await api.wfGet(copyLocator(locator));
         return detail.workflow.nodes.some(node => node.id === nodeId) ? detail : null;
       },
+      shelve() {
+        if (this.saving) return false;
+        const saved = this.capture();
+        if (saved && this.root && (changed(saved) || saved.past.length || saved.future.length)) {
+          shelves.set(shelfKey(this.root, saved.locator), saved);
+        }
+        this.unload();
+        return true;
+      },
+      async visit(root: string, locator: WorkflowLocator, valid: () => boolean = () => true, node?: string): Promise<boolean> {
+        const ticket = ++intent;
+        const current = () => ticket === intent && valid() && getContext().root === root && !this.saving;
+        if (!current()) return false;
+        const fixed = copyLocator(locator);
+        if (this.root === root && sameLocator(this.locator, fixed)) return !node || !!this.workflow?.nodes.some(n => n.id === node);
+        const detail = await currentDiskRead(() => api.wfGet(fixed), () => this.diskEpoch, current);
+        if (!current() || !detail || detail.workflow.id !== fixed.workflowId) return false;
+        const k = shelfKey(root, fixed), saved = shelves.get(k);
+        if (node && !(saved?.workflow ?? detail.workflow).nodes.some(n => n.id === node)) return false;
+        // Capture after the read, so even edits made while the destination was loading survive.
+        if (!this.shelve()) return false;
+        if (saved) {
+          shelves.delete(k);
+          this.resume(root, saved);
+          this.reconcileOnline([detail.workflow]);
+        } else {
+          this.root = root; this.locator = fixed;
+          this.workflow = jsonCopy(detail.workflow); this.snapshot = JSON.stringify(this.workflow);
+        }
+        return true;
+      },
       async load(root: string, locator: WorkflowLocator) {
+        ++intent;
         if (getContext().root !== root) return;
         const fixed = copyLocator(locator);
         const epoch = ++this.loadEpoch;
@@ -183,6 +236,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         if(!target.edges.some(e=>e.id===this.selectedEdge))this.selectedEdge=null;
       },
       unload() {
+        ++intent;
         this.selectedNode = null; this.selectedEdge = null; this.viewport = { x: 0, y: 0, zoom: 1 }; this.positionUnavailable = false;
         this.loadEpoch += 1;
         this.root = null;

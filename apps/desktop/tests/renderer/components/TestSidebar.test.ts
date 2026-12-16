@@ -21,6 +21,9 @@ it.each(['zh-CN', 'en'] as const)('P3g clears only navigation search and restore
   const search = wrapper.get('input');
   await search.setValue('not-present');
   expect(wrapper.text()).toContain(locale === 'en' ? 'No matching items' : '没有匹配项');
+  await wrapper.setProps({ reveal: 1 });
+  expect(wrapper.get('.api-item[aria-current="true"]').text()).toContain(target.label);
+  expect(search.element.value).toBe('not-present');
   await wrapper.get('button[data-testid="test-search-clear"]').trigger('click');
   expect(search.element.value).toBe(''); expect(document.activeElement).toBe(search.element);
   expect(wrapper.emitted('update:pane')).toBeUndefined(); expect(wrapper.emitted('pick-api')).toBeUndefined();

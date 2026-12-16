@@ -18,8 +18,8 @@ function runOverrides() {
   if (id && !props.projectEnvironment?.options.some(option => option.key === id)) throw new Error(t('environmentShortcut.unavailable'));
   return { allowDraft: allowDraft.value, ...(id ? { environmentId: id } : {}) };
 }
-const emit = defineEmits<{ (event: "locate-evidence", identity: EvidenceIdentity): void; (event: "open-run-record", target: LocalRunRecordTarget): void }>();
-const props = defineProps<{ testing: TestingStore; projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection; externalPreview?: (allowDraft: boolean) => import("@apicc/core/testing/selection").ResolvedSuitePlan; environmentId?: string; externalRunIssue?: string; externalRun?: (allowDraft: boolean) => Promise<void>; ai?: import('../stores/ai.js').AiStore; refreshingDisk?: boolean }>();
+const emit = defineEmits<{ (event: "external-record", id: string): void; (event: "locate-evidence", identity: EvidenceIdentity): void; (event: "open-run-record", target: LocalRunRecordTarget): void }>();
+const props = defineProps<{ externalStatus?: {runId: string; state: string; previous?: boolean}; testing: TestingStore; projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection; externalPreview?: (allowDraft: boolean) => import("@apicc/core/testing/selection").ResolvedSuitePlan; environmentId?: string; externalRunIssue?: string; externalRun?: (allowDraft: boolean) => Promise<void>; ai?: import('../stores/ai.js').AiStore; refreshingDisk?: boolean }>();
 const { t, te } = useI18n(); const allowDraft = ref(false); const error = ref("");
 const confirmDelete = (name: string) => window.confirm(t('editorActions.confirmDelete', { name }));
 const launchLabel = useLaunchMessages();
@@ -40,17 +40,22 @@ function stateLabel(code: string | undefined) { if (!code) return '—'; const k
 function workflowStatus(code: string) { return ['draft','published','enabled'].includes(code) ? t(`testingUi.workflowStates.${code}`) : code; }
 const showChoices = ref(false);
 const suite = computed(() => props.testing.suite);
-/* 运行状态胶囊：进行中 / 通过 / 失败 / 未运行（纯展示层，不改运行时序与取消语义） */
-const runTone = computed<"info" | "pass" | "fail" | "idle">(() => {
-  if (props.testing.running) return "info";
-  const verdict = props.testing.result?.result.suite?.verdict;
-  if (!verdict) return "idle";
-  return verdict === "passed" ? "pass" : "fail";
+const runState = computed(() => props.externalRun ? props.externalStatus?.state :
+  props.testing.running ? "running" : props.testing.result?.result.suite?.verdict);
+const runTone = computed(() => {
+  const state = runState.value;
+  if (!state || state === "unknown") return "idle";
+  if (["running", "queued", "preparing", "submitting"].includes(state)) return "info";
+  return state === "passed" ? "pass" : "fail";
 });
 const runStatusLabel = computed(() => {
-  if (props.testing.running) return t("testingUi.running");
-  const verdict = props.testing.result?.result.suite?.verdict;
-  return verdict ? stateLabel(verdict) : t("testingUi.notRun");
+  const state = runState.value;
+  if (!state) return t("testingUi.notRun");
+  const label = state === "running" ? t("testingUi.running")
+    : state === "submitting" ? t("testingUi.submitting")
+    : te("executionLabels." + state) ? stateLabel(state)
+    : state !== "unknown" && te("onlineExecution.states." + state) ? t("onlineExecution.states." + state) : t("testingUi.unavailable");
+  return props.externalStatus?.previous ? t("testingUi.priorRun", { status: label }) : label;
 });
 const resultCount = computed(() => props.testing.result?.result.suite?.total ?? props.testing.result?.result.total ?? 0);
 const resourceKey = computed(() => JSON.stringify([props.testing.view?.context.root, props.testing.view?.context.project, suite.value?.id]));
@@ -123,6 +128,8 @@ function analyzeReport() {
       <h2>{{ suite.name }}</h2>
       <span class="saved-state" :data-tone="testing.dirty ? 'dirty' : 'saved'">{{ t(testing.dirty ? 'testing.unsaved' : 'testAssets.saved') }}</span>
       <span class="status-pill" :data-tone="runTone" data-testid="suite-run-status">{{ runStatusLabel }}</span>
+      <button v-if="externalStatus" class="ghost-action" type="button" data-testid="suite-open-record"
+        @click="emit('external-record', externalStatus.runId)">{{ t("projectWorkbench.viewRun") }}</button>
       <div class="asset-actions">
         <button class="run-suite primary" data-testid="suite-run" :disabled="!!externalRunIssue || testing.dirty || testing.running || !testing.current" @click="attempt(() => externalRun ? externalRun(allowDraft) : testing.run(runOverrides()))">
           <LoadingOutlined v-if="testing.running" class="spin" /><PlayCircleOutlined v-else /> {{ t('testing.run') }}

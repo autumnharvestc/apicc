@@ -62,6 +62,32 @@ async function loadWorkflow(
 }
 
 describe("workflowDesign store", () => {
+  it("navigation shelves edits made during a read and ignores a superseded workflow", async () => {
+    const { api, design, projectNode: { locator } } = await seeded();
+    const a = await seedWorkflow(api, locator, "A"), b = await seedWorkflow(api, locator, "B");
+    await loadWorkflow(design, locator, a);
+    const get = api.wfGet.bind(api);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    api.wfGet = async l => { if (l.workflowId === b.id) await gate; return get(l); };
+    const late = design.visit(root, workflowLocator(locator, b.id));
+    design.update({ ...a, name: "updated" });
+    expect(await design.visit(root, workflowLocator(locator, a.id))).toBe(true);
+    release();
+    expect(await late).toBe(false);
+    expect(design.workflow?.name).toBe("updated");
+    const switching = design.visit(root, workflowLocator(locator, b.id));
+    design.update({ ...a, name: "edited again" });
+    expect(await switching).toBe(true);
+    expect(design.hasParkedDraft(root, locator)).toBe(true);
+    expect(await design.visit(root, workflowLocator(locator, a.id))).toBe(true);
+    expect(design.workflow?.name).toBe("edited again");
+    design.travel(false);
+    expect(design.workflow?.name).toBe("updated");
+    design.evictPosition(root, locator);
+    expect(design.hasParkedDraft(root, locator)).toBe(false);
+  });
+
   it("retains only the latest two complete results FIFO across loads, unloads and late workspace completion", async () => {
     const { api, ws, design, context, projectNode } = await seeded();
     const wf = await seedWorkflow(api, projectNode.locator, "bounded history", { nodes: [{ id: "n", kind: "noop" }] });

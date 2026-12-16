@@ -653,7 +653,11 @@ describe("WfDesigner 装配", () => {
     await nextTick();
     const nodeText = wrapper.findAll('[data-testid="wf-node"]')[0]!.text();
     expect(nodeText).toContain("示例接口"); // apiName 预注入（memory 种子）
-    expect(nodeText).toContain(caseName); // caseName 预注入
+    expect(nodeText).toContain(caseName);
+    expect(design.runResult).toBeNull();
+    await wrapper.get('[data-testid="wf-visit"]').trigger("click");
+    expect(wrapper.emitted("locate-evidence")?.[0]?.[0]).toMatchObject({ locator: { apiId, caseId } });
+    expect(design.dirty).toBe(true);
   });
 
   it("选中节点 → 属性面板 label 编辑写回缓冲并置 dirty", async () => {

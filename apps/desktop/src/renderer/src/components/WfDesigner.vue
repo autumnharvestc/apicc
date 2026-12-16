@@ -502,6 +502,14 @@ function workflowChange(value: WorkflowV2) { if (!props.workspace.readOnly) desi
 function edgePort(port?: "true" | "false") {
   if (!props.workspace.readOnly && wf.value && selectedEdgeId.value) design.value.update(applyEdgePort(wf.value, selectedEdgeId.value, port));
 }
+function visitBinding() {
+  const project = designProjectLocator.value, root = design.value.root, target = boundCase.value;
+  if (!target || !project || !root || project.projectId !== target.projectId || root !== props.workspace.root) {
+    props.reportError(new Error(t("wf.checks.missing")));
+    return;
+  }
+  emit("locate-evidence", target, { ...project }, root);
+}
 async function locate(identity: EvidenceIdentity) {
   const project = designProjectLocator.value, root = design.value.root, result = displayed.value;
   if (!result || !project || !root || project.projectId!==identity.projectId || root!==props.workspace.root) {
@@ -1259,7 +1267,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
         <aside class="wf-panel" data-testid="wf-panel">
           <div class="wf-property-interaction" :inert="workspace.readOnly" :aria-disabled="workspace.readOnly">
             <WfPropertyPanel
-              :can-visit="!!boundCase" @visit="boundCase && locate(boundCase)"
+              :can-visit="!!boundCase" @visit="visitBinding"
               :node-data="selectedNodeData"
               :edge-data="selectedEdgeData"
               :bind-options="designBindIndex?.options ?? []"

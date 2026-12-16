@@ -14,6 +14,8 @@ export function newWorkbenchPosition() {
     localStressDraft: "",
     onlineStressPlanId: "",
     onlineTestPane: "cases" as "cases" | "datasets" | "suites" | "stress",
+    testReveal: 0,
+    testSearch: "",
     onlineCaseApi: "",
     onlineCase: null as { api: string; caseId: string; scope: string } | null,
     runPane: "launch" as "launch" | "records" | "schedules" | "notifications",

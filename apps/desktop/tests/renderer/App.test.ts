@@ -4652,15 +4652,16 @@ describe("App 测试模块装配（M9-D）", () => {
     expect(wrapper.findComponent(StressPanel).props('stress').plan!.target).toEqual({ kind: 'workflow', workflowId: wf.id });
     expect(wrapper.findComponent(StressPanel).props('apiLocator')).toBeNull();
     await wrapper.get('[data-testid="test-back-to-cases"]').trigger('click'); await flushPromises();
-    // 运行：切到工作流模块且设计器载入该流
+    // 行名进入设计器，运行按钮只预选发起目标。
+    const row = () => wrapper.findAll('.scenario-row').find(item => item.text().includes("场景流"))!;
+    await row().get('[data-testid^="test-scenario-run-"]').trigger("click"); await flushPromises();
+    expect(wrapper.get('[data-testid="rail-run"]').classes()).toContain("active");
+    expect((wrapper.get('[data-testid="launch-target"]:checked').element as HTMLInputElement).value).toBe(wf.id);
+    await wrapper.get('[data-testid="rail-test"]').trigger("click"); await flushPromises();
     const designStore = wrapper.findComponent(SideTree).props("workflowDesign") as ReturnType<typeof useWorkflowDesignStore>;
-    const load = captureWorkflowLoad(designStore);
-    const runButton = wrapper.findAll('[data-testid^="test-scenario-run-"]')
-      .find((button) => button.element.closest(".scenario-row")?.textContent?.includes("场景流"));
-    if (!runButton) throw new Error("Scenario workflow run button was not rendered");
-    await runButton.trigger("click");
-    await load.settle();
-    load.restore();
+    await row().get("button.scenario-name").trigger("click");
+    await flushPromises();
+    expect(designStore.workflowId).toBe(wf.id);
     expect(wrapper.find('[data-testid="rail-wf"]').classes()).toContain("active");
     const design = wrapper.findComponent(WfDesigner).props("workflowDesign") as { workflowId: string | null };
     expect(design.workflowId).toBe(wf.id);

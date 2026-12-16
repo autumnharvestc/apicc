@@ -157,7 +157,10 @@ async function visitWorkflowCase(identity:import("@apicc/core").EvidenceIdentity
   if(!target||moduleView.value!=="wf" || identity.projectId!==props.adapter.locator().projectId)return;
   const found=entries.value.find(row=>row.locator.collectionId===target.collectionId && row.locator.apiId===target.apiId &&
     JSON.stringify(row.locator.folderIds)===JSON.stringify(target.folderIds));
-  if(!found)return;
+  const session = found && props.adapter.editor.sessions[apiSessionKey(props.adapter.editorRoot(), found.locator)];
+  if(!found || !(session?.api ?? found.asset).cases.some(item => item.id === target.caseId && item.scope === target.scope)
+    || !findProjectSaveApi(execution.value.latestView?.project ?? execution.value.project!, found.locator)?.cases.some(item => item.id === target.caseId && item.scope === target.scope))
+    throw new Error(t("wf.checks.missing"));
   if(pane.value!=="cases")await changeTestPage("api-cases");
   if(contextKey.value!==owner || pane.value!=="cases" || moduleView.value!=="wf")return;
   const key=JSON.stringify(found.locator);
@@ -167,6 +170,7 @@ async function visitWorkflowCase(identity:import("@apicc/core").EvidenceIdentity
   if(!selected)throw new Error(t("wf.checks.missing"));
   props.adapter.cases.select(selected.id,selected.scope);
   position.value.onlineCase={api:key,caseId:selected.id,scope:selected.scope};
+  position.value.testReveal++;
   emit("update:view","test");
   return true;
 }
@@ -602,6 +606,31 @@ async function stopWorkflow() {
   if(workflowJob.value)await execution.value.cancel(workflowJob.value);
   else if(record.runId===execution.value.activeLocalRunId)await execution.value.cancelLocal();
 }
+const suiteReceipt = computed(() => {
+  const id = props.adapter.testing.suite?.id;
+  if (!id || !props.adapter.testing.current || moduleView.value !== "test" || pane.value !== "suites") return;
+  return execution.value.submissions.find(row => JSON.stringify(row.context) === contextKey.value && row.target.kind === "suite" && row.target.suiteId === id);
+});
+const suiteJob = computed(() => {
+  const original = suiteReceipt.value?.job;
+  if (!original) return;
+  return execution.value.jobs.find(job => job.agentId === original.agentId && job.jobId === original.jobId && job.executionId === original.executionId) ?? original;
+});
+const suiteArchive = useAgentResult(() => !!suiteReceipt.value, () => JSON.stringify([contextKey.value, suiteReceipt.value?.runId]), suiteJob);
+const suiteStatus = computed(() => {
+  const receipt = suiteReceipt.value;
+  if (!receipt) return;
+  const job = suiteJob.value;
+  const report = receipt.localReport ?? suiteArchive.report.value;
+  const output = receipt.result?.output ?? report?.output;
+  const summary = job?.state === "ended" && "summary" in job && typeof job.summary?.verdict === "string" ? job.summary.verdict : undefined;
+  const verdict = report?.verdict ?? summary ?? (output?.kind === "suite"
+    ? (output.result.reportFailure ? "failed" : output.result.suite?.verdict)
+    : output?.kind === "failure" ? "failed" : undefined);
+  const state = verdict ?? (receipt.error || suiteArchive.error.value ? "unknown"
+    : job ? job.state === "ended" ? "unknown" : job.state : receipt.pending ? receipt.location.kind === "local" ? "running" : "submitting" : "unknown");
+  return { runId: receipt.runId, state, previous: props.adapter.testing.dirty || receipt.target.suiteVersion !== execution.value.view?.assets.version };
+});
 const caseReceipt = computed(() => moduleView.value === "test" && pane.value === "cases" && !caseUnavailable.value
   ? businessSubmission.value : undefined);
 const caseJob = computed(() => {
@@ -635,7 +664,11 @@ async function submitBusiness(start: () => Promise<void>) {
 async function showBusinessRecord(id: string) {
   const owner = contextKey.value, view = moduleView.value, key = businessKey.value;
   await execution.value.selectSubmission(id);
-  if (contextKey.value === owner && moduleView.value === view && key === businessKey.value) openRecords();
+  const selected = execution.value.resultSelection;
+  const receipt = execution.value.submissions.find(item => item.runId === id);
+  const matches = selected && ("runId" in selected ? selected.runId === id :
+    !!receipt?.job && selected.job.jobId === receipt.job.jobId && selected.job.agentId === receipt.job.agentId && selected.job.executionId === receipt.job.executionId);
+  if (matches && contextKey.value === owner && moduleView.value === view && key === businessKey.value) openRecords();
 }
 async function runCase(selected: CaseIdentity) {
   const locator = props.adapter.editor.locator;
@@ -849,7 +882,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
         <WfDesigner v-if="moduleView === 'wf'" class="asset-scroll" :ai="ai" :workflow-design="adapter.workflowDesign" :wf-list="adapter.wfList" :workspace="adapter.workspace" :project-locator="adapter.locator()" :bind-index="bindIndex" :report-error="reportError" @locate-evidence="(identity,_project,_root,done)=>action(async()=>{let ok=false;try{ok=!!(await visitWorkflowCase(identity))}finally{done?.(ok)}})" :external-run="workflowRun" :external-scope="JSON.stringify([contextKey,execution.location,execution.environmentId,execution.view?.assets.version])" :external-state="workflowRunView" :external-stop="stopWorkflow" @online-record="id=>action(()=>showBusinessRecord(id))" :external-run-issue="businessRunIssue" @stress-workflow="loc => openStress({ kind: 'workflow', workflowId: loc.workflowId })" />
         <TestWorkbench v-if="moduleView === 'test' || stressVisited" v-show="moduleView === 'test'" :pane="testPage" online :read-only="readOnly" @update:pane="page => action(() => changeTestPage(page))">
           <template v-if="testPage !== 'stress'" #navigation>
-            <TestSidebar :workspace="adapter.workspace" :active-project-locator="adapter.locator()"
+            <TestSidebar :reveal="position.testReveal" :workspace="adapter.workspace" :active-project-locator="adapter.locator()"
               :api-available="apiAvailable" :active-api-locator="entries.find(item => JSON.stringify(item.locator) === selectedApi)?.locator ?? null"
               :pane="testPage" :scenarios="[]" :testing="adapter.testing" :report-error="reportError" @pick-api="pickTestingApi" />
           </template>
@@ -858,13 +891,10 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             :interface-ready="!!selectedApi && selectedApi === JSON.stringify(adapter.editor.locator) && !pendingApi"
             :external-case-run="externalCaseRun" :open-external-record="openCaseRecord"
             :case-available="caseAvailable" :case-unavailable="caseUnavailable" :interface-loading="!!pendingApi" :external-run="runCase" :external-run-issue="businessRunIssue" :stress-disabled="readOnly || adapter.editor.dirty || execution.running"
+            :external-suite-status="suiteStatus" @suite-record="id => action(() => showBusinessRecord(id))"
             :external-suite-preview="suitePreview" :external-suite-run="suiteRun" :suite-environment-id="execution.environmentId" :suggest-cases="ai ? () => ai!.fetchSuggestions() : undefined" @stress="stressCase" />
           <OnlineStressPanel ref="stressPanel" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @cases="pane='cases'" @workflow="emit('update:view','wf')" @record="id => action(() => showBusinessRecord(id))" />
         </TestWorkbench>
-        <div v-if="moduleView==='test' && businessSubmission && !caseReceipt" class="toolbar" role="status">
-          <span v-if="businessSubmission.pending" class="pill pill-warn">{{ t('projectWorkbench.waiting') }}</span>
-          <button class="ghost" @click="action(() => showBusinessRecord(businessSubmission!.runId))">{{ t("projectWorkbench.viewRun") }}</button>
-        </div>
         <p v-if="['wf','test'].includes(moduleView) && execution.error && !(moduleView === 'test' && testPage === 'stress' && stressPanel?.displayedError === execution.error)" class="feedback" role="alert">{{ issueText(execution.error) }}</p>
 
         <a-modal v-if="materialsOpen" :open="materialsOpen" :footer="null" :title="t('onlineExecution.panes.materials')" @cancel="emit('close-materials')">
