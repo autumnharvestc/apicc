@@ -48,7 +48,7 @@ function submissionKey(target: TaskTarget, planId?: string): string {
   return JSON.stringify([invocation.mode, collectionId, folderIds, apiId,
     ...(invocation.mode === "case" ? [invocation.case.caseId, invocation.case.scope] : [])]);
 }
-export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; stressPlanId?: string; stressVersion?: string; stressTrial?: true; debugRequestLocator?: ApiLocator; debugDraftId?: string; sentVersion?: number}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; fleetJobs?: OnlineJob[]; agentRef?: JobRef; agentDebugLink?: DebugRunLink; error: string };
+export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; stressPlanId?: string; stressVersion?: string; stressTrial?: true; debugRequestLocator?: ApiLocator; debugDraftId?: string; sentVersion?: number}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; stopRequested?: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; fleetJobs?: OnlineJob[]; agentRef?: JobRef; agentDebugLink?: DebugRunLink; error: string };
 type CachedContext = { context: OnlineExecutionContext; lastUsed: number; payloadBytes?: number; debugKeys: Set<string>;
   pending: Set<string>; uncertain: Map<string, RunRecord>; jobs: Map<string, { jobId: string; executionId: string; agentId: string }>; jobCursor: number };
 export interface OnlineExecutionCacheOptions { storage?: ExecutionCacheStorage | null; now?: () => number; preferences?: OnlineExecutionCachePreferences; confirmNewSubmission?: (runId: string) => boolean }
@@ -690,12 +690,37 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         }
         else { run.job = OnlineJobSchema.parse(raw); run.agentRef = jobReference(run.job); observeJob(context, run.job); if (isFullOnlineJob(run.job) && run.job.task.debugSessionId) { debugSessions.set(sessionKey, run.job.task.debugSessionId); cached.debugKeys.add(sessionKey); } }
       } catch (error) { const failure = error instanceof z.ZodError && error.issues.some(issue => issue.path.includes('output')) ? new Error('invalid-core-output') : error; run.error = failure instanceof Error ? failure.message : String(failure);
+        // A rejected local invocation can already have a terminal receipt. Reconcile
+        // against the original context, without changing the user's current selection.
+        if (location.kind === "local" && target.kind === "workflow" && (run.stopRequested || run.error.includes("local-run-cancelled"))) {
+          if (!run.localReport) {
+            try {
+              const receipt = await api.onlineExecution({ operation: "report", context, location, runId });
+              acceptStop(run, receipt);
+            } catch { /* retain the uncertain submission for manual reconciliation */ }
+          }
+          if (run.localReport) { run.error = ""; return; }
+          run.stopRequested = true;
+        }
         if (/version_conflict/.test(run.error) && key(context) === key(store.context)) void store.checkForUpdates();
         throw failure;
       }
-      finally { run.pending = false; cached.pending.delete(runId); if (!run.result && !run.job) cached.uncertain.set(identity,run); cached.payloadBytes = undefined; publishRun(run); prune(); }
+      finally { run.pending = false; cached.pending.delete(runId); if (!run.result && !run.job && (!run.localReport || run.localReport.executionFact === "uncertain")) cached.uncertain.set(identity,run); cached.payloadBytes = undefined; publishRun(run); prune(); }
     },
-    async cancelLocal() { if (!store.context || !store.activeLocalRunId) return; await api.onlineExecution({ operation: 'cancel', context: plain(store.context), location: { kind: 'local' }, runId: store.activeLocalRunId }); },
+    async cancelLocal() {
+      if (!store.context || !store.activeLocalRunId) return;
+      const context = plain(store.context), runId = store.activeLocalRunId;
+      const run = runs.get(key(context));
+      const workflow = run?.runId === runId && run.target.kind === "workflow" ? run : undefined;
+      if (workflow) workflow.stopRequested = true;
+      try {
+        const receipt = await api.onlineExecution({ operation: 'cancel', context, location: { kind: 'local' }, runId });
+        if (workflow && !workflow.result && acceptStop(workflow, receipt)) publishRun(workflow);
+      } catch (error) {
+        if (workflow?.pending && !workflow.localReport) workflow.stopRequested = false;
+        throw error;
+      }
+    },
     async selectSubmission(runId: string) {
       const cached = store.context && contexts.get(key(store.context));
       const unresolved = cached && [...cached.uncertain].find(([,item]) => item.runId === runId);
@@ -927,6 +952,13 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     store.report = run.localReport ?? null; store.localResult = null; store.selectedJobId = '';
     store.resultSelection = run.location.kind === 'local' ? { kind: 'local', runId: run.runId, ...(run.environmentId ? { environmentId: run.environmentId } : {}) } : run.job ? { kind: 'agent', job: run.job } : { kind: 'agent', runId: run.runId };
   }
+  function acceptStop(run: RunRecord, value: unknown) {
+    const parsed = OnlineReportSchema.safeParse(value);
+    if (!parsed.success || parsed.data.executionId !== run.runId || parsed.data.verdict !== "cancelled") return false;
+    run.localReport = parsed.data;
+    run.error = "";
+    return true;
+  }
   function publishRun(run: RunRecord) {
     // Lifecycle ownership outlives page visibility; only this context's latest run can settle it.
     if (key(store.context) !== key(run.context) || runs.get(key(run.context)) !== run) return;
@@ -939,6 +971,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     const selected = store.resultSelection;
     const ownsSelection = selected && ('runId' in selected ? selected.runId === run.runId : run.job && selected.job.jobId === run.job.jobId && selected.job.executionId === run.job.executionId);
     if (!ownsSelection) return;
+    if (run.localReport) store.report = run.localReport;
     if (run.result) store.localResult = run.result;
     if (run.job) { store.resultSelection = { kind: 'agent', job: run.job }; store.selectedJobId = run.job.jobId; }
     store.error = run.error;

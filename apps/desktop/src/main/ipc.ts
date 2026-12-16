@@ -1172,7 +1172,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
         const locator = a[0] as WorkflowLocator;
         const loc = session.locateWorkflow(locator);
         if (!loc) throw new Error(`Workflow not found at complete locator: ${JSON.stringify(locator)}`);
-        return { workflow: loc.workflow, locator } satisfies IpcResultMap[typeof IpcChannel.WfGet];
+        return { workflow: loc.workflow, locator, definitionRevision: createProjectSnapshot(loc.project).definitionRevision } satisfies IpcResultMap[typeof IpcChannel.WfGet];
       }
       case IpcChannel.WfCreate: {
         const input = a[0] as WfCreateInput;

@@ -109,6 +109,7 @@ export interface CaseExecutionDeps {
 }
 
 export interface CaseExecutionResult extends Partial<ConsoleRecord> {
+  templateReferences?: string[];
   outcome: CaseOutcome;
   /** Complete host-internal values. Project before any IPC or report persistence. */
   headerMarkers?: ReadonlySet<string>;
@@ -323,6 +324,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
   // The diagnostic request is always available, even when variable resolution fails.
   // Every nested request object is owned by this invocation; scripts/plugins may mutate it.
   let request = emptyRequest();
+  const templateReferences = new Set<string>();
   let materialized: ExecutableRequest | undefined;
   let refreshRequest: (() => void) | undefined;
 
@@ -390,7 +392,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
       ...(effectiveRequest.protocol === "http" ? resolvedSettings : {}),
     };
     const materialize = () => mutableRequest(materializeRequest(contract, input.assetContext, {
-      resolve: (template) => resolver.resolve(template),
+      resolve: (template) => resolver.resolve(template, name => { if (templateReferences.size < 32) templateReferences.add(name); }),
       requireResolvedAddress: deps.requireResolvedAddress,
       envBaseUrl: input.envBaseUrl,
       globals,
@@ -646,5 +648,5 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
   }
   if (input.readonlyInput) restoreVariables(false);
   capture?.setRow();
-  return { ...(headerMarkers.size && { headerMarkers }), ...capture?.snapshot(), outcome, assertionOutcomes, extractionOutcomes, extractionsCommitted, request, response, requestTimeMs, scriptTimeMs, iterationTimeMs, requestStarted, requestCompleted, failureKind };
+  return { ...(templateReferences.size && { templateReferences: [...templateReferences] }), ...(headerMarkers.size && { headerMarkers }), ...capture?.snapshot(), outcome, assertionOutcomes, extractionOutcomes, extractionsCommitted, request, response, requestTimeMs, scriptTimeMs, iterationTimeMs, requestStarted, requestCompleted, failureKind };
 }

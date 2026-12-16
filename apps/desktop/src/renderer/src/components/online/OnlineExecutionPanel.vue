@@ -10,8 +10,9 @@ import { isFullOnlineJob } from '../../../../shared/online/execution.js';
 import { reportingUnits } from "@apicc/core/report/units";
 import { onlineSessionErrorKey } from '../../i18n/index.js';
 import { useRecordMessages } from '../../execution/recordMessages.js';
-import { jobRecordFacts, outputEnvironment, shortRecordId, workflowFailure } from '../../execution/recordFacts.js';
+import { jobRecordFacts, outputEnvironment, shortRecordId } from '../../execution/recordFacts.js';
 import ResponseViewer from "../ResponseViewer.vue";
+import { workflowReason } from "../../wf/workflowReport.js";
 import WfResultDrawer from "../WfResultDrawer.vue";
 import CaseEvidencePanel from "../CaseEvidencePanel.vue";
 import StressReportView from '../StressReportView.vue';
@@ -90,7 +91,7 @@ function analyzeReport() {
     isCurrent: () => selectionKey.value === key && (local.value ?? report.value) === displayed && JSON.stringify(props.execution.context) === sourceKey });
 }
 watch(selectionKey, () => { raw.value = false; reportExpanded.value = false; });
-function label(code: string | undefined) { if (!code) return t('onlineExecution.notCollected'); if(code==='local-run-cancelled')return t('runRecords.cancelledLocal'); if (te('caseResults.'+code)) return t('caseResults.'+code); if(code==='stress')return t('run.kindStress'); if(te(`stress.workbench.verdict.${code}`))return t(`stress.workbench.verdict.${code}`);if (code === 'expired') return t('onlineExecution.expiredArchive'); const key = `onlineExecution.states.${code}`; const reason = `onlineExecution.reasons.${code}`; const refusal = `startRejectionLabels.${code}`; return te(key) ? t(key) : te(reason) ? t(reason) : te(refusal) ? t(refusal) : te(`stressFinal.codes.${code}`)?t(`stressFinal.codes.${code}`):code; }
+function label(code: string | undefined) { if (code==="aborted" || code==="cancelled") return t("wf.report.stopped"); if (!code) return t('onlineExecution.notCollected'); if(code==='local-run-cancelled')return t('runRecords.cancelledLocal'); if (te('caseResults.'+code)) return t('caseResults.'+code); if(code==='stress')return t('run.kindStress'); if(te(`stress.workbench.verdict.${code}`))return t(`stress.workbench.verdict.${code}`);if (code === 'expired') return t('onlineExecution.expiredArchive'); const key = `onlineExecution.states.${code}`; const reason = `onlineExecution.reasons.${code}`; const refusal = `startRejectionLabels.${code}`; return te(key) ? t(key) : te(reason) ? t(reason) : te(refusal) ? t(refusal) : te(`stressFinal.codes.${code}`)?t(`stressFinal.codes.${code}`):code; }
 function capacityReason(reason:string){const key=`stressPresentation.waiting.${reason.startsWith('stress.')?reason.slice(7):''}`;return te(key)?t(key):te(`stressFinal.codes.${reason}`)?t(`stressFinal.codes.${reason}`):reason;}
 function capacityValue(dimension:string,value:number){return dimension==='maxRps'?`${value} ${t('stressPresentation.rpsUnit')}`:dimension==='metricMemoryBytes'?`${Number((value/1048576).toFixed(2))} MiB`:`${value} ${dimension==='processes'?t('stressPresentation.processUnit'):dimension==='requestConcurrency'?t('stressPresentation.requestUnit'):dimension==='jobs'?t('stressPresentation.jobs'):'VU'}`;}
 const logicalVerdict = computed(() => {
@@ -144,6 +145,10 @@ const recordedAgent = computed(() => {
   return jobFacts.value?.agentName || receipt.value?.locationName || (current && t("runRecords.currentName",{name:current.name}));
 });
 const requestFact = computed(() => {
+  if (output.value?.kind === "workflow") {
+    const facts = output.value.result.requestFacts ?? output.value.result.report?.requestFacts;
+    return facts ? t("wf.control.requestFacts",{started:facts.requestStarted,completed:facts.requestCompleted,http:facts.httpExchanges}) : msg("notRecorded");
+  }
   if (report.value?.executionFact) return label(report.value.executionFact);
   if (!report.value && fullSelected.value?.reportState === "archived" && fullSelected.value.task.target.kind === "stress")
     return locale.value.startsWith("en") ? "Open report for details" : "查看报告了解详情";
@@ -162,10 +167,8 @@ const failureText = computed(() => {
   if (value?.kind === "suite") detail = value.result.cases.flatMap(row => row.assertions).find(a => !a.pass)?.message
     ?? value.result.cases.find(row => row.error)?.error ?? value.result.suite?.entries?.find(row => row.error)?.error;
   if (value?.kind === "workflow") {
-    const recorded = value.result.report?.workflow?.entries.find(row => row.error);
-    const node = value.result.nodeResults.find(row => row.error);
-    detail = value.result.report?.cases.flatMap(row => row.assertions).find(a => !a.pass)?.message
-      ?? workflowFailure(recorded ?? (node && {...node,nodeKind:node.kind}), t);
+    detail = workflowReason(value.result,t);
+    if (value.result.verdict === "passed") return "";
   }
   const code = report.value?.reasonCode ?? fullSelected.value?.summary?.reasonCode;
   return detail || (typeof code === "string" ? label(code) : "");
@@ -274,8 +277,8 @@ const recordedEnvironment = computed(() => {
       </dl></details>
     </section>
 
-    <section v-if="report || local" class="exec-section" data-testid="online-execution-report">
-      <header class="report-heading"><h4>{{ t(stressSelected ? "stressProtection.report" : "runRecords.caseResults") }}</h4><button v-if="reportOnly" class="exec-button exec-button-quiet" :aria-expanded="reportExpanded" data-testid="record-open-report" @click="reportExpanded = !reportExpanded">{{ t("runRecords.openReport") }}</button></header>
+    <section v-if="(report || local) && !(report?.reasonCode === 'local-run-cancelled' && !output)" class="exec-section" data-testid="online-execution-report">
+      <header class="report-heading"><h4>{{ t(stressSelected ? "stressProtection.report" : output?.kind === "workflow" ? "wf.report.timeline" : "runRecords.caseResults") }}</h4><button v-if="reportOnly" class="exec-button exec-button-quiet" :aria-expanded="reportExpanded" data-testid="record-open-report" @click="reportExpanded = !reportExpanded">{{ t("runRecords.openReport") }}</button></header>
       <component :is="reportOnly && stressReport && reportExpanded ? StressOverlay : 'div'"
         v-bind="reportOnly && stressReport && reportExpanded ? { title: t('stressProtection.report'), wide: true } : {}"
         @close="reportExpanded=false">
@@ -287,8 +290,8 @@ const recordedEnvironment = computed(() => {
           <button v-if="reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.previewPublication') }}</button>
         </div>
         <section v-if="!stressReport || report?.reasonCode || (report?.processObservation && !stressSummary)" class="report-block">
-          <h5 v-if="!stressReport" class="section-title">{{ t('stressPresentation.conclusion') }}</h5>
-          <p v-if="!stressReport" class="verdict-line">{{ t('onlineExecution.verdict') }}: {{ logicalVerdict }} · {{ t('onlineExecution.requestFact') }}: {{ requestFact }}</p>
+          <h5 v-if="!stressReport && output?.kind!=='workflow'" class="section-title">{{ t('stressPresentation.conclusion') }}</h5>
+          <p v-if="!stressReport && output?.kind!=='workflow'" class="verdict-line">{{ t('onlineExecution.verdict') }}: {{ logicalVerdict }} · {{ t('onlineExecution.requestFact') }}: {{ requestFact }}</p>
           <p v-if="report?.reasonCode" role="alert">{{ label(report.reasonCode) }}</p>
           <template v-if="output?.kind === 'failure'"><p role="alert">{{ t('onlineExecution.failureReason') }}: {{ output.error }}</p><ul v-if="output.result.warnings?.length" class="warning-list" :aria-label="t('onlineExecution.evidenceWarnings')"><li v-for="(warning, index) in output.result.warnings" :key="index">{{ warning }}</li></ul></template>
           <p v-if="!output">{{ t(stressSelected?'stressPresentation.reportIntegrityUnknown':'onlineExecution.incompleteReport') }}</p>
@@ -300,7 +303,7 @@ const recordedEnvironment = computed(() => {
         <template v-if="output && output.kind !== 'stress-failure'">
           <section class="report-block">
             <ResponseViewer v-if="output.kind === 'debug'" :result="output.result" />
-            <WfResultDrawer v-else-if="output.kind === 'workflow'" :open="true" :result="output.result" embedded />
+            <WfResultDrawer v-else-if="output.kind === 'workflow'" :open="true" :result="output.result" :location="local || receipt?.location.kind === 'local' ? t('onlineExecution.local') : jobFacts?.agentName || receipt?.locationName || t('onlineExecution.agent')" embedded />
             <StressReportView v-else-if="output.kind === 'stress'" :report="output.result" :execution="stressSummary" />
             <template v-else>
               <CaseEvidencePanel v-for="(attachment, i) in output.result?.containerEvidence" :key="'container-' + i" :evidence="attachment" />

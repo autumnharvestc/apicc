@@ -1,3 +1,4 @@
+import { workflowMarkers } from "../workflow/privateFacts.js";
 import { observeCredentialHeader } from "../credentials/headerMarkers.js";
 import type { ConsoleRecord } from "./consoleModel.js";
 import { projectConsole } from "./console.js";
@@ -29,7 +30,7 @@ export function createEvidenceBudget(limits: Partial<Omit<EvidenceBudget, "remai
   for (const value of Object.values(budget)) if (!Number.isSafeInteger(value) || value < 1) throw new TypeError("Invalid evidence budget");
   return { ...budget, remaining: budget.reportBytes };
 }
-export interface ExecutionEvidenceInput { execution: CaseExecutionResult; identity: EvidenceIdentity; mode?: "none" | "failures" | "all"; omitBusiness?: boolean }
+export interface ExecutionEvidenceInput { execution: CaseExecutionResult; identity: EvidenceIdentity; mode?: "none" | "failures" | "summary" | "all"; omitBusiness?: boolean }
 function identityDto(input: EvidenceIdentity): EvidenceIdentity {
   const { projectId, definitionRevision, suiteRunId, entryId, suiteRow, rowIndex, nodeId, workflowId, environmentId, dataDigest, datasetId, stressRunId, vuId, iterationId, stageId } = input;
   const locator = input.locator && { collectionId: input.locator.collectionId, folderIds: [...input.locator.folderIds], apiId: input.locator.apiId, caseId: input.locator.caseId, scope: input.locator.scope };
@@ -136,17 +137,19 @@ export function projectExecutionEvidence(input: ExecutionEvidenceInput, boundary
   const body = request.protocol === "soap" ? request.envelope : request.protocol === "websocket" ? request.message : request.body;
   const requestBody = typeof body === "string" ? body : body && "content" in body ? body.content
     : body === undefined ? "" : undefined;
-  result.request = { protocol: request.protocol, ...("method" in request ? { method: request.method } : {}), url: preview(request.url + (request.query.length ? ` query=${JSON.stringify(request.query)}` : "")),
-    headers: preview(Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [boundary.redactText(name), projectRequestHeader(name, value, boundary)]))),
-    body: requestBody === undefined ? { text: "unavailable", truncated: false, omitted: true } : preview(requestBody, budget.bodyBytes) };
+  const summary = input.mode === "summary" && raw.outcome.passed;
+  const omitted = () => ({ text: "", omitted: true, truncated: false });
+  result.request = { protocol: request.protocol, ...("method" in request ? { method: request.method } : {}), url: preview(summary ? request.url.split(/[?#]/, 1)[0]!.replace(/(\/\/)[^/]*@/, "$1") : request.url + (request.query.length ? ` query=${JSON.stringify(request.query)}` : "")),
+    headers: summary ? omitted() : preview(Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [boundary.redactText(name), projectRequestHeader(name, value, boundary)]))),
+    body: summary ? omitted() : requestBody === undefined ? { text: "unavailable", truncated: false, omitted: true } : preview(requestBody, budget.bodyBytes) };
   if (raw.response) {
     const headers: { [name: string]: string | string[] } = Object.fromEntries(Object.entries(raw.response.headers).filter(([name]) => name.toLowerCase() !== "set-cookie")
       .map(([name, value]) => [boundary.redactText(name), projectResponseHeader(name, value, boundary)]));
     const cookies = raw.response.rawHeaders?.filter(([name]) => name.toLowerCase() === "set-cookie");
     if (cookies?.length) headers["set-cookie"] = cookies.map(([name, value]) => projectResponseHeader(name, value, boundary));
-    result.response = { status: raw.response.status, headers: preview(headers),
-      body: raw.response.textAvailable === false ? { text: "unavailable", truncated: false, omitted: true } : preview(raw.response.bodyText, budget.bodyBytes) };
-    if (raw.response.textAvailable === false || cookiesUnavailable || input.omitBusiness) result.bodyUnavailable = true;
+    result.response = { status: raw.response.status, headers: summary ? omitted() : preview(headers),
+      body: summary ? omitted() : raw.response.textAvailable === false ? { text: "unavailable", truncated: false, omitted: true } : preview(raw.response.bodyText, budget.bodyBytes) };
+    if (summary || raw.response.textAvailable === false || cookiesUnavailable || input.omitBusiness) result.bodyUnavailable = true;
   }
   else result.bodyUnavailable = true;
   // Public selector enums are protocol metadata; all dynamic selector strings (including
@@ -156,11 +159,12 @@ export function projectExecutionEvidence(input: ExecutionEvidenceInput, boundary
     ...(selector.path === undefined ? {} : { path: selectorText(selector.path) }), ...(selector.headerName === undefined ? {} : { headerName: selectorText(selector.headerName) }),
     ...(selector.cookieName === undefined ? {} : { cookieName: selectorText(selector.cookieName) }),
     ...(selector.namespaces === undefined ? {} : { namespaces: Object.fromEntries(Object.entries(selector.namespaces).map(([prefix, uri]) => [selectorText(prefix), selectorText(uri)])) }) }, budget.valueBytes, false);
-  result.assertions = raw.assertionOutcomes?.flatMap((assertion) => remaining <= 1024 || budget.remaining <= 1024 ? (result.truncated = true, []) : [{ id: preview(assertion.id, budget.valueBytes, false), op: preview(assertion.op, budget.valueBytes, false), selector: selectorPreview(assertion.selector), code: preview(assertion.code, budget.valueBytes, false), pass: assertion.pass,
+  result.assertions = summary ? undefined : raw.assertionOutcomes?.flatMap((assertion) => remaining <= 1024 || budget.remaining <= 1024 ? (result.truncated = true, []) : [{ id: preview(assertion.id, budget.valueBytes, false), op: preview(assertion.op, budget.valueBytes, false), selector: selectorPreview(assertion.selector), code: preview(assertion.code, budget.valueBytes, false), pass: assertion.pass,
     message: preview(assertion.message), ...(assertion.actual === undefined ? {} : { actual: preview(assertion.actual) }), ...(assertion.expected === undefined ? {} : { expected: preview(assertion.expected) }),
     ...(assertion.differencePath === undefined ? {} : { differencePath: preview(assertion.differencePath) }), ...(assertion.schemaPath === undefined ? {} : { schemaPath: preview(assertion.schemaPath) }) }]);
   result.extractions = raw.extractionOutcomes?.flatMap((extraction) => remaining <= 1024 || budget.remaining <= 1024 ? (result.truncated = true, []) : [{ id: preview(extraction.id, budget.valueBytes, false), name: preview(extraction.name), selector: selectorPreview(extraction.selector), status: extraction.status, code: preview(extraction.code, budget.valueBytes, false),
-    published: extraction.published, sensitive: extraction.sensitive, message: preview(extraction.message), ...(extraction.value === undefined ? {} : { value: preview(extraction.sensitive ? "[REDACTED]" : extraction.value) }) }]);
+    published: extraction.published, sensitive: extraction.sensitive, message: summary ? omitted() : preview(extraction.message), ...(extraction.value === undefined || summary &&
+      (!extraction.published || typeof extraction.value === "object" || String(extraction.value).length > 256) ? {} : { value: preview(extraction.sensitive ? "[REDACTED]" : extraction.value) }) }]);
   result.scriptDiagnostics = raw.outcome.assertions.length ? "existing-assertions-only" : "not-collected";
   return result;
 }
@@ -231,6 +235,7 @@ function enforceCaseBudget(safe: CaseOutcome, budget: EvidenceBudget): CaseOutco
 }
 function redactRunOutput(raw: RunResult, boundary: EvidenceOutputBoundary, budget: EvidenceBudget, attachments = true): RunResult {
   return { collectionId: raw.collectionId, collectionName: boundary.redactText(raw.collectionName), envName: raw.envName === undefined ? undefined : boundary.redactText(raw.envName),
+    workflowDetail: raw.workflowDetail && redactWorkflowOutput(raw.workflowDetail, boundary, budget, false),
     reportingMode: raw.reportingMode, workflowUnits: raw.workflowUnits?.map((unit) => ({ ...unit, error: unit.error === undefined ? undefined : boundary.redactText(unit.error) })),
     requestFacts: raw.requestFacts && { ...raw.requestFacts }, trace: attachments ? redactTraceOutput(raw.trace, boundary, budget) : undefined,
     kind: raw.kind, projectId: raw.projectId, definitionRevision: raw.definitionRevision, workflowId: raw.workflowId, startedAt: raw.startedAt, finishedAt: raw.finishedAt,
@@ -246,9 +251,17 @@ function redactRunOutput(raw: RunResult, boundary: EvidenceOutputBoundary, budge
 }
 function redactWorkflowOutput(raw: WorkflowRunResult, boundary: EvidenceOutputBoundary, budget: EvidenceBudget, attachments = true): WorkflowRunResult {
   const failure = (value: NonNullable<import("../workflow/runner.js").NodeResult["primaryError"]>) => ({ code: value.code, cause: value.cause, failureKind: value.failureKind, message: boundary.redactText(value.message) });
-  return { ...workflowIdentityDto(raw), reportingMode: raw.reportingMode, requestFacts: raw.requestFacts && { ...raw.requestFacts }, trace: attachments ? redactTraceOutput(raw.trace, boundary, budget) : undefined, workflowId: raw.workflowId, workflowName: boundary.redactText(raw.workflowName), status: raw.status, total: raw.total, passed: raw.passed, failed: raw.failed, skipped: raw.skipped, verdict: raw.verdict,
+  const text = (value?: string) => value === undefined ? undefined : boundary.redactText(value);
+  return { ...workflowIdentityDto(raw), environmentName: text(raw.environmentName), definitionRevision: raw.definitionRevision, reportingMode: raw.reportingMode, requestFacts: raw.requestFacts && { ...raw.requestFacts }, trace: attachments ? redactTraceOutput(raw.trace, boundary, budget) : undefined, workflowId: raw.workflowId, workflowName: boundary.redactText(raw.workflowName), status: raw.status, total: raw.total, passed: raw.passed, failed: raw.failed, skipped: raw.skipped, verdict: raw.verdict,
     startedAt: raw.startedAt, finishedAt: raw.finishedAt, warnings: raw.warnings.map((item) => boundary.redactText(item)), report: attachments && raw.report ? redactRunOutput(raw.report, boundary, budget) : undefined,
     nodeResults: raw.nodeResults.map((node) => ({ ...workflowIdentityDto(node), nodeId: node.nodeId, kind: node.kind, state: node.state, skipReason: node.skipReason, failureKind: node.failureKind,
+      durationMs: node.durationMs,
+      facts: node.facts && {
+        op: node.facts.op, matched: node.facts.matched, field: text(node.facts.field), left: text(node.facts.left), right: text(node.facts.right),
+        delayMs: node.facts.delayMs, nextId: node.facts.nextId,
+        assignments: node.facts.assignments?.map(item => ({ name: boundary.redactText(item.name), value: boundary.redactText(item.value) })),
+        references: node.facts.references?.map(name => boundary.redactText(name)),
+      },
       primaryError: node.primaryError && failure(node.primaryError), secondaryErrors: node.secondaryErrors?.map(failure), recoveredError: node.recoveredError && failure(node.recoveredError),
       attempts: node.attempts?.map((attempt) => ({ attempt: attempt.attempt, state: attempt.state, error: attempt.error && failure(attempt.error) })),
       policyEvents: node.policyEvents && structuredClone(node.policyEvents), branches: node.branches && structuredClone(node.branches),
@@ -477,7 +490,7 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
       projected.entryId = identity.entryId; projected.suiteRow = identity.suiteRow; projected.nodeId = identity.nodeId;
       projected.error = outcome.error === undefined || rowBudget.remaining < 128 ? undefined : text(outcome.error);
       projected.skipReason = outcome.skipReason;
-      projected.assertions = outcome.assertions.flatMap((assertion) => rowBudget.remaining < 128 ? [] : [{ pass: assertion.pass, message: text(assertion.message),
+      projected.assertions = outcome.assertions.flatMap((assertion) => rowBudget.remaining < 128 ? [] : [{ pass: assertion.pass, message: options.mode === "summary" && outcome.passed ? "" : text(assertion.message),
         ...(assertion.kind === undefined ? {} : { kind: assertion.kind }), ...(assertion.code === undefined ? {} : { code: assertion.code }),
         ...(assertion.differencePath === undefined ? {} : { differencePath: text(assertion.differencePath) }), ...(assertion.schemaPath === undefined ? {} : { schemaPath: text(assertion.schemaPath) }) }]);
       projected.evidence = matching ? projectExecutionEvidence({ ...matching, mode: options.mode }, sanitizer, rowBudget)
@@ -556,13 +569,15 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     const primary = firstNode?.error ?? firstCase?.error ?? firstEntry?.error;
     const classification = firstNode?.failureKind ?? firstCase?.failureKind;
     const warnings = [...(raw.warnings ?? []), ...(primary ? [`${classification ? `${classification}: ` : ""}${primary}`] : [])];
-    const compact: RunResult = { ...failure, cases: [], trace: undefined, workflowUnits: undefined, warnings,
+    const compact: RunResult = { ...failure, cases: [], workflowDetail: undefined, trace: undefined, workflowUnits: undefined, warnings,
       workflow: raw.workflow && { ...raw.workflow, entries: firstNode ? [{ ...firstNode, label: undefined }] : [] },
       suite: raw.suite && { ...raw.suite, entries: firstEntry ? [{ ...firstEntry }] : [] } };
     try { return projectRun(compact); } catch { /* minimal framing may only fit aggregates plus bounded primary diagnostics */ }
     return projectRun({ ...compact, workflow: compact.workflow && { ...compact.workflow, entries: [] }, suite: compact.suite && { ...compact.suite, entries: [] } });
   }
   function projectWorkflow(raw: WorkflowRunResult): WorkflowRunResult {
+    const privateValues = workflowMarkers.get(raw);
+    if (privateValues) addMarkers([...privateValues]);
     const configured = options.limits !== undefined;
     const shared = createEvidenceBudget(options.limits);
     const { report, appendLogs } = configured ? stageRun(workflowToRunResult(raw), {}, shared) : stageRun(workflowToRunResult(raw), { caseBytes: 128 * 1024, reportBytes: 4 * 1024 * 1024 });

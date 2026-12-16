@@ -12,6 +12,8 @@ import type { useRunStore } from "../stores/run.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
 import type { AiStore } from "../stores/ai.js";
 import { caseEvidenceIdentity } from "../ai/evidenceNavigation.js";
+import WfResultDrawer from "./WfResultDrawer.vue";
+import { workflowReason } from "../wf/workflowReport.js";
 import { shortRecordId, workflowFailure } from "../execution/recordFacts.js";
 import { recordTime, useRecordMessages } from "../execution/recordMessages.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
@@ -55,7 +57,12 @@ const visible = computed(() => {
   return current.value.filter(row => [title(row), kind(row), row.file].some(value => value.toLocaleLowerCase().includes(keyword)));
 });
 const trusted = computed(() => !!selected.value?.archiveProject && ownership(selected.value) === "current");
+const workflowResult = computed(() => {
+  const run = runReport.value;
+  return run?.workflowDetail ? { ...run.workflowDetail, trace:run.trace, report:run } : null;
+});
 function label(code?: string) {
+  if (code === "aborted" || code === "cancelled") return t("wf.report.stopped");
   if (!code) return msg("notRecorded");
   for (const ns of ["executionLabels","onlineExecution.states","stress.workbench.verdict","stressFinal.codes"]) if (te(ns + "." + code)) return t(ns + "." + code);
   return code;
@@ -75,9 +82,9 @@ const facts = computed(() => {
   const started = r?.startedAt ? Date.parse(r.startedAt) : NaN;
   const finished = r?.finishedAt ? Date.parse(r.finishedAt) : NaN;
   const elapsed = Number.isFinite(started) && Number.isFinite(finished) && finished >= started ? `${finished - started} ms` : msg("notRecorded");
-  return { environment: r?.envName || (currentName ? t("runRecords.currentName",{name:currentName}) : id ? t("runRecords.environmentId",{id:shortRecordId(id)}) : hasBaseEvidence ? t("run.envNone") : msg("notRecorded")),
+  return { environment: workflowResult.value?.environmentName === "" ? t("wf.envNone") : r?.envName || (currentName ? t("runRecords.currentName",{name:currentName}) : id ? t("runRecords.environmentId",{id:shortRecordId(id)}) : hasBaseEvidence ? t("run.envNone") : msg("notRecorded")),
     id, rawReason: failedNode?.error,
-    reason: r?.cases.flatMap(v => v.assertions ?? []).find(a => !a.pass)?.message ?? workflowFailure(failedNode, t)
+    reason: workflowResult.value ? workflowReason(workflowResult.value,t) : r?.workflow?.verdict === "passed" ? "" : r?.cases.flatMap(v => v.assertions ?? []).find(a => !a.pass)?.message ?? workflowFailure(failedNode, t)
       ?? r?.cases.find(v => v.error)?.error ?? r?.suite?.entries?.find(v => v.error)?.error,
     elapsed };
 });
@@ -194,10 +201,11 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
           <div><dt>{{ msg("position") }}</dt><dd>{{ selected.archiveProject ? t("onlineExecution.local") : msg("notRecorded") }}</dd></div>
           <div><dt>{{ t("onlineExecution.state") }}</dt><dd>{{ label("ended") }}</dd></div>
           <div><dt>{{ t("onlineExecution.archive") }}</dt><dd>{{ report ? label("archived") : msg("notRecorded") }}</dd></div>
+          <div v-if="runReport?.workflow && runReport.requestFacts"><dt>{{ t("onlineExecution.requestFact") }}</dt><dd>{{ t("wf.control.requestFacts",{started:runReport.requestFacts.requestStarted,completed:runReport.requestFacts.requestCompleted,http:runReport.requestFacts.httpExchanges}) }}</dd></div>
           <div><dt>{{ t("run.duration") }}</dt><dd class="record-elapsed">{{ facts.elapsed }}</dd></div>
         </dl>
         <details><summary>{{ t('onlineExecution.raw') }}</summary><p class="record-path">{{ selected.file }}</p><p v-if="facts.rawReason" class="record-raw-reason">{{ facts.rawReason }}</p><p>{{ t('onlineExecution.startedAt') }} · {{ recordTime(selected.startedAt,locale) }}</p></details>
-        <header v-if="report" class="record-heading report-heading"><h3>{{ t('runRecords.caseResults') }}</h3>
+        <header v-if="report" class="record-heading report-heading"><h3>{{ t(runReport?.workflow ? 'wf.report.timeline' : 'runRecords.caseResults') }}</h3>
           <button class="record-back" :aria-expanded="showReport" @click="showReport = !showReport">{{ t('runRecords.openReport') }}</button></header>
         <div v-show="showReport">
         <div v-if="report && trusted" class="record-actions">
@@ -208,6 +216,10 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
         <StressReportView v-if="stress" :report="stress" :ai="trusted ? ai : undefined" :source="source" :report-ref="{kind:'stress',file:selected.file}" :baseline-ref="baseline ? {kind:'stress',file:baseline} : undefined" />
         <section v-if="stress && comparison"><h4>{{ t("stress.workbench.comparison") }}</h4><p>{{ t("stress.workbench.baseline") }} · {{ baseline }}</p><p v-if="!comparison.directlyComparable">{{ t("stress.workbench.notComparable") }}</p><p v-for="code in [...comparison.mismatches,...comparison.notices]" :key="code">{{ code==='environment-definition-not-compared' ? t('stressPresentation.environmentNotice') : te('stressPresentation.coreReasons.'+code) ? t('stressPresentation.coreReasons.'+code) : code }}</p><dl><div v-for="(v,k) in comparison.metrics" :key="k"><dt>{{ t("stressPresentation.metrics."+k) }}</dt><dd>{{ metric(k,v.base) }} → {{ metric(k,v.candidate) }}</dd></div></dl></section>
         <template v-if="runReport">
+          <WfResultDrawer v-if="workflowResult" embedded :open="true" :result="workflowResult" :location="t('onlineExecution.local')"
+            :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running"
+            @locate="emit('locate-evidence',$event)" />
+          <template v-else>
           <RunSummaryView :result="runReport" @locate="locateCase" />
           <details v-if="runReport.trace" class="trace-section"><summary>{{ msg("trace") }} <span class="muted">{{ runReport.trace.events.length }}</span></summary>
             <div class="trace-scroll"><table class="trace-table">
@@ -231,6 +243,7 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
             <p v-for="(a,i) in row.assertions" :key="i" class="case-assert" :class="{ fail: !a.pass }">{{ a.message }}</p>
             <CaseEvidencePanel :evidence="row.evidence" :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running" @locate="emit('locate-evidence',$event)" />
           </details>
+          </template>
           <div v-if="rerunTarget" class="record-actions"><span>{{ msg("confirmRerun") }}</span><button @click="rerun">{{ msg("rerun") }}</button><button @click="rerunTarget=null">{{ msg("cancel") }}</button></div>
         </template>
         </div>

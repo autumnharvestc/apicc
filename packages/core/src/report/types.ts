@@ -54,6 +54,8 @@ export interface CaseOutcome extends Partial<WorkflowNodeIdentity> {
 }
 
 export interface RunResult {
+  /** Desktop workflow history. Metadata only, rows and trace live once on this report. */
+  workflowDetail?: import("../workflow/runner.js").WorkflowRunResult;
   /** Container scripts that failed or finished without producing an execution row. */
   containerEvidence?: SafeExecutionEvidence[];
   reportingMode?: "workflow-invocation-v2" | "mixed-suite-v2";

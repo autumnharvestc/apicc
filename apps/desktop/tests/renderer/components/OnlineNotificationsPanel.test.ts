@@ -84,8 +84,9 @@ it("recovers the selected pending local run after the host returns a cancellatio
     expect(f.execution.report).toBeNull();
     rejectRun(Error('local-run-cancelled')); await pending; await flushPromises();
     const info = f.view.get('[data-testid="selected-execution-facts"]');
-    expect(info.text()).toContain('已结束'); expect(info.text()).toContain('已取消'); expect(info.text()).toContain('是否执行尚不确定');
+    expect(info.text()).toContain('已结束'); expect(info.text()).toContain('已停止'); expect(info.text()).toContain('是否执行尚不确定');
     expect(f.view.get('.record-failure').text()).toBe('本次本机运行已取消。');
+    expect(f.view.find('[data-testid="record-open-report"]').exists()).toBe(false);
     expect(f.calls.filter(call => call.operation === 'report').map(call => call.runId)).toEqual([id]);
     expect(f.calls.filter(call => call.operation === 'run')).toHaveLength(1);
   } finally { f.execution.setVisible(false); }

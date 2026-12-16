@@ -78,7 +78,9 @@ const traceEvent = z.object({ ...invocationFields, entryId: z.string().optional(
 }).strict();
 const summaryCounts = { total: count, passed: count, failed: count, skipped: count };
 const workflowUnit = z.object({ entryId: z.string(), suiteRow: z.number().optional(), workflowId: z.string(), invocationId: z.string().optional(), verdict: z.enum(["passed", "failed", "aborted", "skipped"]), error: z.string().optional() }).strict();
-export const RunReportInputWireSchema = z.object({ reportingMode: z.enum(["workflow-invocation-v2", "mixed-suite-v2"]).optional(), workflowUnits: z.array(workflowUnit).optional(),
+export const RunReportInputWireSchema = z.object({
+  workflowDetail: z.lazy(() => WorkflowReportInputWireSchema).optional(),
+  reportingMode: z.enum(["workflow-invocation-v2", "mixed-suite-v2"]).optional(), workflowUnits: z.array(workflowUnit).optional(),
   requestFacts: z.object({ requestStarted: count, requestCompleted: count, httpExchanges: count }).strict().optional(),
   trace: z.object({ events: z.array(traceEvent), totalEvents: count, truncated: z.boolean() }).strict().optional(),
   executionIdentity: EvidenceIdentitySchema.optional(),
@@ -107,11 +109,19 @@ const workflowPolicyEvent = z.union([
   z.object({ type: z.literal("recovered") }).strict(),
 ]);
 export const WorkflowReportInputWireSchema: z.ZodType = z.lazy(() => z.object({
+  environmentName: z.string().optional(), definitionRevision: z.string().optional(),
   ...workflowIdentity, reportingMode: z.literal("workflow-invocation-v2").optional(),
   requestFacts: RunReportInputWireSchema.shape.requestFacts, trace: RunReportInputWireSchema.shape.trace, report: RunReportInputWireSchema.optional(),
   workflowId: z.string(), workflowName: z.string(), status: WorkflowStatusSchema,
   nodeResults: z.array(z.object({ ...invocationFields, nodeId: z.string(), label: z.string().optional(),
     kind: z.enum(["request", "noop", "assign", "delay", "assert", "condition", "subflow", "loop", "parallel"]), state: z.enum(["passed", "failed", "skipped", "noop"]),
+    durationMs: z.number().finite().nonnegative().optional(),
+    facts: z.object({
+      matched: z.boolean().optional(), op: z.string().optional(), field: z.string().optional(),
+      left: z.string().optional(), right: z.string().optional(), nextId: z.string().optional(), delayMs: z.number().nonnegative().optional(),
+      references: z.array(z.string()).max(32).optional(),
+      assignments: z.array(z.object({ name: z.string(), value: z.string() }).strict()).max(16).optional(),
+    }).strict().optional(),
     outcomes: z.array(caseOutcome).optional(), outcome: caseOutcome.optional(), error: z.string().optional(),
     skipReason: z.enum(["condition-pruned", "upstream-failed", "fail-fast", "reference-missing", "reference-invalid", "unreachable", "aborted"]).optional(), failureKind: workflowFailure.shape.failureKind.optional(),
     primaryError: workflowFailure.optional(), secondaryErrors: z.array(workflowFailure).optional(), recoveredError: workflowFailure.optional(),

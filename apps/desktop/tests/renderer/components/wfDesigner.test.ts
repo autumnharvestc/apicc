@@ -220,13 +220,75 @@ describe("WfDesigner 装配", () => {
     expect(ctx.getLastWfDelete()).toBeNull();
     expect(ctx.wfList.items.some(item => item.id === created.id)).toBe(true);
   });
-  it("G10 an explicit nested invocation mode wins when its parent has no recorded mode", () => {
+  it("restores expanded steps and scroll after refetching the same agent invocation only", async () => {
+    const {i18n} = createI18nInstance();
+    const viewScope = {};
+    const open = async (invocationId:string) => {
+      const result = {workflowName:"测试",workflowId:"flow",invocationId,verdict:"passed",warnings:[],
+        nodeResults:[{nodeId:"branch",kind:"condition",state:"passed",facts:{left:1,right:1,op:"eq",matched:true}}]} as unknown as WorkflowRunResult;
+      const panel = mount(WfResultDrawer,{props:{open:true,result,viewScope},global:{plugins:[i18n]}});
+      await flushPromises();
+      return panel;
+    };
+    const first = await open("same");
+    const body = () => document.querySelector<HTMLElement>(".ant-drawer-body")!;
+    await new DOMWrapper(body().querySelector('[data-testid="wf-expand-all"]')!).trigger("click");
+    body().scrollTop=380;
+    first.unmount();
+    const second = await open("same");
+    expect(body().textContent).toContain("收起全部");
+    expect(body().scrollTop).toBe(380);
+    second.unmount();
+    const next = await open("new");
+    expect(body().textContent).toContain("展开全部");
+    expect(body().scrollTop).toBe(0);
+    next.unmount();
+  });
+  it("summarizes one retried visit and separates protocol facts, skipped steps and failed assertions", async () => {
+    const { i18n } = createI18nInstance();
+    const row = (attempt: number) => ({ attempt, apiId:"a", caseId:"c", apiName:"回显", caseName:"覆盖路径", durationMs:5, passed:false,
+      assertions:[{pass:false,message:"bad status"}], evidence:{state:"collected",identity:{rowIndex:0},response:{status:200},
+      assertions:[{pass:false,selector:{text:'{"target":"status"}'},actual:{text:"200"},expected:{text:"201"}}]} });
+    const result = {workflowId:"wf",workflowName:"重试后失败",verdict:"failed", startedAt:"2026-01-01T00:00:00.000Z",finishedAt:"2026-01-01T00:00:00.168Z",
+      requestFacts:{httpExchanges:2, requestStarted:2, requestCompleted:2}, warnings:[], nodeResults:[
+        {nodeId:"first",kind:"request",label:"请求 A",state:"failed",failureKind:"assertion",outcomes:[row(1),row(2)],attempts:[{attempt:1,state:"failed"},{attempt:2,state:"failed"}],policyEvents:[{type:"retry-wait",delayMs:150,attempt:1}]},
+        {nodeId:"second",kind:"assert",state:"skipped",skipReason:"upstream-failed"}]} as unknown as WorkflowRunResult;
+    const panel = mount(WfResultDrawer, { props:{open:true,result,embedded:true}, global:{plugins:[i18n]} });
+    expect(panel.findAll('[data-testid="wf-result-node"]')).toHaveLength(2);
+    expect(panel.get('[data-testid="wf-failure"]').text()).toMatch(/请求 A.*状态码.*201.*200/);
+    expect(panel.get('[data-testid="wf-stats"]').text()).toMatch(/168\s*ms.*节点总数.*2.*HTTP 请求.*2.*重试.*1/);
+    expect(panel.findAll('[data-testid="wf-attempt"]')).toHaveLength(2);
+    expect(panel.text()).toContain("150 ms");
+    expect(panel.find('[data-testid="evidence-copy"]').exists()).toBe(false);
+    expect(panel.text()).not.toContain("旧记录未采集");
+    await panel.setProps({ result:{ ...result, requestFacts:{httpExchanges:3, requestStarted:2, requestCompleted:2} } as WorkflowRunResult });
+    expect(panel.get('[data-testid="wf-stats"]').text()).toMatch(/HTTP 交换.*3/);
+    expect(panel.text()).toContain("请求已发起 2 次，已完成 2 次");
+    panel.unmount();
+  });
+  it("opens only the failing cleanup path after recovery, with the correct parent number", () => {
+    const {i18n} = createI18nInstance();
+    const failure = (label:string) => ({ invocationId:label,workflowName:label,verdict:"failed",nodeResults:[
+      {kind:"assert",nodeId:"a",state:"failed",label,error:"Workflow assertion failed"}] });
+    const result = {workflowName:"流程",verdict:"failed",warnings:[],nodeResults:[
+      {kind:"noop",state:"noop",nodeId:"start"},
+      {kind:"subflow",label:"调用",nodeId:"call",state:"failed",recoveredError:{message:"restored"},
+        primaryError:{code:"cleanup-failed",cause:"failure",message:"cleanup"},childInvocations:[failure("已恢复")],
+        policyInvocations:[{role:"finally",result:failure("收尾检查")}]}
+    ]} as unknown as WorkflowRunResult;
+    const panel = mount(WfResultDrawer,{props:{result,open:true,embedded:true},global:{plugins:[i18n]}});
+    expect(panel.get('[data-testid="wf-failure"]').text()).toMatch(/第 2 步.*收尾检查/);
+    panel.unmount();
+  });
+  it("G10 an explicit nested invocation mode wins when its parent has no recorded mode", async () => {
     const child: WorkflowRunResult = { workflowId: 'child', workflowName: 'Explicit child', status: 'enabled', invocationId: 'explicit-child', parentInvocationId: 'root', invocationPath: [{ workflowId: 'root' }, { workflowId: 'child' }], reportingMode: 'workflow-invocation-v2', verdict: 'passed', nodeResults: [], total: 0, passed: 0, failed: 0, skipped: 0, warnings: [], startedAt: 'start', finishedAt: 'end' };
     const result: WorkflowRunResult = { ...child, workflowId: 'root', workflowName: 'Parent without mode', invocationId: 'root', parentInvocationId: undefined, reportingMode: undefined, nodeResults: [{ nodeId: 'call', label: 'Nested call', kind: 'subflow', state: 'passed', childInvocations: [child] }] };
     const original = JSON.stringify(result);
     for (const locale of ['zh-CN', 'en'] as const) {
       const { i18n } = createI18nInstance(); i18n.global.locale.value = locale;
       const panel = mount(WfResultDrawer, { props: { open: true, result, embedded: true }, global: { plugins: [i18n] } });
+      expect(panel.find('[data-testid="wf-invocation-explicit-child"]').exists()).toBe(false);
+      await panel.get('[data-testid="wf-expand-all"]').trigger('click');
       expect(panel.get('[data-testid="wf-invocation-explicit-child"]').text()).toContain(locale === 'zh-CN' ? '调用级工作流报告' : 'Workflow invocation report');
       expect(panel.text()).not.toContain(locale === 'zh-CN' ? '旧版报告' : 'Legacy report'); panel.unmount();
     }
@@ -243,12 +305,13 @@ describe("WfDesigner 装配", () => {
     for (const locale of ["zh-CN", "en"] as const) {
       const { i18n } = createI18nInstance(); i18n.global.locale.value = locale;
       const panel = mount(WfResultDrawer, { props: { open: true, result, embedded: true }, global: { plugins: [i18n] } });
+      await panel.get('[data-testid="wf-expand-all"]').trigger('click');
       const nested = panel.get('[data-testid="wf-invocation-child-call"]');
       expect.soft(nested.text()).toContain(locale === "zh-CN" ? "调用级工作流报告" : "Workflow invocation report");
       expect.soft(nested.text()).not.toContain(locale === "zh-CN" ? "旧版报告" : "Legacy report");
-      const and = panel.findAll('.wf-call-node').find(node => node.get('summary').text().startsWith("User AND"))!;
+      const and = panel.findAll('.aw-step').find(node => node.get('h3').text().startsWith("User AND"))!;
       expect.soft(and.text()).not.toContain(locale === "zh-CN" ? "落败" : "Loser");
-      const or = panel.findAll('.wf-call-node').find(node => node.get('summary').text().startsWith("User OR"))!;
+      const or = panel.findAll('.aw-step').find(node => node.get('h3').text().startsWith("User OR"))!;
       expect.soft(or.text()).toContain(locale === "zh-CN" ? "实际胜出" : "Recorded winner");
       expect(or.text()).toContain(locale === "zh-CN" ? "落败" : "Loser");
       expect(panel.text()).toContain("User child"); panel.unmount();
@@ -262,6 +325,8 @@ describe("WfDesigner 装配", () => {
       const wrapper = mount(WfResultDrawer, { props: { open: true, result, embedded: true }, global: { plugins: [i18n] } });
       await flushPromises();
       expect.soft(wrapper.get('[data-testid="wf-logical-verdict"]').text()).toContain(language === 'zh-CN' ? '通过' : 'Passed');
+      expect(wrapper.text()).not.toContain(language === 'zh-CN' ? '尝试开始' : 'Attempt started');
+      await wrapper.get(".aw-advanced button").trigger("click");
       expect.soft(wrapper.text()).toContain(language === 'zh-CN' ? '调用级工作流报告' : 'Workflow invocation report');
       expect.soft(wrapper.text()).toContain(language === 'zh-CN' ? '尝试开始' : 'Attempt started');
       expect.soft(wrapper.text()).toContain(language === 'zh-CN' ? '尝试结束' : 'Attempt ended');
@@ -394,12 +459,17 @@ describe("WfDesigner 装配", () => {
     await flushPromises();
     const verdict = document.body.querySelector('[data-testid="wf-logical-verdict"]');
     expect(verdict?.textContent).toContain("通过");
+    await new DOMWrapper(document.querySelector('[data-testid="wf-expand-all"]')!).trigger("click");
     const nested = document.body.querySelector('[data-testid="wf-invocation-child-call"]');
     expect(nested?.textContent).toContain("轮次 1");
-    const button = nested?.querySelector('[data-testid="wf-locate-row"]');
+    const pin = nested?.querySelector('[data-testid="wf-locate-row"]');
+    await new DOMWrapper(pin!).trigger("click");
+    expect(wrapper.emitted("locate")?.at(-1)?.[0]).toMatchObject({workflowId:"child",nodeId:"same-node",locator:undefined});
+    const button = nested?.querySelector('[data-testid="wf-view-case"]');
     expect(button).not.toBeNull();
     await new DOMWrapper(button!).trigger("click");
     expect(wrapper.emitted("locate")?.at(-1)?.[0]).toMatchObject({ projectId: "p", invocationId: "child-call", nodeVisitId: "visit-1", attempt: 1, workflowId: "child", nodeId: "same-node", locator: { collectionId: "collection", folderIds: ["folder"], caseId: "c" } });
+    await new DOMWrapper(document.querySelector(".aw-advanced button")!).trigger("click");
     expect(document.body.textContent).toContain("跳过清理");
     const history = useRunStore(createMemoryApi());
     history.summaries = [{ kind: "workflow", file: "new.json", collectionName: "logical pass", startedAt: "now", total: 2, passed: 1, failed: 1, reportingMode: "workflow-invocation-v2", logicalVerdict: "passed", reportingUnits: { total: 1, passed: 1, failed: 0, skipped: 0, entryDiagnostics: 0 } },
@@ -1165,12 +1235,11 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     expect(drawerState()).toBe("open");
     const rows = document.body.querySelectorAll('[data-testid="wf-result-node"]');
     expect(rows).toHaveLength(2);
-    expect(rows[0]!.textContent).toContain("请求 · base");
-    expect(rows[0]!.querySelector('[data-testid="wf-result-state"]')!.classList.contains("ant-tag-success"))
-      .toBe(true); // passed Tag 复用 colorForState 语义（绿）
-    expect(rows[1]!.querySelector('[data-testid="wf-result-state"]')!.classList.contains("ant-tag-processing"))
-      .toBe(true); // noop Tag（蓝）
-
+    expect(rows[0]!.textContent).toContain("请求");
+    expect(rows[0]!.textContent).toContain("base");
+    expect(rows[0]!.querySelector('[data-testid="wf-result-state"]')!.getAttribute('data-state')).toBe("passed");
+    expect(rows[1]!.querySelector('[data-testid="wf-result-state"]')!.getAttribute('data-state')).toBe("noop");
+    expect(rows[1]!.querySelector(".aw-toggle")).toBeNull();
     // 关闭（抽屉关闭钮 emit close）→ 收起；顶栏「结果」按钮重开
     await new DOMWrapper(document.body.querySelector(".ant-drawer-close")!).trigger("click");
     await flushPromises();
@@ -1203,8 +1272,9 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     expect(warnings!.text()).toContain("结构告警（测试注入）");
     const rows = document.body.querySelectorAll('[data-testid="wf-result-node"]');
     expect(rows[0]!.textContent).toContain("连接超时");
-    expect(rows[0]!.textContent).toContain("12ms"); // outcome.durationMs 取整
-    expect(rows[1]!.textContent).toContain("—"); // 无 outcome 占位
+    expect(rows[0]!.textContent).toContain("12 ms"); // outcome.durationMs 取整
+    expect(rows[1]!.textContent).toContain("未执行");
+    expect(rows[1]!.querySelector("[data-testid=evidence-copy]")).toBeNull();
   });
 
   it("抽屉展开工作流节点的全部 outcomes，并显示跳过原因", async () => {
@@ -1225,7 +1295,8 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     });
     await runWorkflowFromUi(ctx);
     const rows = document.body.querySelectorAll('[data-testid="wf-result-node"]');
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.querySelectorAll(".aw-attempt:not(.aw-head)")).toHaveLength(2);
     expect(document.body.textContent).toContain("行2");
     expect(document.body.textContent).toContain("配置失败");
     expect(document.body.textContent).toContain("引用缺失");
@@ -1260,6 +1331,27 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     expect(document.querySelector('[data-testid="wf-result-state"]')?.textContent).toContain("已停止");
   });
 
+  it("keeps the original report on failed child navigation and closes it only after selecting a real node", async () => {
+    const ctx = await mountRunnableFlow();
+    const nodeId = ctx.design.workflow!.nodes[0]!.id;
+    const child:WorkflowRunResult = {workflowId:"deleted",workflowName:"gone",status:"published",nodeResults:[{nodeId:"missing",kind:"noop",state:"noop"}],
+      total:1,passed:1,failed:0,skipped:0,warnings:[],startedAt:"",finishedAt:""};
+    const original = ctx.design.workflow!.id;
+    ctx.api.wfRun = async () => ({ ...child,workflowId:original,workflowName:"original",nodeResults:[
+      {nodeId,kind:"subflow",state:"passed",childInvocations:[child]}] });
+    await runWorkflowFromUi(ctx);
+    await bodyFind("wf-expand-all")!.trigger("click");
+    const buttons = document.querySelectorAll("[data-testid=wf-locate-row]");
+    await new DOMWrapper(buttons[1]!).trigger("click"); await flushPromises();
+    expect(drawerState()).toBe("open");
+    expect(document.body.textContent).toContain("当前定义中找不到该节点");
+    expect(ctx.design.workflow!.id).toBe(original);
+    await new DOMWrapper(buttons[0]!).trigger("click"); await flushPromises();
+    expect(drawerState()).toBe("closed");
+    expect(ctx.design.selectedNode).toBe(nodeId);
+    await ctx.wrapper.get("[data-testid=wf-results]").trigger("click"); await flushPromises();
+    expect(document.querySelectorAll("[data-testid=wf-locate-row]")).toHaveLength(2);
+  });
   it("抽屉显示无 outcome 节点的 failureKind 与 error", async () => {
     const ctx = await mountRunnableFlow();
     const ids = ctx.design.workflow!.nodes.map((n) => n.id);
@@ -1294,12 +1386,17 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     });
     await runWorkflowFromUi(ctx);
     const rows = document.body.querySelectorAll('[data-testid="wf-result-node"]');
-    expect(rows).toHaveLength(4); // 两个 HTTP 行 + 独立诊断 + noop skipped
-    expect(rows[0]!.textContent).toContain("行1");
-    expect(rows[0]!.textContent).not.toContain("脚本失败");
-    expect(rows[0]!.textContent).not.toContain("清理脚本失败");
-    expect(rows[1]!.textContent).toContain("行2");
-    const diagnostic = Array.from(rows).find((row) => row.textContent?.includes("非请求条目诊断"));
+    expect(rows).toHaveLength(2);
+    const data = rows[0]!.querySelectorAll(".aw-attempt:not(.aw-head)");
+    expect(data).toHaveLength(2);
+    expect(data[0]!.textContent).toContain("行1");
+    expect(data[1]!.textContent).toContain("行2");
+    for (const item of data) {
+      expect(item.textContent).toContain("通过");
+      expect(item.textContent).not.toContain("清理脚本失败");
+    }
+    const diagnostic = rows[0]!.querySelector(".wf-result-error");
+    expect(diagnostic?.textContent).toContain("非请求条目诊断");
     expect(diagnostic?.textContent).toContain("脚本失败");
     expect(diagnostic?.textContent).toContain("清理脚本失败");
   });

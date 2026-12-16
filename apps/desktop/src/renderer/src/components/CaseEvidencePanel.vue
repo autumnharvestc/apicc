@@ -9,6 +9,7 @@ import { addressPreview, evidenceMilliseconds, headerPreview, selectorPreview } 
 const props = defineProps<{
   evidence?: SafeExecutionEvidence;
   mode?: DebugResult["mode"];
+  workflowRow?: { row?: number };
   apiName?: string;
   caseName?: string;
   disabled?: boolean;
@@ -56,7 +57,7 @@ const rerunLabel = computed(() => {
   if (identity.value?.rowIndex !== undefined) return t("caseEvidence.rerunCase");
   return zh.value ? "重跑用例" : "Rerun case";
 });
-async function copy() { try { await navigator.clipboard.writeText(JSON.stringify(props.evidence ?? { state: "not-collected", reason: "旧记录未采集" }, null, 2)); } catch { error.value = t('caseEvidence.copyFailed'); } }
+async function copy() { if (!props.evidence) return; try { await navigator.clipboard.writeText(JSON.stringify(props.evidence, null, 2)); } catch { error.value = t('caseEvidence.copyFailed'); } }
 const fingerprint = computed(() => {
   const revision = props.evidence?.identity.definitionRevision ?? "";
   return revision ? `${revision.slice(0, 12)}${revision.length > 12 ? '…' : ''}` : '—';
@@ -78,6 +79,8 @@ const timingParts = computed(() => {
   const parts = text.split('·').map(part => part.trim()).filter(Boolean);
   return parts.length === 3 ? parts : [text];
 });
+const workflowSummary = computed(() => props.workflowRow && props.evidence?.request?.headers.omitted &&
+  props.evidence.request.body.omitted && !props.evidence.truncated && !props.evidence.request.body.text);
 const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
 </script>
 <template>
@@ -88,10 +91,10 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
         <div v-if="apiLabel"><dt>{{ t('run.api') }}</dt><dd>{{ apiLabel }}</dd></div>
         <div v-if="!requestOnly && caseLabel"><dt>{{ t('run.case') }}</dt><dd>{{ caseLabel }}</dd></div>
         <div v-if="!requestOnly && evidence.identity.locator?.scope"><dt>{{ t('caseEvidence.scope') }}</dt><dd>{{ label(evidence.identity.locator.scope, 'reportPresentation.scopes') }}</dd></div>
-        <div v-if="evidence.identity.entryId"><dt>{{ t('caseEvidence.entry') }}</dt><dd>{{ evidence.identity.entryId }}</dd></div>
+        <div v-if="!workflowRow && evidence.identity.entryId"><dt>{{ t('caseEvidence.entry') }}</dt><dd>{{ evidence.identity.entryId }}</dd></div>
         <div v-if="evidence.identity.suiteRow !== undefined" data-testid="evidence-suite-row"><dt>{{ t('caseEvidence.suiteRow') }}</dt><dd>{{ evidence.identity.suiteRow + 1 }}</dd></div>
-        <div v-if="!requestOnly && evidence.identity.rowIndex !== undefined" data-testid="evidence-row"><dt>{{ t('run.row') }}</dt><dd>{{ evidence.identity.rowIndex + 1 }}</dd></div>
-        <div v-if="evidence.identity.nodeId"><dt>{{ t('caseEvidence.node') }}</dt><dd>{{ evidence.identity.nodeId }}</dd></div>
+        <div v-if="!requestOnly && (workflowRow ? workflowRow.row !== undefined : evidence.identity.rowIndex !== undefined)" data-testid="evidence-row"><dt>{{ t('run.row') }}</dt><dd>{{ (workflowRow?.row ?? evidence.identity.rowIndex!) + 1 }}</dd></div>
+        <div v-if="!workflowRow && evidence.identity.nodeId"><dt>{{ t('caseEvidence.node') }}</dt><dd>{{ evidence.identity.nodeId }}</dd></div>
       </dl>
       <div v-if="timingParts.length" class="fact-line">
         <span v-for="(part, index) in timingParts" :key="index" class="stat-chip">{{ part }}</span>
@@ -109,10 +112,11 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
         <article v-for="(assertion,index) in evidence.assertions" :key="index" class="proof-card" data-testid="assertion-evidence">
           <header>
             <strong class="verdict" :class="assertion.pass ? 'is-pass' : 'is-fail'">{{ t(assertion.pass ? 'response.passed' : 'response.failed') }}</strong>
-            <span class="mono fact-id">{{ assertion.id.text }}</span>
-            <code class="mono">{{ assertion.op.text }} · {{ assertion.code.text }}</code>
+            <span v-if="!workflowRow" class="mono fact-id">{{ assertion.id.text }}</span>
+            <span v-if="workflowRow">{{ te("wf.report."+assertion.op.text) ? t("wf.report."+assertion.op.text) : assertion.op.text }}</span>
+            <code v-else class="mono">{{ assertion.op.text }} · {{ assertion.code.text }}</code>
           </header>
-          <p class="business-text">{{ assertion.message.text }}</p>
+          <p v-if="!workflowRow || !assertion.pass && !assertion.actual" class="business-text">{{ assertion.message.text }}</p>
           <dl class="proof-fields">
             <div><dt>{{ t('caseEvidence.selector') }}</dt><dd>{{ selector(assertion.selector.text) }}</dd></div>
             <div v-if="assertion.differencePath"><dt>{{ t('caseEvidence.differencePath') }}</dt><dd>{{ assertion.differencePath.text }}</dd></div>
@@ -130,19 +134,20 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
         <article v-for="(extraction,index) in evidence.extractions" :key="index" class="proof-card" data-testid="extraction-evidence">
           <header>
             <strong>{{ extraction.name.text }}</strong>
-            <span class="verdict" :class="extraction.status === 'failed' ? 'is-fail' : 'is-idle'">{{ label(extraction.status) }}</span>
+            <span class="verdict" :class="extraction.status === 'failed' ? 'is-fail' : 'is-idle'">{{ workflowRow && te("wf.report."+extraction.status) ? t("wf.report."+extraction.status) : label(extraction.status) }}</span>
             <span class="verdict is-idle">{{ t(extraction.published ? 'caseEvidence.published' : 'caseEvidence.unpublished') }}</span>
           </header>
-          <p class="business-text">{{ extraction.message.text }}</p>
+          <p v-if="!workflowRow || extraction.status==='failed'" class="business-text">{{ extraction.message.text }}</p>
           <dl class="proof-fields">
             <div><dt>{{ t('caseEvidence.selector') }}</dt><dd>{{ selector(extraction.selector.text) }}</dd></div>
-            <div><dt>{{ t('reportPresentation.diagnosticCode') }}</dt><dd>{{ extraction.code.text }}</dd></div>
+            <div v-if="!workflowRow"><dt>{{ t('reportPresentation.diagnosticCode') }}</dt><dd>{{ extraction.code.text }}</dd></div>
           </dl>
           <h5>{{ t('reportPresentation.extractedValue') }}</h5>
           <pre class="mono">{{ extraction.value?.text ?? t('caseEvidence.unavailable') }}</pre>
         </article>
       </section>
 
+      <p v-if="workflowSummary" class="omitted">{{ t("wf.report.summaryOnly") }}</p>
       <section v-for="payload in payloads" :key="payload.kind" class="timeline-item">
         <h4 class="block-title">{{ t(payload.kind === 'request' ? 'caseEvidence.request' : 'caseEvidence.response') }}</h4>
         <template v-if="payload.kind === 'request' && evidence.request">
@@ -164,7 +169,7 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
         <div v-else-if="evidence.response" class="fact-line">
           <span class="status-badge">{{ t('response.status') }} {{ evidence.response.status }}</span>
         </div>
-        <template v-if="payload.headers.rows.length || payload.headers.text || payload.headers.unavailable">
+        <template v-if="!workflowSummary && (payload.headers.rows.length || payload.headers.text || payload.headers.unavailable)">
           <h5>{{ t(payload.kind === 'request' ? 'editor.headers' : 'response.headers') }}</h5>
           <dl v-if="payload.headers.rows.length" class="pairs">
             <template v-for="([name, value], i) in payload.headers.rows" :key="i"><dt>{{ name }}</dt><dd>{{ value }}</dd></template>
@@ -176,7 +181,7 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
           <h5>{{ t(payload.kind === 'request' ? 'editor.body' : 'response.body') }}</h5>
           <pre class="mono">{{ payload.body.text }}</pre>
         </template>
-        <p v-if="payload.body.omitted" class="omitted" :data-testid="payload.kind + '-body-omitted'">{{ t('caseEvidence.unavailable') }}</p>
+        <p v-if="!workflowSummary && payload.body.omitted" class="omitted" :data-testid="payload.kind + '-body-omitted'">{{ t('caseEvidence.unavailable') }}</p>
       </section>
       <p v-if="!evidence.response && !(evidence.state === 'not-collected' && evidence.consoleStatus)" class="notice">{{ t('caseEvidence.responseUnavailable') }}</p>
       <p v-if="!mode && !evidence.consoleStatus && !evidence.console?.length" class="scripts-note">{{ t('caseEvidence.scripts') }} · {{ t(evidence.scriptDiagnostics === 'not-collected' ? 'caseEvidence.scriptNotCollected' : 'caseEvidence.scriptAssertionsOnly') }}</p>
@@ -195,7 +200,7 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
         <pre class="mono">{{ rawJson }}</pre>
       </details>
     </template>
-    <button type="button" data-testid="evidence-copy" @click="copy">{{ t('caseEvidence.copy') }}</button>
+    <button v-if="evidence && (!workflowRow || evidence.state === 'collected' || evidence.console?.length)" type="button" data-testid="evidence-copy" @click="copy">{{ t('caseEvidence.copy') }}</button>
     <p v-if="error" role="alert">{{ error }}</p>
   </section>
 </template>

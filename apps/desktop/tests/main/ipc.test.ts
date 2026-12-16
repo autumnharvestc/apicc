@@ -744,6 +744,11 @@ describe("工作流 IPC", () => {
     const reports = archiveFiles.map(file => JSON.parse(readFileSync(join(runsDir, file), "utf8")) as RunResult);
     expect(reports).toHaveLength(3); expect(reports.every((report) => report.reportingUnits?.failed === 0 && report.workflow?.verdict === "passed")).toBe(true);
     expect(reports.reduce((total, report) => total + report.failed, 0)).toBe(2);
+    for (const report of reports) {
+      expect(report.workflowDetail?.verdict).toBe("passed");
+      expect(report.workflowDetail?.nodeResults[0]?.durationMs).toEqual(expect.any(Number));
+      expect(JSON.stringify(report.workflowDetail)).not.toMatch(/"outcomes?"|"report"|"trace"/);
+    }
   });
 
   it("owns workflow cancellation by window project and workspace and waits for actual adapter drain", async () => {

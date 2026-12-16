@@ -1271,10 +1271,11 @@ async function onSelect(node: TreeNodeDTO | NodeCreatedDTO) {
   }
 }
 let evidenceNavigation = 0;
-async function locateWorkflowEvidence(identity: import('@apicc/core').EvidenceIdentity, project: ProjectLocator, root: string) {
+async function locateWorkflowEvidence(identity: import('@apicc/core').EvidenceIdentity, project: ProjectLocator, root: string, done?: (ok:boolean)=>void) {
   if (workspace.root !== root || !selectedProjectLocator.value || !sameProjectLocator(selectedProjectLocator.value, project)) { reportError(new Error('运行证据不属于当前工作区/项目')); return; }
   // A real case locator takes precedence over workflowId; use the existing dirty-aware case navigation.
-  await locateExecutionEvidence({ ...identity, workflowId: undefined });
+  const ok = await locateExecutionEvidence({ ...identity, workflowId: undefined });
+  done?.(ok===true);
 }
 async function locateExecutionEvidence(identity: import("@apicc/core").EvidenceIdentity) {
   const project = selectedProjectLocator.value;
@@ -1314,6 +1315,7 @@ async function locateExecutionEvidence(identity: import("@apicc/core").EvidenceI
     moduleMemory.test.pane = "api-cases"; moduleMemory.touch();
     testStressOpen.value = false;
     view.value = "test";
+    return true;
   } catch (error) { reportError(error); }
 }
 

@@ -134,6 +134,11 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       assertCurrentRoot(this: { root: string | null }, root: string | null = this.root) {
         if (!root || getContext().root !== root) throw new Error("工作区上下文已变化，不能操作旧工作流");
       },
+      // A historical jump must not start a new editing session before the target exists.
+      async inspectNode(locator:WorkflowLocator, nodeId:string) {
+        const detail = await api.wfGet(copyLocator(locator));
+        return detail.workflow.nodes.some(node => node.id === nodeId) ? detail : null;
+      },
       async load(root: string, locator: WorkflowLocator) {
         if (getContext().root !== root) return;
         const fixed = copyLocator(locator);

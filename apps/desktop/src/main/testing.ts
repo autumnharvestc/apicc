@@ -1,3 +1,4 @@
+import { workflowArchive } from "./workflowArchive.js";
 import { createExecutionEvidenceCollector, createProjectSnapshot, compileWorkflowPlan, workflowPlanRequests, parseDatasetContent, prepareTestData, resolveSuitePlan, suiteCaseRequests, suiteToRunResult, SuiteRunner, validateSuiteData, validateSuiteExecution, type PluginRegistry } from "@apicc/core";
 import { writeRunScope } from "./runs.js";
 import { join } from "node:path";
@@ -161,14 +162,14 @@ export function createTestingController(session: ReturnType<typeof createSession
       const prepared = await credentials.prepareRunForRequests(input.context.project, snapshot, selections, { workspaceRoot: input.context.root, environmentId: input.identity.environmentId, signal: abort.signal });
       output = createExecutionOutputBoundary(prepared.markers); ensureCurrent();
       const registry = await registrySource(); ensureCurrent();
-      evidence = createExecutionEvidenceCollector({ ...input.identity, definitionRevision: snapshot.definitionRevision, dataDigest: data.digest }, prepared.markers);
+      evidence = createExecutionEvidenceCollector({ ...input.identity, definitionRevision: snapshot.definitionRevision, dataDigest: data.digest }, prepared.markers, input.identity.workflowId ? { mode:"summary" } : {});
       const collected = evidence;
       const run = { ...prepared.run, preparedTestData: data };
       let result;
       if (input.identity.workflowId) {
         const workflow = await new WorkflowRunner({ registry }).run(run, input.identity.workflowId, { environmentId: input.identity.environmentId, workspaceRoot: input.context.root, signal: abort.signal, httpSession,
           preparedRowIndex: input.identity.suiteRow, observeContainerConsole: collected.observeContainerConsole, observeCaseExecution: (execution, identity) => collected.observe(execution, { ...identity, entryId: identity.nodeId }) });
-        result = evidence.projectWorkflow(workflow).report!;
+        result = workflowArchive(evidence.projectWorkflow(workflow));
       } else {
         const locator = input.identity.locator!;
         const source = data.selections.find((selection) => JSON.stringify(selection.locator) === JSON.stringify(locator))?.sourceKey;

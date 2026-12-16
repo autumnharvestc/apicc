@@ -27,6 +27,18 @@ export interface NodeResult extends Partial<WorkflowNodeIdentity> {
   label?: string;
   kind: WorkflowNode["kind"];
   state: NodeState;
+  durationMs?: number;
+  facts?: {
+    matched?: boolean;
+    op?: string;
+    field?: string;
+    left?: string;
+    right?: string;
+    nextId?: string;
+    assignments?: Array<{ name: string; value: string }>;
+    references?: string[];
+    delayMs?: number;
+  };
   outcomes?: CaseOutcome[];
   outcome?: CaseOutcome;
   error?: string;
@@ -50,6 +62,8 @@ export interface WorkflowRunResult extends Partial<WorkflowInvocationIdentity> {
   report?: import("../report/types.js").RunResult;
   workflowId: string;
   workflowName: string;
+  environmentName?: string;
+  definitionRevision?: string;
   status: Workflow["status"];
   nodeResults: NodeResult[];
   total: number;

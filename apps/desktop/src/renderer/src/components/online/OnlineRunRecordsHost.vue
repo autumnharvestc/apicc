@@ -43,6 +43,7 @@ const selectedJob = computed(() => selected.value?.kind === "agent" && "job" in 
 const jobKey = (j: OnlineJob) => [j.agentId,j.jobId,j.executionId].join("/");
 const selectedKey = computed(() => selectedJob.value ? jobKey(selectedJob.value) : selected.value && "runId" in selected.value ? selected.value.runId : "");
 function code(value?: string) {
+  if (value === "aborted" || value === "cancelled") return t("wf.report.stopped");
   if (!value) return msg("notRecorded");
   if (value === "stress") return t("run.kindStress");
   for (const ns of ["onlineExecution.states", "stress.workbench.verdict", "executionLabels", "caseResults"]) if (te(ns + "." + value)) return t(ns + "." + value);
@@ -112,7 +113,7 @@ const rows = computed(() => {
     const position = receipt.location.kind === "local" ? t("onlineExecution.local") : t("onlineExecution.agent") + " · " + (receipt.locationName || "#" + shortRecordId(receipt.location.agentId));
     result.push({key:receipt.runId,run:receipt,name:receipt.targetName || code(receipt.target.kind) + " #" + shortRecordId(receipt.runId),position,kind:receipt.target.kind,time:receipt.submittedAt,timeKind:"submitted",
       trial: receipt.target.stressTrial || (local?.kind === "stress" && local.result.load.trial),
-      state:local || receipt.localReport ? code("ended") : receipt.pending ? msg("awaiting") : msg("uncertain"),
+      state:local || receipt.localReport ? code("ended") : receipt.stopRequested ? t(receipt.pending ? "wf.control.stopping" : "wf.report.stopUnknown") : receipt.pending ? msg("awaiting") : msg("uncertain"),
       tone:local || receipt.localReport ? "" : receipt.pending ? "accent" : "warn",
       elapsedMs:outputElapsed(local),
       verdict:local?.kind === "failure" || local?.kind === "stress-failure" ? "failed" : local?.kind === "stress" ? local.result.verdict.status :

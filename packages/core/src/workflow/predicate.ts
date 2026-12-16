@@ -35,7 +35,7 @@ function jsonEqual(left: DeepReadonly<JsonValue>, right: DeepReadonly<JsonValue>
 }
 
 /** Validate the bounded whole AST first, then short circuit only valid predicates. */
-export function evaluateWorkflowPredicate(predicate: DeepReadonly<WorkflowPredicate>, context: WorkflowPredicateContext): WorkflowPredicateVerdict {
+export function evaluateWorkflowPredicate(predicate: DeepReadonly<WorkflowPredicate>, context: WorkflowPredicateContext, onComparison?: (left: DeepReadonly<JsonValue>, right: DeepReadonly<JsonValue>) => void): WorkflowPredicateVerdict {
   const parsed = WorkflowPredicateSchema.safeParse(predicate);
   if (!parsed.success) return { kind: "error", message: "Invalid workflow predicate structure or budget" };
   const evaluate = (node: WorkflowPredicate): boolean => {
@@ -48,6 +48,7 @@ export function evaluateWorkflowPredicate(predicate: DeepReadonly<WorkflowPredic
     if (!("left" in node)) throw new Error("Invalid workflow predicate");
     const left = resolveWorkflowValue(node.left, context), right = resolveWorkflowValue(node.right, context);
     if (left === WORKFLOW_MISSING || right === WORKFLOW_MISSING) throw new Error("Workflow comparison references a missing value");
+    if (node === parsed.data) onComparison?.(left, right);
     if (node.op === "eq" || node.op === "neq") return jsonEqual(left, right) === (node.op === "eq");
     if (!((typeof left === "number" && typeof right === "number") || (typeof left === "string" && typeof right === "string"))) {
       throw new Error("Workflow ordering requires two numbers or two strings of the same type");

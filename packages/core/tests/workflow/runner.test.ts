@@ -416,6 +416,67 @@ describe("v2 bounded node policy", () => {
   const request = (asset: ApiAsset, policy: unknown = {}) => ({ id: "request", kind: "request", apiId: asset.contract.id, caseId: asset.cases[0]!.id, policy });
   const retry = { maxAttempts: 2, retryOn: ["transport"] };
 
+  it("preserves measured step facts without publishing sensitive assignments or skipped work", async () => {
+    const run = fixture([
+      { id:"set", kind:"assign", assignments:{ state:literal("PAID"), password:literal("hidden-password"), internal:literal("tainted-value") } },
+      { id:"compare", kind:"assert", predicate:{ op:"eq", left:ref("vars","state"), right:literal("OPEN") } },
+      { id:"end", kind:"noop" },
+    ]);
+    const raw = await new ProjectSnapshotWorkflowRunner({ failFast:true, registry:createDefaultRegistry() }).run(run,"root");
+    const collector = createExecutionEvidenceCollector({projectId:run.snapshot.project.id,definitionRevision:run.snapshot.definitionRevision},["tainted-value"]);
+    const report = collector.projectWorkflow(raw);
+    expect(report.nodeResults[0]?.durationMs).toEqual(expect.any(Number));
+    expect(report.nodeResults[0]?.facts?.assignments?.[0]).toMatchObject({name:"state",value:"PAID"});
+    expect(report.nodeResults[1]?.facts).toMatchObject({matched:false,op:"eq",left:"PAID",right:"OPEN",field:"state"});
+    expect(report.nodeResults[2]?.durationMs).toBeUndefined();
+    expect(JSON.stringify(report)).not.toMatch(/hidden-password|tainted-value/);
+  });
+  it("observing structured values does not coerce objects or change predicate semantics", async () => {
+    const object = {toString:"private"};
+    const run = fixture([
+      {id:"set",kind:"assign",assignments:{obj:literal(object)}},
+      {id:"check",kind:"assert",predicate:{op:"eq",left:ref("vars","obj"),right:literal(object)}},
+    ]);
+    const report = await new ProjectSnapshotWorkflowRunner({registry:createDefaultRegistry()}).run(run,"root");
+    expect(report.verdict).toBe("passed");
+    expect(report.nodeResults[1]?.facts?.matched).toBe(true);
+    expect(JSON.stringify(report)).not.toContain("private");
+  });
+  it("does not expose a secret moved through neutral names in request paths or comparisons", async () => {
+    const asset = fixtureApiAsset(apiOf("alias-test","https://example.com/{{alias}}"));
+    const run = fixture([
+      {id:"set",kind:"assign",assignments:{password:literal("masked-path-fragment")}},
+      {id:"copy",kind:"assign",assignments:{alias:ref("vars","password")}},
+      request(asset),
+      {id:"check",kind:"assert",predicate:{op:"eq",left:ref("vars","alias"),right:literal("not-equal")}},
+    ],[],asset);
+    const collector = createExecutionEvidenceCollector({projectId:run.snapshot.project.id,definitionRevision:run.snapshot.definitionRevision},[],{mode:"summary"});
+    const raw = await new ProjectSnapshotWorkflowRunner({failFast:false,registry:registry(async()=>response("ok"))}).run(run,"root",{
+      observeCaseExecution:(execution, identity) => collector.observe(execution,identity)
+    });
+    const projected = collector.projectWorkflow(raw);
+    expect(projected.nodeResults[3]?.facts?.matched).toBe(false);
+    expect(projected.nodeResults[3]?.facts?.left).not.toContain("masked-path-fragment");
+    expect(JSON.stringify(projected)).not.toContain("masked-path-fragment");
+  });
+  it("records an untaken false branch and keeps a bounded successful request summary", async () => {
+    const asset = fixtureApiAsset(apiOf("fact-test","https://example.com/{{orderId}}"));
+    const project = fixture([{id:"set",kind:"assign",assignments:{orderId:literal("abc")}},request(asset),
+      {id:"branch",kind:"condition",predicate:{op:"eq",left:literal(1),right:literal(2)}}],[],asset);
+    const collector = createExecutionEvidenceCollector({projectId:project.snapshot.project.id,definitionRevision:project.snapshot.definitionRevision},[],{mode:"summary"});
+    const raw = await new ProjectSnapshotWorkflowRunner({failFast:false, registry:registry(async()=>response("hidden-body"))}).run(project,"root",{
+      observeCaseExecution:(value,identity)=>collector.observe(value,identity)
+    });
+    const projected = collector.projectWorkflow(raw);
+    expect(projected.nodeResults[2]?.facts?.matched).toBe(false);
+    expect(projected.nodeResults[1]?.facts?.references).toContain("orderId");
+    const evidence=projected.report?.cases[0]?.evidence;
+    expect(evidence?.request?.url.text).toContain("/abc");
+    expect(evidence?.response?.status).toBe(200);
+    expect(evidence?.response?.body.omitted).toBe(true);
+    expect(JSON.stringify(evidence)).not.toContain("hidden-body");
+  });
+
   it("retries the whole request with every prepared row and container operation in a private attempt", async () => {
     const asset = fixtureApiAsset(apiOf("policy-rows", "https://example.com/{{container}}/{{row}}"));
     const datasetId = stableId("dataset", "policy-rows");

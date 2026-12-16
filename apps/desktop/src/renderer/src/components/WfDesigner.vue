@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount, provide } from "vue";
+import { computed, ref, toRaw, watch, nextTick, onMounted, onBeforeUnmount, provide } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   BaseEdge,
@@ -83,7 +83,7 @@ const props = defineProps<{
   ai?: import('../stores/ai.js').AiStore;
   projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection;
   externalRunIssue?: string;
-  externalState?: {runId:string;pending:boolean;canStop:boolean;error:string;result:import("@apicc/core").WorkflowRunResult|null};
+  externalState?: {runId:string;pending:boolean;canStop:boolean;error:string;location?:string;stopStatus?:string;uncertain?:boolean;result:import("@apicc/core").WorkflowRunResult|null};
   externalScope?: string;
   externalStop?: ()=>Promise<void>;
   externalRun?: (workflow: import("@apicc/core").Workflow, inputs?: Readonly<Record<string, JsonValue>>) => Promise<void>;
@@ -91,7 +91,7 @@ const props = defineProps<{
 const { t } = useI18n();
 import type { LocalRunRecordTarget } from "../execution/localLaunch.js";
 import { useLaunchMessages } from "../execution/launchMessages.js";
-const emit = defineEmits<{ "online-record":[id:string]; "locate-evidence": [identity: EvidenceIdentity, project: ProjectLocator, root: string]; "stress-workflow": [locator: WorkflowLocator]; "open-run-record": [target: LocalRunRecordTarget] }>();
+const emit = defineEmits<{ "online-record":[id:string]; "locate-evidence": [identity: EvidenceIdentity, project: ProjectLocator, root: string, done?: (ok:boolean)=>void]; "stress-workflow": [locator: WorkflowLocator]; "open-run-record": [target: LocalRunRecordTarget] }>();
 const launchLabel = useLaunchMessages();
 
 const design = computed(() => props.workflowDesign);
@@ -286,6 +286,27 @@ const runEnvOptions = computed(() => [
 
 /** 结果抽屉开关：运行完成自动打开（裁定）；顶栏「结果」按钮重开；关闭由抽屉 emit。 */
 const resultOpen = ref(false);
+const locateIssue = ref("");
+const revisionNotice = ref(false);
+const locating = ref(false);
+let focusTarget: string | undefined;
+function afterDrawer(open:boolean) {
+  if (!open && focusTarget && selectedNodeId.value===focusTarget) reveal(focusTarget,true);
+  focusTarget=undefined;
+}
+const returning = ref<{ result: import("@apicc/core").WorkflowRunResult; root:string; project:ProjectLocator; location?:string }>();
+const resultLocation = computed(()=>props.externalRun ? props.externalState?.location : t("onlineExecution.local"));
+const returnVisit = computed(()=>{
+  const item = returning.value;
+  return item && design.value.root===item.root && sameProjectLocator(designProjectLocator.value,item.project) ? item : null;
+});
+const showReturn = ref(false);
+const displayed = computed(()=>showReturn.value && returnVisit.value ? returnVisit.value.result : visibleResult.value);
+function openReport(previous=false) {
+  showReturn.value=previous;
+  locateIssue.value="";
+  resultOpen.value=true;
+}
 const running=computed(()=>{
   if(props.externalRun)return !!props.externalState?.pending;
   const run=design.value.activeRun, loc=design.value.locator;
@@ -302,8 +323,9 @@ const progressLabel=computed(()=>{
   return [current?.label|| (current && t('wf.control.kinds.'+current.kind)),t("wf.canvas.done",{n:progress.completed})].filter(Boolean).join(' · ');
 });
 watch(visibleResult,(current,old)=>{
-  if(!current)resultOpen.value=false;
-  else if(props.externalRun && current!==old && receive && receive===props.externalState?.runId && !inBatch.value){
+  if(!current && !showReturn.value)resultOpen.value=false;
+  if(current && current!==old) { returning.value=undefined; showReturn.value=false; locateIssue.value=""; }
+  if(current && props.externalRun && current!==old && receive && receive===props.externalState?.runId && !inBatch.value){
     resultOpen.value=true;
     receive=undefined;
   }
@@ -436,7 +458,12 @@ watch(
     entryName.value="";
     inputRevision.value++;
     runEnv.value = "";
-    resultOpen.value = false;
+    if (!locating.value) {
+      resultOpen.value = false;
+      returning.value=undefined;
+      showReturn.value=false;
+      revisionNotice.value=false;
+    }
     runInputs.value = {};
     inputErrors.value = {};
   },
@@ -475,26 +502,50 @@ function workflowChange(value: WorkflowV2) { if (!props.workspace.readOnly) desi
 function edgePort(port?: "true" | "false") {
   if (!props.workspace.readOnly && wf.value && selectedEdgeId.value) design.value.update(applyEdgePort(wf.value, selectedEdgeId.value, port));
 }
-function locate(identity: EvidenceIdentity) {
+async function locate(identity: EvidenceIdentity) {
+  const project = designProjectLocator.value, root = design.value.root, result = displayed.value;
+  if (!result || !project || !root || project.projectId!==identity.projectId || root!==props.workspace.root) {
+    locateIssue.value=t("wf.report.missing"); return;
+  }
+  const origin = {result,root,project:{...project},location:showReturn.value ? returnVisit.value?.location : resultLocation.value};
+  const done = (ok:boolean) => {
+    if (!ok) {
+      locateIssue.value=t("wf.report.missing");
+      if (displayed.value === result) resultOpen.value=true;
+      return;
+    }
+    returning.value=origin;
+    resultOpen.value=false;
+  };
   if (identity.locator) {
-    const project = designProjectLocator.value;
-    if (project && design.value.root && (props.externalRun || design.value.root === props.workspace.root)) emit('locate-evidence', identity, { ...project }, design.value.root);
+    emit("locate-evidence",identity,{...project},root,done);
     return;
   }
   const id = identity.workflowId ?? identity.invocationPath?.at(-1)?.workflowId;
   const nodeId = identity.nodeId;
-  if (!id || !design.value.locator) return;
-  const root = design.value.root;
-  const target = { ...design.value.locator, workflowId: id };
-  const reveal = async () => {
-    if (root !== props.workspace.root) return;
-    if (id !== design.value.workflowId) await selectWorkflow(target);
-    if (root !== design.value.root || id !== design.value.workflowId) return;
-    selectedNodeId.value = nodeId && wf.value?.nodes.some(node => node.id === nodeId) ? nodeId : null;
-    selectedEdgeId.value = null;
-  };
-  if (id === design.value.workflowId) void reveal(); else requestUnload(() => { void reveal(); });
+  if (!id || !nodeId || !design.value.locator || design.value.dirty || design.value.diskConflict) return done(false);
+  if (locating.value) return;
+  const target = {...design.value.locator,workflowId:id}, epoch=design.value.loadEpoch;
+  locating.value=true;
+  try {
+    const current=await design.value.inspectNode(target,nodeId);
+    if (!resultOpen.value || displayed.value!==result || root!==design.value.root || epoch!==design.value.loadEpoch) return;
+    if (!current || design.value.dirty || design.value.diskConflict) return done(false);
+    revisionNotice.value=!!(identity.definitionRevision && current.definitionRevision && identity.definitionRevision!==current.definitionRevision);
+    if (id !== design.value.workflowId) {
+      returning.value=origin;
+      showReturn.value=true;
+      await selectWorkflow(target);
+      await nextTick();
+    }
+    if (root!==design.value.root || id!==design.value.workflowId || !wf.value?.nodes.some(node=>node.id===nodeId)) return done(false);
+    focusTarget=nodeId;
+    done(true);
+    reveal(nodeId,true);
+  } catch { done(false); }
+  finally { locating.value=false; }
 }
+
 
 // —— 工作流列表入口：进入视图/切换项目时拉取（选中与新建即 load 进设计器） ——
 // 换项目时先卸载旧项目已载工作流（审查修复：画布不得残留 A 流而绑 B 的索引），
@@ -746,14 +797,14 @@ function append(e:MouseEvent,source:string,port?:"true"|"false") {
   const next=wf.value?.edges.find(edge=>edge.from===source && edge.port===port);
   openMenu(e,{source,port,edge:next?.id});
 }
-function reveal(id:string) {
+function reveal(id:string,center=false) {
   pick(id);
   void nextTick(()=>requestAnimationFrame(()=>{
     const n=flow?.findNode(id);
     if(!n||selectedNodeId.value!==id||!canvas.value) return;
     const {x,y,zoom}=flow!.getViewport();
     const left=x+n.position.x*zoom, top=y+n.position.y*zoom;
-    if(left<0 || top<0 || left+246*zoom>canvas.value.clientWidth || top+135*zoom>canvas.value.clientHeight)
+    if(center || left<0 || top<0 || left+246*zoom>canvas.value.clientWidth || top+135*zoom>canvas.value.clientHeight)
       void flow?.setCenter(n.position.x+112,n.position.y+55,{zoom,duration:160});
   }));
 }
@@ -1059,11 +1110,12 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
             <a-button v-if="running||ownedBatch" size="small" data-testid="wf-stop" :disabled="design.stopping || (externalState && !externalState.canStop)" @click="stop">{{ t(design.stopping ? 'wf.control.stopping' : 'wf.control.stop') }}</a-button>
             <a-button size="small" data-testid="wf-stress" :disabled="wf.status === 'draft' || !!design.diskConflict || design.dirty || design.saving || !design.locator || !!draftFindings.length" @click="design.locator && emit('stress-workflow', { ...design.locator })">{{ t('case.stress') }}</a-button>
             <!-- 「结果」：运行结果就绪后可打开结果抽屉（运行完成亦会自动打开） -->
-            <a-button
+            <a-button v-if="returnVisit && toRaw(returnVisit.result) !== toRaw(visibleResult)" size="small" data-testid="wf-return" @click="openReport(true)">{{ t("wf.report.back") }}</a-button>
+            <a-button v-if="visibleResult || !externalState?.stopStatus && !returnVisit"
               size="small"
               data-testid="wf-results"
               :disabled="!visibleResult"
-              @click="resultOpen = true"
+              @click="openReport()"
             >
               {{ t("wf.results") }}
             </a-button>
@@ -1071,7 +1123,12 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
             <a-button v-if="record" size="small" data-testid="wf-open-record" @click="emit('open-run-record', record)">{{ launchLabel("inspect") }}</a-button>
           </div>
         </div>
-        <p v-if="externalState?.error" role="alert" class="wf-issue wf-issue-bar">{{externalState.error}}</p>
+        <p v-if="revisionNotice && !resultOpen" role="status" class="wf-issue-bar">{{ t("wf.report.changed") }}</p>
+        <p v-if="externalState?.stopStatus && !visibleResult" role="status" class="wf-issue-bar" data-testid="wf-stop-receipt">
+          {{ t(externalState.stopStatus === 'stopping' ? 'wf.control.stopping' : 'wf.report.' + externalState.stopStatus) }}
+          <span v-if="externalState.uncertain"> · {{ t('onlineExecution.states.uncertain') }}</span>
+        </p>
+        <p v-else-if="externalState?.error" role="alert" class="wf-issue wf-issue-bar">{{externalState.error}}</p>
         <p v-if="externalRunIssue || effectiveEnvironment.problem" role="status" class="wf-issue wf-issue-bar">{{ externalRunIssue || effectiveEnvironment.problem }}</p>
       </div>
       <details v-if="Object.keys(wf.inputs).length" :open="inputsOpen" @toggle="inputsOpen=($event.target as HTMLDetailsElement).open" class="wf-run-inputs" data-testid="wf-run-inputs">
@@ -1220,7 +1277,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
       </div>
 
       <!-- 运行结果抽屉（任务 7）：纯展示，开关状态在本组件（运行完成自动打开） -->
-      <WfResultDrawer :ai="externalRun ? undefined : ai" :open="resultOpen" :result="visibleResult" :project-locator="designProjectLocator" @close="resultOpen = false" @locate="locate" />
+      <WfResultDrawer :view-scope="design" :ai="externalRun ? undefined : ai" :open="resultOpen" :result="displayed" :location="showReturn && returnVisit ? returnVisit.location : resultLocation" :issue="locateIssue" @after-open="afterDrawer" :project-locator="designProjectLocator" @close="resultOpen = false" @locate="locate" />
     </template>
 
     <ConfirmDialog :open="!!pendingDelete" danger :title="t('wf.canvas.confirm',{n:pendingDelete?.ids.length,m:pendingDelete?.count})" :confirm-text="t('wf.deleteNode')" @confirm="confirmRemove" @cancel="pendingDelete=undefined" />

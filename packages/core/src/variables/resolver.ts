@@ -18,7 +18,7 @@ export interface VariableResolver {
   /** 按优先级取值；未命中返回 undefined。 */
   get(name: string): string | undefined;
   /** 替换字符串中全部 {{name}}；未知变量保留原文；循环引用抛 CyclicVariableError。 */
-  resolve(input: string): string;
+  resolve(input: string, onUse?: (name: string) => void): string;
   setRuntime(name: string, value: string): void;
   clearRuntime(): void;
 }
@@ -53,13 +53,17 @@ export function createVariableResolver(opts: { layers: Array<Record<string, stri
     return v;
   }
 
-  function resolve(input: string, seen: string[] = []): string {
-    return input.replace(PLACEHOLDER, (match, name: string) => resolveName(name, seen) ?? match);
+  function resolve(input: string, seen: string[] = [], onUse?: (name: string) => void): string {
+    return input.replace(PLACEHOLDER, (match, name: string) => {
+      const value = resolveName(name, seen);
+      if (value !== undefined) onUse?.(name);
+      return value ?? match;
+    });
   }
 
   return {
     get: (name) => resolveName(name, []),
-    resolve: (input) => resolve(input),
+    resolve: (input, onUse) => resolve(input, [], onUse),
     setRuntime: (name, value) => runtime.set(name, value),
     clearRuntime: () => runtime.clear(),
   };

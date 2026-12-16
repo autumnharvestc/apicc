@@ -38,3 +38,16 @@ it.each(["injected", "disk"] as const)("awaits trusted native/public workflow re
     expect(captured?.native).not.toHaveProperty("archiveProject");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+it("sends each archived row once even if the evidence budget removed nested aliases", async () => {
+  const { workflowDisplay } = await import("../../../src/main/workflowArchive.js");
+  const node = (id:string) => ({ nodeId:"req", nodeVisitId:id, invocationId:"child", kind:"request" });
+  const rows = [{...node("v2"),attempt:1}, {...node("v2"),attempt:2}, {...node("v1"),attempt:1}];
+  const result = { nodeResults:[{nodeId:"sub", childInvocations:[{nodeResults:[node("v1"),node("v2")]}]}],
+    report:{evidenceOmitted:true, cases:rows} } as unknown as WorkflowRunResult;
+  const dto = workflowDisplay(result);
+  expect(dto.report).toBeUndefined();
+  const nested = dto.nodeResults[0]!.childInvocations![0]!.nodeResults;
+  expect(nested.map(item=>item.outcomes)).toEqual([[rows[2]],rows.slice(0,2)]);
+  expect(result.nodeResults[0]!.childInvocations![0]!.nodeResults[1]!.outcomes).toBeUndefined();
+});

@@ -400,7 +400,7 @@ export interface ImportUndoInput { undoToken: string }
 /** wf:list 行摘要：工作流列表（侧树「工作流」分组与列表视图共用，规格 §3）。 */
 export interface WorkflowSummary { consumers?: import("@apicc/core/workflow/references").WorkflowConsumer[]; id: string; name: string; status: WorkflowStatus; locator: WorkflowLocator }
 /** wf:get 返回：完整工作流 + 所属项目 id（设计器级联数据按项目定位）。 */
-export interface WorkflowDetail { workflow: Workflow; locator: WorkflowLocator }
+export interface WorkflowDetail { workflow: Workflow; locator: WorkflowLocator; definitionRevision?: string }
 /** wf:create 入参：目标项目 + 工作流名（同项目重名拒绝「工作流已存在: name」）。 */
 export interface WfCreateInput { locator: ProjectLocator; name: string; template?: Workflow }
 /**

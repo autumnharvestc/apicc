@@ -43,7 +43,7 @@ export function workflowToRunResult(wfr: WorkflowRunResult): RunResult {
       entries: wfr.nodeResults.map((node) => ({ entryId: node.nodeId, kind: "workflow", workflowId: wfr.workflowId, nodeKind: node.kind, label: node.label, state: node.state, skipReason: node.skipReason, failureKind: node.failureKind, status: node.state === "noop" ? "passed" : node.state, ...(node.error ? { error: node.error } : {}) })) },
     collectionId: wfr.workflowId,
     collectionName: wfr.workflowName,
-    envName: undefined,
+    envName: wfr.environmentName || undefined,
     startedAt: wfr.startedAt, finishedAt: wfr.finishedAt,
     total: cases.length, passed, failed, skipped,
     cases,

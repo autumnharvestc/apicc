@@ -11,6 +11,20 @@ import { createWorkflowScope, type WorkflowScope } from "./scope.js";
 import { createWorkflowInvocation, createWorkflowNodeIdentity, type WorkflowInvocationIdentity } from "./trace.js";
 import type { DeepReadonly } from "../assets/context.js";
 import type { WorkflowValue } from "./model.js";
+import { credentialName, rememberPrivate, workflowMarkers } from "./privateFacts.js";
+import { redactCredentialValue } from "../import/schemaMapping.js";
+
+// Never record objects, credentials or unbounded strings in the step summary.
+// The report boundary additionally applies all markers discovered later in the run.
+function sensitive(value: DeepReadonly<WorkflowValue>) {
+  return value.kind === "ref" && (["env", "inputs", "error"].includes(value.source)
+    || value.path.some(part => credentialName(String(part))));
+}
+function displayValue(value: DeepReadonly<JsonValue>, hidden: boolean) {
+  if (hidden) return "[REDACTED]";
+  if (typeof value === "object" && value !== null || typeof value === "string" && value.length > 256) return "…";
+  return String(redactCredentialValue(value));
+}
 import { validateWorkflowPlanData } from "./plan.js";
 import { createHttpSession, type HttpSession } from "../http/session.js";
 import { createWorkflowScheduler } from "./scheduler.js";
@@ -40,6 +54,9 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
   }, observeHttp: async (event, identity) => { if (event.type === "request") requestFacts.httpExchanges++; await (rawOptions.observeHttp ?? deps.observeHttp)?.(event, identity); } };
   const project = execution.snapshot.project;
   const env = mergedEnvVars(project.environments.find((item) => item.id === environmentId), project);
+  const secrets = new Set<string>();
+  const hidden = (value: DeepReadonly<JsonValue>) => value !== null && typeof value !== "object" && secrets.has(String(value));
+  rememberPrivate(secrets, env, false);
   const suppliedSession = options.httpSession ?? deps.httpSession;
   const httpSession = suppliedSession ?? createHttpSession();
   const controller = new AbortController();
@@ -72,6 +89,7 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
     for (const [name, expression] of Object.entries(mapping)) {
       const value = resolveWorkflowValue(expression, context);
       if (value === WORKFLOW_MISSING) throw new Error(`Missing workflow value ${name}`);
+      rememberPrivate(secrets, value, credentialName(name) || sensitive(expression));
       values.set(name, value as JsonValue);
     }
     return Object.fromEntries(values);
@@ -87,7 +105,10 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
   for (const [name, definition] of Object.entries(workflow.inputs)) {
     const provided = Object.hasOwn(supplied, name) ? supplied[name] : definition.default;
     if (provided === undefined) { if (definition.required) throw new Error(`Missing workflow input ${name}`); }
-    else inputs.set(name, provided as JsonValue);
+    else {
+      rememberPrivate(secrets, provided, credentialName(name));
+      inputs.set(name, provided as JsonValue);
+    }
   }
   for (const name of Object.keys(supplied)) if (!Object.hasOwn(workflow.inputs, name)) throw new Error(`Unknown workflow input ${name}`);
   const frame = createWorkflowScope({ inputs: Object.fromEntries(inputs), env, error: context.error });
@@ -268,16 +289,30 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
             for (const [name, expression] of Object.entries(node.assignments)) {
               const value = resolveWorkflowValue(expression, context);
               if (value === WORKFLOW_MISSING) throw new Error(`Missing assign value for ${name}`);
+              rememberPrivate(secrets, value, credentialName(name) || sensitive(expression));
               staged.set(name, value as JsonValue);
             }
+            result.facts = { assignments: [...staged].slice(0, 16).map(([name, value]) => ({
+              name, value: displayValue(value, credentialName(name) || sensitive(node.assignments[name]!) || hidden(value)),
+            })) };
             frame.stage({ vars: Object.fromEntries(staged) });
             break;
           }
-          case "delay": await waitWorkflowDelay(node.delayMs, signal); break;
+          case "delay": result.facts = { delayMs: node.delayMs }; await waitWorkflowDelay(node.delayMs, signal); break;
           case "condition":
           case "assert": {
-            const verdict = evaluateWorkflowPredicate(node.predicate, frame.context());
+            const test = node.predicate;
+            const facts: NonNullable<NodeResult["facts"]> = { op: test.op };
+            result.facts = facts;
+            const verdict = evaluateWorkflowPredicate(test, frame.context(), (left, right) => {
+              if (!("left" in test)) return;
+              const hide = sensitive(test.left) || sensitive(test.right) || hidden(left) || hidden(right);
+              if (test.left.kind === "ref") facts.field = test.left.path.join(".");
+              facts.left = displayValue(left, hide);
+              facts.right = displayValue(right, hide);
+            });
             if (verdict.kind === "error") throw new Error(verdict.message);
+            facts.matched = verdict.kind === "matched";
             if (node.kind === "condition") condition = verdict.kind === "matched";
             else if (verdict.kind === "pruned") { result.state = "failed"; result.failureKind = "assertion"; result.error = "Workflow assertion failed"; }
             break;
@@ -312,6 +347,10 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
                 readonlyInput: options.readonlyInput, beforeSend: options.beforeSend, requestGate: options.requestGate, resolveProtocol: options.resolveProtocol, resolveSdkProtocol: options.resolveSdkProtocol,
                 observeCaseExecution: async (value, rowIdentity) => {
                   Object.assign(value.outcome, attemptIdentity, { nodeId: node.id });
+                  if (value.templateReferences?.length && value.requestStarted) {
+                    result.facts = { references: [...new Set([...(result.facts?.references ?? []), ...value.templateReferences])].slice(0, 32) };
+                  }
+                  for (const item of value.extractionOutcomes ?? []) rememberPrivate(secrets, item.value, item.sensitive || credentialName(item.name));
                   await options.observeCaseExecution?.(value, { ...rowIdentity, ...attemptIdentity, nodeId: node.id });
                 },
               }); }, signal);
@@ -410,12 +449,14 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
       if (result.primaryError) { result.state = "failed"; result.error = result.primaryError.message; result.failureKind = result.primaryError.failureKind; }
       else if (result.recoveredError) { result.state = "passed"; result.error = undefined; result.failureKind = undefined; }
       emit({ ...identity, nodeId: node.id, type: "node-end", state: result.state, cause: result.primaryError?.cause, code: result.primaryError?.code, failureKind: result.failureKind, message: result.error });
-      options.observeNodeExecution?.({ ...identity, workflowId: id, nodeId: node.id, state: result.state, durationMs: now() - nodeStarted });
+      result.durationMs = Math.max(0, now() - nodeStarted);
+      options.observeNodeExecution?.({ ...identity, workflowId: id, nodeId: node.id, state: result.state, durationMs: result.durationMs });
       // previous is a logical summary only; response values require explicit extraction.
       frame.setPrevious({ nodeId: node.id, kind: node.kind, state: result.state, passed: result.state === "passed" || result.state === "noop", ...(result.failureKind ? { failureKind: result.failureKind } : {}) });
       if (condition !== undefined) selectedPorts.set(node.id, String(condition));
       if (result.state === "failed") { terminalReason = signal.aborted ? "aborted" : deps.failFast ? "fail-fast" : "upstream-failed"; break; }
       const edge = outgoing.get(node.id)?.find((candidate) => node.kind !== "condition" || candidate.port === String(condition));
+      if (node.kind === "condition" && result.facts && edge) result.facts.nextId = edge.to;
       current = edge ? workflow.nodes.find((candidate) => candidate.id === edge.to) : undefined;
     }
     // Keep mutually exclusive path provenance even if the selected path failed later.
@@ -447,6 +488,9 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
     const executed = await invoke(workflowId, options.inputs ?? {}, options.invocationId ? { ...identity, invocationId: options.invocationId } : identity);
     const result = executed.result;
     if (result.verdict === "passed" && options.observeOutputs) options.observeOutputs(expressions(root.outputs, executed.frame));
+    if (secrets.size) workflowMarkers.set(result, secrets);
+    result.environmentName = environmentId ? project.environments.find(item => item.id === environmentId)?.name : "";
+    result.definitionRevision = execution.snapshot.definitionRevision;
     result.reportingMode = "workflow-invocation-v2"; result.trace = trace; result.requestFacts = requestFacts;
     return result;
   } finally {

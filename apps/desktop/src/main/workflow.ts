@@ -1,3 +1,4 @@
+import { workflowArchive, workflowDisplay } from "./workflowArchive.js";
 import { randomUUID } from "node:crypto";
 import { writeRunScope } from "./runs.js";
 import { basename, join } from "node:path";
@@ -43,7 +44,7 @@ export function createWorkflowController(session: ReturnType<typeof createSessio
       output = createExecutionOutputBoundary(prepared.markers);
       const withData = await prepareDesktopTestData(prepared, selections, context.root, env?.id);
       session.assertDraftWriteContext(context);
-      evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, workflowId: workflow.id, environmentId: env?.id, dataDigest: withData.run.preparedTestData?.digest }, prepared.markers);
+      evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, workflowId: workflow.id, environmentId: env?.id, dataDigest: withData.run.preparedTestData?.digest }, prepared.markers, { mode: "summary" });
       httpSession = createHttpSession(); const registry = await registrySource();
       session.assertDraftWriteContext(context);
       const rawResult = await new WorkflowRunner({ registry, failFast: false }).run(withData.run, workflow.id, {
@@ -59,15 +60,16 @@ export function createWorkflowController(session: ReturnType<typeof createSessio
       const result = evidence.projectWorkflow(rawResult);
       output = createExecutionOutputBoundary(evidence.markers());
       const path = join(context.root, ".apicc", "runs", `workflow-${result.workflowId}-${randomUUID()}.json`);
-      const { report, ...dto } = result;
+      const archive = workflowArchive(result);
       let persisted: PersistedExecution<RunResult>;
       if (storage) {
-        const value = output.value(report!);
+        const value = output.value(archive);
         persisted = { ...storage.persist(path, value, project), value };
       } else {
-        persisted = persistExecutionJson(path, report!, output, () => "工作流安全 JSON 报告保存失败");
+        persisted = persistExecutionJson(path, archive, output, () => "工作流安全 JSON 报告保存失败");
         if (!persisted.warning) writeRunScope(context.root, basename(path), project);
       }
+      const dto = workflowDisplay(result);
       const publicResult = { ...output.value(persisted.warning ? { ...dto, warnings: [...dto.warnings, persisted.warning] } : dto), ...(persisted.warning ? {} : { archiveFile: basename(path) }) };
       if (onReport) {
         try { await onReport(owner === defaultOwner ? undefined : owner, context, project, persisted.value, publicResult); }

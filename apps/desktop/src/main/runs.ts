@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, realpathSync, openSync, readSync, closeSync 
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { WorkflowReportInputWireSchema } from "@apicc/core/collaboration/shared";
 import { parseStressReport as parseCoreStressReport, isStressReportV2, reportingUnits, workflowToRunResult, type RunResult, type WorkflowRunResult, type ReadableStressReport } from "@apicc/core";
 import { StressReportFileSchema, type StressRunSummaryDTO, type RunSummaryDTO, type StressReportDTO, type ArchiveReadProof } from "../shared/types.js";
 import { ProjectLocatorSchema, type ProjectLocator } from "../shared/locations.js";
@@ -34,7 +35,12 @@ function parseRunResult(raw: string): RunResult | null {
     const old = json as WorkflowRunResult;
     return old.report && RunResultShapeSchema.safeParse(old.report).success ? old.report : workflowToRunResult(old);
   }
-  return json !== null && RunResultShapeSchema.safeParse(json).success ? (json as RunResult) : null;
+  if (!RunResultShapeSchema.safeParse(json).success) return null;
+  const report = json as RunResult;
+  if (report.workflowDetail && (report.workflowDetail.workflowId !== report.workflowId ||
+    report.workflowDetail.invocationId !== report.executionIdentity?.invocationId ||
+    !WorkflowReportInputWireSchema.safeParse(report.workflowDetail).success)) delete report.workflowDetail;
+  return report;
 }
 
 /** 压测报告校验（M2-D3 任务 1）：core StressReportSchema（strict）判别 kind: "stress"。 */

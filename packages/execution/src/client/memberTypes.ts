@@ -44,8 +44,15 @@ const runResult = z.object({ ...totals, collectionId: z.string(), collectionName
   suite: z.object({ ...totals, verdict: z.enum(['passed', 'failed', 'aborted']), entries: z.array(entry).optional() }).passthrough().optional(),
   workflow: z.object({ ...totals, verdict: z.enum(['passed', 'failed', 'aborted']).optional(), entries: z.array(entry) }).passthrough().optional(),
 }).passthrough();
-const workflowResult: z.ZodType = z.lazy(() => z.object({ ...identity, ...totals, workflowId: z.string(), workflowName: z.string(), status: z.string(), startedAt: z.string(), finishedAt: z.string(), verdict: z.enum(['passed', 'failed', 'aborted']).optional(), warnings: z.array(z.string()), requestFacts: requestFacts.optional(), trace: trace.optional(), report: runResult.optional(),
+const workflowResult: z.ZodType = z.lazy(() => z.object({ ...identity, ...totals, environmentName: z.string().optional(), definitionRevision: z.string().optional(), workflowId: z.string(), workflowName: z.string(), status: z.string(), startedAt: z.string(), finishedAt: z.string(), verdict: z.enum(['passed', 'failed', 'aborted']).optional(), warnings: z.array(z.string()), requestFacts: requestFacts.optional(), trace: trace.optional(), report: runResult.optional(),
   nodeResults: z.array(z.object({ ...identity, nodeId: z.string(), kind: z.string(), state: z.enum(['passed', 'failed', 'skipped', 'noop']), label: z.string().optional(), error: z.string().optional(), outcomes: z.array(outcome).optional(), outcome: outcome.optional(), primaryError: failure.optional(), recoveredError: failure.optional(), secondaryErrors: z.array(failure).optional(),
+    durationMs: z.number().finite().nonnegative().optional(),
+    facts: z.object({
+      matched: z.boolean().optional(), op: z.string().optional(), field: z.string().optional(),
+      left: z.string().optional(), right: z.string().optional(), nextId: z.string().optional(), delayMs: z.number().nonnegative().optional(),
+      references: z.array(z.string()).max(32).optional(),
+      assignments: z.array(z.object({ name: z.string(), value: z.string() }).strict()).max(16).optional(),
+    }).strict().optional(),
     attempts: z.array(z.object({ attempt: count, state: z.enum(['passed', 'failed']), error: failure.optional() }).passthrough()).optional(),
     branches: z.array(z.object({ ...identity, branchId: z.string(), state: z.string(), winner: z.boolean() }).passthrough()).optional(),
     policyEvents: z.array(z.object({ type: z.string(), cause: z.string().optional() }).passthrough()).optional(),
