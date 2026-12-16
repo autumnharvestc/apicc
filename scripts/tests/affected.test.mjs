@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { snapshot, delta, hash } from '../lib/affected/git.mjs';
 import { plan, jobs, rules, isTest, checkJavaReports, pendingGap } from '../lib/affected/plan.mjs';
-import { bindCandidate, evidence, feedback, indexHistory, mergeHistory } from '../lib/affected/history.mjs';
+import { bindCandidate, ciRetests, evidence, feedback, historyKey, indexHistory, loadCiRetests, mergeHistory, saveCiFeedback } from '../lib/affected/history.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const desktop = 'apps/desktop';
@@ -56,6 +56,72 @@ test('CI133: quick verification runs the desktop consumers of preflight, report 
     for (const test of tests) {
       const path = desktop + '/tests/' + test + '.test.ts';
       assert.ok(p.tests[path], file + ' should run ' + path);
+    }
+  }
+});
+
+test('CI142: replay failures from the matched commit without inventing source links or broadening other batches', () => {
+  const head = 'a'.repeat(40), other = 'b'.repeat(40);
+  const failed = 'packages/cli/tests/mcp-review-fixes.test.ts';
+  const observed = {heads:[head], failures:[failed], typeErrors:[], unresolved:[], coverage:{}};
+  const info = feedback(observed, {head, status:'passed', passed:true, tests:{}, changes:[transfer, 'scripts/lib/affected/history.mjs', origin]});
+  assert.deepEqual(info.omitted, [failed]);
+  assert.deepEqual(info.corrections, {});
+  const candidate = {head:other, base:head};
+  const ciFailures = ciRetests(candidate, [info, info]);
+  assert.deepEqual(ciFailures, [failed]);
+  assert.deepEqual(ciRetests({head,base:other}, [info]), [failed]);
+  assert.deepEqual(ciRetests({head:other,base:other}, [info]), []);
+  for (const patch of [{compared:false}, {heads:[head,other]}, {reportStatus:'planned'}]) {
+    assert.deepEqual(ciRetests(candidate, [{...info,...patch}]), []);
+  }
+  const p = analyze([transfer], {ciFailures});
+  assert.ok(p.tests[failed].includes('CI 失败复验'));
+  assert.ok(commands(p).some(cmd => cmd.includes(failed)));
+  assert.ok(p.tests[transfer]);
+  for (const changes of [[], ['docs/affected-verification.md']]) {
+    assert.deepEqual(analyze(changes, {ciFailures}).tests, {});
+  }
+  assert.ok(analyze([transfer], {ciFailures:['packages/cli/tests/no-longer-here.test.ts']}).gaps.length);
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 42);
+  const quick = analyze(crowd, {quick:true, ciFailures});
+  assert.ok(quick.tests[failed]);
+  assert.equal(Object.keys(quick.tests).length,16);
+  const manual = analyze(crowd, {quick:true, ciFailures, extra:crowd.slice(0,16)});
+  assert.ok(manual.deferredPriorities.includes(failed));
+  assert.ok(manual.pending[failed]);
+});
+
+test('CI142: migrate the last matched feedback before any overwrite and invalidate cached success on new failures', t => {
+  const home = sandbox(t), head = 'a'.repeat(40), base = 'b'.repeat(40), other = 'c'.repeat(40);
+  const first = 'packages/cli/tests/mcp-review-fixes.test.ts';
+  const second = 'packages/cli/tests/mcp-attachments.test.ts';
+  const info = {heads:[head], compared:true, reportStatus:'passed', failures:[first]};
+  const load = file => existsSync(file) ? JSON.parse(readFileSync(file,'utf8')) : undefined;
+  const save = (file, data) => writeFileSync(file,JSON.stringify(data));
+  const current = {head,base};
+  const retests = () => loadCiRetests(home,current,load);
+  save(join(home,'feedback.json'), info);
+  assert.deepEqual(retests(), [first]);
+  const key = historyKey({},retests());
+  saveCiFeedback(home, {...info, failures:[second], reportStatus:'incomplete'}, load, save);
+  assert.deepEqual(retests(), [second,first]);
+  assert.notEqual(historyKey({},retests()), key);
+  saveCiFeedback(home, {...info, heads:[other], failures:[transfer]}, load, save);
+  saveCiFeedback(home, {heads:[head],compared:false,failures:[]}, load, save);
+  assert.deepEqual(retests(), [second,first]);
+  assert.deepEqual(loadCiRetests(home,{head:other,base},load), [transfer]);
+  assert.deepEqual(loadCiRetests(home,{head:other,base:head},load), [transfer,second,first].sort());
+});
+
+test('CI142: keep both real upload and cancelled ticket checks for shared fixture and attachment edits in Quick', () => {
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 42);
+  for (const source of ['packages/cli/tests/mcp-execution.fixture.ts', 'packages/core/src/http/preparedRequestFiles.ts']) {
+    const p = analyze([source, ...crowd], {quick:true});
+    for (const test of ['mcp-attachments', 'mcp-review-fixes']) {
+      const file = 'packages/cli/tests/' + test + '.test.ts';
+      assert.ok(p.tests[file]?.some(reason => reason.includes(source)), source + ' → ' + file);
+      assert.ok(commands(p).some(cmd => cmd.includes(file)), file);
     }
   }
 });

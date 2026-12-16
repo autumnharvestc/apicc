@@ -112,6 +112,44 @@ export function feedback(observed, report, links = []) {
     coverageFiles:Object.keys(observed.coverage).length, compared:!!report };
 }
 
+// A failed file needs a recheck even when there is no verified causal source link.
+// Limit that obligation to a repair based on this exact commit, never an arbitrary ancestor.
+function verifiedHead(info) {
+  if (info?.compared === true && ['passed', 'incomplete'].includes(info.reportStatus) &&
+      info.heads?.length === 1 && sha.test(info.heads[0]) && Array.isArray(info.failures)) return info.heads[0];
+}
+
+export function ciRetests({head, base}, receipts) {
+  const tests = new Set();
+  for (const info of receipts) {
+    const commit = verifiedHead(info);
+    if (commit && (commit === head || commit === base)) for (const file of info.failures) tests.add(file);
+  }
+  return [...tests].sort();
+}
+
+const retestPath = (home, head) => join(home, 'ci-retest-' + head + '.json');
+export const historyKey = (history, failures) => hash(JSON.stringify([history, failures]));
+
+export function loadCiRetests(home, current, load) {
+  const commits = new Set([current.head, current.base]);
+  const receipts = [...commits].map(head => load(retestPath(home, head)));
+  return ciRetests(current, [load(join(home, 'feedback.json')), ...receipts]);
+}
+
+export function saveCiFeedback(home, info, load, save) {
+  const latest = join(home, 'feedback.json');
+  // Migrate pre-upgrade feedback before even a coverage-only import can overwrite it.
+  for (const receipt of [load(latest), info]) {
+    const head = verifiedHead(receipt);
+    if (!head || !receipt.failures.length) continue;
+    const path = retestPath(home, head);
+    const failures = ciRetests({head}, [load(path), receipt]);
+    save(path, {heads:[head], compared:true, reportStatus:receipt.reportStatus, failures});
+  }
+  save(latest, info);
+}
+
 // Evidence can only add existing tests. It never removes a static edge or supplies a shell command.
 export function mergeHistory(stored, coverage, corrections, priorities = {}) {
   const next = { coverage:{...stored?.coverage}, corrections:{...stored?.corrections}, priorities:{...stored?.priorities} };

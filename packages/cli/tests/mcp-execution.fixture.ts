@@ -40,6 +40,7 @@ export async function localCaseExecutionFixture(options: { responseBody?: string
   const requests: Array<{ method: string; url: string }> = [];
   const authorizations: Array<string | undefined> = [];
   const requestBodies: Buffer[] = [];
+  const responseErrors: unknown[] = [];
   let earlyConnectionCloses = 0;
   const closedBeforeReply: string[] = [];
   const handleRequest = (request: IncomingMessage, response: ServerResponse) => {
@@ -48,9 +49,21 @@ export async function localCaseExecutionFixture(options: { responseBody?: string
     authorizations.push(request.headers.authorization);
     const body: Buffer[] = [];
     request.on("data", chunk => body.push(Buffer.from(chunk)));
-    request.once("end", () => requestBodies.push(Buffer.concat(body)));
     response.once("close", () => { if (!response.writableEnded) { earlyConnectionCloses++; closedBeforeReply.push(request.url!); } });
-    void responseGate.then(async () => { await options.responseGate?.(requestIndex); response.setHeader("content-type", "application/json"); response.end(options.responseBody ?? '{"ok":true}'); });
+    // release() may precede the upload. Never acknowledge headers or a partial file as a complete request.
+    request.once("end", () => {
+      requestBodies.push(Buffer.concat(body));
+      void responseGate.then(async () => {
+        if (response.destroyed) return;
+        await options.responseGate?.(requestIndex);
+        if (response.destroyed) return;
+        response.setHeader("content-type", "application/json");
+        response.end(options.responseBody ?? '{"ok":true}');
+      }).catch(error => {
+        responseErrors.push(error);
+        response.destroy();
+      });
+    });
   };
   const server = options.tls ? createHttpsServer(options.tls, handleRequest) : createServer(handleRequest);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -101,6 +114,7 @@ export async function localCaseExecutionFixture(options: { responseBody?: string
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
       for (const root of [workspaceRoot, privateRoot, materialRoot]) rmSync(root, { recursive: true, force: true });
+      if (responseErrors.length) throw responseErrors[0];
     },
   };
 }

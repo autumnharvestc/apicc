@@ -69,6 +69,8 @@ export const rules = [
     panel('OnlineSchedulesPanel'), admin('views/SchedulePolicyView'), execution('scheduling-contract'), java('execution/ScheduleApi')),
   rule('桌面公共界面与文案', /^apps\/desktop\/src\/renderer\/.*(?:\/i18n\/|messages\.|\/App\.vue|\.css$|\/(?:common|shared|ui)\/)/i,
     desktop('renderer/i18n/parity'), desktop('renderer/shellContinuity'), panel('onlineWorkspace')),
+  { ...rule('MCP 附件收件与取消后的文件句柄', /^packages\/(?:cli\/(?:tests\/mcp-execution\.fixture|src\/mcp\/(?:execution|localExecution|tickets))|core\/src\/http\/(?:files|preparedRequestFiles))\.ts$/,
+    'packages/cli/tests/mcp-attachments.test.ts', 'packages/cli/tests/mcp-review-fixes.test.ts'), quickPriority: true },
   { ...rule('工作流发布与执行前的凭据检查', /^(?:apps\/desktop\/src\/main\/(?:workflow|session)|packages\/core\/src\/workflow\/(?:validate|plan))\.ts$/,
     desktop('main/execution-credentials')), quickPriority: true },
   { ...rule('工作流刷新后的结果归属', /^apps\/desktop\/src\/renderer\/src\/stores\/workflowDesign\.ts$/,

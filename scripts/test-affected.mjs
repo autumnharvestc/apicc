@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { snapshot, delta, hash } from './lib/affected/git.mjs';
 import { plan, jobs, checkJavaReports } from './lib/affected/plan.mjs';
-import { bindCandidate, evidence, feedback, indexHistory, mergeHistory } from './lib/affected/history.mjs';
+import { bindCandidate, evidence, feedback, historyKey, indexHistory, loadCiRetests, mergeHistory, saveCiFeedback } from './lib/affected/history.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
@@ -55,7 +55,7 @@ function importEvidence(current, stored) {
   if (!options.explain && !empty) {
     mkdirSync(home, {recursive:true});
     save(historyPath, mergeHistory(stored, observed.coverage, info.corrections, info.priorities));
-    save(join(home, 'feedback.json'), info);
+    saveCiFeedback(home, info, load, save);
   }
   if (options.json) console.log(JSON.stringify(info));
   else {
@@ -68,7 +68,7 @@ function importEvidence(current, stored) {
       else {
         const link = info.priorities[file] ?? info.corrections[file];
         log(info.pending.includes(file) ? '已列入候选但未执行' : '漏选', file,
-          link ? '关联 ' + link.sources.join(', ') : '需指定 -LinkSource');
+          link ? '关联 ' + link.sources.join(', ') : '未确认源码关联，修复时复验。核实来源后可用 -LinkSource');
       }
     }
     for (const item of info.unresolved) log('未识别', item);
@@ -89,11 +89,12 @@ function main() {
   if (options.feedback) return importEvidence(current, history);
   process.env.APICC_AFFECTED_HEAD = current.head;
   const baseline = join(home, hash(current.branch + current.base) + '.json');
+  const ciFailures = loadCiRetests(home, current, load);
   const prev = !options.fresh && load(baseline);
-  const reusable = prev?.passed && prev.history === hash(JSON.stringify(history)) && /^[a-f0-9]{40}$/.test(prev.head)
+  const reusable = prev?.passed && prev.history === historyKey(history, ciFailures) && /^[a-f0-9]{40}$/.test(prev.head)
     && run('git', ['merge-base', '--is-ancestor', prev.head, current.head], true).status === 0;
   const changes = delta(current, prev, reusable);
-  const p = plan({...current, changes, extra: options.extra, quick:options.quick, history:indexHistory(history)});
+  const p = plan({...current, changes, ciFailures, extra: options.extra, quick:options.quick, history:indexHistory(history)});
   const checks = jobs(p);
   const id = randomUUID();
   process.env.APICC_AFFECTED_RUN = id;
@@ -165,7 +166,7 @@ function main() {
   }
   const next = mergeHistory(history, fresh, {});
   save(historyPath, next);
-  save(baseline, {...state, id, passed:true, history:hash(JSON.stringify(next))});
+  save(baseline, {...state, id, passed:true, history:historyKey(next, ciFailures)});
   return finish('passed', 0);
 }
 try { process.exitCode = main(); }

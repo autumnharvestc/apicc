@@ -58,7 +58,7 @@ function interactionPriorities(root, hosts, reserved) {
   return scores.sort((a,b) => b.count - a.count || a.test.localeCompare(b.test, 'en')).slice(0,2);
 }
 
-export function plan({root, files, changes, extra = [], history = {}, partial = [], quick = false}) {
+export function plan({root, files, changes, extra = [], history = {}, ciFailures = [], partial = [], quick = false}) {
   const present = new Set(files);
   const tests = {};
   const quickPriority = new Set();
@@ -121,6 +121,10 @@ export function plan({root, files, changes, extra = [], history = {}, partial = 
     }
     if (!hit) gaps.push('未识别关联测试 ' + file);
   }
+  if (changes.length > skipped.length) for (const file of ciFailures) {
+    if (!present.has(file) || !isTest(file)) gaps.push('CI 失败用例已删除或改名，需核对替代覆盖 ' + file);
+    else add(file, 'CI 失败复验');
+  }
   for (const file of extra) add(file, '手工补充');
   const selected = Object.keys(tests).sort();
   const pending = {};
@@ -129,12 +133,13 @@ export function plan({root, files, changes, extra = [], history = {}, partial = 
     if (!quick) blocked.push('超过定向上限（40 个文件或 12 个 Java 类），可用 -Quick 检查优先项');
     else {
       // Keep the full selection in the report. Do not turn a partial check into a reusable baseline.
-      const reserved = new Set([...extra, ...quickPriority, ...selected.filter(f => tests[f].some(r => r.startsWith('历史CI')))]);
+      const reserved = new Set([...extra, ...ciFailures, ...quickPriority, ...selected.filter(f => tests[f].some(r => r.startsWith('历史CI')))]);
       for (const {test, count} of interactionPriorities(root, hosts, reserved)) {
         tests[test].push('交互优先 · 与变更组件或宿主共用 ' + count + ' 个控件标识');
       }
       const rank = file => Math.min(...tests[file].map(reason => {
         if (/^手工/.test(reason)) return 0;
+        if (reason === 'CI 失败复验') return 0.25;
         if (quickPriority.has(file)) return 0.5;
         if (/^历史CI/.test(reason)) return 0.6;
         if (/^交互优先/.test(reason)) return 0.75;

@@ -2,6 +2,7 @@ import fsp, { type FileHandle } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import fs, { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { request as httpRequest } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { captureRequestFiles, materializeRequest, prepareRequestFiles, selectCredentialRequests, type CapturedRequestFiles, type ExecutableRequest, type PreparedRequestFiles, type SecretStore } from "@apicc/core";
 import { createMcpExecutionHost } from "../src/mcp/execution.js";
@@ -63,6 +64,52 @@ async function cleanup(f: Awaited<ReturnType<typeof localCaseExecutionFixture>>,
 }
 
 describe.sequential("R53 prepared attachments", () => {
+  it.each(["finish", "abort"])("acknowledges only a complete upload after early release (%s)", async action => {
+    const responseGate = vi.fn(async (_index: number) => {});
+    const f = await localCaseExecutionFixture({ responseGate });
+    f.release();
+    const upload = httpRequest(f.baseUrl, { method: "POST", agent: false });
+    const reply = new Promise<number | Error | undefined>(resolve => {
+      upload.once("error", resolve);
+      upload.once("response", response => { response.resume(); resolve(response.statusCode); });
+    });
+    try {
+      upload.write("prefix-");
+      await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+      expect(f.requestBodies).toHaveLength(0);
+      expect(responseGate).not.toHaveBeenCalled();
+      if (action === "abort") {
+        const cancelled = new Error("cancel partial upload");
+        upload.destroy(cancelled);
+        expect(await reply).toBe(cancelled);
+        await vi.waitFor(() => expect(f.closedBeforeReply).toEqual(["/"]));
+        expect(f.requestBodies).toHaveLength(0);
+        expect(responseGate).not.toHaveBeenCalled();
+        return;
+      }
+      upload.end("suffix");
+      expect(await reply).toBe(200);
+      expect(responseGate).toHaveBeenCalledExactlyOnceWith(0);
+      expect(f.requestBodies).toEqual([Buffer.from("prefix-suffix")]);
+    } finally {
+      upload.destroy();
+      await f.close();
+    }
+  });
+
+  it("closes the connection and reports a rejected response gate during cleanup", async () => {
+    const failure = new Error("fixture response failed");
+    const f = await localCaseExecutionFixture({ responseGate: async () => { throw failure; } });
+    f.release();
+    try {
+      const timeout = AbortSignal.timeout(2000);
+      await expect(fetch(f.baseUrl, { signal: timeout })).rejects.toThrow();
+      expect(timeout.aborted).toBe(false);
+    } finally {
+      await expect(f.close()).rejects.toBe(failure);
+    }
+  });
+
   // A green characterization establishes that observation reaches the real existing Node capture, not a synthetic flag.
   it("attachment_legacy_capture_really_opens_and_closes_the_observed_owned_file", async () => {
     const f = await localCaseExecutionFixture(); f.writeDriver("legacy file bytes");
