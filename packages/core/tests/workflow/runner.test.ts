@@ -9,6 +9,7 @@ import type { Workflow } from "../../src/workflow/model.js";
 import type { ApiAsset, RequestBody } from "../../src/contract/model.js";
 import type { ContractCollection, ContractFolder, ContractProject } from "../../src/contract/workspace.js";
 import type { Assertion, Environment, KeyValuePair, Operation } from "../../src/domain/common.js";
+import { WorkflowReportInputWireSchema } from "../../src/collaboration/shared.js";
 import { createProjectSnapshot } from "../../src/assets/snapshot.js";
 import { prepareTestData, testDataSelectionsForRequests } from "../../src/testing/data.js";
 import { findProjectApi } from "../../src/workflow/references.js";
@@ -108,6 +109,8 @@ describe("v2 parallel execution", () => {
     expect(evidence.markers()).toContain("late-secret");
     expect(result.nodeResults[0]!.outcomes).toHaveLength(2);
     const safe = evidence.projectWorkflow(result);
+    // Preview validates in memory. Archiving must not be needed to discard undefined keys.
+    expect(WorkflowReportInputWireSchema.parse(safe)).toEqual(JSON.parse(JSON.stringify(safe)));
     expect(JSON.stringify(safe)).not.toContain("late-secret");
     expect(safe.nodeResults[0]!.outcomes).toEqual([]);
     expect(safe.report!.cases).toHaveLength(2);

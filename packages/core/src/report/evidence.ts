@@ -36,16 +36,19 @@ function identityDto(input: EvidenceIdentity): EvidenceIdentity {
   const locator = input.locator && { collectionId: input.locator.collectionId, folderIds: [...input.locator.folderIds], apiId: input.locator.apiId, caseId: input.locator.caseId, scope: input.locator.scope };
   return { projectId, definitionRevision, suiteRunId, entryId, suiteRow, rowIndex, nodeId, workflowId, environmentId, dataDigest, datasetId, stressRunId, vuId, iterationId, stageId, locator, ...workflowIdentityDto(input) };
 }
-function workflowIdentityDto(input: Partial<import("../workflow/trace.js").WorkflowNodeIdentity>) {
-  return { invocationId: input.invocationId, parentInvocationId: input.parentInvocationId, nodeVisitId: input.nodeVisitId, attempt: input.attempt,
+function workflowInvocationDto(input: Partial<import("../workflow/trace.js").WorkflowInvocationIdentity>) {
+  return { invocationId: input.invocationId, parentInvocationId: input.parentInvocationId,
     invocationPath: input.invocationPath?.map(({ workflowId, nodeId, branchId, iteration, handler }) => ({ workflowId, nodeId, branchId, iteration, handler })) };
+}
+function workflowIdentityDto(input: Partial<import("../workflow/trace.js").WorkflowNodeIdentity>) {
+  return { ...workflowInvocationDto(input), nodeVisitId: input.nodeVisitId, attempt: input.attempt };
 }
 function traceEventDto(event: import("../workflow/trace.js").WorkflowTraceEvent, text: (value: string) => string): import("../workflow/trace.js").WorkflowTraceEvent {
   const child = event.childInvocation;
   return { ...workflowIdentityDto(event), type: event.type, nodeId: event.nodeId, branchId: event.branchId, iteration: event.iteration,
     entryId: event.entryId, suiteRow: event.suiteRow, state: event.state, cause: event.cause, code: event.code, failureKind: event.failureKind, delayMs: event.delayMs,
     message: event.message === undefined ? undefined : text(event.message),
-    childInvocation: child && { invocationId: child.invocationId, parentInvocationId: child.parentInvocationId, invocationPath: workflowIdentityDto(child).invocationPath! } };
+    childInvocation: child && { invocationId: child.invocationId, parentInvocationId: child.parentInvocationId, invocationPath: workflowInvocationDto(child).invocationPath! } };
 }
 function diagnosticText(value: string, boundary: EvidenceOutputBoundary, budget: EvidenceBudget): string {
   return boundedSafeText(boundary.redactText(value), budget);
@@ -252,7 +255,7 @@ function redactRunOutput(raw: RunResult, boundary: EvidenceOutputBoundary, budge
 function redactWorkflowOutput(raw: WorkflowRunResult, boundary: EvidenceOutputBoundary, budget: EvidenceBudget, attachments = true): WorkflowRunResult {
   const failure = (value: NonNullable<import("../workflow/runner.js").NodeResult["primaryError"]>) => ({ code: value.code, cause: value.cause, failureKind: value.failureKind, message: boundary.redactText(value.message) });
   const text = (value?: string) => value === undefined ? undefined : boundary.redactText(value);
-  return { ...workflowIdentityDto(raw), environmentName: text(raw.environmentName), definitionRevision: raw.definitionRevision, reportingMode: raw.reportingMode, requestFacts: raw.requestFacts && { ...raw.requestFacts }, trace: attachments ? redactTraceOutput(raw.trace, boundary, budget) : undefined, workflowId: raw.workflowId, workflowName: boundary.redactText(raw.workflowName), status: raw.status, total: raw.total, passed: raw.passed, failed: raw.failed, skipped: raw.skipped, verdict: raw.verdict,
+  return { ...workflowInvocationDto(raw), environmentName: text(raw.environmentName), definitionRevision: raw.definitionRevision, reportingMode: raw.reportingMode, requestFacts: raw.requestFacts && { ...raw.requestFacts }, trace: attachments ? redactTraceOutput(raw.trace, boundary, budget) : undefined, workflowId: raw.workflowId, workflowName: boundary.redactText(raw.workflowName), status: raw.status, total: raw.total, passed: raw.passed, failed: raw.failed, skipped: raw.skipped, verdict: raw.verdict,
     startedAt: raw.startedAt, finishedAt: raw.finishedAt, warnings: raw.warnings.map((item) => boundary.redactText(item)), report: attachments && raw.report ? redactRunOutput(raw.report, boundary, budget) : undefined,
     nodeResults: raw.nodeResults.map((node) => ({ ...workflowIdentityDto(node), nodeId: node.nodeId, kind: node.kind, state: node.state, skipReason: node.skipReason, failureKind: node.failureKind,
       durationMs: node.durationMs,

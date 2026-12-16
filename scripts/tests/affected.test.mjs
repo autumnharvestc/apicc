@@ -60,6 +60,28 @@ test('CI133: quick verification runs the desktop consumers of preflight, report 
   }
 });
 
+test('CI144: prioritize workflow IPC, live report publication and worker interruption boundaries in Quick', () => {
+  const contract = desktop + '/tests/main/contract-ipc.test.ts';
+  const publish = desktop + '/tests/main/online/ipc-online.test.ts';
+  const sync = 'server/src/test/java/com/autumnharvestc/server/sync/';
+  const lifecycle = sync + 'SyncScheduleLifecycleTest.java';
+  const interrupt = sync + 'SyncCheckWorkerInterruptionTest.java';
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f) && ![contract, publish].includes(f)).slice(0, 42);
+  for (const [source, targets] of [
+    [desktop + '/src/main/ipc.ts', [contract]],
+    ['packages/core/src/report/evidence.ts', [publish]],
+    ['server/src/main/java/com/autumnharvestc/server/sync/SyncCheckWorker.java', [interrupt, lifecycle]],
+  ]) {
+    const p = analyze([source, ...crowd], {quick:true});
+    for (const target of targets) {
+      assert.ok(p.tests[target], target);
+      const expected = target.endsWith('.java') ? target.slice(sync.length, -5) : target;
+      assert.ok(commands(p).some(cmd => cmd.includes(expected)), target);
+    }
+    if (!source.startsWith('server/')) assert.ok(!p.tests[lifecycle]);
+  }
+});
+
 test('CI142: replay failures from the matched commit without inventing source links or broadening other batches', () => {
   const head = 'a'.repeat(40), other = 'b'.repeat(40);
   const failed = 'packages/cli/tests/mcp-review-fixes.test.ts';

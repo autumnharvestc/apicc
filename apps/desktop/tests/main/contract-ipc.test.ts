@@ -984,7 +984,11 @@ describe("complete-locator IPC bridge", () => {
       const workflow = { ...project, workflowId: IDS.workflow };
 
       expect(await deps.handle(IpcChannel.WfList, null, project)).toEqual([expect.objectContaining({ id: IDS.workflow, locator: workflow, status: "draft" })]);
-      expect(await deps.handle(IpcChannel.WfGet, null, workflow)).toEqual({ workflow: session.locateWorkflow(workflow)?.workflow, locator: workflow });
+      const original = session.locateWorkflow(workflow)!;
+      const revision = createProjectSnapshot(original.project).definitionRevision;
+      expect(await deps.handle(IpcChannel.WfGet, null, workflow)).toEqual({
+        workflow: original.workflow, locator: workflow, definitionRevision: revision,
+      });
       expect(await deps.handle(IpcChannel.WfImpact, null, api)).toEqual([expect.objectContaining({ workflowId: IDS.workflow, status: "draft", nodeId: IDS.workflowNode })]);
       expect(await deps.handle(IpcChannel.WfImpact, null, { ...api, caseId: IDS.sharedCase })).toHaveLength(1);
       expect(await deps.handle(IpcChannel.WfImpact, null, { ...api, caseId: "not-referenced" })).toEqual([]);
@@ -993,7 +997,11 @@ describe("complete-locator IPC bridge", () => {
 
       const created = await deps.handle(IpcChannel.WfCreate, null, { locator: project, name: "created workflow" });
       const createdLocator = { ...project, workflowId: created.id };
-      expect(await deps.handle(IpcChannel.WfGet, null, createdLocator)).toEqual({ workflow: created, locator: createdLocator });
+      const updatedRevision = createProjectSnapshot(session.locateWorkflow(createdLocator)!.project).definitionRevision;
+      expect(updatedRevision).not.toBe(revision);
+      expect(await deps.handle(IpcChannel.WfGet, null, createdLocator)).toEqual({
+        workflow: created, locator: createdLocator, definitionRevision: updatedRevision,
+      });
       const renamed = await deps.handle(IpcChannel.WfRename, null, createdLocator, "renamed workflow");
       expect(renamed.name).toBe("renamed workflow");
       const edited = { ...renamed, nodes: [{ id: "new-node", kind: "noop" as const, label: "saved node" }] };
