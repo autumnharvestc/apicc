@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>APIcc 工作台导航与未保存项 · 交互样板</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0 auto;max-width:1280px;padding:clamp(0px,2vw,24px);background:light-dark(#f2f5fa,#151922)}
+button:enabled{cursor:pointer}
+@media(max-width:600px){body{padding:0}}
+</style>
+</head>
+<body>
+<div id="apn" aria-label="APIcc 项目导航与草稿">
+  <div class="ap-window">
+    <header id="apn-top"></header>
+    <div class="ap-middle">
+      <nav id="apn-rail" aria-label="项目栏目"></nav>
+      <main id="apn-main"></main>
+    </div>
+    <footer id="apn-foot"></footer>
+    <div id="apn-pop" hidden></div>
+    <div id="apn-msg" aria-live="polite"></div>
+  </div>
+</div>
+<style>
+#apn{
+  --bg:light-dark(#fff,#1c212c);--paper:light-dark(#f8fafd,#222a38);--shell:light-dark(#f5f8fd,#202734);--rail:light-dark(#eef3fa,#1e2634);--line:light-dark(#dfe6f1,#3b4659);--faint:light-dark(#eaf0f7,#303b4b);--field:light-dark(#d4ddeb,#536179);
+  --ink:light-dark(#17263e,#edf2fe);--dim:light-dark(#596d89,#b3c0d5);--mut:light-dark(#687b94,#9eaec6);--blue:light-dark(#304ede,#afc0ff);--btn:light-dark(#4053df,#586ded);--selected:light-dark(#eaf0ff,#2b3b62);--pale:light-dark(#f4f7ff,#27324c);
+  --red:light-dark(#be323b,#ff9ba1);--rose:light-dark(#fff1f1,#492932);--green:light-dark(#087950,#76dbaf);--mint:light-dark(#eaf8f1,#1e3a34);--amber:light-dark(#a55907,#ffbe6b);--orange:light-dark(#df8012,#ffb955);
+  container:apn/inline-size;isolation:isolate;font:13px/1.5 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums;color:var(--ink);text-align:left;
+}
+#apn, #apn *{box-sizing:border-box}
+#apn [hidden]{display:none!important}
+#apn :is(h2,h3,h4,p,dl,dd,dt){margin:0;padding:0;color:inherit;letter-spacing:0}
+#apn h2{font-size:18px;line-height:1.3;font-weight:650}
+#apn h3{font-size:15px;font-weight:650}
+#apn h4{font-size:13px;font-weight:620}
+#apn input,#apn select,#apn button{font:inherit;color:inherit;letter-spacing:0;box-shadow:none}
+#apn button{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid transparent;border-radius:6px;min-height:29px;padding:4px 8px;background:transparent;line-height:1.35;flex-shrink:0;text-align:inherit}
+#apn button:disabled{opacity:.38;cursor:default}
+#apn button:enabled:hover{color:var(--blue);background:var(--selected)}
+#apn button.ap-lined{border-color:var(--field);background:var(--bg)}
+#apn button.ap-blue{color:var(--blue)}
+#apn button.ap-primary{background:var(--btn);color:white;padding:5px 15px}
+#apn button.ap-primary:hover{filter:brightness(1.08)}
+#apn button.ap-chosen{background:var(--selected);color:var(--blue);font-weight:600}
+#apn .ap-ico{display:inline-block;vertical-align:middle;flex-shrink:0}
+#apn .ap-row,#apn .ap-between,#apn .ap-wrap{display:flex;gap:8px;align-items:center;min-width:0}
+#apn .ap-wrap{flex-wrap:wrap}
+#apn .ap-between{justify-content:space-between}
+#apn .ap-fill{flex:1;min-width:0}
+#apn .ap-dim{color:var(--dim)}
+#apn .ap-sm{font-size:12px}
+#apn .ap-sub{color:var(--dim);font-size:12px}
+#apn .ap-nowrap{white-space:nowrap}
+#apn .ap-name{overflow-wrap:anywhere;min-width:0}
+#apn .ap-code{font:12px/1.55 Consolas,"SFMono-Regular",monospace;overflow-wrap:anywhere}
+#apn .ap-window{border:1px solid var(--field);background:var(--bg);border-radius:10px;position:relative;overflow:hidden}
+#apn-top{height:47px;display:flex;align-items:center;gap:8px;padding:0 11px;background:var(--shell);border-bottom:1px solid var(--line)}
+#apn .ap-logo{display:flex;align-items:center;gap:8px;font-weight:650;font-size:14px;min-width:143px}
+#apn .ap-logo svg{background:linear-gradient(155deg,#e47f04,#923900);border-radius:7px;padding:3px;flex-shrink:0}
+#apn .ap-strip{display:flex;gap:2px;align-items:center;color:var(--dim)}
+#apn .ap-strip button{padding:4px;min-width:28px;min-height:28px}
+#apn .ap-strip button:first-child:enabled{color:var(--ink)}
+#apn .ap-top-info{margin-left:auto;gap:17px;color:var(--dim);padding-right:6px}
+#apn .ap-project{gap:6px}
+#apn .ap-project button{padding:6px 12px;border-color:var(--line);color:var(--dim)}
+#apn .ap-project .ap-on{color:var(--blue);background:var(--bg);font-weight:600;border-color:var(--line);box-shadow:inset 0 2px 0 var(--btn)}
+#apn .ap-dot{width:7px;height:7px;border-radius:50%;background:var(--orange);display:inline-block;flex-shrink:0}
+#apn .ap-dirty{font-size:12px;display:inline-flex;align-items:center;gap:5px;color:var(--amber);font-weight:500;white-space:nowrap}
+#apn .ap-middle{display:flex;min-height:497px}
+#apn-rail{flex:0 0 55px;display:flex;align-items:center;flex-direction:column;padding:9px 3px;gap:6px;border-right:1px solid var(--line);background:var(--rail)}
+#apn-rail button{position:relative;flex-direction:column;font-size:12px;gap:3px;color:var(--dim);width:47px;padding:7px 0}
+#apn-rail button.ap-chosen{background:var(--selected);color:var(--blue)}
+#apn-rail button.ap-chosen:before{position:absolute;left:-3px;content:"";background:var(--btn);width:3px;height:22px;border-radius:4px}
+#apn-rail .ap-dot{position:absolute;right:5px;top:6px}
+#apn-rail .ap-split{width:33px;border-top:1px solid var(--line);margin:2px}
+#apn-main{flex:1;min-width:0;display:flex;flex-direction:column}
+#apn-foot{background:var(--rail);border-top:1px solid var(--line);min-height:29px;display:flex;align-items:center;flex-wrap:wrap;gap:5px 16px;font-size:12px;color:var(--dim);padding:2px 12px}
+#apn-foot b{color:var(--ink);font-weight:550}
+#apn-foot button{font-size:12px;padding:1px 4px;min-height:22px}
+#apn .ap-pagebar{padding:9px 15px;min-height:48px;border-bottom:1px solid var(--line);background:var(--paper);gap:5px}
+#apn .ap-pagebar h3{margin-right:10px;font-size:16px}
+#apn .ap-pagebar button{font-size:13px;padding:5px 10px}
+#apn .ap-pagebar .ap-chosen{color:var(--blue);border-color:color-mix(in srgb,var(--btn) 60%,var(--line));background:var(--selected)}
+#apn .ap-area{display:flex;flex:1;min-width:0}
+#apn .ap-pane{min-width:0;flex:1}
+#apn .ap-tree{width:20.5%;min-width:165px;background:var(--paper);padding:14px 10px;border-right:1px solid var(--line)}
+#apn .ap-tree h4{padding:1px 5px 10px;font-size:14px}
+#apn .ap-search{display:flex;align-items:center;border:1px solid var(--field);border-radius:6px;color:var(--dim);background:var(--bg);padding:0 8px;margin:0 2px 13px;gap:4px}
+#apn .ap-search input{border:none;background:transparent;color:var(--ink);font-size:12px;min-width:0;width:100%;height:30px;padding:0 2px}
+#apn input::placeholder{color:var(--mut)}
+#apn .ap-group{padding:8px 4px;display:flex;gap:6px;align-items:center;font-size:12px;font-weight:600;color:var(--dim)}
+#apn .ap-tree button,#apn .ap-choices button{width:100%;justify-content:flex-start;text-align:left;gap:6px;min-height:35px;padding:7px;position:relative}
+#apn button.ap-selected{color:var(--blue);font-weight:600;background:var(--selected);box-shadow:inset 3px 0 var(--btn)}
+#apn .ap-method{width:36px;flex-shrink:0;font:600 10px "Segoe UI",sans-serif;color:var(--green)}
+#apn .ap-POST{color:var(--amber)}
+#apn .ap-PUT{color:var(--blue)}
+#apn .ap-titlebar{min-height:56px;padding:11px 15px;border-bottom:1px solid var(--line);justify-content:space-between;gap:8px}
+#apn .ap-titlebar .ap-path{display:flex;gap:7px;align-items:center}
+#apn .ap-titlebar .ap-path h2{font-size:16px}
+#apn .ap-titlebar .ap-path span{color:var(--mut)}
+#apn .ap-center{display:flex;flex-direction:column;min-width:0;flex:1}
+#apn .ap-choices{width:21.5%;min-width:132px;background:var(--paper);padding:13px 9px;border-right:1px solid var(--line)}
+#apn .ap-choices h4{padding:0 7px 11px}
+#apn .ap-choices button{display:flex;flex-direction:column;align-items:stretch;padding:9px 10px;margin-bottom:4px;gap:4px}
+#apn .ap-choices button .ap-sub{font-size:11px;font-weight:400}
+#apn .ap-editor{padding:0 17px 14px;flex:1;min-width:0}
+#apn .ap-section{padding:14px 0;border-bottom:1px solid var(--line)}
+#apn .ap-section:last-child{border:0}
+#apn .ap-fields{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:10px 14px}
+#apn label{display:flex;flex-direction:column;gap:5px;color:var(--dim);min-width:0;font-size:12px}
+#apn .ap-input,#apn .ap-value{padding:6px 9px;border:1px solid var(--field);border-radius:5px;min-width:0;width:100%;color:var(--ink);font-size:13px;min-height:32px;background:var(--bg);overflow-wrap:anywhere}
+#apn .ap-value{background:var(--paper);border-color:var(--line);display:flex;align-items:center;gap:6px}
+#apn .ap-input[aria-invalid=true]{border-color:var(--red)}
+#apn .ap-input[data-dirty=true]{background:var(--pale);border-color:color-mix(in srgb,var(--btn) 53%,var(--field))}
+#apn .ap-count{color:var(--mut);font-size:12px;font-weight:400;margin-left:4px}
+#apn .ap-grid{display:grid;grid-template-columns:1.25fr .8fr 1fr;gap:7px 10px;align-items:center;padding:9px 0 0}
+#apn .ap-grid .ap-input{font-size:12px;min-height:29px;padding:5px 8px}
+#apn .ap-tag{font-weight:500;display:inline-flex;align-items:center;gap:4px;font-size:11px;background:var(--selected);color:var(--blue);padding:2px 7px;border-radius:5px}
+#apn .ap-bad{background:var(--rose);color:var(--red)}
+#apn .ap-ok{background:var(--mint);color:var(--green)}
+#apn .ap-block{margin:14px 16px;max-width:760px}
+#apn .ap-outline{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#apn .ap-outline>.ap-wrap{padding:10px 13px;border-bottom:1px solid var(--faint)}
+#apn .ap-outline>.ap-wrap:last-child{border:0}
+#apn .ap-step{padding:12px 14px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--faint);flex-wrap:wrap}
+#apn .ap-step button{padding:2px;min-height:24px}
+#apn .ap-num{font:12px Consolas,monospace;color:var(--mut)}
+#apn .ap-detail{padding:12px 15px 13px 45px;border-bottom:1px solid var(--line);background:var(--paper)}
+#apn .ap-detail .ap-wrap{gap:16px;margin:9px 0}
+#apn .ap-canvas{background-color:var(--paper);background-image:radial-gradient(var(--field) .8px,transparent .8px);background-size:16px 16px;padding:22px 12px;min-width:192px;display:flex;flex-direction:column;align-items:center;border-right:1px solid var(--line)}
+#apn .ap-canvas button{display:block;position:relative;font-size:13px;text-align:left;width:100%;max-width:215px;padding:11px 13px;background:var(--bg);border:1px solid var(--field);border-radius:9px;box-shadow:0 2px 4px #314b7210}
+#apn .ap-canvas button.ap-chosen{border-color:var(--btn);background:var(--pale)}
+#apn .ap-canvas .ap-wire{width:1px;height:27px;background:var(--mut);position:relative}
+#apn .ap-wire:after{position:absolute;content:"";bottom:1px;width:6px;height:6px;border:solid var(--mut);border-width:0 1px 1px 0;transform:rotate(45deg);left:-3px}
+#apn .ap-canvas .ap-sub{display:block;margin-bottom:5px;font-size:11px}
+#apn-pop{position:absolute;z-index:7;inset:0}
+#apn .ap-float{position:absolute;top:42px;max-height:calc(100% - 65px);overflow:auto;left:min(15%,160px);width:min(304px,94%);background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:7px;box-shadow:0 10px 32px #10234424,0 1px 6px #10234410}
+#apn .ap-float h4{padding:6px 8px;font-size:12px;color:var(--dim)}
+#apn .ap-float button{display:flex;justify-content:flex-start;gap:9px;width:100%;padding:9px;text-align:left}
+#apn .ap-mask{background:#0d1e333f;display:flex;align-items:center;justify-content:center}
+#apn .ap-dialog{width:min(415px,92%);background:var(--bg);border-radius:12px;box-shadow:0 14px 60px #18243922;padding:20px}
+#apn .ap-dialog .ap-wrap{justify-content:flex-end;margin-top:19px}#apn .ap-float.ap-list{inset:auto 8px 31px auto;width:min(352px,94%)}#apn .ap-float.ap-list .ap-row{gap:4px}#apn .ap-float.ap-list button:first-child{flex:1;min-width:0}#apn .ap-float.ap-list button.ap-alert{width:auto;color:var(--red);font-size:12px}#apn button.ap-warning{background:var(--red);color:var(--bg)}#apn .ap-dialog .ap-outline .ap-wrap{margin:0}
+#apn .ap-dialog p{margin:12px 0 7px;color:var(--dim);overflow-wrap:anywhere}
+#apn .ap-alert{color:var(--red);font-size:12px}
+#apn-msg{position:absolute;bottom:35px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:6px;padding:7px 14px;white-space:nowrap;font-size:12px;pointer-events:none}
+#apn-msg:empty{display:none}
+@container apn (max-width:890px){
+  #apn .ap-choices{min-width:124px;width:21%}
+  #apn .ap-top-info{gap:12px}
+  #apn .ap-tree{min-width:148px;padding:12px 6px}
+  #apn .ap-logo{min-width:auto}
+  #apn .ap-editor{padding:0 12px 10px}
+  #apn .ap-titlebar{padding:8px 11px}
+  #apn .ap-wide{display:none}
+}
+@container apn (max-width:745px){
+  #apn .ap-top-info,#apn .ap-home{display:none}
+  #apn .ap-pagebar{padding:8px;gap:3px}
+  #apn .ap-pagebar button{font-size:12px;padding:4px 7px}
+  #apn .ap-choices{width:100%;padding:7px 11px;display:flex;flex-wrap:wrap;align-items:center;gap:3px;border-right:0;border-bottom:1px solid var(--line)}
+  #apn .ap-choices button{width:auto;max-width:100%;margin:0;font-size:12px;padding:4px 8px;min-height:29px}
+  #apn .ap-choices button .ap-sub{display:none}
+  #apn .ap-choices h4{padding:0 7px 0 0}
+  #apn .ap-choices .ap-between{gap:5px}
+  #apn .ap-stack{flex-direction:column}
+  #apn .ap-detail{padding:11px}
+  #apn .ap-canvas{min-width:152px;max-width:168px}
+  #apn .ap-section{padding:10px 0}
+  #apn .ap-titlebar h2{font-size:15px}
+  #apn .ap-grid{grid-template-columns:minmax(0,1.3fr) minmax(38px,.6fr) minmax(74px,1fr);gap:6px}
+}
+@container apn (max-width:585px){
+  #apn-top{gap:4px;padding:0 6px}
+  #apn .ap-logo span,#apn .ap-project .ap-ico,#apn .ap-tree h4,#apn .ap-tree .ap-search,#apn .ap-tree .ap-group,#apn .ap-tree .ap-method,#apn .ap-tree button:nth-of-type(n+4){display:none}
+  #apn .ap-project{gap:3px}
+  #apn .ap-project button{padding:6px;font-size:12px}
+  #apn .ap-strip{gap:0}
+  #apn .ap-middle,#apn .ap-area{flex-direction:column}
+  #apn .ap-tree,#apn-rail,#apn .ap-canvas{width:100%;min-width:0;max-width:100%;border-bottom:1px solid var(--line);flex-direction:row;gap:2px;border-right:0;display:flex;flex-wrap:wrap;padding:5px}
+  #apn .ap-tree button{width:auto;min-height:30px;padding:4px 7px;font-size:12px}
+  #apn-rail{justify-content:space-around;flex-basis:auto}
+  #apn-rail button{flex-direction:row;width:auto;min-width:42px;padding:5px 3px}
+  #apn-rail .ap-dot{right:1px;top:0}
+  #apn-rail .ap-split,#apn-rail button.ap-chosen:before,#apn .ap-wire{display:none}
+  #apn .ap-canvas button{flex:1;min-width:82px;font-size:11px;padding:6px}
+  #apn .ap-pagebar h3{display:none}
+  #apn .ap-pagebar button{padding:4px}
+  #apn .ap-pagebar{gap:1px;padding:6px 4px}
+  #apn .ap-float{left:3%}
+  #apn .ap-block{margin:11px}
+  #apn-foot{gap:2px 8px}
+  #apn .ap-step{gap:6px;padding:8px}
+  #apn .ap-step .ap-fill{min-width:100px}
+}
+@container apn (max-width:375px){
+  #apn-rail .ap-ico,#apn .ap-logo,#apn .ap-choices h4{display:none}
+  #apn .ap-titlebar{gap:4px}
+  #apn .ap-fields{grid-template-columns:1fr}
+}
+@media (pointer:coarse){
+  #apn :is(button,.ap-project button,.ap-strip button,.ap-choices button,.ap-tree button,.ap-step button,.ap-pagebar button),#apn-foot button{min-height:44px;min-width:44px}
+  #apn .ap-input,#apn .ap-grid .ap-input,#apn .ap-search input{font-size:16px;min-height:44px}
+  #apn-top{height:auto;min-height:48px;flex-wrap:wrap}
+}
+</style>
+<script>
+(()=>{
+ const root=document.getElementById('apn'), get=id=>document.getElementById('apn-'+id)
+ const top=get('top'),rail=get('rail'),main=get('main'),foot=get('foot'),pop=get('pop'),msg=get('msg')
+ const icons={
+  left:'M20 12H4m7-7-7 7 7 7',right:'M4 12h16m-7-7 7 7-7 7',down:'m6 9 6 6 6-6',next:'m9 6 6 6-6 6',
+  history:'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2',home:'m3 10 9-8 9 8m-16 0v11h5v-7h4v7h5V10',
+  api:'m9 7 8 8m-7-7-4 4a4 4 0 0 0 6 6l4-4M4 20l3-3m10 0-10-10M20 4l-3 3m-3 3 2-2a3 3 0 0 1 4 4l-2 2M14 6l-2-2a3 3 0 0 0-4 0L6 6',
+  run:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M10 8l6 4-6 4Z',
+  wf:'M9 3h6v5H9zM2 16h6v5H2zM16 16h6v5h-6zM12 8v4m-7 4v-4h14v4',
+  test:'M9 3h6m-5 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M7.5 14h9',
+  env:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2c6 6 6 14 0 20-6-6-6-14 0-20',
+  pc:'M2 4h20v13H2zM12 17v4m-4 0h8',cloud:'M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13 1 4.5 4.5 0 0 1 0 9z',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',check:'m4 12 5 5L20 6',close:'M6 6l12 12M6 18 18 6',
+  plus:'M5 12h14M12 5v14',arrow:'M5 19 19 5M7 5h12v12',minus:'M4 12h16',box:'M5 5h14v14H5z',
+  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',edit:'M4 20h16M4 16l1-4 11-10 4 4L9 16zM14 4l4 4',
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3',return:'m9 5-6 6 6 6M3 11h12a6 6 0 0 1 6 6v2'
+ }
+ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+ const ic=(name,n=16)=>'<svg class="ap-ico" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>'
+ const bt=(op,content,cls='',tip='',disabled=false)=>'<button type="button" class="cursor-interaction '+cls+'" data-action="'+op+'"'+(tip?' aria-label="'+esc(tip)+'" title="'+esc(tip)+'"':'')+(disabled?' disabled':'')+'>'+content+'</button>'
+ const tag=(label,cls='')=>'<span class="ap-tag '+cls+'">'+label+'</span>'
+ const dot='<i class="ap-dot" aria-label="有未保存的修改"></i>'
+ const rows=[['create','创建订单','POST','/orders'],['read','查询订单','GET','/orders/{orderId}'],['refund','模拟退款','POST','/orders/refund'],['update','修改订单','PUT','/orders/{orderId}'],['health','健康检查','GET','/health']]
+ const projects=['订单服务','本地示例']
+ const modules={api:'接口',run:'运行',wf:'工作流',test:'测试',env:'环境'}
+ const cases={create:['创建成功','CREATED'],read:['已支付订单','PENDING'],unpaid:['待支付订单','PENDING'],missing:['订单不存在','NOT_FOUND'],refund:['退款成功','REFUNDED'],update:['修改成功','UPDATED'],health:['服务可用','OK']}
+ const names={wf:'创建订单后查询',report:'运行结果 · 创建订单后查询',run:'任务记录',env:'集成环境',stress:'订单查询压测',suite:'订单回归',dataset:'订单样本'}
+ const entry=key=>({key,step:1,selected:1,search:''})
+ function create(p){
+  const saved={wf:{name:'根据订单号查询'},env:{name:'https://orders.example.test'},stress:{name:'订单查询压测',load:'5'}}
+  for(const [k,[name,status]] of Object.entries(cases))saved[k]={name,status,code:k==='missing'?'404':k==='create'?'201':'200',tags:k==='read'?'订单, 回归':'订单',op:'等于'}
+  const fields=JSON.parse(JSON.stringify(saved))
+  if(!p)fields.read.status='PAID'
+  return {stack:p?[entry('create')]:[entry('wf'),entry('report'),entry('read')],index:p?0:2,saved,fields,last:'read',search:'',busy:{}}
+ }
+ const sessions=[create(0),create(1)]
+ let project=0,state=sessions[0],timer,oldFocus
+ const current=()=>state.stack[state.index]
+ const owner=k=>['unpaid','missing'].includes(k)?'read':k
+ const api=k=>rows.find(row=>row[0]===owner(k))||rows[1]
+ const dirty=(k,s=state)=>!!s.fields[k]&&JSON.stringify(s.fields[k])!==JSON.stringify(s.saved[k])
+ const changed=(s=state)=>Object.keys(s.fields).filter(k=>dirty(k,s))
+ const group=k=>k==='report'?'wf':k.startsWith('api-')?'api':modules[k]?k:'test'
+ const title=k=>cases[k]?api(k)[1]+' · '+(state.fields[k].name||'未命名用例'):k.startsWith('api-')?'接口 · '+api(k.slice(4))[1]:names[k]
+ const valid=k=>Object.values(state.fields[k]).every((x,i)=>x.trim()||(cases[k]&&i===3))&&(!cases[k]||/^[1-5][0-9][0-9]$/.test(state.fields[k].code))&&(k!=='stress'||/^[1-9][0-9]*$/.test(state.fields[k].load))
+ function notice(t){clearTimeout(timer);msg.textContent=t;timer=setTimeout(()=>msg.textContent='',2100)}
+ function dismiss(focus=true){pop.hidden=true;pop.className='';pop.innerHTML='';root.querySelectorAll('header, nav, main, footer').forEach(el=>el.inert=false);if(focus&&oldFocus?.isConnected)oldFocus.focus({preventScroll:true})}
+ function go(k){
+  if(current().key===k)return
+  state.stack.splice(state.index+1)
+  const prev=state.stack.findLast(o=>o.key===k)
+  state.stack.push({...entry(k),...prev,search:''})
+  if(state.stack.length>24)state.stack.shift()
+  state.index=state.stack.length-1;land()
+ }
+ function move(to){if(state.stack[to]&&to!==state.index){state.index=to;land()}}
+ function land(){
+  if(cases[current().key])state.last=current().key;state.search=current().search||''
+  render()
+  const focus=main.querySelector('[data-action="edit-read"],.ap-input')
+  if(focus&&document.activeElement===document.body&&focus.tagName==='BUTTON')focus.focus({preventScroll:true})
+ }
+ function chrome(){
+  const k=current().key,mod=group(k),prev=state.stack[state.index-1],next=state.stack[state.index+1]
+  top.innerHTML='<div class="ap-logo"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round"><circle cx="12" cy="9" r="6.6"/><path d="M16 17 7 21"/></svg><span>'+(project?'本地工作区':'默认工作区')+'</span></div><div class="ap-strip">'+
+  bt('prev',ic('left',19),'',prev?'后退到 '+title(prev.key)+'  ·  Alt + ←':'没有更早的位置',!prev)+bt('next',ic('right',19),'',next?'前进到 '+title(next.key)+'  ·  Alt + →':'没有更新的位置',!next)+bt('history',ic('down',14),'','导航历史')+'</div>'+
+  '<div class="ap-row ap-project"><span class="ap-row ap-home ap-dim">'+ic('home')+'主页</span>'+projects.map((x,i)=>bt('project-'+i,ic(i?'pc':'cloud',15)+x+(i!==project&&changed(sessions[i]).length?dot:''),project===i?'ap-on':'' )).join('')+'</div>'+
+  '<div class="ap-row ap-top-info" aria-hidden="true"><span class="ap-wide">中 '+ic('down',11)+'</span><span class="ap-wide">'+ic('pc')+' '+ic('down',11)+'</span>'+ic('minus')+ic('box',14)+ic('close')+'</div>'
+  rail.innerHTML=Object.entries(modules).map(([id,t])=>(id==='env'?'<div class="ap-split"></div>':'')+bt('module-'+id,ic(id,18)+t,mod===id?'ap-chosen':'')).join('')
+  foot.innerHTML='<span class="ap-row">'+ic('env',14)+'环境 <b>集成环境</b></span>'+(project?'':'<span class="ap-row">'+ic('pc',14)+'执行位置 <b>本机</b></span>')+'<span class="ap-fill"></span>'+(changed().length?bt('drafts',dot+changed().length+' 项未保存','','未保存项'):'')
+ }
+ function actions(k){
+  return '<div class="ap-row"><span class="ap-dirty" data-dirty-label '+(dirty(k)?'':'hidden')+'>'+dot+'未保存</span>'+bt('save',state.busy[k]?'保存中…':'保存','ap-primary','',!dirty(k)||!valid(k)||!!state.busy[k])+'</div>'
+ }
+ function field(key,prop,name,cls=''){
+  const val=state.fields[key][prop]
+  const input='<input class="ap-input '+cls+'" autocomplete="off" aria-label="'+esc(name)+'" maxlength="80" data-field="'+prop+'" data-dirty="'+(val!==state.saved[key][prop])+'" value="'+esc(val)+'">'
+  return cls==='ap-raw'?input:'<label>'+name+input+'</label>'
+ }
+ const warning='<div class="ap-alert" role="alert" data-problem></div>'
+ const method=r=>'<span class="ap-method ap-'+r[2]+'">'+r[2]+'</span>'
+ const tests=k=>'<div class="ap-pagebar ap-wrap"><h3>测试</h3>'+[['cases','单接口用例'],['suite','测试套件'],['dataset','数据集'],['stress','压测计划']].map(([id,label])=>bt('test-'+id,label,(id==='cases'?cases[k]:k===id)?'ap-chosen':'')).join('')+'</div>'
+ function tree(k){
+  return '<aside class="ap-tree"><h4>接口 <span class="ap-count">5</span></h4><div class="ap-search">'+ic('search',15)+'<input aria-label="搜索接口" data-search type="search" placeholder="搜索接口" value="'+esc(state.search)+'"></div><div class="ap-group">'+ic('down',12)+ic('grid',14)+'订单接口</div>'+rows.map(r=>bt('row-'+r[0],method(r)+r[1],r[0]===owner(k)?'ap-selected':'')).join('')+'<p class="ap-sub" data-none hidden>没有匹配的接口</p></aside>'
+ }
+ function filter(){
+  const list=Array.from(main.querySelectorAll('[data-action^="row-"]'))
+  if(!list.length)return
+  list.forEach(b=>b.hidden=!b.textContent.toLowerCase().includes(state.search.trim().toLowerCase())&&!b.classList.contains('ap-selected'))
+  main.querySelector('[data-none]').hidden=list.some(b=>!b.hidden)
+ }
+ function editor(k){
+  const a=api(k),d=state.fields[k]
+  const opts=Object.keys(cases).filter(i=>owner(i)===a[0])
+  return tests(k)+'<div class="ap-area">'+tree(k)+'<div class="ap-center">'+
+  '<div class="ap-titlebar ap-wrap"><div class="ap-wrap"><div class="ap-path"><span class="ap-wide">订单接口</span><span class="ap-wide">/</span><h2>'+a[1]+'</h2></div></div>'+actions(k)+'</div>'+
+  '<div class="ap-area ap-stack"><aside class="ap-choices"><h4>用例 <span class="ap-count">'+opts.length+'</span></h4>'+opts.map(i=>bt('case-'+i,'<span class="ap-between"><span class="ap-name" data-case="'+i+'">'+esc(state.fields[i].name||'未命名用例')+'</span><span data-bullet="'+i+'" '+(dirty(i)&&i!==k?'':'hidden')+'>'+dot+'</span></span><span class="ap-sub">2 条断言</span>',i===k?'ap-selected':'')).join('')+'</aside>'+
+  '<article class="ap-editor"><section class="ap-section"><div class="ap-fields">'+field(k,'name','用例名称')+field(k,'tags','标签')+'</div>'+warning+'</section>'+
+  '<section class="ap-section"><div class="ap-between"><h4>本用例请求</h4>'+bt('definition-'+a[0],'打开接口'+ic('arrow',13),'ap-blue ap-sm')+'</div><div class="ap-wrap">'+method(a)+'<span class="ap-code">'+a[3]+'</span><span class="ap-sub">继承接口请求</span></div></section>'+
+  '<section class="ap-section"><div class="ap-between"><h4>断言 <span class="ap-count">2</span></h4><div class="ap-sub">依据接口契约</div></div>'+
+  '<div class="ap-grid ap-sm"><span class="ap-dim">目标</span><span class="ap-dim">运算符</span><span class="ap-dim">期望值</span><span>状态码</span><span>等于</span>'+field(k,'code','期望状态码','ap-raw')+
+  '<span class="ap-code">'+(k==='missing'?'$.error':'$.status')+'</span><span>等于</span>'+field(k,'status','期望状态','ap-raw')+'</div></section>'+
+  '<section class="ap-section"><div class="ap-between"><h4>响应提取 <span class="ap-count">1</span></h4><span class="ap-row ap-sm ap-dim"><span class="ap-code">$.orderId</span>'+ic('right',14)+'orderId</span></div></section>'+
+  '<div class="ap-wrap ap-sm ap-dim" style="padding-top:11px;gap:18px"><span>前置操作　0</span><span>后置操作　0</span></div></article></div></div></div>'
+ }
+ const nodes=['创建订单并提取订单号','根据订单号查询','核对已支付']
+ function canvas(selected,readOnly){
+  return '<aside class="ap-canvas">'+nodes.map((label,i)=>(i?'<div class="ap-wire"></div>':'')+bt('node-'+i,'<span class="ap-sub">'+ic(i===2?'test':'api',13)+'　'+(i===2?'断言':'请求')+'</span><span class="ap-name">'+esc(!readOnly&&i===1?state.fields.wf.name:label)+'</span>',i===selected?'ap-chosen':'')).join('')+'</aside>'
+ }
+ function report(){
+  const o=current()
+  return '<div class="ap-pagebar ap-wrap"><h3>创建订单后查询</h3>'+tag('执行记录')+'</div><div class="ap-area ap-stack">'+
+   '<div class="ap-canvas-wrap ap-wide" style="display:flex">'+canvas(o.step,true)+'</div><div class="ap-pane"><div class="ap-block">'+
+   '<div class="ap-between"><div class="ap-row"><h2>运行结果</h2>'+tag('断言失败','ap-bad')+'</div><span class="ap-sub">共 3 步 · 84 ms</span></div>'+
+   '<div class="ap-wrap ap-sub" style="margin:9px 0 16px">12 月 16 日 14:32:08.216　UTC+8<span>集成环境</span><span>本机</span></div>'+
+   '<div class="ap-outline">'+nodes.map((n,i)=>'<div class="ap-step"><span class="ap-num">0'+(i+1)+'</span><span class="ap-fill">'+bt('expand-'+i,ic(o.step===i?'down':'next',14)+'<b class="ap-name">'+n+'</b>')+'</span><span class="ap-sub">'+[51,33,'—'][i]+(i===2?'':' ms')+'</span>'+(i===0?tag('通过','ap-ok'):i===1?tag('失败','ap-bad'):tag('跳过'))+'</div>'+
+    (i===o.step?'<div class="ap-detail">'+(i===2?'<span class="ap-sub">上一步断言失败，未执行</span>':'<div class="ap-row">'+method(rows[i])+'<span class="ap-code">'+(i?'/orders/ORD-1001':'/orders')+'</span>'+tag(i?'200':'201','ap-ok')+'</div>'+
+    '<div class="ap-wrap"><b>'+rows[i][1]+' / '+(i?'已支付订单':'创建成功')+'</b></div>'+
+    (i?'<div class="ap-wrap ap-sm"><span class="ap-code">$.status</span><span class="ap-dim">期望　<b>PENDING</b></span><span class="ap-alert">实际　<b>PAID</b></span></div>':'<div class="ap-wrap ap-sm">提取订单号　ORD-1001</div>')+
+    '<div class="ap-wrap" style="gap:8px">'+bt('preview-'+i,'查看快照','ap-lined')+bt('edit-'+(i?'read':'create'),'打开用例'+ic('arrow',13),'ap-primary')+(dirty(i?'read':'create')?'<span class="ap-dirty">'+dot+'有草稿</span>':i&&state.saved.read.status!=='PENDING'?'<span class="ap-sub ap-nowrap">定义已更新</span>':'')+'</div>')+'</div>':'')).join('')+'</div></div></div></div>'
+ }
+ function workflow(){
+  const n=current().selected
+  return '<div class="ap-titlebar ap-wrap"><div class="ap-wrap"><h2>创建订单后查询</h2></div><div class="ap-row">'+bt('report','上次运行结果','ap-lined')+actions('wf')+'</div></div><div class="ap-area">'+canvas(n,false)+
+  '<article class="ap-pane"><div class="ap-block"><h3>节点属性</h3><div class="ap-section">'+(n===1?field('wf','name','节点名称'):'<div class="ap-value">'+nodes[n]+'</div>')+warning+'</div>'+
+  '<div class="ap-section">'+(n===2?'<h4>判断条件</h4><div class="ap-value">orderStatus 等于 PAID</div>':'<h4>接口 / 用例</h4><div class="ap-wrap" style="margin-top:9px">'+method(rows[n])+rows[n][1]+' / '+esc(state.fields[n?'read':'create'].name)+bt('edit-'+(n?'read':'create'),'打开用例'+ic('arrow',13),'ap-blue')+'</div>')+'</div></div></article></div>'
+ }
+ function auxiliary(k){
+  const line=(left,right)=>'<div class="ap-wrap"><span class="ap-fill ap-name">'+left+'</span>'+right+'</div>'
+  if(k.startsWith('api-')){
+   const a=api(k.slice(4))
+   return '<div class="ap-area">'+tree(a[0])+'<div class="ap-center"><div class="ap-titlebar ap-wrap"><div class="ap-wrap"><h2>'+a[1]+'</h2></div>'+bt('edit-'+a[0],'打开用例'+ic('arrow',14),'ap-lined')+'</div><div class="ap-block"><div class="ap-value">'+method(a)+a[3]+'</div><div class="ap-section"><h4>请求参数</h4><div class="ap-wrap" style="margin-top:15px">'+(a[3].includes('{')?'orderId　'+tag('路径参数')+'　ORD-1001':'无路径参数')+'</div></div><div class="ap-section"><h4>关联用例</h4>'+Object.keys(cases).filter(id=>owner(id)===a[0]).map(id=>bt('edit-'+id,esc(state.fields[id].name)+ic('arrow',14),'ap-blue')).join('')+'</div></div></div></div>'
+  }
+  let data=''
+  if(k==='suite')data=line('创建订单 / 创建成功',bt('edit-create','打开用例','ap-blue'))+line('查询订单 / 已支付订单',bt('edit-read','打开用例','ap-blue'))+line('订单样本',bt('test-dataset','查看数据集','ap-blue'))
+  if(k==='dataset')data=line('订单号','支付状态')+line('ORD-1001','PAID')+line('ORD-1002','PENDING')
+  if(k==='run')data=line('创建订单后查询　'+tag('失败','ap-bad'),bt('report','查看报告','ap-blue'))
+  if(k==='env')data=line(field(k,'name','基础 URL'),'')+line('变量','值')+line('currency','CNY')+line('region','上海')
+  if(k==='stress')data=line('<div class="ap-fields">'+field(k,'name','计划名称')+field(k,'load','虚拟用户数')+'</div>','')+line('查询订单 / 已支付订单',bt('edit-read','打开用例','ap-blue'))+line('持续时间','30 秒')+line('执行位置','本机')
+  return (group(k)==='test'?tests(k):'')+'<div class="ap-titlebar ap-wrap"><div class="ap-wrap"><h2>'+names[k]+'</h2></div>'+(state.fields[k]?actions(k):'')+'</div><div class="ap-block"><div class="ap-outline">'+data+'</div>'+warning+'</div>'
+ }
+ function render(){
+  dismiss(false);msg.textContent='';chrome()
+  const k=current().key
+  main.innerHTML=cases[k]?editor(k):k==='report'?report():k==='wf'?workflow():auxiliary(k)
+  filter();checkForm()
+ }
+ function checkForm(){
+  const k=current().key
+  if(!state.fields[k])return
+  const b=main.querySelector('[data-action=save]')
+  if(!b)return
+  b.disabled=!dirty(k)||!!state.busy[k]||!valid(k)
+  main.querySelector('[data-dirty-label]').hidden=!dirty(k)
+  main.querySelector('[data-problem]').textContent=valid(k)?'':cases[k]?'请填写用例名称、有效的状态码和期望值':k==='stress'?'请填写计划名称和正整数虚拟用户数':'请填写内容'
+  const name=main.querySelector('[data-case="'+k+'"]')
+  if(name){name.textContent=state.fields[k].name||'未命名用例';main.querySelector('[data-bullet="'+k+'"]').hidden=true}
+ }
+ function popup(kind,content,dialog=false){
+  oldFocus=document.activeElement;pop.hidden=false
+  pop.className=dialog?'ap-mask':''
+  pop.innerHTML='<div class="'+(dialog?'ap-dialog':kind==='drafts'?'ap-float ap-list':'ap-float')+'" role="dialog" aria-label="'+(kind==='history'?'导航历史':kind==='drafts'?'未保存的修改':kind==='discard'?'放弃更改':'用例快照')+'">'+content+'</div>'
+  if(dialog)root.querySelectorAll('header,nav,main,footer').forEach(el=>el.inert=true)
+  pop.querySelector('button')?.focus({preventScroll:true})
+ }
+ function historyMenu(){
+  popup('history','<h4>导航历史</h4>'+state.stack.map((o,i)=>bt('jump-'+i,ic(i===state.index?'check':i<state.index?'left':'right',15)+'<span class="ap-name">'+esc(title(o.key))+'</span>'+(dirty(o.key)?dot:''),i===state.index?'ap-chosen':'')).join(''))
+ }
+ function save(){
+  const savedSession=state,k=current().key
+  if(!valid(k)||state.busy[k]||!dirty(k))return
+  const snapshot={...state.fields[k]}
+  state.busy[k]=true;const b=main.querySelector('[data-action=save]');b.textContent='保存中…';b.disabled=true
+  setTimeout(()=>{
+   savedSession.saved[k]=snapshot;delete savedSession.busy[k]
+   chrome()
+   if(state===savedSession&&current().key===k){
+    main.querySelector('[data-action=save]').textContent='保存'
+    main.querySelectorAll('[data-field]').forEach(el=>el.dataset.dirty=String(el.value!==snapshot[el.dataset.field]))
+    checkForm();notice(dirty(k)?'上次修改已保存，仍有新修改':'已保存')
+   }else if(pop.hidden)notice('已保存 · '+(snapshot.name||'用例'))
+  },520)
+ }
+ root.addEventListener('input',e=>{
+  const el=e.target
+  if(el.hasAttribute('data-search')){state.search=current().search=el.value;filter();return}
+  if(!el.dataset.field)return
+  const k=current().key,prop=el.dataset.field
+  state.fields[k][prop]=el.value;el.dataset.dirty=String(el.value!==state.saved[k][prop])
+  checkForm();chrome()
+ })
+ root.addEventListener('click',e=>{
+  if(e.target===pop){dismiss();return}
+  const button=e.target.closest('button[data-action]')
+  if(!button)return
+  const op=button.dataset.action,[type,id]=op.split('-'),k=current().key
+  if(!pop.hidden)dismiss()
+  if(op==='prev')move(state.index-1)
+  else if(op==='next')move(state.index+1)
+  else if(op==='history')historyMenu()
+  else if(type==='jump')move(+id)
+  else if(type==='project'&&+id!==project){project=+id;state=sessions[project];land()}
+  else if(op==='drafts')popup('drafts','<h4>未保存项</h4>'+changed().map(i=>'<div class="ap-row">'+bt('draft-'+i,dot+'<span class="ap-name">'+esc(title(i))+'</span>')+bt('forget-'+i,'放弃更改','ap-alert','放弃对'+title(i)+'的修改',!!state.busy[i])+'</div>').join(''))
+  else if(type==='draft')go(id);else if(type==='forget'&&!state.busy[id]&&dirty(id))popup('discard','<h3>放弃未保存的修改？</h3><p>'+esc(title(id))+'</p><div class="ap-wrap">'+bt('dismiss','取消','ap-lined')+bt('discard-'+id,'放弃更改','ap-warning')+'</div>',true);else if(type==='discard'&&!state.busy[id]){state.fields[id]={...state.saved[id]};render()}
+  else if(type==='module')go(id==='test'?state.last:id==='api'?'api-'+owner(state.last):id)
+  else if(type==='test')go(id==='cases'?state.last:id)
+  else if(type==='row')go(k.startsWith('api-')?'api-'+id:id)
+  else if(type==='case')go(id)
+  else if(type==='edit')go(id)
+  else if(type==='definition')go('api-'+id)
+  else if(op==='report')go('report')
+  else if(type==='node'||type==='expand'){const o=current();if(k==='report')o.step=type==='expand'&&o.step===+id?-1:+id;else o.selected=+id;render()}
+  else if(op==='save')save()
+  else if(type==='preview'){
+   const query=id==='1'
+   popup('snapshot','<div class="ap-between"><h3>运行时用例</h3>'+tag('只读')+'</div><p>'+(query?'查询订单 / 已支付订单':'创建订单 / 创建成功')+'</p><div class="ap-outline"><div class="ap-wrap">状态码<span class="ap-fill"></span>'+(query?'200':'201')+'</div><div class="ap-wrap">$.status 期望值<span class="ap-fill"></span>'+(query?'PENDING':'CREATED')+'</div><div class="ap-wrap">实际值<span class="ap-fill"></span>'+tag(query?'PAID':'CREATED',query?'ap-bad':'ap-ok')+'</div></div><div class="ap-wrap">'+bt('dismiss','关闭','ap-lined')+bt('edit-'+(query?'read':'create'),'打开用例','ap-primary')+'</div>',true)
+  }
+ })
+ root.addEventListener('keydown',e=>{
+  if(!pop.hidden){if(e.key==='Escape'){e.preventDefault();dismiss()}return}
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();move(state.index+(e.key==='ArrowLeft'?-1:1))}
+ })
+ root.addEventListener('mousedown',e=>{if([3,4].includes(e.button)&&pop.hidden){e.preventDefault();move(state.index+(e.button===3?-1:1))}})
+ render()
+})()
+</script>
+</body>
+</html>

@@ -4,6 +4,8 @@
 
 三批的入口迁移、现有执行路径和逐项验收见[实施计划](f8-project-workbench-parity-plan.md)。
 
+2026-12-16 补充的[工作台导航与未保存项定稿](superpowers/specs/2026-12-16-workbench-navigation-design.md)统一了跨资源导航。后续通过顶栏后退、前进和历史下拉恢复通知、计划、报告等来源位置。
+
 ## 确认样板
 
 - [本地与在线「测试」视觉定稿](design/f8-frontend/project-workbench-parity/testing-review-2026-11-19/README.md)。六图覆盖双端单接口用例、数据集选中与空态、套件及在线压测计划。两端共同采用新布局。

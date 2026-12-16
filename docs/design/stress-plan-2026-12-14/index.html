@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>压测计划 · 交互样板 01</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf1f7;color:#1e2b43;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}header,footer,nav,main{display:flex;align-items:center;gap:8px}body{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto}header,footer{background:white;padding:10px 20px;border:solid #d8dfeb;border-width:0 0 1px;justify-content:space-between;flex-wrap:wrap}nav{flex-wrap:wrap;gap:3px}strong{font-size:16px}a{color:#394d78;text-decoration:none;padding:6px 10px;border-radius:6px}a:hover{background:#f4f6fa}a[aria-current=page]{color:#3145ee;background:#eef1ff;font-weight:600}main{justify-content:center;overflow:auto;position:relative}figure{margin:0;position:relative;flex:none}img{display:block;width:100%;height:100%;box-shadow:0 4px 18px #27447314}figure a{position:absolute;padding:0;display:block;cursor:pointer}figure a:hover,figure a:focus-visible{outline:2px solid #4058f0;background:#496af509}footer{font-size:13px;color:#40506e;border-width:1px 0 0}footer span{color:#647493}#orig{border:1px solid #d7dfeb}body:has(main:fullscreen) main{background:#e8edf6}@media(max-width:840px){header,footer{padding:6px 12px}nav a{padding:4px;font-size:12px}footer span{display:none}}
+</style></head>
+<body><header><strong>压测计划 · 样板 01</strong><nav aria-label="样板选择"><a href="#1">计划总览</a><a href="#2">场景编辑</a><a href="#3">试跑范围</a><a href="#4">运行预览</a><a href="#5">展开报告</a><a href="#6">单目标状态</a></nav><a id="orig" href="01-plan.png" target="_blank" rel="noopener">查看原图 ↗</a></header>
+<main><figure><img src="01-plan.png" alt="计划总览"></figure></main>
+<footer><div id="note" aria-live="polite"></div><span>← → 翻页　Esc 返回总览</span></footer>
+<script>
+const pages=[["01-plan.png","计划总览","首个场景和后续场景用同一套操作。点「支付」编辑曲线，点「试跑」选择范围，点「运行预览」核对正式负载。"],["02-scene.png","场景编辑","负载作用于整条工作流。支付从 10 VU 起步，10 分钟升至 200 VU，再保持 5 分钟。应用只更新计划草稿。"],["03-trial.png","试跑范围","仅勾选商品查询和创建订单，各执行一次。未勾选的场景不参与试跑，也不计入试跑结论。"],["04-preview.png","运行预览","三个并发型场景同时达到 720 VU。另一个场景每秒启动 100 次迭代，实际请求速率取决于工作流执行路径。"],["05-report.png","展开报告","展开后比较计划负载和实际负载。迭代数与 HTTP 请求数分开显示，返回计划时保留编辑位置和草稿。"],["06-one-target.png","单目标状态","只有一个可用目标时保留添加入口。点问号查看原因，可前往新建用例或工作流，返回后继续配置。"]];
+const links=[
+[[459,493,1080,48,2,'编辑支付场景'],[1295,878,122,57,3,'选择试跑范围'],[1420,878,143,57,4,'核对本次运行'],[536,184,83,54,5,'查看报告'],[111,285,304,47,6,'查看单目标状态'],[106,424,303,56,5,'查看报告']],
+[[0,55,895,937,1,'返回计划'],[1510,65,66,56,1,'关闭'],[1315,915,246,68,1,'回到总览']],
+[[1122,199,70,62,1,'关闭'],[862,770,127,72,1,'取消']],
+[[1186,197,66,67,1,'关闭'],[981,765,130,77,1,'取消'],[1112,765,130,77,5,'预览示例报告']],
+[[106,127,159,55,1,'返回计划']],
+[]];
+const main=document.querySelector('main'),fig=document.querySelector('figure'),img=document.querySelector('img'),nav=document.querySelectorAll('nav a');
+let i=0;
+function fit(){const w=img.naturalWidth||1586,h=img.naturalHeight||992;const s=Math.min((main.clientWidth-16)/w,(main.clientHeight-16)/h,1);fig.style.width=w*s+'px';fig.style.height=h*s+'px'}
+function update(){
+ i=Math.max(0,Math.min(pages.length-1,Math.floor(+location.hash.slice(1)||1)-1));
+ nav.forEach((a,n)=>n===i?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+ const [src,title,info]=pages[i];img.src=src;img.alt=title;document.getElementById('orig').href=src;document.getElementById('note').textContent=info;
+ fig.querySelectorAll('a').forEach(a=>a.remove());
+ links[i].forEach(([x,y,w,h,id,label])=>{const a=document.createElement('a');a.href='#'+id;a.title=label;a.setAttribute('aria-label',label);a.style.cssText='left:'+x/15.86+'%;top:'+y/9.92+'%;width:'+w/15.86+'%;height:'+h/9.92+'%';fig.append(a)});fit()
+}
+img.onload=fit;window.onresize=fit;window.onhashchange=update;window.onkeydown=e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;if(e.key==='ArrowRight')location.hash=(i+1)%pages.length+1;if(e.key==='ArrowLeft')location.hash=(i+pages.length-1)%pages.length+1;if(e.key==='Escape')location.hash=1};update();
+</script></body></html>
