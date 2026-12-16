@@ -109,7 +109,7 @@ describe("online project credential routing", () => {
   });
 });
 
-async function setup() {
+async function setup(configure?: (workspace: ReturnType<typeof makeWorkspace>) => void) {
   const temp = await makeTempRoot("apicc-execution-credentials-");
   const networkTemp = await makeTempRoot("apicc-network-private-");
   const workspace = makeWorkspace();
@@ -119,6 +119,7 @@ async function setup() {
   target.contract.request.auth = { kind: "bearer", token: { ...SECRET_REF } };
   project.environments![0]!.baseUrls[IDS.collectionOne] = baseUrl;
   project.collections[0]!.apis[0]!.contract.request.auth = { kind: "none" };
+  configure?.(workspace);
   await persistWorkspace(temp.path, workspace);
 
   const session = createSession();
@@ -1078,34 +1079,42 @@ describe("desktop execution credential wiring", () => {
     await temp.dispose();
   });
 
-  it("strict workflow missing references suppress credentials for otherwise valid request nodes", async () => {
-    received.length = 0;
-    const { session, secretStore, temp, networkPrivateRoot } = await setup();
-    const workflowLocator = {
-      workspaceId: IDS.workspace,
-      groupId: IDS.groupOne,
-      projectId: IDS.projectOne,
-      workflowId: IDS.workflow,
-    };
-    const current = session.locateWorkflow(workflowLocator)!.workflow;
-    await session.saveWorkflow(workflowLocator, {
-      ...current,
-      nodes: [
-        { id: IDS.workflowNode, kind: "request", apiId: IDS.deepApi, caseId: IDS.sharedCase },
-        { id: "missing-request", kind: "request", apiId: "missing-api", caseId: "missing-case" },
-      ],
-      edges: [{ id: "next", from: IDS.workflowNode, to: "missing-request" }],
-    });
-    await session.setWorkflowStatus(workflowLocator, "published");
-    const ipc = createIpcDeps({
-      session,
-      pickDirectory: async () => temp.path,
-      saveFile: async () => "",
-      credentials: { secretStore: secretStore.store, networkPrivateRoot },
-    });
-    await expect(ipc.handle("wf:run", {}, { locator: workflowLocator })).rejects.toThrow(/request-reference|不存在/);
-    expect(received).toHaveLength(0);
-    expect(secretStore.calls).toHaveLength(0);
-    await temp.dispose();
-  });
+  it.each(["draft", "published"] as const)(
+    "rejects missing references before credential access for a %s workflow",
+    async (status) => {
+      received.length = 0;
+      // A previously published file can have stale references after an external edit.
+      const { session, secretStore, temp, networkPrivateRoot } = await setup(workspace => {
+        const flow = projectOne(workspace).workflows[0]!;
+        flow.status = status;
+        flow.nodes = [
+          { id: IDS.workflowNode, kind: "request", apiId: IDS.deepApi, caseId: IDS.sharedCase },
+          { id: "missing-request", kind: "request", apiId: "missing-api", caseId: "missing-case" },
+        ];
+        flow.edges = [{ id: "next", from: IDS.workflowNode, to: "missing-request" }];
+      });
+      try {
+        const locator = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne, workflowId: IDS.workflow };
+        const ipc = createIpcDeps({
+          session,
+          pickDirectory: async () => temp.path,
+          saveFile: async () => "",
+          credentials: { secretStore: secretStore.store, networkPrivateRoot },
+        });
+        if (status === "draft") {
+          const rejected = await ipc.handle("wf:set-status", {}, locator, "published");
+          expect(rejected.workflow.status).toBe("draft");
+          expect(rejected.errors).toContainEqual(expect.stringMatching(/missing-request.*不存在/));
+        }
+        expect(session.locateWorkflow(locator)!.workflow.status).toBe(status);
+        const expected = status === "draft" ? /草稿/ : /request-reference.*missing-api\/missing-case/;
+        await expect(ipc.handle("wf:run", {}, { locator })).rejects.toThrow(expected);
+        expect(received).toHaveLength(0);
+        expect(secretStore.calls).toHaveLength(0);
+        expect(listRuns(workspaceRunsDir(temp.path))).toEqual([]);
+      } finally {
+        await temp.dispose();
+      }
+    },
+  );
 });

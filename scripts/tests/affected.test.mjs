@@ -60,6 +60,48 @@ test('CI133: quick verification runs the desktop consumers of preflight, report 
   }
 });
 
+test('CI141: keep workflow publication, disk recovery and saved stress plan references in a crowded Quick', () => {
+  const credentials = desktop + '/tests/main/execution-credentials.test.ts';
+  const refresh = desktop + '/tests/renderer/stores/diskRefresh.test.ts';
+  const scenarios = 'server/src/test/java/com/autumnharvestc/server/execution/StressScenarioAdmissionTest.java';
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f) && f !== credentials).slice(0, 42);
+  const changes = [
+    'packages/core/src/workflow/validate.ts',
+    desktop + '/src/renderer/src/stores/workflowDesign.ts',
+    'server/src/main/java/com/autumnharvestc/server/access/WorkflowWriteGuard.java',
+    ...crowd,
+  ];
+  const p = analyze(changes, {quick:true});
+  for (const file of [credentials, refresh, scenarios]) {
+    assert.ok(p.tests[file], file);
+    assert.ok(commands(p).some(cmd => cmd.includes(file === scenarios ? 'StressScenarioAdmissionTest' : file)), file);
+  }
+  assert.equal(Object.keys(p.tests).length, 16);
+  assert.ok(Object.keys(p.pending).length);
+
+  // The previous batch filled all 16 slots by hand. Surface the displaced checks separately.
+  const extra = crowd.slice(0, 16);
+  const forced = analyze(changes, { quick:true, extra });
+  assert.deepEqual(Object.keys(forced.tests).sort(), [...extra].sort());
+  for (const file of [credentials, refresh, scenarios]) {
+    assert.ok(forced.pending[file], file);
+    assert.ok(forced.deferredPriorities?.includes(file), file);
+  }
+  assert.ok(!forced.deferredPriorities.includes(crowd[16]));
+});
+
+test('CI141: read GitHub Actions txt job logs from an extracted archive', t => {
+  const dir = sandbox(t);
+  const head = 'a'.repeat(40);
+  writeFileSync(join(dir, '4_服务端测试.txt'), [
+    '[command]git log -1 --format=%H', head,
+    '[ERROR] Tests run: 7, Failures: 1 <<< FAILURE! -- in com.autumnharvestc.server.execution.StressScenarioAdmissionTest',
+  ].join('\n'));
+  const observed = evidence(dir, files);
+  assert.deepEqual(observed.heads, [head]);
+  assert.deepEqual(observed.failures, ['server/src/test/java/com/autumnharvestc/server/execution/StressScenarioAdmissionTest.java']);
+});
+
 test('CI139: a crowded Quick still exercises both response hosts when the shared console changes', () => {
   const component = desktop + '/src/renderer/src/components/';
   const workspace = desktop + '/tests/renderer/components/onlineWorkspace.test.ts';

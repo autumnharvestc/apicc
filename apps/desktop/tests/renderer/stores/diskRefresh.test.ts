@@ -167,16 +167,24 @@ describe("draft recovery after explicit disk refresh", () => {
     expect(design.content).toBe("competing disk document");
   });
 
-  it("blocks a dependent workflow draft on repeat refresh and keeps its captured run on restore", async () => {
+  it("blocks a draft across repeated refreshes and keeps the old run only in history after restore", async () => {
     const before = makeWorkspace();
     const flow = projectOne(before).workflows[0]!;
+    flow.status = "published";
     const workflowLocator = { ...project, workflowId: flow.id };
     const wfSave = vi.fn(async (_loc, draft) => draft);
-    const workflow = useWorkflowDesignStore({ wfGet: async () => ({ workflow: flow, locator: workflowLocator }), wfSave } as unknown as ApiccApi, localContext);
+    const workflow = useWorkflowDesignStore({
+      wfGet: async () => ({ workflow: flow, locator: workflowLocator }),
+      wfSave,
+      wfRun: async ({ invocationId }: { invocationId: string }) => ({
+        invocationId, workflowId: flow.id, workflowName: flow.name, verdict: "passed", nodeResults: [],
+      }),
+    } as unknown as ApiccApi, localContext);
     await workflow.load(root, workflowLocator);
+    const previousRun = await workflow.run();
+    expect(previousRun).toMatchObject({ workflowName: flow.name, verdict: "passed" });
+    expect(workflow.runResult).toEqual(previousRun);
     workflow.update({ ...copy(flow), name: "workflow draft" });
-    const previousRun = { invocationId: "previous" } as NonNullable<typeof workflow.runResult>;
-    workflow.runResult = previousRun;
     const after = copy(before);
     projectOne(after).workflows[0]!.name = "disk workflow";
     workflow.reconcileDiskRefresh(receipt(before, after));
@@ -186,7 +194,10 @@ describe("draft recovery after explicit disk refresh", () => {
     expect(workflow.workflow?.name).toBe("workflow draft");
     workflow.diskConflict!.restore!();
     expect(workflow.workflow?.name).toBe("disk workflow");
-    expect(workflow.runResult).toEqual(previousRun);
+    expect(workflow.runResult).toBeNull();
+    expect(workflow.diskConflict).toBeNull();
+    expect(workflow.dirty).toBe(false);
+    expect(workflow.runHistory).toMatchObject([{ locator: workflowLocator, root, result: previousRun }]);
   });
 
   it("reissues a late workflow read after refresh and confirms status without replacing edits made during the request", async () => {

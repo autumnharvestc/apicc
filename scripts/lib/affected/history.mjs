@@ -33,7 +33,7 @@ export function evidence(path, files) {
     }
   }
   const entries = statSync(path).isDirectory()
-    ? readdirSync(path, {withFileTypes:true}).filter(e => e.isFile() && /\.(log|json)$/i.test(e.name)).map(e => join(path,e.name))
+    ? readdirSync(path, {withFileTypes:true}).filter(e => e.isFile() && /\.(log|txt|json)$/i.test(e.name)).map(e => join(path,e.name))
     : [path];
   for (const entry of entries) {
     const data = readFileSync(entry,'utf8').replace(/^\uFEFF/, '');

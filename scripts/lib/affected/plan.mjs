@@ -124,6 +124,7 @@ export function plan({root, files, changes, extra = [], history = {}, partial = 
   for (const file of extra) add(file, '手工补充');
   const selected = Object.keys(tests).sort();
   const pending = {};
+  const deferredPriorities = [];
   if (exceedsLimit(selected)) {
     if (!quick) blocked.push('超过定向上限（40 个文件或 12 个 Java 类），可用 -Quick 检查优先项');
     else {
@@ -145,6 +146,7 @@ export function plan({root, files, changes, extra = [], history = {}, partial = 
         return 1 + reason.split(' → ').length;
       }));
       for (const file of deferredTests(selected.sort((a,b) => rank(a) - rank(b)))) {
+        if (reserved.has(file)) deferredPriorities.push(file);
         pending[file] = tests[file];
         delete tests[file];
       }
@@ -158,7 +160,7 @@ export function plan({root, files, changes, extra = [], history = {}, partial = 
       blocked.push('基础设施变更需单独评估 ' + file);
     }
   }
-  return { changes, modules: [...modules].sort(), tests, skipped, pending, gaps, blocked };
+  return { changes, modules: [...modules].sort(), tests, skipped, pending, deferredPriorities, gaps, blocked };
 }
 
 export function jobs(p) {

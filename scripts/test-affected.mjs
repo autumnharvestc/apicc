@@ -112,6 +112,7 @@ function main() {
   }
   for (const step of checks) log('  $', step.tool, ...step.args);
   for (const file of Object.keys(p.pending)) log('  待验证', file);
+  for (const file of p.deferredPriorities) log('快速核查未覆盖优先项', file);
   for (const gap of p.gaps) log('覆盖缺口', gap);
   for (const message of p.blocked) log('停止', message);
   const print = () => { if (options.json) console.log(JSON.stringify(report)); };

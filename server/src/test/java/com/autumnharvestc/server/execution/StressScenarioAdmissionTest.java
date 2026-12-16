@@ -3,6 +3,7 @@ package com.autumnharvestc.server.execution;
 import com.autumnharvestc.server.execution.jobs.JobDtos;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.web.servlet.ResultActions;
 import java.util.List;
 import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -74,21 +75,45 @@ class StressScenarioAdmissionTest extends StressJobsFixture {
         }
     }
 
+    private ObjectNode projectWithPlan(ObjectNode plan) {
+        return json.valueToTree(Map.of("id", UUID, "name", "下单", "globals", Map.of(),
+            "collectionOrder", List.of(), "modelOrder", List.of(), "componentOrder", List.of(),
+            "stressPlans", List.of(Map.of("formatVersion", 1, "id", "checkout", "name", "下单", "updatedAt", 0, "plan", plan))));
+    }
+
+    private ResultActions savePlanProject(F f, ObjectNode project) throws Exception {
+        return member(f, put(f.url()+"/assets"), Map.of("format", "contract-files-v1", "contractProjectId", UUID,
+            "expectedVersion", "1", "changes", List.of(Map.of("path", "project.yaml", "content", json.writeValueAsString(project))),
+            "deletes", List.of()));
+    }
+
+    @Test void rejectsUnresolvedWorkflowInSecondaryScenarioWithoutChangingTheProject() throws Exception {
+        var f = configured();
+        var project = projectWithPlan((ObjectNode) request(f, 2, false).at("/target/plan"));
+        var before = body(member(f, get(f.url()+"/assets"), null).andExpect(status().isOk()));
+        savePlanProject(f, project).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_workflow"));
+        var after = body(member(f, get(f.url()+"/assets"), null).andExpect(status().isOk()));
+        assertThat(after.path("manifestHash")).isEqualTo(before.path("manifestHash"));
+        assertThat(after.path("version").asText()).isEqualTo("1");
+    }
+
     @Test void preservesIndependentPlanFromProjectSaveThroughClaimAndReservesItsFullCapacity() throws Exception {
         var f = configured();
         var s = request(f, 2, false);
         var plan = (ObjectNode) s.at("/target/plan");
         plan.putObject("stopPolicy").put("windowSeconds", 1).put("consecutiveWindows", 1)
             .put("minSamples", 1).put("maxDropRate", 0.2);
-        String file = json.writeValueAsString(Map.of("id", UUID, "name", "下单", "globals", Map.of(),
-            "collectionOrder", List.of(), "modelOrder", List.of(), "componentOrder", List.of(),
-            "stressPlans", List.of(Map.of("formatVersion", 1, "id", "checkout", "name", "下单", "updatedAt", 0, "plan", plan))));
-        member(f, put(f.url()+"/assets"), Map.of("format", "contract-files-v1", "contractProjectId", UUID,
-            "expectedVersion", "1", "changes", List.of(Map.of("path", "project.yaml", "content", file)), "deletes", List.of()))
-            .andExpect(status().isOk());
+        var project = projectWithPlan(plan);
+        var flow = project.putArray("workflows").addObject();
+        flow.put("id", "flow-1").put("name", "等待订单确认").put("executionVersion", 2).put("status", "enabled");
+        flow.putArray("nodes").addObject().put("id", "wait").put("kind", "delay").put("delayMs", 20);
+        flow.putArray("edges");
+        savePlanProject(f, project).andExpect(status().isOk());
         var saved = body(member(f, get(f.url()+"/assets"), null).andExpect(status().isOk()));
-        var restored = json.readTree(saved.at("/files/0/content").asText()).at("/stressPlans/0/plan");
+        var storedProject = json.readTree(saved.at("/files/0/content").asText());
+        var restored = storedProject.at("/stressPlans/0/plan");
         assertThat(restored).isEqualTo(plan);
+        assertThat(restored.at("/scenarios/1/target/workflowId")).isEqualTo(storedProject.at("/workflows/0/id"));
         var snapshot = body(member(f, post(f.url()+"/execution-snapshots"), Map.of("expectedVersion", "2"))
             .andExpect(status().isCreated()));
         s.set("snapshotId", snapshot.get("snapshotId"));
