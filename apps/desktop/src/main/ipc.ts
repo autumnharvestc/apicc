@@ -120,6 +120,7 @@ export interface IpcDepsOptions {
    * 清单）。运行频道（debug/集合/工作流）与 plugins:list、import:preview 探测共用其 registry。
    */
   plugins?: PluginsRuntimeOptions;
+  openPluginsHome?:()=>Promise<void>;
   credentials?: DesktopCredentialHostOptions;
   /** Lazy factory prevents unrelated IPC/debug tests from reading or creating app-data history. */
   debugHistory?: () => ReturnType<typeof createDesktopDebugHistoryStore>;
@@ -1272,6 +1273,8 @@ export function createIpcDeps(options: IpcDepsOptions) {
         return credentials.oauthAuthorizationCancel(requireOwner(owner), (a[0] as { sessionId: string }).sessionId) ?? null satisfies IpcResultMap[typeof IpcChannel.OAuthAuthorizeCancel];
       case IpcChannel.NetworkProfilesGet:
         return await credentials.networkProfilesGet(a[0] as ProjectLocator) satisfies IpcResultMap[typeof IpcChannel.NetworkProfilesGet];
+      case IpcChannel.NetworkProfilesCheck:
+        return await credentials.networkProfilesCheck(a[0] as NetworkProfilesSaveInput & {environmentId?:string}) satisfies IpcResultMap[typeof IpcChannel.NetworkProfilesCheck];
       case IpcChannel.NetworkProfilesSave:
         return await credentials.networkProfilesSave(a[0] as NetworkProfilesSaveInput) satisfies IpcResultMap[typeof IpcChannel.NetworkProfilesSave];
       case IpcChannel.NetworkSecretImport: {
@@ -1404,6 +1407,9 @@ export function createIpcDeps(options: IpcDepsOptions) {
       // 装载用户级清单（homeDir 注入 / loadPlugins:false 关闭通道），返回混合 loaded/failed
       // 清单 + registry 导入器枚举。出口经 structuredClone 快照化（DataCloneError 防御 +
       // memoized 状态不被渲染层改动污染）。
+      case IpcChannel.OpenPluginsHome:
+        if(!options.openPluginsHome)throw new Error("plugin-home-unavailable");
+        return options.openPluginsHome();
       case IpcChannel.PluginsList:
         return structuredClone(await pluginsRuntime.summary()) satisfies PluginsListResult;
       default:

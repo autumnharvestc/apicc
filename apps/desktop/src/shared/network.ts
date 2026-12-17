@@ -21,6 +21,7 @@ export const NetworkProfilesResultSchema = z.object({
   revision: z.string().min(1),
   configuration: NetworkConfigurationSchema,
   environments: z.array(z.object({ id: z.string().min(1), name: z.string().min(1) }).strict()),
+  syncReferences: z.array(z.object({ profileId:z.string(), name:z.string() }).strict()).optional(),
   secretStatuses: z.array(z.object({ ref: SecretRefSchema, status: SecretStatusSchema }).strict()),
 }).strict();
 export const NetworkProfilesSaveResultSchema = z.object({ revision: z.string().min(1) }).strict();

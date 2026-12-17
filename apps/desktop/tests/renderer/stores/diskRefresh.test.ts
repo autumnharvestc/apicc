@@ -108,7 +108,7 @@ describe("draft recovery after explicit disk refresh", () => {
     const feedback = (): SaveFeedback => ({ pending: false, saved: false, error: null });
     const globals = { ...projectOne(before).globals, variables: projectOne(before).variables };
     const key = projectSessionKey(root, project);
-    drafts.set(key, { root, locator: project, globals, latestGlobals: globals, queryRows: [], headerRows: [], variableRows: [],
+    drafts.set(key, { root, locator: project, globals, latestGlobals: globals, queryRows: [], headerRows: [], cookieRows:[],bodyRows:[],variableRows: [],
       variableFeedback: feedback(), parameterFeedback: feedback(), environments: new Map([[childId, {
         name: "child", baseUrls: {}, confirmedBaseUrls: {}, confirmedVariables: { editable: "original" },
         rows: [{ id: "draft-row", key: "editable", value: "unsaved" }], feedback: feedback(),

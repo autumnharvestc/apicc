@@ -84,7 +84,7 @@ async function mountEnvPanel(props: Record<string, unknown> = {}) {
   const { i18n } = createI18nInstance();
   const wrapper = mount(EnvPanel, {
     attachTo: document.body,
-    props: { envs, workspace, projectLocator: projectNode.locator, reportError: () => {}, ...props },
+    props: { envs, workspace, privateApi:api, projectLocator: projectNode.locator, reportError: () => {}, ...props },
     global: { plugins: [i18n] },
   });
   await flushPromises();
@@ -376,13 +376,24 @@ describe("EnvPanel", () => {
     expect(wrapper.get('[data-testid="env-save-status"]').text()).toBe("无待保存更改");
     await name.setValue(" region ");
     await value.setValue("east");
+    await wrapper.get(".mask-key").trigger("click");
+    expect(value.attributes("type")).toBe("password");
     await wrapper.get('[data-testid="env-tab-globals-params"]').trigger("click");
+    for(const section of ["cookie","body"]){
+      await wrapper.get('[data-testid=env-global-'+section+'-add]').trigger('click');
+      await wrapper.get('[data-testid=env-global-'+section+'-key]').setValue(" qa ");
+      await wrapper.get('[data-testid=env-global-'+section+'-value]').setValue("sample-"+section);
+    }
     await wrapper.get('[data-testid="env-global-query-add"]').trigger("click");
     await wrapper.get('[data-testid="env-global-query-key"]').setValue(" q ");
     await wrapper.get('[data-testid="env-global-query-value"]').setValue(" search ");
     await wrapper.get('input[data-testid="env-global-query-enabled"]').setValue(false);
     await wrapper.get('[data-testid="env-global-params-save"]').trigger("click");
     await vi.waitFor(() => expect(wrapper.get('[data-testid="env-global-params-saved"]').text()).toBe("已保存"));
+    const data=await api.globalsGet(projectLocator);
+    expect(wrapper.get('[data-testid=env-global-cookie-value]').attributes("type")).toBe("password");
+    expect(data.cookies).toContainEqual({key:"qa",value:"sample-cookie",enabled:true});
+    expect(data.body).toContainEqual({key:"qa",value:"sample-body",enabled:true});
     expect((await api.globalsGet(projectLocator)).query).toEqual([{ key: "q", value: " search ", enabled: false }]);
 
     await wrapper.get('[data-testid="env-tab-globals-vars"]').trigger("click");
@@ -606,4 +617,23 @@ it("B1 protects duplicate normalized names and allows correction", async () => {
   expect(wrapper.findAll('[data-testid=env-global-var-key][aria-invalid=true]')).toHaveLength(2);
   await wrapper.findAll('[data-testid=env-global-var-key]')[1].setValue('region2');
   expect(wrapper.get('[data-testid=env-global-vars-save]').attributes('disabled')).toBeUndefined();
+});
+
+it("writes a private credential outside project variables, and restricts online use to local-only references",async()=>{
+  const {wrapper,api,projectLocator}=await mountEnvPanel();
+  const before=await api.globalsGet(projectLocator);
+  const put=vi.spyOn(api,"credentialPut");
+  await wrapper.get("[data-testid=env-private]").trigger("click");
+  await wrapper.get("[data-testid=env-private-id]").setValue("qa-local");
+  await wrapper.get("[data-testid=env-private-open]").trigger("click");
+  await flushPromises();
+  await wrapper.get("[data-testid=credential-value]").setValue("synthetic-test");
+  await wrapper.get("[data-testid=credential-save]").trigger("click");
+  await flushPromises();
+  expect(put).toHaveBeenCalledOnce();
+  expect(await api.globalsGet(projectLocator)).toEqual(before);
+  await wrapper.setProps({privateIds:["explicit-local"]});
+  expect(wrapper.find("[data-testid=credential-value]").exists()).toBe(false);
+  expect(wrapper.get("[data-testid=env-private-id]").text()).toContain("explicit-local");
+  expect(wrapper.find("[data-testid=env-private-id] option[value=qa-local]").exists()).toBe(false);
 });

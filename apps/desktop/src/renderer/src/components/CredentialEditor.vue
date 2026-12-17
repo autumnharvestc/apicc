@@ -9,7 +9,8 @@ import type { ProjectLocator } from "../../../shared/locations.js";
 const props = withDefaults(defineProps<{
   api: ApiccApi;
   locator: ProjectLocator;
-  auth: ApiRequest["auth"];
+  auth?: ApiRequest["auth"];
+  localReference?: SecretRef;
   contextKey?: string;
   managedState?: "managed" | "unmanaged" | "unknown";
   readOnly?: boolean;
@@ -31,7 +32,9 @@ let statusEpoch = 0;
 const credentialDisabled = computed(() => props.readOnly || saving.value || props.managedState === "managed" || props.managedState === "unknown");
 
 const refValue = computed<SecretRef | null>(() => {
+  if(props.localReference)return props.localReference;
   const auth = props.auth;
+  if(!auth)return null;
   if (auth.kind === "bearer") return auth.token;
   if (auth.kind === "basic") return auth.password;
   if (auth.kind === "apikey") return auth.value;
@@ -126,6 +129,7 @@ async function saveCredential() {
 async function removeCredential() {
   const context = captureContext();
   if (!context.ref || credentialDisabled.value) return;
+  if(props.localReference&&!window.confirm(t("quality.removeSecret",{name:context.ref.id})))return;
   saving.value = true;
   error.value = "";
   mutationFeedback.value = "";

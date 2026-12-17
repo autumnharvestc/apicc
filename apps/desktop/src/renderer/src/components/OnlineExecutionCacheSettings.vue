@@ -40,8 +40,10 @@ function hydrate() {
   for (const field of fields) draft[field.key] = String(props.execution.cachePreferences[field.key]);
   saved.value = false; failure.value = "";
 }
-watch(() => props.open, open => { if (open) hydrate(); });
-watch(() => props.execution.cachePreferences, hydrate, { flush: "sync" });
+watch(() => props.open, open => { if (open && !dirty.value) hydrate(); });
+watch(() => props.execution.cachePreferences, (_next, previous) => {
+  if(fields.every(field=>draft[field.key]===String(previous[field.key])))hydrate();
+}, { flush: "sync" });
 function edit(key: Field, event: Event) { draft[key] = (event.target as HTMLInputElement).value; saved.value = false; failure.value = ""; }
 function save() {
   saved.value = false; failure.value = "";
@@ -58,6 +60,9 @@ function save() {
   <section class="execution-cache-settings" data-testid="execution-cache-settings" aria-labelledby="execution-cache-title">
     <header class="cache-head">
       <h3 id="execution-cache-title">{{ t('executionCacheSettings.title') }}</h3>
+      <div class="cache-lead" data-testid="cache-effective">{{t("quality.device")}} ·
+        <span v-for="field in fields" :key="field.key"> {{execution.cachePreferences[field.key]}} {{t("executionCacheSettings."+field.unit)}} </span>
+      </div>
       <p class="cache-lead">{{ t('executionCacheSettings.localOnly') }}</p>
     </header>
     <p v-if="execution.cachePreferenceDiagnostic && execution.cachePreferenceDiagnostic !== failure" class="notice notice-warn" role="alert" data-testid="execution-cache-diagnostic">{{ errorText(execution.cachePreferenceDiagnostic) }}</p>
@@ -76,7 +81,8 @@ function save() {
       </fieldset>
       <p v-if="dirty && !parsed.success" class="error" role="alert" data-testid="execution-cache-invalid">{{ t('executionCacheSettings.invalid') }}</p>
       <div class="save-row">
-        <button type="submit" class="save-button" data-testid="execution-cache-save" :disabled="!parsed.success">{{ t('executionCacheSettings.save') }}</button>
+        <button v-if="dirty" type="button" data-testid="execution-cache-cancel" @click="hydrate">{{t("quality.cancel")}}</button>
+        <button type="submit" class="save-button" data-testid="execution-cache-save" :disabled="!parsed.success">{{ t("quality.save") }}</button>
         <span v-if="dirty" class="unsaved">{{ t('executionCacheSettings.unsaved') }}</span>
       </div>
       <p v-if="failure" role="alert" class="error" data-testid="execution-cache-error">{{ errorText(failure) }}</p>

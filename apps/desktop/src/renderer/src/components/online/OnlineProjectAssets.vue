@@ -48,7 +48,8 @@ import OnlineHistoryRepair from "./OnlineHistoryRepair.vue";
 import { locateOnlineApi } from "../../stores/online.js";
 import { collaborationTime } from "./collaborationPresentation.js";
 import { hasProjectAssetDrafts } from "../../stores/assetDrafts.js";
-const props = defineProps<{ online: ReturnType<typeof createOnlineStore>; adapter: ReturnType<typeof createOnlineProjectAdapter>; localProjects: Array<{ label: string; project: ContractProject }>; ai?: import('../../stores/ai.js').AiStore;
+const props = defineProps<{
+  activeEnvironment?:import("../../debugEnvironment.js").DebugEnvironmentSelection; online: ReturnType<typeof createOnlineStore>; adapter: ReturnType<typeof createOnlineProjectAdapter>; localProjects: Array<{ label: string; project: ContractProject }>; ai?: import('../../stores/ai.js').AiStore;
   view?: SwitchView; apiActivating?: boolean; materialsOpen?: boolean; assetsOpen?: boolean; titlePath?: string;
   openProject?: (workspaceId: string, projectId: string) => Promise<boolean>;
   requestDraft?: NonNullable<InstanceType<typeof OnlineApiEditor>["$props"]["draft"]> & { id: string; settings?: RequestSettingsOverride; parameters?: Record<string,string> };
@@ -965,7 +966,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           @cancel="closeAssets">
           <ProjectAssetsPanel :key="contextKey" ref="assetsPanel" direct :assets="adapter.assets" :drafts="adapter.assetDrafts" :api="adapter.bridge" :read-only="readOnly" :credential-context-key="contextKey" />
         </a-modal>
-        <EnvPanel v-if="moduleView === 'envs'" class="asset-scroll" :envs="adapter.envs" :workspace="adapter.workspace" :project-locator="adapter.locator()" :report-error="reportError" />
+        <EnvPanel :private-api="adapter.bridge" :private-ids="execution.localOnlyRefIds??[]" :active-environment="activeEnvironment" v-if="moduleView === 'envs'" class="asset-scroll" :envs="adapter.envs" :workspace="adapter.workspace" :project-locator="adapter.locator()" :report-error="reportError" />
         <WfDesigner v-if="moduleView === 'wf'" class="asset-scroll" :ai="ai" :workflow-design="adapter.workflowDesign" :wf-list="adapter.wfList" :workspace="adapter.workspace" :project-locator="adapter.locator()" :bind-index="bindIndex" :report-error="reportError" @locate-evidence="(identity,_project,_root,done)=>action(async()=>{let ok=false;try{ok=!!(await visitWorkflowCase(identity))}finally{done?.(ok)}})" :external-run="workflowRun" :external-scope="JSON.stringify([contextKey,execution.location,execution.environmentId,execution.view?.assets.version])" :external-state="workflowRunView" :external-stop="stopWorkflow" @usage="(kind,id,source,index,phase)=>emit('usage',kind,id,source,index,phase)" @online-record="id=>action(()=>showBusinessRecord(id))" :external-run-issue="businessRunIssue" @stress-workflow="loc => openStress({ kind: 'workflow', workflowId: loc.workflowId })" />
         <TestWorkbench v-if="moduleView === 'test' || stressVisited" v-show="moduleView === 'test'" :pane="testPage" online :read-only="readOnly" @update:pane="page => action(() => changeTestPage(page))">
           <template v-if="testPage !== 'stress'" #navigation>

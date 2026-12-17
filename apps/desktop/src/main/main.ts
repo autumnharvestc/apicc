@@ -8,6 +8,7 @@ import { createOnlineClient } from "./online/client.js";
 import { createTokenStore } from "./online/tokenStore.js";
 import { createAiKeyStore } from "./ai/config.js";
 import { createDesktopAiPersonal, createLegacyAiConfirmation } from "./ai/personal.js";
+import { mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import type { WebContents } from "electron";
 import { createDesktopDebugHistoryStore } from "./debugHistory.js";
@@ -243,6 +244,11 @@ async function startDesktop() {
   const plugins = { homeDir: isolatedRoot ? join(isolatedRoot, "user-home") : app.getPath("home") };
   const deps = createIpcDeps({
     session, pickDirectory, saveFile, confirmLossyExport, online, ai, plugins,
+    async openPluginsHome(){
+      const directory=join(plugins.homeDir,".apicc");
+      await mkdir(directory,{recursive:true});
+      if(await shell.openPath(directory))throw new Error("plugin-home-unavailable");
+    },
     credentials: {
       credentialPrivateRoot: isolatedRoot ? join(isolatedRoot, "credentials") : defaultCredentialPrivateRoot(),
       networkPrivateRoot: isolatedRoot ? join(isolatedRoot, "network") : defaultNetworkPrivateRoot(),

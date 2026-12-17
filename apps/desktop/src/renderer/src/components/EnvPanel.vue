@@ -15,10 +15,13 @@ import type { EnvItem, useEnvsStore } from "../stores/envs.js";
 import { projectSessionKey } from "../stores/localIdentity.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
 import ActionMenu from "./ActionMenu.vue";
+import CredentialEditor from "./CredentialEditor.vue";
 import EmptyState from "./EmptyState.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 
 const props = defineProps<{
+  privateApi?:import("../../../shared/types.js").ApiccApi;
+  privateIds?:string[];
   envs: ReturnType<typeof useEnvsStore>;
   workspace: ReturnType<typeof useWorkspaceStore>;
   projectLocator: ProjectLocator | null;
@@ -26,11 +29,17 @@ const props = defineProps<{
   refreshDisk?: () => Promise<void>;
   resolveDiskConflict?: (conflict: DiskDraftConflict, event: Event) => void;
   reviewMissingProject?: boolean;
+  activeEnvironment?:import("../debugEnvironment.js").DebugEnvironmentSelection;
 }>();
 const { t } = useI18n();
 
 const position = useWorkbenchPosition();
 const pane = ref("gvars");
+const clipped=ref("");
+function checkClip(event:Event,id:string){
+  const el=event.currentTarget as HTMLElement;
+  clipped.value=el.scrollWidth>el.clientWidth?id:"";
+}
 const drafts = computed(() => environmentDraftsFor(props.envs));
 const projectKey = computed(() => props.projectLocator ? projectSessionKey(props.workspace.root, props.projectLocator) : "");
 const loadedKey = computed(() => props.envs.root !== null && props.envs.projectLocator
@@ -72,12 +81,57 @@ function keepVariable(index: number) {
 const variableTestPrefix = computed(() => environmentDraft.value ? "env-var" : "env-global-var");
 const loadError = ref("");
 
+const privateOpen=ref(false),privateInput=ref(""),privateId=ref("");
+watch([projectKey,()=>JSON.stringify(props.privateIds)],()=>{privateInput.value=privateId.value="";});
+const privateAllowed=computed(()=>!!privateInput.value.trim() && (!props.privateIds||props.privateIds.includes(privateInput.value.trim())));
+const filter=ref("");
+watch([pane,projectKey],()=>{filter.value="";revealedSecrets.value={};});
+function matchFilter(...terms:string[]){return terms.join(" ").toLocaleLowerCase().includes(filter.value.trim().toLocaleLowerCase())}
+const masks=computed(()=>scope.value?.masks??new Set<string>());
+function maskKey(name:string){return name.trim()}
+function markSecret(row:{key:string;id:string}){
+  if(!scope.value)return;
+  scope.value.masks??=new Set();
+  const key=maskKey(row.key);
+  if(masks.value.has(key))masks.value.delete(key);else masks.value.add(key);
+  delete revealedSecrets.value[row.id];
+}
+// Preview saved values. Editing an environment does not change the execution selection.
+const canPreview=computed(()=>!props.reviewMissingProject && loadedKey.value===projectKey.value && environmentDraft.value?.feedback.conflict?.reason!=="deleted");
+const effective=computed(()=>{
+  if(!canPreview.value)return {invalid:false,rows:[]};
+  const env=props.envs.envs.find(e=>e.id===pane.value);
+  const vars=new Map<string,{value:string;source:string;global?:string}>(),urls=new Map<string,{value:string;source:string}>();
+  const globals=props.envs.globals.variables;
+  const seen=new Set<string>();
+  let parent=env;
+  let invalid=false;
+  while(parent){
+    if(seen.has(parent.id)){invalid=true;break;}
+    seen.add(parent.id);
+    for(const [name,value] of Object.entries(parent.variables))
+      if(!vars.has(name))vars.set(name,{value,source:parent.name,global:globals[name]});
+    for(const [id,value] of Object.entries(parent.baseUrls))
+      if(!urls.has(id))urls.set(id,{value,source:parent.name});
+    const id:string|undefined=parent.extends;
+    if(!id) break;
+    const matches=props.envs.envs.filter(e=>e.name===id);
+    parent=matches.length===1?matches[0]:undefined;
+    if(!parent)invalid=true;
+  }
+  for(const [name,value] of Object.entries(globals))if(!vars.has(name))vars.set(name,{value,source:t("env.globalVars")});
+  const rows=[...Array.from(vars,([key,v])=>({key,...v})),...Array.from(urls,([id,v])=>({key:collections.value.find(m=>m.id===id)?.name??id,...v,global:undefined}))];
+  return {invalid,rows:rows.filter(row=>matchFilter(row.key,row.source)).map(r=>({
+    ...r,hidden:SECRET_KEY_PATTERN.test(r.key)||masks.value.has(maskKey(r.key)),
+    missing:[...new Set(Array.from(r.value.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g),m=>m[1]!).filter(k=>!vars.has(k)&&k!=="baseUrl"))]
+  }))};
+});
 /** 密钥类变量：默认掩码显示，可逐行显隐切换。 */
 const SECRET_KEY_PATTERN = /token|secret|password|passwd|apikey|api[-_]?key|access[-_]?key|private[-_]?key|auth[-_]?key|signing[-_]?key|credential|signature|authorization/i;
 const revealedSecrets = ref<Record<string, boolean>>({});
 
 function isSecretRow(row: { id: string; key: string }): boolean {
-  return SECRET_KEY_PATTERN.test(row.key ?? "");
+  return !!scope.value?.cookieRows.some(c=>c.id===row.id) || SECRET_KEY_PATTERN.test(row.key ?? "") || masks.value.has(maskKey(row.key));
 }
 
 function secretInputType(row: { id: string; key: string }): "text" | "password" {
@@ -133,6 +187,7 @@ function syncDrafts() {
       variableRows: recordToRows(globals.variables),
       queryRows: paramsToRows(globals.query),
       headerRows: paramsToRows(globals.headers),
+      cookieRows:paramsToRows(globals.cookies),bodyRows:paramsToRows(globals.body),
       variableFeedback: newFeedback(),
       parameterFeedback: newFeedback(),
       environments: new Map(),
@@ -149,11 +204,16 @@ function syncDrafts() {
     if (!projectDraft.parameterFeedback.conflict && sameParams(parameterPayload(projectDraft.headerRows), parameterPayload(previous.headers)) && !sameParams(globals.headers, previous.headers)) {
       projectDraft.headerRows = paramsToRows(globals.headers);
     }
+    if (!projectDraft.parameterFeedback.conflict){
+      for(const [rows,key] of [["cookieRows","cookies"],["bodyRows","body"]] as const){
+        if(sameParams(parameterPayload(projectDraft[rows]),parameterPayload(previous[key])) && !sameParams(globals[key],previous[key]))projectDraft[rows]=paramsToRows(globals[key]);
+      }
+    }
     projectDraft.latestGlobals = globals;
     projectDraft.globals = {
       ...globals,
       ...(projectDraft.variableFeedback.conflict ? { variables: previous.variables } : {}),
-      ...(projectDraft.parameterFeedback.conflict ? { query: previous.query, headers: previous.headers } : {}),
+      ...(projectDraft.parameterFeedback.conflict ? { query: previous.query, headers: previous.headers,cookies:previous.cookies,body:previous.body } : {}),
     };
   }
   // Refresh clean fields from the loaded snapshot and preserve modified fields.
@@ -247,7 +307,9 @@ const activeDraft = computed(() => {
   if (pane.value === "gparams") return {
     feedback: draft.parameterFeedback,
     dirty: !sameParams(parameterPayload(draft.queryRows), parameterPayload(draft.globals.query))
-      || !sameParams(parameterPayload(draft.headerRows), parameterPayload(draft.globals.headers)),
+      || !sameParams(parameterPayload(draft.headerRows), parameterPayload(draft.globals.headers))
+      || !sameParams(parameterPayload(draft.cookieRows), parameterPayload(draft.globals.cookies))
+      || !sameParams(parameterPayload(draft.bodyRows), parameterPayload(draft.globals.body)),
     title: t("env.globalParams"), saveLabel: t("env.saveParams"), testId: "env-global-params-save", savedId: "env-global-params-saved",
   };
   const env = environmentDraft.value;
@@ -291,12 +353,14 @@ function errorMessage(error: unknown) {
 
 const detail = ref<HTMLElement>();
 function addVariable(rows: VarRow[]) {
+  filter.value="";
   const id = crypto.randomUUID();
   rows.push({ id, key: "", value: "" });
   void nextTick(() => detail.value?.querySelector<HTMLInputElement>(`[data-row-id="${id}"] input`)?.focus());
 }
 
 function addParameter(rows: ParamRow[]) {
+  filter.value="";
   rows.push({ id: crypto.randomUUID(), key: "", value: "", enabled: true });
 }
 
@@ -311,14 +375,23 @@ async function saveGlobalDraft(root: string, locator: ProjectLocator, draft: Pro
   if (globalsSaving.value || !contextIsCurrent(root, locator)) return;
   const feedback = variables ? draft.variableFeedback : draft.parameterFeedback;
   const baseline = jsonCopy(draft.latestGlobals);
+  const section=(rows:ParamRow[],key:"query"|"headers"|"cookies"|"body")=>{
+    const prepared=parameterPayload(rows);
+    if (sameParams(prepared,parameterPayload(draft.globals[key])))return baseline[key];
+    return rows.flatMap((row,index)=>{
+      const existing=draft.globals[key][index];
+      if(existing&&existing.key===row.key)return [{key:row.key,value:row.value,enabled:row.enabled}];
+      return parameterPayload([row]);
+    });
+  };
   const payload = variables
     ? { ...baseline, variables: variablePayload(draft.variableRows) }
-    : { ...baseline, query: parameterPayload(draft.queryRows), headers: parameterPayload(draft.headerRows) };
+    : { ...baseline, query:section(draft.queryRows,"query"), headers:section(draft.headerRows,"headers"), cookies:section(draft.cookieRows,"cookies"), body:section(draft.bodyRows,"body") };
   beginSave(feedback);
   try {
     const confirmed = await props.envs.saveGlobals(locator, payload);
     draft.latestGlobals = confirmed;
-    draft.globals = variables ? { ...draft.globals, variables: confirmed.variables } : { ...draft.globals, query: confirmed.query, headers: confirmed.headers };
+    draft.globals = variables ? { ...draft.globals, variables: confirmed.variables } : { ...draft.globals, query: confirmed.query, headers: confirmed.headers,cookies:confirmed.cookies,body:confirmed.body };
     feedback.saved = true;
   } catch (error) {
     feedback.error = { step: "globals", message: errorMessage(error) };
@@ -498,10 +571,11 @@ function rowActions(env: EnvItem) {
               data-testid="env-empty-create" @click="openModal('new')">{{ t("env.newEnvironment") }}</button>
           </div>
           <div v-for="env in environmentList" :key="env.id" class="environment-row" :class="{ active: pane === env.id }">
-            <a-tooltip :title="env.name" :trigger="['hover', 'focus']" placement="right">
+            <a-tooltip :title="clipped===env.id?env.name:undefined" :trigger="['hover', 'focus']" placement="top">
               <button type="button" class="side-item env-item" :aria-current="pane === env.id ? 'page' : undefined"
-                :data-testid="`env-item-${env.id}`" @click="selectEnvironment(env)">{{ env.name }}</button>
+                :data-testid="`env-item-${env.id}`" @mouseenter="checkClip($event,env.id)" @focus="checkClip($event,env.id)" @click="selectEnvironment(env)">{{ env.name }}</button>
             </a-tooltip>
+            <small v-if="activeEnvironment?.value===env.id" class="current-environment">{{t("quality.activeEnv")}}</small>
             <ActionMenu class="environment-menu" :test-id="`env-more-${env.id}`" :data-environment-menu="env.id"
               :label="t('env.rowActions', { name: env.name })" :items="rowActions(env)" :disabled="environmentReadOnly"
               @select="openDelete(env)">
@@ -520,6 +594,7 @@ function rowActions(env: EnvItem) {
             <div class="pane-summary">
               <h1 class="pane-title">{{ activeDraft.title }}</h1>
               <div class="pane-actions">
+                <button v-if="currentEnvironment && activeEnvironment && activeEnvironment.value!==pane" data-testid="env-use" :disabled="!activeEnvironment.options.some(o=>o.key===pane)" @click="activeEnvironment.select(pane)">{{t('quality.useEnv')}}</button>
                 <span
                   role="status" class="save-status"
                   :class="{ dirty: activeDraft.dirty, saved: activeDraft.feedback.saved && !activeDraft.dirty && !saveDisabled }"
@@ -540,12 +615,15 @@ function rowActions(env: EnvItem) {
             </div>
           </header>
 
+          <div class="env-filter"><input type="search" v-model="filter" :placeholder="t('quality.filterEnv')" :aria-label="t('quality.filterEnv')" data-testid="env-filter" /></div>
           <div v-if="pane === 'gparams'" data-testid="env-pane-globals-params" class="pane-body">
             <section v-for="section in [{ id: 'query', label: t('env.queryParams'), rows: scope.queryRows },
-              { id: 'header', label: t('env.headerParams'), rows: scope.headerRows }]" :key="section.id" class="table-section">
+              { id: 'header', label: t('env.headerParams'), rows: scope.headerRows },
+              {id:'cookie',label:'Cookie',rows:scope.cookieRows},{id:'body',label:t('quality.form'),rows:scope.bodyRows}]" :key="section.id" class="table-section">
               <div class="section-head">
                 <h2 :id="`env-${section.id}-title`">{{ section.label }}</h2>
-                <span class="section-count">{{ section.rows.length }}</span>
+                <span class="section-count">{{ section.rows.filter(r=>r.enabled && r.key.trim()).length }} / {{ section.rows.length }}</span>
+                <small>{{ t("quality.priority."+section.id) }}</small>
               </div>
               <div v-if="section.rows.length" class="table-scroll" role="region" :aria-labelledby="`env-${section.id}-title`" tabindex="0">
                 <table class="config-table" :data-testid="`env-global-${section.id}-table`">
@@ -555,7 +633,7 @@ function rowActions(env: EnvItem) {
                       <th scope="col" class="action-cell"><span class="visually-hidden">{{ t("env.actions") }}</span></th></tr>
                   </thead>
                   <tbody>
-                    <tr v-for="(row, index) in section.rows" :key="row.id" :data-row-id="row.id">
+                    <tr v-for="(row, index) in section.rows" v-show="!row.key || matchFilter(row.key,section.label)" :key="row.id" :data-row-id="row.id">
                       <td class="enabled-cell">
                         <a-checkbox v-model:checked="row.enabled" :aria-label="t('env.enabled')" :disabled="environmentReadOnly" :data-testid="`env-global-${section.id}-enabled`" />
                       </td>
@@ -567,6 +645,7 @@ function rowActions(env: EnvItem) {
                         <div class="value-box">
                           <a-input v-model:value="row.value" :disabled="environmentReadOnly" :aria-label="t('env.varValue')"
                             :type="secretInputType(row)" :data-testid="`env-global-${section.id}-value`" :placeholder="t('env.varValue')" />
+                          <button v-if="section.id!=='cookie' && row.key.trim() && !SECRET_KEY_PATTERN.test(row.key)" type="button" class="mask-key" @click="markSecret(row)" :aria-pressed="isSecretRow(row)" :title="t('quality.mask')" :aria-label="t('quality.mask')">•••</button>
                           <button v-if="isSecretRow(row)" type="button" class="secret-toggle"
                             :aria-label="revealedSecrets[row.id] ? t('env.concealSecret') : t('env.revealSecret')"
                             :title="revealedSecrets[row.id] ? t('env.concealSecret') : t('env.revealSecret')"
@@ -600,13 +679,37 @@ function rowActions(env: EnvItem) {
           </div>
 
           <div v-else class="pane-body" :data-testid="pane === 'gvars' ? 'env-pane-globals-vars' : 'env-pane-env'">
+            <section v-if="canPreview && pane==='gvars' && privateApi && projectLocator" class="table-section">
+              <button type="button" class="side-item tab-item" data-testid="env-private" :aria-expanded="privateOpen"
+                @click="privateOpen=!privateOpen; privateId=privateInput=''">{{privateOpen?'▾':'▸'}} {{t("quality.private")}}</button>
+              <div v-if="privateOpen" class="private-panel">
+                <small>{{t(privateIds?"quality.privateOnline":"quality.privateLocal")}}</small>
+                <form class="private-search" @submit.prevent="privateId=privateInput.trim()">
+                  <select v-if="privateIds" v-model="privateInput" :disabled="!privateIds.length" data-testid="env-private-id" :aria-label="t('quality.privateId')" @change="privateId=''">
+                    <option value="">{{t('quality.privateId')}}</option><option v-for="id in privateIds" :key="id" :value="id">{{id}}</option>
+                  </select>
+                  <a-input v-else v-model:value="privateInput" @input="privateId=''" data-testid="env-private-id" :aria-label="t('quality.privateId')" :placeholder="t('quality.privateId')" />
+                  <a-button html-type="submit" :disabled="!privateAllowed" data-testid="env-private-open">{{t('quality.manageSecret')}}</a-button>
+                </form>
+                <CredentialEditor v-if="privateId && privateAllowed && privateId===privateInput.trim()" :key="privateId" :api="privateApi"
+                  :locator="projectLocator" :context-key="projectKey" :local-reference="{id:privateId,policy:'test-auto'}" :read-only="environmentReadOnly"/>
+              </div>
+            </section>
+            <details v-if="canPreview" class="table-section resolved" data-testid="env-effective">
+              <summary>{{t("quality.effective")}} · {{effective.rows.length}}</summary>
+              <p v-if="effective.invalid" role="alert">{{t("quality.badParent")}}</p>
+              <table v-else class="config-table"><thead><tr><th>{{t("env.varName")}}</th><th>{{t("env.varValue")}}</th><th>{{t("quality.source")}}</th><th>{{t("env.globalVars")}}</th></tr></thead>
+                <tbody><tr v-for="(item,index) in effective.rows" :key="index">
+                <td>{{item.key}}</td><td>{{item.hidden?'••••':item.value}} <small v-if="!item.hidden && item.missing.length" class="failure">{{t("quality.unresolved")}} {{item.missing.join(", ")}}</small></td>
+                <td>{{item.source}}</td><td>{{item.global===undefined?'—':item.hidden?'••••':item.global}}</td></tr></tbody></table>
+            </details>
             <section v-if="environmentDraft" class="table-section">
               <div class="section-head"><h2 id="env-module-urls-title">{{ t("env.baseUrls") }}</h2></div>
               <div v-if="collections.length" class="table-scroll" role="region" aria-labelledby="env-module-urls-title" tabindex="0">
                 <table class="config-table baseurl-table" data-testid="env-baseurls-table">
                   <thead><tr><th scope="col" class="name-cell">{{ t("env.module") }}</th><th scope="col">{{ t("env.baseUrl") }}</th></tr></thead>
                   <tbody>
-                    <tr v-for="item in collections" :key="item.id">
+                    <tr v-for="item in collections" v-show="matchFilter(item.name)" :key="item.id">
                       <th scope="row">
                         <a-tooltip :title="item.name" :trigger="['hover', 'focus']">
                           <span class="module-name" tabindex="0">{{ item.name }}</span>
@@ -637,7 +740,7 @@ function rowActions(env: EnvItem) {
                     <th scope="col" class="note-cell">{{ t("testing.description") }}</th>
                     <th scope="col" class="action-cell"><span class="visually-hidden">{{ t("env.actions") }}</span></th></tr></thead>
                   <tbody>
-                    <tr v-for="(row, index) in variableRows" :key="row.id" :data-row-id="row.id">
+                    <tr v-for="(row, index) in variableRows" v-show="!row.key || matchFilter(row.key) || duplicates.has(index)" :key="row.id" :data-row-id="row.id">
                       <td class="key-cell">
                         <a-input v-model:value="row.key" :aria-label="t('env.varName')" :disabled="environmentReadOnly"
                           :data-testid="`${variableTestPrefix}-key`" :placeholder="t('env.varName')" :aria-invalid="duplicates.has(index)" />
@@ -650,6 +753,7 @@ function rowActions(env: EnvItem) {
                         <div class="value-box">
                           <a-input v-model:value="row.value" :aria-label="t('env.varValue')" :disabled="environmentReadOnly"
                             :type="secretInputType(row)" :data-testid="`${variableTestPrefix}-value`" :placeholder="t('env.varValue')" />
+                          <button v-if="row.key.trim() && !SECRET_KEY_PATTERN.test(row.key)" type="button" class="mask-key" @click="markSecret(row)" :aria-pressed="isSecretRow(row)" :title="t('quality.mask')" :aria-label="t('quality.mask')">•••</button>
                           <button v-if="isSecretRow(row)" type="button" class="secret-toggle"
                             :aria-label="revealedSecrets[row.id] ? t('env.concealSecret') : t('env.revealSecret')"
                             :title="revealedSecrets[row.id] ? t('env.concealSecret') : t('env.revealSecret')"
@@ -997,4 +1101,6 @@ function rowActions(env: EnvItem) {
 .duplicate-key { display:flex; flex-wrap:wrap; gap:6px; }
 .duplicate-key button { color:var(--danger,#bf302e); padding:2px; font-size:12px; border:none; background:none; cursor:pointer }
 .key-cell :deep(input[aria-invalid=true]) { border-color:var(--danger,#bf302e) }
+.private-panel{display:grid;gap:8px;padding:10px}.private-search{display:flex;gap:8px}.private-search select{min-width:0;flex:1}
+ .env-filter{padding:8px 18px 0}.env-filter input{width:min(380px,100%)}.current-environment{font-size:11px;color:var(--accent);white-space:nowrap}.resolved summary{cursor:pointer;font-weight:600;padding:8px 0}.resolved td{overflow-wrap:anywhere}.mask-key{margin-inline-start:5px;background:transparent;color:var(--text-muted);border:none;cursor:pointer}.mask-key[aria-pressed=true]{color:var(--accent)}
 </style>

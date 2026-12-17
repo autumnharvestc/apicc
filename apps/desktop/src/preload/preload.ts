@@ -117,6 +117,7 @@ const api: ApiccBridge = {
   oauthAuthorizeWait: (input) => invoke(IpcChannel.OAuthAuthorizeWait, input),
   oauthAuthorizeCancel: (input) => invoke(IpcChannel.OAuthAuthorizeCancel, input),
   networkProfilesGet: (locator) => invoke(IpcChannel.NetworkProfilesGet, locator),
+  networkProfilesCheck: input => invoke(IpcChannel.NetworkProfilesCheck, input),
   networkProfilesSave: (input) => invoke(IpcChannel.NetworkProfilesSave, input),
   networkSecretImport: (input) => invoke(IpcChannel.NetworkSecretImport, input),
   importPreview: (input) => invoke(IpcChannel.ImportPreview, input),
@@ -182,6 +183,7 @@ const api: ApiccBridge = {
     ipcRenderer.on(IpcEvent.AiProgress, receive);
     return () => { ipcRenderer.removeListener(IpcEvent.AiProgress, receive); };
   },
+  openPluginsHome: () => invoke(IpcChannel.OpenPluginsHome),
   pluginsList: () => invoke(IpcChannel.PluginsList),
   setWindowChromeTheme: (theme) => ipcRenderer.invoke(WindowChromeChannel.SetTheme, theme),
   showApplicationMenu: () => ipcRenderer.invoke(WindowChromeChannel.ShowApplicationMenu),

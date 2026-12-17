@@ -969,6 +969,10 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       };
     },
 
+    async networkProfilesCheck(input) {
+      await ensureReady();
+      return credentialContextExists(input.locator) && NetworkConfigurationSchema.safeParse(input.configuration).success;
+    },
     async networkProfilesSave(input: NetworkProfilesSaveInput) {
       await ensureReady();
       if (!credentialContextExists(input.locator)) throw new Error("Network profile project context is unavailable.");
@@ -1779,6 +1783,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
 
     // 插件频道（M7-B 任务 1）：与主进程 fixture 桩同一数据源（main/plugins/fixture.ts），
     // 出口快照拷贝——替身只做契约同构（混合 loaded/failed 清单 + 导入器枚举），不做加载语义。
+    async openPluginsHome(){throw new Error("plugin-home-unavailable")},
     async pluginsList(): Promise<PluginsListResult> {
       return structuredClone(createPluginsListFixture());
     },

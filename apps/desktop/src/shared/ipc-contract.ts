@@ -357,6 +357,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.OAuthAuthorizeWait]: z.tuple([OAuthAuthorizationSessionIdSchema]),
   [IpcChannel.OAuthAuthorizeCancel]: z.tuple([OAuthAuthorizationSessionIdSchema]),
   [IpcChannel.NetworkProfilesGet]: z.tuple([NetworkProfilesGetInputSchema]),
+  [IpcChannel.NetworkProfilesCheck]: z.tuple([NetworkProfilesSaveInputSchema.extend({environmentId:z.string().min(1).optional()})]),
   [IpcChannel.NetworkProfilesSave]: z.tuple([NetworkProfilesSaveInputSchema]),
   [IpcChannel.NetworkSecretImport]: z.tuple([NetworkSecretImportInputSchema]),
   [IpcChannel.OnlineRegister]: z.tuple([OnlineRegisterInputSchema.strict().extend({ baseUrl: OnlineBaseUrlSchema }).strict()]),
@@ -399,6 +400,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.AiReadChoicesPage]: z.tuple([AiChoicesPageInputSchema]),
   [IpcChannel.AiStart]: z.tuple([AiStartSchema]),
   [IpcChannel.AiCancel]: z.tuple([AiCancelSchema]),
+  [IpcChannel.OpenPluginsHome]: z.tuple([]),
   [IpcChannel.PluginsList]: z.tuple([]),
 } satisfies Record<IpcChannelName, z.ZodTypeAny>;
 
@@ -523,6 +525,7 @@ const resultMethodByChannel = {
   [IpcChannel.OAuthAuthorizeWait]: "oauthAuthorizeWait",
   [IpcChannel.OAuthAuthorizeCancel]: "oauthAuthorizeCancel",
   [IpcChannel.NetworkProfilesGet]: "networkProfilesGet",
+  [IpcChannel.NetworkProfilesCheck]: "networkProfilesCheck",
   [IpcChannel.NetworkProfilesSave]: "networkProfilesSave",
   [IpcChannel.NetworkSecretImport]: "networkSecretImport",
   [IpcChannel.OnlineRegister]: "onlineRegister",
@@ -565,6 +568,7 @@ const resultMethodByChannel = {
   [IpcChannel.AiReadChoicesPage]: "aiReadChoicesPage",
   [IpcChannel.AiStart]: "aiStart",
   [IpcChannel.AiCancel]: "aiCancel",
+  [IpcChannel.OpenPluginsHome]: "openPluginsHome",
   [IpcChannel.PluginsList]: "pluginsList",
 } as const satisfies Record<IpcChannelName, keyof ApiccApi>;
 

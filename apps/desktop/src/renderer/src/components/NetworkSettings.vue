@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onDeactivated, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { NetworkConfigurationSchema, NetworkProfileSchema, type NetworkConfiguration, type SecretRef } from "@apicc/core/schema";
 import type { ApiccApi } from "../../../shared/types.js";
@@ -9,7 +9,7 @@ import type { NetworkProfilesResult } from "../../../shared/network.js";
 const props = defineProps<{
   api: ApiccApi;
   locator: ProjectLocator;
-  readOnly: boolean;
+  readOnly: boolean;open?:boolean;
 }>();
 const { t, locale } = useI18n();
 
@@ -44,6 +44,110 @@ const profileForm = reactive({
   targetVerify: true,
 });
 
+const defaults={ ...profileForm };
+const editing=ref("");
+const formDirty=computed(()=>Object.keys(defaults).some(k=>defaults[k as keyof typeof defaults]!==profileForm[k as keyof typeof defaults]));
+const remembered=reactive(new Map<string,{kind:string;id:string}>());
+const effectiveSelections=computed(()=>{
+  const values=new Map(remembered);
+  values.set(scopeId.value,{kind:selectionValue.value,id:selectedProfileId.value});
+  const baseline=loaded.value?.configuration;
+  const known=new Set(loaded.value?.environments.map(env=>env.id));
+  const links=new Map(baseline?.environmentSelections.filter(r=>known.has(r.environmentId)).map(e=>[e.environmentId,e.selection]));
+  let project=baseline?.projectSelection;
+  for(const [key,row] of values){
+    const selection=row.kind==="profile"?{kind:"profile" as const,profileId:row.id}:{kind:"direct" as const};
+    if(!key)project=selection.kind==="direct"&&!baseline?.projectSelection?undefined:selection;
+    else if(!known.has(key)||row.kind==="inherit")links.delete(key);
+    else links.set(key,selection);
+  }
+  return {projectSelection:project,environmentSelections:Array.from(links,([environmentId,selection])=>({environmentId,selection}))};
+});
+function references(id:string){
+  const e=effectiveSelections.value;
+  const list=e.environmentSelections.filter(row=>row.selection.kind==="profile" && row.selection.profileId===id).map(row=>loaded.value?.environments.find(env=>env.id===row.environmentId)?.name??row.environmentId);
+  if(e.projectSelection?.kind==="profile" && e.projectSelection.profileId===id){
+    list.unshift(t("networkSettings.projectDefault"));
+    for(const env of loaded.value?.environments??[])if(!e.environmentSelections.some(r=>r.environmentId===env.id))list.push(env.name);
+  }
+  for (const source of loaded.value?.syncReferences??[])if(source.profileId===id)list.push(t("quality.syncUse",{name:source.name}));
+  return list;
+}
+function clearForm(){Object.assign(profileForm,defaults);editing.value="";profileMessage.value="";formSecretMessage.value="";}
+function discard(){
+  if(!loaded.value || saving.value)return;
+  remembered.clear();profilesText.value=JSON.stringify(loaded.value.configuration.profiles,null,2);
+  syncSelection(loaded.value.configuration,scopeId.value);clearForm();configurationMessage.value="";secretRefId.value="";void load();
+}
+function editProfile(id:string,copy=false){
+  const p=profileSummary.value?.find(r=>r.id===id);
+  if(!p || props.readOnly)return;
+  const first=p.targetTlsBindings[0],tls=first?.tls;
+  if((editing.value||formDirty.value) && !window.confirm(t("quality.replaceEdit")))return;
+  clearForm();editing.value=id;
+  Object.assign(profileForm,{kind:p.kind,name:p.name,...(p.kind==="proxy"?{proxyUrl:p.proxyUrl,username:p.username??"",passwordRefId:p.passwordRef?.id??""}:{}),
+    targetOrigin:first?.origin??"",targetVerify:tls?.verify??true,caCertificatePaths:tls?.caCertificatePaths?.join("\n")??"",
+    clientCertificatePaths:tls?.clientCertificatePaths?.join("\n")??"",clientPrivateKeyRefId:tls?.clientPrivateKeyRef?.id??"",clientKeyPassphraseRefId:tls?.clientKeyPassphraseRef?.id??""});
+  if(copy){
+    // Do not carry authentication or disabled verification into a new target.
+    const copied={kind:p.kind,...(p.kind==="proxy"?{proxyUrl:p.proxyUrl}:{}),
+      targetTlsBindings:p.targetTlsBindings.map(({origin,tls})=>({origin,tls:{verify:true,caCertificatePaths:tls.caCertificatePaths}})),id:"network-"+crypto.randomUUID(),name:p.name+" "+t("quality.copy")};
+    profilesText.value=JSON.stringify([...profileSummary.value!,copied],null,2);
+    clearForm();configurationMessage.value=t("quality.copySafe");return;
+  }
+  void nextTick(()=>document.querySelector<HTMLInputElement>('[data-testid="network-profile-name"]')?.focus());
+}
+function removeProfile(id:string){
+  if(props.readOnly || !profileSummary.value || references(id).length || saving.value)return;
+  if(editing.value===id)clearForm();
+  profilesText.value=JSON.stringify(profileSummary.value.filter(p=>p.id!==id),null,2);
+}
+function candidate(){
+  const base=loaded.value!.configuration;
+  const value=NetworkConfigurationSchema.parse({...base,profiles:JSON.parse(profilesText.value),...effectiveSelections.value});
+  for(const s of [value.projectSelection,...value.environmentSelections.map(r=>r.selection)])
+    if(s?.kind==="profile" && !value.profiles.some(p=>p.id===s.profileId))throw Error(t("quality.invalidNetwork"));
+  for(const p of base.profiles)if(!value.profiles.some(other=>other.id===p.id)&&references(p.id).length)throw Error(t("quality.invalidNetwork"));
+  return value;
+}
+const checking=ref(false);
+let checkEpoch=0;
+async function checkNetwork(){
+  if(!loaded.value||checking.value)return;
+  const id=++checkEpoch;
+  checking.value=true;
+  try {
+    const value=candidate();
+    const selection=value.environmentSelections.find(r=>r.environmentId===scopeId.value)?.selection??value.projectSelection;
+    const profile=selection?.kind==="profile"?value.profiles.find(p=>p.id===selection.profileId):undefined;
+    const ok=await props.api.networkProfilesCheck({locator:{...props.locator},revision:loaded.value.revision,configuration:value,...(scopeId.value?{environmentId:scopeId.value}:{})});
+    if(id===checkEpoch)configurationMessage.value=ok?t("quality.networkOk",{name:profile?.name??t("networkSettings.directKind")}):t("quality.preflightFailed");
+  }catch{if(id===checkEpoch)configurationMessage.value=t("quality.invalidNetwork");}
+  finally{checking.value=false;}
+}
+const changedScopes=computed(()=>{
+  const base=loaded.value?.configuration;if(!base)return [];
+  const e=effectiveSelections.value;
+  const list=JSON.stringify(base.projectSelection)===JSON.stringify(e.projectSelection)?[]:[t("networkSettings.projectDefault")];
+  for(const env of loaded.value?.environments??[]){
+    const select=(c:Pick<NetworkConfiguration,"environmentSelections"|"projectSelection">)=>{
+      const selection=c.environmentSelections.find(item=>item.environmentId===env.id)?.selection;
+      return [selection,selection??c.projectSelection];
+    };
+    if(JSON.stringify(select(e))!==JSON.stringify(select(base)))list.push(env.name);
+  }
+  if(base.environmentSelections.some(r=>!loaded.value?.environments.some(env=>env.id===r.environmentId)))list.push(t("quality.orphanScopes"));
+  if(profilesText.value!==JSON.stringify(base.profiles,null,2)){
+    list.push(t("quality.profiles"));
+    for(const p of profileSummary.value??[])if(JSON.stringify(p)!==JSON.stringify(base.profiles.find(item=>item.id===p.id)))list.push(...references(p.id));
+  }
+  return [...new Set(list)];
+});
+watch(()=>props.open,open=>{
+  if(!open)profileForm.password=profileForm.clientKeyPassphrase="";
+  else if(!saving.value&&!loading.value)void load(true);
+});
+onDeactivated(()=>{profileForm.password=profileForm.clientKeyPassphrase="";});
 const profiles = computed(() => {
   try {
     const value: unknown = JSON.parse(profilesText.value);
@@ -113,7 +217,7 @@ async function saveFormSecret(refId: string, value: string, field: "password" | 
     const ref = createSecretRef(id);
     const result = await props.api.credentialPut({ locator: props.locator, ref, value });
     if (!result.ok) {
-      formSecretMessage.value = result.error.message;
+      formSecretMessage .value = result.error.message;
       return;
     }
     if (field === "password") profileForm.password = "";
@@ -131,6 +235,8 @@ function addProfileFromForm(): void {
   try {
     const currentProfiles: unknown = JSON.parse(profilesText.value);
     if (!Array.isArray(currentProfiles)) throw new Error(t("networkSettings.profilesMustBeArray"));
+    const original=profileSummary.value?.find(p=>p.id===editing.value);
+    const previous=original?.targetTlsBindings[0];
     const origin = profileForm.targetOrigin.trim();
     const caCertificatePaths = pathLines(profileForm.caCertificatePaths);
     const clientCertificatePaths = pathLines(profileForm.clientCertificatePaths);
@@ -138,19 +244,31 @@ function addProfileFromForm(): void {
     const clientKeyPassphraseRefId = profileForm.clientKeyPassphraseRefId.trim();
     const hasTargetTls = Boolean(origin || caCertificatePaths.length || clientCertificatePaths.length || clientPrivateKeyRefId || clientKeyPassphraseRefId);
     if (hasTargetTls && !origin) throw new Error(t("networkSettings.targetOriginRequired"));
-    const targetTlsBindings = hasTargetTls ? [{
+    const originChanged=previous&&origin!==previous.origin;
+    const proxyChanged=original?.kind==="proxy"&&profileForm.kind==="proxy"&&original.proxyUrl!==profileForm.proxyUrl.trim();
+    if((originChanged&&previous.tls.clientPrivateKeyRef&&clientPrivateKeyRefId===previous.tls.clientPrivateKeyRef.id)||
+        (proxyChanged&&original?.kind==="proxy"&&((original.passwordRef&&original.passwordRef.id===profileForm.passwordRefId.trim())||original.proxyTLS?.clientPrivateKeyRef))){
+      throw Error(t("quality.newCredential"));
+    }
+    function preserve(id:string,prev?:SecretRef){return prev?.id===id?prev:createSecretRef(id)}
+    const sameTls=previous&&!originChanged&&(previous.tls.verify??true)===profileForm.targetVerify&&
+      (previous.tls.caCertificatePaths??[]).join("\n")===profileForm.caCertificatePaths&&
+      (previous.tls.clientCertificatePaths??[]).join("\n")===profileForm.clientCertificatePaths&&
+      (previous.tls.clientPrivateKeyRef?.id??"")===profileForm.clientPrivateKeyRefId&&
+      (previous.tls.clientKeyPassphraseRef?.id??"")===profileForm.clientKeyPassphraseRefId;
+    const targetTlsBindings = sameTls?[previous]:hasTargetTls ? [{
       origin,
       tls: {
         verify: profileForm.targetVerify,
         ...(caCertificatePaths.length ? { caCertificatePaths } : {}),
         ...(clientCertificatePaths.length ? { clientCertificatePaths } : {}),
-        ...(clientPrivateKeyRefId ? { clientPrivateKeyRef: createSecretRef(clientPrivateKeyRefId) } : {}),
-        ...(clientKeyPassphraseRefId ? { clientKeyPassphraseRef: createSecretRef(clientKeyPassphraseRefId) } : {}),
+        ...(clientPrivateKeyRefId ? { clientPrivateKeyRef: preserve(clientPrivateKeyRefId,previous?.tls.clientPrivateKeyRef) } : {}),
+        ...(clientKeyPassphraseRefId ? { clientKeyPassphraseRef: preserve(clientKeyPassphraseRefId,previous?.tls.clientKeyPassphraseRef) } : {}),
       },
     }] : [];
     const randomId = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const baseProfile = {
-      id: `network-${randomId}`,
+      id: editing.value || `network-${randomId}`,
       name: profileForm.name.trim(),
       targetTlsBindings,
     };
@@ -160,18 +278,21 @@ function addProfileFromForm(): void {
         ...baseProfile,
         kind: "proxy",
         proxyUrl: profileForm.proxyUrl.trim(),
-        ...(profileForm.username.trim() ? { username: profileForm.username.trim() } : {}),
-        ...(profileForm.passwordRefId.trim() ? { passwordRef: createSecretRef(profileForm.passwordRefId) } : {}),
+        ...(profileForm.username ? { username: profileForm.username } : {}),
+        ...(profileForm.passwordRefId.trim() ? { passwordRef: preserve(profileForm.passwordRefId,original?.kind==="proxy"?original.passwordRef:undefined) } : {}),
       };
-    const profile = NetworkProfileSchema.parse(rawProfile);
+    if(editing.value && !original)throw Error(t("quality.invalidNetwork"));
+    const existing=original?.targetTlsBindings.slice(1)??[];
+    const profile=NetworkProfileSchema.parse({...rawProfile,...(original?.kind==="proxy"&&rawProfile.kind==="proxy"&&!proxyChanged?{proxyTLS:original.proxyTLS}:{}),targetTlsBindings:[...targetTlsBindings,...existing]});
     const configuration: NetworkConfiguration = NetworkConfigurationSchema.parse({
       ...(loaded.value?.configuration ?? { formatVersion: 1, environmentSelections: [] }),
-      profiles: [...currentProfiles, profile],
+      ...effectiveSelections.value,
+      profiles: original ? currentProfiles.map(p=>p.id===original.id?profile:p) : [...currentProfiles,profile],
     });
     profilesText.value = JSON.stringify(configuration.profiles, null, 2);
-    selectedProfileId.value = profile.id;
-    selectionValue.value = "profile";
-    profileMessage.value = t("networkSettings.profileAdded");
+    if(!original){selectedProfileId.value=profile.id;selectionValue.value="profile";}
+    clearForm();
+    profileMessage.value = t(original?"quality.updated":"networkSettings.profileAdded");
   } catch (error) {
     profileMessage.value = error instanceof Error ? error.message : t("networkSettings.profileCouldNotBeAdded");
   }
@@ -179,14 +300,6 @@ function addProfileFromForm(): void {
 
 function usePrivateKeyRefForImport(): void {
   secretRefId.value = profileForm.clientPrivateKeyRefId.trim();
-}
-
-function selectedNetworkSelection(): { kind: "direct" } | { kind: "profile"; profileId: string } | undefined {
-  if (selectionValue.value === "inherit") return undefined;
-  if (selectionValue.value === "profile") {
-    return selectedProfileId.value ? { kind: "profile", profileId: selectedProfileId.value } : undefined;
-  }
-  return { kind: "direct" };
 }
 
 function syncSelection(configuration: NetworkConfiguration, targetScope: string): void {
@@ -209,47 +322,46 @@ function isSameLocator(left: ProjectLocator, right: ProjectLocator): boolean {
   return left.workspaceId === right.workspaceId && left.groupId === right.groupId && left.projectId === right.projectId;
 }
 
-async function load(): Promise<void> {
+let epoch=0;
+async function load(refresh=false): Promise<void> {
+  const ticket=++epoch;
   loading.value = true;
   try {
     const result = await props.api.networkProfilesGet(props.locator);
+    if(ticket!==epoch)return;
+    if(refresh&&loaded.value&&(changedScopes.value.length||editing.value||formDirty.value)){
+      loaded.value={...loaded.value,environments:result.environments,syncReferences:result.syncReferences,secretStatuses:result.secretStatuses};
+      if(scopeId.value&&!result.environments.some(e=>e.id===scopeId.value))scopeId.value="";
+      if(result.revision!==loaded.value.revision)configurationMessage.value=t("quality.networkChanged");
+      return;
+    }
     loaded.value = result;
+    remembered.clear();
+    if(scopeId.value&&!result.environments.some(e=>e.id===scopeId.value))scopeId.value="";
+    remembered.clear();
     profilesText.value = JSON.stringify(result.configuration.profiles, null, 2);
     syncSelection(result.configuration, scopeId.value);
     configurationMessage.value = t("networkSettings.configurationLoaded");
   } catch (error) {
-    configurationMessage.value = error instanceof Error ? error.message : t("networkSettings.configurationLoadFailed");
+    if(ticket===epoch)configurationMessage.value = error instanceof Error ? error.message : t("networkSettings.configurationLoadFailed");
   } finally {
-    loading.value = false;
+    if(ticket===epoch)loading.value = false;
   }
 }
 
 async function saveConfiguration(): Promise<void> {
-  if (!loaded.value || props.readOnly) return;
+  if (!loaded.value || props.readOnly || editing.value || formDirty.value || saving.value) return;
   const loadedAtStart = loaded.value;
   const locator = { ...props.locator };
   const isCurrentSave = (revision: string) => isSameLocator(props.locator, locator) && loaded.value?.revision === revision;
   saving.value = true;
   configurationMessage.value = "";
   try {
-    const profilesValue: unknown = JSON.parse(profilesText.value);
-    if (!Array.isArray(profilesValue)) throw new Error(t("networkSettings.profilesMustBeArray"));
-    const candidate = {
-      ...loaded.value.configuration,
-      profiles: profilesValue,
-      ...(scopeId.value ? {} : { projectSelection: selectedNetworkSelection() ?? { kind: "direct" } }),
-      environmentSelections: scopeId.value
-        ? [
-          ...loaded.value.configuration.environmentSelections.filter((entry) => entry.environmentId !== scopeId.value),
-          ...(selectedNetworkSelection() ? [{ environmentId: scopeId.value, selection: selectedNetworkSelection()! }] : []),
-        ]
-        : loaded.value.configuration.environmentSelections,
-    };
-    const configuration: NetworkConfiguration = NetworkConfigurationSchema.parse(candidate);
+    const configuration=candidate();
     const result = await props.api.networkProfilesSave({ locator, revision: loadedAtStart.revision, configuration });
     if (!isCurrentSave(loadedAtStart.revision)) return;
     const saved: NetworkProfilesResult = { ...loadedAtStart, revision: result.revision, configuration };
-    loaded.value = saved;
+    loaded.value = saved;remembered.clear();profilesText.value=JSON.stringify(saved.configuration.profiles,null,2);
     configurationMessage.value = t("networkSettings.configurationSaved");
     try {
       const refreshed = await props.api.networkProfilesGet(locator);
@@ -291,11 +403,16 @@ async function importSecret(): Promise<void> {
   }
 }
 
-watch(scopeId, (value) => {
-  if (loaded.value) syncSelection(loaded.value.configuration, value);
-});
+watch(scopeId,(value,old)=>{
+  if(!loaded.value)return;
+  remembered.set(old,{kind:selectionValue.value,id:selectedProfileId.value});
+  const entry=remembered.get(value);
+  if(entry){selectionValue.value=entry.kind;selectedProfileId.value=entry.id;}
+  else syncSelection(loaded.value.configuration,value);
+},{flush:"sync"});
+watch([profilesText,selectionValue,selectedProfileId,scopeId],()=>{checkEpoch++;if(!saving.value&&!loading.value)configurationMessage.value=""},{flush:"sync"});
 watch(() => [props.locator.workspaceId, props.locator.groupId, props.locator.projectId].join("/"), () => {
-  loaded.value = undefined;
+  loaded.value = undefined;remembered.clear();clearForm();profilesText.value="[]";
   scopeId.value = "";
   void load();
 });
@@ -309,6 +426,7 @@ onMounted(() => { void load(); });
       <p class="ns-note">{{ t("networkSettings.note") }}</p>
     </header>
 
+    <fieldset class="network-fields" :disabled="saving || loading || readOnly || !loaded">
     <section class="ns-card">
       <div class="ns-grid">
         <label class="ns-field">
@@ -345,6 +463,12 @@ onMounted(() => { void load(); });
             <h5 class="profile-name">{{ profile.name }}</h5>
             <code class="profile-id">{{ profile.id }}</code>
           </header>
+          <div class="ns-foot">
+            <button class="ns-btn" data-testid="network-edit" @click="editProfile(profile.id)">{{t("quality.edit")}}</button>
+            <button class="ns-btn" data-testid="network-copy" @click="editProfile(profile.id,true)">{{t("quality.copy")}}</button>
+            <button class="ns-btn" data-testid="network-delete" :disabled="!!references(profile.id).length" @click="removeProfile(profile.id)">{{t("tree.delete")}}</button>
+            <small>{{references(profile.id).join(" · ")}}</small>
+          </div>
           <dl v-if="profile.kind === 'proxy'" class="ns-facts">
             <dt>{{ t('networkSettings.proxyUrl') }}</dt><dd class="mono">{{ profile.proxyUrl }}</dd>
             <dt>{{ t('networkSettings.proxyUsername') }}</dt><dd>{{ profile.username || '—' }}</dd>
@@ -413,7 +537,7 @@ onMounted(() => { void load(); });
             <input v-model="profileForm.password" type="password" autocomplete="new-password" data-testid="network-proxy-password" />
           </label>
           <button type="button" class="ns-btn" :disabled="savingFormSecret || readOnly || !profileForm.passwordRefId.trim() || !profileForm.password" data-testid="network-proxy-password-save" :aria-label="t('networkSettings.saveProxyPasswordLabel')" @click="saveFormSecret(profileForm.passwordRefId, profileForm.password, 'password')">
-            {{ t("networkSettings.saveProxyPassword") }}
+            {{ t("quality.writeSecret") }}
           </button>
         </div>
       </div>
@@ -450,7 +574,7 @@ onMounted(() => { void load(); });
             <input v-model="profileForm.clientKeyPassphrase" type="password" autocomplete="new-password" data-testid="network-client-passphrase" />
           </label>
           <button type="button" class="ns-btn" :disabled="savingFormSecret || readOnly || !profileForm.clientKeyPassphraseRefId.trim() || !profileForm.clientKeyPassphrase" data-testid="network-passphrase-save" :aria-label="t('networkSettings.savePassphraseLabel')" @click="saveFormSecret(profileForm.clientKeyPassphraseRefId, profileForm.clientKeyPassphrase, 'passphrase')">
-            {{ t("networkSettings.savePassphrase") }}
+            {{ t("quality.writeSecret") }}
           </button>
         </div>
         <div class="ns-inline">
@@ -465,8 +589,9 @@ onMounted(() => { void load(); });
       </div>
 
       <div class="ns-foot">
+        <button v-if="editing || formDirty" class="ns-btn" @click="clearForm">{{t("quality.cancel")}}</button>
         <button type="button" class="ns-btn primary" :disabled="readOnly || !profileForm.name.trim()" data-testid="network-profile-add" @click="addProfileFromForm">
-          {{ t("networkSettings.addProfile") }}
+          {{ editing?t("quality.apply"):t("networkSettings.addProfile") }}
         </button>
         <p role="status" class="ns-status" :class="profileTone && `tone-${profileTone}`" data-testid="network-profile-result">{{ profileMessage }}</p>
       </div>
@@ -501,9 +626,14 @@ onMounted(() => { void load(); });
       </label>
     </details>
 
+    <small>{{ t("quality.localSecret") }}</small>
+    </fieldset>
+    <p v-if="changedScopes.length" role="status" data-testid="network-changes">{{t("testing.unsaved")}} · {{changedScopes.join("、")}}</p>
     <div class="ns-savebar">
-      <button type="button" class="ns-btn primary" :disabled="loading || saving || readOnly" data-testid="network-save" @click="saveConfiguration">
-        {{ t("networkSettings.saveConfiguration") }}
+      <button class="ns-btn" :disabled="loading||saving||checking||!loaded||!!editing||formDirty" data-testid="network-check" @click="checkNetwork">{{t("quality.check")}}</button>
+      <button class="ns-btn" :disabled="loading||saving||!loaded" data-testid="network-discard" @click="discard">{{t("quality.cancel")}}</button>
+      <button type="button" class="ns-btn primary" :disabled="loading || saving || readOnly || !loaded || !!editing || formDirty" data-testid="network-save" @click="saveConfiguration">
+        {{ t("quality.save") }}
       </button>
       <p role="status" class="ns-status" :class="configurationTone && `tone-${configurationTone}`" data-testid="network-config-result">{{ configurationMessage }}</p>
     </div>
@@ -514,7 +644,7 @@ onMounted(() => { void load(); });
 <style scoped>
 .network-settings { display: flex; flex-direction: column; gap: 12px; min-width: 0; color: var(--text); font-size: var(--font-size-md); }
 .ns-head { display: flex; flex-direction: column; gap: 4px; }
-.ns-title { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
+.network-fields{padding:0;min-width:0;display:grid;gap:10px;border:none}.ns-title { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
 .ns-note { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
 
 .network-settings .ns-card {

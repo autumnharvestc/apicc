@@ -121,6 +121,7 @@ export const IpcChannel = {
   OAuthAuthorizeWait: "oauth:authorize:wait",
   OAuthAuthorizeCancel: "oauth:authorize:cancel",
   NetworkProfilesGet: "network:profiles:get",
+  NetworkProfilesCheck: "network:profiles:check",
   NetworkProfilesSave: "network:profiles:save",
   NetworkSecretImport: "network:secret:import",
   // 在线频道（M3-B 任务 1，规格 §2 D9 / §3）：online:* 单源登记
@@ -175,6 +176,7 @@ export const IpcChannel = {
   AiCancel: "ai:cancel",
   // 插件频道（M7-B 任务 1 登记 / 任务 2 真加载器）：加载摘要清单（loaded/failed 混合）
   // + registry 导入器枚举（导入向导选择面动态枚举数据源，规格 §2 D3/D5）。
+  OpenPluginsHome: "plugins:open-home",
   PluginsList: "plugins:list",
 } as const;
 export type IpcChannelName = (typeof IpcChannel)[keyof typeof IpcChannel];

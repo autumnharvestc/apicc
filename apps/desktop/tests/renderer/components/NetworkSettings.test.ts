@@ -19,6 +19,7 @@ describe("NetworkSettings", () => {
     });
     await flushPromises();
 
+    expect(wrapper.find('[data-testid=network-changes]').exists()).toBe(false);
     const initial = await fixture.api.networkProfilesGet(fixture.projectLocator);
     const environment = initial.environments[0]!;
     await wrapper.get('[data-testid="network-scope"]').setValue(environment.id);
@@ -44,6 +45,23 @@ describe("NetworkSettings", () => {
     await flushPromises();
     expect(wrapper.find('[data-testid="network-verification-warning"]').exists()).toBe(true);
 
+    const profileId=wrapper.get<HTMLSelectElement>('[data-testid=network-profile-select]').element.value;
+    await wrapper.get('[data-testid="network-scope"]').setValue("");
+    expect(wrapper.get<HTMLSelectElement>('[data-testid=network-selection]').element.value).toBe("direct");
+    await wrapper.get('[data-testid="network-scope"]').setValue(environment.id);
+    expect(wrapper.get<HTMLSelectElement>('[data-testid=network-profile-select]').element.value).toBe(profileId);
+    expect(wrapper.get('[data-testid=network-delete]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid=network-copy]').trigger("click");
+    expect(wrapper.findAll('[data-testid=network-delete]')).toHaveLength(2);
+    const copy=JSON.parse(wrapper.get<HTMLTextAreaElement>('[data-testid=network-profiles-json]').element.value)[1];
+    expect(JSON.stringify(copy)).not.toMatch(/proxy-password|proxy-user|client-key|client.pem/);
+    await wrapper.findAll('[data-testid=network-delete]')[1]!.trigger("click");
+    await wrapper.get('[data-testid=network-edit]').trigger("click");
+    expect(wrapper.get<HTMLInputElement>('[data-testid=network-profile-name]').element.value).toBe("Local proxy");
+    await wrapper.get('[data-testid=network-profile-add]').trigger("click");
+    await wrapper.get('[data-testid=network-check]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[data-testid=network-config-result]').text()).toContain('Local proxy');
     const originalGet = fixture.api.networkProfilesGet.bind(fixture.api);
     const originalSave = fixture.api.networkProfilesSave.bind(fixture.api);
     const saveRevisions: string[] = [];
@@ -140,4 +158,24 @@ it.each(['zh-CN', 'en'] as const)('P3h projects network drafts without hiding in
   expect(wrapper.find('[data-testid="network-profile-summary"]').exists()).toBe(false);
   expect(wrapper.get('[data-testid="network-profile-invalid"]').element.closest('details')).toBeNull();
   expect((await fixture.api.networkProfilesGet(fixture.projectLocator)).configuration.profiles).toEqual([]);
+});
+
+it("refreshes scopes on reopen, preserves drafts and distinguishes inherit from direct",async()=>{
+  const f = await contractAssetFixture();
+  const props = {api:f.api,locator:f.projectLocator,readOnly:false,open:true};
+  const wrapper = mount(NetworkSettings,{props,global:{plugins:[createI18nInstance().i18n]}});
+  await flushPromises();
+  const scope=wrapper.get('[data-testid=network-scope]');
+  await wrapper.setProps({open:false});
+  await f.api.envCreate({locator:f.projectLocator,name:"extra",variables:{},baseUrls:{}});
+  await wrapper.setProps({open:true});await flushPromises();
+  expect(scope.text()).toContain("extra");
+  await scope.setValue((await f.api.networkProfilesGet(f.projectLocator)).environments[0]!.id);
+  await wrapper.get('[data-testid=network-selection]').setValue("direct");
+  expect(wrapper.get('[data-testid=network-changes]').text()).toContain("extra");
+  await wrapper.setProps({open:false});await wrapper.setProps({open:true});await flushPromises();
+  expect(wrapper.get<HTMLSelectElement>('[data-testid=network-selection]').element.value).toBe("direct");
+  await wrapper.get('[data-testid=network-discard]').trigger("click");
+  expect(wrapper.find('[data-testid=network-changes]').exists()).toBe(false);
+  expect(wrapper.get<HTMLSelectElement>('[data-testid=network-selection]').element.value).toBe("inherit");
 });

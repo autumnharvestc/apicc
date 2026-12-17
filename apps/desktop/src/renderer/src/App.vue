@@ -3523,7 +3523,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             :blank="isOnlineDirectoryBlank(online.execution.view)" :directory-writable="onlineDirectory.writable.value" :directory-draft="onlineDirectory.showingDraft.value"
             :request-draft="onlineDirectory.showingDraft.value ? onlineDirectory.draft.value : undefined" :draft-targets="onlineDirectoryTargets"
             @save-draft="onlineDirectory.save()" @verify-draft="onlineDirectory.save(true)" @cancel-draft="cancelOnlineDirectoryDraft"
-            @history-origin="rememberOnlineHistory" @new-workflow="startWorkflow" @usage="openUsage" @restore-request="restoreOnlineDraft"
+            :active-environment="onlineProjectEnvironment" @history-origin="rememberOnlineHistory" @new-workflow="startWorkflow" @usage="openUsage" @restore-request="restoreOnlineDraft"
             @collaboration-result="value => shareOnlineLocal(value).catch(reportError)" @published="openOnlineProjectFromHome">
             <template #draft>
               <OnlineApiEditor :online="online" :api="onlineProjectAdapter.bridge" :draft="onlineDirectory.draft.value" :targets="onlineDirectoryTargets" :draft-writable="onlineDirectory.writable.value"
@@ -3650,7 +3650,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
               :view-model="localProjectTools ? viewProjectModel : undefined" :suggest-cases="onAiSuggest"
               :suggesting-cases="ai.suggestLoading" :report-error="reportError" :read-only="workspace.readOnly" />
           </template>
-          <EnvPanel
+          <EnvPanel :private-api="localApi" :active-environment="projectEnvironment"
             :refresh-disk="refreshLocalWorkspaceFromDisk"
             :resolve-disk-conflict="requestDiskConflictResolution"
             :review-missing-project="reviewingMissingEnvironmentProject"

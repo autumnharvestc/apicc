@@ -717,6 +717,10 @@ describe("desktop execution credential wiring", () => {
       projectSelection: { kind: "profile" as const, profileId: "saved-proxy" },
       environmentSelections: [],
     };
+    const draft = {locator,revision:initial.revision,configuration};
+    expect(await ipc.handle(IpcChannel.NetworkProfilesCheck,{},draft)).toBe(false);
+    expect(await ipc.handle(IpcChannel.NetworkProfilesCheck,{},{...draft,configuration:{...configuration,projectSelection:{kind:"direct" as const}}})).toBe(true);
+    expect((await ipc.handle(IpcChannel.NetworkProfilesGet,{},locator)).revision).toBe(initial.revision);
     const saved = await ipc.handle(IpcChannel.NetworkProfilesSave, {}, { locator, revision: initial.revision, configuration });
     const reloaded = await ipc.handle(IpcChannel.NetworkProfilesGet, {}, locator);
     expect(reloaded.revision).toBe(saved.revision);

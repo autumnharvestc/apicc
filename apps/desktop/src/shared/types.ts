@@ -521,6 +521,7 @@ export interface ApiccApi extends TestingApi {
   oauthAuthorizeWait(input: OAuthAuthorizationSessionId): Promise<OAuthAuthorizationSessionView | null>;
   oauthAuthorizeCancel(input: OAuthAuthorizationSessionId): Promise<OAuthAuthorizationSessionView | null>;
   networkProfilesGet(locator: ProjectLocator): Promise<NetworkProfilesResult>;
+  networkProfilesCheck(input: NetworkProfilesSaveInput & { environmentId?: string }): Promise<boolean>;
   networkProfilesSave(input: NetworkProfilesSaveInput): Promise<NetworkProfilesSaveResult>;
   /** The main process opens/reads a secret file; no path or secret bytes cross IPC. */
   networkSecretImport(input: NetworkSecretImportInput): Promise<NetworkSecretImportResult>;
@@ -619,6 +620,7 @@ export interface ApiccApi extends TestingApi {
    * registry 导入器名枚举（内置 + 插件贡献，导入向导选择面动态枚举数据源，D5）。
    * 任务 1 为 fixture 桩；任务 2 切 core 加载器真实现，出口形状不变。
    */
+  openPluginsHome():Promise<void>;
   pluginsList(): Promise<PluginsListResult>;
   // —— 退出程序 dirty 拦截（计划 C 任务 6，不变量 6）——
   /**

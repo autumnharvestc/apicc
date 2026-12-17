@@ -30,6 +30,7 @@ export interface EnvironmentDraft {
   feedback: SaveFeedback;
 }
 export interface ProjectDraft {
+  masks?: Set<string>;
   pane?: string;
   root: string;
   locator: ProjectLocator;
@@ -40,6 +41,8 @@ export interface ProjectDraft {
   variableRows: VarRow[];
   queryRows: ParamRow[];
   headerRows: ParamRow[];
+  cookieRows: ParamRow[];
+  bodyRows: ParamRow[];
   variableFeedback: SaveFeedback;
   parameterFeedback: SaveFeedback;
   environments: Map<string, EnvironmentDraft>;
@@ -91,8 +94,8 @@ export function reconcileEnvironmentDrafts(store: ReturnType<typeof useEnvsStore
     if (next) draft.latestGlobals = next;
     const vars = draft.variableFeedback, params = draft.parameterFeedback;
     const variableDirty = duplicateVariables(draft.variableRows).size > 0 || !sameDiskValue(variablePayload(draft.variableRows), normalizedVariables(draft.globals.variables));
-    const parameters = (source: { query: KeyValuePair[]; headers: KeyValuePair[] }) => [parameterPayload(source.query), parameterPayload(source.headers)];
-    const parameterDirty = !sameDiskValue(parameters({ query: draft.queryRows, headers: draft.headerRows }), parameters(draft.globals));
+    const parameters = (source: { query: KeyValuePair[]; headers: KeyValuePair[]; cookies:KeyValuePair[];body:KeyValuePair[] }) => [source.query,source.headers,source.cookies,source.body].map(parameterPayload);
+    const parameterDirty = !sameDiskValue(parameters({ query: draft.queryRows, headers: draft.headerRows, cookies:draft.cookieRows, body:draft.bodyRows }), parameters(draft.globals));
     const projectName = project?.name ?? previous?.name ?? "";
     const restoreVariables = () => {
       draft.variableRows = recordToRows((next ?? draft.globals).variables);
@@ -104,7 +107,9 @@ export function reconcileEnvironmentDrafts(store: ReturnType<typeof useEnvsStore
     const restoreParameters = () => {
       draft.queryRows = paramsToRows((next ?? draft.globals).query);
       draft.headerRows = paramsToRows((next ?? draft.globals).headers);
-      if (next) draft.globals = { ...draft.globals, query: next.query, headers: next.headers };
+      draft.cookieRows = paramsToRows((next ?? draft.globals).cookies);
+      draft.bodyRows = paramsToRows((next ?? draft.globals).body);
+      if (next) draft.globals = { ...draft.globals, query: next.query, headers: next.headers,cookies:next.cookies,body:next.body };
       params.conflict = undefined;
       params.error = null;
       params.failure = undefined;
@@ -176,6 +181,8 @@ export function hasEnvironmentDrafts(store: ReturnType<typeof useEnvsStore>, roo
   if (!draft || (deletedOnly && !draft.projectDeleted)) return false;
   return duplicateVariables(draft.variableRows).size > 0 || !sameDiskValue(variablePayload(draft.variableRows), normalizedVariables(draft.globals.variables))
     || !sameDiskValue(parameterPayload(draft.queryRows), parameterPayload(draft.globals.query))
+    || !sameDiskValue(parameterPayload(draft.cookieRows),parameterPayload(draft.globals.cookies))
+    || !sameDiskValue(parameterPayload(draft.bodyRows),parameterPayload(draft.globals.body))
     || !sameDiskValue(parameterPayload(draft.headerRows), parameterPayload(draft.globals.headers))
     || [...draft.environments.values()].some((environment) =>
       duplicateVariables(environment.rows).size > 0 || !sameDiskValue(variablePayload(environment.rows), normalizedVariables(environment.confirmedVariables))
@@ -192,10 +199,13 @@ export function unsavedEnvironments(store: ReturnType<typeof useEnvsStore>, root
     } });
   }
   if (!sameDiskValue(parameterPayload(draft.queryRows),parameterPayload(draft.globals.query)) ||
+      !sameDiskValue(parameterPayload(draft.cookieRows),parameterPayload(draft.globals.cookies)) ||
+      !sameDiskValue(parameterPayload(draft.bodyRows),parameterPayload(draft.globals.body)) ||
       !sameDiskValue(parameterPayload(draft.headerRows),parameterPayload(draft.globals.headers))) {
     items.push({ id:"gparams", feedback:draft.parameterFeedback, discard:() => {
       draft.queryRows = paramsToRows(draft.globals.query);
       draft.headerRows = paramsToRows(draft.globals.headers);
+      draft.cookieRows=paramsToRows(draft.globals.cookies);draft.bodyRows=paramsToRows(draft.globals.body);
     } });
   }
   for (const [id, env] of draft.environments) {

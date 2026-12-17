@@ -1,4 +1,6 @@
+import { loadSyncState } from "@apicc/core/sync";
 import {
+  prepareNetworkRun,
   createNetworkProfileHost,
   createSystemSecretStore,
   createFileOAuthProfileStore,
@@ -243,8 +245,30 @@ export function createDesktopCredentialHost(session: Session, options: DesktopCr
     authorizationSessions?.closeOwner(owner);
   }
 
+  async function syncReferences(context: ReturnType<typeof networkContext>) {
+    const state=await loadSyncState(context.workspaceRoot,context.locator);
+    return (state?.sources??[]).flatMap(({source})=>source.networkProfileRef?[{
+      profileId:source.networkProfileRef,
+      name:context.location.project.collections.find(c=>c.id===source.moduleId)?.name??source.kind,
+    }]:[]);
+  }
+
+  // Use the normal local run preparation on the draft. Never return key material or make a request.
+  async function networkProfilesCheck(input: { locator: ProjectLocator; revision: string; configuration: NetworkConfiguration; environmentId?:string }) {
+    try {
+      const {host,location}=await networkHost(input.locator,input.environmentId);
+      if(input.environmentId&&!location.project.environments.some(e=>e.id===input.environmentId))return false;
+      await prepareNetworkRun({ scope:host.scope,secretStore:getStore(),store:{
+        load:async()=>({revision:input.revision,configuration:input.configuration}),
+        save:async()=>{throw new Error("read-only");},
+      }});
+      return true;
+    }catch{return false;}
+  }
+
   async function networkProfilesGet(locatorValue: ProjectLocator) {
-    const { location, host } = await networkHost(locatorValue);
+    const context = await networkHost(locatorValue);
+    const { location, host } = context;
     const loaded = await host.store.load(host.scope);
     const refs = new Map<string, SecretRef>();
     for (const profile of loaded.configuration.profiles) {
@@ -269,6 +293,7 @@ export function createDesktopCredentialHost(session: Session, options: DesktopCr
       configuration: loaded.configuration,
       environments: location.project.environments.map(({ id, name }) => ({ id, name })),
       secretStatuses,
+      syncReferences: await syncReferences(context),
     };
   }
 
@@ -286,6 +311,9 @@ export function createDesktopCredentialHost(session: Session, options: DesktopCr
       privateRoot: options.networkPrivateRoot ?? defaultNetworkPrivateRoot(),
       secretStore: getStore(),
     });
+    const existing=(await host.store.load(host.scope)).configuration.profiles;
+    const removed=new Set(existing.filter(p=>!parsed.data.profiles.some(q=>q.id===p.id)).map(p=>p.id));
+    if(removed.size && (await syncReferences(context)).some(r=>removed.has(r.profileId)))throw new Error("Network profile in use by a sync source.");
     return { revision: await host.store.save(host.scope, parsed.data, input.revision) };
   }
 
@@ -319,6 +347,7 @@ export function createDesktopCredentialHost(session: Session, options: DesktopCr
       return { host: context.host, secretStore: getStore(), scope: context.host.scope.project };
     },
     networkProfilesGet,
+    networkProfilesCheck,
     networkProfilesSave,
     networkSecretImportFromFile,
     oauthProfilesGet,

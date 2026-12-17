@@ -11,6 +11,8 @@ import type { createTabsStore } from "../stores/tabs.js";
 import ThemeLanguageToggle from "./ThemeLanguageToggle.vue";
 import ProjectTabs from "./ProjectTabs.vue";
 import PluginsView from "./PluginsView.vue";
+import { useLocale } from "../i18n/bridge";
+import { savePreference, themePreference } from "../theme";
 import NetworkSettings from "./NetworkSettings.vue";
 import OnlineExecutionCacheSettings from "./OnlineExecutionCacheSettings.vue";
 import appIcon from "../../../../build/icon.png";
@@ -28,6 +30,12 @@ const emit = defineEmits<{ "open-palette": [] }>();
 const { t } = useI18n();
 
 const settingsOpen = ref(false);
+const {locale,setLocale}=useLocale();
+const section=ref("general");
+const sections=["general","network","cache","plugins"];
+async function revealPluginHome(){
+  try{await props.api.openPluginsHome()}catch{props.reportError(new Error(t("quality.openIssue")))}
+}
 const problemsOpen = ref(false);
 const settingsTrigger = ref<HTMLButtonElement>();
 const problemsTrigger = ref<HTMLButtonElement>();
@@ -141,21 +149,42 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
       </ul>
     </a-drawer>
     <a-drawer v-model:open="settingsOpen" :title="t('settings.title')" width="min(560px, 100vw)" data-testid="settings-drawer" @after-open-change="restoreDrawerFocus($event, settingsTrigger)">
-      <a-button v-if="ai" block data-testid="settings-ai" @click="openAiSettings">{{ t("aiSettings.title") }}</a-button>
-      <PluginsView :plugins="plugins" />
-      <OnlineExecutionCacheSettings v-if="online.execution" :execution="online.execution" :open="settingsOpen" />
-      <NetworkSettings
+      <nav class="settings-tabs" :aria-label="t('settings.title')">
+        <button v-for="item in sections" :key="item" type="button" :data-testid="'settings-'+item" :aria-pressed="item===section" @click="section=item">{{t("quality.tabs."+item)}}</button>
+        <button v-if="ai" type="button" data-testid="settings-ai" @click="openAiSettings">{{ t("aiSettings.title") }} ↗</button>
+      </nav>
+      <section v-show="section==='general'" class="pref-fields">
+        <label>{{t("quality.language")}}<select :value="locale" @change="setLocale(($event.target as HTMLSelectElement).value as 'zh-CN'|'en')"><option value="zh-CN">中文</option><option value="en">English</option></select></label>
+        <label>{{t('app.theme')}}<select :value="themePreference" @change="savePreference(($event.target as HTMLSelectElement).value as 'system'|'light'|'dark')"><option value="system">{{t('app.themeAuto')}}</option><option value="light">{{t('app.themeLight')}}</option><option value="dark">{{t('app.themeDark')}}</option></select></label>
+      </section>
+      <section v-show="section==='plugins'">
+        <PluginsView :plugins="plugins" />
+        <a-button data-testid="plugin-folder" @click="revealPluginHome">{{t("quality.openPlugins")}}</a-button>
+        <details class="help"><summary>{{t("quality.pluginHelp")}}</summary>{{t("quality.pluginInstructions")}}</details>
+      </section>
+      <OnlineExecutionCacheSettings v-show="section==='cache'" v-if="online.execution" :execution="online.execution" :open="settingsOpen" />
+      <section v-show="section==='network'">
+        <h3 v-if="activeLocalProjectTab">{{ workspace.findProject?.(activeLocalProjectTab.projectLocator)?.label??activeLocalProjectTab.projectLocator.projectId }}</h3>
+        <p v-else role="status">{{t("quality.networkScope")}}</p>
+        <KeepAlive><NetworkSettings
         v-if="activeLocalProjectTab"
         :key="`${activeLocalProjectTab.workspaceRef.dir}:${activeLocalProjectTab.projectLocator.workspaceId}:${activeLocalProjectTab.projectLocator.groupId}:${activeLocalProjectTab.projectLocator.projectId}`"
         :api="api"
         :locator="activeLocalProjectTab.projectLocator"
         :read-only="workspace.readOnly"
-      />
+        :open="settingsOpen"
+      /></KeepAlive></section>
     </a-drawer>
   </header>
 </template>
 
 <style scoped>
+.settings-tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:16px;border-bottom:1px solid var(--border)}
+.settings-tabs button{padding:8px 10px;background:transparent;border:none;border-bottom:2px solid transparent;font:inherit;color:var(--text-muted);cursor:pointer}
+.settings-tabs button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+.pref-fields label{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.pref-fields select{width:180px;color:var(--text);background:var(--bg);border:1px solid var(--border);padding:6px;border-radius:6px}
+.help{margin-top:10px}.help summary{cursor:pointer}
 .topbar {
   display: flex;
   align-items: center;

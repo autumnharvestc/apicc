@@ -60,9 +60,13 @@ describe("OnlineExecutionCacheSettings", () => {
     execution.cacheUsage = { ...execution.cacheUsage, inactiveContexts: 4 }; await flushPromises();
     expect((panel.get('[data-testid="execution-cache-max-contexts"]').element as HTMLInputElement).value).toBe("11");
     execution.cachePreferences = { ...execution.cachePreferences, maxInactiveContexts: 2 }; await flushPromises();
-    expect((panel.get('[data-testid="execution-cache-max-contexts"]').element as HTMLInputElement).value).toBe("2");
+    expect((panel.get('[data-testid="execution-cache-max-contexts"]').element as HTMLInputElement).value).toBe("11");
+    expect(panel.get("[data-testid=cache-effective]").text()).toContain("2");
     await panel.get('[data-testid="execution-cache-max-contexts"]').setValue("12");
     await panel.setProps({ open: false }); await panel.setProps({ open: true });
+    expect((panel.get('[data-testid="execution-cache-max-contexts"]').element as HTMLInputElement).value).toBe("12");
+    expect(execution.cachePreferences.maxInactiveContexts).toBe(2);
+    await panel.get('[data-testid=execution-cache-cancel]').trigger('click');
     expect((panel.get('[data-testid="execution-cache-max-contexts"]').element as HTMLInputElement).value).toBe("2");
   });
 
