@@ -706,7 +706,8 @@ export function createSession(options: SessionOptions = {}) {
       }
       expectedRevision = disk.revision;
     }
-    return { expectedRevision, deletions, assertDirectory: () => verifyWorkspaceDirectory(current.directory) };
+    return { expectedRevision, deletions, ...(storage === fileStorage ? { preserveUnchanged: true } : {}),
+      assertDirectory: () => verifyWorkspaceDirectory(current.directory) };
   }
 
   async function stableWorkspace(current: ActiveSession) {
@@ -1718,10 +1719,11 @@ function setContainerOperations(
     const variables = recordOfStrings(input.variables, "variables");
     const globals: ProjectGlobals = ProjectGlobalsSchema.parse({ query: input.query, headers: input.headers, cookies: input.cookies, body: input.body });
     return mutate((candidate, current, replaying) => {
-      if (replaying && candidate.name !== current.workspace.name) {
+      const { project } = locateProjectInCandidate(candidate, locator);
+      if (replaying && (candidate.name !== current.workspace.name
+        || project.name !== locateProjectInCandidate(current.workspace, locator).project.name)) {
         throw localWorkspaceError("revision-conflict", "Workspace revision changed during global settings edit.", current.root);
       }
-      const { project } = locateProjectInCandidate(candidate, locator);
       project.variables = variables;
       project.globals = globals;
       return { value: { variables, ...globals } };

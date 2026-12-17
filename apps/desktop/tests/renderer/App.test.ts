@@ -951,7 +951,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(wrapper.find('[data-testid="collaboration-target-picker"]').exists()).toBe(true); expect(calls).toEqual([]); expect(wrapper.get('[data-testid="run-btn"]').attributes('disabled')).toBeUndefined();
     } finally { try { await digest?.settle(); await flushPromises(); } finally { digest?.restore(); wrapper.unmount(); failingApi.onlineCollaboration = original; } }
   });
-  it.each(["page", "home"] as const)("撤销整项目的读取权限后可返回当前工作区的项目列表 · %s", async (entry) => {
+  it.each(["page", "home", "workspace"] as const)("撤销整项目的读取权限后可返回当前工作区的项目列表 · %s", async (entry) => {
     const asset = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const scope = { workspaceId: "11", groupId: "22", projectId: "33" };
     const projects = [{ id: "33", groupId: "22", name: asset.name, myRole: "VIEWER" as const }];
@@ -986,6 +986,15 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       const alert = wrapper.get('[data-testid="online-project-access-lost"]');
       expect(alert.text()).toContain("无法继续访问此项目");
       expect(wrapper.findComponent(OnlineProjectAssets).exists()).toBe(false);
+      if (entry === "workspace") {
+        // Tab activation changes the resident workspace before updating the selected tab.
+        online.activeWorkspaceId = "22";
+        await flushPromises();
+        expect(online.sessions["11"]?.projects).toEqual([]);
+        expect(failingApi.onlineTreeView).not.toHaveBeenCalledWith("22", true);
+        expect(tabs.tabs.some(tab => tab.projectName === asset.name)).toBe(true);
+        return;
+      }
       if (entry === "page") await alert.get('[data-testid="return-to-project-list"]').trigger("click");
       else await wrapper.get('[data-testid="topbar-home"]').trigger("click");
       await flushPromises();

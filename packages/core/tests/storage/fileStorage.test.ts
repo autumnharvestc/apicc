@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
@@ -132,6 +132,41 @@ function editYaml(path: string, edit: (document: Record<string, unknown>) => voi
 }
 
 describe("fileStorage — Task 4 contract file adapter", () => {
+  it("preserves raw bytes only for unchanged definitions when the desktop opts in", async () => {
+    const root = temporaryRoot();
+    try {
+      const source = workspace();
+      const { group, project } = projectLocation(source);
+      const path = join(root, projectMetadataFilePath(group.id, project.id));
+      await saveNew(root, source);
+      const original = "# local comment\n" + readFileSync(path, "utf8");
+      writeFileSync(path, original);
+      const before = await adapter.load(root);
+      before.workspace.name = "updated";
+      const saved = await fileStorage.save(root, before.workspace, {
+        deletions: [], expectedRevision: before.revision, preserveUnchanged: true,
+      });
+      expect(readFileSync(path, "utf8")).toBe(original);
+      await expect(fileStorage.save(root, before.workspace, {
+        deletions: [projectMetadataFilePath(group.id, project.id)], expectedRevision: saved.revision, preserveUnchanged: true,
+      })).rejects.toThrow(/conflicting paths/);
+      const current = await adapter.load(root);
+      expect(current.workspace.name).toBe("updated");
+      expect(current.revision).toBe(saved.revision);
+      await expect(fileStorage.save(root, source, {
+        deletions: [], expectedRevision: before.revision, preserveUnchanged: true,
+      })).rejects.toMatchObject({ reason: "revision-conflict" });
+      expect(readFileSync(path, "utf8")).toBe(original);
+      projectLocation(current.workspace).project.name = "changed project";
+      await fileStorage.save(root, current.workspace, {
+        deletions: [], expectedRevision: current.revision, preserveUnchanged: true,
+      });
+      expect(projectLocation((await adapter.load(root)).workspace).project.name).toBe("changed project");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("save→load roundtrip preserves contract structure, variables, and identity", async () => {
     const root = temporaryRoot();
     const source = workspaceWithNonEmptyPersistenceFields();

@@ -41,7 +41,7 @@ const props = defineProps<{
   reportError: (e: unknown) => void;
   /** 打开项目回调：组合根成签并激活（不变量 1）+ 切接口模块。 */
   openProject: (locator: ProjectLocator) => void;
-  openLocalWorkspace?: (root: string) => Promise<void>;
+  openLocalWorkspace?: (root: string, isCurrent?: () => boolean) => Promise<void>;
   refreshLocalWorkspace?: () => Promise<void>;
   /** 打开在线工作区回调（计划 C 终审 Important 1 ①，open-project 同款组合根模式）：组合根
    * 打开驻留会话并切接口模块——纯在线用户（无本地工作区）从主页打开在线工作区后由此离开
@@ -593,9 +593,10 @@ async function openLocalDir() {
   localBusy.value = true;
   try {
     const dir = await props.api.wsPickDirectory();
-    if (!dir || !current() || request !== pickerEpoch) return;
-    if (props.openLocalWorkspace) await props.openLocalWorkspace(dir);
-    else await props.workspace.open(dir);
+    const stillSelected = () => current() && request === pickerEpoch && selection.value === source;
+    if (!dir || !stillSelected()) return;
+    if (props.openLocalWorkspace) await props.openLocalWorkspace(dir, stillSelected);
+    else await props.workspace.open(dir, stillSelected);
     // An explicit directory open overrides the previous server, but never a newer user selection.
     if (mounted && selection.value === source && props.workspace.opened) selection.value = localSelection();
   } catch (error) { if (current() && request === pickerEpoch) props.reportError(error); }
@@ -603,11 +604,11 @@ async function openLocalDir() {
 }
 
 async function startCreateLocal() {
-  const current = captureContext(), request = ++pickerEpoch, trigger = document.activeElement;
+  const current = captureContext(), request = ++pickerEpoch, source = selection.value, trigger = document.activeElement;
   localBusy.value = true;
   try {
     const dir = await props.api.wsPickDirectory();
-    if (!dir || !current() || request !== pickerEpoch) return;
+    if (!dir || !current() || request !== pickerEpoch || source !== selection.value) return;
     rememberDialogTrigger(trigger); pendingRoot.value = dir; wsOperation.value = operation(); wsError.value = ""; wsDialogOpen.value = true;
   } catch (error) { if (current() && request === pickerEpoch) props.reportError(error); }
   finally { if (request === pickerEpoch) localBusy.value = false; }

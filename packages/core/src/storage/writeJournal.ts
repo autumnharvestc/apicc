@@ -544,6 +544,13 @@ function assertPlan(plan: WorkspaceWritePlan, deletions: readonly string[]): Arr
   return actions.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
 }
 
+/** Validate the whole candidate before filtering so a preserved path cannot be deleted or shadowed. */
+export function changedWorkspaceFiles(plan: WorkspaceWritePlan, baseline: WorkspaceWritePlan, deletions: readonly string[]): WorkspaceWritePlan {
+  assertPlan(plan, deletions);
+  // Canonical equality retains the original bytes, including comments and omitted defaults.
+  return { files: new Map([...plan.files].filter(([path, content]) => baseline.files.get(path) !== content)) };
+}
+
 async function checkWritableRoot(root: string, assertDirectory?: () => Promise<void>): Promise<void> {
   const revision = await calculateWorkspaceRevision(root);
   if (revision === "empty") {

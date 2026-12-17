@@ -914,7 +914,7 @@ watch(onlineProjectAccessLost, (lost, _, onCleanup) => {
   const { workspaceId, projectId } = context.scope;
   const session = online.sessions[workspaceId];
   if (!session) return;
-  const stop = watch(() => tabs.activeTabId, () => {
+  const stop = watch([() => tabs.activeTabId, () => online.activeWorkspaceId], () => {
     if (online.sessions[workspaceId] !== session) return;
     session.projects = session.projects.filter(project => project.id !== projectId);
     if (activeOnlineWorkspaceTarget.value?.workspaceId === workspaceId) void online.refreshTreeView(true);

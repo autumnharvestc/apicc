@@ -2381,6 +2381,19 @@ describe("HomeView", () => {
     expect.soft(bodyHas('home-project-dialog-name')).toBe(true); expect.soft((bodyFind('home-project-dialog-name')?.element as HTMLInputElement | undefined)?.value).toBe('Replacement'); expect(openProject).not.toHaveBeenCalled();
   });
 
+  it("B5 discards a picked directory after changing home source", async () => {
+    const openLocalWorkspace = vi.fn();
+    const { wrapper, api } = await mountWith(HomeView, { openLocalWorkspace, openProject: vi.fn(), openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn() });
+    let finish!: (value: string) => void;
+    vi.spyOn(api, "wsPickDirectory").mockImplementation(async () => new Promise(resolve => { finish = resolve; }));
+    await wrapper.get('[data-testid="home-workspace-more"]').trigger('click');
+    await expectBody("home-open-dir").trigger("click");
+    await wrapper.get(".group-select").trigger("click");
+    finish("/tmp/another-workspace");
+    await flushPromises();
+    expect(openLocalWorkspace).not.toHaveBeenCalled();
+  });
+
   it('audit discards a late directory picker receipt after the root changes', async () => {
     const { wrapper, api, workspace } = await mountWith(HomeView, { openProject: vi.fn(), openOnlineWorkspace: vi.fn(), openOnlineProject: vi.fn() });
     let finish!: (value: string) => void; vi.spyOn(api, 'wsPickDirectory').mockImplementation(async () => new Promise(resolve => { finish = resolve; }));

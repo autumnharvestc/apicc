@@ -196,6 +196,22 @@ describe("local project tabs use full project locators", () => {
     }
   });
 
+  it("B5 drops an open when a different server was selected during root resolution", async () => {
+    const { deps } = fullLocatorDeps();
+    let current = true;
+    Object.assign(deps.workspace, {
+      resolveRoot: vi.fn(async (dir: string) => {
+        current = false;
+        return dir;
+      }),
+    });
+    const tabs = createTabsStore(deps);
+    tabs.activateHome();
+    await tabs.openLocalWorkspace("/tmp/delayed-picker-root", () => current);
+    expect(deps.workspace.open).not.toHaveBeenCalled();
+    expect(tabs.activeTabId).toBeNull();
+  });
+
   it("drops a Home picker preflight when the user returns to a project before it resolves", async () => {
     const { deps } = fullLocatorDeps();
     const copy = "/tmp/delayed-picker-root";

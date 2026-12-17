@@ -1544,3 +1544,41 @@ describe("desktop session file transactions", () => {
     }
   });
 });
+
+it("preserves unrelated project bytes through home creation, rename, clone, move and deletion", async () => {
+  const temporary = await makeTempRoot();
+  try {
+    const root = temporary.path;
+    await persistWorkspace(root, makeWorkspace());
+    const path = join(root, "groups", IDS.groupTwo, "projects", IDS.projectTwo, "project.yaml");
+    const original = "# retained project note\n" + (await readFile(path, "utf8"))
+      .replace(/^stressPolicy:\r?\n(?:  [^\n]*\n)+/m, "");
+    await writeFile(path, original);
+    const session = createSession();
+    await session.open(root);
+    const group = { workspaceId: IDS.workspace, groupId: IDS.groupOne };
+    const target = { workspaceId: IDS.workspace, groupId: IDS.groupTwo };
+    const created = await session.createProject(group, "isolated project");
+    expect(await readFile(path, "utf8")).toBe(original);
+    const locator = { ...group, projectId: created.id };
+    await session.renameNode({ kind: "project", locator }, "renamed");
+    expect(await readFile(path, "utf8")).toBe(original);
+    const copy = await session.cloneProject(locator);
+    expect(await readFile(path, "utf8")).toBe(original);
+    await session.moveProject(locator, target);
+    expect(await readFile(path, "utf8")).toBe(original);
+    await session.deleteNode({ kind: "project", locator: { ...target, projectId: created.id } });
+    expect(await readFile(path, "utf8")).toBe(original);
+    const reopened = await createSession().open(root);
+    const projects = reopened.workspace.groups.flatMap(g => g.projects);
+    expect(projects.some(p => p.id === created.id)).toBe(false);
+    expect(projects.some(p => p.id === copy.id)).toBe(true);
+    const stale = createSession();
+    await stale.open(root);
+    await session.createGroup({ workspaceId: IDS.workspace }, "extra");
+    await expect(stale.createProject(group, "conflicting")).rejects.toMatchObject({ reason: "revision-conflict" });
+    expect(await readFile(path, "utf8")).toBe(original);
+  } finally {
+    await temporary.dispose();
+  }
+}, 30_000);

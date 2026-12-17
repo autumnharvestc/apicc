@@ -286,14 +286,14 @@ export function createTabsStore(deps: TabsStoreDeps) {
         this.persist();
       },
 
-      async openLocalWorkspace(dir: string): Promise<void> {
+      async openLocalWorkspace(dir: string, isCurrent: () => boolean = () => true): Promise<void> {
         const intent = ++workspacePickerIntent;
         const navigation = homeNavigation;
         const root = await deps.workspace.resolveRoot?.(dir) ?? dir;
         if (projectCommit) await waitForProjectCommit();
-        if (intent !== workspacePickerIntent || navigation !== homeNavigation || this.selectedPage.kind !== "home") return;
+        if (!isCurrent() || intent !== workspacePickerIntent || navigation !== homeNavigation || this.selectedPage.kind !== "home") return;
         if (deps.workspace.opened && deps.workspace.root === root) {
-          await deps.workspace.open(root);
+          await deps.workspace.open(root, isCurrent);
           return;
         }
         const retained = this.contextTab;
@@ -303,7 +303,7 @@ export function createTabsStore(deps: TabsStoreDeps) {
         else {
           const epoch = ++this.activationEpoch;
           this.restoring = false;
-          await commitProjectActivation(async () => { await deps.workspace.open(root, () => epoch === this.activationEpoch); });
+          await commitProjectActivation(async () => { await deps.workspace.open(root, () => isCurrent() && epoch === this.activationEpoch); });
         }
       },
 
