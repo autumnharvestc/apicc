@@ -190,6 +190,16 @@ test('CI141: read GitHub Actions txt job logs from an extracted archive', t => {
   assert.deepEqual(observed.failures, ['server/src/test/java/com/autumnharvestc/server/execution/StressScenarioAdmissionTest.java']);
 });
 
+test('CI149: prioritize the shared run identity projection even when the desktop selection is crowded', () => {
+  const facts = desktop + '/tests/renderer/recordFacts.test.ts';
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 42);
+  const p = analyze([desktop + '/src/renderer/src/execution/recordFacts.ts', ...crowd], {quick:true});
+  assert.ok(p.tests[facts], 'the projection test must run, not just appear among pending files');
+  assert.ok(commands(p).some(c => c.includes('vitest.mjs apps/desktop ') && c.includes(facts)));
+  assert.equal(Object.keys(p.tests).length, 16);
+  assert.ok(Object.keys(p.pending).length);
+});
+
 test('CI139: a crowded Quick still exercises both response hosts when the shared console changes', () => {
   const component = desktop + '/src/renderer/src/components/';
   const workspace = desktop + '/tests/renderer/components/onlineWorkspace.test.ts';

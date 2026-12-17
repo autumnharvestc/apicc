@@ -33,7 +33,9 @@ const caseInvocation: DebugInvocation = {mode:"case",locator,case:testCase};
 
 describe("recorded debug identity", () => {
   it("matches the entire asset path, case scope and replay identity", () => {
-    expect(facts(caseInvocation,caseResult)).toMatchObject({targetName:"Historical case",environmentName:"Historical environment",startedAt:history.startedAt});
+    expect(facts(caseInvocation,caseResult)).toMatchObject({targetId:testCase.caseId,targetName:"Historical API / Historical case",environmentName:"Historical environment",startedAt:history.startedAt});
+    const renamed = {...caseResult, outcomes: caseResult.outcomes.map(row => ({...row,apiName:"Other API"}))};
+    expect(facts(caseInvocation,renamed).targetName).toBe("Other API / Historical case");
     const others: DebugResult[] = [
       {...caseResult,source:{...base.source,locator:{...locator,groupId:"other"}}},
       {...caseResult,source:{...base.source,locator:{...locator,folderIds:[...locator.folderIds].reverse()}}},

@@ -10,6 +10,8 @@ const runtime = test('apps/collaboration-runtime/tests/');
 const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 'Test.java';
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  { ...rule('运行记录目标与历史身份', /^apps\/desktop\/src\/renderer\/src\/execution\/recordFacts\.ts$/,
+    desktop('renderer/recordFacts')), quickPriority: true },
   rule('资产变更脚本授权与协作样例', /^server\/src\/test\/resources\/(?:generate-asset-mutation-fixtures\.mjs|asset-mutation-fixtures\.json)$/,
     java('access/ScriptMutationRace'), java('collaboration/CollaborationPolicy'), java('collaboration/SharedMockApi'), java('collaboration/CollaborationDeployment')),
   { ...rule('受控脚本运行时与任务投递', /^(?:packages\/(?:core\/src\/(?:sandbox\/jsEngine|plugin\/types)|plugin-sdk\/src\/index|execution\/src\/contract\/runtime)\.ts|packages\/execution\/build-identity-sources\.json|server\/src\/test\/resources\/scheduling\/job-control-batch\.json)$/,
