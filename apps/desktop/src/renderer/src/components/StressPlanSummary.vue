@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { StressPlan } from "@apicc/core";
-import { endLabel, independent } from "../execution/scenarioLoad.js";
+import { planEndLabel, independent } from "../execution/scenarioLoad.js";
 const props = defineProps<{ plan: StressPlan; location: string; name: string }>();
 const { locale } = useI18n();
 const en = computed(() => locale.value.startsWith("en"));
@@ -13,8 +13,7 @@ const label = computed(() => {
     (p.scenarios?.length ?? 1) + (en.value ? " scenarios" : " 个场景"),
     weight,
     p.scenarios?.at(-1)?.keyFlow ? p.scenarios.at(-1)!.keyFlow!.phase + (en.value?" phases":" 个阶段") :
-    (p.termination.durationMs && !p.termination.maxIterations ? (en.value ? "Est. " : "预计 ") : "") +
-      endLabel(p, en.value) || (en.value ? "By count" : "按次数结束"),
+    planEndLabel(p,en.value),
     props.location,
   ]
     .filter(Boolean)

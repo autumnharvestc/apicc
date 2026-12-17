@@ -599,6 +599,7 @@ async function debugRequest() {
     if (debugPathKey.value === address) responseError.value = error instanceof Error ? error.message : String(error);
   }
 }
+const caseVersions = reactive(new Map<string,string>());
 const businessReceipts = reactive(new Map<string, string>());
 const businessKey = computed(() => {
   const adapter = props.adapter;
@@ -668,7 +669,7 @@ const suiteStatus = computed(() => {
     : output?.kind === "failure" ? "failed" : undefined);
   const state = verdict ?? (receipt.error || suiteArchive.error.value ? "unknown"
     : job ? job.state === "ended" ? "unknown" : job.state : receipt.pending ? receipt.location.kind === "local" ? "running" : "submitting" : "unknown");
-  return { runId: receipt.runId, state, previous: props.adapter.testing.dirty || receipt.target.suiteVersion !== execution.value.view?.assets.version };
+  return { runId: receipt.runId, state, previous: props.adapter.testing.dirty || (receipt.environmentId || "") !== ((execution.value.environmentId ?? props.adapter.testing.suite?.environmentId) || "") || receipt.location.kind !== execution.value.location.kind || (receipt.location.kind==="agent" && execution.value.location.kind==="agent" && receipt.location.agentId!==execution.value.location.agentId) || receipt.target.suiteVersion !== execution.value.view?.assets.version };
 });
 const caseReceipt = computed(() => moduleView.value === "test" && pane.value === "cases" && !caseUnavailable.value
   ? businessSubmission.value : undefined);
@@ -684,6 +685,8 @@ const externalCaseRun = computed<import("../../stores/debug.js").CaseRunRecord |
   const output = receipt.result?.output ?? caseArchive.report.value?.output;
   const error = receipt.error || caseArchive.error.value || (output?.kind === "failure" ? output.error : "");
   return {
+    version: caseVersions.get(receipt.runId), startedAt:receipt.submittedAt,
+    locationName: receipt.location.kind === "local" ? t("onlineExecution.local") : receipt.locationName || t("onlineExecution.agent"),
     environmentName: receipt.environmentName ?? null,
     pending: !error && (receipt.pending || caseArchive.loading.value || (!!caseJob.value && caseJob.value.state !== "ended" && !output)),
     result: output?.kind === "debug" ? output.result : null,
@@ -709,12 +712,17 @@ async function showBusinessRecord(id: string) {
     !!receipt?.job && selected.job.jobId === receipt.job.jobId && selected.job.agentId === receipt.job.agentId && selected.job.executionId === receipt.job.executionId);
   if (matches && contextKey.value === owner && moduleView.value === view && key === businessKey.value) openRecords();
 }
-async function runCase(selected: CaseIdentity) {
+async function runCase(selected: CaseIdentity, version?:string) {
   const locator = props.adapter.editor.locator;
   if (!caseAvailable(selected) || !props.adapter.editor.api?.cases.some(c => c.id === selected.caseId && c.scope === selected.scope) || selectedApi.value !== JSON.stringify(locator)) return;
   props.adapter.cases.select(selected.caseId, selected.scope);
   if (!locator || !selected || props.adapter.editor.dirty || businessRunIssue.value) return;
-  await submitBusiness(() => runOnlineCase(execution.value, locator, selected));
+  const before = businessSubmission.value;
+  const pending = submitBusiness(() => runOnlineCase(execution.value, locator, selected));
+  const next = businessSubmission.value;
+  if(next && next!==before && version) caseVersions.set(next.runId,version);
+  for (const id of caseVersions.keys()) if (!execution.value.submissions.some(item=>item.runId===id)) caseVersions.delete(id);
+  await pending;
 }
 function stressCase(caseId: string) {
   const locator = props.adapter.editor.locator;
@@ -928,7 +936,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <TestView v-if="moduleView === 'test' && testPage !== 'stress'" :pane="testPage" :editor="adapter.editor" :cases="adapter.cases"
             :testing="adapter.testing" :ai="ai" :read-only="readOnly" :report-error="reportError"
             :interface-ready="!!selectedApi && selectedApi === JSON.stringify(adapter.editor.locator) && !pendingApi"
-            :external-case-run="externalCaseRun" :open-external-record="openCaseRecord"
+            :execution-location="[execution.location,execution.environmentId]" :envs="adapter.envs" :external-case-run="externalCaseRun" :open-external-record="openCaseRecord"
             :case-available="caseAvailable" :case-unavailable="caseUnavailable" :interface-loading="!!pendingApi" :external-run="runCase" :external-run-issue="businessRunIssue" :stress-disabled="readOnly || adapter.editor.dirty || execution.running"
             :external-suite-status="suiteStatus" @suite-record="id => action(() => showBusinessRecord(id))"
             :external-suite-preview="suitePreview" :external-suite-run="suiteRun" :suite-environment-id="execution.environmentId" :suggest-cases="ai ? () => ai!.fetchSuggestions() : undefined" @stress="stressCase" />

@@ -15,6 +15,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
   let navigation = 0;
   let changing = 0;
   let diskEpoch = 0;
+  let previewSequence = 0;
   let importSequence = 0;
   const alternate = new WeakMap<SuiteAsset, SuiteAsset["selection"]>();
   let importBasis = '';
@@ -60,6 +61,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
     error: "",
     diskConflict: null as DiskDraftConflict | null,
     saveFailure: null as LocalWorkspaceFailure | null,
+    resultBasis: "",
     preview: null as SuitePreview | null,
     result: null as SuiteOutput | null,
     evidenceMode: "failures" as "none" | "failures" | "all",
@@ -386,19 +388,31 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
         };
       } else if (!store.dirty && (view || !after)) restore();
     },
+    invalidatePreview() { previewSequence++; store.preview = null; },
     async previewSuite(overrides: SuiteRunOverrides = {}) {
-      const input = suiteInput(overrides); const token = generation;
-      try { const value = await api.previewSuite(input); if (token === generation && store.current) { store.preview = value; store.error = ""; } }
-      catch (error) { if (token === generation) { store.preview = null; store.error = message(error); } throw error; }
+      const input = suiteInput(overrides);
+      store.invalidatePreview();
+      const sequence = previewSequence, token = generation;
+      const basis = () => JSON.stringify([store.view?.context,store.suite,overrides]);
+      const saved = basis();
+      const current = () => sequence === previewSequence && token === generation && store.current && !store.dirty && saved === basis();
+      try {
+        const value = await api.previewSuite(input);
+        if (current()) { store.preview = value; store.error = ""; }
+      } catch (error) {
+        if (!current()) return;
+        store.error = message(error); throw error;
+      }
     },
     async run(overrides: SuiteRunOverrides = {}, saved?: { context: TestingAssets["context"]; suiteId: string; expectedDataDigest?: string }) {
       if (activeRun || changing) return;
       const input = suiteInput(overrides, saved); const token = generation;
+      const basis = JSON.stringify([store.suite, input.context.revision, !!overrides.allowDraft, overrides.environmentId ?? ""]);
       let output: SuiteOutput | undefined;
       const execution = { input, fromLaunch: !!saved, completion: Promise.resolve(), cancel: () => api.cancelSuite(clone(input)) };
       activeRun = execution; store.runningSuiteId=input.locator.suiteId; store.running = true; store.result = null;
       execution.completion = (async () => {
-        try { output = await api.runSuite(input); if (token === generation && store.current && store.suite?.id === input.locator.suiteId) { store.result = output; store.error = ""; } }
+        try { output = await api.runSuite(input); if (token === generation && store.current && store.suite?.id === input.locator.suiteId) { store.resultBasis = basis; store.result = output; store.error = ""; } }
         catch (error) { if (token === generation && store.current) store.error = message(error); throw error; }
         finally { if (activeRun === execution) { activeRun = null; store.runningSuiteId=""; store.running = false; } }
       })();

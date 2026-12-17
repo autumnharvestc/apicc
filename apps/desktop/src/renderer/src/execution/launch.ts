@@ -1,6 +1,6 @@
 import type { ApiAsset, ContractProject, DebugInvocation, JsonValue, StressPlan, SuiteAsset, Workflow } from "@apicc/core";
 import { createReadonlyProjectAssetContext } from "@apicc/core/assets/context";
-import { resolveSuitePlan } from "@apicc/core/testing/selection";
+import { resolveSuitePlan, suiteCaseRequests, suiteCaseKey } from "@apicc/core/testing/selection";
 import { StressPlanSchema } from "@apicc/core/schema";
 import type { ApiLocator } from "../../../shared/locations.js";
 import type { OnlineExecutionStore } from "../stores/onlineExecution.js";
@@ -31,7 +31,34 @@ export function runOnlineSuite(execution: OnlineExecutionStore, suite: SuiteAsse
 export function previewOnlineSuite(project: ContractProject, assets: ApiAsset[], revision: string, suiteId: string, allowDraft: boolean, environmentId?: string) {
   const context = createReadonlyProjectAssetContext({ projectId: project.id, project, assets,
     models: project.models, components: project.components, suites: project.suites, datasets: project.datasets });
-  return resolveSuitePlan({ project, context, definitionRevision: revision }, suiteId, { allowDraft, environmentId });
+  const snapshot = { project, context, definitionRevision: revision };
+  const plan = resolveSuitePlan(snapshot, suiteId, { allowDraft, environmentId });
+  const data = new Map(project.datasets?.map(item => [item.id,item]));
+  const rows = new Map<string,number>();
+  const sources = new Map<string,number>();
+  let needsFile=false;
+  suiteCaseRequests(snapshot,plan).forEach(({testCase},i)=>{
+    const driver = testCase.dataDriver;
+    const id = plan.datasetId ?? (driver && "datasetId" in driver ? driver.datasetId : undefined);
+    const source = id && data.get(id);
+    if(id && (!source || !source.rows.length)) throw new Error("suite-data-unavailable");
+    if(driver && !id) needsFile=true;
+    if(source) sources.set(source.name,source.rows.length);
+    rows.set(suiteCaseKey(plan.selections[i]!.locator), source ? source.rows.length : driver ? NaN : 1);
+  });
+  const counts = plan.entries.map(entry=>{
+    const sizes=entry.cases.map(item=>rows.get(suiteCaseKey(item.locator)) ?? 1);
+    return entry.executionTerms
+      ? entry.executionTerms.reduce((n,term)=>term.maxCalls===null?Infinity:n+term.maxCalls*term.maxAttempts*(sizes[term.selectionIndex]??1),0)
+      : sizes.reduce((n,size)=>n+size,0);
+  });
+  const total = counts.reduce((sum,count)=>sum+count,0);
+  if((!Number.isSafeInteger(total) && !(needsFile && Number.isNaN(total)))||total>50000) throw new Error("suite-execution-limit");
+  return {...plan, scale:{outerRows:plan.datasetId ? data.get(plan.datasetId)?.rows.length ?? 0 : 1,
+    counts, needsFile, plannedExecutions:total,sources:[...sources]}};
+}
+export type SuitePlanPreview = import("@apicc/core/testing/selection").ResolvedSuitePlan & {
+  scale?: ReturnType<typeof previewOnlineSuite>["scale"];
 }
 
 export function runOnlineStress(execution: OnlineExecutionStore, plan: StressPlan, savedPlanId: string, trial = false, indices?: number[]) {

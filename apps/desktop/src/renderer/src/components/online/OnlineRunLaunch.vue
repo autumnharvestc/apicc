@@ -93,13 +93,8 @@ const suitePreview = computed(() => {
       const chosen=cases.value.find(c=>c.locator.collectionId===locator.collectionId && c.locator.apiId===locator.apiId && c.caseId===locator.caseId && c.scope===locator.scope);
       return chosen?.testCase.dataDriver ? [chosen.testCase.dataDriver] : [];
     });
-    // Without a prepared snapshot only fixed single-case entries have a known bound.
-    const fixed = resolved.entries.every(row=>row.kind==="case");
-    const rows = resolved.datasetId ? dataset.value?.rows.length : undefined;
-    const planned = !fixed ? undefined : rows ? resolved.entries.length * rows
-      : !resolved.datasetId && !drivers.length ? resolved.entries.length : undefined;
-    return { count: resolved.entries.length, drivers:drivers.length, planned, error: "" };
-  } catch (error) { return { count: null, error: launchError(error, label) }; }
+    return { count: resolved.entries.length, drivers:drivers.length, planned:resolved.scale.needsFile ? undefined : resolved.scale.plannedExecutions, error: "" };
+  } catch (error) { return { count: null, error: String(error).includes("suite-execution-limit") ? t("quality.suiteLimit") : String(error).includes("suite-data-unavailable") ? t("quality.emptySource") : launchError(error, label) }; }
 });
 const saveRequired = computed(() => {
   const { adapter, execution } = props;

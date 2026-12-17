@@ -10,7 +10,22 @@
     "limit": "超出 10,000 行或 256 列",
     "changes": "{before} 行 → {after} 行 · {columns} 列",
     "download": "{format} · {count} 行",
-    "refresh": "数据集版本已改变，请刷新后再导出"
+    "refresh": "数据集版本已改变，请刷新后再导出",
+    "unverified": "无法核对执行时的定义",
+    "previous": "上次运行",
+    "outdated": "当前配置已变化",
+    "dynamic": "按实际分支执行",
+    "all": "未设置筛选，将选择全部适用用例",
+    "scope": "预览范围",
+    "identifiers": "标识",
+    "emptySource": "引用的数据集为空或不可用",
+    "rename": "重命名",
+    "copy": "复制",
+    "savePreview": "保存并预览",
+    "environment": "环境",
+    "suiteLimit": "无法计算有限的执行范围或预计超过 50,000 次",
+    "executions": "预计 {n} 次",
+    "fileRows": "文件行数待执行端读取"
   },
   "runImprovements": {
     "search": "搜索模块、接口、路径或用例",

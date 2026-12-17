@@ -113,7 +113,7 @@ function remove(index: number) {
       </label>
       <div class="cell-result">
         <span v-if="resultOf(row)" class="result-badge" :class="resultOf(row)!.pass ? 'is-pass' : 'is-fail'">{{ t(resultOf(row)!.pass ? 'response.passed' : 'response.failed') }}</span>
-        <span v-else class="result-badge is-idle">—</span>
+        <span v-else class="result-badge is-idle">{{ workbench ? t("testingUi.notRun") : "—" }}</span>
       </div>
       <div class="cell-actions">
         <a-button class="delete-assertion" size="small" danger type="text" data-testid="assert-delete" :title="t('testPresentation.assertionDelete', { index: index + 1 })" :aria-label="t('testPresentation.assertionDelete', { index: index + 1 })" :disabled="readOnly" @click="remove(index)"><DeleteOutlined /></a-button>

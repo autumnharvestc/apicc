@@ -6,6 +6,7 @@ import {
   arrival,
   color,
   endLabel,
+  planEndLabel,
   loadLabel,
   measuredOffset,
   phaseLabel,
@@ -78,6 +79,7 @@ const chosen = computed(() => rows.value[selected.value]);
 </script>
 <template>
   <section class="scenarios" data-testid="stress-scene-results">
+    <strong v-if="report.plan.scenarios?.some(row=>row.schedule)">{{planEndLabel(report.plan,en)}}</strong>
     <div class="totals">
       <div v-for="[label, value] in metrics" :key="label">
         {{ label }}<strong>{{ value }}</strong>

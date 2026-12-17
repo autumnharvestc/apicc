@@ -90,6 +90,22 @@ export function endLabel(s: Pick<Schedule, "load" | "termination">, en: boolean,
     .filter(Boolean)
     .join(en ? " or " : " 或 ");
 }
+export function planEndLabel(plan:StressPlan,en:boolean) {
+  const lanes=plan.scenarios?.flatMap(s=>s.schedule?[s.schedule]:[]) ?? [];
+  if(lanes.length) {
+    const types=new Set(lanes.map(lane=>[duration(lane)!=null,!!lane.termination.maxIterations].join("-")));
+    if(types.size>1) return en?"Mixed end conditions":"混合结束条件";
+    if(lanes.some(lane=>lane.termination.maxIterations)){
+      if(lanes.length===1) return endLabel(lanes[0]!,en);
+      return duration(lanes[0]!)==null ? (en?"By count per scenario":"各场景按次数结束") : (en?"Time or count per scenario":"各场景按时长或次数结束");
+    }
+    if(!phased(plan)) return durationLabel(Math.max(...lanes.map(lane=>(lane.delayMs??0)+(duration(lane)??0))),en);
+  }
+  return endLabel(plan,en) || (en?"Per phase":"按阶段结束");
+}
+export const orderPlans = <T extends {name:string;id:string}>(plans:readonly T[]) =>
+  [...plans].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"})||a.id.localeCompare(b.id));
+
 export function setLanes(plan: StressPlan, lanes: Lane[]) {
   const cap = lanes.reduce((sum, row) => sum + row.schedule.maxVus, 0);
   const end = lanes.map((s) => (duration(s.schedule) == null ? null : s.schedule.delayMs + duration(s.schedule)!));

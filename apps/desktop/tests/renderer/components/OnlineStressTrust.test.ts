@@ -476,7 +476,7 @@ it("saves a named draft before the explicit final confirmation and links only it
     await f.click("new"); expect(f.input("name").element.value).toBe("");
     await f.input("name").setValue("Named draft");
     await f.panel.get('[data-testid="stress-vus"]').setValue(3);
-    expect(f.panel.text()).toContain("保存并运行");
+    expect(f.panel.get('[data-testid="online-stress-save-run"]').text()).toBe("保存并预览");
     await f.click("save-run");
     expect(f.calls).toMatchObject([{operation:"saveProject",project:{stressPlans:[{id:"A"},{id:"B"},{name:"Named draft",plan:{maxVus:3}}]}}]);
     expect(f.panel.text()).toContain("已保存版本 2");

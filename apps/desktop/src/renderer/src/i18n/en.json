@@ -10,7 +10,22 @@
     "limit": "Exceeds 10,000 rows or 256 columns",
     "changes": "{before} → {after} rows · {columns} columns",
     "download": "{format} · {count} rows",
-    "refresh": "The dataset revision changed. Refresh before exporting."
+    "refresh": "The dataset revision changed. Refresh before exporting.",
+    "unverified": "Cannot verify the definition used for this run",
+    "previous": "Previous run",
+    "outdated": "Current configuration has changed",
+    "dynamic": "Depends on branches taken",
+    "all": "No filters. All eligible cases are included.",
+    "scope": "Preview scope",
+    "identifiers": "Identifiers",
+    "emptySource": "Referenced dataset is empty or unavailable",
+    "rename": "Rename",
+    "copy": "Copy",
+    "savePreview": "Save and preview",
+    "environment": "Environment",
+    "suiteLimit": "Cannot bound the execution count or more than 50,000 executions",
+    "executions": "{n} planned",
+    "fileRows": "Row count depends on the file at the execution location"
   },
   "runImprovements": {
     "search": "Search modules, APIs, paths or cases",

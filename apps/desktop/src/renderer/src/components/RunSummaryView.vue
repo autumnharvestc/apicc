@@ -34,6 +34,13 @@ const durationText = computed(() => {
 });
 
 // —— 失败项：紧贴摘要展示，点击定位到对应明细（工作流/套件条目在本组件内定位，用例行交给宿主） ——
+type SummaryEntry=NonNullable<NonNullable<typeof props.result.suite>["entries"]>[number];
+function entryName(entry: SummaryEntry,index:number) {
+  const match = props.result.cases.find(row=>row.entryId===entry.entryId && row.suiteRow===entry.suiteRow);
+  const name = match && [match.apiName,match.caseName].filter(Boolean).join(" / ");
+  if (!entry.workflowId && name) return name;
+  return t(entry.workflowId ? "reportPresentation.workflowKind" : "run.case")+" "+(index+1);
+}
 type Failure = { key: string; scope: 'workflow' | 'suite' | 'case'; index: number; title: string; kind: string; reason: string };
 const failures = computed<Failure[]>(() => {
   const result = props.result;
@@ -46,7 +53,7 @@ const failures = computed<Failure[]>(() => {
   });
   (result.suite?.entries ?? []).forEach((entry, index) => {
     if (entry.status !== 'failed' && entry.status !== 'aborted') return;
-    out.push({ key: 's' + index, scope: 'suite', index, title: entry.entryId,
+    out.push({ key: 's' + index, scope: 'suite', index, title: entryName(entry,index),
       kind: t(entry.kind === 'workflow' ? 'reportPresentation.workflowKind' : 'run.case'),
       reason: entry.error || (entry.skipReason ? label(entry.skipReason) : t('response.failed')) });
   });
@@ -133,7 +140,7 @@ function locate(item: Failure) {
           <thead><tr><th>{{ t('caseEvidence.entry') }}</th><th>{{ t('run.row') }}</th><th>{{ t('reportPresentation.kind') }}</th><th>{{ t('run.result') }}</th><th>{{ t('reportPresentation.reason') }}</th></tr></thead>
           <tbody><tr v-for="(entry, index) in result.suite.entries" :key="index" tabindex="-1"
             :data-entry-key="'s' + index" :class="{ located: located === 's' + index }">
-            <td>{{ entry.entryId }}<span v-if="entry.workflowId" class="identifier">{{ entry.workflowId }}</span></td><td>{{ entry.suiteRow === undefined ? '—' : entry.suiteRow + 1 }}</td>
+            <td>{{ entryName(entry,index) }}<details><summary>{{ t('quality.identifiers') }}</summary><span class="identifier">{{ entry.entryId }}</span><span v-if="entry.workflowId" class="identifier">{{ entry.workflowId }}</span></details></td><td>{{ entry.suiteRow === undefined ? '—' : entry.suiteRow + 1 }}</td>
             <td>{{ t(entry.kind === 'workflow' ? 'reportPresentation.workflowKind' : 'run.case') }}</td><td><span class="status" :class="{ failed: entry.status === 'failed' || entry.status === 'aborted' }">{{ label(entry.status) }}</span></td>
             <td><p v-if="entry.error" class="business-text">{{ entry.error }}</p><p v-if="entry.skipReason">{{ label(entry.skipReason) }}</p><span v-if="!entry.error && !entry.skipReason">—</span></td>
           </tr></tbody>

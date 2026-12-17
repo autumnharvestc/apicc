@@ -99,8 +99,9 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
       <div v-if="timingParts.length" class="fact-line">
         <span v-for="(part, index) in timingParts" :key="index" class="stat-chip">{{ part }}</span>
       </div>
+      <p v-if="target?.available && target.reason==='unverified'" class="notice">{{ t("quality.unverified") }}</p>
       <p v-if="target?.changed" class="notice warn" data-testid="evidence-revision-changed">{{ t('caseEvidence.changed') }}</p>
-      <p v-if="target && !target.available" class="notice warn">{{ target.reason || t('caseEvidence.unavailable') }}</p>
+      <p v-if="target && !target.available" class="notice warn">{{ target.reason && target.reason!=="unverified" ? target.reason : t('caseEvidence.unavailable') }}</p>
       <p v-if="evidence.state === 'omitted' || evidence.truncated" class="notice warn">{{ t('caseEvidence.truncated') }}</p>
 
       <details v-if="!mode && (evidence.consoleStatus || evidence.console?.length)" class="row-console" data-testid="evidence-console">

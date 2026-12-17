@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { EllipsisOutlined, FileOutlined, LoadingOutlined, PlusOutlined, PlayCircleOutlined } from "@ant-design/icons-vue";
 import ActionMenu from "./ActionMenu.vue";
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { SuiteEntry } from "@apicc/core";
 import type { TestingStore } from "../stores/testing.js";
@@ -19,10 +19,11 @@ function runOverrides() {
   return { allowDraft: allowDraft.value, ...(id ? { environmentId: id } : {}) };
 }
 const emit = defineEmits<{ (event: "external-record", id: string): void; (event: "locate-evidence", identity: EvidenceIdentity): void; (event: "open-run-record", target: LocalRunRecordTarget): void }>();
-const props = defineProps<{ externalStatus?: {runId: string; state: string; previous?: boolean}; testing: TestingStore; projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection; externalPreview?: (allowDraft: boolean) => import("@apicc/core/testing/selection").ResolvedSuitePlan; environmentId?: string; externalRunIssue?: string; externalRun?: (allowDraft: boolean) => Promise<void>; ai?: import('../stores/ai.js').AiStore; refreshingDisk?: boolean }>();
+const props = defineProps<{ externalStatus?: {runId: string; state: string; previous?: boolean}; testing: TestingStore; projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection; externalPreview?: (allowDraft: boolean) => import("../execution/launch.js").SuitePlanPreview; environmentId?: string; externalRunIssue?: string; externalRun?: (allowDraft: boolean) => Promise<void>; ai?: import('../stores/ai.js').AiStore; refreshingDisk?: boolean }>();
 const { t, te } = useI18n(); const allowDraft = ref(false); const error = ref("");
 const confirmDelete = (name: string) => window.confirm(t('editorActions.confirmDelete', { name }));
 const launchLabel = useLaunchMessages();
+onBeforeUnmount(() => props.testing.invalidatePreview());
 const onlinePreview = ref<ReturnType<NonNullable<typeof props.externalPreview>>>();
 async function preview() {
   if (props.testing.dirty || !props.testing.current) return;
@@ -55,17 +56,27 @@ const runStatusLabel = computed(() => {
     : state === "submitting" ? t("testingUi.submitting")
     : te("executionLabels." + state) ? stateLabel(state)
     : state !== "unknown" && te("onlineExecution.states." + state) ? t("onlineExecution.states." + state) : t("testingUi.unavailable");
-  return props.externalStatus?.previous ? t("testingUi.priorRun", { status: label }) : label;
+  const previous = props.externalStatus?.previous || (!props.externalRun && props.testing.result && props.testing.resultBasis &&
+    props.testing.resultBasis !== JSON.stringify([suite.value,props.testing.view?.context.revision,allowDraft.value,props.projectEnvironment?.value ?? ""]));
+  return previous ? t("testingUi.priorRun", { status: label }) : label;
+});
+const previewEnvironment = computed(() => {
+  const id = onlinePreview.value?.environmentId ?? props.testing.preview?.plan.environmentId;
+  return props.testing.view?.environments.find(e=>e.id===id)?.name ?? t('testWorkbench.defaultEnvironment');
 });
 const resultCount = computed(() => props.testing.result?.result.suite?.total ?? props.testing.result?.result.total ?? 0);
 const resourceKey = computed(() => JSON.stringify([props.testing.view?.context.root, props.testing.view?.context.project, suite.value?.id]));
 watch(resourceKey, () => { showChoices.value = false; allowDraft.value = false; error.value = ""; errorIsTyped.value = false; });
-watch([resourceKey, allowDraft, () => props.testing.dirty, () => props.testing.view?.context.revision, () => props.environmentId], () => { onlinePreview.value = undefined; });
+watch([resourceKey, allowDraft, () => props.testing.dirty, () => props.testing.view?.context.revision,
+  () => props.projectEnvironment?.value, () => props.environmentId, () => JSON.stringify(suite.value)], () => {
+  onlinePreview.value = undefined;
+  props.testing.invalidatePreview();
+}, {flush:"sync"});
 watch(() => props.testing.saveFailure, (failure) => { if (!failure && errorIsTyped.value) { error.value = ""; errorIsTyped.value = false; } });
 async function attempt(operation: () => unknown | Promise<unknown>) {
   const key = resourceKey.value;
   try { await operation(); if (key === resourceKey.value) { error.value = ""; errorIsTyped.value = false; } }
-  catch (failure) { if (key === resourceKey.value) { error.value = diskErrorMessage(failure, t); errorIsTyped.value = failure instanceof LocalWorkspaceError; } }
+  catch (failure) { if (key === resourceKey.value) { error.value = String(failure).includes("suite-execution-limit") ? t("quality.suiteLimit") : String(failure).includes("suite-data-unavailable") ? t("quality.emptySource") : diskErrorMessage(failure, t); errorIsTyped.value = failure instanceof LocalWorkspaceError; } }
 }
 function field(key: string, value: unknown) { if (!props.testing.readOnly && suite.value) Object.assign(suite.value, { [key]: value }); }
 function mode(value: string) { props.testing.switchSelection(value === "query" ? "query" : "explicit"); }
@@ -131,6 +142,7 @@ function analyzeReport() {
       <button v-if="externalStatus" class="ghost-action" type="button" data-testid="suite-open-record"
         @click="emit('external-record', externalStatus.runId)">{{ t("projectWorkbench.viewRun") }}</button>
       <div class="asset-actions">
+        <button v-if="!externalRun || externalPreview" data-testid="suite-preview" :disabled="testing.dirty || testing.running || !testing.current" @click="attempt(preview)">{{ t('quality.scope') }}</button>
         <button class="run-suite primary" data-testid="suite-run" :disabled="!!externalRunIssue || testing.dirty || testing.running || !testing.current" @click="attempt(() => externalRun ? externalRun(allowDraft) : testing.run(runOverrides()))">
           <LoadingOutlined v-if="testing.currentSuiteRunning ?? testing.running" class="spin" /><PlayCircleOutlined v-else /> {{ t('testing.run') }}
         </button>
@@ -163,6 +175,7 @@ function analyzeReport() {
             <tbody><tr v-for="(entry,index) in suite.selection.entries" :key="entry.id" tabindex="-1" :data-source="entry.kind==='workflow'?entry.workflowId:undefined" :data-usage="index"><th>{{ index + 1 }}</th><td>{{ entry.kind === 'workflow' ? t('testingUi.workflow') : caseSummary(entry)?.apiName ?? entry.apiId }}</td><td>{{ label(entry) }}</td><td class="order-controls"><button :aria-label="t('testingUi.moveUp', {name:label(entry)})" :title="t('testingUi.moveUp', {name:label(entry)})" :disabled="testing.readOnly || index === 0" @click="move(index,-1)">↑</button><button :aria-label="t('testingUi.moveDown', {name:label(entry)})" :title="t('testingUi.moveDown', {name:label(entry)})" :disabled="testing.readOnly || index === suite.selection.entries.length - 1" @click="move(index,1)">↓</button></td></tr></tbody></table></div>
         </template>
         <template v-else>
+          <p v-if="!suite.selection.caseTags?.length && !suite.selection.collectionIds?.length" role="status">{{ t('quality.all') }}</p>
           <label>{{ t('testing.collections') }}<select multiple :value="suite.selection.collectionIds" :disabled="testing.readOnly" @change="query('collectionIds',Array.from(($event.target as HTMLSelectElement).selectedOptions).map(item => item.value))"><option v-for="item in testing.view?.collections" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
           <label>{{ t('testing.caseTags') }}<input data-testid="suite-query-tags" :value="suite.selection.caseTags?.join(', ')" :disabled="testing.readOnly" @change="query('caseTags',($event.target as HTMLInputElement).value.split(',').map(value=>value.trim()).filter(Boolean))" /></label>
           <p class="hint">{{ t('testing.queryHint') }}</p>
@@ -175,20 +188,27 @@ function analyzeReport() {
 
         <label>{{ t('testing.reporters') }}<select multiple :value="suite.reporters" :disabled="testing.readOnly" @change="field('reporters',Array.from(($event.target as HTMLSelectElement).selectedOptions).map(item=>item.value))"><option>html</option><option>json</option><option>junit</option></select></label>
 <label v-if="!externalRun" class="evidence-setting">{{ t('caseEvidence.collection') }}<select v-model="testing.evidenceMode" :disabled="testing.running || testing.transitioning"><option value="none">{{ t('caseEvidence.modeNone') }}</option><option value="failures">{{ t('caseEvidence.modeFailures') }}</option><option value="all">{{ t('caseEvidence.modeAll') }}</option></select></label>
-      <div class="run-toolbar"><label><input v-model="allowDraft" type="checkbox" :disabled="testing.running" />{{ t('testing.allowDraft') }}</label><button v-if="!externalRun || externalPreview" data-testid="suite-preview" :disabled="testing.dirty || testing.running || !testing.current" @click="attempt(preview)">{{ t('testing.preview') }}</button><button v-if="!externalRun && (testing.currentSuiteRunning ?? testing.running)" data-testid="suite-cancel" :disabled="!testing.running" @click="attempt(() => testing.cancel(testing.suite?.id))">{{ t('testing.cancel') }}</button></div>
+      <div class="run-toolbar"><label><input v-model="allowDraft" type="checkbox" :disabled="testing.running" />{{ t('testing.allowDraft') }}</label></div>
         </details>
       </div>
       <p v-if="externalRunIssue" role="status">{{ externalRunIssue }}</p>
 
+        <div v-if="testing.preview" class="form-card" data-testid="suite-preview-result"><h4 class="sub-label">{{ t('testing.previewTitle') }}</h4><p>{{ t('testAssets.dataset') }} · {{ testing.view?.datasets.find(item => item.id === testing.preview!.plan.datasetId)?.name ?? t('testing.none') }}</p><p>{{ t('quality.environment') }} · {{ previewEnvironment }}</p><p v-if="testing.preview.plan.entries.some(row=>row.kind==='workflow')">{{t('quality.dynamic')}}</p><p>{{ t('testing.scale', { entries: testing.preview.plan.entries.length, rows: testing.preview.outerRows, executions: testing.preview.plannedExecutions }) }}</p><div class="table-scroll"><table data-testid="suite-preview-table"><thead><tr><th>#</th><th>{{ t('testingUi.kind') }}</th><th>{{ t('testingUi.executions') }}</th><th>{{ t('testingUi.resolvedCases') }}</th></tr></thead><tbody><tr v-for="(entry,index) in testing.preview.plan.entries" :key="entry.id"><th>{{ index + 1 }}</th><td>{{ entry.kind === 'case' ? t('testingUi.case') : entry.kind === 'workflow' ? t('testingUi.workflow') : entry.kind }}</td><td>{{ testing.preview.entries[index]?.plannedExecutions ?? '—' }}</td><td><p v-if="entry.workflowId"><span :title="entry.workflowId">{{ testing.view?.workflows.find(item => item.id === entry.workflowId)?.name ?? entry.workflowId }}</span></p><div v-for="item in entry.cases" :key="JSON.stringify(item.locator)" :title="[item.locator.collectionId, ...item.locator.folderIds, item.locator.apiId, item.locator.caseId, item.locator.scope].join(' / ')">{{ resolvedCaseName(item.locator) }} · {{ item.locator.scope === 'base' ? t('testWorkbench.baseCase') : item.locator.scope }}<small v-if="caseSummary(item.locator)?.modulePath"> · {{ caseSummary(item.locator)?.modulePath }}</small></div></td></tr></tbody></table></div><div v-if="testing.preview.sources.length" class="table-scroll"><table><thead><tr><th>{{ t('testingUi.source') }}</th><th>{{ t('testing.rows') }}</th><th>{{ t('testingUi.notes') }}</th></tr></thead><tbody><tr v-for="(source,index) in testing.preview.sources" :key="index"><td :title="source.label">{{ sourceName(source.label) }}</td><td>{{ source.rowCount }}</td><td>{{ source.legacyEmptyFallback ? t('testing.legacyEmpty') : '—' }}</td></tr></tbody></table></div></div>
       <section v-if="onlinePreview" class="form-card" data-testid="suite-online-preview">
         <h3>{{ t('testing.previewTitle') }}</h3><p>{{ t('testAssets.dataset') }} · {{ testing.view?.datasets.find(item => item.id === onlinePreview!.datasetId)?.name ?? t('testing.none') }}</p>
+        <p>{{ t('quality.environment') }} · {{ previewEnvironment }}</p>
+        <template v-if="onlinePreview.scale"><p v-if="onlinePreview.scale.needsFile">{{ t("quality.fileRows") }}</p>
+          <p>{{ t('testing.scale',{entries:onlinePreview.entries.length,rows:onlinePreview.scale.outerRows,executions: Number.isFinite(onlinePreview.scale.plannedExecutions) ? onlinePreview.scale.plannedExecutions : '—'}) }}</p>
+          <span v-for="([name,count],n) in onlinePreview.scale.sources" :key="n">{{ name }} · {{ count }} {{ t('testing.rows') }}　</span>
+          <p v-if="onlinePreview.entries.some(row=>row.kind==='workflow')">{{ t('quality.dynamic') }}</p>
+        </template>
         <table><thead><tr><th>{{ t('testAssets.sequence') }}</th><th>{{ t('testingUi.resolvedCases') }}</th></tr></thead><tbody>
-          <tr v-for="(entry,index) in onlinePreview.entries" :key="entry.id"><th>{{ index + 1 }}</th><td>
+          <tr v-for="(entry,index) in onlinePreview.entries" :key="entry.id"><th>{{ index + 1 }}</th><td><span v-if="onlinePreview.scale && Number.isFinite(onlinePreview.scale.counts[index])">{{t("quality.executions",{n:onlinePreview.scale.counts[index]})}} · </span>
             <span v-if="entry.workflowId">{{ testing.view?.workflows.find(item => item.id === entry.workflowId)?.name ?? entry.workflowId }}</span>
             <div v-for="item in entry.cases" :key="JSON.stringify(item.locator)" :title="[item.locator.collectionId, ...item.locator.folderIds, item.locator.apiId, item.locator.caseId, item.locator.scope].join(' / ')">{{ resolvedCaseName(item.locator) }} · {{ item.locator.scope === 'base' ? t('testWorkbench.baseCase') : item.locator.scope }}<small v-if="caseSummary(item.locator)?.modulePath"> · {{ caseSummary(item.locator)?.modulePath }}</small></div>
           </td></tr></tbody></table>
       </section>
-      <div v-if="testing.result || testing.preview" class="asset-region result-region">
+      <div v-if="testing.result" class="asset-region result-region">
         <div class="region-head">
           <span class="region-label">{{ t('testingUi.runResult') }}</span>
           <span class="region-count">{{ resultCount }}</span>
@@ -199,7 +219,6 @@ function analyzeReport() {
         </div>
         <div class="result-scroll">
         <div v-if="testing.result"><p>{{ t('run.reportingUnits', { total: testing.result.result.reportingUnits?.total ?? '—', failed: testing.result.result.reportingUnits?.failed ?? '—', diagnostics: testing.result.result.reportingUnits?.entryDiagnostics ?? '—' }) }}</p><details v-for="(row,index) in testing.result.result.cases" :key="JSON.stringify([row.locator,row.scope,row.entryId,row.suiteRow,row.row,row.nodeId,index])"><summary :title="row.entryId">{{ row.apiName }} / {{ row.caseName }} · {{ stateLabel(row.passed ? 'passed' : 'failed') }} · {{ t('run.row') }}={{ row.row === undefined ? '—' : row.row + 1 }}</summary><CaseEvidencePanel :evidence="row.evidence" :disabled="testing.running || testing.transitioning || testing.dirty" :inspect="testing.inspectEvidence" :rerun="testing.rerunEvidence" @locate="emit('locate-evidence', $event)" /></details></div>
-        <div v-if="testing.preview" data-testid="suite-preview-result"><h4 class="sub-label">{{ t('testing.previewTitle') }}</h4><p>{{ t('testAssets.dataset') }} · {{ testing.view?.datasets.find(item => item.id === testing.preview!.plan.datasetId)?.name ?? t('testing.none') }}</p><p>{{ t('testing.scale', { entries: testing.preview.plan.entries.length, rows: testing.preview.outerRows, executions: testing.preview.plannedExecutions }) }}</p><div class="table-scroll"><table data-testid="suite-preview-table"><thead><tr><th>#</th><th>{{ t('testingUi.kind') }}</th><th>{{ t('testingUi.executions') }}</th><th>{{ t('testingUi.resolvedCases') }}</th></tr></thead><tbody><tr v-for="(entry,index) in testing.preview.plan.entries" :key="entry.id"><th>{{ index + 1 }}</th><td>{{ entry.kind === 'case' ? t('testingUi.case') : entry.kind === 'workflow' ? t('testingUi.workflow') : entry.kind }}</td><td>{{ testing.preview.entries[index]?.plannedExecutions ?? '—' }}</td><td><p v-if="entry.workflowId"><span :title="entry.workflowId">{{ testing.view?.workflows.find(item => item.id === entry.workflowId)?.name ?? entry.workflowId }}</span></p><div v-for="item in entry.cases" :key="JSON.stringify(item.locator)" :title="[item.locator.collectionId, ...item.locator.folderIds, item.locator.apiId, item.locator.caseId, item.locator.scope].join(' / ')">{{ resolvedCaseName(item.locator) }} · {{ item.locator.scope === 'base' ? t('testWorkbench.baseCase') : item.locator.scope }}<small v-if="caseSummary(item.locator)?.modulePath"> · {{ caseSummary(item.locator)?.modulePath }}</small></div></td></tr></tbody></table></div><div v-if="testing.preview.sources.length" class="table-scroll"><table><thead><tr><th>{{ t('testingUi.source') }}</th><th>{{ t('testing.rows') }}</th><th>{{ t('testingUi.notes') }}</th></tr></thead><tbody><tr v-for="(source,index) in testing.preview.sources" :key="index"><td :title="source.label">{{ sourceName(source.label) }}</td><td>{{ source.rowCount }}</td><td>{{ source.legacyEmptyFallback ? t('testing.legacyEmpty') : '—' }}</td></tr></tbody></table></div></div>
         <div v-if="testing.result" data-testid="suite-result"><h4>{{ testing.result.result.collectionName }} · {{ stateLabel(testing.result.result.suite?.verdict) }}</h4><p>{{ t('testing.entryCounts', testing.result.result.suite ?? {}) }}</p><p>{{ t('testing.caseCounts', testing.result.result) }}</p><div class="table-scroll"><table data-testid="suite-result-table"><thead><tr><th>{{ t('caseEvidence.entry') }}</th><th>{{ t('testingUi.outerRow') }}</th><th>{{ t('testingUi.state') }}</th><th>{{ t('testingUi.reason') }}</th></tr></thead><tbody><tr v-for="(entry,index) in testing.result.result.suite?.entries" :key="index"><th :title="entry.entryId">{{ resultEntryName(entry) }}</th><td>{{ entry.suiteRow === undefined ? '—' : entry.suiteRow + 1 }}</td><td>{{ stateLabel(entry.status) }}</td><td><p v-if="entry.error" class="error">{{ entry.error }}</p><p v-if="entry.skipReason">{{ stateLabel(entry.skipReason) }}</p><span v-if="!entry.error && !entry.skipReason">—</span></td></tr></tbody></table></div><p v-for="warning in testing.result.result.warnings" :key="warning">{{ warning }}</p></div>
         <CaseEvidencePanel v-for="(attachment, i) in testing.result?.result.containerEvidence" :key="'container-' + i" :evidence="attachment" />
         <template v-for="entry in testing.result?.result.suite?.entries" :key="JSON.stringify([entry.entryId,entry.suiteRow])"><CaseEvidencePanel v-if="entry.status === 'failed' || entry.status === 'aborted'" :evidence="entryEvidence(entry)" :disabled="testing.running || testing.transitioning || testing.dirty" :inspect="testing.inspectEvidence" :rerun="testing.rerunEvidence" @locate="emit('locate-evidence', $event)" /></template>

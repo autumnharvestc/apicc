@@ -40,13 +40,14 @@ const props = defineProps<{
   interfaceReady?: boolean;
   interfaceLoading?: boolean;
   interfaceError?: string;
+  executionLocation?: unknown;
   externalCaseRun?: import("../stores/debug.js").CaseRunRecord;
   openExternalRecord?: () => void;
   externalRun?: (identity: import("../stores/cases.js").CaseIdentity) => Promise<void>;
   externalRunIssue?: string;
   stressDisabled?: boolean;
   externalSuiteStatus?: { runId: string; state: string; previous?: boolean };
-  externalSuitePreview?: (allowDraft: boolean) => import("@apicc/core/testing/selection").ResolvedSuitePlan;
+  externalSuitePreview?: (allowDraft: boolean) => import("../execution/launch.js").SuitePlanPreview;
   suiteEnvironmentId?: string;
   externalSuiteRun?: (allowDraft: boolean) => Promise<void>;
   suggestCases?: () => void;
@@ -68,6 +69,17 @@ const currentCase = computed(() => {
   if (props.caseUnavailable) return;
   const visible = api?.cases.filter(c => props.caseAvailable?.({ caseId: c.id, scope: c.scope }) !== false);
   return visible?.find((item) => item.id === identity?.caseId && item.scope === identity.scope) ?? visible?.[0];
+});
+const runContext = computed(() => {
+  const chain = [];
+  let env = props.envs?.envs.find(row=>row.id===(props.projectEnvironment?.value ?? props.suiteEnvironmentId));
+  const visited = new Set<string>();
+  while(env && !visited.has(env.id)){
+    visited.add(env.id); chain.push([env.id,env.variables,env.baseUrls]);
+    const parent = env.extends;
+    env = parent ? props.envs?.envs.find(row=>row.id===parent || row.name===parent) : undefined;
+  }
+  return [chain,props.envs?.globals,props.executionLocation];
 });
 const run = computed(() => currentCase.value ? props.externalCaseRun ?? props.debug?.caseRunFor(props.editor, { caseId: currentCase.value.id, scope: currentCase.value.scope }) : undefined);
 const record = computed<LocalRunRecordTarget | undefined>(() => {
@@ -124,11 +136,12 @@ function showResult() {
       </div>
       <EmptyState v-else-if="interfaceReady === false || !editor.api" :text="t(interfaceLoading ? 'testWorkbench.loadingApi' : 'testPresentation.pickInterface')" />
       <template v-else>
-        <CasePanel workbench :external-case-run="externalCaseRun" :case-available="caseAvailable" :case-unavailable="caseUnavailable" :external-run="externalRun" :external-run-issue="externalRunIssue" :stress-disabled="stressDisabled" :suggest-cases="suggestCases" :project-environment="projectEnvironment" :can-operate="canOperate" :interface-path="interfacePath" :ai="ai" :editor="editor" :cases="cases" :debug="debug" :report-error="reportError" :read-only="readOnly" :operators="testing?.operators" :datasets="testing?.view?.datasets" :refresh-disk="refreshDisk" :refreshing-disk="refreshingDisk" @stress="(caseId: string) => emit('stress', caseId)" @show-result="showResult">
-          <template #after-cases>
+        <CasePanel workbench :run-context="runContext" :external-case-run="externalCaseRun" :case-available="caseAvailable" :case-unavailable="caseUnavailable" :external-run="externalRun" :external-run-issue="externalRunIssue" :stress-disabled="stressDisabled" :suggest-cases="suggestCases" :project-environment="projectEnvironment" :can-operate="canOperate" :interface-path="interfacePath" :ai="ai" :editor="editor" :cases="cases" :debug="debug" :report-error="reportError" :read-only="readOnly" :operators="testing?.operators" :datasets="testing?.view?.datasets" :refresh-disk="refreshDisk" :refreshing-disk="refreshingDisk" @stress="(caseId: string) => emit('stress', caseId)" @show-result="showResult">
+          <template #after-cases="{previous}">
             <section v-if="run" ref="resultRegion" class="asset-region result-region" data-testid="test-result" tabindex="-1" role="region" :aria-label="t('testWorkbench.result')">
               <div class="region-head">
-                <span class="region-label">{{ t("testWorkbench.result") }}</span>
+                <span class="region-label">{{ t(previous ? "quality.previous" : "testWorkbench.result") }}</span>
+                <span v-if="previous" data-testid="case-result-stale">{{ t("quality.outdated") }}</span>
                 <span class="status-pill" :data-tone="runTone" data-testid="case-run-status">{{ runStatusLabel }}</span>
                 <div class="region-actions">
                   <button v-if="openExternalRecord" type="button" class="ghost-action" data-testid="case-open-record" @click="openExternalRecord">{{ t("projectWorkbench.viewRun") }}</button>
@@ -137,7 +150,7 @@ function showResult() {
               </div>
               <div class="result">
                 <p class="result-environment"><strong>{{ t("testWorkbench.runEnvironment") }}</strong>
-                  {{ run.result?.run.envName ?? run.environmentName ?? t("testWorkbench.defaultEnvironment") }}</p>
+                  {{ run.result?.run.envName ?? run.environmentName ?? t("testWorkbench.defaultEnvironment") }} · {{ run.locationName || t("onlineExecution.local") }}<span v-if="run.startedAt"> · {{ new Date(run.startedAt).toLocaleString() }}</span></p>
                 <ResponseViewer v-if="run.pending || run.result || runError" :key="run.result?.runId ?? 'pending'" :result="run.result" :sending="run.pending" :error="runError" />
               </div>
             </section>

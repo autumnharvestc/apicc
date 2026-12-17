@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { revisionCheck } from "../../execution/resultVersion.js";
 import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
 import StressOverlay from "../StressOverlay.vue";
 import { debugVerdict } from "../../execution/debugVerdict.js";
@@ -31,15 +32,19 @@ const duration = (value: number) => value.toLocaleString(locale.value, { maximum
 const selected = computed(() => { const selection = props.execution.resultSelection; return selection?.kind === 'agent' && 'job' in selection ? selection.job : props.execution.jobs.find(job => job.jobId === props.execution.selectedJobId); });
 const fullSelected = computed(() => selected.value && isFullOnlineJob(selected.value) ? selected.value : undefined);
 const local = computed(() => { const selection = props.execution.resultSelection; return selection?.kind === 'agent' ? null : selection?.kind === 'local' && selection.runId !== props.execution.localResult?.runId ? null : props.execution.localResult; });
-async function inspectEvidence(identity: import("@apicc/core").EvidenceIdentity) {
+const inspectEvidence = computed(() => {
   const view = props.execution.latestView ?? props.execution.view;
-  const loc = identity.locator;
-  const available = !props.execution.projectAccessLost && !!props.projectLocator && !!view && identity.projectId === props.projectLocator.projectId &&
-    !!loc && !!view.project && !!findProjectSaveApi(view.project,{ ...loc, folderIds:[...loc.folderIds] })?.cases.some(
-      row => row.id === loc.caseId && row.scope === loc.scope);
-  const definitionRevision = view?.assets.version ?? "";
-  return { available, definitionRevision, changed:!!identity.definitionRevision && identity.definitionRevision !== definitionRevision };
-}
+  const project = view?.project, id = props.projectLocator?.projectId;
+  const revision = revisionCheck(project);
+  const lost = props.execution.projectAccessLost;
+  return async (identity: import("@apicc/core").EvidenceIdentity) => {
+    const loc = identity.locator;
+    const available = !lost && !!id && identity.projectId === id && !!loc && !!project &&
+      !!findProjectSaveApi(project,{...loc,folderIds:[...loc.folderIds]})?.cases.some(
+        row => row.id === loc.caseId && row.scope === loc.scope);
+    return { available, ...await revision(identity.definitionRevision) };
+  };
+});
 const report = computed(() => {
   const selection = props.execution.resultSelection, retained = props.execution.report;
   if (selection?.kind === 'local') return retained?.executionId === selection.runId ? retained : null;
@@ -329,9 +334,9 @@ const recordedEnvironment = computed(() => {
               <h5 class="section-title">{{ t('runRecords.caseResults') }}</h5>
               <p>{{ t('onlineExecution.logicalTotals', units!.summary) }}</p>
               <p>{{ t('onlineExecution.requestTotals', { started: output.result.requestFacts?.requestStarted ?? '—', completed: output.result.requestFacts?.requestCompleted ?? '—', exchanges: output.result.requestFacts?.httpExchanges ?? '—' }) }}</p>
-              <ul class="unit-list"><li v-for="(unit, index) in units!.invocations" :key="'invocation-' + index" class="unit-row" :data-tone="toneOf(unit.verdict)">{{ unit.workflowId }} · {{ label(unit.verdict) }} <span v-if="unit.error" class="unit-error">{{ unit.error }}</span></li>
-                <li v-for="(entry, index) in units!.diagnostics" :key="'diagnostic-' + index" class="unit-row" :data-tone="toneOf(entry.status)">{{ entry.entryId }} · {{ label(entry.status) }} <span v-if="entry.error" class="unit-error">{{ entry.error }}</span></li></ul>
-              <ul class="unit-list"><li v-for="(row, index) in output.result.cases" :key="index" class="unit-row" :data-tone="row.passed ? 'pass' : 'fail'">{{ row.apiName }} / {{ row.caseName }} · {{ label(row.passed ? 'passed' : 'failed') }} · <b class="num">{{ duration(row.durationMs) }} ms</b><span v-if="row.error" class="unit-error">{{ row.error }}</span><CaseEvidencePanel v-if="row.evidence" :evidence="row.evidence" :inspect="inspectEvidence" @locate="emit('locate',$event)" />
+              <ul class="unit-list"><li v-for="(unit, index) in units!.invocations" :key="'invocation-' + index" class="unit-row" :data-tone="toneOf(unit.verdict)"><span :title="unit.workflowId">{{ t("reportPresentation.workflowKind") }} {{ index+1 }}</span> · {{ label(unit.verdict) }} <span v-if="unit.error" class="unit-error">{{ unit.error }}</span></li>
+                <li v-for="(entry, index) in units!.diagnostics" :key="'diagnostic-' + index" class="unit-row" :data-tone="toneOf(entry.status)"><span :title="entry.entryId">{{ t("reportPresentation.suite") }} {{ index+1 }}</span> · {{ label(entry.status) }} <span v-if="entry.error" class="unit-error">{{ entry.error }}</span></li></ul>
+              <ul class="unit-list"><li v-for="(row, index) in output.result.cases" :key="index" class="unit-row" :data-tone="row.passed ? 'pass' : 'fail'">{{ row.apiName }} / {{ row.caseName }} · {{ label(row.passed ? 'passed' : 'failed') }} · <b class="num">{{ duration(row.durationMs) }} ms</b><span v-if="row.error" class="unit-error">{{ row.error }}</span><CaseEvidencePanel v-if="row.evidence" :api-name="row.apiName" :case-name="row.caseName" :evidence="row.evidence" :inspect="inspectEvidence" @locate="emit('locate',$event)" />
                 <button v-else disabled class="exec-button" :title="msg('notRecorded')">{{t('caseEvidence.locate')}} · {{msg("notRecorded")}}</button></li></ul>
             </template>
           </section>

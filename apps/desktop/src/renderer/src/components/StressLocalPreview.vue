@@ -113,8 +113,8 @@ function start() {
             : "共 " + indices.length + " 次迭代"
           : stress.planDirty || !stress.savedPlanId
             ? en
-              ? "Current draft"
-              : "当前草稿"
+              ? "Run draft without saving"
+              : "本次使用草稿，不保存"
             : t("localStressDraft.saved")
       }}</span>
       <button @click="close">{{ en ? "Cancel" : "取消" }}</button>

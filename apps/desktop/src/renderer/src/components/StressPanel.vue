@@ -15,6 +15,9 @@ import { createStressFormDefaults, type createStressStore } from "../stores/stre
 import StressReportView from "./StressReportView.vue";
 import StressPlanSummary from "./StressPlanSummary.vue";
 import StressLocalPreview from "./StressLocalPreview.vue";
+import { nextTick as afterPlanOpen } from "vue";
+import {orderPlans} from "../execution/scenarioLoad.js";
+import ActionMenu from "./ActionMenu.vue";
 import StressPlanHeading from './StressPlanHeading.vue';
 import StressPlanTransfer from "./StressPlanTransfer.vue";
 import StressPolicyDialog from "./StressPolicyDialog.vue";
@@ -70,7 +73,7 @@ const en=computed(()=>locale.value.startsWith('en'));
 const policyOpen = ref(false);
 const filter = ref("");
 const planSearch = ref("");
-const visiblePlans = computed(() => props.stress.plans.filter(item => item.name.toLocaleLowerCase().includes(planSearch.value.trim().toLocaleLowerCase())));
+const visiblePlans = computed(() => orderPlans(props.stress.plans).filter(item => item.name.toLocaleLowerCase().includes(planSearch.value.trim().toLocaleLowerCase())));
 const targetAvailable = computed(() => {
   const target = props.stress.plan?.target;
   return !activeTargets.value || !!target && activeTargets.value.some(row => stressKey(row.target) === stressKey(target));
@@ -178,6 +181,26 @@ async function importPlan(name: string, plan: SavedStressPlan["plan"]) {
     }
     throw error;
   }
+}
+async function planAction(key:string, saved:SavedStressPlan) {
+  if (props.stress.running || props.stress.planSaving || props.stress.planDeleting || props.readOnly) return;
+  if(key==="delete") return removePlan(saved);
+  const owner=props.stress.planOwner;
+  if (!owner) return;
+  if(key==="copy"){
+    const copy=JSON.parse(JSON.stringify(saved.plan));
+    props.stress.newPlan(copy.target);
+    if (props.stress.savedPlanId || !props.stress.plan) return;
+    Object.assign(props.stress.plan, copy);
+    props.stress.planName=saved.name.slice(0,188)+(en.value?" (copy)":" 副本");
+    props.stress.rememberPlan();
+  } else {
+    await props.stress.openPlan(saved.id);
+    if (!props.stress.planCurrent(owner) || props.stress.savedPlanId!==saved.id) return;
+  }
+  pane.value="configuration";
+  await afterPlanOpen();
+  document.querySelector<HTMLInputElement>('.workbench-main .plan-head input')?.select();
 }
 async function removePlan(saved: SavedStressPlan) {
   const owner = props.stress.planOwner;
@@ -302,8 +325,11 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
           <div v-for="saved in visiblePlans" :key="saved.id" class="nav-row" :class="{selected:saved.id === stress.savedPlanId}">
             <button class="name-action" :title="saved.name" :data-plan-id="saved.id" :disabled="stress.running || stress.planDeleting"
               @click="perform(async () => { await stress.openPlan(saved.id); pane = 'configuration'; })">{{ saved.name }}</button>
-            <button class="icon-action" :data-testid="'stress-plan-delete-' + saved.id" :title="t('stress.workbench.remove')" :aria-label="t('stress.workbench.remove')"
-              :disabled="readOnly || stress.running || stress.planSaving || stress.planDeleting" @click="perform(() => removePlan(saved))">×</button>
+            <ActionMenu :label="t('requestWorkbench.more')+' · '+saved.name" :test-id="'stress-plan-more-'+saved.id"
+              :disabled="readOnly || stress.running || stress.planSaving || stress.planDeleting"
+              :items="[{key:'rename',label:t('quality.rename')},{key:'copy',label:t('quality.copy')},
+              {key:'delete',label:t('stress.workbench.remove'),testId:'stress-plan-delete-'+saved.id,danger:true,divider:true,disabled:stress.savedPlanId===saved.id && stress.planDirty}]"
+              @select="key=>perform(()=>planAction(key,saved))">•••</ActionMenu>
           </div>
         </div>
         <div class="nav-title"><span :title="t('stress.workbench.provenHistory')"><HistoryOutlined class="nav-icon" />{{ en?'Recent runs':'最近运行' }}</span><button class="icon-action" :title="t('stress.workbench.refresh')" :aria-label="t('stress.workbench.refresh')" @click="perform(() => stress.loadStressHistory())"><ReloadOutlined class="nav-icon" /></button></div>

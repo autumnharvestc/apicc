@@ -20,7 +20,7 @@ type Editor = ReturnType<typeof useEditorStore>;
 type RunFn = (input: DebugInvocation) => Promise<DebugResult>;
 type StartFn = (onStarted: (runId: string) => boolean) => Promise<DebugResult>;
 type OnRunAccepted = () => void;
-export type CaseRunRecord = { tabId?: string; environmentName: string | null; pending: boolean; result: (DebugResult & { historyId?: string }) | null; error: string | null };
+export type CaseRunRecord = { version?: string; startedAt?: string; locationName?: string; tabId?: string; environmentName: string | null; pending: boolean; result: (DebugResult & { historyId?: string }) | null; error: string | null };
 const maxRetainedCaseRuns = 12;
 type OnRunSettled = (result: DebugResult | null, error: string | null) => void;
 type ResultTarget = { root: string; locator: ApiLocator; generation?: number };
@@ -753,7 +753,7 @@ export function useDebugStore(
         // Existing debug history remains the durable source for earlier runs.
         // Keep a bounded set of recent results across the testing workspace.
         delete this.caseRuns[key];
-        this.caseRuns[key] = { tabId: tab?.tabId, environmentName: env?.name ?? null, pending: true, result: null, error: null };
+        this.caseRuns[key] = { startedAt: new Date().toISOString(), tabId: tab?.tabId, environmentName: env?.name ?? null, pending: true, result: null, error: null };
         const record = this.caseRuns[key]!;
         const settled: OnRunSettled = (result, error) => {
           record.result = result;

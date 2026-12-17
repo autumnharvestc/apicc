@@ -62,6 +62,7 @@ it("keeps physical scopes in one logical suite choice and previews same-named AP
   const id = crypto.randomUUID();
   project.suites = [{formatVersion:1,id,name:"Order regression",tags:[],failFast:true,reporters:["html"],selection:{kind:"explicit",entries:selection}}];
   const plan = previewOnlineSuite(project, [api,second.apis[0]!], "1", id, false);
+  expect(plan.scale).toMatchObject({outerRows:1,counts:[1,1],plannedExecutions:2});
   expect(plan.entries.map(entry => entry.cases[0]!.locator.collectionId)).toEqual([second.id,first.id]);
 });
 function failureResult(runId: string): OnlineLocalResult { return { location: { kind: 'local' }, runId, snapshotId: '66', manifestHash: 'a'.repeat(64), runtimeCompatibilityId: 'recorded-local-runtime', scriptTimeoutMs: 3000, output: { kind: 'failure', targetKind: 'workflow', error: 'Safe failure: missing declared material', result: { collectionId: '', collectionName: 'workflow', startedAt: '2026-10-26T16:00:00.000Z', finishedAt: '2026-10-26T16:00:00.001Z', total: 0, passed: 0, failed: 1, cases: [], warnings: ['Evidence is incomplete'] } } }; }
@@ -148,8 +149,11 @@ describe('online execution readable projection', () => {
     expect(totals).toContain('Logical executions: 2 total, 0 passed, 2 failed');
     expect(totals).toContain('Observed requests: 0 started, 0 completed, 0 HTTP exchanges');
     for (const [entry, message] of [['flow', 'Logical assertion rejected'], ['missing-input', 'Workflow input unavailable']]) {
-      const row = suiteReport.findAll('li').find(item => item.text().startsWith(`${entry} · Failed `));
-      const cause = row?.get('span');
+      const row = suiteReport.findAll('li').find(item => item.findAll('span[title]').some(node=>node.attributes('title')===entry));
+      expect(row?.text()).toContain(' · Failed ');
+      expect(row?.text().startsWith(entry)).toBe(false);
+      expect(row?.get('span[title]').text()).toMatch(/\S+.*\d+$/);
+      const cause = row?.get('.unit-error');
       expect(cause?.isVisible()).toBe(true);
       expect(cause?.text()).toBe(message);
     }

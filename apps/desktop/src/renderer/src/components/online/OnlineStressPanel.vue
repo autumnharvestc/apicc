@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { orderPlans } from "../../execution/scenarioLoad.js";
 import { FileOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -49,7 +50,7 @@ const selected = ref('');
 let contextVersion = 0, selectionVersion = 0, saveRequest = 0;
 watch(selected, () => { selectionVersion++; linkedRecord.value = ''; }, { flush: 'sync' });
 const project = computed(() => props.execution.confirmedProject() ?? props.execution.project);
-const plans = computed(() => project.value?.stressPlans ?? []);
+const plans = computed(() => orderPlans(project.value?.stressPlans ?? []));
 const plan = ref<StressPlan | null>(null), name = ref(''), error = ref(''), valid = ref(false), saving = ref(false);
 const operationBlocked = computed(() => !!props.readOnly || props.execution.running || saving.value);
 const writeIssue = computed(() => props.execution.hasProjectUpdates ? local('update')
@@ -387,7 +388,7 @@ async function run() {
           <template v-if="!canStop">
             <button v-if="!open" :disabled="!valid||!!preview?.checking||saving||execution.running" data-testid="online-stress-check" @click="preview?.checkPlan()">{{en?'Offline check':'无网络预检'}}</button>
             <button v-if="!review" type="button" :disabled="blocked" :title="dirty?local('saveBeforeTrial'):undefined" data-testid="online-stress-trial" @click="reviewRun('trial')">{{en?'Trial':'试跑'}}</button>
-            <button v-if="dirty && !conflict" class="btn-primary" :disabled="!saveReady" data-testid="online-stress-save-run" @click="action(() => save('run'))">{{ local("saveRun") }}</button>
+            <button v-if="dirty && !conflict" class="btn-primary" :disabled="!saveReady" data-testid="online-stress-save-run" @click="action(() => save('run'))">{{ t("quality.savePreview") }}</button>
             <button v-else class="btn-primary" :disabled="blocked" data-testid="online-stress-review" @click="reviewRun('preview')">{{en?'Run preview':'运行预览'}}</button>
           </template>
         </footer>

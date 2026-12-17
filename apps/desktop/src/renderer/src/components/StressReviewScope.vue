@@ -6,6 +6,7 @@ import {
   color,
   durationLabel,
   endLabel,
+  planEndLabel,
   loadLabel,
   phased,
   phaseLabel,
@@ -55,7 +56,7 @@ function toggle(i: number) {
         {{ en ? "Scenarios" : "场景" }}<b>{{ rows.length }}</b>
       </div>
       <div>
-        {{ en ? "Duration / limit" : "时长或上限" }}<b>{{ endLabel(plan, en) || (en ? "By count" : "按次数结束") }}</b>
+        {{ en ? "Duration / limit" : "时长或上限" }}<b>{{ planEndLabel(plan,en) }}</b>
       </div>
       <div v-if="!rows[0]?.schedule">
         {{ en ? "Shared load" : "共享负载" }}<b>{{ loadLabel(plan.load, en) }}</b>

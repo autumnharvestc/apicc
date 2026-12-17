@@ -382,6 +382,15 @@ describe("current project testing center", () => {
     await input.trigger("change"); await flushPromises();
     expect(original.importPreview).toBeNull();
   });
+  it("B2 rejects a late suite preview after the selection changes",async()=>{
+    const {store,mountSuite,api}=await testingCenter(); await store.newSuite("late");const panel=mountSuite();
+    await panel.get('[data-testid=suite-case-choice]').setValue(true);await store.save();
+    const pending=deferred<Awaited<ReturnType<typeof api.previewSuite>>>();
+    vi.spyOn(api,"previewSuite").mockReturnValueOnce(pending.promise);
+    const task=store.previewSuite(); store.suite!.selection={kind:"explicit",entries:[]};
+    pending.resolve({} as Awaited<ReturnType<typeof api.previewSuite>>);
+    await task;expect(store.preview).toBeNull();
+  });
   it("B1 restores both suite selection modes without changing entry IDs", async () => {
     const {store, mountSuite} = await testingCenter(); await store.newSuite("qa");
     const panel = mountSuite();
@@ -580,6 +589,7 @@ describe("current project testing center", () => {
     await previewing.mock.results[0]!.value; await flushPromises();
     expect(store.preview!.plannedExecutions).toBe(1);
     expect(wrapper.get('[data-testid="suite-preview-result"]').text()).toContain("base");
+    expect(wrapper.find('[data-testid="suite-result"]').exists()).toBe(false);
     const running = vi.spyOn(store, "run");
     await wrapper.get('[data-testid="suite-run"]').trigger("click"); await running.mock.results[0]!.value; await flushPromises();
     expect(store.result!.result.suite).toMatchObject({ total: 1, passed: 1, failed: 0, skipped: 0 });

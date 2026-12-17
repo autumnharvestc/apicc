@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { caseVersion } from "../execution/resultVersion.js";
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Button as AButton, Input as AInput, Select as ASelect, Tooltip as ATooltip } from "ant-design-vue";
@@ -37,8 +38,9 @@ const props = defineProps<{
   workbench?: boolean;
   projectEnvironment?: DebugEnvironmentSelection;
   interfacePath?: string;
+  runContext?: unknown;
   externalCaseRun?: import("../stores/debug.js").CaseRunRecord;
-  externalRun?: (identity: CaseIdentity) => Promise<void>;
+  externalRun?: (identity: CaseIdentity, version?: string) => Promise<void>;
   externalRunIssue?: string;
   stressDisabled?: boolean;
   suggestCases?: () => void;
@@ -102,6 +104,13 @@ const selectedDatasetId = computed(() => {
   return driver && 'kind' in driver ? driver.datasetId : null;
 });
 const selectedRun = computed(() => selected.value && (props.externalCaseRun ?? props.debug?.caseRunFor(props.editor, identityOf(selected.value))));
+function versionOf(item:TestCase, saved=false) {
+  const data=item.dataDriver;
+  const dataset=data && "datasetId" in data ? props.datasets?.find(row=>row.id===data.datasetId) : undefined;
+  const request = saved && session.value ? JSON.parse(session.value.snapshot).contract.request : props.editor.api?.contract.request;
+  return caseVersion(item,request,[props.runContext,environment.value?.value,requestTabState.value?.settings ?? props.debug?.settings,dataset?.columns,dataset?.rows]);
+}
+const previous = computed(()=>!!selectedRun.value?.result && !!selected.value && (!selectedRun.value.version || selectedRun.value.version !== versionOf(selected.value)));
 const busy = computed(() => !!(requestTabState.value ? requestTabState.value.sending || requestTabState.value.starting
   : props.debug?.sending || props.debug?.starting));
 const runReason = computed(() => selected.value ? unavailableRunReason(selected.value) : "");
@@ -114,6 +123,7 @@ const saveState = computed(() => {
 // 断言执行结果（只读展示数据）：取自当前用例最近一次运行采集到的证据。
 const assertionResults = computed(() => {
   const rows: { row?: number; sample: number; id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string }[] = [];
+  if (previous.value) return rows;
   for (const [index, outcome] of (selectedRun.value?.result?.outcomes ?? []).entries()) {
     if (outcome.caseId && outcome.caseId !== selected.value?.id) continue;
     if (outcome.apiId && props.editor.locator?.apiId && outcome.apiId !== props.editor.locator.apiId) continue;
@@ -181,9 +191,16 @@ async function runCase(identity: CaseIdentity) {
   if (props.workbench && (!active || unavailableRunReason(active))) return;
   try {
     // debug.send captures the complete editor/root identity before its own save await.
-    if (props.externalRun) await props.externalRun(identity);
-    else if (props.projectEnvironment) await props.debug?.runCase(props.editor, identity, undefined, props.projectEnvironment.value);
-    else await props.debug?.runCase(props.editor, identity);
+    const version = active && versionOf(active,!props.externalRun);
+    if (props.externalRun) await props.externalRun(identity,version);
+    else {
+      const pending = props.projectEnvironment
+        ? props.debug?.runCase(props.editor, identity, undefined, props.projectEnvironment.value)
+        : props.debug?.runCase(props.editor, identity);
+      const record = props.debug?.caseRunFor(props.editor, identity);
+      if(record?.pending) Object.assign(record,{version,startedAt:new Date().toISOString()});
+      await pending;
+    }
   } catch (e) {
     props.reportError?.(e);
   }
@@ -623,7 +640,7 @@ function removeOp(kind: "pre" | "post", index: number) {
           </details>
         </div>
       </template>
-      <slot name="after-cases" />
+      <slot name="after-cases" :previous="previous" />
       </div>
       </div>
       <ConfirmDialog v-if="workbench" :open="deleteTarget !== null"
