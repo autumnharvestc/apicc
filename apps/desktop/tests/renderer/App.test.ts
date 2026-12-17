@@ -3534,6 +3534,27 @@ describe("App 侧树工作流入口", () => {
     expectAppShellAboveWorkspace();
   });
 
+  it("应用磁盘更新时重载同一项目工作流列表，不保留过期名称", async () => {
+    const wrapper = await mountApp(document.body);
+    await openLocalDir(wrapper);
+    await clickApiAndWait(wrapper);
+    await wrapper.get('[data-testid="rail-wf"]').trigger("click");
+    await flushPromises();
+    const workspace = wrapper.getComponent(TopBar).props("workspace");
+    const list = wrapper.getComponent(WfDesigner).props("wfList") as ReturnType<typeof useWfListStore>;
+    const project = list.projectLocator!;
+    const created = await list.create("磁盘更名前",project);
+    await wrapper.get('[data-testid="topbar-home"]').trigger("click");
+    const disk = await fileStorage.load(workspace.root);
+    const owner = disk.workspace.groups.find(g=>g.id===project.groupId)!.projects.find(p=>p.id===project.projectId)!;
+    owner.workflows.find(w=>w.id===created.id)!.name = "磁盘更名后";
+    await fileStorage.save(workspace.root,disk.workspace,{ expectedRevision:disk.revision, deletions:[] });
+    await wrapper.get('[data-testid="home-workspace-more"]').trigger("click");
+    await expectBody("home-refresh-disk").trigger("click");
+    await vi.waitFor(()=>expect(wrapper.find('[data-testid="disk-refresh-success"]').exists()).toBe(true));
+    expect(list.items.find(item=>item.id===created.id)?.name).toBe("磁盘更名后");
+  });
+
   it("设计器列表新建工作流后侧树同步出现（树摘要随 wfList 变更刷新）", async () => {
     const wrapper = await mountApp();
     await openLocalDir(wrapper);
@@ -3544,9 +3565,10 @@ describe("App 侧树工作流入口", () => {
     await wrapper.find('[data-testid="rail-wf"]').trigger("click");
     await flushPromises();
     // 建前树中无同名工作流（failingApi 是本文件共享单例，前面用例可能已建过别的流）
-    expect(wrapper.find('[data-testid="tree-workflow"]').text()).not.toContain("设计器新建流");
+    expect(wrapper.findAll('[data-testid="tree-workflow"]').some(n => n.text().includes("设计器新建流"))).toBe(false);
     // 经设计器列表新建 → 侧树应同步出现该工作流（draft 色点）
-    await wrapper.find('[data-testid="wf-new-name"]').setValue("设计器新建流");
+    await wrapper.get('[data-testid="wf-open-create"]').trigger("click");
+    await expectBody("wf-new-name").setValue("设计器新建流");
     const designer = wrapper.findComponent(WfDesigner);
     const wfList = designer.props("wfList") as ReturnType<typeof useWfListStore>;
     const originalCreate = wfList.create.bind(wfList);
@@ -3556,7 +3578,7 @@ describe("App 侧树工作流入口", () => {
       return createTask;
     };
     try {
-      await wrapper.find('[data-testid="wf-new-create"]').trigger("click");
+      await expectBody("wf-new-create").trigger("click");
       if (!createTask) throw new Error("Create button did not invoke the real wfList.create action");
       await createTask;
     } finally {
@@ -4596,6 +4618,43 @@ describe("App 测试模块装配（M9-D）", () => {
       await expectBody("dialog-cancel").trigger("click");await flushPromises();
       finish();await vi.waitFor(()=>expect(tabs.projectSaving(id)).toBe(false));
     } finally {finish();await flushPromises();save.mockRestore();registration.mockRestore();}
+  });
+
+  it("从压测计划新建工作流时允许先填名称，列表刷新完成后才能提交", async () => {
+    const wrapper = await mountApp(document.body);
+    await openLocalDir(wrapper);
+    await wrapper.get('[data-testid="rail-test"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="test-tab-stress"]').trigger("click");
+    const create = '[data-testid="stress-plan-new"]';
+    await vi.waitFor(() => expect(wrapper.get(create).attributes("disabled")).toBeUndefined());
+    await wrapper.get(create).trigger("click");
+    for (let i = 0; i < 15 && !wrapper.find('[data-testid="stress-scenario-help"]').exists(); i++) {
+      await wrapper.get('[data-testid="stress-scenario-add"]').trigger("click");
+    }
+    await wrapper.get('[data-testid="stress-scenario-help"]').trigger("click");
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const list = failingApi.wfList.bind(failingApi);
+    const pending = vi.spyOn(failingApi, "wfList").mockImplementation(async project => {
+      await gate;
+      return list(project);
+    });
+    try {
+      await wrapper.get('[data-testid="stress-new-workflow"]').trigger("click");
+      await flushPromises();
+      expect(pending).toHaveBeenCalled();
+      await expectBody("wf-new-name").setValue("下单链路");
+      expect(expectBody("wf-new-create").attributes("disabled")).toBeDefined();
+      release();
+      await vi.waitFor(() => expect(expectBody("wf-new-create").attributes("disabled")).toBeUndefined());
+      expect((expectBody("wf-new-name").element as HTMLInputElement).value).toBe("下单链路");
+      await expectBody("wf-name-cancel").trigger("click");
+    } finally {
+      release();
+      pending.mockRestore();
+      await flushPromises();
+    }
   });
 
   it("直接打开压测计划：不依赖接口编辑页，同一目标的两个草稿可以分别恢复和取消", async () => {

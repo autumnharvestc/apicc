@@ -75,6 +75,19 @@ it("distinguishes two call sites and the lifecycle entry for one workflow", asyn
   expect(rows.find(r=>r.id==="plan")?.sites[0]?.phase).toBe("setup");
 });
 
+it("distinguishes two handler references and locates the displayed parallel branch in the same node", async()=>{
+  const { workflowUsages } = await import("../../../src/shared/workflowUsages.js");
+  const rows = workflowUsages({workflows:[{id:"p",name:"parent",nodes:[{
+    id:"main", kind:"parallel", branches:[{id:"one",workflowId:"other"},{id:"two",workflowId:"child"}],
+    policy:{onError:{workflowId:"child"},finally:{workflowId:"child"}},
+  }]}]} as never,"child");
+  expect(rows[0]?.sites).toMatchObject([
+    {node:"main",branch:"two",branchIndex:1},
+    {node:"main",handler:"onError"},
+    {node:"main",handler:"finally"},
+  ]);
+});
+
 it("restores the reading layer only for the originating history entry and exchange",()=>{
   const h=trail();
   h.observe({view:"api",title:"request",id:"r"});

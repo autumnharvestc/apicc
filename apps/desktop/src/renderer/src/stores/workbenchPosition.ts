@@ -17,6 +17,7 @@ export function newWorkbenchPosition() {
     onlineTestPane: "cases" as "cases" | "datasets" | "suites" | "stress",
     workflowSearch: "",
     workflowUsages: "",
+    workflowListScroll: 0,
     workflowReport: "",
     reportJump: false,
     environmentPane: "",

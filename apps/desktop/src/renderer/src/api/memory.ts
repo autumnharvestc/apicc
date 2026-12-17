@@ -1,4 +1,3 @@
-import { workflowUsages } from "../../../shared/workflowUsages.js";
 import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -200,7 +199,11 @@ export function createMemoryApi(options?: { root?: string; stressClient?: Memory
   if (owned) ownedTempRoots.push(owned);
   let root = options?.root ?? owned!.root;
   let openedRoot: string | null = null;
-  const session = createSession({ storage: options?.storage });
+  const savedStressPlans = new Map<string, SavedStressPlan[]>();
+  const session = createSession({
+    storage: options?.storage,
+    listLocalPlans: (dir, scope) => savedStressPlans.get(JSON.stringify([realpathSync(dir), scope.workspaceId, scope.groupId, scope.projectId])) ?? [],
+  });
   let seeded = false;
   let pendingSeed: Promise<void> | null = null;
   let problems: LoadProblem[] = [];
@@ -211,7 +214,6 @@ export function createMemoryApi(options?: { root?: string; stressClient?: Memory
   let runSeq = 0;
   // 压测历史（M2-D3 任务 1）：stressRun/stop 收尾产出（文件名与主进程同构 stress-<apiId>-<ts>.json）。
   const stressRuns: Array<{ file: string; report: ReadableStressReport }> = [];
-  const savedStressPlans = new Map<string, SavedStressPlan[]>();
   const stressRunOwners = new Map<string, { root: string; scope: ProjectLocator }>();
   const stressMemoryScope = (locator: ProjectLocator, write = false): string => {
     if (!session.root || !session.locateProject(locator)) throw new Error("未找到当前压测项目");
@@ -1471,14 +1473,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
     // 启用校验未过返回状态不变 + errors；wf:run 不走真实网络，按实际节点生成固定成功样例。
     async wfList(locator: ProjectLocator): Promise<WorkflowSummary[]> {
       await ensureReady();
-      const location = session.locateProject(locator);
-      if (!location) throw new Error(`Project not found at complete locator: ${JSON.stringify(locator)}`);
-      return location.project.workflows.map((workflow) => ({
-        id: workflow.id,
-        name: workflow.name,
-        consumers: workflowUsages(location.project, workflow.id), status: workflow.status,
-        locator: { ...locator, workflowId: workflow.id },
-      }));
+      return session.listWorkflows(locator);
     },
 
     async wfGet(locator: WorkflowLocator): Promise<WorkflowDetail> {

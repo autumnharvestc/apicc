@@ -4,7 +4,10 @@ export function suiteUsageIndex(entries:readonly {id:string; kind:string; workfl
   return entries.findIndex(row=>row.id===entryId && row.kind==="workflow" && row.workflowId===source);
 }
 
-type Site = { entryId?:string; node?:string; label?:string; index?:number; phase?:string; branch?:string };
+type Site = {
+  entryId?: string; node?: string; label?: string; index?: number; phase?: string;
+  branch?: string; branchIndex?: number; handler?: "onError" | "finally";
+};
 /** Keep all direct locations. Indirect dependencies only have an owning asset. */
 export function workflowUsages(project: Parameters<typeof workflowConsumers>[0], id:string) {
   return workflowConsumers(project,id).map(owner => {
@@ -12,7 +15,14 @@ export function workflowUsages(project: Parameters<typeof workflowConsumers>[0],
     if (owner.kind==="workflow") {
       const flow = project.workflows.find(item=>item.id===owner.id);
       for (const node of flow?.nodes ?? []) for (const call of workflowCalls(node)) {
-        if (call.workflowId===id) sites.push({node:node.id, label:node.label, branch:call.branchId});
+        if (call.workflowId !== id) continue;
+        const site: Site = { node: node.id, label: node.label };
+        if (call.kind === "branch" && node.kind === "parallel") {
+          site.branch = call.branchId;
+          site.branchIndex = node.branches.findIndex(branch => branch.id === call.branchId);
+        }
+        if (call.kind === "onError" || call.kind === "finally") site.handler = call.kind;
+        sites.push(site);
       }
     } else if (owner.kind==="suite") {
       const selection = project.suites?.find(item=>item.id===owner.id)?.selection;

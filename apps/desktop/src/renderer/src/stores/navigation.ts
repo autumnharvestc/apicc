@@ -18,6 +18,7 @@ export interface Place {
   edge?: string | null;
   viewport?: { x: number; y: number; zoom: number };
   search?: string;
+  workflowList?: Pick<WorkbenchPosition, "workflowSearch" | "workflowUsages" | "workflowListScroll">;
   apiSubView?: WorkbenchPosition["apiSubView"];
   section?: WorkbenchPosition["requestSection"];
   run?: Pick<WorkbenchPosition, "localRecord" | "onlineRecord" | "launchTarget" | "launchSearch" | "recordScrollTop" | "scheduleId" | "scheduleSearch" | "scheduleFilter" | "scheduleListScroll" | "scheduleDetailScroll" | "notification">;

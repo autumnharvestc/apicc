@@ -601,12 +601,15 @@ function startWorkflowDelete(node: TreeNodeDTO) {
   if (isReadOnly.value) return;
   if (node.source !== "local" || node.kind !== "workflow") return;
   const root = props.workspace.root;
+  const protectedDraft = () => props.workflowDesign.hasWorkflowDraft(root, node.locator);
+  if (protectedDraft()) return props.reportError(t("wf.manage.resolveDraft", { name: node.label }));
   const generation = scopeGeneration;
   openDialog({
     action: "delete",
     title: t("wf.deleteConfirm", { name: node.label }),
     run: async () => {
       if (props.workspace.root !== root || generation !== scopeGeneration) return;
+      if (protectedDraft()) throw new Error(t("wf.manage.resolveDraft", { name: node.label }));
       // 已在对话框确认：放行回调恒真。
       await props.api.wfDelete({ ...node.locator });
       if (props.workspace.root !== root) return;

@@ -92,6 +92,13 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         const scope = projectSessionKey(root, project);
         return Array.from(shelves.entries()).filter(([k, item]) => JSON.parse(k)[0] === scope && changed(item)).map(([, item]) => item);
       },
+      hasWorkflowDraft(root: string, locator: WorkflowLocator): boolean {
+        if (this.root === root && sameLocator(this.locator, locator) && (this.dirty || this.saving)) return true;
+        const saved = shelves.get(shelfKey(root, locator));
+        if (saved && changed(saved)) return true;
+        const other = parked.get(projectSessionKey(root, locator));
+        return !!other && sameLocator(other.locator, locator) && changed(other);
+      },
       discardShelved(root: string, locator: WorkflowLocator) { shelves.delete(shelfKey(root, locator)); },
       hasParkedDraft(root: string, project: ProjectLocator) {
         const saved = parked.get(projectSessionKey(root, project));

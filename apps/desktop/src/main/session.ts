@@ -1,5 +1,7 @@
 import { guardPublishedWorkflows } from "@apicc/core/schema";
 import { guardWorkflowRemoval as guardWorkflowCallers } from "@apicc/core/workflow/references";
+import { createStressPlanRepository, localWorkflowUsages } from "./stressPlans.js";
+import type { WorkflowSummary } from "../shared/types.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -129,6 +131,7 @@ export interface ProjectGlobalSettings extends ProjectGlobals { variables: Recor
 
 export interface SessionOptions {
   storage?: StorageAdapter;
+  listLocalPlans?: (root: string, scope: ProjectLocator) => NonNullable<ContractProject["stressPlans"]>;
   readStable?: typeof readStableContractWorkspace;
   newId?: (kind: string, sourceId?: string, ownerId?: string) => string;
   platform?: NodeJS.Platform;
@@ -634,6 +637,7 @@ export function makeDefaultApi(input: CreateApiInput, newId: SessionOptions["new
  */
 export function createSession(options: SessionOptions = {}) {
   const storage = options.storage ?? fileStorage;
+  const listLocalPlans = options.listLocalPlans ?? ((root, scope) => createStressPlanRepository(root).list(scope));
   const newId = options.newId ?? (() => randomUUID());
   let active: ActiveSession | null = null;
   const knownDirectories = new Map<string, WorkspaceDirectory>();
@@ -1881,13 +1885,28 @@ function setContainerOperations(
     });
   }
 
+  function listWorkflows(locator: ProjectLocator): WorkflowSummary[] {
+    const project = locateProject(locator)?.project;
+    if (!project) throw new Error(`Project not found at complete locator: ${JSON.stringify(locator)}`);
+    const usages = localWorkflowUsages(project, listLocalPlans(requireActive().root, locator));
+    return project.workflows.map(({ id, name, status }) => ({
+      id, name, status, consumers: usages(id), locator: { ...locator, workflowId: id },
+    }));
+  }
+
+  function guardWorkflowDeletion(root: string, project: ContractProject, locator: WorkflowLocator) {
+    const { workspaceId, groupId, projectId, workflowId } = locator;
+    const library = listLocalPlans(root, { workspaceId, groupId, projectId });
+    guardWorkflowCallers({ ...project, stressPlans: [...(project.stressPlans ?? []), ...library] }, workflowId);
+  }
+
   async function deleteWorkflow(locatorValue: WorkflowLocator): Promise<void> {
     const locator = parseLocator(WorkflowLocatorSchema, locatorValue, "workflow");
-    return mutate((candidate) => {
+    return mutate((candidate, current) => {
       const found = locateProjectInCandidate(candidate, locator);
       const index = found.project.workflows.findIndex((item) => item.id === locator.workflowId);
       if (index < 0) throw new Error(`Workflow not found: ${locator.workflowId}`);
-      guardWorkflowCallers(found.project, locator.workflowId);
+      guardWorkflowDeletion(current.root, found.project, locator);
       found.project.workflows.splice(index, 1);
       return { value: undefined };
     });
@@ -2040,7 +2059,7 @@ function setContainerOperations(
         }
         case "workflow": {
           const found = locateProjectInCandidate(candidate, node.locator);
-          guardWorkflowCallers(found.project, node.locator.workflowId);
+          guardWorkflowDeletion(current.root, found.project, node.locator);
           const before = found.project.workflows.length;
           found.project.workflows = found.project.workflows.filter((item) => item.id !== node.locator.workflowId);
           if (found.project.workflows.length === before) throw new Error(`Workflow not found: ${node.locator.workflowId}`);
@@ -2280,6 +2299,7 @@ function setContainerOperations(
     createApi,
     createApiFromRequestDraft,
     locateProject,
+    listWorkflows,
     locateApi,
     locateCollection,
     locateFolder,

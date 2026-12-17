@@ -1,11 +1,53 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, renameSync, unlinkSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { SavedStressPlanSchema, type SavedStressPlan } from "@apicc/core";
 import { assertStressPlanBaseline } from "../shared/stressPlanBaseline.js";
 import { StressPlanSaveInputSchema, type StressPlanBaseline } from "../shared/types.js";
 import { ProjectLocatorSchema, type ProjectLocator } from "../shared/locations.js";
+import { workflowUsages } from "../shared/workflowUsages.js";
+import type { WorkflowSummary } from "../shared/types.js";
+
+/** Only library IDs can be opened through the local stress IPC. A workspace can also
+ * carry project definitions, including originals of copies with a different local ID. */
+export function localWorkflowUsages(project: Parameters<typeof workflowUsages>[0], plans: SavedStressPlan[]) {
+  const sources = project.stressPlans ?? [];
+  // Reserve exact IDs before matching imported copies. A single local plan can
+  // represent only one definition, even when several names and plans coincide.
+  const remaining = new Map(plans.map(p => [p.id, p]));
+  const matches = new Map<string, SavedStressPlan>();
+  for (const source of sources) {
+    const plan = remaining.get(source.id);
+    if (plan && plan.name === source.name && isDeepStrictEqual(plan.plan, source.plan)) {
+      matches.set(source.id, plan);
+      remaining.delete(plan.id);
+    }
+  }
+  for (const source of sources) {
+    if (matches.has(source.id)) continue;
+    for (const plan of remaining.values()) {
+      if (plan.name !== source.name || !isDeepStrictEqual(plan.plan, source.plan)) continue;
+      matches.set(source.id, plan);
+      remaining.delete(plan.id);
+      break;
+    }
+  }
+  const definitions = sources.filter(source => !matches.has(source.id));
+  const ordered = sources.flatMap(source => matches.get(source.id) ?? []);
+  const library = { ...project, stressPlans: [...ordered, ...remaining.values()] };
+  return (id: string): WorkflowSummary["consumers"] => {
+    const result: NonNullable<WorkflowSummary["consumers"]> = workflowUsages(library, id);
+    if (definitions.length) {
+      for (const owner of workflowUsages({ ...project, stressPlans: definitions }, id)) {
+        if (owner.kind === "stress") result.push({ ...owner, definitionOnly: true });
+      }
+    }
+    return result;
+  };
+}
+
 export function stressScopeKey(root: string, scope: ProjectLocator): string {
   const parsed = ProjectLocatorSchema.parse(scope);
   return createHash("sha256").update(JSON.stringify([realpathSync(root), parsed.workspaceId, parsed.groupId, parsed.projectId])).digest("hex");

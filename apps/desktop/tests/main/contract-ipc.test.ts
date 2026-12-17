@@ -972,6 +972,58 @@ describe("complete-locator IPC bridge", () => {
     }
   });
 
+  it("links local workflow usages to actual library IDs without guessing from names or changing project files", async () => {
+    const temporary = await makeTempRoot();
+    try {
+      const workspace = makeWorkspace(), project = locators().project;
+      const { StressPlanSchema } = await import("@apicc/core");
+      const plan = StressPlanSchema.parse({ formatVersion: 1, target: { kind:"workflow", workflowId:IDS.workflow },
+        load: { kind:"constant-vus", vus:1 }, termination: { maxIterations:1 } });
+      projectOne(workspace).stressPlans = [
+        { formatVersion:1, id:"project-source", name:"Orders", plan, updatedAt:1 },
+        { formatVersion:1, id:"another-source", name:"Orders", plan, updatedAt:1 },
+        { formatVersion:1, id:"project-only", name:"Other", plan, updatedAt:1 },
+      ];
+      await persistWorkspace(temporary.path,workspace);
+      const session = createSession();
+      const before = await session.open(temporary.path);
+      const deps = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "" });
+      const first = await deps.handle(IpcChannel.StressPlansSave, null, project, { name:"Orders",plan });
+      const second = await deps.handle(IpcChannel.StressPlansSave, null, project, {
+        name:"Other",plan:{ ...plan, termination:{ maxIterations:2 } },
+      });
+      const rows = await deps.handle(IpcChannel.WfList,null,project);
+      const links = rows[0]!.consumers!;
+      expect(links).toHaveLength(4);
+      expect(links).toContainEqual(expect.objectContaining({ id:"another-source", definitionOnly:true }));
+      expect(links).toContainEqual(expect.objectContaining({ id:first.id, sites:[{index:0}] }));
+      expect(links).toContainEqual(expect.objectContaining({ id:second.id }));
+      expect(links).toContainEqual(expect.objectContaining({ id:"project-only", definitionOnly:true }));
+      expect((await session.open(temporary.path)).revision).toBe(before.revision);
+    } finally { await temporary.dispose(); }
+  });
+
+  it("protects local library references from workflow deletion through both the list and the directory", async () => {
+    const temporary = await makeTempRoot();
+    try {
+      await persistWorkspace(temporary.path,makeWorkspace());
+      const session = createSession();
+      await session.open(temporary.path);
+      const deps = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "" });
+      const project = locators().project, locator = { ...project, workflowId: IDS.workflow };
+      const { StressPlanSchema } = await import("@apicc/core");
+      const plan = StressPlanSchema.parse({ formatVersion:1, target:{ kind:"workflow", workflowId:IDS.workflow },
+        load:{ kind:"constant-vus", vus:1 }, termination:{ maxIterations:1 } });
+      const saved = await deps.handle(IpcChannel.StressPlansSave,null,project,{ name:"Library plan",plan });
+      await expect(deps.handle(IpcChannel.WfDelete,null,locator)).rejects.toThrow(/Library plan/);
+      await expect(session.deleteNode({ kind:"workflow", locator })).rejects.toThrow(/Library plan/);
+      await deps.handle(IpcChannel.StressPlansRemove,null,project,saved.id,{name:saved.name,plan:saved.plan});
+      expect((await deps.handle(IpcChannel.WfList,null,project))[0]?.consumers).toEqual([]);
+      await deps.handle(IpcChannel.WfDelete,null,locator);
+      expect(session.locateWorkflow(locator)).toBeUndefined();
+    } finally { await temporary.dispose(); }
+  });
+
   it("exposes full workflow locators and keeps workflow impact scoped to the located project and case", async () => {
     const temporary = await makeTempRoot();
     try {

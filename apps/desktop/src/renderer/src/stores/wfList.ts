@@ -20,7 +20,7 @@ function sameProject(left: ProjectLocator | null, right: ProjectLocator): boolea
 
 export function useWfListStore(api: ApiccApi, getContext: () => LocalWorkspaceContext = () => ({ root: "", readOnly: false })) {
   return defineStore("wfList", {
-    state: () => ({ items: [] as WorkflowSummary[], root: null as string | null, projectLocator: null as ProjectLocator | null, loadEpoch: 0 }),
+    state: () => ({ items: [] as WorkflowSummary[], root: null as string | null, projectLocator: null as ProjectLocator | null, loadEpoch: 0, refreshing: false }),
     actions: {
       assertWritable() {
         if (getContext().readOnly) throw new Error("工作区处于只读模式，不能修改工作流");
@@ -29,12 +29,20 @@ export function useWfListStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         if (getContext().root !== root) return;
         const fixed = copyProject(locator);
         const epoch = ++this.loadEpoch;
+        if (root !== this.root || !sameProject(this.projectLocator, fixed)) this.items = [];
         this.root = root;
         this.projectLocator = fixed;
-        this.items = [];
-        const items = await api.wfList(fixed);
-        if (epoch !== this.loadEpoch || getContext().root !== root || !sameProject(this.projectLocator, fixed)) return;
-        this.items = items;
+        this.refreshing = true;
+        try {
+          const items = await api.wfList(fixed);
+          if (epoch !== this.loadEpoch || getContext().root !== root || !sameProject(this.projectLocator, fixed)) return;
+          this.items = items;
+        } catch (error) {
+          if (epoch === this.loadEpoch) this.items = [];
+          throw error;
+        } finally {
+          if (epoch === this.loadEpoch) this.refreshing = false;
+        }
       },
       async create(name: string, projectLocator: ProjectLocator, template?: Workflow): Promise<Workflow> {
         this.assertWritable();
@@ -46,11 +54,13 @@ export function useWfListStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         if (root === getContext().root && this.root === root && sameProject(this.projectLocator, locator)) await this.load(root, locator);
         return workflow;
       },
-      async copy(item: WorkflowSummary) {
+      async copy(item: WorkflowSummary, name = item.name + " (2)") {
+        this.assertWritable();
         const root = this.root;
+        if (!root || root !== getContext().root || !sameProject(this.projectLocator, item.locator)) return;
         const { workflow } = await api.wfGet(copyWorkflow(item.locator));
         if (root !== getContext().root || !sameProject(this.projectLocator, item.locator)) return;
-        return this.create(workflow.name + " (2)", item.locator, workflow);
+        return this.create(name.trim(), item.locator, workflow);
       },
       async rename(item: WorkflowSummary, name: string) {
         this.assertWritable();

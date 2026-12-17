@@ -707,6 +707,19 @@ describe("SideTree", () => {
     expect(selected).toMatchObject({ source: "local", kind: "workflow", id: seeded.workflowId, locator: seeded.workflowLocator });
   });
 
+  it("侧树不能删除已从画布返回列表的未保存工作流", async () => {
+    const { wrapper, api, workspace, workflowDesign } = await mountWith(SideTree);
+    const seeded = await seedTreeWorkflow(api, workspace, "有草稿");
+    await workflowDesign.visit(workspace.root,seeded.workflowLocator);
+    workflowDesign.update({ ...workflowDesign.workflow!, name:"未保存" });
+    workflowDesign.shelve();
+    await expandAllCollapsedTreeContainers(wrapper);
+    const row = wrapper.get('[data-testid="tree-workflow-row"]');
+    await row.get('[data-testid="node-delete"]').trigger("click");
+    expect(document.body.querySelector('[data-testid="dialog-confirm"]')).toBeNull();
+    expect((await api.wfList(seeded.projectLocator)).map(w=>w.name)).toEqual(["有草稿"]);
+  });
+
   it("工作流重命名：对话框输入后经 wfRename 改名并刷新树", async () => {
     const { wrapper, api, workspace } = await mountWith(SideTree);
     const seeded = await seedTreeWorkflow(api, workspace, "旧名流");

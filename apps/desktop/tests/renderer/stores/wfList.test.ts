@@ -25,6 +25,19 @@ function workflowLocator(project: ProjectLocator, workflowId: string): WorkflowL
 }
 
 describe("wfList store", () => {
+  it("同项目刷新引用时保留列表，换项目时立即清空旧内容", async () => {
+    const { api, list, projectLocator } = await seeded();
+    await api.wfCreate({ locator: projectLocator, name: "订单" });
+    await list.load(root,projectLocator);
+    const refresh = list.load(root,projectLocator);
+    expect(list.items[0]?.name).toBe("订单");
+    await refresh;
+    api.wfList = async () => [];
+    const switched = list.load(root,{ ...projectLocator, groupId: "other" });
+    expect(list.items).toHaveLength(0);
+    await switched;
+  });
+
   it("load(full project locator) 拉取并记录目标项目工作流列表", async () => {
     const { api, list, projectLocator } = await seeded();
     await api.wfCreate({ locator: projectLocator, name: "流甲" });

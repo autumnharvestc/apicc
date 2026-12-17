@@ -17,13 +17,11 @@ import {
 import {
   Alert as AAlert,
   Button as AButton,
-  Input as AInput,
   Select as ASelect,
 } from "ant-design-vue";
 import { CopyOutlined, EditOutlined, ArrowLeftOutlined, DeleteOutlined, DeploymentUnitOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import type { EvidenceIdentity, JsonValue, NodeState, WorkflowNode, WorkflowStatus, WorkflowV2 } from "@apicc/core";
 import { JsonValueSchema } from "@apicc/core/schema";
-import type { WorkflowSummary } from "../../../shared/types.js";
 import type { ProjectLocator, WorkflowLocator } from "../../../shared/locations.js";
 import type { useWorkflowDesignStore } from "../stores/workflowDesign.js";
 import type { useWfListStore } from "../stores/wfList.js";
@@ -40,7 +38,7 @@ import {
   toFlowElements,
   type WfNodePatch,
 } from "../wf/wfCanvas.js";
-import EmptyState from "./EmptyState.vue";
+import WfList from "./WfList.vue";
 import WfInput from "./WfInput.vue";
 import { variableChoices, inputIssue, type NamedInputs } from "../wf/inputs.js";
 import {layoutSteps,placeStep,removal,type Placement} from "../wf/steps.js";
@@ -59,8 +57,7 @@ import "@vue-flow/core/dist/theme-default.css";
  * 连边拖拽时视口不自动平移，小画布场景下平移干扰大于收益。
  * 组件内零 store 工厂调用（组合根 App.vue 一次创建经 props 下发）；bindIndex（绑定
  * 级联 + 名称索引）由组合根按当前项目树构造后传入。
- * 空态列表（审查 I3）：列表项悬停动作「删除」→ ConfirmDialog 确认后经 wfList.remove
- * 落库并重拉列表（先例同 SideTree 悬停动作钮）；重命名显式延后 M2-C。
+ * 工作流列表的筛选、引用展开与管理入口由 WfList 承载。本组件负责打开和定位画布。
  * 编辑即整体替换缓冲（store.update），dirty 由快照比对派生；拖拽落点经 applyNodeMove
  * 以新建 position 对象写回（任务 3 交接：阻断 Vue Flow 原地改写共享引用）。
  * 生命周期（任务 5）：顶栏按钮组 发布/启用/解除启用——可用性随 status 派生（draft→发布、
@@ -90,12 +87,7 @@ const props = defineProps<{
   externalStop?: ()=>Promise<void>;
   externalRun?: (workflow: import("@apicc/core").Workflow, inputs?: Readonly<Record<string, JsonValue>>) => Promise<void>;
 }>();
-import { stressLoadMessages } from "./stressLoadMessages.js";
-const { t, locale } = useI18n();
-function phaseTitle(phase:string) {
-  const text = stressLoadMessages[locale.value==="zh-CN"?"zh-CN":"en"];
-  return text[phase as "setup"|"vuSetup"|"vuTeardown"|"teardown"];
-}
+const { t } = useI18n();
 import type { LocalRunRecordTarget } from "../execution/localLaunch.js";
 import { useLaunchMessages } from "../execution/launchMessages.js";
 const emit = defineEmits<{ "usage":[kind:"suite"|"stress", id:string, source:string, index?:number|string, phase?:string]; "online-record":[id:string]; "locate-evidence": [identity: EvidenceIdentity, project: ProjectLocator, root: string, done?: (ok:boolean)=>void]; "stress-workflow": [locator: WorkflowLocator]; "open-run-record": [target: LocalRunRecordTarget] }>();
@@ -142,51 +134,19 @@ const differences = computed(() => {
   return rows;
 });
 watch(() => [props.workspace.root, props.projectLocator?.projectId], () => {
-  editing.value = ""; deleteTarget.value = null; onDiscardCancel();
+  onDiscardCancel();
 });
 const workbench = useWorkbenchPosition();
-const search = computed({get:()=>workbench.value.workflowSearch,set:value=>{workbench.value.workflowSearch=value;}});
-const editing = ref("");
-const edited = ref("");
 const managing = ref(false);
-const usages = computed({get:()=>workbench.value.workflowUsages,set:value=>{workbench.value.workflowUsages=value;}});
-const filteredItems = computed(() => props.wfList.items.filter(item => item.name.toLowerCase().includes(search.value.trim().toLowerCase())));
-async function manage(action: () => Promise<unknown>) {
-  if (managing.value || props.workspace.readOnly) return;
-  managing.value = true;
-  try { await action(); editing.value = ""; }
-  catch (error) { props.reportError(error); }
-  finally { managing.value = false; }
-}
 async function saveCopy() {
   const flow = wf.value, target = designProjectLocator.value, epoch = design.value.loadEpoch;
-  if (!flow || !target || props.workspace.readOnly) return;
-  const created = await props.wfList.create(flow.name + " (2)", target, flow);
-  if (design.value.loadEpoch === epoch && wf.value === flow) await selectWorkflow({ ...target, workflowId: created.id });
-}
-const newName = ref("");
-const creating = ref(false);
-async function createAndOpen() {
-  if (creating.value || wf.value) return;
-  const epoch = props.workflowDesign.loadEpoch;
-  const name = newName.value.trim();
-  const projectLocator = props.projectLocator;
-  const root = props.workspace.root;
-  if (!name || !projectLocator || props.workspace.readOnly || props.wfList.root !== root
-    || !sameProjectLocator(props.wfList.projectLocator, projectLocator)) return;
-  const current = () => mounted && props.workspace.root === root &&
-    sameProjectLocator(props.projectLocator, projectLocator) && props.workflowDesign.loadEpoch === epoch;
-  creating.value = true;
+  if (!flow || !target || props.workspace.readOnly || managing.value) return;
+  managing.value = true;
   try {
-    const created = await props.wfList.create(name, projectLocator);
-    if (!current() || wf.value) return;
-    newName.value = "";
-    if (await props.workflowDesign.visit(root, { ...projectLocator, workflowId: created.id }, current)) clearSelection();
-  } catch (e) {
-    if (current()) props.reportError(e);
-  } finally {
-    creating.value = false;
-  }
+    const created = await props.wfList.create(flow.name + " (2)", target, flow);
+    if (design.value.loadEpoch === epoch && wf.value === flow) await selectWorkflow({ ...target, workflowId: created.id });
+  } catch (e) { props.reportError(e); }
+  finally { managing.value = false; }
 }
 
 async function selectWorkflow(locator: WorkflowLocator, node?:string) {
@@ -212,32 +172,6 @@ function openReference(workflowId: string) {
   const fixed = { ...locator, workflowId };
   if (workflowId === locator.workflowId) { clearSelection(); return; }
   void selectWorkflow(fixed);
-}
-
-// —— 列表项删除（审查 I3：规格 D3 承诺删除/重命名，删除入口在此补齐）——
-// 悬停动作钮先例同 SideTree；复用 wfList.remove(id, confirm) 确认回调模式 +
-// 既有 ConfirmDialog。删除入口仅在空态列表（未载工作流），不存在「删除正在编辑的流」
-// 的会话错位。重命名显式延后：M2-C 与侧树入口同批。
-const deleteTarget = ref<(WorkflowSummary & { root: string }) | null>(null);
-const deleteOpen = computed(() => deleteTarget.value !== null);
-function askDelete(item: WorkflowSummary) {
-  if (item.consumers?.length) { usages.value = item.id; return; }
-  deleteTarget.value = { ...item, root: props.workspace.root };
-}
-function onDeleteCancel() {
-  deleteTarget.value = null;
-}
-async function onDeleteConfirm() {
-  const target = deleteTarget.value;
-  deleteTarget.value = null;
-  if (!target || props.workspace.readOnly || props.workspace.root !== target.root
-    || props.wfList.root !== target.root || !sameProjectLocator(props.wfList.projectLocator, target.locator)) return;
-  try {
-    // 已在对话框确认：放行回调恒真（先例同 SideTree 删除）。
-    await props.wfList.remove(target.locator, async () => true);
-  } catch (e) {
-    props.reportError(e);
-  }
 }
 
 async function save() {
@@ -643,7 +577,8 @@ watch(
   (key, oldKey) => {
     if (oldKey !== undefined && key !== oldKey && props.workflowDesign.locator
       && !sameProjectLocator(props.workflowDesign.locator, props.projectLocator)) requestUnload(() => {});
-    if (props.projectLocator && (props.wfList.root !== props.workspace.root
+    // Local plan sidecars can change in the test view without a project revision change.
+    if (props.projectLocator && (!props.externalRun || props.wfList.root !== props.workspace.root
       || !sameProjectLocator(props.wfList.projectLocator, props.projectLocator))) {
       const root = props.workspace.root;
       const locator = { ...props.projectLocator };
@@ -1030,64 +965,16 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
       <span class="wf-inflight-text">{{ design.activeRun?.name || design.activeRun?.locator.workflowId }} · {{ t(design.stopping ? 'wf.control.stopping' : 'wf.run') }}</span>
       <button type="button" class="wf-ghost" :disabled="design.stopping" @click="stop">{{ t('wf.control.stop') }}</button>
     </div>
-    <!-- 未选工作流：空态 + 列表入口（项目内工作流的新建与打开） -->
-    <div v-if="!wf" class="wf-empty" data-testid="wf-empty">
-      <p v-if="design.positionUnavailable" role="status" class="wf-issue">{{ t("workbenchPosition.unavailable") }}</p>
-      <EmptyState v-if="!wfList.items.length" :text="t('wf.empty')" />
-      <h2 v-else>{{ t('wf.manage.workflow') }}</h2>
-      <div class="wf-create">
-        <a-input
-          v-model:value="newName"
-          class="wf-new-name"
-          data-testid="wf-new-name"
-          :placeholder="t('wf.namePlaceholder')"
-          :disabled="workspace.readOnly || creating"
-          @press-enter="createAndOpen"
-        />
-        <a-button type="primary" data-testid="wf-new-create" :disabled="workspace.readOnly || creating || !newName.trim()" @click="createAndOpen">
-          {{ t("wf.create") }}
-        </a-button>
-      </div>
-      <input v-if="wfList.items.length" v-model="search" type="search" class="wf-search" data-testid="wf-search" :placeholder="t('wf.manage.search')" />
-      <p v-if="search && !filteredItems.length">{{ t('wf.manage.none') }}</p>
-      <ul v-if="wfList.items.length" class="wf-items">
-        <!-- 行内悬停动作钮（审查 I3 删除）：li 承载 hover 显隐，按钮不嵌套在打开列表项内 -->
-        <li v-for="item in filteredItems" :key="item.id">
-          <form v-if="editing === item.id" class="wf-item-row" @submit.prevent="edited.trim() && manage(() => wfList.rename(item, edited))">
-            <input v-model="edited" class="wf-search" data-testid="wf-rename-input" :aria-label="t('wf.manage.rename')" @keydown.esc="editing = ''" />
-            <a-button size="small" :disabled="managing" @click="editing = ''">{{ t('common.cancel') }}</a-button>
-            <a-button size="small" html-type="submit" data-testid="wf-rename-save" :disabled="!edited.trim() || managing" @click.prevent="manage(() => wfList.rename(item, edited))">{{ t('wf.save') }}</a-button>
-          </form>
-          <div v-else class="wf-item-row">
-          <button type="button" class="wf-item" data-testid="wf-list-item" :data-id="item.id" :title="item.name" @click="selectWorkflow(item.locator)">
-            <span class="wf-item-name">{{ item.name }}</span>
-            <span class="pill" :class="'is-' + item.status">{{ t(`wf.status.${item.status}`) }}</span>
-          </button>
-          <button v-if="item.consumers?.length" class="wf-usage" type="button" @click="usages = usages === item.id ? '' : item.id">{{ t("wf.manage.usage") }} · {{ item.consumers.length }}</button>
-          <span class="wf-item-actions">
-            <button type="button" class="wf-item-act" data-testid="wf-rename" :data-id="item.id" :disabled="workspace.readOnly || managing" :title="t('wf.manage.rename')" :aria-label="t('wf.manage.rename')" @click="editing = item.id; edited = item.name"><EditOutlined /></button>
-            <button type="button" class="wf-item-act" data-testid="wf-copy" :data-id="item.id" :disabled="workspace.readOnly || managing" :title="t('wf.manage.copy')" :aria-label="t('wf.manage.copy')" @click="manage(() => wfList.copy(item))"><CopyOutlined /></button>
-            <button type="button" class="wf-item-act" data-testid="wf-item-delete" :data-id="item.id" :title="`${t('wf.delete')} ${item.name}`" :aria-label="`${t('wf.delete')} ${item.name}`" :disabled="workspace.readOnly" @click="askDelete(item)">
-              <DeleteOutlined aria-hidden="true" />
-            </button>
-          </span>
-          </div>
-          <div v-if="usages === item.id" class="wf-uses">
-            <div v-for="use in item.consumers" :key="use.kind+use.id">
-              {{ t('wf.manage.' + use.kind) }} ·
-              <button v-for="(site,i) in use.sites?.length ? use.sites : [{node:undefined,label:undefined,phase:undefined,index:undefined,branch:undefined,entryId:undefined}]" :key="i" type="button" class="wf-usage"
-                @click="use.kind === 'workflow' ? selectWorkflow({...item.locator, workflowId: use.id},site.node) : emit('usage',use.kind,use.id,item.id,site.entryId ?? site.index,site.phase)">
-                {{ use.name }}<template v-if="site.label"> · {{site.label}}</template>
-                <template v-if="site.branch"> · {{ t("wf.report.branch",{n:site.branch}) }}</template>
-                <template v-if="site.phase"> · {{ phaseTitle(site.phase) }}</template>
-                <template v-if="site.index!==undefined || (use.sites?.length ?? 0)>1"> · #{{(site.index ?? i)+1}}</template>
-              </button> {{ use.direct ? '' : t('wf.manage.indirect') }}
-            </div>
-          </div>
-        </li>
-      </ul>
-      <p v-else class="wf-list-empty">{{ t("wf.listEmpty") }}</p>
-    </div>
+    <WfList
+      v-if="!wf"
+      :key="JSON.stringify([workspace.root, projectLocator])"
+      :wf-list="wfList" :position="workbench" :root="workspace.root" :project="projectLocator"
+      :has-draft="locator => design.hasWorkflowDraft(workspace.root, locator)"
+      :read-only="workspace.readOnly" :epoch="design.loadEpoch" :report-error="reportError"
+      :unavailable="design.positionUnavailable"
+      @select="selectWorkflow"
+      @usage="(kind, id, source, index, phase) => emit('usage', kind, id, source, index, phase)"
+    />
 
     <template v-else>
       <!-- 顶栏：名称 + 状态 + 未保存 + 返回列表 + 节点操作 + 保存 + 生命周期 + 运行门控 -->
@@ -1223,7 +1110,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
         <strong>{{ t('wf.manage.' + design.diskConflict.reason) }}</strong>
         <span v-if="remote">{{ t('wf.manage.summary',{name:remote.name,n:remote.nodes.length,e:remote.edges.length}) }}</span>
         <details v-if="differences.length"><summary>{{ t("wf.manage.compare") }}</summary><ul><li v-for="(diff,index) in differences" :key="index">{{ diff }}</li></ul></details>
-        <a-button :disabled="workspace.readOnly || managing" @click="manage(saveCopy)">{{ t('wf.manage.keep') }}</a-button>
+        <a-button :disabled="workspace.readOnly || managing" @click="saveCopy">{{ t('wf.manage.keep') }}</a-button>
         <a-button :disabled="managing" @click="requestUnload(() => {})">{{ t('wf.manage.discard') }}</a-button>
       </div>
       <details v-if="draftFindings.length" class="wf-draft-findings" data-testid="wf-draft-findings"><summary>{{ t('wf.control.findings') }} · {{ draftFindings.length }}</summary><ul><li v-for="(finding, index) in draftFindings" :key="index"><button v-if="finding.nodeId" type="button" class="wf-finding-node" @click="selectedNodeId = finding.nodeId; selectedEdgeId = null">{{ finding.nodeId }}</button><span class="wf-finding-field">{{ finding.field }}</span><span>{{ finding.message }}</span></li></ul></details>
@@ -1365,14 +1252,6 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
     <ConfirmDialog :open="confirmOpen"
       danger :confirm-text="t('common.discardChanges')" :title="t('wf.discardConfirm')" @confirm="onDiscardConfirm" @cancel="onDiscardCancel" />
 
-    <!-- 列表项删除确认（审查 I3）：确认经 wfList.remove(id, confirm) 放行，取消不动列表 -->
-    <ConfirmDialog
-      :open="deleteOpen"
-      danger :confirm-text="t('common.delete')"
-      :title="t('wf.deleteConfirm', { name: deleteTarget?.name ?? '' })"
-      @confirm="onDeleteConfirm"
-      @cancel="onDeleteCancel"
-    />
   </div>
 </template>
 
@@ -1430,52 +1309,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 .wf-issue { margin: 0; color: var(--fail); font-size: 12px; overflow-wrap: anywhere; }
 .wf-issue-bar { flex: 1 0 100%; }
 .wf-hint { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
-.wf-search { max-width: 720px; width:100%; min-width:0; border:1px solid var(--border); padding:7px 10px; border-radius:6px; background:var(--bg); color:inherit; }
-.wf-usage { color:var(--accent); background:none; border:0; cursor:pointer; }
-.wf-uses { padding:8px 14px; line-height:2; background:var(--accent-weak); }
 .wf-conflict { display:flex; flex-wrap:wrap; gap:10px; padding:8px; align-items:center; background:var(--accent-weak); }
-.wf-empty { display: flex; flex-direction: column; gap: 16px; padding: 20px; overflow: auto; }
-.wf-create { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 720px; }
-.wf-new-name { flex: 1 1 180px; min-width: 0; }
-.wf-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-width: 720px; }
-.wf-item-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.wf-designer .wf-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex: 1;
-  min-width: 0;
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg);
-  box-shadow: var(--shadow-xs);
-  text-align: left;
-  transition: border-color var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std);
-}
-.wf-designer .wf-item:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-weak); }
-.wf-item-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.wf-item-actions { display: inline-flex; flex: none; opacity: 0; }
-.wf-item-row:hover .wf-item-actions, .wf-item-row:focus-within .wf-item-actions { opacity: 1; }
-.wf-designer .wf-item-act {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  min-height: 30px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  box-shadow: none;
-  color: var(--fail);
-  cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std);
-}
-.wf-designer .wf-item-act:hover:not(:disabled) { border-color: var(--fail-border); background: var(--fail-weak); }
-.wf-list-empty { margin: 0; color: var(--text-muted); }
 .wf-topbar {
   display: flex;
   align-items: center;
@@ -1617,5 +1451,4 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 }
 .wf-designer .wf-ghost:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-weak); color: var(--accent); }
 @container (max-width: 760px) { .wf-body { flex-direction: column; overflow: auto; } .wf-canvas-wrap { flex: 1 0 240px; min-height: 240px; } .wf-panel { width: auto; flex: 0 0 auto; overflow: visible; border-left: 0; border-top: 1px solid var(--border); } .wf-actions { margin-inline-start: 0; } }
-@media (hover: none) { .wf-item-actions { opacity: 1; } }
 </style>

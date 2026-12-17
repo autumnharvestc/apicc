@@ -1,4 +1,3 @@
-import { workflowUsages } from "../shared/workflowUsages.js";
 import { handleOnlineSynchronization } from './online/synchronization.js';
 import { createDesktopSyncProviders, type SyncProviderOptions } from './sync/providers.js';
 import { createSynchronizationHost } from './sync/ipc.js';
@@ -13,7 +12,7 @@ import { ContractProjectSchema } from "@apicc/core/schema";
 import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import { IpcChannel, IpcEvent, type IpcChannelName } from "../shared/channels.js";
-import { StressRunResultSchema, type ApiDetail, type ContainerSaveInput, type ContainerTarget, type CreateApiFromRequestDraftInput, type DebugInput, type DebugOutput, type DebugHistoryReplayResult, type DebugHistoryRestoreResult, type DebugFileReference, type EnvCreateInput, type ImportApplyInput, type ImportApplyResult, type ImportExchangeDiagnostic, type ImportPlanInput, type ImportPlanResult, type ImportPreviewInput, type ImportPreviewResult, type ImportUndoInput, type NodeCreateInput, type NodeCreatedDTO, type OpenResult, type RunCollectionInput, type RunSummaryDTO, type StressRunInput, type StressRunOutput, type StressRunResult, type StressRunSummaryDTO, type WfCreateInput, type WfImpactInput, type WfRunInput, type ProjectGlobalSettings, type WorkflowSummary } from "../shared/types.js";
+import { StressRunResultSchema, type ApiDetail, type ContainerSaveInput, type ContainerTarget, type CreateApiFromRequestDraftInput, type DebugInput, type DebugOutput, type DebugHistoryReplayResult, type DebugHistoryRestoreResult, type DebugFileReference, type EnvCreateInput, type ImportApplyInput, type ImportApplyResult, type ImportExchangeDiagnostic, type ImportPlanInput, type ImportPlanResult, type ImportPreviewInput, type ImportPreviewResult, type ImportUndoInput, type NodeCreateInput, type NodeCreatedDTO, type OpenResult, type RunCollectionInput, type RunSummaryDTO, type StressRunInput, type StressRunOutput, type StressRunResult, type StressRunSummaryDTO, type WfCreateInput, type WfImpactInput, type WfRunInput, type ProjectGlobalSettings } from "../shared/types.js";
 import { parseIpcArgs, type IpcArgsMap, type IpcResultMap, type IpcTransportResultMap } from "../shared/ipc-contract.js";
 import { ProjectLocatorSchema } from "../shared/locations.js";
 import { LocalWorkspaceError, localWorkspaceFailureChannels, type LocalWorkspaceFailure, type WorkspaceObservationInput, type WorkspaceRefreshInput } from "../shared/workspace-refresh.js";
@@ -1157,17 +1156,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
       }
       // 工作流频道（M2-B 任务 1）：变更分支显式 save（session 变更操作不自动落盘，
       // 语义备忘同环境频道）；set-status 仅在迁移成功（errors 为空）时落盘。
-      case IpcChannel.WfList: {
-        const locator = a[0] as ProjectLocator;
-        const project = session.locateProject(locator)?.project;
-        if (!project) throw new Error(`Project not found at complete locator: ${JSON.stringify(locator)}`);
-        return project.workflows.map((workflow) => ({
-          id: workflow.id,
-          name: workflow.name,
-          consumers: workflowUsages(project, workflow.id), status: workflow.status,
-          locator: { ...locator, workflowId: workflow.id },
-        } satisfies WorkflowSummary)) satisfies IpcResultMap[typeof IpcChannel.WfList];
-      }
+      case IpcChannel.WfList: return session.listWorkflows(a[0] as ProjectLocator);
       case IpcChannel.WfGet: {
         const locator = a[0] as WorkflowLocator;
         const loc = session.locateWorkflow(locator);

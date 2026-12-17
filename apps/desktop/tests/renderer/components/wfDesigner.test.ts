@@ -17,6 +17,7 @@ import type { WfNodeData } from "../../../src/renderer/src/wf/wfCanvas.js";
 import { applyEdgeAdd, applyNodeUpdate } from "../../../src/renderer/src/wf/wfCanvas.js";
 import type { Workflow, WorkflowNode } from "@apicc/core";
 import WfDesigner from "../../../src/renderer/src/components/WfDesigner.vue";
+import WfList from "../../../src/renderer/src/components/WfList.vue";
 import WfPropertyPanel from "../../../src/renderer/src/components/WfPropertyPanel.vue";
 import WfResultDrawer from "../../../src/renderer/src/components/WfResultDrawer.vue";
 import type { WorkflowRunResult } from "@apicc/core";
@@ -195,6 +196,25 @@ async function bodyClick(testid: string) {
   await new DOMWrapper(el).trigger("click");
 }
 
+function portal(testid: string) {
+  const el = document.body.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
+  if (!el) throw new Error("Missing portal control " + testid);
+  return new DOMWrapper(el);
+}
+
+async function newWorkflow(wrapper: DesignerContext["wrapper"], name: string) {
+  await wrapper.get('[data-testid="wf-open-create"]').trigger("click");
+  await portal("wf-new-name").setValue(name);
+  await bodyClick("wf-new-create");
+}
+
+async function more(ctx: DesignerContext, id: string) {
+  const button = ctx.wrapper.get(`[data-testid="wf-more-${id}"]`);
+  await button.trigger("click");
+  expect(button.attributes("aria-expanded")).toBe("true");
+  return button;
+}
+
 /** 选中画布第 index 个节点（点击 WfNode 根元素，冒泡进 VueFlow nodeClick）。 */
 async function selectNode(wrapper: ReturnType<typeof mount>, index: number) {
   await wrapper.findAll('[data-testid="wf-node"]')[index]!.trigger("click");
@@ -209,9 +229,11 @@ describe("WfDesigner 装配", () => {
     await flushPromises();
     const item = ctx.wrapper.findAll('[data-testid="wf-list-item"]').find(item => item.attributes('data-id') === created.id)!;
     expect(item.attributes('title')).toBe(created.name);
-    const remove = ctx.wrapper.findAll('[data-testid="wf-item-delete"]').find(item => item.attributes('data-id') === created.id)!;
-    expect(remove.attributes('aria-label')).toBe(`删除 ${created.name}`);
-    await remove.trigger('click');
+    const actions = await more(ctx, created.id);
+    expect(actions.attributes('aria-label')).toContain(created.name);
+    expect(portal("wf-item-delete").text()).toBe("删除");
+    await bodyClick("wf-item-delete");
+    expect(document.body.textContent).toContain(`确定删除工作流「${created.name}」？`);
     expect(ctx.design.workflow).toBeNull();
     expect(ctx.getLastWfDelete()).toBeNull();
     const dialogs = ctx.wrapper.findAllComponents({ name: 'ConfirmDialog' });
@@ -340,8 +362,7 @@ describe("WfDesigner 装配", () => {
   });
   it("synchronizes run input values and errors with edited definitions and same-locator reloads", async () => {
     const ctx = await mountDesigner();
-    await ctx.wrapper.get('[data-testid="wf-new-name"]').setValue('input session');
-    await ctx.wrapper.get('[data-testid="wf-new-create"]').trigger('click');
+    await newWorkflow(ctx.wrapper, 'input session');
     await waitForWorkflowLoad(ctx);
     const definition = (name: string) => {
       const field = ctx.wrapper.findAll('[data-editor="definitions"] > fieldset').find(field => (field.get('input').element as HTMLInputElement).value === name);
@@ -402,8 +423,7 @@ describe("WfDesigner 装配", () => {
   });
   it("shows AND output conflicts and keeps structured predicates retry confirmation and root definitions", async () => {
     const ctx = await mountDesigner();
-    await ctx.wrapper.get('[data-testid="wf-new-name"]').setValue("structured");
-    await ctx.wrapper.get('[data-testid="wf-new-create"]').trigger("click");
+    await newWorkflow(ctx.wrapper, "structured");
     await waitForWorkflowLoad(ctx);
     await ctx.wrapper.get('[data-testid="wf-input-add"]').trigger("click");
     const definitions = ctx.wrapper.get('[data-editor="definitions"]').findAll('input');
@@ -501,8 +521,7 @@ describe("WfDesigner 装配", () => {
   });
   it("creates v2 from the real UI and edits parallel loop and subflow payloads through save/reopen", async () => {
     const ctx = await mountDesigner();
-    await ctx.wrapper.get('[data-testid="wf-new-name"]').setValue("v2 controls");
-    await ctx.wrapper.get('[data-testid="wf-new-create"]').trigger("click");
+    await newWorkflow(ctx.wrapper, "v2 controls");
     await waitForWorkflowLoad(ctx);
     expect(ctx.design.workflow?.executionVersion).toBe(2);
     const child = await ctx.wfList.create("nested child", ctx.projectLocator);
@@ -577,9 +596,10 @@ describe("WfDesigner 装配", () => {
 
     await wrapper.find('[data-testid="wf-back-to-list"]').trigger("click");
     await flushPromises();
-    expect((wrapper.get('[data-testid="wf-new-name"]').element as HTMLInputElement).disabled).toBe(true);
-    expect((wrapper.get('[data-testid="wf-new-create"]').element as HTMLButtonElement).disabled).toBe(true);
-    expect((wrapper.get('[data-testid="wf-item-delete"]').element as HTMLButtonElement).disabled).toBe(true);
+    expect((wrapper.get('[data-testid="wf-open-create"]').element as HTMLButtonElement).disabled).toBe(true);
+    expect((wrapper.get('[data-testid^="wf-more-"]').element as HTMLButtonElement).disabled).toBe(true);
+    await wrapper.get('[data-testid="wf-open-create"]').trigger("click");
+    expect(document.body.querySelector('[data-testid="wf-new-name"]')).toBeNull();
   });
 
   it("相同ProjectLocator切换复制root时重载列表并卸载旧会话", async () => {
@@ -628,8 +648,7 @@ describe("WfDesigner 装配", () => {
       await gate;
       return result;
     });
-    await wrapper.get('[data-testid="wf-new-name"]').setValue("新流程");
-    await wrapper.get('[data-testid="wf-new-create"]').trigger("click");
+    await newWorkflow(wrapper, "新流程");
     await vi.waitFor(() => expect(wfList.items.some(row => row.name === "新流程")).toBe(true));
     await wrapper.get(`[data-testid="wf-list-item"][data-id="${old.id}"]`).trigger("click");
     await waitForWorkflowLoad(ctx);
@@ -650,8 +669,7 @@ describe("WfDesigner 装配", () => {
     const { wrapper, design } = ctx;
     ctx.clearLastWfCreate();
     ctx.clearLastWfGet();
-    await wrapper.find('[data-testid="wf-new-name"]').setValue("冒烟流");
-    await wrapper.find('[data-testid="wf-new-create"]').trigger("click");
+    await newWorkflow(wrapper, "冒烟流");
     await waitForTrackedPromise(ctx.getLastWfCreate);
     await waitForWorkflowLoad(ctx);
     expect(design.workflow?.name).toBe("冒烟流");
@@ -1517,8 +1535,7 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
   });
 });
 
-// —— 审查 I3：工作流列表删除入口（规格 D3；重命名显式延后，M2-C 与侧树入口同批） ——
-describe("WfDesigner 工作流列表删除", () => {
+describe("WfDesigner 工作流列表", () => {
   /** 空态列表含一条工作流的上下文。 */
   async function mountWithItem(name: string) {
     const ctx = await mountDesigner();
@@ -1527,14 +1544,147 @@ describe("WfDesigner 工作流列表删除", () => {
     return { ...ctx, created };
   }
 
+  it("区分引用资源与位置，保留套件条目标识、场景序号、生命周期及间接引用", async () => {
+    const ctx = await mountWithItem("订单流程");
+    const item = ctx.wfList.items[0]!;
+    item.consumers = [
+      { kind:"stress", id:"p", name:"订单峰值", direct:true, sites:[{index:0}, {index:2}, {phase:"setup"}] },
+      { kind:"suite", id:"s", name:"订单套件", direct:true, sites:[{entryId:"stable",index:3}] },
+      { kind:"stress", id:"q", name:"间接计划", direct:false, sites:[] },
+    ];
+    await nextTick();
+    const toggle = ctx.wrapper.get('[data-testid="wf-usage"]');
+    expect(toggle.text()).toBe("3 个资源");
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    await toggle.trigger("click");
+    const sites = ctx.wrapper.findAll('[data-testid="wf-usage-site"]');
+    expect(sites).toHaveLength(5);
+    for (const label of ["场景 1","场景 3","条目 4","间接引用"]) expect(ctx.wrapper.text()).toContain(label);
+    for (const site of sites) await site.trigger("click");
+    expect(ctx.wrapper.emitted("usage")).toEqual([
+      ["stress","p",item.id,0,undefined], ["stress","p",item.id,2,undefined],
+      ["stress","p",item.id,undefined,"setup"], ["stress","q",item.id,undefined,undefined],
+      ["suite","s",item.id,"stable",undefined],
+    ]);
+    await toggle.trigger("click");
+    expect(ctx.wrapper.find('[data-testid="wf-usage-site"]').exists()).toBe(false);
+  });
+
+  it("同一父流程下的多个调用节点只计一个资源，删除受阻后仍可逐个定位", async () => {
+    const ctx = await mountWithItem("健康检查");
+    const item = ctx.created;
+    const parent = await ctx.wfList.create("下单", ctx.projectLocator, {
+      ...item,
+      nodes: ["首次调用", "二次调用"].map(label => ({
+        kind: "subflow", id: crypto.randomUUID(), label, workflowId: item.id, inputs:{}, outputs:{},
+      })),
+    });
+    await nextTick();
+    expect(ctx.wrapper.get('[data-testid="wf-usage"]').text()).toBe("1 个资源");
+    await more(ctx,item.id);
+    await bodyClick("wf-item-delete");
+    expect(document.body.textContent).toContain("仍有资源引用");
+    await bodyClick("wf-blocked-close");
+    expect(ctx.getLastWfDelete()).toBeNull();
+    expect(ctx.wrapper.get('[data-testid="wf-usage"]').attributes("aria-expanded")).toBe("true");
+    const sites = ctx.wrapper.findAll('[data-testid="wf-usage-site"]');
+    expect(sites.map(site=>site.text())).toEqual(["首次调用","二次调用"]);
+    expect(ctx.wrapper.get('section[aria-label="健康检查"]').text().split("下单")).toHaveLength(2);
+    await sites[1]!.trigger("click");
+    await waitForWorkflowLoad(ctx);
+    expect(ctx.design.workflowId).toBe(parent.id);
+    expect(ctx.design.selectedNode).toBe(parent.nodes[1]!.id);
+    await ctx.wrapper.get('[data-testid="wf-back-to-list"]').trigger("click");
+    await flushPromises();
+    expect(ctx.wrapper.findAll('[data-testid="wf-usage-site"]')).toHaveLength(2);
+    expect(ctx.errors).toEqual([]);
+  });
+
+  it("本地库没有对应计划时解释原因，不发起错误跳转", async () => {
+    const ctx = await mountWithItem("订单流程");
+    ctx.wfList.items[0]!.consumers = [
+      { kind:"stress", id:"embedded", name:"仅项目", direct:true, definitionOnly:true, sites:[{index:1}] },
+    ];
+    await nextTick();
+    await ctx.wrapper.get('[data-testid="wf-usage"]').trigger("click");
+    const site = ctx.wrapper.get('[data-testid="wf-usage-site"]');
+    expect(site.text()).toContain("无本地计划");
+    expect(site.attributes("disabled")).toBeDefined();
+    await site.trigger("click");
+    expect(ctx.wrapper.emitted("usage")).toBeUndefined();
+  });
+
+  it("列表仍在时恢复较早历史条目的滚动位置", async () => {
+    const ctx = await mountWithItem("订单");
+    const list = ctx.wrapper.getComponent(WfList);
+    const viewport = list.get(".table").element;
+    viewport.scrollTop = 450;
+    await list.get(".table").trigger("scroll");
+    const position = list.props("position");
+    expect(position.workflowListScroll).toBe(450);
+    position.workflowListScroll = 100;
+    await nextTick();
+    expect(viewport.scrollTop).toBe(100);
+  });
+
+  it("刷新列表撤销旧的删除确认，即使工作流同名同 ID", async () => {
+    const ctx = await mountWithItem("订单");
+    await more(ctx,ctx.created.id);
+    await bodyClick("wf-item-delete");
+    expect(portal("dialog-confirm").exists()).toBe(true);
+    await ctx.wfList.load(ctx.root,ctx.projectLocator);
+    await nextTick();
+    expect(document.body.querySelector('[data-testid="dialog-confirm"]')).toBeNull();
+    expect(ctx.getLastWfDelete()).toBeNull();
+  });
+
+  it("返回列表后保护未保存的工作流，阻止删除且能继续编辑", async () => {
+    const ctx = await mountWithItem("订单");
+    await ctx.wrapper.get('[data-testid="wf-list-item"]').trigger("click");
+    await waitForWorkflowLoad(ctx);
+    ctx.design.update({...ctx.design.workflow!,name:"订单草稿"});
+    await ctx.wrapper.get('[data-testid="wf-back-to-list"]').trigger("click");
+    await more(ctx,ctx.created.id);
+    await bodyClick("wf-item-delete");
+    expect(document.body.textContent).toContain("未保存");
+    expect(document.body.querySelector('[data-testid="dialog-confirm"]')).toBeNull();
+    await bodyClick("wf-resume");
+    await vi.waitFor(()=>expect(ctx.design.workflow?.name).toBe("订单草稿"));
+    expect(ctx.design.dirty).toBe(true);
+    expect(ctx.getLastWfDelete()).toBeNull();
+  });
+
+  it("取消新建和复制不写入，清空搜索可重新看到原有工作流", async () => {
+    const ctx = await mountWithItem("现有");
+    ctx.clearLastWfCreate();
+    await ctx.wrapper.get('[data-testid="wf-open-create"]').trigger("click");
+    await portal("wf-new-name").setValue("   ");
+    expect(portal("wf-new-create").attributes("disabled")).toBeDefined();
+    await bodyClick("wf-name-cancel");
+    await more(ctx, ctx.created.id);
+    await bodyClick("wf-copy");
+    await portal("wf-new-name").setValue("取消的副本");
+    await bodyClick("wf-name-cancel");
+    expect(ctx.getLastWfCreate()).toBeNull();
+    const search = ctx.wrapper.get('[data-testid="wf-search"]');
+    await search.setValue("未命中");
+    expect(ctx.wrapper.text()).toContain("没有匹配的工作流");
+    await search.setValue("");
+    expect(ctx.wrapper.get('[data-testid="wf-list-item"]').text()).toBe("现有");
+  });
+
   it("复制草稿使用独立身份，搜索与改名不影响原件", async () => {
     const ctx = await mountWithItem("orders");
     const id=ctx.created.id;
-    await ctx.wrapper.get('[data-testid="wf-copy"][data-id="'+id+'"]').trigger("click");
+    await more(ctx,id);
+    await bodyClick("wf-copy");
+    await portal("wf-new-name").setValue("orders (2)");
+    await bodyClick("wf-new-create");
     await vi.waitFor(()=>expect(ctx.wfList.items.some(item=>item.id!==id && item.name==="orders (2)")).toBe(true));
-    await ctx.wrapper.get('[data-testid="wf-rename"][data-id="'+id+'"]').trigger("click");
-    await ctx.wrapper.get('[data-testid="wf-rename-input"]').setValue("payments");
-    await ctx.wrapper.get('[data-testid="wf-rename-save"]').trigger("click");
+    await more(ctx,id);
+    await bodyClick("wf-rename");
+    await portal("wf-new-name").setValue("payments");
+    await bodyClick("wf-new-create");
     await vi.waitFor(()=>expect(ctx.wfList.items.find(i=>i.id===id)?.name).toBe("payments"));
     await ctx.wrapper.get('[data-testid="wf-search"]').setValue("payment");
     expect(ctx.wrapper.findAll('[data-testid="wf-list-item"]')).toHaveLength(1);
@@ -1546,10 +1696,8 @@ describe("WfDesigner 工作流列表删除", () => {
     const original = ctx.api.wfDelete.bind(ctx.api);
     ctx.api.wfDelete = async (locator) => { calls.push(locator); return original(locator); };
 
-    const del = ctx.wrapper.findAll('[data-testid="wf-item-delete"]')
-      .find((n) => n.attributes("data-id") === ctx.created.id)!;
-    expect(del).toBeDefined();
-    await del.trigger("click");
+    await more(ctx, ctx.created.id);
+    await bodyClick("wf-item-delete");
     // 确认框（ConfirmDialog）传送门渲染于 body：先出现且列表未动
     expect(document.body.querySelector('[data-testid="dialog-confirm"]')).not.toBeNull();
     expect(ctx.wrapper.findAll('[data-testid="wf-list-item"]').some((n) => n.text().includes("待删流"))).toBe(true);
@@ -1565,7 +1713,8 @@ describe("WfDesigner 工作流列表删除", () => {
     const ctx = await mountWithItem("保留流");
     let calls = 0;
     ctx.api.wfDelete = async () => { calls += 1; };
-    await ctx.wrapper.findAll('[data-testid="wf-item-delete"]')[0]!.trigger("click");
+    await more(ctx, ctx.created.id);
+    await bodyClick("wf-item-delete");
     await bodyClick("dialog-cancel");
     await nextTick();
     expect(calls).toBe(0);
@@ -1575,7 +1724,8 @@ describe("WfDesigner 工作流列表删除", () => {
   it("删除链路拒绝 → reportError 上报且列表不动", async () => {
     const ctx = await mountWithItem("拒删流");
     ctx.api.wfDelete = async () => { throw new Error("删除失败（测试注入）"); };
-    await ctx.wrapper.findAll('[data-testid="wf-item-delete"]')[0]!.trigger("click");
+    await more(ctx, ctx.created.id);
+    await bodyClick("wf-item-delete");
     await bodyClick("dialog-confirm");
     await vi.waitFor(() => expect(ctx.errors).toHaveLength(1));
     expect((ctx.errors[0] as Error).message).toBe("删除失败（测试注入）");

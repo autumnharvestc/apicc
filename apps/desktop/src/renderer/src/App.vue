@@ -1123,8 +1123,10 @@ async function loadLocalWorkspaceFromDisk(observedRevision?: string): Promise<vo
   const result = await workspace.refreshFromDisk(async (receipt, isCurrent) => {
     reconcileEnvironmentDrafts(envs, receipt);
     workflowDesign.reconcileDiskRefresh(receipt);
+    const workflowProject = wfList.root === root ? wfList.projectLocator : null;
     const currentEnvironmentProject = envs.requestedProject(root);
     await Promise.all([
+      workflowProject && findProjectNode(receipt.tree, workflowProject) ? wfList.load(root, workflowProject) : undefined,
       editor.reconcileDiskRefresh(receipt, isCurrent, (entry, key) => ({
         request: design.hasControlDrafts(entry, "contract.request"),
         asset: design.hasDocumentDraft(key) || design.hasControlDrafts(entry),
@@ -2445,9 +2447,9 @@ watch(
 // —— 工作流列表 → 侧树摘要同步（M2-B 收口）——
 // 设计器列表是工作流唯一创建/删除入口，而树 DTO 的 project.workflows 摘要只在
 // treeGet 时构建：不随刷新，设计器里新建的流在侧树永远不可见（「发现」落空）。
-// 监听 items.length（create/remove 必变；等长重拉不触发，避免无谓 treeGet）。
+// 同一项目刷新引用时不清空列表，用身份和名称同步创建、删除及改名。
 watch(
-  () => wfList.items.length,
+  () => JSON.stringify(wfList.items.map(({ id, name }) => [id, name])),
   async () => {
     if (!workspace.opened) return;
     try {
@@ -2810,7 +2812,10 @@ const currentPlace = computed<Place | null>(() => {
   const design = currentDesign.value, tests = currentTesting.value;
   switch (view) {
     case "wf": {
-      if (!design.locator || !design.workflow) return { view, title };
+      if (!design.locator || !design.workflow) {
+        const { workflowSearch, workflowUsages, workflowListScroll } = p;
+        return { view, title, workflowList: { workflowSearch, workflowUsages, workflowListScroll } };
+      }
       if (design.root !== ctx.root || !sameProjectLocator(ctx.project,design.locator)) return null;
       const report = p.workflowReport || undefined;
       if (report && !reportForWorkflow(p,report,design.locator.workflowId)) return null;
@@ -2860,7 +2865,7 @@ async function startWorkflow() {
   await navigation.go(-1,{view:"wf",title:t("nav.wf")});
   if (position.value!==owner || view.value!=="wf") return;
   await nextTick();
-  document.querySelector<HTMLInputElement>('[data-testid="wf-new-name"]')?.focus();
+  document.querySelector<HTMLButtonElement>('[data-testid="wf-open-create"]')?.click();
 }
 async function openUsage(kind:"suite"|"stress", id:string, source:string, index?:number|string, phase?:string) {
   const ctx = navContext.value, owner = position.value;
@@ -2921,6 +2926,7 @@ async function restorePlace(target: Place, valid: () => boolean) {
       design.selectedEdge = target.edge ?? null;
       if (target.viewport) design.viewport = { ...target.viewport };
     } else if (!design.shelve()) return false;
+    if (!id && target.workflowList) Object.assign(p, target.workflowList);
     p.workflowReport = target.report ?? "";
     view.value = dest;
   } else if (dest === "api") {
