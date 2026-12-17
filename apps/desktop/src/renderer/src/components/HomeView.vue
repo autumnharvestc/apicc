@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {createHomeNavigation, type HomeMode, type HomeNavigation, type HomeSource} from "../stores/homeNavigation.js";
 import { useI18n } from "vue-i18n";
 import { Button as AButton, Input as AInput, Modal as AModal, Select as ASelect, Tag as ATag, Tooltip as ATooltip } from "ant-design-vue";
 import {
@@ -49,6 +50,11 @@ const props = defineProps<{
   /** 在线项目卡片成签回调（终审 Important 1 ②）：组合根直连 tabs.openProjectTab
    * （online 分支 workspaceRef），纯在线用户在主页即可点项目成签。 */
   openOnlineProject: (projectId: string) => void;
+  navigation?: HomeNavigation;
+  returnServer?:string;
+  openOnlineKeys?: ReadonlySet<string>;
+  projectImpact?:(locator: ProjectLocator)=>{drafts:string[];running:boolean;saving:boolean};
+  afterDeletion?:(root:string,locator:ProjectLocator)=>Promise<void>;
   openLocalProjectKeys?: ReadonlySet<string>;
   /** 活跃在线项目 id（终审 Important 1 ②）：活跃签为在线签时的 projectId——卡片高亮。 */
   activeOnlineProjectId?: string | null;
@@ -59,14 +65,22 @@ const emit = defineEmits<{ "online-workspace-action": [action: OnlineWorkspaceAc
 const { t } = useI18n();
 
 // —— 左栏选中态：本地全部 / 某分组 / 某服务器 / 连接管理 ——
-type Selection =
-  | { kind: "local" }
-  | { kind: "group"; locator: GroupLocator }
-  | { kind: "server"; baseUrl: string }
-  | { kind: "connections" };
-const selection = ref<Selection>({ kind: "local" });
-const projectFilter = ref("");
-const projectSearch = ref<{ focus(): void }>();
+const navigation=props.navigation??createHomeNavigation();
+const localScope=computed(()=>JSON.stringify(["local",props.workspace.root,props.workspace.tree?.locator.workspaceId]));
+function localSelection(): HomeSource {
+  const group=navigation.groups.get(localScope.value);
+  return group?{kind:"group",locator:group}:{kind:"local"};
+}
+const selection=ref<HomeSource>(props.returnServer?{kind:"server",baseUrl:props.returnServer}:localSelection());
+const main=ref<HTMLElement>();
+const projectFilter=ref("");
+const mode=ref<HomeMode>("all");
+const modes:HomeMode[]=["all","pinned","recent"];
+const focusProject=ref("");
+const loadingServer=ref("");
+const openingWorkspace=ref("");
+
+function focusSearch(){main.value?.querySelector<HTMLInputElement>('[data-testid="home-project-search"], [data-testid="home-online-search"]')?.focus()}
 /** 本地目录选择器在途（展示层 loading 反馈，防重复触发；不改业务时序）。 */
 const localBusy = ref(false);
 let dialogTrigger: HTMLElement | null = null;
@@ -91,13 +105,13 @@ function restoreDialogFocus() {
   void nextTick(() => {
     if (!mounted || epoch !== focusEpoch || dialog.value.open || newProjectOpen.value || moveOpen.value || wsDialogOpen.value) return;
     if (trigger.isConnected) trigger.focus({ preventScroll: true });
-    else projectSearch.value?.focus();
+    else focusSearch();
   });
 }
 
 function clearProjectFilter() {
   projectFilter.value = "";
-  void nextTick(() => projectSearch.value?.focus());
+  void nextTick(() => focusSearch());
 }
 
 interface GroupView {
@@ -138,38 +152,88 @@ const allProjectsSelected = computed(() => selection.value.kind === "local" || (
 const projectQuery = computed(() => projectFilter.value.trim().toLocaleLowerCase());
 
 /** 在分组浏览中输入名称，也能查找本地工作区的所有项目。 */
+const browserScope=computed(()=>{
+  const source=selection.value;
+  if(source.kind==="server")return JSON.stringify(["online",source.baseUrl,props.online.user?.id,
+    props.activeOnlineWorkspaceTarget?.baseUrl===source.baseUrl?props.activeOnlineWorkspaceTarget.workspaceId:""]);
+  return source.kind==="connections"?"connections":localScope.value;
+});
+const positionId=computed(()=>JSON.stringify([browserScope.value,selection.value.kind==="group"?selection.value.locator.groupId:""]));
+const marks=computed(()=>navigation.get(browserScope.value));
+function rememberPosition(id=positionId.value){
+  if(!main.value)return;
+  navigation.positions.set(id,{mode:mode.value,query:projectFilter.value,top:main.value.scrollTop,focus:focusProject.value});
+}
+function restorePosition(id:string){
+  const saved=navigation.positions.get(id);
+  mode.value=saved?.mode??"all";projectFilter.value=saved?.query??"";focusProject.value=saved?.focus??"";
+  void nextTick(()=>{
+    const area=main.value;
+    if(!area||id!==positionId.value)return;
+    area.scrollTop=saved?.top??0;
+    if(!saved?.focus)return;
+    const target=Array.from(area.querySelectorAll<HTMLElement>("[data-home-key]")).find(item=>item.dataset.homeKey===saved.focus);
+    const title=target?.querySelector<HTMLElement>(".card-name");
+    title?.focus({preventScroll:true});
+    if(!title&&saved.focus)focusSearch();
+  });
+}
+onMounted(()=>{
+  restorePosition(positionId.value);
+  if(selectedBaseUrl.value&&canBrowseServer.value&&!props.online.workspaces.length)void refreshOnline();
+});
+onBeforeUnmount(()=>rememberPosition());
+watch(positionId,(id,previous)=>{rememberPosition(previous);restorePosition(id)},{flush:"sync"});
+function changeMode(next:HomeMode){mode.value=next;focusProject.value="";if(main.value)main.value.scrollTop=0;}
+function applyMode<T extends {key:string}>(projects:T[]){
+  if(mode.value==="all")return projects;
+  const order=mode.value==="recent"?marks.value.recent:marks.value.pins;
+  const byKey=new Map(projects.map(project=>[project.key,project]));
+  return order.flatMap(id=>byKey.has(id)?[byKey.get(id)!]:[]);
+}
+function openCard(key:string,open:()=>void) {
+  focusProject.value=key;
+  if(!props.navigation)navigation.update(browserScope.value,"open",key);
+  open();
+}
+function forget(key:string){navigation.update(browserScope.value,"forget",key)}
+function pin(key:string){navigation.update(browserScope.value,"pin",key)}
+const onlineAvailable=computed(()=>props.online.projects.filter(p=>p.myRole!=="NONE"));
+const visibleOnline=computed(()=>applyMode(onlineAvailable.value
+  .filter(p=>p.name.toLocaleLowerCase().includes(projectQuery.value))
+  .map(p=>({...p,key:p.id}))));
 const visibleProjects = computed(() => {
   const query = projectQuery.value;
   const scope = !query && selectedGroup.value ? [selectedGroup.value] : groups.value;
-  return scope.flatMap((group) => group.projects
+  return applyMode(scope.flatMap((group) => group.projects
     .filter((project) => !query || project.name.toLocaleLowerCase().includes(query))
     .map((project) => ({
       ...project,
       groupName: group.name,
       key: projectSessionKey(props.workspace.root, project.locator),
-    })));
+    }))));
 });
 
 const selectedBaseUrl = computed(() => (selection.value.kind === "server" ? selection.value.baseUrl : ""));
 
 watch([() => props.workspace.root, () => props.workspace.tree?.locator.workspaceId], () => {
   contextEpoch++; pickerEpoch++; focusEpoch++;
-  projectFilter.value = "";
-  if (selection.value.kind === "group") selection.value = { kind: "local" };
+  localBusy.value = false;
+  if (selection.value.kind === "group" || selection.value.kind==="local")selection.value=localSelection();
   dialog.value.open = false; newProjectOpen.value = false; moveOpen.value = false; wsDialogOpen.value = false;
 }, { flush: "sync" });
 
 function selectLocal() {
-  projectFilter.value = "";
+  navigation.groups.delete(localScope.value);
   selection.value = { kind: "local" };
 }
 function selectGroup(locator: GroupLocator) {
-  projectFilter.value = "";
+  navigation.groups.set(localScope.value,{...locator});
   selection.value = { kind: "group", locator: { ...locator } };
 }
 function selectServer(baseUrl: string) {
   selection.value = { kind: "server", baseUrl };
-  if (props.online.loggedIn && props.online.activeBaseUrl === baseUrl) void refreshOnline();
+  if (canBrowseServer.value) void refreshOnline();
 }
 function selectConnections() {
   selection.value = { kind: "connections" };
@@ -230,11 +294,52 @@ function openRenameProject(p: { name: string; locator: ProjectLocator }) {
   rememberDialogTrigger();
   dialog.value = { open: true, ...operation(), kind: "rename-project", groupLocator: null, projectLocator: { ...p.locator }, name: p.name, error: "" };
 }
+// A project operation belongs to one directory revision. Moving a project changes
+// its locator and must meet the same preconditions as removing the old locator.
+const mockCheck=ref<"idle"|"pending"|"active"|"unknown">("idle");
+let inspection=0;
+const revision=ref("");
+const currentProject=ref("");
+function currentIdentity(locator:ProjectLocator){
+  const project=groups.value.find(g=>sameGroup(g.locator,locator))?.projects.find(p=>p.id===locator.projectId);
+  return project?JSON.stringify([localScope.value,locator.groupId,project.id,project.name]):"";
+}
+function inspectProject(locator:ProjectLocator){
+  const token=++inspection;
+  revision.value=props.workspace.revision;
+  currentProject.value=currentIdentity(locator);
+  mockCheck.value="idle";
+  if(!props.openLocalProjectKeys?.has(projectSessionKey(props.workspace.root,locator)))return;
+  mockCheck.value="pending";
+  void props.api.mockGet({...locator}).then(status=>{
+    if(token===inspection)mockCheck.value=status.status==="stopped"?"idle":"active";
+  },()=>{if(token===inspection)mockCheck.value="unknown"});
+}
+const affectedLocator=computed(()=>moveOpen.value?moveProjectLocator.value:dialog.value.kind==="delete-project"?dialog.value.projectLocator:null);
+const projectChanged=computed(()=>{
+  const locator=affectedLocator.value;
+  return !!locator&&(props.workspace.hasPendingOpen()||props.workspace.hasPendingDiskRefresh()||revision.value!==props.workspace.revision||
+    !currentProject.value||currentIdentity(locator)!==currentProject.value);
+});
+const deleteImpact=computed(()=>{
+  const d=dialog.value;
+  return (d.open||moveOpen.value)&&affectedLocator.value?props.projectImpact?.(affectedLocator.value):undefined;
+});
+const deletionBlocked=computed(()=>!!(projectChanged.value||mockCheck.value!=="idle"||deleteImpact.value?.drafts.length||deleteImpact.value?.running||deleteImpact.value?.saving));
+function returnToProject(){
+  const target=affectedLocator.value;
+  if(!target||dialog.value.busy||moveOperation.value?.busy)return;
+  if(moveOpen.value)closeMoveDialog();else closeDialog();
+  props.openProject({...target});
+}
 function openDeleteProject(p: { name: string; locator: ProjectLocator }) {
   rememberDialogTrigger();
+  inspectProject(p.locator);
   dialog.value = { open: true, ...operation(), kind: "delete-project", groupLocator: null, projectLocator: { ...p.locator }, name: p.name, error: "" };
 }
 function closeDialog() {
+  inspection++;
+  mockCheck.value = "idle";
   dialog.value.open = false;
   restoreDialogFocus();
 }
@@ -269,7 +374,13 @@ async function onDialogConfirm(name: string | null) {
       } else if (kind === "rename-project") {
         if (!projectLocator) return; await props.api.nodeRename({ kind: "project", locator: projectLocator }, value);
       } else if (kind === "delete-project") {
-        if (!projectLocator) return; await props.api.nodeDelete({ kind: "project", locator: projectLocator });
+        if (!projectLocator||deletionBlocked.value) return;
+        const root=props.workspace.root, scope=localScope.value;
+        await props.api.nodeDelete({ kind: "project", locator: projectLocator });
+        navigation.update(scope,"delete",projectSessionKey(root,projectLocator));
+        if(current())closeDialog();
+        await releaseProject(root,projectLocator);
+        return;
       }
       if (active.current()) await props.workspace.refresh();
       if (current() && kind === "delete-group" && groupLocator && selection.value.kind === "group" && sameGroup(selection.value.locator, groupLocator)) selectLocal();
@@ -333,8 +444,15 @@ const moveProjectName = ref("");
 const moveTargetGroupValue = ref<string | undefined>(undefined);
 const moveOperation = ref<DialogOperation | null>(null), moveError = ref("");
 
+async function releaseProject(root:string,locator:ProjectLocator){
+  try{ await props.afterDeletion?.(root,locator); }catch(e){props.reportError(e)}
+  if(props.workspace.root===root){
+    try{await props.workspace.refresh();}catch(e){props.reportError(e)}
+  }
+}
 function openMoveProject(p: { name: string; locator: ProjectLocator }) {
   rememberDialogTrigger(); moveOperation.value = operation(); moveError.value = "";
+  inspectProject(p.locator);
   moveProjectLocator.value = { ...p.locator };
   moveProjectName.value = p.name;
   const sourceGroup = groups.value.find((g) => sameGroup(g.locator, p.locator));
@@ -344,6 +462,8 @@ function openMoveProject(p: { name: string; locator: ProjectLocator }) {
 }
 
 function closeMoveDialog() {
+  inspection++;
+  mockCheck.value = "idle";
   moveOpen.value = false;
   restoreDialogFocus();
 }
@@ -353,13 +473,16 @@ async function moveConfirm() {
   if (!active || active.busy || !moveOpen.value || !active.current()) return;
   const current = () => moveOperation.value === active && moveOpen.value && active.current();
   if (props.workspace.readOnly) { moveError.value = t("workspace.readonlyBadge"); return; }
-  if (!moveProjectLocator.value || !moveTargetGroupValue.value) return;
+  if (deletionBlocked.value || !moveProjectLocator.value || !moveTargetGroupValue.value) return;
   const locator = { ...moveProjectLocator.value }, target = JSON.parse(moveTargetGroupValue.value) as GroupLocator;
   active.busy = true; moveError.value = "";
   try {
+    const scope=localScope.value,root=props.workspace.root;
     await props.api.projectMove(locator, target);
-    if (active.current()) await props.workspace.refresh();
+    navigation.update(scope,"move",projectSessionKey(root,locator),projectSessionKey(root,{...locator,...target}));
     if (current()) closeMoveDialog();
+    if(!sameGroup(locator,target))await releaseProject(root,locator);
+    else if(active.current())await props.workspace.refresh();
   } catch (error) { if (current()) moveError.value = error instanceof Error ? error.message : String(error); }
   finally { active.busy = false; }
 }
@@ -424,18 +547,27 @@ function requestWorkspaceAction(action: string, workspaceId: string) {
   }
 }
 
-async function refreshOnline() {
+async function refreshOnline(refreshProjects=false) {
+  if(loadingServer.value)return;
   try {
+    loadingServer.value=selectedBaseUrl.value;
     await props.online.refreshWorkspaces();
+    const current=props.activeOnlineWorkspaceTarget;
+    if(refreshProjects&&mounted&&current?.baseUrl===loadingServer.value&&selectedBaseUrl.value===loadingServer.value&&
+       props.online.workspaces.some(w=>w.id===current.workspaceId)&&canBrowseServer.value&&!serverError.value){
+      await props.online.refreshTreeView(true);
+    }
   } catch (e) {
     props.reportError(e);
-  }
+  } finally {loadingServer.value="";}
 }
 
 /** 打开在线工作区（终审 Important 1 ①）：经组合根回调——组合根打开驻留会话并切接口模块
  * （视图态在组合根手里），失败由组合根上屏错误通道；组件内零 store 写、零工厂调用。 */
-function openRemote(ws: OnlineWorkspaceSummary) {
-  props.openOnlineWorkspace(ws);
+async function openRemote(ws: OnlineWorkspaceSummary) {
+  if(openingWorkspace.value)return;
+  openingWorkspace.value=ws.id;
+  try{await props.openOnlineWorkspace(ws);}catch(e){props.reportError(e);}finally{openingWorkspace.value="";}
 }
 
 // —— 本地目录 打开/新建（计划 C 任务 2：裁定 E 互斥退役——本地打开不退在线，并存驻留） ——
@@ -457,13 +589,15 @@ function onLocalWorkspaceAction(action: string) {
 }
 
 async function openLocalDir() {
-  const current = captureContext(), request = ++pickerEpoch;
+  const current = captureContext(), request = ++pickerEpoch, source = selection.value;
   localBusy.value = true;
   try {
     const dir = await props.api.wsPickDirectory();
     if (!dir || !current() || request !== pickerEpoch) return;
     if (props.openLocalWorkspace) await props.openLocalWorkspace(dir);
     else await props.workspace.open(dir);
+    // An explicit directory open overrides the previous server, but never a newer user selection.
+    if (mounted && selection.value === source && props.workspace.opened) selection.value = localSelection();
   } catch (error) { if (current() && request === pickerEpoch) props.reportError(error); }
   finally { if (request === pickerEpoch) localBusy.value = false; }
 }
@@ -484,9 +618,10 @@ async function onCreateWsConfirm(name: string | null) {
   const active = wsOperation.value;
   if (!name || !active || active.busy || !wsDialogOpen.value || !active.current()) return;
   const current = () => wsOperation.value === active && wsDialogOpen.value && active.current();
-  const root = pendingRoot.value; active.busy = true; wsError.value = "";
+  const root = pendingRoot.value, source = selection.value; active.busy = true; wsError.value = "";
   try {
     await props.workspace.create(root, name);
+    if (mounted && selection.value === source && props.workspace.opened) selection.value = localSelection();
     if (current()) closeCreateWorkspace();
   } catch (error) { if (current()) wsError.value = error instanceof Error ? error.message : String(error); }
   finally { active.busy = false; }
@@ -597,7 +732,7 @@ async function onCreateWsConfirm(name: string | null) {
             @click="selectServer(s.baseUrl)"
           >
             <span class="side-name">{{ s.name || s.baseUrl }}</span>
-            <span v-if="online.loggedIn && online.activeBaseUrl === s.baseUrl" class="side-status">{{ t("home.active") }}</span>
+            <span v-if="online.loggedIn && online.activeBaseUrl === s.baseUrl && !online.error" class="side-status">{{ t("home.active") }}</span>
           </button>
         </a-tooltip>
         <div v-if="remoteProfiles.length === 0" class="side-empty" data-testid="home-servers-empty">{{ t("home.noServers") }}</div>
@@ -619,7 +754,7 @@ async function onCreateWsConfirm(name: string | null) {
     </aside>
 
     <!-- 右栏：内容视图 -->
-    <div class="home-main" data-testid="home-content">
+    <div ref="main" class="home-main" data-testid="home-content">
       <!-- 连接管理 -->
       <ConnectionPanel
         v-if="selection.kind === 'connections'"
@@ -634,7 +769,7 @@ async function onCreateWsConfirm(name: string | null) {
             {{ remoteProfiles.find((s) => s.baseUrl === selectedBaseUrl)?.name || selectedBaseUrl }}
           </span>
           <span v-if="serverRestoring" class="content-status is-info">{{ t("home.connectionStatusConnecting") }}</span>
-          <span v-else-if="serverConnected" class="content-status is-pass">{{ t("home.active") }}</span>
+          <span v-else-if="canBrowseServer && !serverError" class="content-status is-pass">{{ t("home.active") }}</span>
           <a-button v-if="serverConnected && !serverNeedsReconnect" size="small" data-testid="home-server-account" @click="online.openConnectionAccount(selectedBaseUrl)">
             {{ t("home.connectionAccount") }}
           </a-button>
@@ -657,13 +792,14 @@ async function onCreateWsConfirm(name: string | null) {
           <div class="content-toolbar">
             <span class="muted">{{ t("home.serverWorkspaces") }}</span>
             <span class="spacer"></span>
-            <a-button size="small" data-testid="home-refresh-online" @click="refreshOnline">{{ t("home.refresh") }}</a-button>
+            <a-button size="small" data-testid="home-refresh-online" :loading="loadingServer===selectedBaseUrl" @click="refreshOnline(true)">{{ t("home.refresh") }}</a-button>
           </div>
+          <p v-if="loadingServer===selectedBaseUrl" role="status" class="muted">{{t("quality.loadingProjects")}}</p>
           <div class="ws-list" data-testid="home-ws-list">
             <template v-for="w in online.workspaces" :key="w.id">
               <div class="ws-row">
                 <a-tooltip :title="w.name" :trigger="['hover', 'focus']">
-                  <button type="button" class="ws-name" :title="w.name" :data-testid="`home-ws-${w.id}`" @click="openRemote(w)">
+                  <button type="button" class="ws-name" :aria-expanded="activeOnlineWorkspaceTarget?.baseUrl===selectedBaseUrl && activeOnlineWorkspaceTarget.workspaceId===w.id" :disabled="!!openingWorkspace" :title="w.name" :data-testid="`home-ws-${w.id}`" @click="openRemote(w)">
                     {{ w.name }}
                   </button>
                 </a-tooltip>
@@ -677,25 +813,34 @@ async function onCreateWsConfirm(name: string | null) {
                   {{ t("home.workspaceActions") }} <DownOutlined />
                 </ActionMenu>
               </div>
-              <!-- 终审 Important 1 ②：活跃工作区下列出其项目卡片（online.projects 随活跃会话），
-                   点卡片经组合根回调直达成签——纯在线用户在主页即可进入项目，不经工作区行中转 -->
-              <div
-                v-if="activeOnlineWorkspaceTarget?.baseUrl === selectedBaseUrl && activeOnlineWorkspaceTarget.workspaceId === w.id && online.projects.length > 0"
-                class="ws-projects"
-                :data-testid="`home-ws-projects-${w.id}`"
-              >
-                <ProjectCard
-                  v-for="p in online.projects"
-                  :key="p.id"
-                  :project-id="p.id"
-                  :project-name="p.name"
-                  :active="p.id === activeOnlineProjectId"
-                  plain
-                  @open="openOnlineProject(p.id)"
-                />
-              </div>
+              <p v-if="openingWorkspace===w.id" class="muted" role="status">{{t("quality.loadingProjects")}}</p>
+              <section v-else-if="!serverError && activeOnlineWorkspaceTarget?.baseUrl===selectedBaseUrl && activeOnlineWorkspaceTarget.workspaceId===w.id"
+                class="online-projects" :aria-label="w.name">
+                <div class="project-filter">
+                  <div class="filter-input">
+                    <SearchOutlined class="filter-icon" aria-hidden="true"/>
+                    <a-input v-model:value="projectFilter" data-testid="home-online-search"
+                      :placeholder="t('quality.findOnline')" :aria-label="t('quality.findOnline')" />
+                  </div>
+                  <a-button v-if="projectFilter" size="small" data-testid="home-clear-project-search" @click="clearProjectFilter">{{t("home.clearProjectSearch")}}</a-button>
+                  <nav class="home-modes" :aria-label="t('quality.filterProjects')">
+            <button v-for="item in modes" :key="item" :data-testid="'home-mode-'+item" type="button" :aria-pressed="mode===item" @click="changeMode(item)">{{t("quality.homeMode."+item)}}</button>
+          </nav>
+                </div>
+                <div v-if="visibleOnline.length" class="ws-projects" :data-testid="'home-ws-projects-'+w.id">
+                  <ProjectCard v-for="p in visibleOnline" :key="p.key" :project-id="p.id" :project-name="p.name"
+                    :active="p.id===activeOnlineProjectId" :opened="openOnlineKeys?.has(p.id)" navigable :data-home-key="p.key" :pinned="marks.pins.includes(p.key)" :recent="mode==='recent'" @forget="forget(p.key)" @pin="pin(p.key)" plain
+                    @open="openCard(p.key,()=>openOnlineProject(p.id))"/>
+                </div>
+                <div v-else-if="onlineAvailable.length||(!loadingServer&&!serverError)" class="ws-empty" role="status" data-testid="home-no-online-match">
+                  <span v-if="!onlineAvailable.length">{{ t(online.projects.length?'quality.denied':'quality.noOnline') }}</span>
+                  <span v-else>{{t(projectQuery?'home.noMatchingProjects':'quality.noMarked')}}</span>
+                  <a-button v-if="mode!=='all'" size="small" @click="changeMode('all')">{{t('home.allProjects')}}</a-button>
+                  <a-button v-if="!onlineAvailable.length" size="small" @click="refreshOnline(true)">{{t("home.refresh")}}</a-button>
+                </div>
+              </section>
             </template>
-            <div v-if="online.workspaces.length === 0" class="ws-empty">
+            <div v-if="online.workspaces.length === 0 && !loadingServer && !serverError" class="ws-empty">
               <CloudServerOutlined class="ws-empty-icon" aria-hidden="true" />
               <span class="muted">{{ t("home.noWorkspaces") }}</span>
             </div>
@@ -741,7 +886,6 @@ async function onCreateWsConfirm(name: string | null) {
             <SearchOutlined class="filter-icon" aria-hidden="true" />
             <a-input
               id="home-project-search"
-              ref="projectSearch"
               v-model:value="projectFilter"
               data-testid="home-project-search"
               :placeholder="t('home.findProjectHint')"
@@ -750,6 +894,9 @@ async function onCreateWsConfirm(name: string | null) {
           <a-button v-if="projectFilter" size="small" data-testid="home-clear-project-search" @click="clearProjectFilter">
             {{ t("home.clearProjectSearch") }}
           </a-button>
+          <nav class="home-modes" :aria-label="t('quality.filterProjects')">
+            <button v-for="item in modes" :key="item" :data-testid="'home-mode-'+item" type="button" :aria-pressed="mode===item" @click="changeMode(item)">{{t("quality.homeMode."+item)}}</button>
+          </nav>
         </div>
         <p v-if="projectQuery" class="search-result-count" role="status" data-testid="home-search-count">
           {{ t("home.searchResultCount", visibleProjects.length) }}
@@ -765,9 +912,9 @@ async function onCreateWsConfirm(name: string | null) {
         <div v-else-if="visibleProjects.length === 0" class="empty-block" data-testid="home-empty-projects">
           <SearchOutlined v-if="projectQuery" class="empty-icon" aria-hidden="true" />
           <AppstoreOutlined v-else class="empty-icon" aria-hidden="true" />
-          <p class="empty-text">{{ t(projectQuery ? 'home.noMatchingProjects' : selectedGroup ? 'home.noProjects' : 'home.noWorkspaceProjects') }}</p>
-          <a-button v-if="projectQuery" data-testid="home-empty-clear" @click="clearProjectFilter">{{ t("home.clearProjectSearch") }}</a-button>
-          <a-button v-else type="primary" data-testid="home-empty-new" :disabled="workspace.readOnly" @click="openNewProject">{{ t("home.newProject") }}</a-button>
+          <p class="empty-text">{{ t(projectQuery ? 'home.noMatchingProjects' : mode!=='all'?'quality.noMarked': selectedGroup ? 'home.noProjects' : 'home.noWorkspaceProjects') }}</p>
+          <a-button v-if="mode!=='all'" @click="changeMode('all')">{{t("home.allProjects")}}</a-button>
+          <a-button v-else-if="!projectQuery" type="primary" data-testid="home-empty-new" :disabled="workspace.readOnly" @click="openNewProject">{{ t("home.newProject") }}</a-button>
         </div>
         <div v-else class="project-grid" data-testid="home-project-grid">
           <ProjectCard
@@ -779,7 +926,8 @@ async function onCreateWsConfirm(name: string | null) {
             :api-count="p.apiCount"
             :opened="openLocalProjectKeys?.has(p.key)"
             :plain="workspace.readOnly"
-            @open="openProject(p.locator)"
+            navigable :data-home-key="p.key" :pinned="marks.pins.includes(p.key)" :recent="mode==='recent'" @forget="forget(p.key)" @pin="pin(p.key)"
+            @open="openCard(p.key,()=>openProject(p.locator))"
             @rename="openRenameProject(p)"
             @clone="cloneProject(p)"
             @move="openMoveProject(p)"
@@ -869,16 +1017,21 @@ async function onCreateWsConfirm(name: string | null) {
           />
         </label>
       </div>
+      <div v-if="deletionBlocked" class="muted" data-testid="home-move-impact">
+        <span v-if="projectChanged">{{t("quality.projectChanged")}}</span>
+        <span v-else>{{t("quality.resolveFirst")}} {{deleteImpact?.drafts.join("、")}} {{mockCheck==='idle'?'':t('quality.mock.'+mockCheck)}}</span>
+        <a-button v-if="!projectChanged" size="small" @click="returnToProject">{{t("quality.reviewProject")}}</a-button>
+      </div>
       <p v-if="moveOperation?.busy" role="status">{{ t("home.operationContinues") }}</p><p v-if="moveError" class="error" data-testid="home-move-dialog-error">{{ moveError }}</p>
       <template #footer>
         <a-button data-testid="home-move-dialog-cancel" @click="closeMoveDialog">{{ t(moveOperation?.busy ? "common.close" : "common.cancel") }}</a-button>
-        <a-button type="primary" :loading="moveOperation?.busy" :disabled="moveOperation?.busy" data-testid="home-move-dialog-confirm" @click="moveConfirm">{{ t("common.confirm") }}</a-button>
+        <a-button type="primary" :loading="moveOperation?.busy" :disabled="moveOperation?.busy || deletionBlocked" data-testid="home-move-dialog-confirm" @click="moveConfirm">{{ t("common.confirm") }}</a-button>
       </template>
     </a-modal>
 
     <!-- 分组/项目命名与删除确认（M10：错误显示在对话框内） -->
     <ConfirmDialog
-      :open="dialog.open"
+      :open="dialog.open" :confirm-disabled="dialog.kind === 'delete-project' && deletionBlocked"
       :danger="dialog.kind.startsWith('delete-')" :confirm-text="t(dialog.kind.startsWith('delete-') ? 'common.delete' : dialog.kind.startsWith('rename-') ? 'common.save' : 'common.create')"
       :busy="dialog.busy"
       :busy-message="t('home.operationContinues')"
@@ -891,7 +1044,18 @@ async function onCreateWsConfirm(name: string | null) {
     >
       <p v-if="dialog.kind === 'delete-group' || dialog.kind === 'delete-project'" class="dialog-name">{{ dialog.name }}</p>
       <p v-if="dialog.kind === 'delete-group'" class="muted">{{ t("home.deleteGroupHint") }}</p>
-      <p v-if="dialog.kind === 'delete-project'" class="muted">{{ t("home.deleteProjectHint") }}</p>
+      <div v-if="dialog.kind === 'delete-project'" data-testid="home-delete-impact">
+        <div>{{workspace.tree?.label}} / {{groups.find(g=>g.locator.groupId===dialog.groupLocator?.groupId || g.locator.groupId===dialog.projectLocator?.groupId)?.name}}</div>
+        <p class="muted">{{t("home.deleteProjectHint")}}</p>
+        <template v-if="deleteImpact">
+          <p v-if="projectChanged" role="alert">{{t("quality.projectChanged")}}</p>
+          <p v-if="mockCheck!=='idle'" role="status">{{t("quality.mock."+mockCheck)}}</p>
+          <p>{{t("quality.impactDrafts")}} · {{deleteImpact.drafts.join("、")||t("quality.none")}}</p>
+          <p>{{t("quality.impactRunning")}} · {{t(deleteImpact.running||mockCheck==='active'?"quality.busy":"quality.none")}}</p>
+          <p v-if="deleteImpact.saving">{{t("quality.saving")}}</p>
+          <a-button v-if="deletionBlocked && !projectChanged" data-testid="home-return-project" @click="returnToProject">{{t("quality.reviewProject")}}</a-button>
+        </template>
+      </div>
     </ConfirmDialog>
 
     <!-- 新建本地目录 -->
@@ -1208,6 +1372,12 @@ async function onCreateWsConfirm(name: string | null) {
 .spacer { flex: 1; }
 
 /* 搜索：即时反馈 */
+.online-projects{padding:8px 0 12px 12px;min-width:0}
+.home-modes{display:flex;align-items:center;gap:2px;flex-wrap:wrap;background:var(--subtle);border-radius:var(--radius-md);padding:3px}
+.home-modes button{display:inline-flex;align-items:center;border:0;color:var(--text-muted);background:none;border-radius:var(--radius-sm);padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}
+.home-modes button[aria-pressed=true]{color:var(--accent);background:var(--bg);box-shadow:var(--shadow-xs);font-weight:600}
+.home-modes button:hover{color:var(--accent)}
+.ws-name[aria-expanded=true]{color:var(--accent)}
 .project-filter {
   display: flex;
   flex-wrap: wrap;
@@ -1219,10 +1389,13 @@ async function onCreateWsConfirm(name: string | null) {
   font-size: 12px;
 }
 .filter-input {
+  flex:0 1 280px;
+  min-width:0;
   position: relative;
   display: flex;
 }
 .filter-icon {
+  z-index:1;
   position: absolute;
   left: 8px;
   top: 50%;
@@ -1232,7 +1405,7 @@ async function onCreateWsConfirm(name: string | null) {
   pointer-events: none;
 }
 .filter-input :deep(.ant-input) {
-  width: min(280px, 100%);
+  width: 100%;
   height: 30px;
   padding-inline-start: 26px;
 }
@@ -1315,7 +1488,7 @@ async function onCreateWsConfirm(name: string | null) {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: 10px;
-  padding: 8px 0 4px 12px;
+  padding: 8px 0 4px;
 }
 
 /* 空态：图标 + 一句说明 + 指向本页真实入口的主操作 */

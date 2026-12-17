@@ -144,8 +144,9 @@ export interface OnlineSession {
 }
 
 /** 活跃驻留会话定位（getter/action 共用的表语义中枢）；无活跃指针 → null。 */
-function activeSessionOf(state: { sessions: Record<string, OnlineSession>; activeWorkspaceId: string | null; activeBaseUrl: string | null }): OnlineSession | null {
+function activeSessionOf(state: {user?:OnlineUser|null; sessions: Record<string, OnlineSession>; activeWorkspaceId: string | null; activeBaseUrl: string | null }): OnlineSession | null {
   const session = state.activeWorkspaceId !== null ? state.sessions[state.activeWorkspaceId] : undefined;
+  if(session?.ownerId&&state.user&&session.ownerId!==state.user.id)return null;
   return session && (!session.baseUrl || session.baseUrl === state.activeBaseUrl) ? session : null;
 }
 
@@ -697,7 +698,8 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         const generation = authenticationGeneration;
         const baseUrl = this.activeBaseUrl;
         const owner = this.sessions[workspaceId]?.baseUrl;
-        if (owner && owner !== baseUrl) {
+        const ownerId=this.sessions[workspaceId]?.ownerId;
+        if ((owner && owner !== baseUrl)||(ownerId&&this.user&&ownerId!==this.user.id)) {
           this.error = "online-workspace-server-conflict";
           return;
         }
@@ -736,13 +738,13 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       },
 
       /** 刷新活跃工作区树视图（推送/迁移后调用；main 侧内容变更（put/batch/delete 成功）已使树缓存失效，此处取到的是新树）。 */
-      async refreshTreeView(): Promise<boolean> {
+      async refreshTreeView(fresh=false): Promise<boolean> {
         const capture = captureMigration(this);
         if (!capture) return false;
         const { workspaceId, isCurrent } = capture;
         const generation = ++directoryTreeGeneration;
         try {
-          const view = await api.onlineTreeView(workspaceId);
+          const view = fresh?await api.onlineTreeView(workspaceId,true):await api.onlineTreeView(workspaceId);
           if (!isCurrent() || generation !== directoryTreeGeneration) return false;
           const session = this.sessions[workspaceId];
           if (!session) return false;
@@ -750,7 +752,11 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           session.projects = view.projects;
           return true;
         } catch (e) {
-          if (isCurrent() && generation === directoryTreeGeneration) this.error = e instanceof Error ? e.message : String(e);
+          if (isCurrent() && generation === directoryTreeGeneration) {
+            this.error = e instanceof Error ? e.message : String(e);
+            const session=this.sessions[workspaceId];
+            if(fresh&&session){session.tree=null;session.projects=[];}
+          }
           return false;
         }
       },

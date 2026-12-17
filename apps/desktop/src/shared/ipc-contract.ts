@@ -376,7 +376,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.OnlineWorkspaceOpen]: z.tuple([OnlineWorkspaceOpenSchema]),
   [IpcChannel.OnlineWorkspaceActivate]: z.tuple([OnlineWorkspaceIdSchema]),
   [IpcChannel.OnlineWorkspaceClose]: z.tuple([z.object({ workspaceId: z.string().min(1).optional() }).strict().optional()]),
-  [IpcChannel.OnlineTreeView]: z.tuple([OnlineWorkspaceIdSchema]),
+  [IpcChannel.OnlineTreeView]: z.tuple([OnlineWorkspaceIdSchema.extend({fresh:z.boolean().optional()})]),
   [IpcChannel.OnlineMigrateScan]: z.tuple([OnlineMigrateScanSchema]),
   [IpcChannel.OnlineMigrateWrite]: z.tuple([OnlineMigrateWriteSchema]),
   [IpcChannel.OnlineProjectMapping]: z.tuple([OnlineProjectMappingSchema]),

@@ -58,6 +58,7 @@ export interface OnlineSessionDeps {
 
 /** 在线工作区驻留会话（计划 C 任务 1）：状态 + 按工作区隔离的树缓存。 */
 interface OnlineWorkspaceSession {
+  ownerId?: string;
   workspaceState: OnlineWorkspaceState;
   baseUrl: string | null;
   treeCache: { tree: OnlineTree; groups: OnlineGroup[] } | null;
@@ -81,7 +82,8 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
   function requireWorkspace(workspaceId: string): OnlineWorkspaceState {
     const active = activeSession();
     if (!active || active.workspaceState.id !== workspaceId) throw new Error("online-workspace-not-open");
-    if (active.baseUrl && active.baseUrl !== current?.baseUrl) throw new Error("online-workspace-server-conflict");
+    if ((active.ownerId&&current&&active.ownerId!==current.userId)||(active.baseUrl && active.baseUrl !== current?.baseUrl)) throw new Error("online-workspace-server-conflict");
+    active.ownerId ??= current?.userId;
     active.baseUrl ??= current?.baseUrl ?? null;
     return active.workspaceState;
   }
@@ -104,7 +106,8 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
   function requireWorkspaceClient(workspaceId: string): OnlineClient {
     const client = requireClient();
     const owner = sessions.get(workspaceId)?.baseUrl;
-    if (owner && owner !== current?.baseUrl) throw new Error("online-workspace-server-conflict");
+    const ownerId=sessions.get(workspaceId)?.ownerId;
+    if ((ownerId&&ownerId!==current?.userId)||(owner && owner !== current?.baseUrl)) throw new Error("online-workspace-server-conflict");
     return client;
   }
 
@@ -128,7 +131,7 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
         const workspace = sessions.get(context.scope.workspaceId);
         if (!captured || current !== captured || context.ownerId !== captured.userId || context.serverId !== serverId
             || activeId !== context.scope.workspaceId || !workspace || workspace !== capturedWorkspace
-            || (workspace.baseUrl && workspace.baseUrl !== captured.baseUrl)) {
+            || (workspace.ownerId && workspace.ownerId !== captured.userId) || (workspace.baseUrl && workspace.baseUrl !== captured.baseUrl)) {
           throw new Error("online-session-changed");
         }
       };
@@ -166,8 +169,9 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
     openWorkspace(input: OnlineWorkspaceOpenInput): void {
       const baseUrl = current?.baseUrl ?? null;
       const existing = sessions.get(input.workspaceId);
-      if (existing?.baseUrl && existing.baseUrl !== baseUrl) throw new Error("online-workspace-server-conflict");
+      if ((existing?.ownerId&&existing.ownerId!==current?.userId)||(existing?.baseUrl && existing.baseUrl !== baseUrl)) throw new Error("online-workspace-server-conflict");
       sessions.set(input.workspaceId, {
+        ownerId: current?.userId,
         workspaceState: { id: input.workspaceId, name: input.name, myRole: input.myRole },
         baseUrl,
         treeCache: null,
@@ -183,7 +187,8 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
     activateWorkspace(workspaceId: string): void {
       const session = sessions.get(workspaceId);
       if (!current || !session) throw new Error("online-workspace-not-open");
-      if (session.baseUrl && session.baseUrl !== current.baseUrl) throw new Error("online-workspace-server-conflict");
+      if ((session.ownerId&&session.ownerId!==current.userId)||(session.baseUrl && session.baseUrl !== current.baseUrl)) throw new Error("online-workspace-server-conflict");
+      session.ownerId ??= current.userId;
       session.baseUrl ??= current.baseUrl;
       activeId = workspaceId;
     },
@@ -205,11 +210,12 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
      * 映射为侧树 TreeNodeDTO，附带项目角色清单（渲染层逐项目只读判定）。
      * workspaceId 与当前工作区不符 → 可读错误。
      */
-    async getTreeView(workspaceId: string): Promise<OnlineWorkspaceView> {
+    async getTreeView(workspaceId: string, fresh=false): Promise<OnlineWorkspaceView> {
       const ws = requireWorkspace(workspaceId);
       const client = requireClient();
       const entry = sessions.get(workspaceId)!; // requireWorkspace 已保证活跃驻留
       const owner = current;
+      if(fresh){entry.treeGeneration++;entry.treeCache=null;}
       while (!entry.treeCache) {
         const generation = entry.treeGeneration;
         const tree = await client.getTree(workspaceId);

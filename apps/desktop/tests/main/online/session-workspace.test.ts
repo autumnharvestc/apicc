@@ -43,6 +43,8 @@ function setup(tree: typeof TREE = TREE, groups: GroupRow[] = []) {
       body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
     };
     calls.push(req);
+    if (req.url.endsWith("/auth/login")&&(req.body as {username?:string})?.username==="second-account")
+      return json(200,{token:"tok-2",expiresAt:"2026-10-03T00:00:00Z",user:{...USER,id:"second-account"}});
     if (req.url.endsWith("/auth/login")) return LOGIN_OK();
     // /tree 按请求 URL 回显 workspaceId（表语义：多工作区各自的树可辨别）
     const wsMatch = req.url.match(/workspaces\/([^/?]+)\/tree/);
@@ -110,6 +112,21 @@ describe("online session 工作区会话表（计划 C 任务 1）", () => {
     // 缓存：第二次 getTreeView 不重发 /tree 请求
     await session.getTreeView("ws-1");
     expect(treeCalls(calls)).toBe(1);
+  });
+
+  it("B5 explicitly refreshes project visibility without changing workspace, never reuses it for a different account",async()=>{
+    const data=structuredClone(TREE);
+    const {session,calls}=setup(data);
+    await session.login({baseUrl:SERVER,username:"alice",password:"password8"});
+    session.openWorkspace(WS);
+    await session.getTreeView("ws-1");
+    data.projects.splice(0);
+    expect((await session.getTreeView("ws-1",true)).projects).toEqual([]);
+    expect((await session.getTreeView("ws-1")).projects).toEqual([]);
+    expect(treeCalls(calls)).toBe(2);
+    await session.login({baseUrl:SERVER,username:"second-account",password:"password8"});
+    await expect(session.getTreeView("ws-1")).rejects.toThrow("online-workspace-server-conflict");
+    expect(()=>session.activateWorkspace("ws-1")).toThrow("online-workspace-server-conflict");
   });
 
   it("双工作区驻留：open 第二个工作区不清第一个——树缓存按工作区隔离，activate 来回切换各自命中缓存", async () => {

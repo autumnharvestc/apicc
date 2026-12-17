@@ -55,6 +55,9 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
     busy: false,
     running: false,
     runningSuiteId:"",
+    runningFor(root:string,project:ProjectLocator):boolean {
+      return !!(store.running && activeRun && key(root,project)===key(activeRun.input.context.root,activeRun.input.context.project));
+    },
     get currentSuiteRunning():boolean {
       return !!(store.running && store.runningSuiteId && store.suite?.id===store.runningSuiteId && store.view && activeRun &&
         key(store.view.context.root,store.view.context.project)===key(activeRun.input.context.root,activeRun.input.context.project));

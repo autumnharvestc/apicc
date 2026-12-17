@@ -615,7 +615,7 @@ function rowActions(env: EnvItem) {
             </div>
           </header>
 
-          <div class="env-filter"><input type="search" v-model="filter" :placeholder="t('quality.filterEnv')" :aria-label="t('quality.filterEnv')" data-testid="env-filter" /></div>
+          <div class="env-filter"><a-input type="search" allow-clear v-model:value="filter" :placeholder="t('quality.filterEnv')" :aria-label="t('quality.filterEnv')" data-testid="env-filter" /></div>
           <div v-if="pane === 'gparams'" data-testid="env-pane-globals-params" class="pane-body">
             <section v-for="section in [{ id: 'query', label: t('env.queryParams'), rows: scope.queryRows },
               { id: 'header', label: t('env.headerParams'), rows: scope.headerRows },
@@ -735,7 +735,7 @@ function rowActions(env: EnvItem) {
                 <span class="section-count">{{ variableRows.length }}</span>
               </div>
               <div v-if="variableRows.length" class="table-scroll" role="region" aria-labelledby="env-variable-title" tabindex="0">
-                <table class="config-table" :data-testid="`${variableTestPrefix}-table`">
+                <table class="config-table variable-table" :data-testid="`${variableTestPrefix}-table`">
                   <thead><tr><th scope="col" class="name-cell">{{ t("env.varName") }}</th><th scope="col" class="value-cell">{{ t("env.varValue") }}</th>
                     <th scope="col" class="note-cell">{{ t("testing.description") }}</th>
                     <th scope="col" class="action-cell"><span class="visually-hidden">{{ t("env.actions") }}</span></th></tr></thead>
@@ -1000,6 +1000,8 @@ function rowActions(env: EnvItem) {
 .config-table .value-cell { width: 30%; }
 .config-table .note-cell { width: 22%; }
 .config-table .action-cell { width: 44px; text-align: center; padding-inline: 4px; }
+.variable-table .value-cell { width: auto; }
+.variable-table .note-cell { width: 20%; }
 .baseurl-table { min-width: 360px; }
 .baseurl-table tbody tr { transition: background-color var(--dur-fast) var(--ease-std); }
 .baseurl-table tbody tr:focus-within { background: var(--accent-weak); }
@@ -1102,5 +1104,5 @@ function rowActions(env: EnvItem) {
 .duplicate-key button { color:var(--danger,#bf302e); padding:2px; font-size:12px; border:none; background:none; cursor:pointer }
 .key-cell :deep(input[aria-invalid=true]) { border-color:var(--danger,#bf302e) }
 .private-panel{display:grid;gap:8px;padding:10px}.private-search{display:flex;gap:8px}.private-search select{min-width:0;flex:1}
- .env-filter{padding:8px 18px 0}.env-filter input{width:min(380px,100%)}.current-environment{font-size:11px;color:var(--accent);white-space:nowrap}.resolved summary{cursor:pointer;font-weight:600;padding:8px 0}.resolved td{overflow-wrap:anywhere}.mask-key{margin-inline-start:5px;background:transparent;color:var(--text-muted);border:none;cursor:pointer}.mask-key[aria-pressed=true]{color:var(--accent)}
+ .env-filter{padding:8px 0 0;width:min(380px,100%)}.current-environment{font-size:11px;color:var(--accent);white-space:nowrap}.resolved summary{cursor:pointer;font-weight:600;padding:8px 0}.resolved td{overflow-wrap:anywhere}.mask-key{margin-inline-start:5px;background:transparent;color:var(--text-muted);border:none;cursor:pointer}.mask-key[aria-pressed=true]{color:var(--accent)}
 </style>

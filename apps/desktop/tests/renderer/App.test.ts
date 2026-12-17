@@ -625,6 +625,22 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       vi.useRealTimers();
       expect(get).toHaveBeenCalledTimes(before);
       expect(stop).not.toHaveBeenCalled();
+      tabs.activateHome();
+      await flushPromises();
+      const target=wrapper.get('[data-testid=project-card-'+project.id+']');
+      await target.get('[data-testid=project-card-more]').trigger("click");
+      await expectBody("project-menu-delete").trigger("click");
+      await vi.waitFor(()=>expect(expectBody("home-delete-impact").text()).toContain("Mock"));
+      expect(expectBody("dialog-confirm").attributes("disabled")).toBeDefined();
+      await expectBody("dialog-cancel").trigger("click");
+      expect(stop).not.toHaveBeenCalled();
+      await target.get('[data-testid=project-card-more]').trigger("click");
+      await expectBody("project-menu-move").trigger("click");
+      await vi.waitFor(()=>expect(expectBody("home-move-impact").text()).toContain("Mock"));
+      await expectBody("home-move-dialog-cancel").trigger("click");
+      await wrapper.get('[data-testid=home-new-group]').trigger("click");
+      expect(expectBody("dialog-confirm").attributes("disabled")).toBeUndefined();
+      await expectBody("dialog-cancel").trigger("click");
 
       await tabs.openProjectTab({ kind: "local", dir: workspace.root }, { locator: second.locator, name: second.label });
       await openProjectTool(wrapper, "project-mock-entry");
@@ -935,7 +951,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(wrapper.find('[data-testid="collaboration-target-picker"]').exists()).toBe(true); expect(calls).toEqual([]); expect(wrapper.get('[data-testid="run-btn"]').attributes('disabled')).toBeUndefined();
     } finally { try { await digest?.settle(); await flushPromises(); } finally { digest?.restore(); wrapper.unmount(); failingApi.onlineCollaboration = original; } }
   });
-  it("撤销整项目的读取权限后可返回当前工作区的项目列表", async () => {
+  it.each(["page", "home"] as const)("撤销整项目的读取权限后可返回当前工作区的项目列表 · %s", async (entry) => {
     const asset = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const scope = { workspaceId: "11", groupId: "22", projectId: "33" };
     const projects = [{ id: "33", groupId: "22", name: asset.name, myRole: "VIEWER" as const }];
@@ -970,8 +986,10 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       const alert = wrapper.get('[data-testid="online-project-access-lost"]');
       expect(alert.text()).toContain("无法继续访问此项目");
       expect(wrapper.findComponent(OnlineProjectAssets).exists()).toBe(false);
-      await alert.get('[data-testid="return-to-project-list"]').trigger("click");
+      if (entry === "page") await alert.get('[data-testid="return-to-project-list"]').trigger("click");
+      else await wrapper.get('[data-testid="topbar-home"]').trigger("click");
       await flushPromises();
+      expect(failingApi.onlineTreeView).toHaveBeenCalledWith("11", true);
       expect(wrapper.findComponent(HomeView).exists()).toBe(true);
       expect(wrapper.get('[data-testid="home-ws-projects-11"]').text()).toContain("仍可访问的项目");
       expect(tabs.tabs.some(tab => tab.projectName === asset.name)).toBe(true);
@@ -5125,7 +5143,7 @@ describe("App 主页在线入口（终审 Important 1：纯在线用户死胡同
   it("主页在线区活跃工作区下项目卡片 → 点卡片直达成签激活并离开主页", async () => {
     await seedOnlineLogin();
     try {
-      const wrapper = await mountApp();
+      const wrapper = await mountApp(document.body);
       await gotoServerWorkspaces(wrapper);
       await wrapper.find('[data-testid="home-ws-ws-online-1"]').trigger("click");
       await flushPromises();
@@ -5134,6 +5152,14 @@ describe("App 主页在线入口（终审 Important 1：纯在线用户死胡同
       await wrapper.find('[data-testid="topbar-home"]').trigger("click");
       await flushPromises();
       await gotoServerWorkspaces(wrapper);
+      const search=wrapper.get('[data-testid="home-online-search"]');
+      await search.setValue("unknown-project");
+      expect(wrapper.find('[data-testid="project-card-300"]').exists()).toBe(false);
+      await vi.waitFor(()=>expect(wrapper.find('[data-testid=home-no-online-match]').exists()).toBe(true));
+      await wrapper.get("[data-testid=home-clear-project-search]").trigger("click");
+      await flushPromises();
+      expect(document.activeElement).toBe(search.element);
+      await search.setValue("示例");
       const card = wrapper.find('[data-testid="project-card-300"]');
       expect(card.exists()).toBe(true);
       // 点卡片：直连 tabs.openProjectTab（online 分支）→ 成签激活，视图随活跃签离开主页
@@ -5141,6 +5167,14 @@ describe("App 主页在线入口（终审 Important 1：纯在线用户死胡同
       const activeTab = await activeTabElement(wrapper);
       expect(activeTab.text()).toContain("示例项目");
       expect(wrapper.find('[data-testid="home-view"]').exists()).toBe(false);
+      await wrapper.get('[data-testid=topbar-home]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get<HTMLInputElement>('[data-testid=home-online-search]').element.value).toBe("示例");
+      expect(wrapper.find('[data-testid=project-card-300] .card-badge').exists()).toBe(true);
+      const online=wrapper.getComponent(TopBar).props("online");
+      online.sessions["ws-online-1"]!.ownerId="different-account";
+      await flushPromises();
+      expect(wrapper.find("[data-testid=project-card-300]").exists()).toBe(false);
     } finally {
       await cleanupOnlineLogin();
     }

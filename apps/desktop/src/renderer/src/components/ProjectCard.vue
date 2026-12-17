@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, useId } from "vue";
+import { computed, ref, useId } from "vue";
 import { useI18n } from "vue-i18n";
 import { Tooltip as ATooltip } from "ant-design-vue";
-import { DeleteOutlined, EllipsisOutlined, FolderOpenOutlined } from "@ant-design/icons-vue";
+import { PushpinFilled, PushpinOutlined, CloseOutlined, EllipsisOutlined, FolderOpenOutlined } from "@ant-design/icons-vue";
 import ActionMenu from "./ActionMenu.vue";
 
 /**
  * 项目卡片（主页右栏网格；轨三）：字母头像 + 项目名 + 分组/接口数等次要信息 +
- * 悬停或键盘聚焦才显形的行内动作（打开 / 更多 / 移除）。
+ * 悬停或键盘聚焦才显形的行内动作（固定 / 打开 / 更多）。
  * 点击卡片主体 = 打开项目；键盘经「项目名」按钮进入（整卡在 :focus-within 时给出焦点环）。
  * 头像与状态一律消费 theme.css 语义令牌（亮暗双主题成立），不写死颜色。
  */
@@ -16,6 +16,9 @@ const props = defineProps<{
   projectName: string;
   groupName?: string;
   opened?: boolean;
+  pinned?: boolean;
+  recent?: boolean;
+  navigable?: boolean;
   active?: boolean;
   /** 纯展示卡片（终审 Important 1 ②主页在线项目卡片）：重命名/克隆/移动/删除是本地目录
    * 管理动作，在线项目无对应能力——隐藏全部行内动作，卡片点击=打开（成签）。 */
@@ -29,9 +32,16 @@ const emit = defineEmits<{
   (e: "clone"): void;
   (e: "move"): void;
   (e: "remove"): void;
+  (e: "pin"): void;
+  (e: "forget"): void;
 }>();
 const { t } = useI18n();
 const groupDescriptionId = useId();
+const clipped=ref(false);
+function checkName(event:Event){
+  const label=(event.currentTarget as HTMLElement).querySelector("span");
+  clipped.value=!!label && (label.scrollHeight>label.clientHeight||label.scrollWidth>label.clientWidth);
+}
 const actions = computed(() => [
   { key: "rename", label: t("home.renameProject"), testId: "project-menu-rename" },
   { key: "clone", label: t("home.cloneProject"), testId: "project-menu-clone" },
@@ -60,10 +70,10 @@ const avatarChar = computed(() => (props.projectName || "?").slice(0, 1).toUpper
     <div class="card-top">
       <span class="avatar" aria-hidden="true">{{ avatarChar }}</span>
       <div class="card-head">
-        <a-tooltip :title="projectName" :trigger="['hover', 'focus']">
+        <a-tooltip :title="clipped?projectName:undefined" :trigger="['hover', 'focus']">
           <button
             type="button"
-            class="card-name"
+            class="card-name" @mouseenter="checkName" @focus="checkName"
             :title="projectName"
             :aria-describedby="groupName ? groupDescriptionId : undefined"
             @click.stop="emit('open')"
@@ -77,11 +87,17 @@ const avatarChar = computed(() => (props.projectName || "?").slice(0, 1).toUpper
         </div>
       </div>
     </div>
-    <div v-if="opened || !plain" class="card-foot" :class="{ 'has-actions': !plain }">
+    <div v-if="opened || !plain || navigable" class="card-foot" :class="{ 'has-actions': !plain }">
       <span v-if="opened" class="card-badge" :title="t('home.projectOpened')">{{ t("home.projectOpened") }}</span>
     </div>
     <slot name="tags" />
-    <span v-if="!plain" class="card-actions" @click.stop>
+    <span v-if="!plain || navigable" class="card-actions" @click.stop>
+      <button v-if="navigable" type="button" class="card-icon-btn" :class="{'pinned':pinned}" data-testid="home-pin" :aria-pressed="!!pinned"
+        :aria-label="t(pinned?'quality.unpin':'quality.pin')" :title="t(pinned?'quality.unpin':'quality.pin')" @click="emit('pin')">
+        <PushpinFilled v-if="pinned"/><PushpinOutlined v-else/>
+      </button>
+      <button v-if="recent" type="button" class="card-icon-btn" data-testid="home-forget"
+        :aria-label="t('quality.forget')" :title="t('quality.forget')" @click="emit('forget')"><CloseOutlined/></button>
       <button
         type="button"
         class="card-icon-btn"
@@ -90,17 +106,10 @@ const avatarChar = computed(() => (props.projectName || "?").slice(0, 1).toUpper
         data-testid="project-card-open"
         @click="emit('open')"
       ><FolderOpenOutlined /></button>
-      <ActionMenu test-id="project-card-more" :label="t('home.projectActions', { name: projectName })" :items="actions" @select="onAction">
+      <ActionMenu v-if="!plain" test-id="project-card-more" :label="t('home.projectActions', { name: projectName })" :items="actions" @select="onAction">
         <EllipsisOutlined />
       </ActionMenu>
-      <button
-        type="button"
-        class="card-icon-btn card-icon-danger"
-        :aria-label="t('home.removeProject', { name: projectName })"
-        :title="t('home.removeProject', { name: projectName })"
-        data-testid="project-card-remove"
-        @click="emit('remove')"
-      ><DeleteOutlined /></button>
+
     </span>
   </article>
 </template>
@@ -262,7 +271,9 @@ const avatarChar = computed(() => (props.projectName || "?").slice(0, 1).toUpper
 }
 .card-icon-btn:hover { background: var(--hover); color: var(--text); }
 .card-icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.card-icon-danger:hover { background: var(--fail-weak); color: var(--fail); }
+.card-actions:has(.pinned){opacity:1;pointer-events:auto}
+.card-icon-btn.pinned { color:var(--accent); }
+.project-card:has([data-testid="home-forget"]) .card-foot { padding-inline-end:124px; }
 .card-actions :deep(.menu-trigger) {
   width: 30px;
   height: 30px;

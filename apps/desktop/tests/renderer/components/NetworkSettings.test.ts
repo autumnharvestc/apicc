@@ -62,6 +62,7 @@ describe("NetworkSettings", () => {
     await wrapper.get('[data-testid=network-check]').trigger("click");
     await flushPromises();
     expect(wrapper.get('[data-testid=network-config-result]').text()).toContain('Local proxy');
+    expect(wrapper.get('[data-testid=network-config-result]').classes()).toContain('tone-ok');
     const originalGet = fixture.api.networkProfilesGet.bind(fixture.api);
     const originalSave = fixture.api.networkProfilesSave.bind(fixture.api);
     const saveRevisions: string[] = [];

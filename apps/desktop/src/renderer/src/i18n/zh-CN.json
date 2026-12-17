@@ -135,7 +135,34 @@
     "privateId": "凭据引用 ID",
     "manageSecret": "管理",
     "device": "本机生效",
-    "writeSecret": "立即写入本机"
+    "writeSecret": "立即写入本机",
+    "homeMode": {
+      "all": "全部",
+      "pinned": "已固定",
+      "recent": "最近打开"
+    },
+    "pin": "固定项目",
+    "unpin": "取消固定",
+    "forget": "从最近打开移除",
+    "filterProjects": "筛选项目",
+    "noMarked": "此范围暂无项目",
+    "findOnline": "搜索当前在线工作区的项目",
+    "denied": "暂无项目访问权限，请联系工作区管理员",
+    "noOnline": "当前工作区暂无可访问的项目",
+    "loadingProjects": "正在加载项目…",
+    "impactDrafts": "未保存项",
+    "impactRunning": "活动任务",
+    "busy": "进行中",
+    "none": "无",
+    "saving": "正在保存",
+    "reviewProject": "回到项目处理",
+    "mock": {
+      "pending": "正在检查 Mock 服务",
+      "active": "Mock 服务尚未停止",
+      "unknown": "无法确认 Mock 状态，请重试"
+    },
+    "projectChanged": "工作区正在刷新或项目已变更，请关闭后重新选择。",
+    "resolveFirst": "请先处理未保存项或活动任务。"
   },
   "runImprovements": {
     "search": "搜索模块、接口、路径或用例",

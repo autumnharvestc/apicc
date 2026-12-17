@@ -26,6 +26,7 @@ const props = defineProps<{
   /** 行内错误（M10）：创建/重命名重名等校验失败显示在输入框下方，对话框保持打开。 */
   error?: string;
   busy?: boolean;
+  confirmDisabled?: boolean;
   busyMessage?: string;
 }>();
 const emit = defineEmits<{ confirm: [value: string | null]; cancel: [] }>();
@@ -40,7 +41,7 @@ watch(
 );
 
 function confirm() {
-  if (props.busy) return;
+  if (props.busy || props.confirmDisabled) return;
   emit("confirm", props.inputPlaceholder !== undefined ? value.value : null);
 }
 
@@ -58,7 +59,7 @@ const cancelButtonProps: Record<string, any> = { "data-testid": "dialog-cancel" 
     :ok-text="confirmText ?? t('common.confirm')"
     :cancel-text="t(busy ? 'common.close' : 'common.cancel')"
     :confirm-loading="busy"
-    :ok-button-props="{ ...okButtonProps, danger, disabled: !!busy }"
+    :ok-button-props="{ ...okButtonProps, danger, disabled: !!busy || !!confirmDisabled }"
     :cancel-button-props="cancelButtonProps"
     :width="360"
     data-testid="confirm-dialog"

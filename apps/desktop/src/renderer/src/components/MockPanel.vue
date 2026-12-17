@@ -12,7 +12,7 @@ import { projectSessionKey } from "../stores/localIdentity.js";
 
 type ConditionEditor = { source: "path" | "query" | "header" | "body"; op: "equals" | "exists"; name: string; type: "string" | "number" | "boolean" | "null"; value: string };
 type RuleEditor = { id: string; originalId?: string; enabled: boolean; contractId: string; responseBindingId: string; mediaType: string; source: "example" | "schema" | "literal"; exampleBindingId: string; text: string; delayMs: string; status: string; conditions: ConditionEditor[] };
-type MockDraft = { text: string; revision: string; port: number; ruleEditor?: RuleEditor };
+type MockDraft = { changed?:boolean; text: string; revision: string; port: number; ruleEditor?: RuleEditor };
 const props = withDefaults(defineProps<{
   api: ApiccApi; root?: string; locator: ProjectLocator; readOnly?: boolean;
   active?: boolean; draftMemory?: MockDraft | null; embedded?: boolean;
@@ -285,7 +285,7 @@ watch([draft, draftBaseRevision, port, state, ruleEditor], () => {
   // Cancellation must still reach the owner if the first status read failed.
   if (!state.value && !draftBaseRevision.value) return;
   emit("draft", !state.value || hasUnsavedDraft.value || port.value !== 0
-    ? { text: draft.value, revision: draftBaseRevision.value, port: port.value, ...(ruleEditor.value ? { ruleEditor: JSON.parse(JSON.stringify(ruleEditor.value)) } : {}) }
+    ? { text: draft.value, revision: draftBaseRevision.value, port: port.value, changed: !!ruleEditor.value || (state.value ? draft.value!==savedText(state.value.config) : !!props.draftMemory?.changed), ...(ruleEditor.value ? { ruleEditor: JSON.parse(JSON.stringify(ruleEditor.value)) } : {}) }
     : null, contextKey.value);
 }, { deep: true });
 

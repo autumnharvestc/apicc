@@ -10,7 +10,9 @@ const props = defineProps<{
   api: ApiccApi;
   locator: ProjectLocator;
   readOnly: boolean;open?:boolean;
+  projectKey?:string;
 }>();
+const emit=defineEmits<{"network-state":[key:string,dirty:boolean,busy:boolean]}>();
 const { t, locale } = useI18n();
 
 const loaded = ref<NetworkProfilesResult>();
@@ -111,6 +113,7 @@ function candidate(){
   return value;
 }
 const checking=ref(false);
+const checkedOk=ref("");
 let checkEpoch=0;
 async function checkNetwork(){
   if(!loaded.value||checking.value)return;
@@ -121,7 +124,9 @@ async function checkNetwork(){
     const selection=value.environmentSelections.find(r=>r.environmentId===scopeId.value)?.selection??value.projectSelection;
     const profile=selection?.kind==="profile"?value.profiles.find(p=>p.id===selection.profileId):undefined;
     const ok=await props.api.networkProfilesCheck({locator:{...props.locator},revision:loaded.value.revision,configuration:value,...(scopeId.value?{environmentId:scopeId.value}:{})});
-    if(id===checkEpoch)configurationMessage.value=ok?t("quality.networkOk",{name:profile?.name??t("networkSettings.directKind")}):t("quality.preflightFailed");
+    if(id!==checkEpoch)return;
+    configurationMessage.value=ok?t("quality.networkOk",{name:profile?.name??t("networkSettings.directKind")}):t("quality.preflightFailed");
+    checkedOk.value=ok?configurationMessage.value:"";
   }catch{if(id===checkEpoch)configurationMessage.value=t("quality.invalidNetwork");}
   finally{checking.value=false;}
 }
@@ -143,6 +148,8 @@ const changedScopes=computed(()=>{
   }
   return [...new Set(list)];
 });
+watch(()=>[props.projectKey,!!changedScopes.value.length||formDirty.value||!!editing.value,saving.value||savingFormSecret.value||importing.value] as const,
+  ([key,dirty,busy])=>{if(key)emit("network-state",key,dirty,busy)},{flush:"sync"});
 watch(()=>props.open,open=>{
   if(!open)profileForm.password=profileForm.clientKeyPassphrase="";
   else if(!saving.value&&!loading.value)void load(true);
@@ -179,13 +186,14 @@ const secretStatuses = computed(() => loaded.value?.secretStatuses ?? []);
 const configurationTone = computed(() => {
   if (!configurationMessage.value) return "";
   if (configurationMessage.value === t("networkSettings.configurationSavedStatusRefreshFailed")) return "warn";
+  if (configurationMessage.value===checkedOk.value || configurationMessage.value===t("quality.copySafe")) return "ok";
   if (configurationMessage.value === t("networkSettings.configurationLoaded")
     || configurationMessage.value === t("networkSettings.configurationSaved")) return "ok";
   return "error";
 });
 const profileTone = computed(() => {
   if (!profileMessage.value) return "";
-  return profileMessage.value === t("networkSettings.profileAdded") ? "ok" : "error";
+  return [t("networkSettings.profileAdded"),t("quality.updated")].includes(profileMessage.value) ? "ok" : "error";
 });
 const secretTone = computed(() => {
   if (!secretMessage.value) return "";

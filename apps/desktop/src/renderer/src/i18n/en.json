@@ -135,7 +135,34 @@
     "privateId": "Credential reference ID",
     "manageSecret": "Manage",
     "device": "Active on this device",
-    "writeSecret": "Write to device now"
+    "writeSecret": "Write to device now",
+    "homeMode": {
+      "all": "All",
+      "pinned": "Pinned",
+      "recent": "Recent"
+    },
+    "pin": "Pin project",
+    "unpin": "Unpin",
+    "forget": "Remove from recent",
+    "filterProjects": "Filter projects",
+    "noMarked": "No projects in this view",
+    "findOnline": "Search this online workspace",
+    "denied": "No access to projects. Contact the workspace administrator.",
+    "noOnline": "No accessible projects in this workspace",
+    "loadingProjects": "Loading projects…",
+    "impactDrafts": "Unsaved items",
+    "impactRunning": "Active tasks",
+    "busy": "In progress",
+    "none": "None",
+    "saving": "Saving",
+    "reviewProject": "Review in project",
+    "mock": {
+      "pending": "Checking Mock service",
+      "active": "Mock service still running",
+      "unknown": "Cannot check Mock service. Please retry."
+    },
+    "projectChanged": "The workspace is refreshing or the project changed. Close and select it again.",
+    "resolveFirst": "Resolve unsaved edits or active tasks first."
   },
   "runImprovements": {
     "search": "Search modules, APIs, paths or cases",

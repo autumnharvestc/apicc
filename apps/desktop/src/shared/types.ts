@@ -580,7 +580,7 @@ export interface ApiccApi extends TestingApi {
   /** 关闭在线工作区（计划 C 任务 1）：可带 workspaceId 出表指定工作区；无参关活跃。 */
   onlineWorkspaceClose(input?: { workspaceId?: string }): Promise<void>;
   /** 当前在线工作区视图（树缓存：首次取 /tree，之后复用；切换/推送后经此刷新）。 */
-  onlineTreeView(workspaceId: string): Promise<OnlineWorkspaceView>;
+  onlineTreeView(workspaceId: string, fresh?: boolean): Promise<OnlineWorkspaceView>;
   /** 扫描本地目录：/ 相对路径 + sha-256 + utf8 内容（跳过 .apicc/.git 生成物）+ 项目目录归属。 */
   onlineMigrateScan(dir: string): Promise<OnlineMigrateScanResult>;
   /** 迁移拉取落盘：按相对路径写目标目录（≤200/批；路径过契约规则，越界拒绝）。 */

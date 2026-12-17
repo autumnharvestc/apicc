@@ -28,6 +28,7 @@ export function useRunStore(api: ApiccApi) {
   return defineStore("run", {
     state: () => ({
       running: false,
+      owner: null as {root:string;project:ProjectLocator}|null,
       caseRunning: false,
       caseOwner: null as { root: string; project: ProjectLocator } | null,
       caseRunId: null as string | null,
@@ -63,6 +64,7 @@ export function useRunStore(api: ApiccApi) {
         this.setTarget(root, target);
         const generation = this.generation;
         collectionInFlight = true;
+        this.owner={root,project:target};
         this.running = true;
         try {
           await cleanup; if (generation !== this.generation) return;
@@ -140,6 +142,7 @@ export function useRunStore(api: ApiccApi) {
         const capturedIdentity = { ...identity, ...(identity.locator ? { locator: { ...identity.locator, folderIds: [...identity.locator.folderIds] } } : {}) };
         const execution: EvidenceExecution = { cancelled: false, completion: Promise.resolve() };
         activeEvidence = execution;
+        this.owner={root,project:target};
         this.running = true;
         const current = () => activeEvidence === execution && !execution.cancelled && token === this.generation;
         execution.completion = (async () => {

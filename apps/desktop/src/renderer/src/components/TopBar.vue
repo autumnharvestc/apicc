@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { projectSessionKey } from "../stores/localIdentity.js";
 import { useI18n } from "vue-i18n";
 import { Button as AButton, Drawer as ADrawer } from "ant-design-vue";
 import { ExclamationCircleOutlined, SearchOutlined, SettingOutlined } from "@ant-design/icons-vue";
@@ -26,7 +27,7 @@ const props = defineProps<{
   reportError: (e: unknown) => void;
   ai?: import("../stores/ai.js").AiStore;
 }>();
-const emit = defineEmits<{ "open-palette": [] }>();
+const emit = defineEmits<{ "open-palette": []; "network-state":[key:string,dirty:boolean,busy:boolean] }>();
 const { t } = useI18n();
 
 const settingsOpen = ref(false);
@@ -168,7 +169,9 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
         <p v-else role="status">{{t("quality.networkScope")}}</p>
         <KeepAlive><NetworkSettings
         v-if="activeLocalProjectTab"
-        :key="`${activeLocalProjectTab.workspaceRef.dir}:${activeLocalProjectTab.projectLocator.workspaceId}:${activeLocalProjectTab.projectLocator.groupId}:${activeLocalProjectTab.projectLocator.projectId}`"
+        :key="projectSessionKey(activeLocalProjectTab.workspaceRef.dir,activeLocalProjectTab.projectLocator)"
+        :project-key="projectSessionKey(activeLocalProjectTab.workspaceRef.dir,activeLocalProjectTab.projectLocator)"
+        @network-state="(key,dirty,busy)=>emit('network-state',key,dirty,busy)"
         :api="api"
         :locator="activeLocalProjectTab.projectLocator"
         :read-only="workspace.readOnly"

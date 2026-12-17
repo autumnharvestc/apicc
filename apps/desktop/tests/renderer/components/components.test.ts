@@ -2446,6 +2446,40 @@ describe("HomeView", () => {
     for (const resolve of finish) resolve(); await flushPromises(); expect(errors).toEqual([]);
   });
 
+  it("B5 shows the exact deletion impact and prevents deleting a project with edits or a running task",async()=>{
+    const openProject=vi.fn(),impact=vi.fn(()=>({drafts:["QA-suite"],running:true,saving:false}));
+    const {wrapper,api}=await mountWith(HomeView,{openProject,openOnlineWorkspace:()=>{},openOnlineProject:()=>{},projectImpact:impact});
+    const remove=vi.spyOn(api,"nodeDelete");
+    const card=wrapper.get(".project-card");
+    expect(card.find("[data-testid=project-card-remove]").exists()).toBe(false);
+    await card.get("[data-testid=project-card-more]").trigger("click");
+    await expectBody("project-menu-delete").trigger("click");
+    expect(expectBody("home-delete-impact").text()).toContain("QA-suite");
+    expect(expectBody("dialog-confirm").attributes("disabled")).toBeDefined();
+    await expectBody("dialog-cancel").trigger("click");
+    expect(remove).not.toHaveBeenCalled();expect(openProject).not.toHaveBeenCalled();
+    await card.get("[data-testid=project-card-more]").trigger("click");
+    await expectBody("project-menu-delete").trigger("click");
+    await expectBody("home-return-project").trigger("click");
+    expect(openProject).toHaveBeenCalledOnce();expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("B5 filters pinned and recent projects without changing project contents",async()=>{
+    const {wrapper,api}=await mountWith(HomeView,{openProject:()=>{},openOnlineWorkspace:()=>{},openOnlineProject:()=>{}});
+    const remove=vi.spyOn(api,"nodeDelete");
+    await wrapper.get("[data-testid=home-pin]").trigger("click");
+    await wrapper.get("[data-testid=home-mode-pinned]").trigger("click");
+    expect(wrapper.findAll(".project-card")).toHaveLength(1);
+    await wrapper.get(".card-name").trigger("click");
+    await wrapper.get("[data-testid=home-mode-recent]").trigger("click");
+    await wrapper.get("[data-testid=home-forget]").trigger("click");
+    expect(wrapper.find(".project-card").exists()).toBe(false);
+    await wrapper.get("[data-testid=home-mode-all]").trigger("click");
+    expect(wrapper.get("[data-testid=home-pin]").attributes("aria-pressed")).toBe("true");
+    expect(remove).not.toHaveBeenCalled();
+    await wrapper.get("[data-testid=home-pin]").trigger("click");
+  });
+
   it("从工作区菜单打开另一目录后，回到全部项目并清除原分组搜索", async () => {
     const { wrapper, workspace, api } = await mountWith(HomeView, { openProject: () => {}, openOnlineWorkspace: () => {}, openOnlineProject: () => {} });
     const pick = vi.spyOn(api, "wsPickDirectory").mockResolvedValue("/tmp/another-workspace");

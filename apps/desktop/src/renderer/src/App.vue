@@ -46,6 +46,7 @@ import { caseUnit, type EditorUnit } from "./stores/editorDiskRefresh.js";
 import type { ApiLocator, ApiParentLocator, CollectionLocator, ProjectLocator, WorkflowLocator } from "../../shared/locations.js";
 import type { OnlineWorkspaceSummary } from "../../shared/online/contract.js";
 import TopBar from "./components/TopBar.vue";
+import { createHomeNavigation } from "./stores/homeNavigation.js";
 import HomeView from "./components/HomeView.vue";
 import TestView from "./components/TestView.vue";
 import TestWorkbench from "./components/TestWorkbench.vue";
@@ -187,7 +188,11 @@ const localContext = () => ({ root: workspace.root, readOnly: workspace.readOnly
 const editor = useEditorStore(localApi, localContext);
 const design = useDesignStore(apicc, editor);
 const assets = useAssetsStore(apicc, () => ({ root: workspace.root, readOnly: workspace.readOnly }));
-const mockDrafts = new Map<string, { text: string; revision: string; port: number }>();
+const networkDrafts=shallowReactive(new Map<string,{dirty:boolean;busy:boolean}>());
+function trackNetwork(key:string,dirty:boolean,busy:boolean){
+  if(dirty||busy)networkDrafts.set(key,{dirty,busy});else networkDrafts.delete(key);
+}
+const mockDrafts = shallowReactive(new Map<string, { changed?:boolean; text: string; revision: string; port: number }>());
 let debugInstance: ReturnType<typeof useDebugStore> | null = null;
 let requestTabsRef: ReturnType<typeof createRequestTabsStore> | null = null;
 let requestContextRoot = "";
@@ -680,13 +685,15 @@ const onlineProjectContextAvailable = computed(() => {
 });
 const activeOnlineWorkspaceTarget = computed<OnlineWorkspaceActionTarget | null>(() => {
   const { activeWorkspaceId: workspaceId, activeBaseUrl: baseUrl } = online;
-  if (!online.loggedIn || onlineSessionErrorKey(online.error) === "online.sessionErrors.online-not-signed-in"
+  if (!online.loggedIn || !online.user?.id || (workspaceId&&online.sessions[workspaceId]?.ownerId!==online.user.id) || onlineSessionErrorKey(online.error) === "online.sessionErrors.online-not-signed-in"
       || !workspaceId || !baseUrl || online.sessions[workspaceId]?.baseUrl !== baseUrl) return null;
   return { baseUrl, workspaceId };
 });
 const retainedOnlineWorkspaceTarget = computed<OnlineWorkspaceActionTarget | null>(() => {
   const workspaceId = online.activeWorkspaceId;
-  const baseUrl = workspaceId ? online.sessions[workspaceId]?.baseUrl : undefined;
+  const resident=workspaceId?online.sessions[workspaceId]:undefined;
+  if(online.user?.id && resident?.ownerId!==online.user.id)return null;
+  const baseUrl = resident?.baseUrl;
   return workspaceId && baseUrl ? { baseUrl, workspaceId } : null;
 });
 
@@ -811,6 +818,62 @@ watch(railGate, gate => {
     && isViewDisabled(view.value, gate) && !openingRelatedRunTab()) view.value = "api";
 });
 const subGate = computed(() => ({ onlineActive: onlineMode.value, apiSelected: !!editor.apiId || !!editor.activeFreeSession }));
+const homeNavigation=createHomeNavigation();
+const homeReturnServer=computed(()=>{
+  const tab=tabs.contextTab;
+  if(tab&&!isLocalProjectTab(tab)){
+    const url=tab.workspaceRef.baseUrl;
+    const preferred=online.sessions[tab.workspaceRef.workspaceId]?.baseUrl;
+    if(preferred&&normalizeOnlineBaseUrl(preferred)===url)return preferred;
+    return online.profiles.find(p=>normalizeOnlineBaseUrl(p.baseUrl)===url)?.baseUrl??url;
+  }
+  if(!tab&&!workspace.opened)return retainedOnlineWorkspaceTarget.value?.baseUrl;
+  return undefined;
+});
+const homeOnlineKeys=computed(()=>{
+  const target=activeOnlineWorkspaceTarget.value;
+  return new Set(tabs.tabs.flatMap(tab=>!isLocalProjectTab(tab)&&target&&tab.workspaceRef.workspaceId===target.workspaceId&&
+    (tab.workspaceRef.baseUrl===normalizeOnlineBaseUrl(target.baseUrl))?[tab.projectId]:[]));
+});
+watch(()=>tabs.activeTab,tab=>{
+  if(!tab)return;
+  if(isLocalProjectTab(tab)){
+    const p=tab.projectLocator;
+    homeNavigation.update(JSON.stringify(["local",tab.workspaceRef.dir,p.workspaceId]),"open",projectSessionKey(tab.workspaceRef.dir,p));
+  }else{
+    const session=online.sessions[tab.workspaceRef.workspaceId];
+    if(!session?.baseUrl||!session.ownerId||session.ownerId!==online.user?.id||normalizeOnlineBaseUrl(session.baseUrl)!==tab.workspaceRef.baseUrl)return;
+    homeNavigation.update(JSON.stringify(["online",session.baseUrl,session.ownerId,tab.workspaceRef.workspaceId]),"open",tab.projectId);
+  }
+});
+function homeTab(root:string,locator:ProjectLocator){
+  return tabs.tabs.find(tab=>isLocalProjectTab(tab)&&tab.workspaceRef.dir===root&&sameProjectLocator(tab.projectLocator,locator));
+}
+function projectImpact(locator:ProjectLocator){
+  const root=workspace.root,tab=homeTab(root,locator);
+  const matches=(dir:string,project:ProjectLocator)=>dir===root && sameProjectLocator(locator,project);
+  const workflow=workflowDesign.activeRun;
+  const plans=stressSessions.get(projectSessionKey(root,locator));
+  const running=!!(plans?.running || (workflow&&matches(workflow.root,workflow.locator)) ||
+    (run.running&&run.owner&&matches(run.owner.root,run.owner.project))||
+    (run.caseRunning&&run.caseOwner&&matches(run.caseOwner.root,run.caseOwner.project))||
+    testing.runningFor(root,locator)||
+    (tab&&positions.get(tab.tabId)?.position.pendingLocalLaunch)||
+    Object.values(requestTabs.tabs).some(request=>matches(request.root,request.project)&&debug.isRequestTabRunning(request.tabId)));
+  const dirty=!!((tab&&tabs.projectHasDrafts(tab.tabId)) || testing.hasDraft(root,locator) ||
+    workflowDesign.hasParkedDraft(root,locator)||plans?.hasDraft(root,locator)||hasEnvironmentDrafts(envs,root,locator));
+  const names=tab?draftLabels.get(tab.tabId):undefined;
+  const drafts=dirty?(names?.length?[...names]:[t("tabs.draft")]):[];
+  const key=projectSessionKey(root,locator);
+  if(mockDrafts.get(key)?.changed)drafts.push("Mock");
+  const network=networkDrafts.get(key);
+  if(network?.dirty)drafts.push(t("quality.tabs.network"));
+  return {running,saving:!!(network?.busy||tab&&tabs.projectSaving(tab.tabId)),drafts};
+}
+async function afterProjectDeleted(root:string,locator:ProjectLocator){
+  const tab=homeTab(root,locator);
+  if(tab&&!tabs.projectHasDrafts(tab.tabId)&&!tabs.projectSaving(tab.tabId))await tabs.closeTab(tab.tabId);
+}
 const homeOpenLocalProjectKeys = computed(() => new Set(
   tabs.tabs.filter(isLocalProjectTab).map((tab) => projectSessionKey(tab.workspaceRef.dir, tab.projectLocator)),
 ));
@@ -822,10 +885,7 @@ const homeActiveOnlineProjectId = computed(() => {
 const onlineDirectoryContext = computed(() => !isHome.value && onlineMode.value ? online.executionContext(homeActiveOnlineProjectId.value) : null);
 const onlineProjectAccessLost = computed(() => !!onlineDirectoryContext.value && online.execution.projectAccessLost);
 async function returnToProjectList() {
-  const server = activeOnlineProjectTab.value?.workspaceRef.baseUrl ?? online.activeBaseUrl;
-  const page = tabs.selectedPage;
-  if (onlineProjectAccessLost.value) await online.refreshTreeView();
-  if (tabs.selectedPage !== page) return;
+  const server = homeReturnServer.value ?? online.activeBaseUrl;
   tabs.activateHome();
   await nextTick();
   if (isHome.value && server) homeView.value?.selectServer(server);
@@ -846,7 +906,21 @@ onBeforeUnmount(() => {
   window.removeEventListener("online", checkActiveOnlineProject);
 });
 watch(() => online.execution.appliedUpdate, () => online.refreshAppliedProjectTree());
-watch(onlineProjectAccessLost, (lost) => { if (lost) online.parkUnavailableProject(); });
+watch(onlineProjectAccessLost, (lost, _, onCleanup) => {
+  const context = onlineDirectoryContext.value;
+  if (!lost || !context) return;
+  online.parkUnavailableProject();
+  // Leave the alert and unsaved buffers intact until the user actually leaves the tab.
+  const { workspaceId, projectId } = context.scope;
+  const session = online.sessions[workspaceId];
+  if (!session) return;
+  const stop = watch(() => tabs.activeTabId, () => {
+    if (online.sessions[workspaceId] !== session) return;
+    session.projects = session.projects.filter(project => project.id !== projectId);
+    if (activeOnlineWorkspaceTarget.value?.workspaceId === workspaceId) void online.refreshTreeView(true);
+  }, { once: true, flush: "sync" });
+  onCleanup(stop);
+});
 const onlineDirectoryRoot = computed(() => {
   const context = onlineDirectoryContext.value;
   if (!context || onlineProjectAccessLost.value) return null;
@@ -2146,9 +2220,9 @@ async function openOnlineWorkspaceFromHome(ws: OnlineWorkspaceSummary) {
  */
 function openOnlineProjectFromHome(projectId: string) {
   const ws = online.activeWorkspace;
-  if (!ws) return;
+  if (!ws||activeOnlineWorkspaceTarget.value?.workspaceId!==ws.id||!online.workspaces.some(row=>row.id===ws.id))return;
   const project = online.projects.find((p) => p.id === projectId);
-  if (!project) return;
+  if (!project||project.myRole==="NONE")return;
   void tabs.openProjectTab(
     { kind: "online", workspaceId: ws.id, name: ws.name },
     { id: project.id, name: project.name },
@@ -3332,7 +3406,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
   <!-- autoInsertSpaceInButton=false：两个汉字的按钮不再被 antd 插空格（「登录」而不是「登 录」），与密集型工具的排版一致 -->
   <ConfigProvider :locale="antdLocale" :theme="antdThemeConfig" :auto-insert-space-in-button="false">
     <a-layout class="app" data-testid="app-root">
-      <TopBar :workspace="workspace" :api="apicc" :online="online" :plugins="plugins" :tabs="tabs" :ai="ai" :report-error="reportError" @open-palette="openPalette">
+      <TopBar @network-state="trackNetwork" :workspace="workspace" :api="apicc" :online="online" :plugins="plugins" :tabs="tabs" :ai="ai" :report-error="reportError" @open-palette="openPalette">
         <template #navigation>
           <WorkbenchNavigation :active="!isHome && !projectTransitionPending" :entries="navEntries"
             :index="travel.index.value + (originIndex >= 0 ? 1 : 0)" :dirty="dirtyPlace" @go="historyGo" />
@@ -3502,6 +3576,8 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             :open-local-workspace="tabs.openLocalWorkspace"
             :refresh-local-workspace="refreshLocalWorkspaceFromDisk"
             :open-local-project-keys="homeOpenLocalProjectKeys"
+            :navigation="homeNavigation" :return-server="homeReturnServer" :open-online-keys="homeOnlineKeys"
+            :project-impact="projectImpact" :after-deletion="afterProjectDeleted"
             :open-online-workspace="openOnlineWorkspaceFromHome"
             :open-online-project="openOnlineProjectFromHome"
             :active-online-project-id="homeActiveOnlineProjectId"

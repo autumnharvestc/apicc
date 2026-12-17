@@ -1363,8 +1363,10 @@ export function createIpcDeps(options: IpcDepsOptions) {
       case IpcChannel.OnlineWorkspaceClose:
         requireOnline().closeWorkspace((a[0] as { workspaceId?: string } | undefined)?.workspaceId);
         return undefined;
-      case IpcChannel.OnlineTreeView:
-        return requireOnline().getTreeView((a[0] as { workspaceId: string }).workspaceId);
+      case IpcChannel.OnlineTreeView: {
+        const {workspaceId,fresh}=a[0] as {workspaceId:string;fresh?:boolean};
+        return requireOnline().getTreeView(workspaceId,fresh);
+      }
       case IpcChannel.OnlineMigrateScan:
         return { files: scanDirFiles((a[0] as { dir: string }).dir) };
       case IpcChannel.OnlineMigrateWrite: {
