@@ -107,22 +107,36 @@ it("keeps an unrelated remote edit and the original list order when saving a dra
     expect(f.calls).toMatchObject([{operation: "saveProject", expectedVersion: "2", project: {stressPlans:[{name:"Edited A"}, {name:"Remote B"}]}}]);
   } finally { f.store.setVisible(false); }
 });
-it("protects raw invalid inputs across a remote rename and discards them only on cancel", async () => {
+it.each(["active", "parked"])("protects raw invalid inputs across a remote rename and discards them only on cancel (%s)", async state => {
   const f = await fixture();
   const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
   try {
     await f.input("origins").setValue(origin); await f.click("confirm");
+    expect(f.store.stressConfirmedOrigins).toEqual([origin]);
     await f.click("advanced"); await f.panel.get('[data-testid="stress-add-input"]').trigger("click");
     const row = f.panel.findAll(".input-row input");
     await row[1]!.setValue("alpha");
-    expect(f.panel.vm.confirmLeave()).toBe(false); expect(ask).toHaveBeenCalledOnce();
+    expect(f.panel.vm.confirmLeave()).toBe(true);
     expect(f.store.stressConfirmedOrigins).toEqual([]);
+    if (state === "parked") {
+      await f.panel.get('[data-plan-id="B"]').trigger("click"); await flushPromises();
+      expect(f.input("name").element.value).toBe("Plan B");
+      expect(f.panel.findAll(".input-row input")).toHaveLength(0);
+    }
     await f.update(plans => { plans[0]!.name = "Remote A"; });
+    if (state === "parked") {
+      await f.panel.get('[data-plan-id="A"]').trigger("click"); await flushPromises();
+    }
+    expect(ask).not.toHaveBeenCalled();
     expect(f.input("name").element.value).toBe("Plan A");
-    expect((row[1]!.element as HTMLInputElement).value).toBe("alpha");
+    expect(f.panel.findAll<HTMLInputElement>(".input-row input")[1]!.element.value).toBe("alpha");
+    expect(f.store.stressConfirmedOrigins).toEqual([]);
+    expect(f.input("save").attributes("disabled")).toBeDefined();
     expect(f.input("save-as").attributes("disabled")).toBeDefined();
     await f.click("cancel");
     expect(f.input("name").element.value).toBe("Remote A");
+    await f.click("advanced");
+    expect(f.panel.findAll(".input-row input")).toHaveLength(0);
     expect(f.panel.vm.confirmLeave()).toBe(true);
     expect(f.calls).toHaveLength(0);
   } finally { f.store.setVisible(false); }

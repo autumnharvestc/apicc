@@ -205,6 +205,34 @@ test('CI139: a crowded Quick still exercises both response hosts when the shared
   }
 });
 
+test('CI146: crowded Quick covers schedule navigation, invalid stress drafts and Free history restoration', () => {
+  const component = desktop + '/src/renderer/src/components/';
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 42);
+  const p = analyze([
+    component + 'online/OnlineRunRecordsHost.vue',
+    component + 'online/OnlineStressPanel.vue',
+    component + 'DebugHistory.vue',
+    ...crowd,
+  ], {quick: true});
+  for (const file of ['App', 'components/OnlineSchedulesPanel', 'components/OnlineStressTrust', 'components/components']) {
+    const target = desktop + '/tests/renderer/' + file + '.test.ts';
+    assert.ok(p.tests[target], target);
+    assert.ok(commands(p).some(c => c.includes('vitest.mjs apps/desktop ') && c.includes(target)), target);
+  }
+  assert.equal(Object.keys(p.tests).length, 16);
+  assert.ok(Object.keys(p.pending).length);
+});
+
+test('CI146: shared stress editors keep both local and online draft checks in Quick', () => {
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 42);
+  for (const editor of ['StressPlanConfig', 'StressLoadEditor']) {
+    const p = analyze([desktop + '/src/renderer/src/components/' + editor + '.vue', ...crowd], {quick: true});
+    for (const suite of ['OnlineStressTrust', 'localStressDraftPresentation']) {
+      assert.ok(p.tests[desktop + '/tests/renderer/components/' + suite + '.test.ts'], editor + ' → ' + suite);
+    }
+  }
+});
+
 test('Quick promotes interactions through Vue owners without privileging unrelated selector strings', t => {
   const dir = sandbox(t);
   const child = desktop + '/src/Widget.vue', host = desktop + '/src/Host.vue';

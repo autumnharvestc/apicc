@@ -761,7 +761,10 @@ it('opens the same original job report from schedule history repeatedly without 
     expect(f.view.get('[data-testid="schedule-history"]').text()).toContain('查看任务报告');
     await f.view.get('[data-testid="schedule-original-report"]').trigger('click'); await flushPromises();
     expect(f.view.get('[data-testid="online-execution-report"]').text()).toContain('失败');
-    await f.view.findAll('button').find(button => button.text() === '返回原计划')!.trigger('click'); await flushPromises();
+    expect(f.view.get('[data-testid="run-pane-records"]').attributes('aria-current')).toBe('page');
+    await openSchedules(f);
+    expect(f.online.schedules.selected?.id).toBe('9007199254740993');
+    expect(f.view.get('[data-testid="schedule-history"]').text()).toContain('查看任务报告');
     await f.view.get('[data-testid="schedule-original-report"]').trigger('click'); await flushPromises();
     expect(f.executionCalls.filter(input => input.operation !== 'list').map(input => [input.operation, input.runId])).toEqual([['status', '78'], ['report', '78'], ['status', '78'], ['report', '78']]);
     expect(f.executionCalls.filter(input => input.operation === 'list')).toHaveLength(2);

@@ -48,7 +48,8 @@ import { useEditorStore } from '../../src/renderer/src/stores/editor.js';
 import { debugHistory as collaborationDebugFixture, runReport as collaborationRunFixture } from '../../../../packages/core/tests/collaboration/fixtures.js';
 import { workspaceFixture } from '../../../../packages/core/tests/helpers/contractFixtures.js';
 import { ApiAssetSchema, ContractProjectSchema, ContractWorkspaceSchema, DebugHistoryRecordSchema, StressPlanSchema } from '@apicc/core/schema';
-import { defaultPolicyConfig, NotificationPageSchema } from '@apicc/execution/contract';
+import { scheduleOptions, scheduleView } from '../helpers/scheduling.js';
+import { defaultPolicyConfig, NotificationPageSchema, ScheduleHistoryPageSchema } from '@apicc/execution/contract';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { holdRealReportDigest } from '../helpers/realReportDigest.js';
@@ -1132,6 +1133,65 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(fixture.prepared[0]?.selection.business).toMatchObject({ purpose: 'case-suggestion', target: { apiId: entry.locator.apiId } });
     } finally { wrapper.unmount(); for (const name of names) Object.assign(failingApi, { [name]: originals.get(name) }); }
   });
+  it('navigates back from an original job to the same schedule history without submitting a job', async () => {
+    const fixture = await mountOnlineRequestApp(true);
+    const { wrapper, online } = fixture;
+    const saved = scheduleView();
+    const page = ScheduleHistoryPageSchema.parse(JSON.parse(readFileSync(resolve('../../server/src/test/resources/scheduling/job-history.json'), 'utf8')));
+    const scheduling = failingApi.onlineScheduling;
+    const execution = failingApi.onlineExecution;
+    const reads: string[] = [];
+    const unexpected: string[] = [];
+    const click = async (id: string) => {
+      await wrapper.get('[data-testid="' + id + '"]').trigger('click');
+      await flushPromises();
+    };
+    try {
+      failingApi.onlineScheduling = async input => {
+        if (input.operation === 'options') return scheduleOptions();
+        if (input.operation === 'list') return { items: [saved], nextBeforeId: null };
+        if (input.operation === 'detail') return saved;
+        if (input.operation === 'history') {
+          const { workspaceId, projectId } = input.context.scope;
+          const owner = { workspaceId, projectId, scheduleId: input.id };
+          return { ...page, ...owner, items: page.items.map(item => ({ ...item, ...owner, materials: { ...item.materials, projectId: owner.projectId } })) };
+        }
+        if (input.operation === 'originalJob') {
+          reads.push(input.jobId + '/' + input.executionId);
+          return { jobId: input.jobId, executionId: input.executionId, agentId: '5' };
+        }
+        unexpected.push(input.operation);
+        throw new Error(input.operation);
+      };
+      failingApi.onlineExecution = async input => {
+        if (input.operation !== 'status') {
+          if (!['assets', 'list', 'agents', 'materials'].includes(input.operation)) unexpected.push(input.operation);
+          return execution(input);
+        }
+        return { jobId: input.runId, executionId: '79', agentId: '5', scope: input.context.scope,
+          state: 'running', cancelState: 'none', executionReleased: false, canCancel: false, view: 'active-status' };
+      };
+      await click('rail-run');
+      await click('run-pane-schedules');
+      await click('schedule-open');
+      await click('schedule-history-open');
+      await click('schedule-original-report');
+      expect(online.execution.resultSelection).toMatchObject({ kind: 'agent', job: { jobId: '78', executionId: '79' } });
+      expect(wrapper.get('[data-testid="run-pane-records"]').attributes('aria-current')).toBe('page');
+      await click('nav-back');
+      expect(wrapper.get('[data-testid="run-pane-schedules"]').attributes('aria-current')).toBe('page');
+      expect(online.schedules.selected?.id).toBe(saved.id);
+      await click('schedule-original-report');
+      expect(wrapper.get('[data-testid="run-pane-records"]').attributes('aria-current')).toBe('page');
+      expect(reads).toEqual(['78/79', '78/79']);
+      expect(unexpected).toEqual([]);
+    } finally {
+      failingApi.onlineScheduling = scheduling;
+      online.execution.setVisible(false);
+      fixture.dispose();
+    }
+  });
+
   it.each(["edit","raw","saving"])("retains online stress %s on Home and protects project close and application exit", async mode => {
     const registration = vi.spyOn(failingApi, "onDirtyCheck");
     const fixture = await mountOnlineRequestApp(true);

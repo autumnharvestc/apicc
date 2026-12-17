@@ -2204,9 +2204,17 @@ describe("DebugHistory filters", () => {
     chooseSelect(wrapper, "debug-history-source-filter", "free");
     await expectBody("debug-history-filter").trigger("click");
     expect(history.filter).toMatchObject({ sourceKind: "free", offset: 0 });
+    const detail = expectBody("debug-history-detail").element as HTMLElement;
+    detail.scrollTop = 137;
     await expectBody("debug-history-restore").trigger("click");
     await flushPromises();
-    expect(restoreFree).toHaveBeenCalledExactlyOnceWith({ historyId: item.historyId, exchangeOrder: 1, project });
+    expect(restoreFree).toHaveBeenCalledExactlyOnceWith({ historyId: item.historyId, exchangeOrder: 1, project, scroll: 137 });
+    detail.scrollTop = 0;
+    const historyView = wrapper.vm as InstanceType<typeof DebugHistory>;
+    await historyView.returnToRecord({ id: "another-record", exchange: 1, scroll: 137 });
+    expect(detail.scrollTop).toBe(0);
+    await historyView.returnToRecord({ id: item.historyId, exchange: 1, scroll: 137 });
+    expect(detail.scrollTop).toBe(137);
     await expectBody("debug-history-replay").trigger("click");
     await flushPromises();
     expect(replayFree).toHaveBeenCalledExactlyOnceWith({ historyId: item.historyId, exchangeOrder: 1, project, draftId });

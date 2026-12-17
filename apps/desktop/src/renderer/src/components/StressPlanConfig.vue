@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { StressPlan, StressTarget } from "@apicc/core";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
@@ -72,7 +72,11 @@ const unfinished = ref(false);
 const scenarioInvalid = ref(false);
 const allocationInvalid = ref(false);
 const editingInvalid = computed(() => unfinished.value || !!pendingTarget.value || scenarioInvalid.value);
-watch(editingInvalid, value => emit("editing-invalid", value), { immediate: true });
+// Child editors restore unfinished fields during setup. An earlier false would mark a
+// resumed draft clean and allow a concurrent remote revision to replace it.
+onMounted(() => {
+  watch(editingInvalid, value => emit("editing-invalid", value), { immediate: true });
+});
 watch(() => editorValid.value && !pendingTarget.value && !scenarioInvalid.value && (mode.value==="phased" || !allocationInvalid.value), value => emit("valid", value), { immediate: true });
 function selectTarget(key: string) {
   const choice = props.targets?.find(item => stressKey(item.target) === key);
