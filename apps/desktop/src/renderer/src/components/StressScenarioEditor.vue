@@ -137,7 +137,7 @@ watch(() => !!edit.value || missing.value || (rows.value.length>0 && invalid.val
           <template v-if="mapped">{{ local('blocked') }}</template>
           <template v-else-if="rows.length>=16">{{ en?'Maximum 16 scenarios':'每个计划最多 16 个场景' }}</template>
           <template v-else>{{ en?'No other available cases or workflows':'暂无其他可用的用例或工作流' }}
-            <div v-if="!disabled"><button @click="help=false;emit('create','case')">{{ en?'New case':'新建用例' }}</button>
+            <div v-if="!disabled"><button @click="help=false;emit('create','case')">{{ en?'Go to cases':'前往用例' }}</button>
             <button data-testid="stress-new-workflow" @click="help=false;emit('create','workflow')">{{ en?'New workflow':'新建工作流' }}</button></div>
           </template>
         </div>
@@ -146,7 +146,7 @@ watch(() => !!edit.value || missing.value || (rows.value.length>0 && invalid.val
     <StressPhaseScope v-if="phases" :rows="rows" warnings-only />
     <div v-if="separate" class="scene-table" :class="{phased:phases}">
       <div class="tr th"><span>{{phases?(en?'Phase / scenario':'阶段 / 场景'):local('name')}}</span><span>{{phases?(en?'Target / Key':'目标 / Key 变量'):local('target')}}</span><span>{{en?'Load':'负载'}}</span><span>{{phases?(en?'Phase delay':'阶段内延迟'):(en?'Delay':'延迟启动')}}</span><span>{{lanes.some(l=>l.schedule.termination.maxIterations) ? (en?'End by':'结束条件') : (en?'Duration':'持续时间')}}</span></div>
-      <div v-for="(r,i) in lanes" :key="i" class="tr entry" @click="open(i)">
+      <div v-for="(r,i) in lanes" :key="i" tabindex="-1" :data-source="r.target.kind==='workflow'?r.target.workflowId:undefined" :data-usage="i" class="tr entry" @click="open(i)">
         <button class="scene-title" :title="r.name" :disabled="disabled" :data-testid="'scene-edit-'+i">
           <b v-if="r.keyFlow">{{phaseLabel(r.keyFlow,en)}}</b><i v-else class="dot" :style="{background:color(i)}"></i>{{r.keyFlow && r.name===actionLabel(r.keyFlow.action,en) ? '' : r.name}}
         </button>
@@ -161,7 +161,7 @@ watch(() => !!edit.value || missing.value || (rows.value.length>0 && invalid.val
     </div>
     <template v-else>
       <div class="tr weighted th"><span>{{local('name')}}</span><span>{{local('target')}}</span><span>{{local('weight')}}</span><span>{{local('expected')}}</span></div>
-      <fieldset v-for="(s,i) in rows.length?rows:[{name:targetName(plan.target,targets),weight:1,target:plan.target}]" :key="i" class="tr weighted" :disabled="disabled">
+      <fieldset v-for="(s,i) in rows.length?rows:[{name:targetName(plan.target,targets),weight:1,target:plan.target}]" :key="i" class="tr weighted" :data-source="s.target.kind==='workflow'?s.target.workflowId:undefined" tabindex="-1" :data-usage="i" :disabled="disabled">
         <label><i class="dot" :style="{background:color(i)}"></i>
           <input v-if="rows.length" v-model="s.name" :aria-label="local('name')" maxlength="80" :data-testid="'stress-scenario-name-'+i" />
           <span v-else :title="s.name">{{ s.name }}</span></label>

@@ -1,3 +1,4 @@
+import { resetOrgLocations } from "./orgLocations.js";
 /**
  * 会话 store 工厂（M4-A 任务 2，裁定 B）：登录态核心——state `{ token, user, status, error }`
  * （status ∈ idle | authenticating | authenticated）+ login/register/logout/initialize actions。
@@ -65,6 +66,7 @@ export function createSessionStore(deps: SessionStoreDeps) {
       /** 本地会话清空：client 内存 token、storage 存档、state 三处同步（role 复位非超管）。 */
       clearSession(): void {
         generation++;
+        resetOrgLocations();
         client.clearToken();
         storage.removeItem(TOKEN_KEY);
         this.token = undefined;

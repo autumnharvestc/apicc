@@ -1,4 +1,4 @@
-import { workflowConsumers } from "@apicc/core/workflow/references";
+import { workflowUsages } from "../../../shared/workflowUsages.js";
 import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -1476,7 +1476,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       return location.project.workflows.map((workflow) => ({
         id: workflow.id,
         name: workflow.name,
-        consumers: workflowConsumers(location.project, workflow.id), status: workflow.status,
+        consumers: workflowUsages(location.project, workflow.id), status: workflow.status,
         locator: { ...locator, workflowId: workflow.id },
       }));
     },

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { vi, afterEach, describe, expect, it } from 'vitest';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { ContractWorkspaceSchema, StressPlanSchema, StressReportV2Schema } from '@apicc/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
@@ -102,6 +102,26 @@ describe('online stress plan entry', () => {
       await f.view.get('[data-testid="stress-to-cases"]').trigger('click');
       expect(f.view.emitted('cases')).toHaveLength(1);
     } finally { f.store.setVisible(false); }
+  });
+
+  it('keeps separate edits when switching plans and never restores execution authorization', async () => {
+    const f = panelFixture({onlineExecution:async()=>{throw Error('unexpected request');}});
+    const prompt = vi.spyOn(window,"confirm").mockReturnValue(false);
+    try {
+      await f.view.get('[data-plan-id="saved"]').trigger("click");
+      await f.view.get('.basic-load input').setValue("3");
+      await f.view.get('[data-testid="online-stress-new"]').trigger("click");
+      await f.view.get('[data-testid="online-stress-name"]').setValue("another");
+      expect(prompt).not.toHaveBeenCalled();
+      await f.view.get('[data-plan-id="saved"]').trigger("click");
+      expect(f.view.get<HTMLInputElement>('.basic-load input').element.value).toBe("3");
+      const count = '[data-testid="stress-iterations"]';
+      await f.view.get(count).setValue("");
+      await f.view.get('[data-testid="online-stress-new"]').trigger("click");
+      await f.view.get('[data-plan-id="saved"]').trigger("click");
+      expect(f.view.get<HTMLInputElement>(count).element.value).toBe("");
+      expect(f.store.stressConfirmedOrigins).toEqual([]);
+    } finally {prompt.mockRestore();f.store.setVisible(false);}
   });
 
   it('cancels a saved edit or a new plan and clears target authorization', async () => {
@@ -618,6 +638,9 @@ describe('online stress plan entry', () => {
     await f.view.findAll('label').find(label => label.text() === f.i18n.global.t('stress.workbench.think'))!.get('input').setValue(1);
     await f.view.get('[data-testid="online-stress-save"]').trigger('click'); await flushPromises();
     expect(version).toBe('1'); expect(f.store.view?.assets.version).toBe('1');
+    expect(f.view.get('[role="alert"]').text()).toContain(f.i18n.global.t('onlineStress.conflict'));
+    await f.view.get('[data-testid="online-stress-new"]').trigger("click");
+    await f.view.get('[data-plan-id="saved"]').trigger("click"); await flushPromises();
     expect(f.view.get('[role="alert"]').text()).toContain(f.i18n.global.t('onlineStress.conflict'));
     expect(f.view.get('[data-testid="online-stress-run"]').attributes('disabled')).toBeDefined();
     expect(f.store.project?.stressPlans?.[0]?.plan.thinkTimeMs).toBe(0);

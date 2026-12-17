@@ -243,6 +243,11 @@ describe("WfDesigner 装配", () => {
     expect(body().textContent).toContain("展开全部");
     expect(body().scrollTop).toBe(0);
     next.unmount();
+    const previous = await open("same");
+    expect(body().textContent).toContain("收起全部");
+    expect(body().scrollTop).toBe(380);
+    await vi.waitFor(()=> expect(document.activeElement).toBe(body().querySelector('[data-testid="wf-expand-all"]')));
+    previous.unmount();
   });
   it("summarizes one retried visit and separates protocol facts, skipped steps and failed assertions", async () => {
     const { i18n } = createI18nInstance();

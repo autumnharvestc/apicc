@@ -7,6 +7,26 @@ import { createStressStore } from "../../../src/renderer/src/stores/stress.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { contractAssetFixture } from "../helpers/contract-assets.js";
 
+it("preserves an edited plan name across two history destinations and refuses a discarded one", async()=>{
+  const f=await contractAssetFixture(),target={kind:"workflow" as const,workflowId:"w"};
+  const stress=createStressStore({api:f.api,getContext:()=>({root:f.root,locator:null,projectLocator:f.projectLocator})});
+  await stress.openWorkbench(f.projectLocator,target);
+  const first=stress.planDraftKey;
+  stress.newPlan(target);
+  const second=stress.planDraftKey;
+  stress.planName="keep this name";
+  stress.running=true;
+  expect(stress.restoreDraft(first)).toBe(false);
+  expect(stress.restoreDraft("")).toBe(false);
+  expect(stress.planDraftKey).toBe(second);
+  stress.running=false;
+  expect(stress.restoreDraft(first)).toBe(true);
+  expect(stress.restoreDraft(second)).toBe(true);
+  expect(stress.planName).toBe("keep this name");
+  stress.discardDraft(second);
+  expect(stress.restoreDraft(second)).toBe(false);
+});
+
 it("offers cancel editing, confirms deletion of a fixed plan, and shows readable target/time", async () => {
   const f = await contractAssetFixture(); const target = { kind: "workflow" as const, workflowId: "workflow-one" };
   const plan = { formatVersion: 1 as const, id: "saved-one", name: "Saved plan", updatedAt: 1,

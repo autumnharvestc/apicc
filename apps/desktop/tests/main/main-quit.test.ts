@@ -126,6 +126,17 @@ describe("attachQuitGuard 三态（不变量 6：确认才销毁）", () => {
   });
 });
 
+it("holds the window while the renderer reviews drafts, then rechecks on a new close", async () => {
+  const {win,closeListeners,reply}=stubWindow();
+  const confirmDiscard=vi.fn(async()=>true);
+  attachQuitGuard(win,{confirmDiscard});
+  fireClose(closeListeners); await settle(); reply("reviewing"); await settle();
+  expect(win.destroy).not.toHaveBeenCalled();
+  expect(confirmDiscard).not.toHaveBeenCalled();
+  fireClose(closeListeners); await settle(); reply(false); await settle();
+  expect(win.destroy).toHaveBeenCalledTimes(1);
+});
+
 describe("askRendererDirty 问答语义", () => {
   it("应答 true → true；非布尔应答（缺省/坏形状）→ false", async () => {
     const first = stubWindow();
@@ -191,6 +202,32 @@ describe("退出标志收尾（审查次要 2：darwin Cmd+Q 僵留）", () => {
       },
     };
   }
+
+  it.each([true,false])("retains Cmd+Q only if the same review is still visible (%s)", async same=>{
+    const {win,closeListeners,reply}=stubWindow();
+    const {fireBeforeQuit,shouldQuitAfterClose}=makeFlag();
+    const quit=vi.fn();
+    attachQuitGuard(win,{confirmDiscard:async()=>true,shouldQuitAfterClose,quit});
+    fireBeforeQuit(); fireClose(closeListeners); await settle(); reply("reviewing"); await settle();
+    fireClose(closeListeners); await settle(); reply(same?"still-reviewing":"reviewing"); await settle();
+    expect(win.destroy).not.toHaveBeenCalled();
+    fireClose(closeListeners); await settle(); reply("continue-review"); await settle();
+    expect(win.destroy).toHaveBeenCalledTimes(1);
+    expect(quit).toHaveBeenCalledTimes(same?1:0);
+  });
+
+  it("resumes Cmd+Q only on a matching continuation of draft review", async()=>{
+    for (const continuing of [true,false]) {
+      const {win,closeListeners,reply}=stubWindow();
+      const {fireBeforeQuit,shouldQuitAfterClose}=makeFlag();
+      const quit=vi.fn();
+      attachQuitGuard(win,{confirmDiscard:async()=>true,shouldQuitAfterClose,quit});
+      fireBeforeQuit(); fireClose(closeListeners); await settle(); reply("reviewing"); await settle();
+      fireClose(closeListeners); await settle(); reply(continuing?"continue-review":true); await settle();
+      expect(win.destroy).toHaveBeenCalledTimes(1);
+      expect(quit).toHaveBeenCalledTimes(continuing?1:0);
+    }
+  });
 
   it("标志命中（Cmd+Q/app.quit）+ 无 dirty：destroy 后补刀 quit", async () => {
     const { win, closeListeners, reply } = stubWindow();

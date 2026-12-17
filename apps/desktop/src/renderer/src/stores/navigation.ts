@@ -12,6 +12,7 @@ export interface Place {
   locator?: ApiLocator;
   item?: { caseId: string; scope: string };
   report?: string;
+  debugReading?: { id:string; exchange:number; scroll:number };
   jumped?: boolean;
   node?: string | null;
   edge?: string | null;
@@ -23,26 +24,34 @@ export interface Place {
 }
 export function placeKey(p: Place) {
   const api = p.locator;
-  return JSON.stringify([p.view, p.pane, p.id, p.report, api && [api.collectionId,api.folderIds,api.apiId], p.item?.caseId, p.item?.scope]);
+  return JSON.stringify([p.view, p.pane, p.id, p.report, p.debugReading?.id, p.debugReading?.exchange, api && [api.collectionId,api.folderIds,api.apiId], p.item?.caseId, p.item?.scope]);
 }
 
 export function trail(limit = 60) {
   const entries = shallowReactive<Place[]>([]);
   const index = ref(-1);
+  // Keep visit identity out of the serializable place and retain it on presentation updates.
+  const visits = new WeakMap<Place,symbol>();
+  function anchor(at = index.value) {
+    const visit = visits.get(entries[at]!);
+    return () => visit ? entries.findIndex(p=>visits.get(p)===visit) : -1;
+  }
   function observe(place: Place) {
     const copy = JSON.parse(JSON.stringify(place)) as Place;
     const previous = entries[index.value];
     if (previous && (placeKey(previous) === placeKey(place) ||
       previous.report && !place.report && previous.view === "wf" && place.view === "wf" && previous.id === place.id &&
       !place.jumped && previous.node === place.node)) {
+      visits.set(copy, visits.get(previous)!);
       entries[index.value] = copy;
       return;
     }
+    visits.set(copy,Symbol());
     entries.splice(index.value + 1, entries.length, copy);
     if (entries.length > limit) entries.shift();
     index.value = entries.length - 1;
   }
-  return { entries, index, observe };
+  return { entries, index, observe, anchor };
 }
 
 export function useNavigation(owner: ComputedRef<WorkbenchPosition>, here: ComputedRef<Place | null>,

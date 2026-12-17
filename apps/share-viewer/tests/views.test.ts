@@ -156,3 +156,30 @@ it('exports language-specific offline navigation without scripts or duplicate an
   const ids=[...offline.querySelectorAll('[id]')].map(x=>x.id);expect(new Set(ids).size).toBe(ids.length);
   expect(offline.querySelector('script,img,iframe')).toBeNull();
 });
+
+it('uses browser history to restore a filtered reading position without reloading the publication', async () => {
+  history.replaceState(null, '', '/s/'+'b'.repeat(22)+'#key=synthetic-secret');
+  const page = mount(App,{props:{artifact:reportFixture()},attachTo:document.body});
+  const before=history.length;
+  const content=page.get("main").element;
+  content.scrollTop=123;
+  const links=page.findAll('nav a');
+  await links[1]!.trigger('click');
+  expect(history.length).toBe(before+1);
+  expect(JSON.stringify(history.state)).not.toContain('synthetic-secret');
+  await links[1]!.trigger('click');
+  expect(history.length).toBe(before+1);
+  const input=page.get<HTMLInputElement>('#publication-search');
+  const nav=page.get("nav").element;
+  await input.setValue("reader-query");
+  content.scrollTop=470;
+  nav.scrollTop=42;
+  history.back();
+  await vi.waitFor(()=>expect(content.scrollTop).toBe(123));
+  expect(input.element.value).toBe("");
+  history.forward();
+  await vi.waitFor(()=>expect(content.scrollTop).toBe(470));
+  expect(input.element.value).toBe("reader-query");
+  expect(nav.scrollTop).toBe(42);
+  page.unmount();
+});

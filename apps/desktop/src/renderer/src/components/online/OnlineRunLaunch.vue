@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { planEdits } from "../../stores/onlinePlanDrafts.js";
 import { useWorkbenchPosition } from "../../stores/workbenchPosition.js";
 import { resolveExecutionEnvironment, selectEffectiveCases } from "@apicc/core/domain/execution-selection";
 import { StressPlanSchema } from "@apicc/core/schema";
@@ -86,6 +87,8 @@ const saveRequired = computed(() => {
     const session = adapter.editor.sessions[key];
     return !!session && JSON.stringify(session.api) !== session.snapshot;
   }
+  if (suite.value && adapter.testing.otherDrafts?.().some(row=>row.kind==="suite" && row.asset.id===suite.value?.id)) return true;
+  if (workflow.value && execution.context && adapter.workflowDesign.shelved?.(adapter.editorRoot(),adapter.locator()).some(row=>row.locator.workflowId===workflow.value?.id)) return true;
   return execution.dirty || !!suite.value && adapter.testing.suite?.id === suite.value.id && adapter.testing.dirty
     || !!workflow.value && adapter.workflowDesign.workflowId === workflow.value.id && (adapter.workflowDesign.dirty || adapter.workflowDesign.saving);
 });
@@ -115,7 +118,8 @@ const blocked = computed(() => {
   }
   if (suitePreview.value?.error) return suitePreview.value.error;
   if (plan.value) {
-    if (selected.value === props.dirtyStressPlanId) return label("save-before-running");
+    const parked = planEdits(position.value).get(selected.value);
+    if (selected.value === props.dirtyStressPlanId || parked && !parked.autoFill) return label("save-before-running");
     if (!StressPlanSchema.safeParse(plan.value).success) return label("invalid-stress");
   }
   return "";
@@ -193,7 +197,7 @@ async function cancel() {
       <template v-if="suite"><dt>{{ label("data") }}</dt><dd>{{ dataset?.name ?? label("noData") }}</dd></template>
     </dl>
     <label v-if="suite" class="launch-check"><input v-model="allowDraft" type="checkbox" />{{ t("testing.allowDraft") }}</label>
-    <RunWorkflowInputs v-if="workflow" :key="workflow.id" :workflow="workflow" @change="(values, valid) => { inputs = values; validInputs = valid; }" />
+    <RunWorkflowInputs launch v-if="workflow" :key="workflow.id" :workflow="workflow" @change="(values, valid) => { inputs = values; validInputs = valid; }" />
     <fieldset v-if="plan" class="stress-launch">
       <legend>{{ t("onlineStress.confirm") }}</legend>
       <OnlineStressPreview ref="stressPreview" launch :execution="execution" :plan="plan" :plan-id="selected"

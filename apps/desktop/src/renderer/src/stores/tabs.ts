@@ -186,6 +186,7 @@ export interface TabsStoreDeps {
   onlineProjectSaving?: (tab: OnlineProjectTab) => boolean;
   leaveTestingAfterConfirmation?: () => boolean | Promise<boolean>;
   beginProjectTransition?: () => () => void;
+  localProjectSaving?: (root: string, project: ProjectLocator) => boolean;
   testingHasDrafts?: (root: string, project: ProjectLocator) => boolean;
   environmentHasDrafts?: (root: string, project: ProjectLocator, deletedOnly?: boolean) => boolean;
   onlineDirectoryHasDraft?: (tab: OnlineProjectTab) => boolean;
@@ -559,6 +560,7 @@ export function createTabsStore(deps: TabsStoreDeps) {
 
       projectSaving(tabId: string): boolean {
         const tab = this.tabs.find(item => item.tabId === tabId);
+        if (tab && hasProjectLocator(tab)) return !!deps.localProjectSaving?.(tab.workspaceRef.dir,tab.projectLocator);
         return !!tab && hasOnlineProjectId(tab) && !!deps.onlineProjectSaving?.(tab);
       },
 

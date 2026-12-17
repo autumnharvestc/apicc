@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useOrgLocations } from "../stores/orgLocations.js";
 /**
  * 组织管理视图（front-rebuild 表现层重做）：页面骨架 = 标题 + 描述 + 主动作（新建分组；新建项目为次要）
  * → 筛选条（当前分组内按项目名搜索，无筛选时清除按钮禁用）→ 左分组清单（默认标记、项目数、改名/删除
@@ -7,9 +8,9 @@
  * 页面所有成员可读、新建/改名/移动/删除按 myRole ∈ {OWNER, ADMIN} 显隐。组件内零工厂调用：org/workspaces
  * 经路由 props 注入。
  */
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
 import { Alert as AAlert, Button as AButton, Input as AInput, Modal as AModal, Select as ASelect } from "ant-design-vue";
 import { CloseCircleOutlined, DeleteOutlined, EditOutlined, InboxOutlined, LockOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from "@ant-design/icons-vue";
 import type { AdminGroup, AdminProject } from "../api/contract.js";
@@ -25,7 +26,9 @@ const route = useRoute();
 const router = useRouter();
 const executionProject=computed(()=>route.query.section==='execution'&&typeof route.query.projectId==='string'?route.query.projectId:'');
 const executionAgent=computed(()=>typeof route.query.agentId==='string'?route.query.agentId:undefined);
-function openExecution(projectId:string){void router.replace({query:{section:'execution',projectId}});}
+function openExecution(projectId: string) {
+  void router.push({ query: { section: "execution", projectId } });
+}
 
 /** 路由参数工作区 id（组织页数据寻址，MembersView 同款口径）。 */
 const workspaceId = computed(() => (typeof route.params.id === "string" ? route.params.id : ""));
@@ -46,10 +49,24 @@ const canManage = computed(() => {
 });
 
 // —— 选中分组（右侧项目网格过滤键）：清单变化后失选则回选默认分组（无则首个）——
-const selectedGroupId = ref<string | null>(null);
+const page = ref<HTMLElement>();
+const locations = useOrgLocations(router);
+const entry = () => JSON.stringify([history.state?.position, route.fullPath]);
+let position = entry();
+let remembered = locations.get(position);
+const selectedGroupId = ref<string | null>(remembered?.group ?? null);
+function remember() {
+  const focus = document.activeElement;
+  locations.set(position, { group: selectedGroupId.value, search: keyword.value, y: window.scrollY,
+    focus: focus instanceof HTMLElement && page.value?.contains(focus) ? focus.dataset.testid : undefined });
+  if (locations.size > 40) locations.delete(locations.keys().next().value!);
+}
+onBeforeRouteLeave(remember);
+onBeforeRouteUpdate(remember);
 watch(
   () => props.org.groups,
   (groups) => {
+    if (!groups.length) return;
     if (!groups.some((g) => g.id === selectedGroupId.value)) {
       selectedGroupId.value = groups.find((g) => g.isDefault)?.id ?? groups[0]?.id ?? null;
     }
@@ -61,7 +78,35 @@ const selectedGroup = computed(() => props.org.groups.find((g) => g.id === selec
 const groupProjects = computed(() => props.org.projects.filter((p) => p.groupId === selectedGroupId.value));
 
 // —— 筛选（纯展示层：不发请求、不改 store；空值时清除按钮禁用）——
-const keyword = ref("");
+const keyword = ref(remembered?.search ?? "");
+watch(() => route.fullPath, () => {
+  position = entry();
+  remembered = locations.get(position);
+  if (remembered) {
+    selectedGroupId.value = remembered.group;
+    keyword.value = remembered.search;
+  }
+});
+watch([() => props.org.loading, () => props.org.projects, () => route.fullPath, page], async () => {
+  if (!page.value || props.org.loading) return;
+  const target = props.org.projects.find(row => row.id === route.query.projectId);
+  const saved = remembered;
+  const origin = position;
+  if (target && !saved) selectedGroupId.value = target.groupId;
+  await nextTick();
+  if (!page.value || origin !== position) return;
+  if (saved) {
+    remembered = undefined;
+    if (saved.y !== window.scrollY) window.scrollTo?.(0, saved.y);
+    Array.from(page.value.querySelectorAll<HTMLElement>("[data-testid]"))
+      .find(el => el.dataset.testid === saved.focus)?.focus({ preventScroll: true });
+  } else if (executionProject.value) {
+    page.value.querySelector<HTMLElement>('[data-testid="project-agents-view"]')?.scrollIntoView?.({ block: "start" });
+  } else if (target) {
+    Array.from(page.value.querySelectorAll<HTMLElement>(".project-card"))
+      .find(el => el.dataset.testid === "org-project-card-" + target.id)?.scrollIntoView?.({ block: "center" });
+  }
+}, { flush: "post" });
 const filtering = computed(() => keyword.value.trim() !== "");
 const filteredProjects = computed(() => {
   const q = keyword.value.trim().toLowerCase();
@@ -264,7 +309,7 @@ async function onProjectDelete(): Promise<void> {
 </script>
 
 <template>
-  <div class="admin-page org-view" data-testid="org-view">
+  <div ref="page" class="admin-page org-view" data-testid="org-view">
     <div class="page-head">
       <div class="page-head-text">
         <h2 class="page-title">{{ t("org.title") }}</h2>

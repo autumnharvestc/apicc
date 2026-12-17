@@ -1,4 +1,5 @@
-import { workflowConsumers, guardWorkflowRemoval } from "@apicc/core/workflow/references";
+import { workflowUsages } from "../../../shared/workflowUsages.js";
+import { guardWorkflowRemoval } from "@apicc/core/workflow/references";
 import { suiteCaseChoices } from "../../../shared/testing.js";
 import { shallowReactive, watch } from "vue";
 import { guardPublishedWorkflows, transitionWorkflowStatus, validateEnablement, ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apicc/core/schema";
@@ -200,7 +201,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     saveDataset: async input => { assertDatasetContext(input.context); const asset = DatasetAssetSchema.parse(input.asset); await change(draft => { draft.datasets = [...(draft.datasets ?? []).filter(item => item.id !== asset.id), asset]; }); return testingView(); },
     saveSuite: async input => { assertDatasetContext(input.context); const asset = SuiteAssetSchema.parse(input.asset); await change(draft => { draft.suites = [...(draft.suites ?? []).filter(item => item.id !== asset.id), asset]; }); return testingView(); },
     deleteTestingAsset: async input => { assertDatasetContext(input.context); const target = input.target; await change(draft => { if (target.kind === "dataset") draft.datasets = draft.datasets?.filter(item => item.id !== target.locator.datasetId); else draft.suites = draft.suites?.filter(item => item.id !== target.locator.suiteId); }); return testingView(); },
-    wfList: async () => project().workflows.map(workflow => ({ consumers: workflowConsumers(project(), workflow.id), id: workflow.id, name: workflow.name, status: workflow.status, locator: { ...locator(), workflowId: workflow.id } })),
+    wfList: async () => project().workflows.map(workflow => ({ consumers: workflowUsages(project(), workflow.id), id: workflow.id, name: workflow.name, status: workflow.status, locator: { ...locator(), workflowId: workflow.id } })),
     wfGet: async where => { const workflow = project().workflows.find(item => item.id === where.workflowId); if (!workflow) throw new Error("workflow-not-found"); return { workflow: clone(workflow), locator: where }; },
     wfCreate: async input => {
       if (readOnly()) throw new Error("online-project-read-only");
@@ -371,6 +372,9 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   function stressEditor(tab: TabOwner) {
     return tabScopes(tab).some(([root]) => root === editorRoot()) ? stressState?.() : undefined;
   }
+  function hasAssetDrafts(tab:TabOwner) {
+    return tabScopes(tab).some(([root])=>hasProjectAssetDrafts(projectAssetDrafts.get(root)));
+  }
   function hasDrafts(tab: TabOwner) {
     const stress = stressEditor(tab);
     if (stress?.dirty || stress?.saving) return true;
@@ -433,6 +437,6 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   return { bridge, workspace, envs, testing, workflowDesign, wfList, editor, cases, assets,
     get assetDrafts() { return activeAssetDrafts(); },
     discardAssetDrafts: () => discardProjectAssetDrafts(activeAssetDrafts()),
-    locator, editorRoot, apiEntries, readBindingApi, hasDrafts, stressEditor, evictTab, validatePosition,
+    locator, editorRoot, apiEntries, readBindingApi, hasAssetDrafts, hasDrafts, stressEditor, evictTab, validatePosition,
     stop: () => { stop(); stopRebase(); projectAssetDrafts.clear(); } };
 }

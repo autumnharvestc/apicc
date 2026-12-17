@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, nextTick } from 'vue';
+import { computed, ref, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import type { PublicArtifactDto } from '@apicc/core/collaboration/shared';
 import { publicSections, renderPublicArtifactHtml, type PublicLanguage } from '@apicc/core/collaboration/presentation';
 import { readFragment, sectionFragment } from './fragment.js';
@@ -21,7 +21,36 @@ function clearSearch(){search.value='';searchInput.value?.focus();}
 const visit=readFragment(location.hash);
 const sections=computed(()=>artifact.value?publicSections(artifact.value,language.value):[]);
 const hits=computed(()=>sections.value.filter(s=>[s.title,...s.blocks.map(b=>b.kind==='text'?b.text:b.kind==='code'?b.title+' '+b.text:b.headers.join(' ')+' '+b.rows.flat().join(' '))].join(' ').toLocaleLowerCase().includes(search.value.toLocaleLowerCase())));
-function navigate(section:string) { history.replaceState(null,'',sectionFragment(visit,section)); document.getElementById(section)?.scrollIntoView?.({block:'start'}); }
+const content = ref<HTMLElement>();
+const directory = ref<HTMLElement>();
+const anchors = new Map<number, { y:number; menu:number; query:string }>();
+let index = 0;
+function navigate(section: string) {
+  const destination = sectionFragment(visit, section);
+  if (location.hash !== destination) {
+    anchors.set(index, { y: content.value?.scrollTop ?? 0, menu: directory.value?.scrollTop ?? 0, query: search.value });
+    history.replaceState({ ...history.state, reader: index }, "", location.href);
+    history.pushState({ reader: ++index }, "", destination);
+    anchors.delete(index);
+  }
+  document.getElementById(section)?.scrollIntoView?.({block:'start'});
+}
+async function revisit(event: PopStateEvent) {
+  const target = readFragment(location.hash);
+  if (target.key !== visit.key) return;
+  anchors.set(index, { y:content.value?.scrollTop ?? 0, menu:directory.value?.scrollTop ?? 0, query:search.value });
+  index = event.state?.reader ?? 0;
+  const saved = anchors.get(index);
+  if (saved) search.value = saved.query;
+  else if (!hits.value.some(row => row.id === target.section)) search.value = "";
+  await nextTick();
+  if (saved && content.value && directory.value) {
+    content.value.scrollTop = saved.y;
+    directory.value.scrollTop = saved.menu;
+  } else document.getElementById(target.section)?.scrollIntoView?.({block:"start"});
+}
+onMounted(() => window.addEventListener("popstate", revisit));
+onBeforeUnmount(() => window.removeEventListener("popstate", revisit));
 const errorMessage=computed(()=>{
   const en=language.value==='en';const reason=failure.value?.reason;
   const reasons:Record<string,[string,string]>={expired:['授权已到期','Access has expired'],revoked:['授权已撤销','Access was revoked'],responsibility_changed:['发布责任资格已变化','Publication responsibility changed'],policy_changed:['共享策略已变化','Sharing policy changed'],publication_disabled:['发布已停用','Publication was disabled']};
@@ -43,7 +72,7 @@ async function reload(download=false) {
       finally { URL.revokeObjectURL(url); }
     } catch(error) {failure.value={ok:false,code:error instanceof Error&&error.message==='public-html-size-limit'?'export_too_large':'export_failed'};return;}
   }
-  await nextTick();document.getElementById(visit.section)?.scrollIntoView?.({block:'start'});
+  await nextTick();document.getElementById(readFragment(location.hash).section)?.scrollIntoView?.({block:'start'});
 }
 async function copy(text:string){copied.value=false;copyFailed.value=false;try{await navigator.clipboard.writeText(text);copied.value=true;}catch{copyFailed.value=true;}}
 onMounted(()=>{if(!props.artifact)void reload();});
@@ -76,12 +105,12 @@ onMounted(()=>{if(!props.artifact)void reload();});
             <button v-if="search" type="button" data-action="clear-search" :aria-label="language==='en'?'Clear search':'清除搜索'" @click="clearSearch">×</button>
           </span>
         </div>
-        <nav :aria-label="language==='en'?'Contents':'目录'">
+        <nav ref="directory" :aria-label="language==='en'?'Contents':'目录'">
           <a v-for="section in hits" :key="section.id" href="#" @click.prevent="navigate(section.id)">{{section.title}}</a>
           <p v-if="artifact && !hits.length" class="nav-empty">{{ language==='en'?'No matching sections':'没有匹配章节' }}</p>
         </nav>
       </aside>
-      <main>
+      <main ref="content">
         <div class="main-inner">
           <p v-if="pending" class="notice" role="status">{{language==='en'?'Loading…':'正在读取…'}}</p>
           <div v-if="failure" class="notice notice-error" role="alert">

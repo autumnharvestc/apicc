@@ -183,8 +183,16 @@ const api: ApiccBridge = {
   pluginsList: () => invoke(IpcChannel.PluginsList),
   setWindowChromeTheme: (theme) => ipcRenderer.invoke(WindowChromeChannel.SetTheme, theme),
   showApplicationMenu: () => ipcRenderer.invoke(WindowChromeChannel.ShowApplicationMenu),
-  onDirtyCheck: (handler) => {
-    ipcRenderer.on(IpcEvent.AppDirtyCheck, () => ipcRenderer.send(IpcEvent.AppDirtyCheckReply, handler()));
+  onDirtyCheck: (handler, review) => {
+    ipcRenderer.on(IpcEvent.AppDirtyCheck, () => {
+      let response:boolean | "reviewing" | "still-reviewing" | "continue-review" | "resolved-review" = true;
+      try {
+        const dirty=handler(), action=review?.(dirty);
+        if (action==="continue-review") response=dirty?"continue-review":"resolved-review";
+        else if (dirty && action==="still-reviewing") response="still-reviewing";
+        else response=dirty && action ? "reviewing" : dirty;
+      } finally { ipcRenderer.send(IpcEvent.AppDirtyCheckReply, response); }
+    });
   },
 };
 

@@ -19,6 +19,7 @@ import '../styles/ai-presentation.css';
  * editor.api.cases，不自动保存——裁定③）；关闭经 @close 调 dismissSuggestions 丢弃（零落盘）。
  * 组件零 i18n 内联中文。
  */
+const emit=defineEmits<{evidence:[id:string]}>();
 const props = defineProps<{ ai: ReturnType<typeof createAiStore>; openCaseSettings?: () => void }>();
 const { t, te } = useI18n();
 const missingCaseModel = computed(() => !!props.openCaseSettings && props.ai.businessPurpose === "case-suggestion"
@@ -94,7 +95,7 @@ function downloadAnalysis() {
     </section>
     <AiOutboundPreview v-else-if="ai.outboundPreview" :preview="ai.outboundPreview.preview" :connection="ai.outboundConnection" @confirm="ai.confirmAssistance()" />
     <AiAssertionSuggestions v-else-if="ai.businessResult?.purpose === 'assertion-suggestion'" :ai="ai" />
-    <AiReportAnalysis v-else-if="ai.businessResult?.purpose === 'report-analysis'" :result="ai.businessResult" :can-locate="ai.canLocateEvidence" @locate="ai.locateEvidence" @export="downloadAnalysis" />
+    <AiReportAnalysis v-else-if="ai.businessResult?.purpose === 'report-analysis'" :result="ai.businessResult" :can-locate="ai.canLocateEvidence" @locate="id=>{emit('evidence',id);ai.locateEvidence(id)}" @export="downloadAnalysis" />
     <div v-else-if="!missingCaseModel && (!ai.suggestions || ai.suggestions.length === 0)" class="ai-empty" data-testid="ai-suggestions-empty">
       <InboxOutlined class="ai-empty-icon" />
       <p>{{ t("ai.empty") }}</p>

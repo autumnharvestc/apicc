@@ -4,7 +4,7 @@
 // UsersView 同款传送门 body 作用域查询）、新建项目（groupId 预选当前分组）/项目改名/移动
 // （move 载荷 { groupId } 断言）/删除确认、409 弹窗内就近上屏不关窗、myRole 非 ADMIN+ 操作
 // 按钮显隐、菜单「组织管理」所有成员可见（LayoutView）。fetch 桩模式与 UsersView 测试同款。
-import { describe, expect, it, beforeAll, afterEach } from "vitest";
+import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { createAdminI18n } from "../../src/i18n/index.js";
 import { createAdminClient } from "../../src/api/client.js";
@@ -435,4 +435,23 @@ it.each(['zh-CN','en'])('P4a named group button changes only selection in %s',as
  expect(wrapper.find('[data-testid=org-project-card-p1]').exists()).toBe(false);
  expect(calls.filter(c=>c.method!=='GET')).toHaveLength(0);
  expect(wrapper.get('[data-testid=org-group-rename-g-default]').attributes('disabled')).toBeDefined();
+});
+
+it("keeps the filtered project when returning from execution and collaboration", async () => {
+  const { wrapper, router } = await mountOrg(orgHandler());
+  const start = window.history.length;
+  await wrapper.get('[data-testid=org-group-item-g-dev]').trigger('click');
+  await wrapper.get('[data-testid=org-project-search]').setValue("库存");
+  await wrapper.get('[data-testid=org-project-execution-p2]').trigger('click');
+  await flushPromises();
+  expect(window.history.length).toBe(start + 1);
+  expect(router.currentRoute.value.query.projectId).toBe("p2");
+  await router.push({ name: "project-collaboration", params:{ id:"ws-1", projectId:"p2" }, hash:"#policy" });
+  await flushPromises();
+  expect(wrapper.get('[data-testid=project-organization]').attributes("href")).toContain("projectId=p2");
+  router.back();
+  await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("workspace-org"));
+  await flushPromises();
+  expect(wrapper.find('[data-testid=org-project-card-p2]').exists()).toBe(true);
+  expect(wrapper.get<HTMLInputElement>('[data-testid=org-project-search]').element.value).toBe("库存");
 });

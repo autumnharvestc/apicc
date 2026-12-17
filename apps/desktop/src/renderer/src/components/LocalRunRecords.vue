@@ -12,6 +12,7 @@ import type { useRunStore } from "../stores/run.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
 import type { AiStore } from "../stores/ai.js";
 import { caseEvidenceIdentity } from "../ai/evidenceNavigation.js";
+import { useReportReading } from "../stores/reportReading.js";
 import WfResultDrawer from "./WfResultDrawer.vue";
 import { workflowReason } from "../wf/workflowReport.js";
 import { shortRecordId, workflowFailure } from "../execution/recordFacts.js";
@@ -39,7 +40,8 @@ const legacyOpen = ref(false), list = ref<HTMLElement>(), showReport = ref(false
 const root = ref<HTMLElement>();
 /** 列表筛选：即时过滤，不改 store 数据。 */
 const query = ref("");
-watch(selectedFile, () => { showReport.value = false; });
+const {container,rememberFocus} = useReportReading(position,computed(() =>
+  selected.value && report.value ? JSON.stringify([selectedFile.value,selected.value.archiveDigest]) : ""),showReport);
 let listGeneration = 0, detailGeneration = 0;
 onBeforeUnmount(() => { listGeneration++; detailGeneration++; });
 const knownScopes = computed(() => props.workspace.tree?.children.flatMap(group => group.children ?? []).filter(node => node.kind === "project").map(node => node.locator) ?? []);
@@ -194,7 +196,7 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
         <button v-for="row in legacy" :key="row.file" class="record-row legacy-row" :data-file="row.file" :aria-current="selectedFile === row.file" @click="open(row)"><strong>{{ title(row) }}</strong><small>{{ row.file }}</small><small>{{ recordTime(row.startedAt,locale) }}</small></button>
       </details>
     </aside>
-    <article class="record-detail">
+    <article ref="container" class="record-detail" @click.capture="rememberFocus">
       <p v-if="issue" role="alert" class="record-issue">{{ issue }}</p><div v-if="!selected" class="record-empty">
         <FileSearchOutlined class="empty-icon" aria-hidden="true" /><p>{{ msg("pick") }}</p></div>
       <template v-if="selected">
@@ -220,7 +222,7 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
         <StressReportView v-if="stress" :report="stress" :ai="trusted ? ai : undefined" :source="source" :report-ref="{kind:'stress',file:selected.file}" :baseline-ref="baseline ? {kind:'stress',file:baseline} : undefined" />
         <section v-if="stress && comparison"><h4>{{ t("stress.workbench.comparison") }}</h4><p>{{ t("stress.workbench.baseline") }} · {{ baseline }}</p><p v-if="!comparison.directlyComparable">{{ t("stress.workbench.notComparable") }}</p><p v-for="code in [...comparison.mismatches,...comparison.notices]" :key="code">{{ code==='environment-definition-not-compared' ? t('stressPresentation.environmentNotice') : te('stressPresentation.coreReasons.'+code) ? t('stressPresentation.coreReasons.'+code) : code }}</p><dl><div v-for="(v,k) in comparison.metrics" :key="k"><dt>{{ t("stressPresentation.metrics."+k) }}</dt><dd>{{ metric(k,v.base) }} → {{ metric(k,v.candidate) }}</dd></div></dl></section>
         <template v-if="runReport">
-          <WfResultDrawer v-if="workflowResult" :project-locator="trusted ? project : null" embedded :open="true" :result="workflowResult" :location="t('onlineExecution.local')"
+          <WfResultDrawer :view-scope="position" v-if="workflowResult" :project-locator="trusted ? project : null" embedded :open="true" :result="workflowResult" :location="t('onlineExecution.local')"
             :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running"
             @locate="emit('locate-evidence',$event)" />
           <template v-else>

@@ -219,6 +219,10 @@ function onLocaleChange(event: Event): void {
         </div>
       </a-layout-header>
       <a-layout-content class="content">
+        <router-link v-if="route.params.projectId && route.params.id" data-testid="project-organization"
+          :to="{ name: 'workspace-org', params: { id: route.params.id }, query: { projectId: route.params.projectId } }">
+          {{ t("nav.org") }}
+        </router-link>
         <router-view />
       </a-layout-content>
     </a-layout>

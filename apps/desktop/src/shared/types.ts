@@ -398,7 +398,7 @@ export interface ImportApplyResult { committed: boolean; undoToken?: string; sum
 export interface ImportUndoInput { undoToken: string }
 
 /** wf:list 行摘要：工作流列表（侧树「工作流」分组与列表视图共用，规格 §3）。 */
-export interface WorkflowSummary { consumers?: import("@apicc/core/workflow/references").WorkflowConsumer[]; id: string; name: string; status: WorkflowStatus; locator: WorkflowLocator }
+export interface WorkflowSummary { consumers?: (import("@apicc/core/workflow/references").WorkflowConsumer & {sites?: ReturnType<typeof import("./workflowUsages.js").workflowUsages>[number]["sites"]})[]; id: string; name: string; status: WorkflowStatus; locator: WorkflowLocator }
 /** wf:get 返回：完整工作流 + 所属项目 id（设计器级联数据按项目定位）。 */
 export interface WorkflowDetail { workflow: Workflow; locator: WorkflowLocator; definitionRevision?: string }
 /** wf:create 入参：目标项目 + 工作流名（同项目重名拒绝「工作流已存在: name」）。 */
@@ -613,5 +613,5 @@ export interface ApiccApi extends TestingApi {
    * 计算聚合 dirty（editor 任一会话槽 + workflowDesign + online 各驻留会话任一缓冲槽）
    * 经 app:dirty-check:reply 上行回传。内存替身为登记 no-op（jsdom 无 main 询问链路）。
    */
-  onDirtyCheck(handler: () => boolean): void;
+  onDirtyCheck(handler: () => boolean, review?: (dirty:boolean) => boolean | "still-reviewing" | "continue-review"): void;
 }

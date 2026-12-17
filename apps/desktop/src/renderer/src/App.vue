@@ -8,6 +8,10 @@
 import { ref, shallowRef, shallowReactive, reactive, computed, provide, watch, onMounted, onBeforeUnmount, nextTick, type ComponentPublicInstance } from "vue";
 import WorkbenchNavigation from "./components/WorkbenchNavigation.vue";
 import WorkbenchDrafts from "./components/WorkbenchDrafts.vue";
+import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+import { suiteUsageIndex } from "../../shared/workflowUsages.js";
+import { hasOnlinePlanEdits, planEdits } from "./stores/onlinePlanDrafts.js";
+import { useLayerFocus } from "./stores/layerFocus.js";
 import { placeKey, useNavigation, type Place, type DraftLink } from "./stores/navigation.js";
 import { clearReports, reportAvailable, reportForWorkflow } from "./stores/navigationReports.js";
 import { newWorkbenchPosition, workbenchPositionKey } from "./stores/workbenchPosition.js";
@@ -232,6 +236,7 @@ requestTabsRef = requestTabs;
 const debug = debugInstance = useDebugStore(apicc, editor, localContext, requestTabs);
 const debugHistory = useDebugHistoryStore(apicc);
 const historyOpen = ref(false);
+const debugReader = ref<InstanceType<typeof DebugHistory>>();
 let historyTrigger: HTMLElement | undefined;
 // —— 视图面板 store（任务 8 装配）：与既有 store 同一组合根一次性创建 ——
 const cases = useCasesStore(apicc, editor);
@@ -260,15 +265,20 @@ function makeStress(scope: ProjectLocator | null, key = "") {
 const idleStress = makeStress(null);
 const stress = shallowRef(idleStress);
 const backgroundStress = computed(() => [...stressSessions.values()].find(item => item.running && item.planOwner));
+const stressSource=shallowRef<{id:string;source:object;target:string;owner:object;anchor:()=>number}>();
 async function showBackgroundStress() {
   const task = backgroundStress.value, owner = task?.planOwner;
   if (!owner) return;
   const tab = localTabForProject(owner.root, owner.scope);
   if (!tab) return;
+  const id=tabs.activeTabId, source=position.value;
   await tabs.activateTab(tab.tabId);
   if (tabs.activeTab?.tabId !== tab.tabId || stress.value !== task) return;
   selectModule('test');
   await onTestPane('stress');
+  await nextTick();
+  if (id && id!==tab.tabId && tabs.activeTabId===tab.tabId && currentPlace.value?.pane==="stress")
+    stressSource.value={id,source,target:tab.tabId,owner:position.value,anchor:travel.value.anchor()};
 }
 // —— 在线 store（M3-B 任务 2 装配）：同一组合根一次性创建；挂载后对上次激活的服务器
 // 尝试恢复登录态（裁定 A resume 链路，init 全程不抛）。对话框本体在组合根渲染，
@@ -360,11 +370,26 @@ const tabs = createTabsStore({
     projectTransitionCount.value += 1;
     return () => { projectTransitionCount.value -= 1; };
   },
+  localProjectSaving: (root,project) => {
+    // Recheck the owning session even on Home or with another tab in front.
+    const plans = stressSessions.get(projectSessionKey(root,project));
+    if (plans?.planDeleting || plans?.projectDrafts(root,project).some(draft=>draft.saving)) return true;
+    const matches=(dir:string,scope:ProjectLocator)=>root===dir && sameProjectLocator(project,scope);
+    const asset=testing.view?.context;
+    if (testing.busy && testing.dirty && asset && matches(asset.root,asset.project)) return true;
+    if (workflowDesign.saving && workflowDesign.locator && workflowDesign.root===root &&
+        sameProjectLocator(workflowDesign.locator,project)) return true;
+    if (cases.savingKeys.some(key=>{
+      const session=editor.sessions[key];
+      return !!session && matches(session.root,session.locator);
+    })) return true;
+    return unsavedEnvironments(envs,root,project).some(row=>row.feedback.pending);
+  },
   testingHasDrafts: (root, project) => testing.hasDraft(root, project) || workflowDesign.hasParkedDraft(root, project) || !!stressSessions.get(projectSessionKey(root, project))?.hasDraft(root, project),
   environmentHasDrafts: (root, project, deletedOnly) => hasEnvironmentDrafts(envs, root, project, deletedOnly),
   onlineDirectoryHasDraft: (tab) => {
     const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
-    return onlineDirectory.tabHasDraft(owner) || onlineProjectAdapter.hasDrafts(owner) || online.schedules.hasProjectDrafts(owner);
+    return hasOnlinePlanEdits(positions.get(tab.tabId)?.position) || onlineDirectory.tabHasDraft(owner) || onlineProjectAdapter.hasDrafts(owner) || online.schedules.hasProjectDrafts(owner);
   },
 });
 
@@ -563,6 +588,7 @@ const position = computed(() => {
   return position;
 });
 provide(workbenchPositionKey, position);
+useLayerFocus(()=>position.value);
 const view = computed<SwitchView>({ get: () => position.value.view, set: value => { position.value.view = value; } });
 const apiSubView = computed<ApiSubView>({ get: () => position.value.apiSubView, set: value => { position.value.apiSubView = value; } });
 const workbenchBody = ref<HTMLElement>();
@@ -775,7 +801,10 @@ watch(() => activeOnlineProjectTab.value?.tabId, (tab, previous) => {
   if (tab !== previous && openingRelatedRunTab()) view.value = "run";
   else relatedRunTarget = null;
 }, { flush: "sync" });
-watch(view, module => { if (module !== "run") relatedRunTarget = null; }, { flush: "sync" });
+// A tab switch can expose the destination's old pane before its run pane is selected.
+watch([view,position], ([module,owner],[,previous]) => {
+  if (owner === previous && module !== "run") relatedRunTarget = null;
+}, { flush: "sync" });
 watch(railGate, gate => {
   if (gate.onlineActive && online.execution.view && !online.execution.busy
     && JSON.stringify(online.execution.context) === JSON.stringify(onlineDirectoryContext.value)
@@ -878,6 +907,11 @@ function startOnlineDirectoryAction(action: string, node: OnlineTreeNodeDTO) {
       document.querySelector<HTMLElement>('[data-testid="online-draft"] [data-testid="online-editor-name"]')?.focus({ preventScroll: true });
     });
   }
+}
+function rememberOnlineHistory(id:string) {
+  const origin=currentPlace.value;
+  if (onlineMode.value && origin?.view==="api" && origin.id)
+    travel.value.observe({...origin,title:t("debugLoop.historyTitle"),debugReading:{id,exchange:0,scroll:0}});
 }
 function restoreOnlineDraft(source: RequestSource) {
   const root = onlineDirectoryRoot.value, before = onlineDirectory.draft.value;
@@ -1392,7 +1426,22 @@ function aggregateHasDrafts(): boolean {
   }
   return false;
 }
-apicc.onDirtyCheck(aggregateHasDrafts);
+const closeReview = ref<{tabId?:string}>();
+let continuingExit = false;
+apicc.onDirtyCheck(aggregateHasDrafts, dirty => {
+  if (continuingExit) {
+    continuingExit=false;
+    if (!tabs.tabs.some(tab=>tabs.projectSaving(tab.tabId))) return "continue-review";
+  }
+  if (!dirty) return false;
+  if (closeReview.value && !closeReview.value.tabId) return "still-reviewing";
+  closeReview.value = {};
+  return true;
+});
+provide("reviewProject",(tabId:string) => {
+  closeReview.value = {tabId};
+  return true;
+});
 
 function collectionOfLocalNode(node: LocalTreeIdentity): CollectionLocator | null {
   switch (node.kind) {
@@ -1930,7 +1979,7 @@ function historyProjectIsCurrent(root: string, project: ProjectLocator): boolean
   return workspace.root === root && !!context && context.root === root && sameProjectLocator(context.locator, project);
 }
 
-async function openFreeHistoryRequest(input: { historyId: string; exchangeOrder: number; project: ProjectLocator }): Promise<{
+async function openFreeHistoryRequest(input: { expected?:ApiLocator; scroll?:number; returnToHistory?:boolean; historyId: string; exchangeOrder: number; project: ProjectLocator }): Promise<{
   sourceChanged: boolean;
   sourceAvailable: boolean;
   invocation: Extract<import("@apicc/core").DebugInvocation, { mode: "free" }> | null;
@@ -1949,18 +1998,31 @@ async function openFreeHistoryRequest(input: { historyId: string; exchangeOrder:
       && requestTabs.isCurrent(originatingTabId, originatingTabGeneration, root ?? "")))
     && !!root && historyProjectIsCurrent(root, sourceProject);
   if (!root || !historyProjectIsCurrent(root, input.project)) throw new Error("请先切换到 Free 请求的来源项目。");
-  const restored = await apicc.debugHistoryRestore({ historyId: input.historyId, exchangeOrder: input.exchangeOrder, project: sourceProject });
-  if (!originIsCurrent()) return null;
-  if (restored.invocation.mode !== "free" || !sameProjectLocator(restored.invocation.project, sourceProject)) {
-    throw new Error("所选历史不是当前项目的 Free 请求。");
-  }
-  debug.freeRestoredPreview = restored.sourceAvailable ? null : JSON.parse(JSON.stringify(restored.invocation));
-  debug.restoredPreview = null;
+  const restored = await apicc.debugHistoryRestore({ historyId: input.historyId, exchangeOrder: input.exchangeOrder,
+    ...(input.expected ? {} : {project:sourceProject}) });
+  if (!originIsCurrent() || input.returnToHistory && (!historyOpen.value || !debugReader.value?.reading(input.historyId,input.exchangeOrder))) return null;
+  const source = restored.invocation;
+  if (source.mode==="case" || (source.mode==="free"
+      ? !!input.expected || !sameProjectLocator(source.project,sourceProject)
+      : !input.expected || apiSessionKey(root,source.locator)!==apiSessionKey(root,input.expected) || !sameProjectLocator(source.locator,sourceProject)))
+    throw new Error(t("workbenchPosition.unavailable"));
+  const invocation = source.mode==="free" ? source : {
+    mode:"free" as const, draftId:crypto.randomUUID(), project:sourceProject, request:source.request,
+    fields:source.fields,parameters:source.parameters,environmentId:source.environmentId,
+    settings:source.settings,parentHistoryId:input.historyId
+  };
+  debug.freeRestoredPreview = !restored.sourceAvailable && source.mode==="free" ? JSON.parse(JSON.stringify(source)) : null;
+  debug.restoredPreview = !restored.sourceAvailable && source.mode==="request" ? JSON.parse(JSON.stringify(source)) : null;
   debug.restoredSourceAvailable = restored.sourceAvailable;
   if (!restored.sourceAvailable) return {
-    sourceChanged: restored.sourceChanged, sourceAvailable: false, invocation: restored.invocation, tab: null, isCurrent: originIsCurrent,
+    sourceChanged: restored.sourceChanged, sourceAvailable: false, invocation, tab: null, isCurrent: originIsCurrent,
   };
-
+  const origin = currentPlace.value;
+  if (input.returnToHistory && origin && historyOpen.value) {
+    travel.value.observe({...origin,title:t("debugLoop.historyTitle"),debugReading:{
+      id:input.historyId,exchange:input.exchangeOrder,scroll:input.scroll ?? 0
+    }});
+  }
   const tabId = requestTabs.open({ kind: "free", project: sourceProject, draftId: crypto.randomUUID() });
   const tab = requestTabs.tabs[tabId];
   if (!tab || tab.source.kind !== "free") throw new Error("无法创建 Free 历史请求签。");
@@ -1971,23 +2033,27 @@ async function openFreeHistoryRequest(input: { historyId: string; exchangeOrder:
   try {
     await activateRequestTab(tabId, true);
     if (!isCurrent()) throw new Error("恢复期间请求签或项目已切换，未应用迟到的历史请求。");
-    const free = await editor.applyFreeHistoryRequest(tab, restored.invocation, isCurrent);
+    const free = await editor.applyFreeHistoryRequest(tab, invocation, isCurrent);
     if (!free || !isCurrent()) throw new Error("Free 历史请求未能安全恢复到新请求签。");
-    if (!debug.applyFreeHistoryRestore(tab, restored.invocation, free.generation, editor)) {
+    if (!debug.applyFreeHistoryRestore(tab, invocation, free.generation, editor)) {
       throw new Error("Free 历史调试状态未能安全恢复到新请求签。");
     }
     if (!isCurrent()) throw new Error("恢复期间请求签或项目已切换，未应用迟到的历史请求。");
     debug.freeRestoredPreview = null;
-    return { sourceChanged: restored.sourceChanged, sourceAvailable: true, invocation: restored.invocation, tab, isCurrent };
+    return { sourceChanged: restored.sourceChanged, sourceAvailable: true, invocation, tab, isCurrent };
   } catch (error) {
     if (requestTabs.tabs[tabId]) await requestTabs.closeMany([tabId], false);
     throw error;
   }
 }
 
-async function restoreFreeHistory(input: { historyId: string; exchangeOrder: number; project: ProjectLocator }) {
-  const restored = await openFreeHistoryRequest(input);
+async function restoreFreeHistory(input: { expected?:ApiLocator; scroll?:number; historyId: string; exchangeOrder: number; project: ProjectLocator }) {
+  const restored = await openFreeHistoryRequest({...input,returnToHistory:true});
   if (!restored) return null;
+  if (restored.sourceAvailable && restored.tab && restored.isCurrent()) {
+    view.value="api";
+    closeDebugHistory();
+  }
   return { sourceChanged: restored.sourceChanged, sourceAvailable: restored.sourceAvailable };
 }
 
@@ -2752,6 +2818,8 @@ const currentPlace = computed<Place | null>(() => {
         node: design.selectedNode, edge: design.selectedEdge, viewport: { ...design.viewport }, report, jumped:p.reportJump };
     }
     case "api": {
+      const draft=onlineHere && onlineDirectory.showingDraft.value && onlineDirectory.draft.value;
+      if (draft) return {view,pane:"draft",id:draft.id,title:draft.name||t("nav.request"),apiSubView:p.apiSubView,section:p.requestSection};
       const tab = requestTabs.tabs[p.apiRequestId];
       const id = onlineHere ? p.apiPath : tab?.tabId;
       const api = onlineHere ? findOnlineDirectoryNode(onlineDirectoryRoot.value, n => n.kind === "api" && n.id === id)?.label :
@@ -2787,6 +2855,58 @@ const currentPlace = computed<Place | null>(() => {
     }
   }
 });
+async function startWorkflow() {
+  const owner=position.value;
+  await navigation.go(-1,{view:"wf",title:t("nav.wf")});
+  if (position.value!==owner || view.value!=="wf") return;
+  await nextTick();
+  document.querySelector<HTMLInputElement>('[data-testid="wf-new-name"]')?.focus();
+}
+async function openUsage(kind:"suite"|"stress", id:string, source:string, index?:number|string, phase?:string) {
+  const ctx = navContext.value, owner = position.value;
+  if (!ctx || !id || navigation.busy.value) return;
+  const request=++testStressIntent;
+  const active=()=>request===testStressIntent && position.value===owner && view.value==="wf" && !currentDesign.value.workflow;
+  let target = id;
+  try {
+    if (kind==="suite" && typeof index==="string") {
+      const tests=currentTesting.value;
+      const saved=tests.view?.suites.find(suite=>suite.id===id);
+      const parked=tests.otherDrafts().find(row=>row.kind==="suite" && row.asset.id===id)?.asset;
+      const suite=tests.suite?.id===id ? tests.suite : parked ?? saved;
+      if (!suite || !("selection" in suite) || suite.selection.kind!=="explicit")
+        return reportError(t("workbenchPosition.unavailable"));
+      index=suiteUsageIndex(suite.selection.entries,index,source);
+      if (index<0) return reportError(t("workbenchPosition.unavailable"));
+    }
+    if (kind==="stress" && !onlineMode.value) {
+      const store = stress.value;
+      await openStressLibrary(ctx.project);
+      if (!active() || store!==stress.value) return;
+      await store.openPlan(id);
+      if (!active() || store!==stress.value) return;
+      if (store.savedPlanId!==id) return reportError(t("workbenchPosition.unavailable"));
+      target = store.planDraftKey;
+    }
+    const pane = kind==="suite" ? "suites" : "stress";
+    await navigation.go(-1,{view:"test",pane,id:target,title:t("nav."+pane)});
+    if (position.value!==owner || view.value!=="test") return;
+    await nextTick();
+    const site = phase ?? index;
+    if (kind==="stress") {
+      position.value.stressSection=phase?"settings":"configuration";
+      await nextTick();
+    }
+    if (site===undefined) return;
+    const row = Array.from(document.querySelectorAll<HTMLElement>("[data-usage]")).find(el=>
+      el.dataset.usage===String(site) && el.dataset.source===source && !el.closest('[style*="display: none"]'));
+    if (!row) return reportError(t("workbenchPosition.unavailable"));
+    const fold=row.closest("details");
+    if (fold) fold.open=true;
+    row?.focus({preventScroll:true});
+    row?.scrollIntoView?.({block:"center"});
+  } catch(error) { if (owner===position.value) reportError(error); }
+}
 async function restorePlace(target: Place, valid: () => boolean) {
   const ctx = navContext.value, p = position.value;
   if (!ctx || !valid() || projectTransitionPending.value) return false;
@@ -2804,7 +2924,16 @@ async function restorePlace(target: Place, valid: () => boolean) {
     p.workflowReport = target.report ?? "";
     view.value = dest;
   } else if (dest === "api") {
-    if (onlineMode.value && id) {
+    if (target.debugReading && !onlineMode.value) {
+      const reading=target.debugReading;
+      await debugHistory.openRecord(reading.id,valid);
+      const record=debugHistory.selected?.record;
+      if (!valid() || record?.historyId!==reading.id ||
+          !record.result.exchanges.some(exchange=>exchange.order===reading.exchange)) return false;
+    }
+    if (onlineMode.value && pane==="draft") {
+      if (!id || !onlineDirectory.activateDraft(id)) return false;
+    } else if (onlineMode.value && id) {
       const node = findOnlineDirectoryNode(onlineDirectoryRoot.value, n => n.kind === "api" && n.id === id);
       if (!node || node.kind !== "api") return false;
       await onSelect(node);
@@ -2845,15 +2974,16 @@ async function restorePlace(target: Place, valid: () => boolean) {
       if (!valid()) return false;
       if (onlineMode.value) {
         if (pane === "scenario") return false;
-        if (pane === "stress" && id && id !== p.onlineStressPlanId && !onlineAssetsView.value?.restoreStress(id)) return false;
+        if (pane === "stress" && (!await onlineAssetsView.value?.restoreStress(id ?? "") || !valid())) return false;
         p.onlineTestPane = pane === "stress" || pane === "datasets" || pane === "suites" ? pane : "cases";
       } else {
-        p.localStressOpen = pane === "stress";
         if (pane === "stress") {
+          if (!stress.value.planCurrent()) await openStressLibrary(ctx.project);
+          if (!valid() || !stress.value.restoreDraft(id ?? "")) return false;
           p.localStressDraft = id ?? "";
-          if (id && stress.value.planDrafts[id]) stress.value.selectPlanDraft(id);
+          p.localStressOpen = true;
         }
-        else { moduleMemory.test.pane = pane === "suites" || pane === "datasets" || pane === "scenario" ? pane : "api-cases"; moduleMemory.touch(); }
+        else { p.localStressOpen=false; moduleMemory.test.pane = pane === "suites" || pane === "datasets" || pane === "scenario" ? pane : "api-cases"; moduleMemory.touch(); }
       }
       view.value = dest;
     }
@@ -2866,7 +2996,10 @@ async function restorePlace(target: Place, valid: () => boolean) {
     }
     if (onlineMode.value) {
       online.schedules.navigationIntent++;
-      online.schedules.returnTo = null; online.schedules.paneRequest = null;
+      if (pane==="notifications" || !online.schedules.returnTo ||
+          online.schedules.returnTo.context.scope.projectId===ctx.project.projectId)
+        online.schedules.returnTo = null;
+      online.schedules.paneRequest = null;
       if (pane === "notifications") online.schedules.restorePosition = target.run.notification;
     }
     Object.assign(p, JSON.parse(JSON.stringify(target.run)));
@@ -2885,26 +3018,88 @@ async function restorePlace(target: Place, valid: () => boolean) {
     view.value = dest;
   }
   await nextTick();
+  if (target.debugReading && valid() && onlineMode.value)
+    return !!await onlineAssetsView.value?.reopenHistory(target.debugReading.id) && valid();
+  if (target.debugReading && valid() && !onlineMode.value) {
+    const reading=target.debugReading;
+    openDebugHistory();
+    await debugReader.value?.returnToRecord(reading);
+  }
   return valid() && dest === view.value;
 }
 const navigation = useNavigation(position, currentPlace, restorePlace, () => reportError(t("workbenchPosition.unavailable")));
 const travel = navigation.active;
+// Retain only a reference to the current suggestion. Never create an analysis or replay a request when navigating.
+let analysisOrigin:{owner:object;key:string;result:typeof ai.businessResult;pending:boolean}|undefined;
+function rememberAnalysis(id:string) {
+  const here=currentPlace.value;
+  if (!here || !ai.canLocateEvidence(id)) return;
+  analysisOrigin={owner:position.value,key:placeKey(here),result:ai.businessResult,pending:true};
+}
+watch([currentPlace,position,()=>ai.businessResult,()=>ai.drawerOpen],([here,owner,result,open])=>{
+  const source=analysisOrigin;
+  if (!source) return;
+  if (source.owner!==owner || result!==source.result || !result || source.pending && !open) {
+    analysisOrigin=undefined;
+    return;
+  }
+  if (!here) return;
+  if (source.pending && placeKey(here)!==source.key) {
+    source.pending=false;
+    ai.drawerOpen=false;
+  } else if (!source.pending && placeKey(here)===source.key && navigation.busy.value) {
+    analysisOrigin=undefined;
+    ai.drawerOpen=true;
+  }
+},{flush:"post"});
+
+const backProject=computed(()=>{
+  const ref=stressSource.value;
+  if (!ref || tabs.activeTabId!==ref.target || position.value!==ref.owner || !currentPlace.value ||
+      ref.anchor()<0 || ref.anchor()>travel.value.index.value || positions.get(ref.id)?.position!==ref.source) return;
+  return tabs.tabs.find(item=>item.tabId===ref.id);
+});
+watch(()=>tabs.activeTabId,id=>{ if (id!==stressSource.value?.target) stressSource.value=undefined; });
 // Explicit cross-project notification jumps carry one checked origin. Ordinary tab changes never join trails.
+
+const notificationVisits = new WeakMap<object,()=>number>();
 const originIndex = computed(() => {
+  if (backProject.value) return stressSource.value!.anchor();
   if (!onlineMode.value || view.value !== "run" || !onlineAssetsView.value?.canReturn) return -1;
   const source = online.schedules.returnTo;
   if (!source || position.value.runPane === "notifications") return -1;
   if (source.context.scope.projectId === online.execution.context?.scope.projectId) return -1;
-  return Math.max(0, travel.value.index.value);
+  // The target project may show its old pane and an empty record while loading.
+  // Anchor the source directly before the requested job or schedule, never those transient panes.
+  const anchored = notificationVisits.get(source);
+  if (anchored) {
+    const index = anchored();
+    return index <= travel.value.index.value ? index : -1;
+  }
+  const target = source.destination;
+  const entries = travel.value.entries;
+  for (let i = travel.value.index.value; i >= 0; i--) {
+    const entry = entries[i]!;
+    const record = entry.run?.onlineRecord;
+    if (entry.view !== "run") continue;
+    if (!target || ("scheduleId" in target
+      ? entry.pane === "schedules" && entry.run?.scheduleId === target.scheduleId
+      : entry.pane === "records" && record && "jobId" in record && record.jobId === target.jobId && record.executionId === target.executionId)) {
+      notificationVisits.set(source,travel.value.anchor(i));
+      return i;
+    }
+  }
+  return -1;
 });
 const navEntries = computed(() => {
   if (originIndex.value < 0) return travel.value.entries;
   const items = travel.value.entries.slice();
-  items.splice(originIndex.value,0,{view:"run",pane:"notifications",title:t("nav.notifications")});
+  items.splice(originIndex.value,0,backProject.value ? {view:"test",title:backProject.value.projectName} : {view:"run",pane:"notifications",title:t("nav.notifications")});
   return items;
 });
 function historyGo(index:number) {
   const origin = originIndex.value;
+  if (origin>=0 && index===origin && backProject.value) return tabs.activateTab(backProject.value.tabId).catch(reportError);
   if (origin >= 0 && index === origin) return onlineAssetsView.value?.backToNotification();
   return navigation.go(origin >= 0 && index > origin ? index - 1 : index);
 }
@@ -2944,6 +3139,19 @@ const unsaved = computed<DraftLink[]>(() => {
       } });
   }
   if (onlineMode.value) {
+    for (const draft of onlineDirectory.draftsForScope.value) if (draft.dirty) {
+      result.push({key:"online-request:"+draft.id,place:{view:"api",pane:"draft",id:draft.id,title:draft.name||t("nav.request")},
+        status:status(draft.busy,draft.pending,draft.error),blocked:draft.busy||!!draft.pending});
+    }
+    const edits=planEdits(position.value);
+    const confirmed=online.execution.confirmedProject() ?? online.execution.project;
+    for (const item of edits.values()) {
+      if (item.autoFill) continue;
+      const saved=confirmed?.stressPlans?.find(plan=>plan.id===item.id);
+      const conflict=!sameProjectSaveValue(saved,item.baseline);
+      result.push({key:"stress:"+item.id, place:{view:"test",pane:"stress",id:item.id,title:item.name || t("nav.stress")},
+        status:status(false,conflict,item.error), blocked:conflict || online.execution.running, discard:()=>edits.delete(item.id)});
+    }
     const selected = onlineAssetsView.value?.stressDraft;
     if (selected) result.push({key:"stress:"+selected.id,
       place:{view:"test", pane:"stress", id:selected.id, title:selected.name || t("nav.stress")},
@@ -3013,6 +3221,62 @@ const unsaved = computed<DraftLink[]>(() => {
       result.push({ key:free.tabId, place:{view:"api",id:free.tabId,title:t("nav.request")} });
   }
   return result;
+});
+// Never retain live closures for an inactive owner. Re-resolve its editors after activation.
+const draftLabels = shallowReactive(new Map<string,string[]>());
+watch([()=>tabs.activeTabId,unsaved,projectTransitionPending],([id,items,pending])=>{
+  if (id && !pending && !isHome.value) draftLabels.set(id,items.map(item=>item.place.title));
+},{flush:"post",immediate:true});
+watch(()=>tabs.tabs.map(tab=>tab.tabId),ids=>{
+  for (const id of draftLabels.keys()) if (!ids.includes(id)) draftLabels.delete(id);
+});
+const reviewTabs = computed(()=>tabs.tabs.filter(tab=>closeReview.value?.tabId
+  ? tab.tabId===closeReview.value.tabId
+  : tabs.projectHasDrafts(tab.tabId) || tabs.projectSaving(tab.tabId) || (tab.tabId===tabs.activeTabId && unsaved.value.length)));
+function otherDrafts(tab:ProjectTab) {
+  if (isLocalProjectTab(tab)) return [];
+  const owner={...tab.workspaceRef,projectId:tab.projectId,ownerId:online.sessions[tab.workspaceRef.workspaceId]?.ownerId};
+  const names=online.schedules.draftNames(owner).map(name=>[t("nav.schedules"),name].filter(Boolean).join(" · "));
+  if (onlineDirectory.tabHasDraft(owner)) names.push(t("nav.request"));
+  if (onlineProjectAdapter.hasAssetDrafts(owner)) names.push(currentLocale()==="zh-CN"?"项目资产":"Project assets");
+  const buffers=online.sessions[owner.workspaceId]?.buffers ?? {};
+  if (Object.entries(buffers).some(([path,buffer])=>path.startsWith(tab.projectId+"/") && hasOnlineEditorDrafts(buffer))) names.push(t("nav.api"));
+  return names;
+}
+const reviewBusy = computed(()=>reviewTabs.value.some(tab=>tabs.projectSaving(tab.tabId)) ||
+  (!!unsaved.value.some(item=>item.status===t("nav.saving")) && (!closeReview.value?.tabId || closeReview.value.tabId===tabs.activeTabId)));
+async function reviewItem(tabId:string,item?:DraftLink,save=false) {
+  closeReview.value=undefined;
+  try {
+    if (tabs.activeTabId!==tabId || isHome.value) await tabs.activateTab(tabId);
+    if (!item || tabs.activeTabId!==tabId) return;
+    await navigation.go(-1,item.place);
+    const live = unsaved.value.find(row=>row.key===item.key);
+    if (!save || tabs.activeTabId!==tabId || !live || live.blocked || !currentPlace.value || placeKey(item.place)!==placeKey(currentPlace.value)) return;
+    if (item.place.view==="wf") await currentDesign.value.save();
+    else if (item.place.pane==="datasets" || item.place.pane==="suites") await currentTesting.value.save();
+  } catch(error) { reportError(error); }
+}
+function confirmReviewDiscard(row: DraftLink) {
+  if (window.confirm(t("nav.discard",{name:row.place.title}))) discardItem(row);
+}
+function finishReview() {
+  if (reviewBusy.value || !closeReview.value) return;
+  const id=closeReview.value.tabId;
+  closeReview.value=undefined;
+  if (id) void tabs.closeTab(id).catch(reportError);
+  else {
+    // Ask main to check running work and any remaining edits again. No stale discard authorization.
+    continuingExit=true;
+    window.close();
+    window.setTimeout(()=>{continuingExit=false;},1000);
+  }
+}
+watch([view,position], ([next,owner],[last,previous])=>{
+  if (last==="test" && (next!==last || owner!==previous)) {
+    if (previous.localStressOpen) stress.value.denyPlanTarget();
+    if (previous.onlineTestPane==="stress") online.execution.invalidateStressConfirmation();
+  }
 });
 function dirtyPlace(place:Place) { return unsaved.value.some(item => placeKey(item.place) === placeKey(place)); }
 function discardItem(item:DraftLink) {
@@ -3218,7 +3482,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             :blank="isOnlineDirectoryBlank(online.execution.view)" :directory-writable="onlineDirectory.writable.value" :directory-draft="onlineDirectory.showingDraft.value"
             :request-draft="onlineDirectory.showingDraft.value ? onlineDirectory.draft.value : undefined" :draft-targets="onlineDirectoryTargets"
             @save-draft="onlineDirectory.save()" @verify-draft="onlineDirectory.save(true)" @cancel-draft="cancelOnlineDirectoryDraft"
-            @restore-request="restoreOnlineDraft"
+            @history-origin="rememberOnlineHistory" @new-workflow="startWorkflow" @usage="openUsage" @restore-request="restoreOnlineDraft"
             @collaboration-result="value => shareOnlineLocal(value).catch(reportError)" @published="openOnlineProjectFromHome">
             <template #draft>
               <OnlineApiEditor :online="online" :api="onlineProjectAdapter.bridge" :draft="onlineDirectory.draft.value" :targets="onlineDirectoryTargets" :draft-writable="onlineDirectory.writable.value"
@@ -3397,7 +3661,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
                 :project-name="workspace.findProject(stress.planOwner.scope)?.label"
                 :targets="localStressTargets" :project-environment-id="projectEnvironmentId"
                 :catalog-ready="testing.current" :back-pane="moduleMemory.test.pane"
-                @back="testStressOpen = false" @cases="onTestPane('api-cases')" @workflow="view='wf'"
+                @back="testStressOpen = false" @cases="onTestPane('api-cases')" @workflow="startWorkflow"
                 @open-run-record="openLocalRunRecord"
                 :ai="ai"
                 class="panel-view"
@@ -3452,7 +3716,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             :project-locator="selectedProjectLocator"
             :bind-index="wfBindIndex"
             :report-error="reportError"
-            @locate-evidence="locateWorkflowEvidence"
+            @usage="openUsage" @locate-evidence="locateWorkflowEvidence"
             @stress-workflow="onTestWorkflowStress"
           />
         </div>
@@ -3508,8 +3772,29 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
     </ConfirmDialog>
     <!-- AI 配置对话框与建议抽屉（M6-C 任务 1）：接口头部入口按钮置显隐/拉取 -->
     <AiConfigDialog :ai="ai" :for-suggestion="aiSettingsForSuggestion" />
-    <AiSuggestionsDrawer :ai="ai" :open-case-settings="openSuggestionSettings" />
-    <DebugHistory :ai="ai" :open="historyOpen" :api="apicc" :history="debugHistory" :debug="debug" :editor="editor" :project-locator="selectedProjectLocator" :restore-free="restoreFreeHistory" :replay-free="replayFreeHistory" @collaboration="chooseCollaborationTarget" @close="closeDebugHistory" @after-close="restoreHistoryFocus" />
+    <AiSuggestionsDrawer @evidence="rememberAnalysis" :ai="ai" :open-case-settings="openSuggestionSettings" />
+    <ConfirmDialog :open="!!closeReview" :title="t('nav.unsaved')" :busy="reviewBusy"
+      :busy-message="t('nav.saving')" :danger="!!closeReview?.tabId" @cancel="closeReview=undefined" @confirm="finishReview"
+      :confirm-text="closeReview?.tabId ? t('common.discardClose') : (currentLocale()==='zh-CN'?'继续退出':'Continue quitting')">
+      <div class="close-review" data-testid="close-review">
+        <section v-for="tab in reviewTabs" :key="tab.tabId">
+          <strong>{{tab.projectName}}</strong>
+          <template v-if="tab.tabId===tabs.activeTabId && unsaved.length">
+            <div v-for="row in unsaved" :key="row.key">
+              <button @click="reviewItem(tab.tabId,row)">{{row.place.title}}</button>
+              <span v-if="row.status">{{row.status}}</span>
+              <button v-if="row.place.view==='wf'||row.place.pane==='datasets'||row.place.pane==='suites'" :disabled="row.blocked" @click="reviewItem(tab.tabId,row,true)">{{t('common.save')}}</button>
+              <button v-if="row.discard" :disabled="row.blocked" @click="confirmReviewDiscard(row)">{{t('common.discardChanges')}}</button>
+            </div>
+          </template>
+          <div v-else><button @click="reviewItem(tab.tabId)">{{draftLabels.get(tab.tabId)?.join(' · ')||t('tabs.draft')}}</button></div>
+          <div v-for="(name,i) in otherDrafts(tab)" :key="i">{{name}}</div>
+        </section>
+        <p v-if="closeReview?.tabId">{{currentLocale()==='zh-CN'?'放弃并关闭会清除本项目的全部未保存修改。':'Discard and close removes all unsaved changes in this project.'}}</p>
+        <p v-if="!reviewTabs.length">{{t("tabs.closeConfirm")}}</p>
+      </div>
+    </ConfirmDialog>
+    <DebugHistory ref="debugReader" :ai="ai" :open="historyOpen" :api="apicc" :history="debugHistory" :debug="debug" :editor="editor" :project-locator="selectedProjectLocator" :restore-free="restoreFreeHistory" :replay-free="replayFreeHistory" @collaboration="chooseCollaborationTarget" @close="closeDebugHistory" @after-close="restoreHistoryFocus" />
     <ConfirmDialog :open="!!onlineDirectory.dialog.value"
       :danger="onlineDirectory.dialog.value?.action === 'delete'" :confirm-text="t(onlineDirectory.dialog.value?.action === 'delete' ? 'common.delete' : onlineDirectory.dialog.value?.action === 'rename' ? 'common.save' : 'common.create')" :title="t(onlineDirectory.dialog.value?.action === 'delete' ? 'tree.delete' : onlineDirectory.dialog.value?.action === 'rename' ? 'tree.rename' : onlineDirectory.dialog.value?.action === 'folder' ? 'tree.newFolder' : 'tree.newCollection')"
       :input-placeholder="onlineDirectory.dialog.value?.action === 'delete' ? undefined : t('tree.namePlaceholder')" :initial-value="onlineDirectory.dialog.value?.action === 'rename' ? onlineDirectory.dialog.value.node.label : undefined"
@@ -3615,4 +3900,13 @@ html, body, #app { height: 100%; margin: 0; }
 .panel-view { flex: 1; min-height: 0; overflow: auto; }
 /* 设计器视图：三区布局占满内容区（画布需要确定高度的容器，否则 Vue Flow 视口失真） */
 .wf-view { flex: 1; min-height: 0; overflow: hidden; }
+</style>
+
+<style scoped>
+.close-review { max-height:50vh;overflow:auto }
+.close-review section { padding:8px 0 }
+.close-review section>div { display:flex; gap:10px; align-items:center; margin-top:6px }
+.close-review button { border:none; background:none; padding:4px; cursor:pointer; color:var(--primary,#245eda) }
+.close-review button:first-child { flex:1;text-align:left;overflow-wrap:anywhere }
+.close-review button:disabled { opacity:.5;cursor:default }
 </style>

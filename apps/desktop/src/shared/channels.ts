@@ -182,7 +182,7 @@ export type IpcChannelName = (typeof IpcChannel)[keyof typeof IpcChannel];
  * 不入 IpcChannel（该清单被 main.ts 全量 ipcMain.handle 转发 deps.handle）：
  * - AppDirtyCheck（main → 渲染层）：窗口 close 被 preventDefault 后下行询问聚合 dirty；
  * - AppDirtyCheckReply（渲染层 → main，ipcRenderer.send）：渲染层应答器（组合根经 preload
- *   onDirtyCheck 注册）回传聚合 dirty 布尔。
+ *   onDirtyCheck 注册）回传聚合 dirty 布尔，或 reviewing 表示窗口正在处理未保存项。
  */
 export const IpcEvent = {
   AiProgress: "ai:progress",

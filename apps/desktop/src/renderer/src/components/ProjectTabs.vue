@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { inject } from "vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { CloseOutlined, EditOutlined, HomeOutlined, LeftOutlined, RightOutlined, UnorderedListOutlined, WarningOutlined } from "@ant-design/icons-vue";
@@ -130,6 +131,7 @@ function focusCurrentTab() {
 
 // —— 关签（dirty 确认两分支）——
 const closeConfirmOpen = ref(false);
+const reviewProject = inject<(id:string)=>boolean>("reviewProject",()=>false);
 const pendingCloseTabId = ref<string | null>(null);
 
 const closeOrigin = ref<HTMLElement | null>(null);
@@ -137,6 +139,7 @@ const closeOrigin = ref<HTMLElement | null>(null);
 function requestClose(tabId: string) {
   closeOrigin.value = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   if (props.tabs.projectHasDrafts(tabId)) {
+    if (reviewProject(tabId)) return;
     pendingCloseTabId.value = tabId;
     closeConfirmOpen.value = true;
     return;

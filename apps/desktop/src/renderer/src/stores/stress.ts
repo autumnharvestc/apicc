@@ -205,6 +205,21 @@ export function createStressStore(deps: {
         this.planReadRequest++;
         this.selectPlanDraft(key);
       },
+      restoreDraft(key:string) {
+        if (this.running || this.planSaving || this.planDeleting)
+          return !!key && this.planCurrent() && key===this.planDraftKey;
+        const draft=this.planDrafts[key], owner=this.planOwner;
+        if (!owner || !this.planCurrent() || key && (!draft || draft.deleted ||
+            ownerKey(owner.root,owner.scope)!==ownerKey(draft.root,draft.scope))) return false;
+        this.rememberPlan();
+        this.planReadRequest++;
+        if (key) this.selectPlanDraft(key);
+        else {
+          this.planDraftKey=""; this.savedPlanId=null; this.plan=null; this.planName="";
+          this.denyPlanTarget();
+        }
+        return true;
+      },
       selectPlanDraft(key: string) {
         const draft = this.planDrafts[key]; if (!draft) return;
         this.planDraftKey = key; this.plan = draft.plan; this.planName = draft.name; this.savedPlanId = draft.savedId;

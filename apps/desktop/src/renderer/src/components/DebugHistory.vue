@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, InputNumber as AInputNumber, Modal as AModal, Select as ASelect } from "ant-design-vue";
 import { HistoryOutlined, InboxOutlined } from "@ant-design/icons-vue";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { DebugHistorySummary } from "@apicc/core";
 import { DebugHistoryOwnerIdentitySchema } from '@apicc/core/schema';
-import type { ProjectLocator } from "../../../shared/locations.js";
+import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import type { useDebugStore } from "../stores/debug.js";
 import type { useDebugHistoryStore } from "../stores/debugHistory.js";
 import type { useEditorStore } from "../stores/editor.js";
@@ -20,7 +20,7 @@ const props = defineProps<{
   editor: ReturnType<typeof useEditorStore>;
   projectLocator?: ProjectLocator | null;
   ai?: import('../stores/ai.js').AiStore;
-  restoreFree?: (input: { historyId: string; exchangeOrder: number; project: ProjectLocator }) => Promise<{ sourceChanged: boolean; sourceAvailable: boolean } | null>;
+  restoreFree?: (input: { expected?: ApiLocator; scroll?:number; historyId: string; exchangeOrder: number; project: ProjectLocator }) => Promise<{ sourceChanged: boolean; sourceAvailable: boolean } | null>;
   replayFree?: (input: { historyId: string; exchangeOrder: number; project: ProjectLocator; draftId: string }) => Promise<void>;
 }>();
 const emit = defineEmits<{ (event: "close" | "after-close"): void; (event: 'collaboration', source: import('zod').z.infer<typeof import('../../../shared/online/collaboration.js').CollaborationLocalSourceSchema>): void }>();
@@ -122,7 +122,11 @@ function analyzeReport() {
     locateEvidence: evidence => {
       const match = /^exchanges\[(\d+)\](?:\.|$)/.exec(evidence.location);
       const exchange = match ? selected.result.exchanges[Number(match[1])] : undefined;
-      if (exchange) selectedExchangeOrder.value = exchange.order;
+      if (exchange) {
+        selectedExchangeOrder.value = exchange.order;
+        if (props.ai) props.ai.drawerOpen=false;
+        void nextTick(()=>detailPane.value?.scrollTo?.({top:0}));
+      }
     } });
 }
 const exchanges = computed(() => record.value?.result.exchanges ?? []);
@@ -180,6 +184,11 @@ const currentSourceChanged = computed(() => {
   return false;
 });
 const hasPendingInput = computed(() => props.debug.restoredFields.some((field) => field.needsInput));
+const wrongProject = computed(()=>{
+  const replay=record.value?.result.replay;
+  const target=replay?.mode==="free"?replay.project:replay?.mode==="request"?replay.locator:replay?.case;
+  return !!props.restoreFree && !!target && !sameProjectLocator(target,currentProject.value);
+});
 const canRestoreSelected = computed(() => {
   const selected = selectedExchange.value;
   const replay = record.value?.result.replay;
@@ -187,10 +196,12 @@ const canRestoreSelected = computed(() => {
   if (replay.mode === "free") return sameProjectLocator(replay.project, currentProject.value)
     && Boolean(selected.intent.available || selected.intent.fields.some((field) => field.needsInput));
   const identity = replay.mode === "request" ? replay.locator : replay.case;
+  if (props.restoreFree && (!identity || !sameProjectLocator(identity,currentProject.value))) return false;
   const template = replay.mode === "request" ? replay.requestTemplate ?? replay.request : replay.requestTemplate;
   return Boolean(identity && template && (selected.intent.available || selected.intent.fields.some((field) => field.needsInput)));
 });
 const canReplaySelected = computed(() => {
+  if (wrongProject.value) return false;
   const replay = record.value?.result.replay;
   const selected = record.value;
   if (!selected || !replay || selected.result.identityAvailable === false || replay.identityAvailable === false) return false;
@@ -220,8 +231,24 @@ const freeSourceMatchesCurrentProject = computed(() => {
 const hasActiveFilter = computed(() => !!(projectId.value || apiId.value || searchText.value.trim()
   || method.value.trim() || resultFilter.value || sourceFilter.value || fromDate.value || toDate.value));
 
+let returning = false;
+async function returnToRecord(reading:{id:string;exchange:number;scroll:number}) {
+  returning = true;
+  await nextTick();
+  returning = false;
+  if (!props.open || record.value?.historyId!==reading.id) return;
+  selectedExchangeOrder.value=reading.exchange;
+  await nextTick();
+  if (detailPane.value) detailPane.value.scrollTop=reading.scroll;
+  detailPane.value?.querySelector<HTMLElement>('[data-testid="debug-history-restore"]')?.focus({preventScroll:true});
+}
+function reading(id:string,order:number) {
+  return props.open && record.value?.historyId===id && selectedExchange.value?.order===order;
+}
+defineExpose({returnToRecord,reading});
 watch(() => props.open, (open) => {
   if (!open) return;
+  if (returning) return;
   void props.history.load();
   searchText.value = "";
   method.value = "";
@@ -346,7 +373,7 @@ async function restoreSelected() {
     if (!replay.project || !props.restoreFree || !sameProjectLocator(replay.project, currentProject.value)) return;
     busyAction.value = "restore";
     try {
-      const restored = await props.restoreFree({ historyId: record.value.historyId, exchangeOrder: selectedExchange.value.order, project: replay.project });
+      const restored = await props.restoreFree({ historyId: record.value.historyId, exchangeOrder: selectedExchange.value.order, project: replay.project, scroll:detailPane.value?.scrollTop });
       if (restored) restoreResult.value = { ...restoredIdentity, ...restored };
     } catch (error) {
       props.history.error = error instanceof Error ? error.message : String(error);
@@ -359,6 +386,12 @@ async function restoreSelected() {
     collectionId: identity.collectionId, folderIds: [...identity.folderIds], apiId: identity.apiId };
   busyAction.value = "restore";
   try {
+    if (props.restoreFree) {
+      if (!currentProject.value || !sameProjectLocator(locator,currentProject.value)) return;
+      const restored = await props.restoreFree({ ...restoredIdentity, project:currentProject.value,expected:locator,scroll:detailPane.value?.scrollTop });
+      if (restored) restoreResult.value = { ...restoredIdentity, ...restored };
+      return;
+    }
     const restored = await props.debug.restoreHistory(
       { historyId: record.value.historyId, exchangeOrder: selectedExchange.value.order }, locator, props.editor,
       () => !(props.editor.dirty || props.editor.isProjectDirty({ workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId }, props.editor.sessions[props.editor.activeKey ?? ""]?.root ?? ""))
@@ -517,6 +550,7 @@ async function savePreferences() {
                 <a-input :data-testid="`restore-field-${field.path}`" @update:value="(value) => debug.repairRestoredField(field.path, value as string, editor)" />
               </label>
             </div>
+            <p v-if="wrongProject" role="status">{{locale==="zh-CN"?"请切换到来源项目后再恢复或重放。":"Switch to the original project to restore or replay."}}</p>
             <div class="detail-actions">
               <a-button type="primary" :disabled="!canRestoreSelected" :loading="busyAction === 'restore'" data-testid="debug-history-restore" @click="restoreSelected">{{ record.result.replay.mode === 'free' ? t("debugLoop.restoreFreeRequest") : t("debugLoop.restoreRequest") }}</a-button>
               <a-button :disabled="!canReplaySelected" :loading="busyAction === 'replay'" data-testid="debug-history-replay" @click="replaySelected">{{ t("debugLoop.replay") }}</a-button>

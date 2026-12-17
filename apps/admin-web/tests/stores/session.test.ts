@@ -160,7 +160,11 @@ describe("register（不建立登录态，契约语义 desktop 同）", () => {
 describe("logout（先吊销后清本地；吊销失败不阻断）", () => {
   it("登出：POST /auth/logout 被吊销、本地态与存储清空", async () => {
     const { calls, store, storage } = await loginAs((req) => (req.url.endsWith("/auth/logout") ? noContent() : json(200, LOGIN_OK)));
+    const { useOrgLocations }=await import("../../src/stores/orgLocations.js");
+    const router={};
+    useOrgLocations(router).set("first",{group:"g",search:"private",y:120});
     await store.logout();
+    expect(useOrgLocations(router).size).toBe(0);
     expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/auth/logout"))).toBe(true);
     expect(store.status).toBe("idle");
     expect(store.token).toBeUndefined();

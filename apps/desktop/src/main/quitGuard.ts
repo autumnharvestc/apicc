@@ -48,15 +48,16 @@ export interface QuitGuardDeps {
 
 /**
  * 向渲染层询问聚合 dirty：下行 AppDirtyCheck，等 AppDirtyCheckReply 一次性应答。
- * 应答非 true（false/缺省/坏形状）与超时/发送失败一律按「不脏」放行——渲染层已崩溃/无响应
+ * reviewing 表示正在窗口内逐项处理，保留窗口。其余应答非 true（false/缺省/坏形状）与超时/发送失败一律按「不脏」放行——渲染层已崩溃/无响应
  * 时其未保存态已随之消亡，本地无数据可丢（已保存数据此前均已落盘）。
  */
-export function askRendererDirty(win: QuitGuardWindow, timeoutMs = 3_000): Promise<boolean> {
+type DirtyReply=boolean|"reviewing"|"still-reviewing"|"continue-review"|"resolved-review";
+export function askRendererDirty(win: QuitGuardWindow, timeoutMs = 3_000): Promise<DirtyReply> {
   return new Promise((resolve) => {
     let settled = false;
-    const listener = (_event: unknown, ...args: unknown[]) => finish(args[0] === true);
+    const listener = (_event: unknown, ...args: unknown[]) => finish(args[0] === "reviewing" || args[0] === "still-reviewing" || args[0] === "continue-review" || args[0] === "resolved-review" ? args[0] : args[0] === true);
     const timer = setTimeout(() => finish(false), timeoutMs);
-    function finish(dirty: boolean): void {
+    function finish(dirty: DirtyReply): void {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -81,22 +82,28 @@ export function askRendererDirty(win: QuitGuardWindow, timeoutMs = 3_000): Promi
  * 中止；darwin 销毁后无窗不自动 quit，不补刀则应用无窗僵留）。
  */
 export function attachQuitGuard(win: QuitGuardWindow, deps: QuitGuardDeps): void {
-  let guarding = false;
+  let guarding = false, reviewedQuit=false;
   win.on("close", (event) => {
     event.preventDefault();
     if (guarding) return;
     guarding = true;
     void (async () => {
       try {
-        const canClose = !deps.hasActiveStress?.() && (!(await askRendererDirty(win)) || await deps.confirmDiscard());
+        const blocked = !!deps.hasActiveStress?.();
+        const dirty = blocked ? "reviewing" : await askRendererDirty(win);
+        const continuation = dirty==="continue-review" || dirty==="resolved-review";
+        const quit = !!deps.shouldQuitAfterClose?.() || (continuation && reviewedQuit);
+        // A new review replaces any cancelled Cmd+Q. Only another close on the same open review
+        // may inherit it (e.g. clicking the window close button twice).
+        reviewedQuit = !blocked && (dirty==="reviewing" ? quit : dirty==="still-reviewing" && (quit || reviewedQuit));
+        const canClose = dirty===false || dirty==="resolved-review" ||
+          ((dirty===true || dirty==="continue-review") && await deps.confirmDiscard());
         // Check again after asynchronous prompts. No await between the last check and destroy.
         const destroy = canClose && !deps.hasActiveStress?.();
         if (!destroy && deps.hasActiveStress?.()) await deps.notifyActiveStress?.();
         if (destroy) {
           win.destroy();
-          if (deps.shouldQuitAfterClose?.()) deps.quit?.();
-        } else {
-          deps.shouldQuitAfterClose?.();
+          if (quit) deps.quit?.();
         }
       } finally {
         guarding = false;

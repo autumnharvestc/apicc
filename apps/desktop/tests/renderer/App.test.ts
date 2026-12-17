@@ -1132,7 +1132,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(fixture.prepared[0]?.selection.business).toMatchObject({ purpose: 'case-suggestion', target: { apiId: entry.locator.apiId } });
     } finally { wrapper.unmount(); for (const name of names) Object.assign(failingApi, { [name]: originals.get(name) }); }
   });
-  it.each(["edit","raw","saving"])("protects online stress %s from Home, project close and application exit", async mode => {
+  it.each(["edit","raw","saving"])("retains online stress %s on Home and protects project close and application exit", async mode => {
     const registration = vi.spyOn(failingApi, "onDirtyCheck");
     const fixture = await mountOnlineRequestApp(true);
     const {wrapper,tabs,online} = fixture;
@@ -1167,9 +1167,9 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect.soft(tabs.projectHasDrafts(id)).toBe(true);
       expect.soft(dirty()).toBe(true);
       await wrapper.get('[data-testid="topbar-home"]').trigger("click"); await flushPromises();
-      expect(tabs.activeTabId).toBe(id);
-      expect(wrapper.get('[data-testid="online-stress-name"]').element).toBe(name.element);
       if (mode === "saving") {
+        expect(tabs.activeTabId).toBe(id);
+        expect(wrapper.get('[data-testid="online-stress-name"]').element).toBe(name.element);
         expect(wrapper.get('[data-testid="tab-close-0"]').attributes("disabled")).toBeDefined();
         await tabs.closeTab(id);
         await expect(tabs.closeWorkspaceTabs(tabs.activeTab!.workspaceRef)).resolves.toBe(false);
@@ -1178,20 +1178,23 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         expect(name.element.value).toBe("Saved");
         expect(tabs.projectHasDrafts(id)).toBe(true);
       } else {
-        expect(ask).toHaveBeenCalledOnce();
+        expect(tabs.selectedPage.kind).toBe("home");
+        expect(ask).not.toHaveBeenCalled();
+        expect(tabs.projectHasDrafts(id)).toBe(true);
+        expect(dirty()).toBe(true);
+        await wrapper.get('[data-testid="project-tab-0"]').trigger("click"); await flushPromises();
+        await vi.waitFor(()=>expect(wrapper.get<HTMLInputElement>('[data-testid="online-stress-name"]').element.value).toBe(mode==="edit"?"Draft":"Saved"));
         await wrapper.get('[data-testid="tab-close-0"]').trigger("click"); await flushPromises();
+        expect(expectBody("close-review").exists()).toBe(true);
         await expectBody("dialog-cancel").trigger("click"); await flushPromises();
         expect(tabs.activeTabId).toBe(id);
         if (mode === "raw") expect(wrapper.findAll<HTMLInputElement>('[data-testid="online-stress-panel"] .input-row input')[1]!.element.value).toBe("alpha");
       }
-      if (mode === "edit") {
+      if (mode !== "saving") {
         await wrapper.get('[data-testid="tab-close-0"]').trigger("click"); await flushPromises();
         await expectBody("dialog-confirm").trigger("click");
         await vi.waitFor(() => expect(tabs.tabs).toHaveLength(0));
-      } else if (mode === "raw") {
-        ask.mockReturnValue(true);
-        await wrapper.get('[data-testid="topbar-home"]').trigger("click");
-        expect(ask).toHaveBeenCalledTimes(2);
+        expect(ask).not.toHaveBeenCalled();
       } else {
         await wrapper.get('[data-testid="online-stress-cancel"]').trigger("click"); await flushPromises();
         expect(tabs.projectHasDrafts(id)).toBe(false); expect(dirty()).toBe(false);
@@ -4500,6 +4503,39 @@ describe("App 测试模块装配（M9-D）", () => {
       finish!();
       await vi.waitFor(() => expect(wrapper.find('[data-testid="stress-report"]').exists()).toBe(true));
     } finally { finish?.(); failingApi.stressRun = original; }
+  });
+
+  it("keeps a pending local plan save protected even on Home",async()=>{
+    let finish:()=>void=()=>{};
+    const port=failingApi.stressPlansSave;
+    const registration=vi.spyOn(failingApi,"onDirtyCheck");
+    const save=vi.spyOn(failingApi,"stressPlansSave").mockImplementation(async(...args)=>{
+      await new Promise<void>(resolve=>{finish=resolve;});
+      return port.apply(failingApi,args);
+    });
+    try {
+      const wrapper=await mountApp();
+      const [dirty,review]=registration.mock.calls.at(-1)!;
+      await openLocalDir(wrapper);
+      const tabs=wrapper.getComponent(ProjectTabs).props("tabs"), id=tabs.activeTabId!;
+      await wrapper.get('[data-testid="rail-test"]').trigger("click");await flushPromises();
+      await wrapper.get('[data-testid="test-tab-stress"]').trigger("click");
+      const create='[data-testid="stress-plan-new"]';
+      await vi.waitFor(()=>expect(wrapper.get(create).attributes("disabled")).toBeUndefined());
+      await wrapper.get(create).trigger("click");
+      await wrapper.get('[data-testid="stress-plan-name"]').setValue("保存中");
+      await wrapper.get('[data-testid="stress-plan-save"]').trigger("click");await flushPromises();
+      expect(save).toHaveBeenCalledOnce();
+      await wrapper.get('[data-testid="topbar-home"]').trigger("click");await flushPromises();
+      expect(tabs.selectedPage.kind).toBe("home");
+      expect(tabs.projectSaving(id)).toBe(true);
+      await tabs.closeTab(id);expect(tabs.tabs).toContainEqual(expect.objectContaining({tabId:id}));
+      expect(review!(dirty())).toBe(true);await flushPromises();
+      expect(expectBody("dialog-confirm").attributes("disabled")).toBeDefined();
+      expect(review!(dirty())).toBe("still-reviewing");
+      await expectBody("dialog-cancel").trigger("click");await flushPromises();
+      finish();await vi.waitFor(()=>expect(tabs.projectSaving(id)).toBe(false));
+    } finally {finish();await flushPromises();save.mockRestore();registration.mockRestore();}
   });
 
   it("直接打开压测计划：不依赖接口编辑页，同一目标的两个草稿可以分别恢复和取消", async () => {

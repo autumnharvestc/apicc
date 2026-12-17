@@ -7,6 +7,7 @@ import { sameProjectSaveValue } from '@apicc/core/collaboration/project-save';
 import { StressPlanSchema } from '@apicc/core/schema';
 import type { SavedStressPlan, StressPlan, StressTarget } from '@apicc/core';
 import type { OnlineExecutionStore } from '../../stores/onlineExecution.js';
+import { planEdits } from "../../stores/onlinePlanDrafts.js";
 import { useWorkbenchPosition } from '../../stores/workbenchPosition.js';
 import StressPlanSummary from "../StressPlanSummary.vue";
 import StressPreflight from "../StressPreflight.vue";
@@ -41,6 +42,8 @@ const baseline = ref<SavedStressPlan>();
 const copy = ref(false);
 const version = computed(() => props.execution.view?.assets.version);
 const position = useWorkbenchPosition(() => JSON.stringify(props.execution.context));
+watch(()=>position.value.stressSection,section=>{ pane.value=section; });
+watch(pane,section=>{position.value.stressSection=section;});
 const selected = ref('');
 
 let contextVersion = 0, selectionVersion = 0, saveRequest = 0;
@@ -56,10 +59,23 @@ const saved = computed(() => plans.value.find(item => item.id === selected.value
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 function choosePlan(id: string) {
   if (saving.value || (id && !plans.value.some(item => item.id === id)) || !confirmLeave()) return;
-  pick(id);
+  if (id!==selected.value) { park(); pick(id); }
 }
 const autoFill = ref("");
-function pick(id: string) {
+let currentOwner = position.value;
+function park() {
+  const id = selected.value;
+  if (!id || !plan.value || !dirty.value) return;
+  const drafts = planEdits(currentOwner);
+  drafts.set(id,{ id,name:name.value,baseline:baseline.value,plan:plan.value,invalid:editingInvalid.value,
+    error:error.value,copy:copy.value,autoFill:autoFill.value,pane:pane.value });
+  const previews = [...drafts.values()].filter(row=>row.autoFill);
+  for (const row of previews.slice(0,-8)) drafts.delete(row.id);
+}
+function pick(id: string, resume=true) {
+  currentOwner=position.value;
+  const drafts=planEdits(currentOwner), edit=resume && drafts.get(id);
+  drafts.delete(id);
   autoFill.value = "";
   pane.value="configuration"; open.value=false;
   position.value.onlineStressPlanId = id;
@@ -67,15 +83,20 @@ function pick(id: string) {
   baseline.value = saved.value && clone(saved.value);
   plan.value = saved.value ? clone(saved.value.plan) : null; name.value = saved.value?.name ?? '';
   error.value = ''; editingInvalid.value = false; review.value = undefined; copy.value = false;
+  if (edit) {
+    baseline.value=edit.baseline; plan.value=edit.plan; name.value=edit.name;
+    error.value=edit.error; editingInvalid.value=edit.invalid; copy.value=edit.copy; pane.value=edit.pane; autoFill.value=edit.autoFill;
+  }
   menu.value = ''; removing.value = undefined;
   props.execution.invalidateStressConfirmation();
 }
 watch(() => props.execution.context, () => {
+  park();
   contextVersion++; saveRequest++; saving.value = false; search.value = '';
   selected.value = ''; plan.value = null; name.value = ''; error.value = ''; menu.value = '';
   baseline.value = removing.value = undefined; editingInvalid.value = false; review.value = undefined;
 }, { flush: 'sync' });
-onBeforeUnmount(() => { contextVersion++; saveRequest++; });
+onBeforeUnmount(() => { park(); contextVersion++; saveRequest++; });
 watch([version, () => props.readOnly], () => {
   removing.value = undefined; menu.value = ''; review.value = undefined;
   props.execution.invalidateStressConfirmation();
@@ -93,7 +114,7 @@ const targetAvailable = computed(() => !!plan.value && targets.value.some(item =
 function newPlan(shortcut?: StressTarget) {
   if (saving.value || props.readOnly || props.execution.running || !confirmLeave()) return;
   const target = shortcut ? targets.value.find(row => targetKey(row.target) === targetKey(shortcut))?.target : targets.value[0]?.target; if (!target) { error.value = t('onlineStressDraft.noTargets'); return; }
-  pick('');
+  park(); pick('');
   selected.value = crypto.randomUUID();
   position.value.onlineStressPlanId = selected.value;
   plan.value = StressPlanSchema.parse({ formatVersion: 1, target: clone(target), load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 10 } });
@@ -113,23 +134,21 @@ watch([plan, name, editingInvalid, ()=>props.execution.context,version,()=>props
 }, { deep: true, flush: "sync" });
 function cancelPlan() {
   if (saving.value || props.execution.running) return;
-  pick(saved.value?.id ?? "");
+  pick(saved.value?.id ?? "",false);
 }
 const dirty = computed(() => !!plan.value && (editingInvalid.value || !baseline.value || name.value !== baseline.value.name
   || !sameProjectSaveValue(plan.value, baseline.value.plan)));
 const conflict = computed(() => dirty.value && !sameProjectSaveValue(saved.value, baseline.value));
 const saveReady = computed(() => writable.value && dirty.value && valid.value && !editingInvalid.value && targetAvailable.value && !!name.value.trim());
 function confirmLeave() {
-  if (saving.value) return false;
-  if (!dirty.value || autoFill.value) return true;
-  return window.confirm(t("testing.discardConfirm"));
+  return !saving.value;
 }
 watch(() => props.shortcut, shortcut => { if (shortcut) newPlan(shortcut); }, { immediate: true });
 const dirtyStressPlanId = computed(() => dirty.value && !autoFill.value ? selected.value : null);
 watch([position, plans, dirty, saving], ([memory, items]) => {
   if (saving.value || !project.value) return;
   const id = memory.onlineStressPlanId;
-  if (!plan.value && id && items.some(item => item.id === id)) pick(id);
+  if (!plan.value && id && (planEdits(memory).has(id) || items.some(item => item.id === id))) pick(id);
   else if (plan.value && !dirty.value && !sameProjectSaveValue(saved.value, baseline.value)) pick(saved.value?.id ?? '');
 }, { immediate: true });
 function reveal(id: string, runId: string) {
@@ -140,9 +159,11 @@ function reveal(id: string, runId: string) {
   return true;
 }
 function restorePlan(id:string) {
-  if (id === selected.value) return true;
-  if (dirtyStressPlanId.value || saving.value || !plans.value.some(row => row.id === id)) return false;
-  pick(id);
+  props.execution.invalidateStressConfirmation();
+  if (!id && !saving.value) { park(); pick(""); return true; }
+  if (id === selected.value) return !!plan.value;
+  if (saving.value || (!planEdits(position.value).has(id) && !plans.value.some(row => row.id === id))) return false;
+  park(); pick(id);
   return true;
 }
 const stressDraft = computed(() => dirtyStressPlanId.value ? {
@@ -212,19 +233,24 @@ function editItem(item: SavedStressPlan, duplicate: boolean) {
   if (operationBlocked.value || ((duplicate || item.id !== selected.value) && !confirmLeave())) return;
   menu.value = '';
   if (duplicate) {
-    pick('');
+    park(); pick('');
     copy.value = true;
     selected.value = crypto.randomUUID();
+    position.value.onlineStressPlanId=selected.value;
     name.value = local("copyName", { name: item.name }).slice(0, 200);
     plan.value = clone(item.plan);
-  } else if (item.id !== selected.value) pick(item.id);
+  } else if (item.id !== selected.value) choosePlan(item.id);
   void nextTick(() => {
     const input = article.value?.querySelector<HTMLInputElement>('[data-testid="online-stress-name"]');
     input?.focus(); input?.select();
   });
 }
+function edited(id:string) {
+  const parked = planEdits(position.value).get(id);
+  return dirtyStressPlanId.value===id || !!parked && !parked.autoFill;
+}
 function requestDelete(item: SavedStressPlan) {
-  if (!writable.value || !version.value || props.execution.stressPlanActive(item) || dirtyStressPlanId.value === item.id) return;
+  if (!writable.value || !version.value || props.execution.stressPlanActive(item) || edited(item.id)) return;
   menu.value = '';
   review.value = undefined;
   removing.value = { item: clone(item), version: version.value };
@@ -232,7 +258,7 @@ function requestDelete(item: SavedStressPlan) {
 }
 async function remove() {
   const target = removing.value;
-  if (!target || !writable.value || target.version !== version.value || dirtyStressPlanId.value === target.item.id
+  if (!target || !writable.value || target.version !== version.value || edited(target.item.id)
     || props.execution.stressPlanActive(target.item)) return;
   const request = ++saveRequest;
   saving.value = true;
@@ -287,13 +313,13 @@ async function run() {
           <div v-if="menu === item.id" class="plan-tools">
             <button data-testid="online-stress-rename" :disabled="operationBlocked" @click="editItem(item, false)">{{ local("rename") }}</button>
             <button data-testid="online-stress-copy" :disabled="operationBlocked" @click="editItem(item, true)">{{ local("copy") }}</button>
-            <button data-testid="online-stress-delete" class="btn-danger" :disabled="!writable || dirtyStressPlanId === item.id || execution.stressPlanActive(item)" @click="requestDelete(item)">{{ local("remove") }}</button>
+            <button data-testid="online-stress-delete" class="btn-danger" :disabled="!writable || edited(item.id) || execution.stressPlanActive(item)" @click="requestDelete(item)">{{ local("remove") }}</button>
             <span v-if="execution.stressPlanActive(item)">{{ local("active") }}</span>
           </div>
           <div v-if="removing?.item.id === item.id" class="plan-tools" data-testid="online-stress-delete-prompt">
             <span>{{ local("removeTitle", { name: removing.item.name }) }}</span>
             <button data-testid="online-stress-keep" :disabled="saving" @click="removing = undefined">{{ local("cancel") }}</button>
-            <button data-testid="online-stress-delete-confirm" class="btn-danger" :disabled="!writable || dirtyStressPlanId === item.id || execution.stressPlanActive(item)" @click="action(remove)">{{ local("remove") }}</button>
+            <button data-testid="online-stress-delete-confirm" class="btn-danger" :disabled="!writable || edited(item.id) || execution.stressPlanActive(item)" @click="action(remove)">{{ local("remove") }}</button>
           </div>
         </div>
       </div>
@@ -329,7 +355,7 @@ async function run() {
           <button data-testid="online-stress-save-as" class="btn-primary" :disabled="!saveReady" @click="action(() => save('copy'))">{{ local("saveAs") }}</button>
         </div>
         <p v-if="writeIssue" role="alert" class="field-error">{{ writeIssue }}</p>
-        <StressPlanConfig online v-show="pane!=='report'" :pane="pane" @create="$event==='case'?emit('cases'):emit('workflow')" :plan="plan" :targets="targets" :disabled="!!readOnly || execution.running" :new-plan="!saved && !baseline && !copy" :vu-limit="vuLimit"
+        <StressPlanConfig :key="selected" online v-show="pane!=='report'" :pane="pane" @create="$event==='case'?emit('cases'):emit('workflow')" :plan="plan" :targets="targets" :disabled="!!readOnly || execution.running" :new-plan="!saved && !baseline && !copy" :vu-limit="vuLimit"
           :environment-id="execution.environmentId" :workflows="project?.workflows ?? []" :envs="project?.environments ?? []"
           @target="target" @environment="environment" @valid="valid = $event" @editing-invalid="editingInvalid = $event" />
         <template v-if="pane==='report'">

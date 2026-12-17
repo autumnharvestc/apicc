@@ -2,6 +2,7 @@
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import { computed, nextTick, onBeforeUnmount, provide, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { hasOnlinePlanEdits } from "../../stores/onlinePlanDrafts.js";
 import { useWorkbenchPosition, workbenchPositionKey } from "../../stores/workbenchPosition.js";
 import type { createOnlineStore } from "../../stores/online.js";
 import type { createOnlineProjectAdapter } from "../../stores/onlineProjectAdapter.js";
@@ -70,13 +71,18 @@ async function changeTestPage(page: TestingPane | "stress") {
   pane.value = page === "api-cases" ? "cases" : page;
 }
 const selectedApi = computed({ get: () => position.value.onlineCaseApi, set: value => { position.value.onlineCaseApi = value; } });
-const stressVisited = ref(pane.value === "stress");
+const stressVisited = ref(pane.value === "stress" || !!position.value.onlineStressPlanId);
 const stressShortcut = ref<StressTarget>();
 const stressPanel = ref<InstanceType<typeof OnlineStressPanel>>();
 const assetsPanel = ref<InstanceType<typeof ProjectAssetsPanel>>();
-const stressState = computed(() => ({ dirty: !!stressPanel.value?.dirtyStressPlanId, saving: !!stressPanel.value?.saving }));
+const stressState = computed(() => ({ dirty: !!stressPanel.value?.dirtyStressPlanId || hasOnlinePlanEdits(position.value), saving: !!stressPanel.value?.saving }));
 const recordsHost = ref<InstanceType<typeof OnlineRunRecordsHost>>();
-defineExpose({ stressDraft:computed(() => stressPanel.value?.stressDraft),discardStress:() => stressPanel.value?.cancelPlan(), canReturn:computed(() => !!recordsHost.value?.canReturn), backToNotification: () => recordsHost.value?.backToNotification(), restoreCase, restoreStress: (id:string) => stressPanel.value?.restorePlan(id), confirmLeave: () => stressPanel.value?.confirmLeave() ?? true, stressState });
+defineExpose({ reopenHistory, stressDraft:computed(() => stressPanel.value?.stressDraft),discardStress:() => stressPanel.value?.cancelPlan(), canReturn:computed(() => !!recordsHost.value?.canReturn), backToNotification: () => recordsHost.value?.backToNotification(), restoreCase, restoreStress: async (id:string) => {
+  const owner = position.value;
+  stressVisited.value = true;
+  await nextTick();
+  return position.value === owner && stressPanel.value?.restorePlan(id);
+}, confirmLeave: () => stressPanel.value?.confirmLeave() ?? true, stressState });
 function closeAssets() {
   if (hasProjectAssetDrafts(props.adapter.assetDrafts) && !window.confirm(t('testing.discardConfirm'))) return;
   if (assetsPanel.value) assetsPanel.value.discardDrafts(); else props.adapter.discardAssetDrafts();
@@ -254,7 +260,7 @@ watch([() => moduleView.value === "test" && pane.value === "cases", selectedApi,
   if (pendingApi.value !== key && key !== JSON.stringify(props.adapter.editor.locator)) await action(() => pickApi(key));
 }, { immediate: true });
 watch(contextKey, () => {
-  stressVisited.value = pane.value === "stress"; stressShortcut.value = undefined;
+  stressVisited.value = pane.value === "stress" || !!position.value.onlineStressPlanId; stressShortcut.value = undefined;
   publishSource.value = "";
   businessReceipts.clear();
   attachmentId.value = ""; attachmentRef.value = ""; attachmentPath.value = "";
@@ -309,6 +315,20 @@ const debugSettings = computed({
 });
 watch([debugPathKey, moduleView], () => { debugSettingsOpen.value = previewOpen.value = false; });
 const debugHistoryOpen = ref(false);
+let restoringEntry = false;
+async function reopenHistory(id:string) {
+  if (moduleView.value!=="api" || !selectedEntry.value) return false;
+  const path=debugPathKey.value;
+  restoringEntry=true; debugHistoryOpen.value=true; restoringEntry=false;
+  if (!debugHistory.value.some(row=>row.runId===id)) await loadDebugHistory();
+  await nextTick();
+  if (!debugHistoryOpen.value || debugPathKey.value!==path) return false;
+  const button=Array.from(document.querySelectorAll<HTMLElement>(".ant-drawer-open .debug-history-list [data-run-id]"))
+    .find(node=>node.dataset.runId===id);
+  if (!button) { historyReadError.value=t("onlineDebugHistory.unavailable"); return true; }
+  button.scrollIntoView?.({block:"center"});button.focus({preventScroll:true});
+  return true;
+}
 const debugHistorySelection = reactive(new Map<string, string>());
 const historyPages = shallowReactive(new Map<string, DebugHistoryPage>());
 const historyRecords = shallowReactive(new Map<string, DebugHistoryRecord>());
@@ -339,7 +359,7 @@ watch([debugPathKey, moduleView], () => {
 }, { flush: "sync" });
 watch(debugHistoryOpen, open => {
   historyRepair.value = undefined;
-  if (open) { historyReadError.value = ""; historyRetryId.value = ""; historyReadDiagnostics.value = []; void loadDebugHistory(); }
+  if (open) { historyReadError.value = ""; historyRetryId.value = ""; historyReadDiagnostics.value = []; if (!restoringEntry) void loadDebugHistory(); }
   else { historyListIntent++; historyReadIntent++; historyListLoading.value = false; historyReadLoading.value = false; }
 }, { flush: "sync" });
 onBeforeUnmount(() => { historyMounted = false; historyListIntent++; historyReadIntent++; });
@@ -401,8 +421,9 @@ function finishHistorySelection(runId: string) {
   responseOpen.value = true;
   debugHistoryOpen.value = false;
 }
-function restoreHistoryRequest(source: RequestSource) {
+function restoreHistoryRequest(source: RequestSource,runId=historyRepair.value?.runId) {
   if (restoreDisabled.value || !debugHistoryOpen.value || moduleView.value !== "api") return;
+  if (runId) emit("history-origin",runId);
   debugHistoryOpen.value = false;
   emit("restore-request", source);
 }
@@ -422,7 +443,7 @@ async function selectDebugHistory(runId: string, restore = false) {
     if (restoreDisabled.value) return;
     const plan = result && prepareHistoryRestore(result, locator);
     const source = plan?.complete([]);
-    if (source) restoreHistoryRequest(source);
+    if (source) restoreHistoryRequest(source,runId);
     else historyRepair.value = { runId, plan };
   };
   historyReadLoading.value = true; historyReadError.value = ""; historyRetryId.value = runId; retryRestore.value = restore; historyReadDiagnostics.value = [];
@@ -753,7 +774,7 @@ const auth = computed(() => {
 });
 const credentialRef = computed(() => auth.value?.kind === "bearer" ? auth.value.token : auth.value?.kind === "basic" ? auth.value.password : auth.value?.kind === "apikey" ? auth.value.value : null);
 function localOnly(checked: boolean) { const id = credentialRef.value?.id; if (!id) return; execution.value.localOnlyRefIds = checked ? [...new Set([...execution.value.localOnlyRefIds, id])] : execution.value.localOnlyRefIds.filter(ref => ref !== id); }
-const emit = defineEmits<{ 'save-draft': []; 'verify-draft': []; 'cancel-draft': []; 'restore-request': [source: RequestSource]; published: [projectId: string]; 'update:view': [view: SwitchView]; 'close-materials': []; 'close-assets': []; 'create-api': []; 'select-api': [path: string]; 'collaboration-result': [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationLocalSource }] }>();
+const emit = defineEmits<{ "history-origin":[id:string]; "new-workflow":[]; usage:[kind:"suite"|"stress",id:string,source:string,index?:number|string,phase?:string]; 'save-draft': []; 'verify-draft': []; 'cancel-draft': []; 'restore-request': [source: RequestSource]; published: [projectId: string]; 'update:view': [view: SwitchView]; 'close-materials': []; 'close-assets': []; 'create-api': []; 'select-api': [path: string]; 'collaboration-result': [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationLocalSource }] }>();
 async function publish() { const item = props.localProjects.find(item => item.project.id === publishSource.value); const context = execution.value.context; if (!item || !context) return; const captured = JSON.stringify(context); const result = await props.adapter.bridge.onlineExecution({ operation: "publishNew", context, name: item.project.name, project: item.project }); if (captured !== JSON.stringify(execution.value.context)) return; if (typeof result === 'object' && result !== null && 'scope' in result && 'view' in result) { await props.online.refreshTreeView(); if (captured === contextKey.value) emit('published', result.scope.projectId); } }
 
 </script>
@@ -897,7 +918,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <ProjectAssetsPanel :key="contextKey" ref="assetsPanel" direct :assets="adapter.assets" :drafts="adapter.assetDrafts" :api="adapter.bridge" :read-only="readOnly" :credential-context-key="contextKey" />
         </a-modal>
         <EnvPanel v-if="moduleView === 'envs'" class="asset-scroll" :envs="adapter.envs" :workspace="adapter.workspace" :project-locator="adapter.locator()" :report-error="reportError" />
-        <WfDesigner v-if="moduleView === 'wf'" class="asset-scroll" :ai="ai" :workflow-design="adapter.workflowDesign" :wf-list="adapter.wfList" :workspace="adapter.workspace" :project-locator="adapter.locator()" :bind-index="bindIndex" :report-error="reportError" @locate-evidence="(identity,_project,_root,done)=>action(async()=>{let ok=false;try{ok=!!(await visitWorkflowCase(identity))}finally{done?.(ok)}})" :external-run="workflowRun" :external-scope="JSON.stringify([contextKey,execution.location,execution.environmentId,execution.view?.assets.version])" :external-state="workflowRunView" :external-stop="stopWorkflow" @online-record="id=>action(()=>showBusinessRecord(id))" :external-run-issue="businessRunIssue" @stress-workflow="loc => openStress({ kind: 'workflow', workflowId: loc.workflowId })" />
+        <WfDesigner v-if="moduleView === 'wf'" class="asset-scroll" :ai="ai" :workflow-design="adapter.workflowDesign" :wf-list="adapter.wfList" :workspace="adapter.workspace" :project-locator="adapter.locator()" :bind-index="bindIndex" :report-error="reportError" @locate-evidence="(identity,_project,_root,done)=>action(async()=>{let ok=false;try{ok=!!(await visitWorkflowCase(identity))}finally{done?.(ok)}})" :external-run="workflowRun" :external-scope="JSON.stringify([contextKey,execution.location,execution.environmentId,execution.view?.assets.version])" :external-state="workflowRunView" :external-stop="stopWorkflow" @usage="(kind,id,source,index,phase)=>emit('usage',kind,id,source,index,phase)" @online-record="id=>action(()=>showBusinessRecord(id))" :external-run-issue="businessRunIssue" @stress-workflow="loc => openStress({ kind: 'workflow', workflowId: loc.workflowId })" />
         <TestWorkbench v-if="moduleView === 'test' || stressVisited" v-show="moduleView === 'test'" :pane="testPage" online :read-only="readOnly" @update:pane="page => action(() => changeTestPage(page))">
           <template v-if="testPage !== 'stress'" #navigation>
             <TestSidebar :reveal="position.testReveal" :workspace="adapter.workspace" :active-project-locator="adapter.locator()"
@@ -911,7 +932,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             :case-available="caseAvailable" :case-unavailable="caseUnavailable" :interface-loading="!!pendingApi" :external-run="runCase" :external-run-issue="businessRunIssue" :stress-disabled="readOnly || adapter.editor.dirty || execution.running"
             :external-suite-status="suiteStatus" @suite-record="id => action(() => showBusinessRecord(id))"
             :external-suite-preview="suitePreview" :external-suite-run="suiteRun" :suite-environment-id="execution.environmentId" :suggest-cases="ai ? () => ai!.fetchSuggestions() : undefined" @stress="stressCase" />
-          <OnlineStressPanel ref="stressPanel" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @cases="pane='cases'" @workflow="emit('update:view','wf')" @record="id => action(() => showBusinessRecord(id))" />
+          <OnlineStressPanel ref="stressPanel" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @cases="pane='cases'" @workflow="emit('new-workflow')" @record="id => action(() => showBusinessRecord(id))" />
         </TestWorkbench>
         <p v-if="['wf','test'].includes(moduleView) && execution.error && !(moduleView === 'test' && testPage === 'stress' && stressPanel?.displayedError === execution.error)" class="feedback" role="alert">{{ issueText(execution.error) }}</p>
 

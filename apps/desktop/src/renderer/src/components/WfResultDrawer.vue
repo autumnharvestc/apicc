@@ -1,8 +1,7 @@
 <script lang="ts">
 import type { WorkflowRunResult } from "@apicc/core";
-// Agent reports can be refetched as new objects. Retain only the last position
-// per designer and check the project and invocation before restoring it.
-const positions = new WeakMap<object, { identity: string; expanded: Set<string>; scroll: number; advanced: boolean }>();
+type ReportPosition = { expanded: Set<string>; scroll:number; advanced:boolean; limit:number; focus?:number };
+const positions = new WeakMap<object, Map<string,ReportPosition>>();
 </script>
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from "vue";
@@ -89,29 +88,38 @@ function positionKey(result:WorkflowRunResult) {
 function identity(result:WorkflowRunResult) {
   return JSON.stringify([props.projectLocator, result.workflowId, result.invocationId]);
 }
+let focusIndex:number | undefined;
+function rememberFocus(event:Event) {
+  const button = (event.target as Element).closest("button");
+  if (button && root.value) focusIndex = Array.from(root.value.querySelectorAll("button")).indexOf(button);
+}
 function position(result:WorkflowRunResult) {
-  const previous = positions.get(positionKey(result));
-  return previous?.identity === identity(result) ? previous : undefined;
+  return positions.get(positionKey(result))?.get(identity(result));
 }
 function remember(result = props.result) {
-  const body = root.value?.closest(".ant-drawer-body");
-  if (!result || props.embedded || !body) return;
-  // Navigation may unmount an already hidden portal. Its zero scroll is not the
-  // reading position captured just before the navigation.
-  if (!body.getClientRects().length && position(result) && !body.scrollTop) return;
-  positions.set(positionKey(result), { identity:identity(result), expanded:expanded.value,
-    scroll:body.scrollTop, advanced:advanced.value });
+  const body = props.embedded ? root.value?.closest(".record-detail,.report-body") : root.value?.closest(".ant-drawer-body");
+  if (!result || !root.value || (props.embedded && !props.viewScope)) return;
+  if (!props.embedded && !body?.getClientRects().length && position(result) && !body?.scrollTop) return;
+  const scope = positionKey(result), index = positions.get(scope) ?? new Map<string,ReportPosition>();
+  index.delete(identity(result));
+  index.set(identity(result), {expanded:new Set(expanded.value),scroll:body?.scrollTop ?? 0,
+    advanced:advanced.value,limit:traceLimit.value,focus:focusIndex});
+  if (index.size>8) index.delete(index.keys().next().value!);
+  positions.set(scope,index);
 }
 function restore() {
   if (!props.open || !props.result) return;
-  const previous = props.embedded ? undefined : position(props.result);
+  const previous = position(props.result);
+  focusIndex = previous?.focus;
   expanded.value = previous?.expanded ?? new Set(expandable.value.filter(item=>item.blocking).map(item=>item.key));
   advanced.value = previous?.advanced ?? false;
-  traceLimit.value = 100;
+  traceLimit.value = previous?.limit ?? 100;
   void nextTick(restoreScroll);
 }
 function restoreScroll() {
   const body = root.value?.closest(".ant-drawer-body");
+  if (focusIndex !== undefined && props.open)
+    root.value?.querySelectorAll("button")[focusIndex]?.focus({preventScroll:true});
   if (body && props.open && props.result && !props.embedded) {
     body.scrollTop = position(props.result)?.scroll ?? 0;
   }
@@ -119,7 +127,7 @@ function restoreScroll() {
 watch(root, restoreScroll, {flush:"post"});
 function afterOpen(open:boolean) {
   // At mount the portal may still be hidden and its scroll range zero.
-  if (open && !root.value?.closest(".ant-drawer-body")?.scrollTop) restoreScroll();
+  if (open && (focusIndex !== undefined || !root.value?.closest(".ant-drawer-body")?.scrollTop)) restoreScroll();
   emit("after-open",open);
 }
 watch(() => [props.result,props.open] as const, (_,last) => {
@@ -163,8 +171,8 @@ function eventText(event:WorkflowTraceEvent) {
 <template>
   <component :is="embedded ? 'section' : ADrawer" class="wf-result" :open="open" :title="t('wf.resultTitle')"
     width="min(920px, 95vw)" :body-style="embedded ? undefined : {padding:0}" :data-testid="embedded ? 'wf-invocation-'+result?.invocationId : 'wf-result-drawer'"
-    @after-open-change="afterOpen" @close="emit('close')">
-    <div v-if="result && report" ref="root" class="wf-report" :class="{ 'wf-embedded': embedded }">
+    :autofocus="focusIndex === undefined" @after-open-change="afterOpen" @close="emit('close')">
+    <div v-if="result && report" ref="root" class="wf-report" @click.capture="rememberFocus" :class="{ 'wf-embedded': embedded }">
       <div class="aw-main">
         <div class="aw-title">
           <h1>{{ result.workflowName }}</h1>

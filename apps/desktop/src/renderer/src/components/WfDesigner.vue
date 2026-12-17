@@ -90,10 +90,15 @@ const props = defineProps<{
   externalStop?: ()=>Promise<void>;
   externalRun?: (workflow: import("@apicc/core").Workflow, inputs?: Readonly<Record<string, JsonValue>>) => Promise<void>;
 }>();
-const { t } = useI18n();
+import { stressLoadMessages } from "./stressLoadMessages.js";
+const { t, locale } = useI18n();
+function phaseTitle(phase:string) {
+  const text = stressLoadMessages[locale.value==="zh-CN"?"zh-CN":"en"];
+  return text[phase as "setup"|"vuSetup"|"vuTeardown"|"teardown"];
+}
 import type { LocalRunRecordTarget } from "../execution/localLaunch.js";
 import { useLaunchMessages } from "../execution/launchMessages.js";
-const emit = defineEmits<{ "online-record":[id:string]; "locate-evidence": [identity: EvidenceIdentity, project: ProjectLocator, root: string, done?: (ok:boolean)=>void]; "stress-workflow": [locator: WorkflowLocator]; "open-run-record": [target: LocalRunRecordTarget] }>();
+const emit = defineEmits<{ "usage":[kind:"suite"|"stress", id:string, source:string, index?:number|string, phase?:string]; "online-record":[id:string]; "locate-evidence": [identity: EvidenceIdentity, project: ProjectLocator, root: string, done?: (ok:boolean)=>void]; "stress-workflow": [locator: WorkflowLocator]; "open-run-record": [target: LocalRunRecordTarget] }>();
 const launchLabel = useLaunchMessages();
 
 const design = computed(() => props.workflowDesign);
@@ -137,13 +142,14 @@ const differences = computed(() => {
   return rows;
 });
 watch(() => [props.workspace.root, props.projectLocator?.projectId], () => {
-  search.value = ""; editing.value = ""; usages.value = ""; deleteTarget.value = null; onDiscardCancel();
+  editing.value = ""; deleteTarget.value = null; onDiscardCancel();
 });
-const search = ref("");
+const workbench = useWorkbenchPosition();
+const search = computed({get:()=>workbench.value.workflowSearch,set:value=>{workbench.value.workflowSearch=value;}});
 const editing = ref("");
 const edited = ref("");
 const managing = ref(false);
-const usages = ref("");
+const usages = computed({get:()=>workbench.value.workflowUsages,set:value=>{workbench.value.workflowUsages=value;}});
 const filteredItems = computed(() => props.wfList.items.filter(item => item.name.toLowerCase().includes(search.value.trim().toLowerCase())));
 async function manage(action: () => Promise<unknown>) {
   if (managing.value || props.workspace.readOnly) return;
@@ -183,17 +189,18 @@ async function createAndOpen() {
   }
 }
 
-async function selectWorkflow(locator: WorkflowLocator) {
+async function selectWorkflow(locator: WorkflowLocator, node?:string) {
   const root = props.workspace.root;
   const projectLocator = { workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId };
   if (props.wfList.root !== root || !sameProjectLocator(props.wfList.projectLocator, projectLocator)
     || !sameProjectLocator(props.projectLocator, projectLocator)) return;
   try {
     const active = () => mounted && props.workspace.root === root && sameProjectLocator(props.projectLocator, projectLocator);
-    if (!await props.workflowDesign.visit(root, { ...locator }, active)) return;
+    if (!await props.workflowDesign.visit(root, { ...locator }, active, node)) return;
     if (props.workspace.root !== root || props.workflowDesign.root !== root
       || JSON.stringify(props.workflowDesign.locator) !== JSON.stringify(locator)) return;
     clearSelection();
+    if (node) reveal(node,true);
   } catch (e) {
     props.reportError(e);
   }
@@ -295,7 +302,7 @@ const runEnvOptions = computed(() => [
 ]);
 
 /** 结果抽屉开关：运行完成自动打开（裁定）；顶栏「结果」按钮重开；关闭由抽屉 emit。 */
-const workbench = useWorkbenchPosition();
+
 const resultOpen = ref(false);
 const locateIssue = ref("");
 const revisionNotice = ref(false);
@@ -1068,8 +1075,13 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
           <div v-if="usages === item.id" class="wf-uses">
             <div v-for="use in item.consumers" :key="use.kind+use.id">
               {{ t('wf.manage.' + use.kind) }} ·
-              <button v-if="use.kind === 'workflow'" type="button" class="wf-usage" @click="selectWorkflow({...item.locator, workflowId: use.id})">{{ use.name }}</button>
-              <span v-else>{{ use.name }}</span> {{ use.direct ? '' : t('wf.manage.indirect') }}
+              <button v-for="(site,i) in use.sites?.length ? use.sites : [{node:undefined,label:undefined,phase:undefined,index:undefined,branch:undefined,entryId:undefined}]" :key="i" type="button" class="wf-usage"
+                @click="use.kind === 'workflow' ? selectWorkflow({...item.locator, workflowId: use.id},site.node) : emit('usage',use.kind,use.id,item.id,site.entryId ?? site.index,site.phase)">
+                {{ use.name }}<template v-if="site.label"> · {{site.label}}</template>
+                <template v-if="site.branch"> · {{ t("wf.report.branch",{n:site.branch}) }}</template>
+                <template v-if="site.phase"> · {{ phaseTitle(site.phase) }}</template>
+                <template v-if="site.index!==undefined || (use.sites?.length ?? 0)>1"> · #{{(site.index ?? i)+1}}</template>
+              </button> {{ use.direct ? '' : t('wf.manage.indirect') }}
             </div>
           </div>
         </li>

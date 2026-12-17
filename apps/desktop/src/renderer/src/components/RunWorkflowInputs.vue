@@ -1,4 +1,9 @@
+<script lang="ts">
+// Launch form values stay outside navigation history, scoped to the current tab and input definition.
+const launchDrafts=new WeakMap<object,Map<string,Record<string,string>>>();
+</script>
 <script setup lang="ts">
+import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import { computed, reactive, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import type { JsonValue, Workflow } from "@apicc/core";
@@ -6,7 +11,7 @@ import { JsonValueSchema } from "@apicc/core/schema";
 import WfInput from "./WfInput.vue";
 import { useLaunchMessages } from "../execution/launchMessages.js";
 
-const props = defineProps<{ workflow: Workflow; initialInputs?: Readonly<Record<string, JsonValue>>; initialDraft?: Readonly<Record<string, string>>; fixedInputs?: boolean }>();
+const props = defineProps<{ workflow: Workflow; launch?:boolean; initialInputs?: Readonly<Record<string, JsonValue>>; initialDraft?: Readonly<Record<string, string>>; fixedInputs?: boolean }>();
 const emit = defineEmits<{ change: [inputs: Record<string, JsonValue> | undefined, valid: boolean]; draftChange: [draft: Record<string, string>]; edit: [] }>();
 const { t } = useI18n();
 const label = useLaunchMessages();
@@ -17,12 +22,22 @@ const definitions = computed(() => {
   // Saved scheduling inputs remain visible when the current definition has removed a name.
   return [...declared, ...[...new Set([...Object.keys(props.initialInputs ?? {}), ...Object.keys(props.initialDraft ?? {})])].filter(name => !names.has(name)).map(name => [name, { required: false, removed: !props.fixedInputs }] as [string, { required: boolean; default?: JsonValue; removed?: boolean }])];
 });
-watch(() => [props.workflow.id, props.initialInputs, props.initialDraft] as const, () => {
+const owner=useWorkbenchPosition();
+const draftKey=computed(()=>JSON.stringify([props.workflow.id,props.workflow.inputs]));
+watch(() => [draftKey.value,owner.value,props.initialInputs, props.initialDraft] as const, () => {
   for (const name of Object.keys(entered)) delete entered[name];
+  if (props.launch) Object.assign(entered,launchDrafts.get(owner.value)?.get(draftKey.value));
   for (const [name, value] of Object.entries(props.initialInputs ?? {})) entered[name] = JSON.stringify(value);
   for (const [name, value] of Object.entries(props.initialDraft ?? {})) entered[name] = value;
 }, { immediate: true });
-watch(entered, () => emit('draftChange', { ...entered }), { deep: true, immediate: true });
+watch(entered, () => {
+  if (props.launch) {
+    const entries=launchDrafts.get(owner.value) ?? new Map<string,Record<string,string>>();
+    entries.set(draftKey.value,{...entered});
+    launchDrafts.set(owner.value,entries);
+  }
+  emit('draftChange', { ...entered });
+}, { deep: true, immediate: true });
 const checked = computed(() => {
   const values: Array<[string, JsonValue]> = [];
   const errors = new Map<string, string>();

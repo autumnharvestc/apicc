@@ -153,8 +153,10 @@ const reason = computed(() => {
   }
   if (suite.value && (!props.testing.current || props.testing.transitioning)) return label("unavailable");
   if (suite.value && props.testing.suite?.id === suite.value.id && props.testing.dirty) return label("save-before-running");
+  if (suite.value && props.testing.otherDrafts?.().some(row=>row.kind==="suite" && row.asset.id===suite.value?.id)) return label("save-before-running");
   if (workflow.value) {
     const design = props.workflowDesign;
+    if (props.projectLocator && design.shelved?.(props.workspace.root,props.projectLocator).some(row=>row.locator.workflowId===workflow.value?.id)) return label("save-before-running");
     if (design.root === props.workspace.root && design.locator && projectSessionKey(design.root, design.locator) === scope.value && design.workflowId === selected.value && (design.dirty || design.saving)) return label("save-before-running");
     if (workflow.value.status === "draft") return label("workflow-draft");
   }
@@ -265,7 +267,7 @@ async function cancel() {
       <small v-if="collection.cases.some(item => item.dataDriven)">{{ label('rowsAfterRun') }}</small>
     </section>
     <label v-if="suite" class="draft-option"><input v-model="allowDraft" type="checkbox" /><span>{{ t('testing.allowDraft') }}</span></label>
-    <RunWorkflowInputs v-if="workflow" :key="workflow.id" :workflow="workflow" @change="(value, valid) => { inputs = value; inputsValid = valid; }" />
+    <RunWorkflowInputs launch v-if="workflow" :key="workflow.id" :workflow="workflow" @change="(value, valid) => { inputs = value; inputsValid = valid; }" />
     <section v-if="pendingOrigin" class="target-confirm">
       <p>{{ t('stress.targetConfirmation', {origin: pendingOrigin}) }}</p>
       <p>{{ t('stress.targetConfirmationRisk') }}</p>

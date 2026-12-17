@@ -14,6 +14,8 @@ import { useRecordMessages } from '../../execution/recordMessages.js';
 import { jobRecordFacts, outputEnvironment, shortRecordId } from '../../execution/recordFacts.js';
 import ResponseViewer from "../ResponseViewer.vue";
 import { workflowReason } from "../../wf/workflowReport.js";
+import { useReportReading } from "../../stores/reportReading.js";
+import { useWorkbenchPosition } from "../../stores/workbenchPosition.js";
 import WfResultDrawer from "../WfResultDrawer.vue";
 import CaseEvidencePanel from "../CaseEvidencePanel.vue";
 import StressReportView from '../StressReportView.vue';
@@ -21,7 +23,7 @@ import { summarizeStressExecution,compareStressExecutions } from '@apicc/executi
 import {renderStressHtml,stressProcessObservationText} from '@apicc/core/stress/html';
 import type {StressReportV2,StressExecutionSummary} from '@apicc/core';
 import StressExecutionSummaryView from '../StressExecutionSummaryView.vue';
-const props = defineProps<{ projectLocator?: import("../../../../shared/locations.js").ProjectLocator; execution: OnlineExecutionStore; reportOnly?: boolean; ai?: import('../../stores/ai.js').AiStore }>();
+const props = withDefaults(defineProps<{ reportVisible?: boolean; projectLocator?: import("../../../../shared/locations.js").ProjectLocator; execution: OnlineExecutionStore; reportOnly?: boolean; ai?: import('../../stores/ai.js').AiStore }>(),{ reportVisible:true });
 const emit = defineEmits<{ locate: [identity: import("@apicc/core").EvidenceIdentity]; collaboration: [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: { kind: 'online-local'; runId: string } }] }>();
 const { t, te, locale } = useI18n();
 const msg = useRecordMessages();
@@ -32,7 +34,7 @@ const local = computed(() => { const selection = props.execution.resultSelection
 async function inspectEvidence(identity: import("@apicc/core").EvidenceIdentity) {
   const view = props.execution.latestView ?? props.execution.view;
   const loc = identity.locator;
-  const available = !!props.projectLocator && !!view && identity.projectId === props.projectLocator.projectId &&
+  const available = !props.execution.projectAccessLost && !!props.projectLocator && !!view && identity.projectId === props.projectLocator.projectId &&
     !!loc && !!view.project && !!findProjectSaveApi(view.project,{ ...loc, folderIds:[...loc.folderIds] })?.cases.some(
       row => row.id === loc.caseId && row.scope === loc.scope);
   const definitionRevision = view?.assets.version ?? "";
@@ -88,7 +90,11 @@ const toneOf = (value: string | undefined) => {
 const pillToneClass = (value: string | undefined) => { const tone = toneOf(value); return tone ? "pill-" + tone : ""; };
 const agentRuntime = computed(() => agent.value?.runtime ? "Node " + agent.value.runtime.nodeVersion + " / V8 " + agent.value.runtime.v8Version : t("onlineExecution.runtimeCheckedAtStart"));
 const raw = ref(false), reportExpanded = ref(false);
-const selectionKey = computed(() => JSON.stringify(props.execution.resultSelection ?? [props.execution.selectedJobId, local.value?.runId, report.value?.executionId]));
+const selectionKey = computed(() => {
+  const item=props.execution.resultSelection;
+  return JSON.stringify(item && "job" in item ? [item.job.agentId,item.job.jobId,item.job.executionId] :
+    item && "runId" in item ? [item.kind,item.runId] : [props.execution.selectedJobId,local.value?.runId,report.value?.executionId]);
+});
 function analyzeReport() {
   const context = props.execution.context, displayed = local.value ?? report.value, key = selectionKey.value;
   const selection = props.execution.resultSelection;
@@ -100,7 +106,10 @@ function analyzeReport() {
   void props.ai.prepareReportAnalysis({ source: { kind: 'online', context }, report: { kind: 'online', runId, location }, displayed,
     isCurrent: () => selectionKey.value === key && (local.value ?? report.value) === displayed && JSON.stringify(props.execution.context) === sourceKey });
 }
-watch(selectionKey, () => { raw.value = false; reportExpanded.value = false; });
+const position = useWorkbenchPosition();
+const {container,rememberFocus} = useReportReading(position,computed(() =>
+  output.value && output.value.kind !== "stress" ? selectionKey.value : ""),reportExpanded,computed(()=>props.reportVisible));
+watch(selectionKey, () => { raw.value = false; if (output.value?.kind==="stress") reportExpanded.value = false; });
 function label(code: string | undefined) { if (code==="aborted" || code==="cancelled") return t("wf.report.stopped"); if (!code) return t('onlineExecution.notCollected'); if(code==='local-run-cancelled')return t('runRecords.cancelledLocal'); if (te('caseResults.'+code)) return t('caseResults.'+code); if(code==='stress')return t('run.kindStress'); if(te(`stress.workbench.verdict.${code}`))return t(`stress.workbench.verdict.${code}`);if (code === 'expired') return t('onlineExecution.expiredArchive'); const key = `onlineExecution.states.${code}`; const reason = `onlineExecution.reasons.${code}`; const refusal = `startRejectionLabels.${code}`; return te(key) ? t(key) : te(reason) ? t(reason) : te(refusal) ? t(refusal) : te(`stressFinal.codes.${code}`)?t(`stressFinal.codes.${code}`):code; }
 function capacityReason(reason:string){const key=`stressPresentation.waiting.${reason.startsWith('stress.')?reason.slice(7):''}`;return te(key)?t(key):te(`stressFinal.codes.${reason}`)?t(`stressFinal.codes.${reason}`):reason;}
 function capacityValue(dimension:string,value:number){return dimension==='maxRps'?`${value} ${t('stressPresentation.rpsUnit')}`:dimension==='metricMemoryBytes'?`${Number((value/1048576).toFixed(2))} MiB`:`${value} ${dimension==='processes'?t('stressPresentation.processUnit'):dimension==='requestConcurrency'?t('stressPresentation.requestUnit'):dimension==='jobs'?t('stressPresentation.jobs'):'VU'}`;}
@@ -292,7 +301,7 @@ const recordedEnvironment = computed(() => {
       <component :is="reportOnly && stressReport && reportExpanded ? StressOverlay : 'div'"
         v-bind="reportOnly && stressReport && reportExpanded ? { title: t('stressProtection.report'), wide: true } : {}"
         @close="reportExpanded=false">
-      <div v-show="!reportOnly || reportExpanded" class="report-body">
+      <div ref="container" @click.capture="rememberFocus" v-show="!reportOnly || reportExpanded" class="report-body">
         <div class="exec-actions">
           <button v-if="stressReport" class="exec-button" data-testid="online-stress-baseline-pin" @click="pinBaseline">{{ t('stressPresentation.pin') }}</button>
           <button v-if="stressReport" class="exec-button" data-testid="online-stress-export" @click="exportStressHtml">{{ t('stressPresentation.export') }}</button>
@@ -313,7 +322,7 @@ const recordedEnvironment = computed(() => {
         <template v-if="output && output.kind !== 'stress-failure'">
           <section class="report-block">
             <ResponseViewer v-if="output.kind === 'debug'" :result="output.result" />
-            <WfResultDrawer v-else-if="output.kind === 'workflow'" :project-locator="projectLocator" @locate="emit('locate',$event)" :open="true" :result="output.result" :location="local || receipt?.location.kind === 'local' ? t('onlineExecution.local') : jobFacts?.agentName || receipt?.locationName || t('onlineExecution.agent')" embedded />
+            <WfResultDrawer :view-scope="position" v-else-if="output.kind === 'workflow'" :project-locator="projectLocator" @locate="emit('locate',$event)" :open="true" :result="output.result" :location="local || receipt?.location.kind === 'local' ? t('onlineExecution.local') : jobFacts?.agentName || receipt?.locationName || t('onlineExecution.agent')" embedded />
             <StressReportView v-else-if="output.kind === 'stress'" :report="output.result" :execution="stressSummary" />
             <template v-else>
               <CaseEvidencePanel v-for="(attachment, i) in output.result?.containerEvidence" :key="'container-' + i" :evidence="attachment" />
@@ -322,7 +331,8 @@ const recordedEnvironment = computed(() => {
               <p>{{ t('onlineExecution.requestTotals', { started: output.result.requestFacts?.requestStarted ?? '—', completed: output.result.requestFacts?.requestCompleted ?? '—', exchanges: output.result.requestFacts?.httpExchanges ?? '—' }) }}</p>
               <ul class="unit-list"><li v-for="(unit, index) in units!.invocations" :key="'invocation-' + index" class="unit-row" :data-tone="toneOf(unit.verdict)">{{ unit.workflowId }} · {{ label(unit.verdict) }} <span v-if="unit.error" class="unit-error">{{ unit.error }}</span></li>
                 <li v-for="(entry, index) in units!.diagnostics" :key="'diagnostic-' + index" class="unit-row" :data-tone="toneOf(entry.status)">{{ entry.entryId }} · {{ label(entry.status) }} <span v-if="entry.error" class="unit-error">{{ entry.error }}</span></li></ul>
-              <ul class="unit-list"><li v-for="(row, index) in output.result.cases" :key="index" class="unit-row" :data-tone="row.passed ? 'pass' : 'fail'">{{ row.apiName }} / {{ row.caseName }} · {{ label(row.passed ? 'passed' : 'failed') }} · <b class="num">{{ duration(row.durationMs) }} ms</b><span v-if="row.error" class="unit-error">{{ row.error }}</span><CaseEvidencePanel v-if="row.evidence" :evidence="row.evidence" :inspect="projectLocator ? inspectEvidence : undefined" @locate="emit('locate',$event)" /></li></ul>
+              <ul class="unit-list"><li v-for="(row, index) in output.result.cases" :key="index" class="unit-row" :data-tone="row.passed ? 'pass' : 'fail'">{{ row.apiName }} / {{ row.caseName }} · {{ label(row.passed ? 'passed' : 'failed') }} · <b class="num">{{ duration(row.durationMs) }} ms</b><span v-if="row.error" class="unit-error">{{ row.error }}</span><CaseEvidencePanel v-if="row.evidence" :evidence="row.evidence" :inspect="inspectEvidence" @locate="emit('locate',$event)" />
+                <button v-else disabled class="exec-button" :title="msg('notRecorded')">{{t('caseEvidence.locate')}} · {{msg("notRecorded")}}</button></li></ul>
             </template>
           </section>
           <section v-if="output.kind !== 'stress'" class="report-block">

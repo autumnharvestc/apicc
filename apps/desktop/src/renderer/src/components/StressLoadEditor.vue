@@ -488,7 +488,7 @@ function thresholdValue(key: keyof NonNullable<StressPlan["thresholds"]>) {
 
       <details class="lifecycle">
         <summary>{{ t('stress.workbench.lifecycle') }}</summary>
-        <section v-for="role in roles" :key="role" class="lifecycle-step">
+        <section v-for="role in roles" :key="role" tabindex="-1" :data-source="plan.lifecycle?.[role]?.workflowId" :data-usage="role" class="lifecycle-step">
               <label class="field"><span class="field-label">{{ local(role) }}</span><select :disabled="errors[role] || errors[role + '-map']" :value="plan.lifecycle?.[role]?.workflowId ?? ''" @change="lifecycle(role,($event.target as HTMLSelectElement).value)"><option value="">{{ t('stress.workbench.none') }}</option><option v-for="flow in workflows" :key="flow.id" :value="flow.id">{{ flow.name }}</option></select></label>
               <template v-if="plan.lifecycle?.[role]">
                 <div class="input-row input-head"><span>{{ t('stress.workbench.key') }}</span><span>{{ t('stress.workbench.value') }}</span><span></span></div>

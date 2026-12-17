@@ -203,7 +203,8 @@ async function notification(event: NotificationEvent, dest: "schedules"|"records
   const ctx = e.value.context, store = schedules.value;
   if (!ctx || event.workspaceId !== ctx.scope.workspaceId || (dest==="records" && (!event.jobId || !event.executionId))) return;
   const n=++store.navigationIntent;
-  store.returnTo={ context:ctx, position:pos, targetProjectId:event.projectId };
+  store.returnTo={ context:ctx, position:pos, targetProjectId:event.projectId,
+    destination:dest==="schedules" ? {scheduleId:event.scheduleId} : {jobId:event.jobId!,executionId:event.executionId!} };
   try {
     if (!await switchProject(ctx,event.projectId)) throw new Error(msg("unavailable"));
     if (n !== store.navigationIntent) return;
@@ -312,7 +313,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
         <span v-if="selectedRow.verdict" class="verdict" :data-verdict="selectedRow.verdict">{{ code(selectedRow.verdict) }}</span>
         <button class="record-back" @click="returnList">{{ msg("back") }}</button></header>
       <StressFleetStatus v-if="!hideDetail && selectedJob && pane==='records'" :execution="e" :job="selectedJob" />
-      <p v-if="hideDetail || !selected">{{ msg("pick") }}</p><OnlineExecutionPanel :project-locator="e.project && e.context && !e.projectAccessLost ? adapter.locator() : undefined" @locate="emit('locate',$event)" v-show="!hideDetail && (selected || e.error)" :execution="e" report-only :ai="ai" @collaboration="emit('collaboration',$event)" />
+      <p v-if="hideDetail || !selected">{{ msg("pick") }}</p><OnlineExecutionPanel :report-visible="active && pane==='records' && !hideDetail && !!selected" :project-locator="e.project && e.context && !e.projectAccessLost ? adapter.locator() : undefined" @locate="emit('locate',$event)" v-show="!hideDetail && (selected || e.error)" :execution="e" report-only :ai="ai" @collaboration="emit('collaboration',$event)" />
     </article></div>
     <OnlineSchedulesPanel v-if="pane==='schedules'" :execution="e" :schedules="schedules" :draft-dirty="dirty" @report="scheduleReport" />
     <OnlineNotificationsPanel v-if="pane==='notifications'" :schedules="schedules" @navigate="notification" />
