@@ -41,7 +41,7 @@ function workflowStatus(code: string) { return ['draft','published','enabled'].i
 const showChoices = ref(false);
 const suite = computed(() => props.testing.suite);
 const runState = computed(() => props.externalRun ? props.externalStatus?.state :
-  props.testing.running ? "running" : props.testing.result?.result.suite?.verdict);
+  (props.testing.currentSuiteRunning ?? props.testing.running) ? "running" : props.testing.result?.result.suite?.verdict);
 const runTone = computed(() => {
   const state = runState.value;
   if (!state || state === "unknown") return "idle";
@@ -132,9 +132,9 @@ function analyzeReport() {
         @click="emit('external-record', externalStatus.runId)">{{ t("projectWorkbench.viewRun") }}</button>
       <div class="asset-actions">
         <button class="run-suite primary" data-testid="suite-run" :disabled="!!externalRunIssue || testing.dirty || testing.running || !testing.current" @click="attempt(() => externalRun ? externalRun(allowDraft) : testing.run(runOverrides()))">
-          <LoadingOutlined v-if="testing.running" class="spin" /><PlayCircleOutlined v-else /> {{ t('testing.run') }}
+          <LoadingOutlined v-if="testing.currentSuiteRunning ?? testing.running" class="spin" /><PlayCircleOutlined v-else /> {{ t('testing.run') }}
         </button>
-        <button v-if="!externalRun && testing.running" class="cancel-run" data-testid="suite-cancel" :disabled="!testing.running" @click="attempt(() => testing.cancel())">{{ t('testing.cancel') }}</button>
+        <button v-if="!externalRun && (testing.currentSuiteRunning ?? testing.running)" class="cancel-run" data-testid="suite-cancel" :disabled="!testing.running" @click="attempt(() => testing.cancel(testing.suite?.id))">{{ t('testing.cancel') }}</button>
         <button class="save-asset" :class="{ dirty: testing.dirty }" data-testid="suite-save" :disabled="testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict" @click="attempt(() => testing.save())">{{ t('testAssets.saveSuite') }}</button>
         <ActionMenu test-id="suite-more" :label="t('requestWorkbench.more')" :items="[{key:'clear',label:t('testAssets.clear')},
           {key:'delete',label:t('testing.remove'),disabled:testing.readOnly || refreshingDisk || testing.creating || testing.running || !!testing.diskConflict,danger:true}]"
@@ -175,7 +175,7 @@ function analyzeReport() {
 
         <label>{{ t('testing.reporters') }}<select multiple :value="suite.reporters" :disabled="testing.readOnly" @change="field('reporters',Array.from(($event.target as HTMLSelectElement).selectedOptions).map(item=>item.value))"><option>html</option><option>json</option><option>junit</option></select></label>
 <label v-if="!externalRun" class="evidence-setting">{{ t('caseEvidence.collection') }}<select v-model="testing.evidenceMode" :disabled="testing.running || testing.transitioning"><option value="none">{{ t('caseEvidence.modeNone') }}</option><option value="failures">{{ t('caseEvidence.modeFailures') }}</option><option value="all">{{ t('caseEvidence.modeAll') }}</option></select></label>
-      <div class="run-toolbar"><label><input v-model="allowDraft" type="checkbox" :disabled="testing.running" />{{ t('testing.allowDraft') }}</label><button v-if="!externalRun || externalPreview" data-testid="suite-preview" :disabled="testing.dirty || testing.running || !testing.current" @click="attempt(preview)">{{ t('testing.preview') }}</button><button v-if="!externalRun && testing.running" data-testid="suite-cancel" :disabled="!testing.running" @click="attempt(() => testing.cancel())">{{ t('testing.cancel') }}</button></div>
+      <div class="run-toolbar"><label><input v-model="allowDraft" type="checkbox" :disabled="testing.running" />{{ t('testing.allowDraft') }}</label><button v-if="!externalRun || externalPreview" data-testid="suite-preview" :disabled="testing.dirty || testing.running || !testing.current" @click="attempt(preview)">{{ t('testing.preview') }}</button><button v-if="!externalRun && (testing.currentSuiteRunning ?? testing.running)" data-testid="suite-cancel" :disabled="!testing.running" @click="attempt(() => testing.cancel(testing.suite?.id))">{{ t('testing.cancel') }}</button></div>
         </details>
       </div>
       <p v-if="externalRunIssue" role="status">{{ externalRunIssue }}</p>

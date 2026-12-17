@@ -67,6 +67,7 @@ export interface RunnerOptions {
     parameters: Readonly<Record<string, string>>;
   }) => void | Promise<void>;
   /** Actual executeCase response and real row context for consumers that need legacy protocol observations. */
+  onCaseStart?: () => void;
   observeCaseExecution?: (execution: CaseExecutionResult, identity: {
     apiId: string;
     apiName: string;
@@ -184,6 +185,7 @@ export class CollectionRunner {
       pending = undefined;
     };
     const runOperations = (scope: "module" | "folder", phase: "pre" | "post", ops: readonly DeepReadonly<Operation>[]): void => {
+      if (this.deps.timeouts.signal?.aborted) return;
       const operationResolver = createResolver(envVars, collection.variables, project.variables);
       restorePersisted(operationResolver, persisted);
       for (const operation of ops) {
@@ -219,6 +221,7 @@ export class CollectionRunner {
       const applicable = selectEffectiveCases(asset.cases, chain, opts.caseSelection?.caseId).filter((tc) => opts.caseSelection?.scope === undefined || tc.scope === opts.caseSelection.scope);
       for (const tc of applicable) {
         if (state.stopped || this.deps.timeouts.signal?.aborted) return;
+        opts.onCaseStart?.();
         // 数据源读取/解析失败折进当用例 outcome，不中断整轮（与单用例隔离语义一致）。
         let rows: Array<Record<string, string> | undefined>;
         const locator = { collectionId: collection.id, folderIds: folders.map((folder) => folder.id), apiId: api.id, caseId: tc.id, scope: tc.scope };

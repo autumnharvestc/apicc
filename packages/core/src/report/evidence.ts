@@ -237,7 +237,10 @@ function enforceCaseBudget(safe: CaseOutcome, budget: EvidenceBudget): CaseOutco
   return safe;
 }
 function redactRunOutput(raw: RunResult, boundary: EvidenceOutputBoundary, budget: EvidenceBudget, attachments = true): RunResult {
-  return { collectionId: raw.collectionId, collectionName: boundary.redactText(raw.collectionName), envName: raw.envName === undefined ? undefined : boundary.redactText(raw.envName),
+  return { ...(raw.moduleStopped === true ? {moduleStopped:true as const, ...(raw.moduleScope ? {moduleScope:{
+      started:raw.moduleScope.started, total:raw.moduleScope.total,
+      rowsStarted:raw.moduleScope.rowsStarted, rowsPlanned:raw.moduleScope.rowsPlanned, requestsStarted:raw.moduleScope.requestsStarted,
+    }} : {})} : {}), collectionId: raw.collectionId, collectionName: boundary.redactText(raw.collectionName), envName: raw.envName === undefined ? undefined : boundary.redactText(raw.envName),
     workflowDetail: raw.workflowDetail && redactWorkflowOutput(raw.workflowDetail, boundary, budget, false),
     reportingMode: raw.reportingMode, workflowUnits: raw.workflowUnits?.map((unit) => ({ ...unit, error: unit.error === undefined ? undefined : boundary.redactText(unit.error) })),
     requestFacts: raw.requestFacts && { ...raw.requestFacts }, trace: attachments ? redactTraceOutput(raw.trace, boundary, budget) : undefined,

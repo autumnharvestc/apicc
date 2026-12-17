@@ -297,7 +297,7 @@ const recordedEnvironment = computed(() => {
     </section>
 
     <section v-if="(report || local) && !(report?.reasonCode === 'local-run-cancelled' && !output)" class="exec-section" data-testid="online-execution-report">
-      <header class="report-heading"><h4>{{ t(stressSelected ? "stressProtection.report" : output?.kind === "workflow" ? "wf.report.timeline" : "runRecords.caseResults") }}</h4><button v-if="reportOnly" class="exec-button exec-button-quiet" :aria-expanded="reportExpanded" data-testid="record-open-report" @click="reportExpanded = !reportExpanded">{{ t("runRecords.openReport") }}</button></header>
+      <header class="report-heading"><h4>{{ t(stressSelected ? "stressProtection.report" : output?.kind === "workflow" ? "wf.report.timeline" : "runRecords.caseResults") }}</h4><button v-if="reportOnly" class="exec-button exec-button-quiet" :aria-expanded="reportExpanded" data-testid="record-open-report" @click="reportExpanded = !reportExpanded">{{ t(reportExpanded ? "runImprovements.hideReport" : "runRecords.openReport") }}</button></header>
       <component :is="reportOnly && stressReport && reportExpanded ? StressOverlay : 'div'"
         v-bind="reportOnly && stressReport && reportExpanded ? { title: t('stressProtection.report'), wide: true } : {}"
         @close="reportExpanded=false">

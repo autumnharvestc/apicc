@@ -156,3 +156,21 @@ it.each(['not-a-time',null,123,'2026-11-23T19:04:10.913'])('keeps an unavailable
     expect(row.find('time').exists()).toBe(false);expect(row.text()).toContain('未记录');
   }finally{f.stop();}
 });
+
+it("loads older jobs with the server cursor and filters across pages without duplicates",async()=>{
+  const f=fixture(async input=>input.beforeJobId?[job("80")]:Array.from({length:20},(_,i)=>job(String(100-i))));
+  try{
+    await f.view.setProps({pane:"records"});await flushPromises();
+    f.execution.jobs=f.execution.jobs.map(row=>({...row}));
+    await flushPromises();
+    await f.view.get('[data-testid="records-more"]').trigger("click");await flushPromises();
+    expect(f.calls.some(input=>input.operation==="list" && input.beforeJobId==="81")).toBe(true);
+    expect(f.view.findAll("[data-record]")).toHaveLength(21);
+    await f.view.get('[data-testid="record-search"]').setValue("80");
+    expect(f.view.find('[data-record="5/80/81"]').exists()).toBe(true);
+    await f.view.get('[data-testid="record-search"]').setValue("never-present");
+    expect(f.view.findAll("[data-record]")).toHaveLength(0);
+    await f.view.get('[data-testid="record-search"]').setValue("");
+    expect(f.view.findAll("[data-record]")).toHaveLength(21);
+  }finally{f.stop();}
+});

@@ -85,7 +85,7 @@ export function projectReport(input: NormalizedArchiveInput, policy: ProjectionP
       const raw = RunReportInputWireSchema.parse(input.report.body) as RunResult;
       const safe = redactExecutionOutput(raw, boundary, limits);
       const logical = reportingUnits(raw).summary;
-      const verdict = raw.suite?.verdict ?? raw.workflow?.verdict ?? (logical.failed > 0 ? "failed" : "passed");
+      const verdict = raw.moduleStopped ? "aborted" : raw.suite?.verdict ?? raw.workflow?.verdict ?? (logical.failed > 0 ? "failed" : "passed");
       report = blank("run", raw.startedAt, raw.finishedAt, verdict);
       report.counts = [{ labelCode: "logical.units", total: logical.total, passed: logical.passed, failed: logical.failed, skipped: logical.skipped }, { labelCode: "case.rows", total: raw.total, passed: raw.passed, failed: raw.failed, skipped: raw.skipped ?? 0 }];
       // Do not invent request populations for old formats which did not collect them.

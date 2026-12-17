@@ -131,6 +131,32 @@ describe("sendDebug", () => {
     expect(result.archiveFile).toMatch(/^run-.+\.json$/);
     expect(JSON.parse(readFileSync(join(root.path,".apicc","runs",result.archiveFile! + ".scope"), "utf8")).scope).toEqual({workspaceId:IDS.workspace,groupId:IDS.groupOne,projectId:project.id});
   });
+  it("stops inside a multi-row case and reports rows and protocol starts separately", async () => {
+    const root = await makeTempRoot("apicc-launch-stop-"); roots.push(root);
+    const workspace = makeWorkspace(), project = projectOne(workspace), collection = project.collections[0]!;
+    collection.preOperations = [];
+    const direct = findApi(project, IDS.sharedApi)!;
+    collection.apis = [direct]; collection.folders = [];
+    direct.contract.request.baseUrl = baseUrl;
+    direct.contract.request.auth = {kind:"none"};
+    const datasetId = "10000000-0000-4000-8000-000000000099";
+    project.datasets = [{formatVersion:1,id:datasetId,name:"three rows",columns:["n"],rows:[{n:1},{n:2},{n:3}]}];
+    direct.cases = [{...direct.cases[0]!,scope:"base",dataDriver:{kind:"dataset",datasetId}}];
+    await persistWorkspace(root.path,workspace);
+    const session = createSession();
+    await session.open(root.path);
+    const stop = new AbortController(), before = serverHits;
+    const cancel = () => stop.abort();
+    server.once("request", cancel);
+    try {
+      const locator = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: project.id, collectionId: collection.id };
+      const result = await runCollection(session,{locator},undefined,undefined,undefined,stop.signal);
+      expect(serverHits-before).toBe(1);
+      expect(result.moduleScope).toEqual({started:1,total:1,rowsStarted:1,requestsStarted:1,rowsPlanned:3});
+      expect(JSON.parse(readFileSync(join(root.path,".apicc","runs",result.archiveFile!),"utf8")).moduleScope).toEqual(result.moduleScope);
+    } finally { server.off("request", cancel); }
+  });
+
   it("B1 desktop debug prepares selected project data and retains single row identity", async () => {
     const { session, locator, api } = await setup({ dataset: true });
     const result = await sendDebug(session, { locator, caseId: api.cases[0]!.id });

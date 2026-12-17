@@ -1,9 +1,10 @@
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { rmSync, mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { listRuns, readRun, readScopedRun, writeRunScope, readScopedStressRun, writeStressRunScope } from "../../src/main/runs.js";
 import { createIpcDeps } from "../../src/main/ipc.js";
+import { createDesktopDebugHistoryStore } from "../../src/main/debugHistory.js";
 import { createSession } from "../../src/main/session.js";
 import { createStressController } from "../../src/main/stress.js";
 import { IDS, uuid } from "./helpers/contract-assets.js";
@@ -127,10 +128,13 @@ describe("runs kind 判别", () => {
     const scope = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
     const value = { ...stressReport, projectId: IDS.projectOne }; writeFileSync(join(dir, "saved.json"), JSON.stringify(value));
     expect(() => readScopedStressRun(root, scope, "saved.json")).toThrow(/归属未证明/);
-    writeStressRunScope(root, "saved.json", scope);
+    const plan = {planId:"plan1",planName:"已保存计划",planRevision:"rev1"};
+    writeStressRunScope(root, "saved.json", scope, plan);
+    expect(listRuns(dir)[0]).toMatchObject(plan);
     expect(readScopedStressRun(root, scope, "saved.json")).toEqual(value);
     expect(() => readScopedStressRun(root, { ...scope, groupId: IDS.groupTwo }, "saved.json")).toThrow(/归属/);
     writeFileSync(join(dir, "saved.json"), JSON.stringify({ ...value, ok: 2 }));
+    expect(listRuns(dir)[0]?.kind === "stress" && "planName" in listRuns(dir)[0]!).toBe(false);
     expect(() => readScopedStressRun(root, scope, "saved.json")).toThrow(/归属/);
   });
   it("listRuns 判别 collection/stress 两行，形状不对的 JSON 跳过（不产 undefined 字段行）", () => {
@@ -281,4 +285,53 @@ it("binds archived report actions to exact bytes, workspace root and complete pr
   writeFileSync(join(dir,file),JSON.stringify({...run, passed:0}));
   expect(listRuns(dir)[0]?.archiveProject).toBeUndefined();
   expect(() => readScopedRun(root,scope,file,10000)).toThrow();
+});
+
+it("only the originating sender can stop a module and a zero-failure stop remains stopped in history", async () => {
+  const { deps, dir } = setup();
+  try {
+    const { collection } = await createRunFixture(deps, dir);
+    const owner = { sender:{} }, identity = { locator:collection.locator, invocationId:crypto.randomUUID() };
+    const job = deps.handle("run:collection", owner, identity);
+    const denied = deps.handle("run:collection-cancel", {sender:{}}, identity);
+    const stopped = deps.handle("run:collection-cancel", owner, identity);
+    const [report, foreign, accepted] = await Promise.all([job,denied,stopped]);
+    expect(foreign).toBe(false);
+    expect(accepted).toBe(true);
+    expect(report).toMatchObject({moduleStopped:true,total:0,failed:0});
+    expect(listRuns(join(dir,".apicc","runs")).find(r=>r.file===report.archiveFile)).toMatchObject({logicalVerdict:"aborted"});
+    expect(report.moduleScope).toMatchObject({started:0,rowsStarted:0,requestsStarted:0});
+    expect(await deps.handle("run:collection-cancel", owner, identity)).toBe(false);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+it("indexes only launch-origin case history with the original run id and honors removal and retention",async()=>{
+  const {dir,session}=setup();
+  const privateRoot=mkdtempSync(join(tmpdir(),"apicc-case-run-private-"));
+  try {
+    const history=createDesktopDebugHistoryStore({privateRoot});
+    const deps=createIpcDeps({session,pickDirectory:async()=>dir,saveFile:async()=>"",debugHistory:()=>history});
+    const {project,api}=await createRunFixture(deps,dir);
+    const query={root:session.root!,project:project.locator};
+    const {context,cases}=await deps.handle("testing:list",{},query);
+    const request={mode:"case" as const,locator:api.locator,case:{...api.locator,caseId:cases[0]!.caseId,scope:"base"}};
+    const event={sender:{}};
+    async function start(task:boolean) {
+      const {runId}=task ? await deps.handle("debug:start",event,request,context) : await deps.handle("debug:start",event,request);
+      return deps.handle("debug:wait",event,{runId,includeHistoryId:true});
+    }
+    await start(false);
+    expect(await deps.handle("runs:cases",event,query)).toHaveLength(0);
+    const task=await start(true);
+    expect(task.historyId).toBeTruthy();
+    expect(await deps.handle("runs:cases",event,query)).toMatchObject([{historyId:task.historyId,runId:task.runId}]);
+    expect(await deps.handle("runs:cases",event,{...query,root:privateRoot})).toHaveLength(0);
+    await history.delete(task.historyId!);
+    await history.updatePreferences({enabled:false,maxRecords:5,retentionDays:1});
+    expect((await start(true)).historyId).toBeUndefined();
+    expect(await deps.handle("runs:cases",event,query)).toHaveLength(0);
+  } finally {
+    rmSync(privateRoot,{recursive:true,force:true});
+    rmSync(dir,{recursive:true,force:true});
+  }
 });

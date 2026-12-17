@@ -89,6 +89,7 @@ it("keeps online selection read-only, preserves the exact dispatched case and on
   const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
   const asset = project.collections[0]!.apis[0]!;
   const linuxId = "00000000-0000-4000-8000-000000000055";
+  asset.contract.request.path = " https://tester:synthetic@private.example/users?key=hidden";
   project.environments = [{id:linuxId,name:"Linux",variables:{},baseUrls:{}}];
   asset.cases = ["First", "Second"].map((name, index) => ({id:"case-"+index,name,scope:"base",parameters:{},assertions:[],preOperations:[],postOperations:[]}));
   project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: "00000000-0000-4000-8000-000000000091", name: "Enabled", status: "enabled", nodes: [{id:"noop",kind:"noop"}], edges: [] }];
@@ -104,6 +105,9 @@ it("keeps online selection read-only, preserves the exact dispatched case and on
     const kind = panel.get('[data-testid="launch-kind"]');
     expect(kind.findAll("option").map(item => item.attributes("value"))).toEqual(["case","suite","workflow","stress"]);
     const search = panel.get<HTMLInputElement>('[data-testid="launch-search"]');
+    expect(panel.get(".case-api").text()).not.toContain("synthetic@private");
+    await search.setValue("/users");
+    expect.soft(panel.findAll('[data-testid="launch-target"]')).toHaveLength(2);
     await search.setValue("Second");
     const filtered = panel.get('[data-testid="launch-target"]'); await filtered.setValue(true); await flushPromises();
     expect(panel.get(".launch-preview h3").text()).toBe("Second");
@@ -115,6 +119,14 @@ it("keeps online selection read-only, preserves the exact dispatched case and on
     await search.setValue("");
     const pick = panel.findAll('[data-testid="launch-target"]')[1]!;
     await pick.setValue(true); await flushPromises();
+    await search.setValue("First");
+    const submit = panel.get('[data-testid="run-btn"]');
+    expect(submit.attributes("disabled")).toBeDefined();
+    await submit.trigger('click');
+    expect(requests).toHaveLength(0);
+    await panel.get('[data-testid="reveal-selected"]').trigger('click');
+    expect(search.element.value).toBe("");
+    expect(panel.get<HTMLInputElement>('input:checked').element.value).toBe(pick.attributes('value'));
     expect(adapter.editor.locator).toBeNull(); expect(requests).toHaveLength(0);
     await panel.setProps({readOnly:true}); expect(panel.get('[data-testid="run-btn"]').attributes("disabled")).toBeDefined();
     await panel.setProps({readOnly:false});
@@ -127,13 +139,14 @@ it("keeps online selection read-only, preserves the exact dispatched case and on
     await panel.findAll('[data-testid="launch-target"]')[0]!.setValue(true); settle(); await flushPromises();
     expect(panel.text()).not.toContain("查看本次运行");
     expect(panel.text()).not.toContain("submission-uncertain");
-    await pick.setValue(true); await button.trigger("click"); await flushPromises();
+    await panel.findAll('[data-testid="launch-target"]')[1]!.setValue(true); await button.trigger("click"); await flushPromises();
     expect(panel.text()).toContain("已选中原提交");
     expect(requests).toHaveLength(1);
     await panel.findAll("button").find(item => item.text() === "查看本次运行")!.trigger("click");
     expect(panel.emitted("records")?.at(-1)).toEqual([requests[0]!.runId]);
     await kind.setValue("stress"); await flushPromises();
     await panel.get('[data-testid="launch-target"]').setValue(true); await flushPromises();
+    expect(panel.get(".plan-scope").text()).toContain("Enabled");
     expect(button.attributes("disabled")).toBeDefined();
     const origins = panel.get(".stress-launch input:not([type=number])");
     await origins.setValue("http://127.0.0.1:8123"); await panel.get('[data-testid="launch-stress-confirm"]').trigger("click");
@@ -152,7 +165,10 @@ it("keeps online selection read-only, preserves the exact dispatched case and on
     execution.environmentId = linuxId; await flushPromises();
     expect(panel.text()).not.toContain("查看本次运行"); expect(panel.text()).not.toContain("运行已结束"); expect(requests).toHaveLength(2);
     await button.trigger("click");
-    execution.selectLocation({kind:"agent",agentId:"11"}); finishWorkflow!(); await flushPromises();
+    execution.selectLocation({kind:"agent",agentId:"11"}); await flushPromises();
+    expect(panel.get('[data-testid="active-run"]').text()).toContain("Enabled");
+    expect(panel.get('[data-testid="launch-cancel"]').attributes("disabled")).toBeUndefined();
+    finishWorkflow!(); await flushPromises();
     expect(panel.text()).not.toContain("查看本次运行"); expect(panel.text()).not.toContain("运行已结束"); expect(requests).toHaveLength(3);
     expect(execution.submissions[0]).toMatchObject({environmentId:linuxId,location:{kind:"local"},runId:requests[2]!.runId});
   } finally { settle(); finishWorkflow?.(); adapter.stop(); execution.setVisible(false); }

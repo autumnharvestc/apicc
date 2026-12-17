@@ -277,6 +277,14 @@ describe("current project testing center", () => {
     expect(table.get('tbody tr').findAll('td')[1]!.text()).toBe(String(store.preview!.entries[0]!.plannedExecutions));
     i18n.global.locale.value = 'zh-CN'; await flushPromises(); expect(table.text()).toContain('用例');
   });
+  it("does not offer either cancellation control when a different suite is running", async () => {
+    const { store, i18n } = await testingCenter(); await store.newSuite("B"); await store.save();
+    store.running=true; store.runningSuiteId="A";
+    const panel=mount(SuitePanel,{props:{testing:store},global:{plugins:[i18n]}});
+    try { expect(panel.findAll('[data-testid="suite-cancel"]')).toHaveLength(0); }
+    finally { panel.unmount(); store.running=false; store.runningSuiteId=""; }
+  });
+
   it("P3c preserves the external suite run boundary and forwards the draft choice", async () => {
     const { store, i18n } = await testingCenter(); await store.newSuite('external'); await store.save();
     const externalRun = vi.fn(async () => {}), localRun = vi.spyOn(store, 'run');

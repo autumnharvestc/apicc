@@ -222,7 +222,12 @@ export interface EnvCreateInput {
 export interface ResponseSnapshot { status: number; headers: Record<string, string>; bodyText: string; timeMs: number }
 export interface DebugOutput { run: RunResult; outcome: CaseOutcome; response?: ResponseSnapshot }
 /** run:collection 入参：envName 按环境名引用（与 DebugInput 同语义，规格 §6）。 */
+export interface CaseRunRecord {
+  runId?:string; historyUncertain?:true; counts?:{passed:number;failed:number};
+  historyId:string; createdAt:string; apiName?:string; caseName?:string; result:"passed"|"failed"|"aborted";
+}
 export interface RunCollectionInput {
+  invocationId?: string;
   locator: CollectionLocator;
   envName?: string | null;
   preview?: { root: string; revision: string; environmentId?: string };
@@ -238,7 +243,7 @@ export interface RunSummaryDTO { archiveProject?: ProjectLocator; archiveDigest?
  * runs:list 行摘要（压测，M2-D3 任务 1）：startedAt 为 report.startedAt（epoch ms）格式化的
  * ISO 字符串，与集合行的 startedAt 同口径排序。
  */
-export interface StressRunSummaryDTO { archiveProject?: ProjectLocator; archiveDigest?: string; kind: "stress"; projectId?: string; file: string; startedAt: string; totalRequests: number; ok: number; failed: number; rps: number | null;
+export interface StressRunSummaryDTO { planId?: string; planName?: string; planRevision?: string; archiveProject?: ProjectLocator; archiveDigest?: string; kind: "stress"; projectId?: string; file: string; startedAt: string; totalRequests: number; ok: number; failed: number; rps: number | null;
   formatVersion?: 2; trial?: true; targetLabel?: string; verdict?: import("@apicc/core").StressReportV2["verdict"]["status"]; target?: import("@apicc/core").StressTarget; completeness?: import("@apicc/core").StressCompleteness; rpsMetric?: import("@apicc/core").StressNumericMetric }
 export type RunSummary = RunSummaryDTO | StressRunSummaryDTO;
 
@@ -255,7 +260,7 @@ export interface LegacyStressRunInput {
   /** Explicit, canonical origins approved only for this run. */
   confirmedTargetOrigins?: string[];
 }
-export interface StressPlanRunInput { trial?: true; previewRevision?: string; kind: "plan"; root: string; invocationId: string; projectLocator: ProjectLocator; plan: import("@apicc/core").StressPlan; confirmedTargetOrigins?: string[] }
+export interface StressPlanRunInput { savedPlanId?: string; savedPlanVersion?:number; trial?: true; previewRevision?: string; kind: "plan"; root: string; invocationId: string; projectLocator: ProjectLocator; plan: import("@apicc/core").StressPlan; confirmedTargetOrigins?: string[] }
 export type StressRunInput = LegacyStressRunInput | StressPlanRunInput;
 // A client-provided snapshot can only be compiled by the read-only check. It is never a run locator.
 export const StressCheckScopeSchema = z.union([ProjectLocatorSchema,
@@ -347,7 +352,7 @@ export type DesktopStressReport = Omit<StressReport, "failures" | "scriptLatency
 export interface StressReportDTO { kind: "stress"; report: DesktopStressReport | import("@apicc/core").StressReportV2 }
 export const StressReportFileSchema = z.string().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/);
 export const StressReportDTOSchema = z.object({ kind: z.literal('stress'), report: z.union([StressReportV2Schema, StressReportSchema]) }).strict();
-export const StressRunSummaryDTOSchema = z.object({ kind: z.literal('stress'), projectId: z.string().optional(), file: StressReportFileSchema,
+export const StressRunSummaryDTOSchema = z.object({ planId:z.string().optional(), planName:z.string().optional(), planRevision:z.string().optional(), kind: z.literal('stress'), projectId: z.string().optional(), file: StressReportFileSchema,
   startedAt: z.string().datetime(), totalRequests: z.number().int().nonnegative(), ok: z.number().int().nonnegative(), failed: z.number().int().nonnegative(), rps: z.number().finite().nonnegative().nullable(),
   formatVersion: z.literal(2).optional(), trial: z.literal(true).optional(), targetLabel: z.string().optional(), verdict: StressReportV2Schema.shape.verdict.shape.status.optional(), target: StressReportV2Schema.shape.target.optional(),
   completeness: StressReportV2Schema.shape.completeness.optional(), rpsMetric: StressReportV2Schema.shape.rps.optional() }).strict();
@@ -469,7 +474,7 @@ export interface ApiccApi extends TestingApi {
   assetReferences(locator: ProjectLocator, assetId: string): Promise<import("@apicc/core").AssetDiagnostic[]>;
   debugSend(input: DebugInput): Promise<DebugOutput>;
   debugStart(input: DebugStartInput, context?: import("./testing.js").TestingContext): Promise<DebugStartResult>;
-  debugWait(input: DebugRunIdInput & { includeHistoryId?: true }): Promise<DebugResult & { historyId?: string }>;
+  debugWait(input: DebugRunIdInput & { includeHistoryId?: true }): Promise<DebugResult & { historyId?: string; historyUncertain?:true }>;
   debugCancel(input: DebugRunIdInput): Promise<DebugCancelResult>;
   debugCookiesList(input: DebugCookieInput): Promise<DebugCookieSummary[]>;
   debugCookiesClear(input: DebugCookieInput): Promise<void>;
@@ -483,8 +488,10 @@ export interface ApiccApi extends TestingApi {
   debugHistoryPreferencesUpdate(preferences: DebugHistoryPreferences): Promise<DebugHistoryPreferences>;
   debugHistoryRestore(input: DebugHistoryRestoreInput): Promise<DebugHistoryRestoreResult>;
   debugHistoryReplay(input: DebugHistoryReplayInput): Promise<DebugHistoryReplayResult>;
+  cancelCollection(input: { locator: CollectionLocator; invocationId: string }): Promise<boolean>;
   runCollection(input: RunCollectionInput): Promise<RunResult & { archiveFile?: string }>;
   previewCollection(input: import("./collection-launch.js").CollectionLaunchInput): Promise<import("./collection-launch.js").CollectionLaunchPreview>;
+  caseRunsList(input:{root:string;project:ProjectLocator}):Promise<CaseRunRecord[]>;
   runsList(): Promise<Array<RunSummaryDTO | StressRunSummaryDTO>>;
   runsGet(file: string, proof?: ArchiveReadProof): Promise<RunResult | StressReportDTO | null>;
   /** stress:run（M2-D3 任务 1）：main 进程执行压测，返回最终报告 + 落盘文件名；单活动约束（「已有压测进行中」）。 */

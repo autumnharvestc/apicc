@@ -69,7 +69,7 @@ export function debugTargetFacts(invocation: DebugInvocation, scope: FullOnlineJ
   const api = container?.apis.find(item => item.contract.id === locator.apiId);
   const outcome = output?.kind === "debug" ? output.result.outcomes.find(item => item.identityAvailable !== false && item.apiId === locator.apiId && (invocation.mode !== "case" || item.caseId === invocation.case.caseId)) : undefined;
   return invocation.mode === "case"
-    ? { id: invocation.case.caseId, name: outcome?.caseName || api?.cases.find(item => item.id === invocation.case.caseId && item.scope === invocation.case.scope)?.name }
+    ? { id: invocation.case.caseId, name: [outcome?.apiName || api?.contract.metadata.name, outcome?.caseName || api?.cases.find(item => item.id === invocation.case.caseId && item.scope === invocation.case.scope)?.name].filter(Boolean).join(" / ") || undefined }
     : { id: locator.apiId, name: outcome?.apiName || api?.contract.metadata.name };
 }
 

@@ -15,6 +15,7 @@ export function useRunStore(api: ApiccApi) {
   let activeEvidence: EvidenceExecution | null = null;
   type SavedCaseAttempt = { root: string; invocation: Extract<DebugInvocation, { mode: "case" }>; runId?: string; cancelled: boolean };
   let activeCase: SavedCaseAttempt | null = null;
+  let activeModule: {root:string; locator:CollectionLocator; invocationId:string} | undefined;
   let collectionInFlight = false;
   let cleanup: Promise<void> = Promise.resolve();
   const stopEvidence = () => {
@@ -52,7 +53,11 @@ export function useRunStore(api: ApiccApi) {
         this.running = activeEvidence !== null || collectionInFlight;
         return stopped;
       },
-      async runCollection(root: string, locator: CollectionLocator, envName?: string, preview?: RunCollectionInput["preview"]) {
+      async cancelCollection(root: string, invocationId: string) {
+        if (!activeModule || activeModule.root !== root || activeModule.invocationId !== invocationId) return false;
+        return api.cancelCollection({locator:activeModule.locator,invocationId});
+      },
+      async runCollection(root: string, locator: CollectionLocator, envName?: string, preview?: RunCollectionInput["preview"], invocationId?: string) {
         if (this.running || activeEvidence || collectionInFlight) return;
         const target = copyLocator(locator);
         this.setTarget(root, target);
@@ -61,13 +66,15 @@ export function useRunStore(api: ApiccApi) {
         this.running = true;
         try {
           await cleanup; if (generation !== this.generation) return;
-          const result = await api.runCollection({ locator: target, envName, ...(preview ? { preview } : {}) });
+          if (invocationId) activeModule = {root,locator:target,invocationId};
+          const result = await api.runCollection({ locator: target, ...(invocationId ? {invocationId} : {}), envName, ...(preview ? { preview } : {}) });
           if (generation === this.generation) {
             this.result = result;
             this.resultEnvironmentId = preview ? preview.environmentId ?? null : result.executionIdentity?.environmentId;
           }
           return result;
         } finally {
+          activeModule = undefined;
           collectionInFlight = false;
           this.running = activeEvidence !== null;
         }
@@ -115,6 +122,7 @@ export function useRunStore(api: ApiccApi) {
         else { this.result = run; this.resultEnvironmentId = run.executionIdentity?.environmentId; }
         return run;
       },
+      readCaseRuns(root:string, project:ProjectLocator) { return api.caseRunsList?.({root, project:{...project}}) ?? Promise.resolve([]); },
       readArchiveList() { return api.runsList(); },
       readArchive(file: string, proof?: ArchiveReadProof) { return proof ? api.runsGet(file, proof) : api.runsGet(file); },
       compareArchivedStress(project: ProjectLocator, baseFile: string, candidateFile: string) { return api.stressCompare(project, { baseFile, candidateFile }); },

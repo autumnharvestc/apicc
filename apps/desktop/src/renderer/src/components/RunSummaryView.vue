@@ -1,16 +1,19 @@
 <script setup lang="ts">
+import ModuleStopSummary from "./ModuleStopSummary.vue";
 import { computed, nextTick, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { RunResult } from '@apicc/core';
 import { reportingUnits } from '@apicc/core/report/units';
 import { useRecordMessages } from '../execution/recordMessages.js';
 
-const props = defineProps<{ result: RunResult }>();
+const props = defineProps<{ result: RunResult; embedded?:boolean }>();
 const emit = defineEmits<{ locate: [index: number] }>();
 const { t, te } = useI18n();
 const msg = useRecordMessages();
 const root = ref<HTMLElement>();
 const units = computed(() => reportingUnits(props.result).summary);
+const stopped = computed(() => props.result.moduleStopped
+  ? props.result.cases.filter(row => !row.passed && !row.skipped && row.failureKind === "aborted").length : 0);
 const counts = (value: { total: number; passed: number; failed: number; skipped?: number }) => t('run.summary', { ...value, skipped: value.skipped ?? 0 });
 function label(code?: string, group = 'executionLabels') {
   if (!code) return '—';
@@ -48,7 +51,7 @@ const failures = computed<Failure[]>(() => {
       reason: entry.error || (entry.skipReason ? label(entry.skipReason) : t('response.failed')) });
   });
   result.cases.forEach((row, index) => {
-    if (row.passed || row.skipped) return;
+    if (row.passed || row.skipped || (result.moduleStopped && row.failureKind === "aborted")) return;
     const assertion = row.assertions?.find(item => !item.pass)?.message;
     out.push({ key: 'c' + index, scope: 'case', index, title: `${row.apiName} / ${row.caseName}`, kind: t('run.case'),
       reason: row.error || assertion || (row.failureKind ? label(row.failureKind) : t('response.failed')) });
@@ -73,33 +76,21 @@ function locate(item: Failure) {
 
 <template>
   <div ref="root" class="run-overview">
-    <header class="overview-heading">
-      <h3>{{ t('reportPresentation.overview') }}</h3>
+    <header v-if="!embedded" class="overview-heading">
+      <h3>{{ t('reportPresentation.overview') }}</h3><span class="metric metric-inline"><span class="metric-value">{{ durationText }}</span><span class="metric-label">{{ t('run.duration') }}</span></span>
       <span v-if="result.reportingMode" class="mode">{{ label(result.reportingMode) }}</span>
     </header>
+    <ModuleStopSummary v-if="!embedded && result.moduleScope" :scope="result.moduleScope" />
     <div class="population-cards">
       <section class="population-card" data-testid="run-logical-summary">
-        <header class="population-head"><h4>{{ t('reportPresentation.logical') }}</h4></header>
-        <div class="metric-row">
-          <div class="metric"><span class="metric-value">{{ units.total }}</span><span class="metric-label">{{ t('collaboration.total') }}</span></div>
-          <div class="metric pass"><span class="metric-value">{{ units.passed }}</span><span class="metric-label">{{ t('response.passed') }}</span></div>
-          <div class="metric fail" :class="{ zero: !units.failed }"><span class="metric-value">{{ units.failed }}</span><span class="metric-label">{{ t('response.failed') }}</span></div>
-          <div class="metric"><span class="metric-value">{{ units.skipped ?? 0 }}</span><span class="metric-label">{{ t('wf.nodeState.skipped') }}</span></div>
-        </div>
-        <p class="population-line">{{ counts(units) }}</p>
+        <header class="population-head"><h4>{{ t(result.moduleStopped ? 'runImprovements.rowResults' : 'reportPresentation.logical') }}</h4></header>
+        <p class="population-line">{{ counts({...units, failed: Math.max(0, units.failed - stopped)}) }}<template v-if="stopped"> · {{ t("runImprovements.stoppedRows",{n:stopped}) }}</template></p>
         <span class="muted">{{ t('reportPresentation.diagnostics', { count: units.entryDiagnostics }) }}</span>
       </section>
-      <section class="population-card" data-testid="run-raw-summary">
+      <section v-if="result.suite || result.workflow || result.reportingMode || result.total!==units.total || result.failed!==units.failed || result.passed!==units.passed" class="population-card" data-testid="run-raw-summary">
         <header class="population-head">
           <h4>{{ t('reportPresentation.raw') }}</h4>
-          <span class="metric metric-inline"><span class="metric-value">{{ durationText }}</span><span class="metric-label">{{ t('run.duration') }}</span></span>
         </header>
-        <div class="metric-row">
-          <div class="metric"><span class="metric-value">{{ result.total }}</span><span class="metric-label">{{ t('collaboration.total') }}</span></div>
-          <div class="metric pass"><span class="metric-value">{{ result.passed }}</span><span class="metric-label">{{ t('response.passed') }}</span></div>
-          <div class="metric fail" :class="{ zero: !result.failed }"><span class="metric-value">{{ result.failed }}</span><span class="metric-label">{{ t('response.failed') }}</span></div>
-          <div class="metric"><span class="metric-value">{{ result.skipped ?? 0 }}</span><span class="metric-label">{{ t('wf.nodeState.skipped') }}</span></div>
-        </div>
         <p class="population-line">{{ counts(result) }}</p>
         <span class="muted">{{ t('reportPresentation.populationHint') }}</span>
       </section>

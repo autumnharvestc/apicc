@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import RunElapsed from "../RunElapsed.vue";
+import { debugVerdict } from "../../execution/debugVerdict.js";
+import PlanScope from "../PlanScope.vue";
+import WorkflowScope from "../WorkflowScope.vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { planEdits } from "../../stores/onlinePlanDrafts.js";
@@ -15,6 +19,7 @@ import { onlineSessionErrorKey } from "../../i18n/index.js";
 import { launchError, useLaunchMessages } from "../../execution/launchMessages.js";
 import OnlineStressPreview from "./OnlineStressPreview.vue";
 import { previewOnlineSuite, runOnlineCase, runOnlineStress, runOnlineSuite, runOnlineWorkflow, type LaunchKind } from "../../execution/launch.js";
+import { caseRoute, caseDataRows } from "../../../../shared/testing.js";
 import RunLaunchForm from "../RunLaunchForm.vue";
 import RunWorkflowInputs from "../RunWorkflowInputs.vue";
 
@@ -52,8 +57,11 @@ const assets = computed(() => {
 const cases = computed(() => assets.value.flatMap(({ locator, asset, modulePath }) => asset.cases.map(testCase => ({
   id: JSON.stringify([locator, testCase.id, testCase.scope]), label: testCase.name,
   detail: [asset.contract.metadata.name, testCase.scope === "base" ? undefined : testCase.scope].filter(Boolean).join(" · "),
-  locator, asset, testCase, modulePath,
+  locator, asset, testCase, modulePath, dataRows: caseDataRows(project.value!,testCase), caseId:testCase.id, scope:testCase.scope,
+  route: { moduleId: locator.collectionId, apiId: locator.apiId, apiName: asset.contract.metadata.name, variant: testCase.scope,
+    ...caseRoute(testCase.requestOverride ?? asset.contract.request) },
 }))));
+const form = ref<InstanceType<typeof RunLaunchForm>>();
 const choices = computed(() => {
   if (kind.value === "case") return cases.value;
   if (kind.value === "suite") return (project.value?.suites ?? []).map(item => ({ id: item.id, label: item.name }));
@@ -64,6 +72,10 @@ const testCase = computed(() => kind.value === "case" ? cases.value.find(item =>
 const suite = computed(() => kind.value === "suite" ? project.value?.suites?.find(item => item.id === selected.value) : undefined);
 const workflow = computed(() => kind.value === "workflow" ? project.value?.workflows.find(item => item.id === selected.value) : undefined);
 const plan = computed(() => kind.value === "stress" ? project.value?.stressPlans?.find(item => item.id === selected.value)?.plan : undefined);
+function planChain(id:string) {
+  try {return project.value ? resolveExecutionEnvironment(project.value,id,environmentId.value).chain : [];}
+  catch {return [];}
+}
 const suiteEnvironment = computed(() => props.execution.environmentId ?? suite.value?.environmentId);
 const environmentId = computed(() => plan.value?.environmentId ?? suiteEnvironment.value);
 const environment = computed(() => project.value?.environments.find(item => item.id === environmentId.value));
@@ -77,7 +89,16 @@ const suitePreview = computed(() => {
   const value = project.value;
   try {
     const resolved = previewOnlineSuite(value, assets.value.map(item => item.asset), version.value!, suite.value.id, allowDraft.value, props.execution.environmentId);
-    return { count: resolved.entries.length, error: "" };
+    const drivers=resolved.entries.flatMap(row=>row.cases).flatMap(({locator})=>{
+      const chosen=cases.value.find(c=>c.locator.collectionId===locator.collectionId && c.locator.apiId===locator.apiId && c.caseId===locator.caseId && c.scope===locator.scope);
+      return chosen?.testCase.dataDriver ? [chosen.testCase.dataDriver] : [];
+    });
+    // Without a prepared snapshot only fixed single-case entries have a known bound.
+    const fixed = resolved.entries.every(row=>row.kind==="case");
+    const rows = resolved.datasetId ? dataset.value?.rows.length : undefined;
+    const planned = !fixed ? undefined : rows ? resolved.entries.length * rows
+      : !resolved.datasetId && !drivers.length ? resolved.entries.length : undefined;
+    return { count: resolved.entries.length, drivers:drivers.length, planned, error: "" };
   } catch (error) { return { count: null, error: launchError(error, label) }; }
 });
 const saveRequired = computed(() => {
@@ -125,6 +146,7 @@ const blocked = computed(() => {
   return "";
 });
 const reason = computed(() => blocked.value || (plan.value && !stressPreview.value?.confirmed ? t("onlineStress.confirmationRequired") : ""));
+watch(() => form.value?.selectionVisible, visible => { if (!visible) stressPreview.value?.reset(); });
 watch(scopeKey, () => { launched.value = ""; busy.value = false; notice.value = ""; }, { flush: "sync" });
 watch([scopeKey, kind, selected], () => { props.execution.invalidateStressConfirmation(); inputs.value = undefined; validInputs.value = false; allowDraft.value = false; }, { immediate: true, flush: "sync" });
 watch([scopeKey, kind, selected, () => props.execution.environmentId, environmentId, () => props.execution.location.kind,
@@ -148,7 +170,7 @@ function failure(error: unknown) {
 }
 async function start() {
   const e = props.execution;
-  if (busy.value || e.running || reason.value || !selected.value || (workflow.value && !validInputs.value)) return;
+  if (!form.value?.selectionVisible || busy.value || e.running || reason.value || !selected.value || (workflow.value && !validInputs.value)) return;
   const scope = scopeKey.value, location = e.location.kind;
   const sameProject = () => mounted && scope === scopeKey.value;
   const epoch = selectionEpoch;
@@ -170,12 +192,21 @@ async function start() {
     const reused = !!submittedId && !e.running;
     if (submittedId && stillSelected()) launched.value = submittedId;
     await pending;
-    if (stillSelected()) notice.value = reused ? label("prior-submission") : location === "agent" ? label("accepted") : label("finished");
+    if (stillSelected()) notice.value = reused ? label("prior-submission") : location === "agent" ? label("accepted") : localConclusion(submittedId);
   } catch (error) {
     if (stillSelected()) {
       notice.value = /version_conflict/.test(String(error)) ? label("preview-changed") : failure(error);
     }
   } finally { if (sameProject()) busy.value = false; }
+}
+const active = computed(()=>props.execution.submissions.find(run=>run.runId===props.execution.activeLocalRunId && run.pending));
+function localConclusion(id:string) {
+  const out=props.execution.submissions.find(run=>run.runId===id)?.result?.output;
+  const verdict = !out ? undefined : out.kind==="debug" ? debugVerdict(out.result) : out.kind==="suite" ? out.result.suite?.verdict :
+    out.kind==="workflow" ? out.result.verdict : out.kind==="stress" ? out.result.verdict.status : "failed";
+  const suffix = verdict==="aborted" ? "cancelled" :
+    verdict==="passed" || verdict==="failed" || verdict==="incomplete" || verdict==="skipped" ? verdict : "";
+  return label("finished") + (suffix ? " · "+t("runImprovements."+suffix) : "");
 }
 async function cancel() {
   const epoch = selectionEpoch;
@@ -185,27 +216,36 @@ async function cancel() {
 </script>
 
 <template>
-  <RunLaunchForm v-model:search="position.launchSearch" v-model:kind="kind" v-model:selected="selected" :kinds="kinds" :choices="choices" :reason="blocked"
-    :notice="notice" :busy="busy || execution.running" :disabled="!!reason || !!workflow && !validInputs" @launch="start">
+  <div v-if="active" class="active-launch" role="status" data-testid="active-run">
+    <strong>{{ active.targetName || label('local') }} · {{ label("local") }}</strong>
+    {{ t(active.stopRequested ? "runImprovements.stopping" : "runImprovements.active") }}
+    <RunElapsed :start="active.submittedAt" />
+    <button class="btn-secondary" @click="emit('records',active.runId)">{{ label("inspect") }}</button>
+    <button data-testid="launch-cancel" type="button" class="btn-secondary" :disabled="active.stopRequested" @click="cancel">{{ label("cancel") }}</button>
+  </div>
+  <RunLaunchForm ref="form" :choice="testCase" v-model:search="position.launchSearch" v-model:kind="kind" v-model:selected="selected" :kinds="kinds" :choices="choices" :reason="blocked"
+    :notice="notice" :busy="!!launched && (busy || execution.running)" :disabled="busy || execution.running || !!reason || !!workflow && !validInputs" @launch="start">
     <dl class="launch-facts">
-      <template v-if="testCase"><dt>{{ label("api") }}</dt><dd>{{ testCase.asset.contract.metadata.name }}</dd><dt>{{ t("run.case") }}</dt><dd>{{ testCase.testCase.name }}</dd></template>
-      <template v-else><dt>{{ label("scope") }}</dt><dd v-if="suite">{{ suitePreview?.count == null ? label("suite") : label("entries", { count: suitePreview.count }) }}</dd>
-      <dd v-else-if="workflow">{{ label("nodes", { count: workflow.nodes.length }) }}</dd>
+      <template v-if="testCase"><dt>{{ label("api") }}</dt><dd>{{ testCase.asset.contract.metadata.name }}</dd><dt>{{ t("run.case") }}</dt><dd>{{ testCase.testCase.name }}</dd>
+        <template v-if="testCase.dataRows"><dt>{{ label("data") }}</dt><dd>{{ testCase.dataRows === "file" ? label('dataDriven') : t("runImprovements.rows",{n:testCase.dataRows}) }}</dd></template>
+      </template>
+      <template v-else><dt>{{ label("scope") }}</dt><dd v-if="suite">{{ suitePreview?.count == null ? label("suite") : label("entries", { count: suitePreview.count }) }}<small v-if="suitePreview?.planned != null"> · {{ t('runImprovements.suiteSize',{n:suitePreview.planned}) }}</small></dd>
+      <dd v-else-if="workflow">{{ label("nodes", { count: workflow.nodes.length }) }}<WorkflowScope :workflow="workflow" :workflows="project?.workflows" /></dd>
       <dd v-else>{{ label(kind) }}</dd></template>
       <dt>{{ label("environment") }}</dt><dd>{{ environment?.name ?? (environmentId ? label("environment-unavailable") : t("onlineExecution.baseEnvironment")) }}<small v-if="environment && (plan?.environmentId || (suite?.environmentId && !execution.environmentId))"> · {{ label("planEnvironment") }}</small></dd>
       <dt>{{ label("location") }}</dt><dd>{{ execution.location.kind === "local" ? label("local") : agent?.name ?? label("agent-offline") }}</dd>
-      <template v-if="suite"><dt>{{ label("data") }}</dt><dd>{{ dataset?.name ?? label("noData") }}</dd></template>
+      <template v-if="suite"><dt>{{ label("data") }}</dt><dd>{{ dataset?.name ?? (suitePreview?.drivers ? t("runImprovements.embedded",{n:suitePreview.drivers}) : label("noData")) }}<span v-if="dataset"> · {{t('runImprovements.rows',{n:dataset.rows.length})}}</span></dd></template>
     </dl>
     <label v-if="suite" class="launch-check"><input v-model="allowDraft" type="checkbox" />{{ t("testing.allowDraft") }}</label>
     <RunWorkflowInputs launch v-if="workflow" :key="workflow.id" :workflow="workflow" @change="(values, valid) => { inputs = values; validInputs = valid; }" />
+    <PlanScope v-if="plan && StressPlanSchema.safeParse(plan).success" :plan="plan" :workflows="project?.workflows" :cases="cases" :chain="planChain" />
     <fieldset v-if="plan" class="stress-launch">
       <legend>{{ t("onlineStress.confirm") }}</legend>
       <OnlineStressPreview ref="stressPreview" launch :execution="execution" :plan="plan" :plan-id="selected"
-        :blocked="!!blocked" :busy="busy" @confirmed="notice = ''" />
+        :blocked="!!blocked || !form?.selectionVisible" :busy="busy" @confirmed="notice = ''" />
     </fieldset>
     <template #actions>
-      <button v-if="launched && launched === execution.activeLocalRunId" type="button" class="launch-action launch-action-danger" @click="cancel">{{ label("cancel") }}</button>
-      <button v-if="launched" type="button" class="launch-action" @click="emit('records', launched)">{{ label("inspect") }}</button>
+      <button v-if="launched && !active" type="button" class="launch-action" @click="emit('records', launched)">{{ label("inspect") }}</button>
     </template>
   </RunLaunchForm>
 </template>
@@ -226,4 +266,9 @@ async function cancel() {
 .launch-action:disabled{cursor:not-allowed;opacity:.5;box-shadow:none}
 .launch-action-danger{color:var(--fail);border-color:var(--fail-border);background:var(--fail-weak);box-shadow:none}
 .launch-action-danger:hover:not(:disabled){border-color:var(--fail);background:var(--fail-weak);color:var(--fail)}
+</style>
+
+<style scoped>
+.active-launch { display:flex;align-items:center;gap:10px;padding:6px 14px;background:var(--accent-weak); }
+.active-launch strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>

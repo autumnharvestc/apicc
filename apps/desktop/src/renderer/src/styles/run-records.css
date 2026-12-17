@@ -175,3 +175,17 @@
   .records-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 38%) minmax(0, 1fr); }
   .record-list, .record-detail { padding: 8px; }
 }
+
+.record-list .record-table .record-time,.record-list .record-table .record-elapsed { white-space:normal; overflow-wrap:anywhere; }
+@container (max-width: 980px) {
+  .records-layout { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+  .records-layout.inspecting .record-list,.records-layout:not(.inspecting) .record-detail { display:none; }
+  .record-list .record-table thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+  .record-list .record-table,.record-list .record-table tbody { display:block; }
+  .record-list .record-table .record-row { display:flex; flex-wrap:wrap; align-items:center; border-bottom:1px solid var(--border); gap:4px 12px; padding:8px; }
+  .record-list .record-table .record-row :is(th,td) { padding:0; width:auto; border:0; white-space:normal; }
+  .record-list .record-table .record-row[aria-current=true] { box-shadow: inset 3px 0 var(--accent); }
+  .record-list .record-table .record-row[aria-current=true] > :first-child { box-shadow: none; }
+  .record-list .record-table .record-row th { flex-basis:100%; min-width:0; }
+  .record-row-actions { margin-left:auto; }
+}

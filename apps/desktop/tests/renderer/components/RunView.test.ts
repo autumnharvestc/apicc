@@ -151,7 +151,7 @@ describe("RunView", () => {
     expect(JSON.parse(writeText.mock.calls.at(-1)![0]!)).toEqual(panel.props("evidence"));
     panel.unmount();
   });
-  it("未选集合时运行钮禁用；选择集合并运行后表格与汇总出现", async () => {
+  it("未选模块时禁用，执行后在任务记录打开本次用例和汇总", async () => {
     const { wrapper, run, collectionNode } = await mountRunView();
     const runBtn = wrapper.find('[data-testid="run-btn"]');
     expect(runBtn.attributes("disabled")).toBeDefined();
@@ -161,8 +161,12 @@ describe("RunView", () => {
     await runBtn.trigger("click");
     await flushPromises();
     expect(run.result).not.toBeNull();
-    expect(wrapper.find('[data-testid="run-table"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="run-summary"]').text()).toContain("共 1 条");
+    expect(wrapper.find('[data-testid="run-table"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="launch-open-record"]').trigger("click"); await flushPromises();
+    expect(wrapper.get(".record-detail .record-heading h2").text()).toContain(run.result!.collectionName);
+    await wrapper.get(".report-heading button").trigger("click");
+    expect(wrapper.get('[data-testid="run-logical-summary"]').text()).toContain("共 1 条");
+    expect(wrapper.findAll(".case-entry")).toHaveLength(1);
   });
 
   it("失败行结果 Tag 为 failed（data-passed=false + 失败文案）", async () => {
@@ -262,6 +266,7 @@ describe("RunView", () => {
     await wrapper.setProps({projectLocator:second.locator}); await flushPromises();
     expect(search.element.value).toBe(""); expect(wrapper.find(".launch-preview h3").exists()).toBe(false);
     await search.setValue("other search");
+    expect(wrapper.get('[data-testid="run-btn"]').attributes("disabled")).toBeDefined();
     await wrapper.setProps({projectLocator:project.locator}); await flushPromises();
     expect(search.element.value).toBe(collectionNode.label);
     expect(wrapper.get<HTMLInputElement>('input[type="radio"]:checked').element.value).toBe(collectionNode.id);
@@ -283,7 +288,11 @@ describe("RunView", () => {
     await wrapper.setProps({environmentId:env.id}); await flushPromises();
     const submit = vi.spyOn(api,"debugStart");
     await wrapper.get('[data-testid="launch-kind"]').setValue("case");
-    await wrapper.get('[data-testid="launch-search"]').setValue("集成结算");
+    const caseSearch = wrapper.get('[data-testid="launch-search"]');
+    await caseSearch.setValue("集成结算");
+    expect(wrapper.findAll(".case-group")).toHaveLength(1);
+    expect(wrapper.get(".case-api").text()).toContain(edit.api.contract.metadata.name);
+    expect(wrapper.get(".case-group").text()).not.toContain("基础订单");
     expect(wrapper.findAll('[data-testid="launch-target"]')).toHaveLength(1);
     await wrapper.get('[data-testid="launch-target"]').setValue(true); await flushPromises();
     expect(wrapper.get(".launch-preview h3").text()).toBe("集成结算订单");
@@ -328,6 +337,7 @@ describe("RunView", () => {
     await vi.waitFor(() => expect(run.result).toBeTruthy());
     expect(wrapper.find('[data-testid="launch-open-record"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="run-summary"]').exists()).toBe(false);
+    vi.spyOn(api,"caseRunsList").mockResolvedValue([{ historyId:"exact-history-entry",createdAt:new Date().toISOString(), apiName:"健康检查", caseName:"正常响应", result:"passed" }]);
     const normalWait = api.debugWait.bind(api);
     const waiting = new Promise<void>(resolve => { finish = resolve; });
     const debugWait = vi.spyOn(api,"debugWait").mockImplementation(async input => {
@@ -337,11 +347,19 @@ describe("RunView", () => {
     await vi.waitFor(() => expect(debugWait).toHaveBeenCalledTimes(1));
     expect(wrapper.find('[data-testid="launch-cancel"]').exists()).toBe(true);
     await wrapper.get('[data-testid="launch-clear"]').trigger("click");
-    expect(wrapper.find('[data-testid="launch-cancel"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="launch-cancel"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="active-run"]').text()).toContain("单接口用例");
     expect(button.attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="runs-history-btn"]').trigger("click"); await flushPromises();
+    expect(wrapper.get('[data-testid="pending-record"]').text()).toContain("单接口用例");
+    expect(wrapper.find(".record-empty").exists()).toBe(false);
+    await wrapper.get('[data-testid="run-launch-tab"]').trigger("click");
     await kind.setValue("suite"); finish(); await vi.waitFor(() => expect(run.caseRunning).toBe(false));
     expect(wrapper.find('[data-testid="launch-open-debug"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain("通过 1 条");
+    await wrapper.get('[data-testid="runs-history-btn"]').trigger("click"); await flushPromises();
+    await wrapper.get('[data-testid="case-run-record"]').trigger('click');
+    expect(wrapper.emitted('open-debug-record')?.at(-1)).toEqual(['exact-history-entry']);
   });
 
   it("keeps a finished module's archive under records when the project environment changes", async () => {
@@ -352,7 +370,9 @@ describe("RunView", () => {
     await chooseModule(wrapper,collectionNode.id); await flushPromises();
     await wrapper.get('[data-testid="run-btn"]').trigger("click");
     await vi.waitFor(() => expect(wrapper.find('[data-testid="launch-open-record"]').exists()).toBe(true));
-    expect(wrapper.find('[data-testid="run-summary"]').exists()).toBe(true);
+    expect(wrapper.find('details.run-result').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="run-summary"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="run-btn"]').attributes('disabled')).toBeUndefined();
     await wrapper.setProps({environmentId:added.id}); await flushPromises();
     expect(wrapper.find('[data-testid="launch-open-record"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="run-summary"]').exists()).toBe(false);
@@ -392,7 +412,7 @@ describe("RunView", () => {
     const run = vi.spyOn(api,"runSuite").mockImplementation(async input => ({context:input.context, invocationId:input.invocationId, result:runReport(), archiveFile:"suite-run-captured.json"}));
     await wrapper.get('[data-testid="launch-kind"]').setValue("suite");
     await chooseModule(wrapper, id); await flushPromises();
-    expect(wrapper.text()).toContain("1 个套件条目"); expect(run).toHaveBeenCalledTimes(0);
+    expect(wrapper.text()).toContain("1 个套件条目"); expect(wrapper.text()).toContain("预计最多执行 1 次"); expect(run).toHaveBeenCalledTimes(0);
     await wrapper.get('[data-testid="run-btn"]').trigger("click"); await flushPromises();
     expect(run).toHaveBeenCalledTimes(1);
     expect(run.mock.calls[0]![0]).toMatchObject({locator:{suiteId:id},overrides:{allowDraft:false},expectedDataDigest:expect.stringMatching(/^sha256:/)});

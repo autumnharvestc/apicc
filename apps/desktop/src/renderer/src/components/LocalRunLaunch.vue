@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, onBeforeUnmount } from "vue";
+import PlanScope from "./PlanScope.vue";
+import WorkflowScope from "./WorkflowScope.vue";
+import { inject, computed, ref, shallowRef, watch, onBeforeUnmount } from "vue";
 import { useI18n } from "vue-i18n";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import type { JsonValue, SavedStressPlan, SuitePreview, Workflow } from "@apicc/core";
@@ -15,6 +17,7 @@ import RunLaunchForm from "./RunLaunchForm.vue";
 import RunWorkflowInputs from "./RunWorkflowInputs.vue";
 
 const props = defineProps<LocalLaunchProps>();
+const openTarget=inject<import("../execution/launch.js").OpenLaunchTarget|null>("openLaunchTarget",null);
 const emit = defineEmits<{ records: [file: string]; "open-debug-record": [historyId: string]; selection: [kind: LaunchKind, id: string] }>();
 const { t } = useI18n();
 const label = useLaunchMessages();
@@ -32,8 +35,11 @@ const plain = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const caseChoices = computed(() => (catalog.value?.cases ?? []).flatMap(row => row.scopes.map(caseScope => ({
   id: JSON.stringify([row.locator, row.caseId, caseScope]), label: row.variants?.find(item => item.scope === caseScope)?.name ?? row.caseName ?? row.name,
   detail: [row.apiName, caseScope === "base" ? undefined : caseScope].filter(Boolean).join(" · "), modulePath: row.modulePath,
-  locator: row.locator, caseId: row.caseId, scope: caseScope,
+  route: { moduleId: row.locator.collectionId, apiId: row.locator.apiId, apiName: row.apiName ?? row.name, variant: caseScope,
+    method: row.variants?.find(item => item.scope === caseScope)?.method, path: row.variants?.find(item => item.scope === caseScope)?.path },
+  locator: row.locator, caseId: row.caseId, scope: caseScope, dataRows: row.variants?.find(item=>item.scope===caseScope)?.dataRows,
 }))));
+const form = ref<InstanceType<typeof RunLaunchForm>>();
 const choices = computed(() => {
   if (kind.value === "case") return caseChoices.value;
   const items = kind.value === "module" ? catalog.value?.collections : kind.value === "suite" ? catalog.value?.suites
@@ -42,6 +48,7 @@ const choices = computed(() => {
 });
 const chosenCase = computed(() => kind.value === "case" ? caseChoices.value.find(item => item.id === selected.value) : undefined);
 const suite = computed(() => kind.value === "suite" ? catalog.value?.suites.find(item => item.id === selected.value) : undefined);
+const dataset=computed(()=>catalog.value?.datasets.find(item=>item.id===suite.value?.datasetId));
 const savedPlan = computed(() => kind.value === "stress" ? plans.value.find(item => item.id === selected.value) : undefined);
 const actualEnvId = computed(() => savedPlan.value?.plan.environmentId ?? props.environmentId ?? suite.value?.environmentId);
 const actualEnv = computed(() => catalog.value?.environments.find(env => env.id === actualEnvId.value));
@@ -51,11 +58,12 @@ const ownCase = computed(() => props.run.caseOwner && projectSessionKey(props.ru
 const ownWorkflow = computed(() => props.workflowDesign.activeRun && projectSessionKey(props.workflowDesign.activeRun.root, props.workflowDesign.activeRun.locator) === scope.value);
 const canCancel = computed(() => {
   const pending = position.value.pendingLocalLaunch;
-  if (!pending || pending.kind !== kind.value || pending.id !== selected.value) return false;
-  return kind.value === "case" ? ownCase.value && props.run.caseRunning
-    : kind.value === "suite" ? props.testing.running && props.testing.current
-    : kind.value === "workflow" ? !!ownWorkflow.value
-    : kind.value === "stress" && props.stress.running && props.stress.planCurrent();
+  if (!pending || pending.stopping) return false;
+  if (pending.kind === "module") return props.run.running;
+  return pending.kind === "case" ? ownCase.value && props.run.caseRunning
+    : pending.kind === "suite" ? props.testing.running && props.testing.current
+    : pending.kind === "workflow" ? !!ownWorkflow.value
+    : pending.kind === "stress" && props.stress.running && props.stress.planCurrent();
 });
 const archive = ref(""), debugHistoryId = ref("");
 let catalogueRead = 0, previewRead = 0, selectionEpoch = 0, alive = true;
@@ -69,6 +77,7 @@ watch([scope, () => props.selectedCollectionLocator], () => {
   const target = props.selectedCollectionLocator;
   if (kind.value === "module" && !position.value.launchTarget && target && projectSessionKey(props.workspace.root, target) === scope.value) selected.value = target.collectionId;
 }, { immediate: true });
+watch(() => form.value?.selectionVisible, visible => { if (!visible) resetConfirmation(); });
 watch([kind, selected], ([type, id]) => emit("selection", type, id), { immediate: true, flush: "sync" });
 watch([kind, selected], () => { inputs.value = undefined; inputsValid.value = false; allowDraft.value = false; lastPreview = undefined; }, { flush: "sync" });
 watch([scope, kind, selected, () => props.environmentId, actualEnvId], () => {
@@ -171,13 +180,15 @@ const pendingOrigin = computed(() => props.stress.planConfirmation?.saved?.id ==
   && props.stress.planConfirmation?.plan.environmentId === actualEnvId.value ? props.stress.planPendingOrigin : null);
 function changed() { resetConfirmation(); refresh.value++; notice.value = label("preview-changed"); }
 async function start(confirmOrigin = false) {
-  if (!catalog.value || busy.value || reason.value || loading.value || reading.value || !selected.value
+  if (!form.value?.selectionVisible || !catalog.value || busy.value || reason.value || loading.value || reading.value || !selected.value
     || workflow.value && !inputsValid.value || !!pendingOrigin.value !== confirmOrigin) return;
   const captured = intent.value, owner = scope.value, data = catalog.value;
   const selection = selectionEpoch;
-  const stillSelected = () => alive && scope.value === owner && selection === selectionEpoch;
+  const stillSelected = () => alive && form.value?.selectionVisible && scope.value === owner && selection === selectionEpoch;
   const ownerPosition = position.value, token = crypto.randomUUID();
-  ownerPosition.pendingLocalLaunch = {kind: kind.value, id: selected.value, token};
+  const name = choices.value.find(choice=>choice.id===selected.value)?.label ?? "";
+  ownerPosition.pendingLocalLaunch = {kind:kind.value, id:selected.value, name:chosenCase.value ? [chosenCase.value.route.apiName,name].join(" / ") : name,
+    token, environment:actualEnv.value?.name, started:Date.now(), stopping:false};
   starting.value = true;
   notice.value = ""; archive.value = ""; debugHistoryId.value = "";
   try {
@@ -188,14 +199,20 @@ async function start(confirmOrigin = false) {
     let file: string | undefined, feedback: string | undefined;
     if (kind.value === "module" && collection.value) {
       const value = await props.run.runCollection(context.root, { ...context.project, collectionId: selected.value }, collection.value.environmentName,
-        { root: context.root, revision: collection.value.revision, ...(props.environmentId ? { environmentId: props.environmentId } : {}) });
+        { root: context.root, revision: collection.value.revision, ...(props.environmentId ? { environmentId: props.environmentId } : {}) }, token);
       file = value?.archiveFile;
+      if (value) feedback = value.moduleStopped ? t("runImprovements.cancelled") : label("caseOutcome",{passed:value.passed,failed:value.failed});
     } else if (chosenCase.value) {
       const identity = chosenCase.value;
       const invocation = buildSavedCaseInvocation(identity.locator, { caseId: identity.caseId, scope: identity.scope }, props.environmentId ?? undefined, caseState.value?.settings ?? props.debug.settings);
       const result = await props.run.runSavedCase(invocation, context);
+      if (result && !result.historyId) {
+        ownerPosition.sessionCases.unshift({ historyId:"", runId:result.runId, historyUncertain:result.historyUncertain, counts:{passed:result.run.passed,failed:result.run.failed},createdAt:new Date().toISOString(),apiName:identity.route.apiName,
+          caseName:identity.label,result:result.failureKind==="aborted" ? "aborted" : result.run.failed || result.failureKind ? "failed" : "passed" });
+        ownerPosition.sessionCases.splice(100);
+      }
       if (result?.historyId && stillSelected()) debugHistoryId.value = result.historyId;
-      if (result) feedback = [label("caseOutcome", { passed: result.run.passed, failed: result.run.failed }), result.error, ...result.warnings].filter(Boolean).join(" · ");
+      if (result) feedback = [result.failureKind==="aborted" ? t("runImprovements.cancelled") : label("caseOutcome", { passed: result.run.passed, failed: result.run.failed }), result.error, ...result.warnings, !result.historyId && !result.historyUncertain && t("runImprovements.session")].filter(Boolean).join(" · ");
     } else if (suite.value && suitePreview.value) {
       const input = suiteInput(), before = suitePreview.value;
       const actual = await props.api.previewSuite(input);
@@ -203,20 +220,23 @@ async function start(confirmOrigin = false) {
       if (JSON.stringify(actual) !== JSON.stringify(before)) { changed(); return; }
       const result = await props.testing.run(input.overrides, { context, suiteId: suite.value.id, expectedDataDigest: actual.dataDigest });
       file = result?.archiveFile;
+      if (result) feedback = verdictText(result.result.suite?.verdict);
     } else if (workflow.value) {
       const result = await props.workflowDesign.run(actualEnv.value?.name, inputs.value, { root: context.root, revision: context.revision,
         workflow: workflow.value, locator: { ...context.project, workflowId: selected.value } });
       file = result?.archiveFile;
+      if (result) feedback = verdictText(result.verdict);
     } else if (savedPlan.value) {
       const saved = savedPlan.value;
       const latest = await props.api.stressPlansGet(plain(context.project), saved.id);
       if (!stillSelected() || captured !== intent.value || reason.value) return;
       if (!latest || JSON.stringify(saved) !== JSON.stringify(latest)) { changed(); return; }
       const result = confirmOrigin ? await props.stress.confirmPlanTarget(false, saved.id)
-        : await props.stress.startPlan(false, { root: context.root, scope: context.project, revision: context.revision, id: saved.id,
+        : await props.stress.startPlan(false, { root: context.root, scope: context.project, revision: context.revision, id: saved.id, updatedAt:saved.updatedAt,
           plan: StressPlanSchema.parse({ ...saved.plan, ...(actualEnvId.value ? { environmentId: actualEnvId.value } : {}) }) });
       if (!result) { if (stillSelected()) notice.value = props.stress.error ?? ""; return; }
       file = result.file;
+      if ("verdict" in result.report) feedback=verdictText(result.report.verdict.status);
     } else return;
     if (stillSelected()) { archive.value = file ?? ""; notice.value = feedback ?? label("finished"); }
   } catch (error) {
@@ -229,38 +249,50 @@ async function start(confirmOrigin = false) {
     if (alive && scope.value === owner) starting.value = false;
   }
 }
+function verdictText(value?:string) {
+  return value==="aborted" || value==="cancelled" ? t("runImprovements.cancelled") :
+    value==="passed" || value==="failed" ? t("runImprovements."+value) : label("finished");
+}
+defineExpose({canCancel,cancel});
 async function cancel() {
-  if (!canCancel.value) return;
+  const pending = position.value.pendingLocalLaunch;
+  if (!canCancel.value || !pending) return;
+  pending.stopping = true;
   try {
-    if (kind.value === "case" && props.projectLocator) await props.run.cancelSavedCase(props.workspace.root, props.projectLocator);
-    else if (kind.value === "suite") await props.testing.cancel();
-    else if (kind.value === "workflow") await props.workflowDesign.cancel();
-    else if (kind.value === "stress") await props.stress.stopPlan();
-  } catch (error) { props.reportError(error); }
+    if (pending.kind === "module") {
+      if (!await props.run.cancelCollection(props.workspace.root,pending.token)) pending.stopping=false;
+    } else if (pending.kind === "case" && props.projectLocator) await props.run.cancelSavedCase(props.workspace.root, props.projectLocator);
+    else if (pending.kind === "suite") await props.testing.cancel(pending.id);
+    else if (pending.kind === "workflow") await props.workflowDesign.cancel();
+    else if (pending.kind === "stress") { await props.stress.stopPlan(); if(props.stress.running && props.stress.planState!=="stopping") {pending.stopping=false;notice.value=props.stress.error ?? "";} }
+  } catch (error) { pending.stopping=false; props.reportError(error); }
 }
 </script>
 
 <template>
-  <RunLaunchForm v-model:search="position.launchSearch" v-model:kind="kind" v-model:selected="selected" :kinds="kinds" :choices="choices" :reason="reason" :notice="notice"
-    :loading="loading || reading" :busy="busy" :disabled="!!pendingOrigin || (!!workflow && !inputsValid)" @launch="start()">
+  <RunLaunchForm ref="form" :choice="chosenCase" v-model:search="position.launchSearch" v-model:kind="kind" v-model:selected="selected" :kinds="kinds" :choices="choices" :reason="reason" :notice="notice"
+    :loading="loading || reading" :busy="busy && position.pendingLocalLaunch?.id === selected" :disabled="busy || !!pendingOrigin || (!!workflow && !inputsValid)" @launch="start()">
     <dl class="launch-facts">
-      <template v-if="chosenCase"><dt>{{ label('api') }}</dt><dd>{{ effectiveCase?.apiName ?? chosenCase.detail }}</dd><dt>{{ t('run.case') }}</dt><dd>{{ chosenCase.label }}</dd></template>
+      <template v-if="chosenCase"><dt>{{ label('api') }}</dt><dd>{{ effectiveCase?.apiName ?? chosenCase.detail }}</dd><dt>{{ t('run.case') }}</dt><dd>{{ chosenCase.label }}</dd>
+        <template v-if="chosenCase.dataRows"><dt>{{ label("data") }}</dt><dd>{{ chosenCase.dataRows === "file" ? label('dataDriven') : t("runImprovements.rows",{n:chosenCase.dataRows}) }}</dd></template>
+      </template>
       <template v-else><dt>{{ label('scope') }}</dt>
       <dd v-if="kind === 'module'">{{ label('moduleScope') }}</dd>
-      <dd v-else-if="suitePreview">{{ label('entries', {count: suitePreview.entries.length}) }}</dd>
-      <dd v-else-if="workflow">{{ label('nodes', {count: workflow.nodes.length}) }}</dd>
+      <dd v-else-if="suitePreview">{{ label('entries',{count:suitePreview.entries.length}) }}<small v-if="Number.isFinite(suitePreview.plannedExecutions)"> · {{ t('runImprovements.suiteSize',{n:suitePreview.plannedExecutions}) }}</small></dd>
+      <dd v-else-if="workflow">{{ label('nodes', {count: workflow.nodes.length}) }}<WorkflowScope :workflow="workflow" :workflows="catalog?.workflows" /></dd>
       <dd v-else>{{ label(kind) }}</dd></template>
       <dt>{{ label('environment') }}</dt><dd>{{ actualEnv?.name ?? (actualEnvId ? label('environment-unavailable') : t('editor.noEnv')) }}<small v-if="actualEnv && (savedPlan?.plan.environmentId || (suite?.environmentId && !environmentId))"> · {{ label('planEnvironment') }}</small></dd>
       <dt>{{ label('location') }}</dt><dd>{{ label('local') }}</dd>
-      <template v-if="suite"><dt>{{ label('data') }}</dt><dd>{{ catalog?.datasets.find(item => item.id === suite?.datasetId)?.name ?? label('noData') }}</dd></template>
+      <template v-if="suite"><dt>{{ label('data') }}</dt><dd>{{ dataset?.name ?? (suitePreview?.sources?.length ? t('runImprovements.embedded',{n:suitePreview.sources.length}) : label('noData')) }}<span v-if="dataset"> · {{t('runImprovements.rows',{n:dataset.rows.length})}}</span></dd></template>
       <template v-if="savedPlan"><dt>{{ label('maxVus') }}</dt><dd>{{ savedPlan.plan.maxVus }}</dd></template>
     </dl>
+    <PlanScope show-caps v-if="savedPlan && StressPlanSchema.safeParse(savedPlan.plan).success" :plan="savedPlan.plan" :workflows="catalog?.workflows" :cases="caseChoices" :chain="actualEnv?.chain" />
     <section v-if="kind === 'module' && collection" class="case-preview" data-testid="module-scope">
       <header><h4>{{ label('previewCases') }}</h4><span>{{ label('apis', {count: apiCount}) }} · {{ label('cases', {count: collection.cases.length}) }}</span></header>
       <div class="case-scroll" v-if="collection.cases.length"><table>
         <thead><tr><th>{{ label('api') }}</th><th>{{ t('run.case') }}</th></tr></thead>
         <tbody><tr v-for="item in collection.cases" :key="JSON.stringify([item.folderIds,item.apiId,item.caseId,item.scope])">
-          <td>{{ item.apiName }}</td><td>{{ item.caseName }}<small v-if="item.dataDriven"> · {{ label('dataDriven') }}</small></td>
+          <td>{{ item.apiName }}</td><td><button class="case-link" v-if="openTarget && projectLocator" @click="openTarget('case',item.caseId,{locator:{...projectLocator,collectionId:selected,folderIds:[...item.folderIds],apiId:item.apiId},caseId:item.caseId,scope:item.scope})">{{ item.caseName }}</button><template v-else>{{ item.caseName }}</template><small v-if="item.dataDriven"> · {{ label('dataDriven') }}</small></td>
         </tr></tbody>
       </table></div>
       <p v-for="item in collection.skipped" :key="JSON.stringify([item.folderIds,item.apiId])">{{ label('skippedCase', {name: item.apiName}) }}</p>
@@ -272,12 +304,11 @@ async function cancel() {
       <p>{{ t('stress.targetConfirmation', {origin: pendingOrigin}) }}</p>
       <p>{{ t('stress.targetConfirmationRisk') }}</p>
       <div class="confirm-actions">
-        <button type="button" class="confirm-primary" :disabled="busy || !!reason" @click="start(true)">{{ t('stress.confirmOnce') }}</button>
+        <button type="button" class="confirm-primary" :disabled="busy || !!reason || !form?.selectionVisible" @click="start(true)">{{ t('stress.confirmOnce') }}</button>
         <button type="button" class="confirm-secondary" @click="stress.denyPlanTarget()">{{ t('stress.denyTarget') }}</button>
       </div>
     </section>
     <template #actions>
-      <button v-if="canCancel" type="button" class="launch-secondary" data-testid="launch-cancel" @click="cancel">{{ label('cancel') }}</button>
       <button v-if="debugHistoryId" type="button" class="launch-secondary" data-testid="launch-open-debug" @click="emit('open-debug-record', debugHistoryId)">{{ label("inspect") }}</button>
       <button v-if="archive" type="button" class="launch-secondary" data-testid="launch-open-record" @click="emit('records', archive)">{{ label('inspect') }}</button>
     </template>
@@ -325,6 +356,7 @@ async function cancel() {
 }
 .case-scroll tbody tr:hover td { background: var(--hover); }
 .case-scroll tr:last-child td { border-bottom: 0; }
+.case-link {font:inherit; border:none; padding:0; background:transparent; color:var(--accent); cursor:pointer;}
 .case-preview small { color: var(--text-muted); font-size: 12px; }
 .draft-option {
   display: flex;

@@ -10,10 +10,16 @@ import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 it("shows the recorded environment name, readable duration and task refresh action", async () => {
   const project = { workspaceId:"w", groupId:"g", projectId:"p" };
   const summary = {kind:"collection",file:"suite.json", collectionName:"Daily checks", startedAt:"2030-01-01T08:11:22.345Z", total:1,passed:1,failed:0,archiveProject:project, archiveDigest:"a".repeat(64), projectId:"p"};
-  const readArchive = vi.fn(async () => ({...summary, envName:"QA environment", executionIdentity:{environmentId:"saved-environment-id"}, cases:[{apiName:"Accounts",caseName:"Check",passed:true,durationMs:687.1129000001,assertions:[]}]}));
+  const selectAssertionObservation=vi.fn();
+  const readArchive = vi.fn(async () => ({...summary, envName:"QA environment", executionIdentity:{environmentId:"saved-environment-id"}, cases:[{locator:{collectionId:"c",folderIds:["f"],apiId:"a",caseId:"k",scope:"base"},apiName:"Accounts",caseName:"Check",passed:true,durationMs:687.1129000001,assertions:[]}]}));
   const { i18n } = createI18nInstance(); i18n.global.locale.value="zh-CN";
-  const view = mount(LocalRunRecords, { props:{project,workspace:{root:"/fixture"} as never, run:{readArchiveList:async()=>[summary],readArchive} as never, reportError:vi.fn()},global:{plugins:[i18n]} });
+  const view = mount(LocalRunRecords, { props:{project,ai:{selectAssertionObservation} as never,workspace:{root:"/fixture"} as never, run:{readArchiveList:async()=>[summary],readArchive} as never, reportError:vi.fn()},global:{plugins:[i18n]} });
   await flushPromises(); await view.get('[data-file="suite.json"]').trigger("click"); await flushPromises();
+  await view.get('[data-testid="ai-select-observation"]').trigger("click");
+  expect(selectAssertionObservation).toHaveBeenCalledWith(expect.objectContaining({
+    target:{...project,collectionId:"c",folderIds:["f"],apiId:"a",caseId:"k",scope:"base"},
+    basis:{kind:"observation",report:{kind:"run",file:"suite.json"},caseIndex:0}
+  }));
   expect(readArchive).toHaveBeenCalledWith("suite.json",{scope:project,digest:"a".repeat(64)});
   expect(view.text()).toContain("刷新任务"); expect(view.text()).toContain("QA environment"); expect(view.text()).toContain("687.11 ms");
   expect(view.text()).not.toContain("saved-environment-id"); expect(view.text()).not.toContain("刷新通知");
@@ -53,7 +59,7 @@ it("does not reopen a replacement with the same legacy filename and no digest", 
 it("separates unowned archives, opens the exact saved file, and publishes only the selected verified result", async () => {
   const project = { workspaceId:"w",groupId:"g",projectId:"p" };
   const base = {kind:"stress",startedAt:"2030-01-01T08:11:22.345Z",totalRequests:0,ok:0,failed:0,rps:0};
-  const rows = [{...base,archiveProject:project,projectId:"p",file:"first.json"},{...base,archiveProject:project,projectId:"p",file:"second.json"},
+  const rows = [{...base,archiveProject:project,projectId:"p",file:"first.json",planName:"两轮订单链路",targetLabel:"下单"},{...base,archiveProject:project,projectId:"p",file:"second.json"},
     {...base,projectId:"p",file:"ambiguous.json"},{...base,file:"legacy.json"},
     {...base,archiveProject:{...project,groupId:"other"},projectId:"p",file:"other.json"}];
   const readArchive = vi.fn(async () => ({kind:"stress",report:{...computeReport([],{concurrency:1,startedAt:0,finishedAt:0}),projectId:"p"}}));
@@ -66,7 +72,13 @@ it("separates unowned archives, opens the exact saved file, and publishes only t
   expect(view.get(".record-list details").attributes("open")).toBeUndefined();
   expect(view.get(".record-list details").text()).toContain("ambiguous.json");
   expect(view.get(".record-list details").text()).toContain("legacy.json");
+  await view.get('[data-testid="record-search"]').setValue('两轮订单链路');
+  expect(view.get('[data-file="first.json"]').text()).toContain("两轮订单链路");
   await view.get('[data-file="first.json"]').trigger("click");await flushPromises();
+  expect(view.get(".record-elapsed").text()).not.toContain("未记录");
+  await view.get('[data-testid="record-search"]').setValue('missing');
+  expect(view.find('.record-elapsed').exists()).toBe(false);
+  await view.get('[data-testid="record-search"]').setValue('');
   await view.get('[data-file="second.json"]').trigger("click");await flushPromises();
   const publish=()=>view.findAll("button").find(button=>button.text()==="发布到项目…");
   expect(publish()).toBeDefined(); await publish()!.trigger("click");
@@ -77,4 +89,25 @@ it("separates unowned archives, opens the exact saved file, and publishes only t
   await view.get('[data-file="legacy.json"]').trigger("click");await flushPromises();
   expect(view.text()).toContain("无法确认这份报告所属的项目");expect(publish()).toBeUndefined();
   view.unmount();
+});
+
+it("separates interrupted requests from assertion failures and offers a clear close action",async()=>{
+  const project={workspaceId:"w",groupId:"g",projectId:"p"};
+  const summary={kind:"collection",file:"stop.json",collectionName:"Run",startedAt:"2026-12-17T11:00:00Z",projectId:"p",archiveProject:project,archiveDigest:"a".repeat(64),logicalVerdict:"aborted"};
+  const common={passed:false,durationMs:42,caseName:"test",assertions:[]};
+  const report={...summary,collectionId:"c",total:2,failed:2,passed:0,moduleStopped:true,moduleScope:{total:2,started:2},cases:[
+    {...common,apiName:"A",failureKind:"assertion",error:"Assertion failed"},
+    {...common,apiName:"B",failureKind:"aborted",error:"This operation was aborted"}]};
+  const {i18n}=createI18nInstance(); i18n.global.locale.value="zh-CN";
+  const view=mount(LocalRunRecords,{props:{project,workspace:{root:"/fixture"} as never,run:{readArchiveList:async()=>[summary],readArchive:async()=>report} as never,reportError:vi.fn()},global:{plugins:[i18n]}});
+  try {
+    await flushPromises();await view.get('[data-file="stop.json"]').trigger("click");await flushPromises();
+    await view.get(".report-heading button").trigger("click");
+    expect(view.get(".report-heading button").text()).toBe("收起报告");
+    expect(view.get('[data-testid="run-logical-summary"]').text()).toMatch(/失败 1.*已停止 1/);
+    expect(view.findAll(".failure-item")).toHaveLength(1);
+    expect(view.findAll(".case-entry")[1]!.text()).toContain("已停止");
+    expect(view.text()).not.toContain("This operation was aborted");
+    expect(view.text().match(/已开始 2 个用例/g)).toHaveLength(1);
+  } finally {view.unmount();}
 });

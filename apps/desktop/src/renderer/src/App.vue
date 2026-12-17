@@ -2851,11 +2851,11 @@ const currentPlace = computed<Place | null>(() => {
     }
     case "envs": return { view, title: p.environmentTitle || t("nav.gvars"), id: p.environmentPane || "gvars" };
     case "run": {
-      const { localRecord, onlineRecord, launchTarget, launchSearch, recordScrollTop, scheduleId, scheduleSearch, scheduleFilter,
+      const { localRecord, onlineRecord, launchTarget, launchSearch, recordQuery,recordFilter,recordKind,recordLocation,recordFrom,recordTo,recordScrollTop, scheduleId, scheduleSearch, scheduleFilter,
         scheduleListScroll, scheduleDetailScroll, notification, runPane: pane } = p;
       const id = pane === "records" ? JSON.stringify(onlineHere ? onlineRecord : localRecord)
         : pane === "notifications" ? notification?.eventId : pane === "schedules" ? scheduleId : launchTarget?.id;
-      return { view, pane, id, title: t("nav." + pane), run: { localRecord, onlineRecord, launchTarget, launchSearch, recordScrollTop,
+      return { view, pane, id, title: t("nav." + pane), run: { localRecord, onlineRecord, launchTarget, launchSearch, recordQuery,recordFilter,recordKind,recordLocation,recordFrom,recordTo,recordScrollTop,
         scheduleId, scheduleSearch, scheduleFilter, scheduleListScroll, scheduleDetailScroll, notification } };
     }
   }
@@ -2867,11 +2867,20 @@ async function startWorkflow() {
   await nextTick();
   document.querySelector<HTMLButtonElement>('[data-testid="wf-open-create"]')?.click();
 }
+provide<import("./execution/launch.js").OpenLaunchTarget>("openLaunchTarget",async(kind,id,choice)=>{
+  if(!navContext.value || !id || view.value!=="run" || navigation.busy.value) return;
+  if(kind==="case" && choice) {
+    if(!sameProjectLocator(navContext.value.project,choice.locator)) return;
+    const item={caseId:choice.caseId,scope:choice.scope};
+    await navigation.go(-1,{...casePlace(choice.locator,item),search:""});
+  } else if(kind==="workflow") await navigation.go(-1,{view:"wf",id,title:t("nav.wf")});
+  else if(kind==="stress" || kind==="suite") await openUsage(kind,id,"launch");
+});
 async function openUsage(kind:"suite"|"stress", id:string, source:string, index?:number|string, phase?:string) {
   const ctx = navContext.value, owner = position.value;
   if (!ctx || !id || navigation.busy.value) return;
   const request=++testStressIntent;
-  const active=()=>request===testStressIntent && position.value===owner && view.value==="wf" && !currentDesign.value.workflow;
+  const active=()=>request===testStressIntent && position.value===owner && (source==="launch" ? view.value==="run" && owner.launchTarget?.id===id : view.value==="wf" && !currentDesign.value.workflow);
   let target = id;
   try {
     if (kind==="suite" && typeof index==="string") {

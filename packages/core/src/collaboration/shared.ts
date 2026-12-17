@@ -79,6 +79,8 @@ const traceEvent = z.object({ ...invocationFields, entryId: z.string().optional(
 const summaryCounts = { total: count, passed: count, failed: count, skipped: count };
 const workflowUnit = z.object({ entryId: z.string(), suiteRow: z.number().optional(), workflowId: z.string(), invocationId: z.string().optional(), verdict: z.enum(["passed", "failed", "aborted", "skipped"]), error: z.string().optional() }).strict();
 export const RunReportInputWireSchema = z.object({
+  moduleStopped: z.literal(true).optional(),
+  moduleScope:z.object({ started:count, total:count, rowsStarted:count.optional(), rowsPlanned:count.optional(), requestsStarted:count.optional() }).strict().optional(),
   workflowDetail: z.lazy(() => WorkflowReportInputWireSchema).optional(),
   reportingMode: z.enum(["workflow-invocation-v2", "mixed-suite-v2"]).optional(), workflowUnits: z.array(workflowUnit).optional(),
   requestFacts: z.object({ requestStarted: count, requestCompleted: count, httpExchanges: count }).strict().optional(),

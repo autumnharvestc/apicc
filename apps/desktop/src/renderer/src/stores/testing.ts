@@ -11,7 +11,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
   let generation = 0;
   let activeKey = "";
   let readonlyOverride = false;
-  let activeRun: { input: SuiteInvocation | EvidenceInvocation; completion: Promise<void>; cancel: () => Promise<boolean> } | null = null;
+  let activeRun: { fromLaunch?:boolean; input: SuiteInvocation | EvidenceInvocation; completion: Promise<void>; cancel: () => Promise<boolean> } | null = null;
   let navigation = 0;
   let changing = 0;
   let diskEpoch = 0;
@@ -52,6 +52,11 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
     creating: false,
     busy: false,
     running: false,
+    runningSuiteId:"",
+    get currentSuiteRunning():boolean {
+      return !!(store.running && store.runningSuiteId && store.suite?.id===store.runningSuiteId && store.view && activeRun &&
+        key(store.view.context.root,store.view.context.project)===key(activeRun.input.context.root,activeRun.input.context.project));
+    },
     transitioning: false,
     error: "",
     diskConflict: null as DiskDraftConflict | null,
@@ -113,7 +118,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       for (const k of drafts.keys()) if (JSON.parse(k)[0] === key(root, project)) drafts.delete(k);
       if (activeKey !== key(root, project)) return;
       return navigate(() => {
-        generation++; activeKey = ""; store.view = null; store.dataset = null; store.suite = null; store.snapshot = ""; store.creating = false; store.importPreview = null; store.preview = null; store.result = null; store.running = false; store.busy = false;
+        generation++; activeKey = ""; store.view = null; store.dataset = null; store.suite = null; store.snapshot = ""; store.creating = false; store.importPreview = null; store.preview = null; store.result = null; store.running = !!activeRun; store.busy = false;
         store.diskConflict = null; store.saveFailure = null;
         store.pendingDatasetColumns = null; store.invalidCells = {};
       });
@@ -134,7 +139,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
         const token = ++generation;
         activeKey = target; readonlyOverride = readOnly; store.importText = ""; store.importFormat = "json";
         store.view = null; store.dataset = null; store.suite = null; store.snapshot = ""; store.creating = false;
-        store.preview = null; store.result = null; store.importPreview = null; store.error = ""; store.busy = true; store.running = false;
+        store.preview = null; store.result = null; store.importPreview = null; store.error = ""; store.busy = true; store.running = !!activeRun;
         store.diskConflict = null; store.saveFailure = null;
         store.pendingDatasetColumns = null; store.invalidCells = {};
         if (!project || !root) { store.busy = false; return true; }
@@ -221,7 +226,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
           return true;
         }
         generation++; store.dataset = asset && kind === "dataset" ? clone(asset as DatasetAsset) : null; store.suite = asset && kind === "suite" ? clone(asset as SuiteAsset) : null;
-        store.snapshot = asset ? JSON.stringify(asset) : ""; store.creating = false; store.preview = null; store.result = null; store.importPreview = null; store.error = ""; store.busy = false; store.running = false;
+        store.snapshot = asset ? JSON.stringify(asset) : ""; store.creating = false; store.preview = null; store.result = null; store.importPreview = null; store.error = ""; store.busy = false; store.running = !!activeRun;
         store.diskConflict = null; store.saveFailure = null;
         store.pendingDatasetColumns = null; store.invalidCells = {};
         return true;
@@ -232,7 +237,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       return navigate(() => {
         writable();
         retain(); store.importText = ""; store.importFormat = "json"; store.pendingDatasetColumns = null; store.invalidCells = {}; store.saveFailure = null; store.error = "";
-        generation++; store.dataset = { formatVersion: 1, id: crypto.randomUUID(), name, columns: [], rows: [] }; store.suite = null; store.creating = true; store.snapshot = ""; store.importPreview = null; store.preview = null; store.result = null; store.busy = false; store.running = false; return true;
+        generation++; store.dataset = { formatVersion: 1, id: crypto.randomUUID(), name, columns: [], rows: [] }; store.suite = null; store.creating = true; store.snapshot = ""; store.importPreview = null; store.preview = null; store.result = null; store.busy = false; store.running = !!activeRun; return true;
       });
     },
     async newSuite(name: string) {
@@ -240,7 +245,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       return navigate(() => {
         writable();
         retain(); store.importText = ""; store.importFormat = "json"; store.pendingDatasetColumns = null; store.invalidCells = {}; store.saveFailure = null; store.error = "";
-        generation++; store.suite = { formatVersion: 1, id: crypto.randomUUID(), name, tags: [], failFast: false, reporters: ["html"], selection: { kind: "explicit", entries: [] } }; store.dataset = null; store.creating = true; store.snapshot = ""; store.importPreview = null; store.preview = null; store.result = null; store.busy = false; store.running = false; return true;
+        generation++; store.suite = { formatVersion: 1, id: crypto.randomUUID(), name, tags: [], failFast: false, reporters: ["html"], selection: { kind: "explicit", entries: [] } }; store.dataset = null; store.creating = true; store.snapshot = ""; store.importPreview = null; store.preview = null; store.result = null; store.busy = false; store.running = !!activeRun; return true;
       });
     },
     async save() {
@@ -371,17 +376,18 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       if (activeRun || changing) return;
       const input = suiteInput(overrides, saved); const token = generation;
       let output: SuiteOutput | undefined;
-      const execution = { input, completion: Promise.resolve(), cancel: () => api.cancelSuite(clone(input)) };
-      activeRun = execution; store.running = true; store.result = null;
+      const execution = { input, fromLaunch: !!saved, completion: Promise.resolve(), cancel: () => api.cancelSuite(clone(input)) };
+      activeRun = execution; store.runningSuiteId=input.locator.suiteId; store.running = true; store.result = null;
       execution.completion = (async () => {
         try { output = await api.runSuite(input); if (token === generation && store.current && store.suite?.id === input.locator.suiteId) { store.result = output; store.error = ""; } }
         catch (error) { if (token === generation && store.current) store.error = message(error); throw error; }
-        finally { if (activeRun === execution) { activeRun = null; store.running = false; } }
+        finally { if (activeRun === execution) { activeRun = null; store.runningSuiteId=""; store.running = false; } }
       })();
       await execution.completion;
       return output;
     },
-    async cancel() {
+    async cancel(suiteId?:string) {
+      if (suiteId && suiteId !== store.runningSuiteId) return;
       if (activeRun && store.current && store.view && key(store.view.context.root, store.view.context.project) === key(activeRun.input.context.root, activeRun.input.context.project)) await stopRun();
     },
     async inspectEvidence(identity: EvidenceIdentity) {
@@ -397,7 +403,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       execution.completion = (async () => {
         try { const result = await api.rerunEvidence(input); if (token === generation && store.current) { store.result = { context: input.context, invocationId: input.invocationId, result }; store.error = ""; } }
         catch (error) { if (token === generation && store.current) store.error = message(error); throw error; }
-        finally { if (activeRun === execution) { activeRun = null; store.running = false; } }
+        finally { if (activeRun === execution) { activeRun = null; store.runningSuiteId=""; store.running = false; } }
       })();
       return execution.completion;
     },
@@ -414,7 +420,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
     const token = ++navigation; const scope = activeKey;
     const draft = JSON.stringify(store.dataset ?? store.suite); changing++; store.transitioning = true;
     try {
-      await stopRun();
+      if (!activeRun?.fromLaunch) await stopRun();
       if (navigation !== token || activeKey !== scope) return false;
       if (JSON.stringify(store.dataset ?? store.suite) !== draft && store.dirty && !store.confirmLeave(false)) return false;
       return await change();

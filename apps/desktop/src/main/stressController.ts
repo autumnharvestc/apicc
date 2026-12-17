@@ -1,3 +1,5 @@
+import { createStressPlanRepository } from "./stressPlans.js";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { realpathSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -35,6 +37,7 @@ type Session = ReturnType<typeof createSession>;
 export type ManagedProtocolClient = ProtocolClient & { close(): Promise<void> };
 
 export interface StressControllerDeps {
+  readSavedPlan?: (root:string, scope:StressPlanRunInput["projectLocator"], id:string)=>import("@apicc/core").SavedStressPlan | null;
   registry?: () => Promise<PluginRegistry>;
   createManagedClient?: (workerId: number, connectionMode: "pooled" | "fresh") => ManagedProtocolClient;
   createGeneratorCollector?: () => GeneratorMetricsCollector;
@@ -270,6 +273,11 @@ export function createStressControllerWithHost(
     const root = realpathSync(session.root);
     if (realpathSync(input.root) !== root) throw new Error("压测调用 root 不属于当前工作区");
     const snapshot = createProjectSnapshot(located.project), compiled = compileStressPlan(snapshot, plan);
+    const asset = input.savedPlanId && (deps.readSavedPlan ? deps.readSavedPlan(root, projectLocator, input.savedPlanId)
+      : createStressPlanRepository(root).get(projectLocator, input.savedPlanId));
+    if (input.savedPlanId && (!asset || input.trial || input.savedPlanVersion !== asset.updatedAt || !isDeepStrictEqual(plan,
+      StressPlanSchema.parse({ ...asset.plan, ...(plan.environmentId && !asset.plan.environmentId ? { environmentId:plan.environmentId } : {}) })))) throw new Error("run-launch-preview-changed");
+    const planIdentity = asset ? {planId:asset.id, planName:asset.name, planRevision:String(asset.updatedAt)} : undefined;
     const controller = new AbortController(), runId = randomUUID(), onProgress = progress(runId, root, projectLocator, owner, { invocationId: input.invocationId, sourceRoot: input.root, target: stressTargetIdentity(plan.target) });
     const finished = Promise.resolve().then(async (): Promise<StressPlanRunOutput> => {
       authorizeFixedOrigins(fixedTargets(snapshot, compiled).origins, located.project.stressPolicy, confirmedTargetOrigins);
@@ -306,7 +314,7 @@ export function createStressControllerWithHost(
         const file = `stress-plan-${runId}.json`, boundary = createExecutionOutputBoundary(evidence.markers());
         const persisted = persistExecutionJson(join(workspaceRunsDir(root), file), report, boundary, () => "压测报告落盘失败", deps.writeReport);
         let saved = !persisted.warning;
-        if (saved) { try { (deps.writeReportScope ?? writeStressRunScope)(root, file, projectLocator); } catch { console.warn("压测报告归属旁证落盘失败；安全内存报告已保留"); saved = false; } }
+        if (saved) { try { (deps.writeReportScope ?? writeStressRunScope)(root, file, projectLocator, planIdentity); } catch { console.warn("压测报告归属旁证落盘失败；安全内存报告已保留"); saved = false; } }
         return { ok: true, kind: "plan", runId, report: persisted.value, ...(saved ? { file } : {}) };
       } catch (error) {
         const boundary = createExecutionOutputBoundary(evidence.markers());

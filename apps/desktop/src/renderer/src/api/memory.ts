@@ -209,6 +209,7 @@ export function createMemoryApi(options?: { root?: string; stressClient?: Memory
   let problems: LoadProblem[] = [];
   // 运行历史内存样例（新→旧，与主进程 listRuns 排序一致）：runCollection 产出，
   // runsList/runsGet 读回；runSeq 保证同毫秒多次运行不重名（对齐 Runner 落盘文件名语义）。
+  const moduleRuns = new Map<string, AbortController>();
   const runs: Array<{ file: string; result: RunResult; archiveProject?: ProjectLocator }> = [];
   const memoryDebugInvocations = new Map<string, { invocation: DebugInvocation; startedAt: string }>();
   let runSeq = 0;
@@ -405,6 +406,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
   // system provider and the injected fake transport never reaches the network. The controller's
   // report writer is intentionally a no-op; runsList/runsGet below expose only in-memory history.
   stressController = createStressControllerWithHost(session, {
+    readSavedPlan: (dir,scope,id)=>savedStressPlans.get(JSON.stringify([realpathSync(dir),scope.workspaceId,scope.groupId,scope.projectId]))?.find(p=>p.id===id) ?? null,
     onProgress: (progress, owner) => {
       const source = owner && 'sourceRoot' in owner && typeof owner.sourceRoot === 'string' ? owner.sourceRoot : undefined;
       const value = source && progress.invocationId ? { ...progress, sourceRoot: source } : progress;
@@ -1138,6 +1140,12 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
     },
     // 集合运行（任务 6）：语义对齐 session——未命中集合抛「未找到」；不走真实网络，
     // 固定返回单用例成功结果并记入运行历史（runs list/get 的内存样例由此产出）。
+    async caseRunsList() { return []; },
+    async cancelCollection(input) {
+      const active = moduleRuns.get(JSON.stringify([root,input.locator,input.invocationId]));
+      if (!active || active.signal.aborted) return false;
+      active.abort(); return true;
+    },
     async runCollection(input: RunCollectionInput): Promise<RunResult & { archiveFile?: string }> {
       await ensureReady();
       const location = session.locateCollection(input.locator);
@@ -1145,8 +1153,10 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       if (input.preview) {
         if (root !== input.preview.root) throw new Error("run-launch-preview-changed");
         const { workspaceId, groupId, projectId } = input.locator;
+        const controller = new AbortController(), key = JSON.stringify([root,input.locator,input.invocationId]);
+        moduleRuns.set(key,controller);
         return runMemoryCollection(session, { ...input, preview: { ...input.preview, root: session.root! } }, testingRegistry,
-          createCredentialHost(session, () => secretStore), (file, result) => runs.unshift({ file, result, archiveProject: { workspaceId, groupId, projectId } }));
+          createCredentialHost(session, () => secretStore), (file, result) => runs.unshift({ file, result, archiveProject: { workspaceId, groupId, projectId } }),controller.signal).finally(()=>moduleRuns.delete(key));
 
       }
       const firstApi = (container: ContractCollection | ContractFolder): ApiAsset | undefined => {

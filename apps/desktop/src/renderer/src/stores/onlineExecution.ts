@@ -240,7 +240,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
   };
   const store = shallowReactive({
     context: null as OnlineExecutionContext | null, location: { kind: "local" } as ExecutionLocation,
-    environmentId: undefined as string | undefined, visible: false, jobs: [] as OnlineJob[], error: "", statusRefreshMs: 2000,
+    environmentId: undefined as string | undefined, visible: false, jobs: [] as OnlineJob[], olderCursor:"", loadingOlder:false, hasOlderPage:false, error: "", statusRefreshMs: 2000,
     connection: "unknown" as "unknown" | "connected" | "disconnected", view: null as OnlineProjectView | null,
     latestView: null as OnlineProjectView | null, appliedUpdate: 0,
     projectedDirectoryFiles: [] as DirectoryFiles,
@@ -287,7 +287,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         selections.set(key(store.context), { location: plain(store.location), environmentId: store.environmentId, localOnlyRefIds: [...store.localOnlyRefIds] });
         const previous = retain(store.context); previous.lastUsed = now(); previous.payloadBytes = undefined;
       }
-      generation++; stop(); store.context = context ? plain(context) : null; store.jobs = []; store.view = null; store.project = null; store.agents = null; store.saved = ""; store.directoryDraftConflict = false; store.error = ""; store.localResult = null; store.report = null; store.busy = false; store.running = false; store.connection = "unknown"; store.localOnlyRefIds = []; store.materials = { credentials: [], attachments: [], attachmentPaths: {} };
+      generation++; stop(); store.context = context ? plain(context) : null; store.jobs = []; store.olderCursor=""; store.loadingOlder=false; store.hasOlderPage=false; store.view = null; store.project = null; store.agents = null; store.saved = ""; store.directoryDraftConflict = false; store.error = ""; store.localResult = null; store.report = null; store.busy = false; store.running = false; store.connection = "unknown"; store.localOnlyRefIds = []; store.materials = { credentials: [], attachments: [], attachmentPaths: {} };
       store.latestView = null; store.projectedDirectoryFiles = []; store.projectedDirectoryDeletes = []; store.updatePreview = null; store.saveFeedback = null;
       store.projectAccessLost = false; store.projectReadIssue = ""; preview = null;
       const cachedProject = projectViews.get(key(context));
@@ -519,14 +519,46 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       } catch (error) { if (current(token, context)) { store.error = String(error instanceof Error ? error.message : error); store.connection = "disconnected"; } }
       finally { if (current(token, context)) store.busy = false; }
     },
+    async loadEarlier() {
+      const context = store.context && plain(store.context), token = generation, beforeJobId = store.olderCursor;
+      if (!context || !store.visible || store.loadingOlder || !beforeJobId) return;
+      store.loadingOlder = true;
+      try {
+        const page = OnlineJobSchema.array().parse(await api.onlineExecution({ operation:"list", context, limit:statusPageSize, beforeJobId }));
+        if (!current(token,context) || beforeJobId !== store.olderCursor) return;
+        const seen = new Set(store.jobs.map(row=>row.jobId));
+        const appended:OnlineJob[]=[];
+        for (const job of page) {
+          if (seen.has(job.jobId)) continue;
+          seen.add(job.jobId);
+          appended.push(job);
+          updateJob(job,false);
+        }
+        store.jobs = [...store.jobs,...appended];
+        store.hasOlderPage = true;
+        const cursor = page.at(-1)?.jobId;
+        store.olderCursor = page.length === statusPageSize && cursor && cursor !== beforeJobId ? cursor : "";
+        schedule();
+      } catch (error) {
+        if (current(token,context)) { clearDeniedHistory(error); throw error; }
+      } finally { if (token === generation) store.loadingOlder = false; }
+    },
     async refresh() {
       const context = store.context && plain(store.context); if (!context || !store.visible) return;
       const token = generation;
       try {
         const jobs = await api.onlineExecution({ operation: "list", context, limit: statusPageSize });
         if (!current(token, context)) return;
-        store.jobs = reactive(OnlineJobSchema.array().parse(jobs) as object) as OnlineJob[]; store.connection = "connected";
-        for (const job of store.jobs) updateJob(job, false);
+        const head = OnlineJobSchema.array().parse(jobs);
+        const last = head.at(-1)?.jobId;
+        const overlap = store.hasOlderPage && head.length === statusPageSize ? store.jobs.findIndex(job=>job.jobId===last) : -1;
+        if (overlap < 0) {
+          store.hasOlderPage = false;
+          store.olderCursor = head.length === statusPageSize && last ? last : "";
+        }
+        store.jobs = reactive((overlap < 0 ? head : [...head,...store.jobs.slice(overlap+1)]) as object) as OnlineJob[];
+        store.connection = "connected";
+        for (const job of head) updateJob(job, false);
         prune();
       } catch (error) { if (current(token, context)) { clearDeniedHistory(error); store.error = error instanceof Error ? error.message : String(error); store.connection = "disconnected"; } }
       finally { if (current(token, context)) schedule(); }
@@ -700,7 +732,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
             observeJob(context,job);
           }
           run.fleetJobs = jobs; run.job = jobs[0]!; run.agentRef = jobReference(run.job);
-          if (key(context) === key(store.context)) store.jobs = [...jobs,...store.jobs.filter(j=>!jobs.some(item=>item.jobId===j.jobId))].slice(0,statusPageSize);
+          if (key(context) === key(store.context)) store.jobs = [...jobs,...store.jobs.filter(j=>!jobs.some(item=>item.jobId===j.jobId))];
         }
         else { run.job = OnlineJobSchema.parse(raw); run.agentRef = jobReference(run.job); observeJob(context, run.job); if (isFullOnlineJob(run.job) && run.job.task.debugSessionId) { debugSessions.set(sessionKey, run.job.task.debugSessionId); cached.debugKeys.add(sessionKey); } }
       } catch (error) { const failure = error instanceof z.ZodError && error.issues.some(issue => issue.path.includes('output')) ? new Error('invalid-core-output') : error; run.error = failure instanceof Error ? failure.message : String(failure);
@@ -795,19 +827,28 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       }
       chooseRun(run); store.localResult = run.result ?? null; store.error = run.error;
     },
-    async inspect(job: OnlineJob, intentCurrent: () => boolean = () => true) {
+    async inspect(job: OnlineJob, intentCurrent: () => boolean = () => true, deferSelection = false) {
       const context = store.context && plain(store.context); if (!context) return;
       const scope = onlineJobScope(job);
       if (scope.workspaceId !== context.scope.workspaceId || scope.groupId !== context.scope.groupId || scope.projectId !== context.scope.projectId) throw new Error('fixed-input-mismatch');
-      store.error = '';
-      updateJob(job);
-      const token = generation; store.selectedJobId = job.jobId; store.report = null; store.localResult = null;
-      store.resultSelection = { kind: 'agent', job: plain(job) };
-      if (!isFullOnlineJob(job) || job.reportState !== "archived") return;
+      const token = generation;
+      const select = () => {
+        store.error = '';
+        updateJob(job);
+        store.selectedJobId = job.jobId; store.report = null; store.localResult = null;
+        store.resultSelection = { kind: 'agent', job: plain(job) };
+      };
+      if (!deferSelection) select();
+      if (!isFullOnlineJob(job) || job.reportState !== "archived") {
+        if (deferSelection && intentCurrent()) select();
+        return;
+      }
+      const live = () => intentCurrent() && current(token, context) && (deferSelection || store.selectedJobId === job.jobId);
       let report;
       try { report = await readAgentReport(api, context, job, store.submissions); }
-      catch (error) { if (!intentCurrent() || !current(token, context) || store.selectedJobId !== job.jobId) return; clearDeniedHistory(error, job); throw error; }
-      if (!intentCurrent() || !current(token, context) || store.selectedJobId !== job.jobId) return;
+      catch (error) { if (!live()) return; clearDeniedHistory(error, job); throw error; }
+      if (!live()) return;
+      if (deferSelection) select();
       const selected = store.resultSelection;
       if (current(token, context) && selected?.kind === 'agent' && 'job' in selected && isFullOnlineJob(selected.job) && selected.job.reportState === 'archived' && selected.job.jobId === job.jobId && selected.job.executionId === job.executionId) {
         store.report = report;
@@ -892,6 +933,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     store.historyRestriction = { job: ref && jobReference(ref) };
     const affected = (job: JobRef) => !ref || ref.jobId === job.jobId && ref.executionId === job.executionId && ref.agentId === job.agentId;
     store.jobs = store.jobs.filter(job => !affected(job));
+    if (!ref) {store.olderCursor=""; store.hasOlderPage=false;}
     for (const receipt of store.submissions) {
       if (receipt.job && affected(receipt.job)) receipt.job = undefined;
       if (receipt.fleetJobs?.some(affected)) receipt.fleetJobs = undefined;
@@ -907,7 +949,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     if (store.context) observeJob(store.context, job);
     const index = store.jobs.findIndex(row => row.jobId === job.jobId);
     if (replaceList && index >= 0) store.jobs = store.jobs.map((existing, i) => i === index ? job : existing);
-    else if (replaceList && index < 0 && !isFullOnlineJob(job) && job.state !== 'ended') store.jobs = [job,...store.jobs].slice(0,statusPageSize);
+    else if (replaceList && index < 0 && !isFullOnlineJob(job) && job.state !== 'ended') store.jobs = [job,...store.jobs];
     const same = (previous: OnlineJob) => previous.jobId === job.jobId && previous.executionId === job.executionId;
     const run = store.submissions.find(value => value.agentRef && value.agentRef.jobId === job.jobId && value.agentRef.executionId === job.executionId && value.agentRef.agentId === job.agentId);
     if (run) run.job = job;
@@ -979,7 +1021,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     store.running = run.pending; store.activeLocalRunId = run.pending && run.location.kind === 'local' ? run.runId : '';
     if (!store.visible) return;
     if (run.job) {
-      store.jobs = [run.job, ...store.jobs.filter(job => job.jobId !== run.job!.jobId)].slice(0,statusPageSize);
+      store.jobs = [run.job, ...store.jobs.filter(job => job.jobId !== run.job!.jobId)];
       schedule();
     }
     const selected = store.resultSelection;

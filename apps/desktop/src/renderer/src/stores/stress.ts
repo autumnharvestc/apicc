@@ -10,6 +10,7 @@ import { stressTargetIdentity, type ApiccApi, type DesktopStressReport, type Str
 import { apiSessionKey, projectSessionKey } from "./localIdentity.js";
 
 export interface SavedStressLaunch {
+  updatedAt?:number;
   root: string;
   scope: ProjectLocator;
   id: string;
@@ -542,7 +543,7 @@ export function createStressStore(deps: {
             }
             previewRevision = result.revision;
           }
-          const out = await api.stressRun({ kind: "plan", root: run.root, invocationId: run.invocationId, projectLocator: run.scope, plan, previewRevision, ...(trial ? { trial: true as const } : {}), ...(this.planConfirmedOrigins.length ? { confirmedTargetOrigins: [...this.planConfirmedOrigins] } : {}) });
+          const out = await api.stressRun({ kind: "plan", root: run.root, invocationId: run.invocationId, projectLocator: run.scope, plan, previewRevision, ...(saved ? { savedPlanId:saved.id, savedPlanVersion:saved.updatedAt } : {}), ...(trial ? { trial: true as const } : {}), ...(this.planConfirmedOrigins.length ? { confirmedTargetOrigins: [...this.planConfirmedOrigins] } : {}) });
           if (!current()) return;
           if (!out.ok) {
             if (out.error.code === "target_confirmation_required" && out.error.targetOrigin && !run.cancelled && (saved || request === this.preflightRequest)) {
@@ -593,7 +594,8 @@ export function createStressStore(deps: {
         run.cancelled = true; if (this.planCurrent(this.planOwner, run.generation)) this.planState = "stopping";
         if (!run.runId || !run.hostRoot || run.stopping) return run.stopping;
         run.stopping = api.stressStop({ runId: run.runId, root: run.hostRoot, projectLocator: clone(run.scope) }).then(() => undefined).catch(e => {
-          if (activePlan === run && this.planCurrent(this.planOwner, run.generation)) this.error = e instanceof Error ? e.message : String(e);
+          run.cancelled = false; run.stopping = null;
+          if (activePlan === run && this.planCurrent(this.planOwner, run.generation)) { this.planState="running"; this.error = e instanceof Error ? e.message : String(e); }
         });
         return run.stopping;
       },

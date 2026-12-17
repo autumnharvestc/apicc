@@ -5,8 +5,9 @@ import { StressPlanSchema } from "@apicc/core/schema";
 import type { ApiLocator } from "../../../shared/locations.js";
 import type { OnlineExecutionStore } from "../stores/onlineExecution.js";
 
+export type OpenLaunchTarget = (kind:LaunchKind,id:string,choice?:{locator:ApiLocator;caseId:string;scope:string})=>Promise<void>;
 export type LaunchKind = "module" | "case" | "suite" | "workflow" | "stress";
-export interface LaunchChoice { id: string; label: string; detail?: string; modulePath?: string }
+export interface LaunchChoice { id: string; label: string; detail?: string; modulePath?: string; route?: { moduleId: string; apiId: string; apiName: string; method?: string; path?: string; variant: string } }
 
 export function buildSavedCaseInvocation(locator: ApiLocator, selected: { caseId: string; scope: string }, environmentId?: string, settings?: DebugInvocation["settings"]): Extract<DebugInvocation, { mode: "case" }> {
   const where = { ...locator, folderIds: [...locator.folderIds] };

@@ -107,7 +107,7 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
 
   async function append(
     resultValue: DebugResult,
-    appendOptions: { ownerKey: string; parentHistoryId?: string },
+    appendOptions: { ownerKey: string; taskProject?: string; parentHistoryId?: string },
   ): Promise<Extract<DebugHistoryRecord, { formatVersion: 2 }> | undefined> {
     const preferences = await readPreferencesState();
     if (!preferences.valid) throw configurationError(preferences.diagnostics[0]!);
@@ -130,6 +130,7 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
       formatVersion: 2,
       historyId,
       createdAt: createdAt.toISOString(),
+      ...(appendOptions.taskProject ? {taskProject:appendOptions.taskProject} : {}),
       ...(appendOptions.parentHistoryId === undefined ? {} : { parentHistoryId: appendOptions.parentHistoryId }),
       result,
     });
@@ -175,9 +176,25 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
   }
 
   async function listPartition(filterValue: DebugHistoryListFilter, ownerKey?: string): Promise<DebugHistoryPage> {
+    const { summaries, diagnostics } = await scan(ownerKey);
     const filter = DebugHistoryListFilterSchema.parse(filterValue);
+    const matching = summaries.filter((summary) => matchesFilter(summary, filter));
+    const items = matching.slice(filter.offset, filter.offset + filter.limit);
+    return DebugHistoryPageSchema.parse({
+      items,
+      ...(filter.offset + items.length < matching.length ? { nextOffset: filter.offset + items.length } : {}),
+      diagnostics,
+    });
+  }
+  async function listTasks(key: string) {
+    const projectKey = parseOwnerKey(key);
+    const {summaries} = await scan();
+    return summaries.filter(row => row.taskProject === projectKey).map(({historyId,runId,createdAt,apiName,caseName,result}) =>
+      ({historyId, runId, createdAt, apiName, caseName, result}));
+  }
+  async function scan(ownerKey?:string) {
     const root = await canonicalRoot(false);
-    if (root === null) return { items: [], diagnostics: [] };
+    if (root === null) return { summaries: [], diagnostics: [] };
 
     const diagnostics: DebugHistoryDiagnostic[] = [];
     const entries = await enumerateRecordFiles(root, diagnostics, scanLimit, ownerKey);
@@ -190,13 +207,7 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
       if (summary) summaries.push(summary);
     }
     summaries.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.historyId.localeCompare(left.historyId));
-    const matching = summaries.filter((summary) => matchesFilter(summary, filter));
-    const items = matching.slice(filter.offset, filter.offset + filter.limit);
-    return DebugHistoryPageSchema.parse({
-      items,
-      ...(filter.offset + items.length < matching.length ? { nextOffset: filter.offset + items.length } : {}),
-      diagnostics,
-    });
+    return { summaries, diagnostics };
   }
 
   async function get(historyIdValue: string): Promise<DebugHistoryReadResult> {
@@ -303,7 +314,7 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
     return new DebugHistoryStoreError("Debug history preferences are invalid; append and retention are paused.", issue);
   }
 
-  return { append, list, listOwned, get, getOwned, delete: remove, cleanup, getPreferences, updatePreferences };
+  return { append, list, listTasks, listOwned, get, getOwned, delete: remove, cleanup, getPreferences, updatePreferences };
 
   async function canonicalRoot(create: boolean): Promise<string | null> {
     if (create) await mkdir(configuredRoot, { recursive: true });
@@ -661,6 +672,7 @@ function createSummary(record: DebugHistoryRecord): DebugHistorySummary {
   ].filter((value): value is string => typeof value === "string").join(" ").slice(0, 16_384);
   return DebugHistorySummarySchema.parse({
     historyId: record.historyId,
+    ...(record.formatVersion === 2 && record.taskProject ? {taskProject: record.taskProject, caseName:firstOutcome?.caseName} : {}),
     createdAt: record.createdAt,
     ...(record.parentHistoryId === undefined ? {} : { parentHistoryId: record.parentHistoryId }),
     runId: result.runId,

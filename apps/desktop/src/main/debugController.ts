@@ -22,7 +22,7 @@ import type { DebugCredentialHost } from "./credentialHost.js";
 type Session = ReturnType<typeof createSession>;
 type RegistrySource = PluginRegistry | (() => PluginRegistry | Promise<PluginRegistry>);
 type DebugHistoryAppender = {
-  append(result: DebugResult, options: { ownerKey: string; parentHistoryId?: string }): Promise<unknown>;
+  append(result: DebugResult, options: { ownerKey: string; taskProject?: string; parentHistoryId?: string }): Promise<unknown>;
 };
 
 interface DebugJob {
@@ -32,6 +32,7 @@ interface DebugJob {
   readonly abort: AbortController;
   readonly completion: Promise<DebugResult>;
   historyId?: string;
+  historyUncertain?: true;
   settled: boolean;
 }
 
@@ -47,7 +48,7 @@ export function createDebugController(
   const jobsByOwner = new WeakMap<object, Map<string, DebugJob>>();
   const httpSessions = new Map<string, ReturnType<typeof createHttpSession>>();
 
-  function start(ownerValue: unknown, inputValue: unknown): { runId: string } {
+  function start(ownerValue: unknown, inputValue: unknown, taskProject?: string): { runId: string } {
     const owner = requireOwner(ownerValue);
     const invocation = parseInvocation(inputValue);
     const identity = invocation.mode === "free"
@@ -105,11 +106,13 @@ export function createDebugController(
       try {
         const record = await history.append(result, {
           ownerKey: historyOwnerKey,
+          ...(taskProject ? {taskProject} : {}),
           ...(invocation.parentHistoryId === undefined ? {} : { parentHistoryId: invocation.parentHistoryId }),
         });
         if (record && typeof record === "object" && "historyId" in record && typeof record.historyId === "string") entry.historyId = record.historyId;
         return result;
       } catch {
+        entry.historyUncertain=true;
         return { ...result, warnings: [...result.warnings, "调试结果已完成，但本机历史写入或清理未完整成功。"] };
       }
     });
@@ -207,7 +210,7 @@ export function createDebugController(
   function wait(ownerValue: unknown, runId: string, includeHistoryId = false): Promise<DebugResult & { historyId?: string }> {
     const entry = findJob(ownerValue, runId);
     if (!entry) throw new Error("Debug run not found for this renderer owner.");
-    return includeHistoryId ? entry.completion.then(result => entry.historyId ? { ...result, historyId: entry.historyId } : result) : entry.completion;
+    return includeHistoryId ? entry.completion.then(result => entry.historyId ? { ...result, historyId: entry.historyId } : entry.historyUncertain ? {...result,historyUncertain:true as const} : result) : entry.completion;
   }
 
   function cancel(ownerValue: unknown, runId: string): DebugCancelResult {

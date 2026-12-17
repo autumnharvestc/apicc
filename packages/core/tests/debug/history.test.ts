@@ -659,3 +659,15 @@ describe("debug history", () => {
     expect((await history.get(saved!.historyId)).record?.historyId).toBe(saved!.historyId);
   });
 });
+
+it("indexes explicit launch records separately per project across reopen and delete",async()=>{
+  const root=await privateRoot(), store=createDebugHistoryStore({root});
+  const owner=await ownerKey(root), first="a".repeat(64), second="b".repeat(64);
+  const launched=await store.append(completedResult(),{ownerKey:owner, taskProject:first});
+  await store.append(completedResult(),{ownerKey:owner, taskProject:second});
+  await store.append(completedResult(),{ownerKey:owner});
+  const reopened=createDebugHistoryStore({root});
+  expect((await reopened.listTasks(first)).map(row=>row.historyId)).toEqual([launched!.historyId]);
+  await reopened.delete(launched!.historyId);
+  expect(await reopened.listTasks(first)).toEqual([]);
+});

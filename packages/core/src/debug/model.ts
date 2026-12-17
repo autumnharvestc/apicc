@@ -378,6 +378,7 @@ export const DebugHistoryRecordV1Schema = z.object({
 }).strict();
 
 export const DebugHistoryRecordV2Schema = z.object({
+  taskProject: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   formatVersion: z.literal(2),
   historyId: HistoryUuidSchema,
   createdAt: z.string().datetime(),
@@ -393,6 +394,8 @@ export const DebugHistoryRecordSchema = z.discriminatedUnion("formatVersion", [
 export const DebugHistoryResultFilterSchema = z.enum(["passed", "failed", "aborted"]);
 
 export const DebugHistorySummarySchema = z.object({
+  taskProject: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  caseName: z.string().optional(),
   historyId: HistoryUuidSchema,
   createdAt: z.string().datetime(),
   parentHistoryId: HistoryUuidSchema.optional(),

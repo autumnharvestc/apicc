@@ -189,7 +189,7 @@ const LegacyStressRunInputSchema = z.object({
   connectionMode: z.enum(["pooled", "fresh"]).optional(),
   confirmedTargetOrigins: StressOriginListSchema.optional(),
 }).strict();
-const StressRunInputSchema = z.union([LegacyStressRunInputSchema, z.object({ kind: z.literal("plan"), trial: z.literal(true).optional(), previewRevision: z.string().min(1).optional(), root: z.string().min(1), invocationId: z.string().uuid(), projectLocator: ProjectLocatorSchema, plan: StressPlanSchema, confirmedTargetOrigins: StressOriginListSchema.optional() }).strict()]);
+const StressRunInputSchema = z.union([LegacyStressRunInputSchema, z.object({ savedPlanId:z.string().uuid().optional(), savedPlanVersion:z.number().int().nonnegative().optional(), kind: z.literal("plan"), trial: z.literal(true).optional(), previewRevision: z.string().min(1).optional(), root: z.string().min(1), invocationId: z.string().uuid(), projectLocator: ProjectLocatorSchema, plan: StressPlanSchema, confirmedTargetOrigins: StressOriginListSchema.optional() }).strict()]);
 const ImportPreviewInputSchema = z.object({ fileName: z.string(), content: z.string() }).strict();
 const ImportPlanInputSchema = z.discriminatedUnion("mode", [
   z.object({ previewToken: z.string().uuid(), mode: z.literal("project"), target: GroupLocatorSchema, name: z.string() }).strict(),
@@ -307,9 +307,11 @@ export const IpcArgsSchemas = {
     z.string().uuid(),
     z.object({ historyId: z.string().uuid(), project: ProjectLocatorSchema }).strict(),
   ])]),
-  [IpcChannel.RunCollection]: z.tuple([z.object({ locator: CollectionLocatorSchema, envName: z.string().nullish(),
+  [IpcChannel.CancelCollection]: z.tuple([z.object({ locator: CollectionLocatorSchema, invocationId: z.string().uuid() }).strict()]),
+  [IpcChannel.RunCollection]: z.tuple([z.object({ invocationId: z.string().uuid().optional(), locator: CollectionLocatorSchema, envName: z.string().nullish(),
     preview: z.object({ root: z.string().min(1), revision: z.string().min(1), environmentId: z.string().optional() }).strict().optional() }).strict()]),
   [IpcChannel.PreviewCollection]: z.tuple([z.object({ root: z.string().min(1), locator: CollectionLocatorSchema, environmentId: z.string().optional() }).strict()]),
+  [IpcChannel.CaseRunsList]: z.tuple([z.object({root:z.string().min(1),project:ProjectLocatorSchema}).strict()]),
   [IpcChannel.RunsList]: z.tuple([]),
   [IpcChannel.RunsGet]: z.union([z.tuple([z.string()]), z.tuple([StressReportFileSchema, z.object({ scope: ProjectLocatorSchema, digest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict()])]),
   [IpcChannel.ImportPreview]: z.tuple([ImportPreviewInputSchema]),
@@ -475,7 +477,9 @@ const resultMethodByChannel = {
   [IpcChannel.DebugHistoryRestore]: "debugHistoryRestore",
   [IpcChannel.DebugHistoryReplay]: "debugHistoryReplay",
   [IpcChannel.RunCollection]: "runCollection",
+  [IpcChannel.CancelCollection]: "cancelCollection",
   [IpcChannel.PreviewCollection]: "previewCollection",
+  [IpcChannel.CaseRunsList]: "caseRunsList",
   [IpcChannel.RunsList]: "runsList",
   [IpcChannel.RunsGet]: "runsGet",
   [IpcChannel.ImportPreview]: "importPreview",

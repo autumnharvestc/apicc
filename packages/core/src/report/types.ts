@@ -54,6 +54,8 @@ export interface CaseOutcome extends Partial<WorkflowNodeIdentity> {
 }
 
 export interface RunResult {
+  moduleStopped?: true;
+  moduleScope?: { started:number; total:number; rowsStarted?:number; rowsPlanned?:number; requestsStarted?:number };
   /** Desktop workflow history. Metadata only, rows and trace live once on this report. */
   workflowDetail?: import("../workflow/runner.js").WorkflowRunResult;
   /** Container scripts that failed or finished without producing an execution row. */

@@ -8,7 +8,8 @@ import { useI18n } from 'vue-i18n';
 import { BellOutlined } from '@ant-design/icons-vue';
 import type { OnlineSchedulesStore } from '../../stores/onlineSchedules.js';
 import OnlineDeliveryList from './OnlineDeliveryList.vue';
-const props = defineProps<{ schedules: OnlineSchedulesStore }>();
+import {isFullOnlineJob} from "../../../../shared/online/execution.js";
+const props = defineProps<{ schedules: OnlineSchedulesStore; jobs?: readonly import("../../../../shared/online/execution.js").OnlineJob[] }>();
 const emit = defineEmits<{ navigate: [event: NotificationEvent, dest: 'schedules'|'records', position: NotificationPosition] }>();
 const msg = useRecordMessages();
 const workbench = useWorkbenchPosition(() => JSON.stringify(props.schedules.context));
@@ -16,6 +17,8 @@ const scroll = ref<HTMLElement>(), selected = ref(''), unavailable = ref(false),
 const events = computed(() => props.schedules.notifications?.items ?? []);
 const current = computed(() => events.value.find(item => item.id === selected.value) ?? (!selected.value && !unavailable.value ? events.value[0] : undefined));
 function select(event: NotificationEvent) {
+  props.schedules.navigationIntent++;
+  props.schedules.returnTo = null;
   unavailable.value = false; selected.value = event.id;
   if (props.schedules.error === "linked-record-unavailable") props.schedules.error = "";
   props.schedules.restorePosition = null;
@@ -80,6 +83,12 @@ watch(() => [props.schedules.context, props.schedules.visible, props.schedules.r
     props.schedules.restorePosition = null;
   }
 }, { immediate: true });
+const currentReport = computed(()=>{
+  const row=current.value;
+  if(!row?.jobId || !row.executionId || row.projectId!==props.schedules.context?.scope.projectId) return;
+  const job=props.jobs?.find(j=>j.executionId===row.executionId && j.jobId===row.jobId);
+  if(job && isFullOnlineJob(job)) return job.reportState;
+});
 </script>
 <template>
   <section class="notifications online-surface">
@@ -98,7 +107,7 @@ watch(() => [props.schedules.context, props.schedules.visible, props.schedules.r
             <span class="read-dot" :class="{read:event.read}" :title="t(event.read ? 'scheduleCenter.read' : 'scheduleCenter.unread')"></span>
             <span class="event-name"><strong>{{ event.scheduleName }}</strong><small>{{ event.projectName }}</small><span class="sr-only">{{ t(event.read ? 'scheduleCenter.read' : 'scheduleCenter.unread') }}</span></span>
             <span class="pill verdict" :class="eventTone(event)" :data-verdict="event.verdict">{{ eventLabel(event) }}</span>
-            <time class="num" :title="time(event.plannedAtUtc)">{{ event.plannedAtUtc ? recordTime(event.plannedAtUtc,locale,true) + ' UTC' : t('onlineExecution.notCollected') }}</time>
+            <time class="num" :title="time(event.createdAtUtc)">{{ event.createdAtUtc ? recordTime(event.createdAtUtc,locale,true) + ' UTC' : t('onlineExecution.notCollected') }}</time>
           </button>
         </article>
       </div>
@@ -116,13 +125,15 @@ watch(() => [props.schedules.context, props.schedules.visible, props.schedules.r
           <span class="pill" :class="current.read ? 'pill-info' : 'pill-accent'">{{ current.read ? t('scheduleCenter.read') : t('scheduleCenter.unread') }}</span>
           <button v-if="!current.read" class="btn-secondary" data-testid="notification-read" @click="schedules.markRead(current.id)">{{ t('scheduleCenter.markRead') }}</button>
         </header>
-        <h3 class="section-title">{{ t('runRecords.noticeResult') }}</h3>
+        <h3 class="section-title">{{ t('runImprovements.atNotification') }}</h3>
         <dl class="fact-grid">
-          <dt>{{ t('onlineExecution.verdict') }}</dt><dd><span class="pill verdict" :class="verdictTone(current.verdict)" :data-verdict="current.verdict">{{ executionLabel(current.verdict) }}</span></dd>
+          <dt v-if="current.verdict">{{ t('onlineExecution.verdict') }}</dt><dd v-if="current.verdict"><span class="pill verdict" :class="verdictTone(current.verdict)" :data-verdict="current.verdict">{{ executionLabel(current.verdict) }}</span></dd>
+          <dt>{{ t("runImprovements.sent") }}</dt><dd>{{ time(current.createdAtUtc) }}</dd>
           <dt>{{ t('scheduleHistory.reason') }}</dt><dd>{{ reason(current.reasonCode) }}</dd>
-          <dt>{{ t('onlineExecution.archive') }}</dt><dd>{{ current.reportState === 'pending' ? t('runRecords.pendingArchive') : executionLabel(current.reportState) }}</dd>
-          <dt>{{ t('scheduleHistory.planned') }}</dt><dd class="num">{{ time(current.plannedAtUtc) }}</dd>
-          <dt>{{ t('scheduleHistory.actual') }}</dt><dd class="num">{{ time(current.startedAtUtc) }}</dd></dl>
+          <template v-if="current.eventKind!=='paused'"><dt>{{ t('onlineExecution.archive') }}</dt><dd>{{ current.reportState === 'pending' ? t('runRecords.pendingArchive') : executionLabel(current.reportState) }}</dd></template>
+          <template v-if="current.plannedAtUtc"><dt>{{ t('scheduleHistory.planned') }}</dt><dd class="num">{{ time(current.plannedAtUtc) }}</dd></template>
+          <template v-if="current.startedAtUtc"><dt>{{ t('scheduleHistory.actual') }}</dt><dd class="num">{{ time(current.startedAtUtc) }}</dd></template></dl>
+        <p v-if="currentReport" class="archive-current">{{ t("runImprovements.archiveNow") }} · {{currentReport==='pending' ? t('runRecords.pendingArchive') : executionLabel(currentReport)}}</p>
         <div class="links"><button data-testid="notification-plan" @click="navigate(current,'schedules')">{{ msg("plan") }}</button><button data-testid="notification-run" :disabled="!current.jobId || !current.executionId" @click="navigate(current,'records')">{{ msg("run") }}</button></div>
         <p v-if="!current.jobId || !current.executionId" role="status" class="muted note">{{ msg("noRun") }}</p>
         <h3 class="section-title">{{ t('runRecords.delivery') }}</h3><p v-if="!current.deliveries.length" class="muted">{{ label(current.notificationState) }}</p><OnlineDeliveryList :deliveries="current.deliveries" />

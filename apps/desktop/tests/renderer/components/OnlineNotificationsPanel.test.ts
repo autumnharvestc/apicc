@@ -46,6 +46,7 @@ function fixture(crossProject = false, runInput?: (input: Record<string, any>) =
   const calls: Array<Record<string, any>> = [];
   let remoteJobs: OnlineJob[] = [];
   let listGate: Promise<void> | undefined;
+  let jobGate: Promise<void> | undefined;
   const api = { assertionOperators: async () => [], onlineExecution: async (input: Record<string, any>) => {
     calls.push(input);
     if (input.operation === 'list') return remoteJobs;
@@ -56,6 +57,7 @@ function fixture(crossProject = false, runInput?: (input: Record<string, any>) =
     if (input.operation === 'options') return scheduleOptions();
     if (input.operation === 'list') return {items:[],nextBeforeId:null};
     if (input.operation === 'detail') return {...scheduleView(),id:input.id,workspaceId:input.context.scope.workspaceId,projectId:input.context.scope.projectId,name:'Linked schedule'};
+    if (input.operation === 'originalJob' && jobGate) await jobGate;
     if (input.operation === 'originalJob') return {jobId:input.jobId,executionId:input.executionId,agentId:'5'};
     if (crossProject && input.operation === 'notifications' && input.beforeId) return {items:[{...response.items[0],id:'5',projectId:'44',jobId:'701',executionId:'702',scheduleName:'Other project schedule',link:'/workspaces/11/projects/44/schedules/6'}],nextBeforeId:null};
     if (input.operation === 'notifications' && listGate) await listGate; return input.operation === 'markNotificationRead' ? { id: input.id, read: true } : input.beforeId ? { items: [], nextBeforeId: null } : response; } } as unknown as ApiccApi;
@@ -65,7 +67,7 @@ function fixture(crossProject = false, runInput?: (input: Record<string, any>) =
   execution.view = { project, problems: [], assets: { ...context.scope, format: 'contract-files-v1', contractProjectId: project.id, version: '1', manifestHash: 'a'.repeat(64), files: [] } };
   const adapter = createOnlineProjectAdapter(execution, api, () => true, () => true);
   const { i18n } = createI18nInstance(); i18n.global.locale.value = 'zh-CN';
-  return { online, execution, i18n, calls, setRemoteJobs(jobs: OnlineJob[]) { remoteJobs = jobs; }, delayList(promise: Promise<void>) { listGate = promise; }, view: mount(OnlineProjectAssets, { props: { online, adapter, localProjects: [], view: 'run', openProject: async (ws:string,id:string) => {
+  return { online, execution, i18n, calls, delayJob(wait:Promise<void>){jobGate=wait;}, setRemoteJobs(jobs: OnlineJob[]) { remoteJobs = jobs; }, delayList(promise: Promise<void>) { listGate = promise; }, view: mount(OnlineProjectAssets, { props: { online, adapter, localProjects: [], view: 'run', openProject: async (ws:string,id:string) => {
     calls.push({operation:'switch-tab',workspaceId:ws,projectId:id});
     if (!crossProject || ws !== context.scope.workspaceId || !['33','44'].includes(id)) return false;
     execution.activate({...context,scope:{...context.scope,projectId:id}});
@@ -152,13 +154,13 @@ it('shows in-app read state and external failure separately from an uncollected 
   try {
     await f.view.findAll('nav.run-tabs button').find(button => button.text() === '通知')!.trigger('click'); await flushPromises();
     expect(f.view.text()).toContain('每日回归');
-    expect(f.view.text()).toContain('投递失败'); expect(f.view.get('.notice-detail dl dd').text()).toBe('未采集');
+    expect(f.view.text()).toContain('投递失败'); expect(f.view.get('.notice-detail dl dd').text()).toContain('UTC'); expect(f.view.get('.notice-detail dl').text()).not.toContain('未采集');
     expect(f.view.text()).toContain('Webhook'); expect(f.view.text()).toContain('站内未读'); expect(f.view.text()).toContain('UTC');
     await f.view.get('[data-testid="notification-read"]').trigger('click'); await flushPromises();
     expect(f.view.text()).toContain('站内已读');
     expect(f.calls.find(c => c.operation === 'markNotificationRead')).toEqual({ operation: 'markNotificationRead', context, id: '6' });
     f.i18n.global.locale.value = 'en'; await flushPromises();
-    expect(f.view.text()).toContain('Delivery failed'); expect(f.view.get('.notice-detail dl dd').text()).toBe('Not collected');
+    expect(f.view.text()).toContain('Delivery failed'); expect(f.view.get('.notice-detail dl dd').text()).toContain('UTC'); expect(f.view.get('.notice-detail dl').text()).not.toContain('Not collected');
     expect(f.view.find('pre').exists()).toBe(false);
   } finally { f.execution.setVisible(false); }
 });
@@ -243,6 +245,9 @@ it("opens a cross-project status beyond the recent page and restores the unread 
     expect(first.findAll('.links button').map(b=>b.text())).toEqual(['查看计划','查看本次运行']);
     expect(first.get('[data-testid="notification-run"]').attributes('disabled')).toBeDefined();
     expect(first.text()).toContain('此通知没有关联运行');
+    expect(first.text()).toContain('通知发出时');
+    expect(first.text()).not.toContain('未采集');
+    expect(f.view.get(".event-row time").text()).toContain("UTC");
     await f.view.get('[data-testid="notification-more"]').trigger('click'); await flushPromises();
     (f.view.get('.event-scroll').element as HTMLElement).scrollTop=72;
     await f.view.findAll('[data-event]')[1]!.trigger('click'); await flushPromises();
@@ -273,4 +278,26 @@ it("reads the exact schedule when the notification has no job and leaves its rea
     await f.view.getComponent(OnlineRunRecordsHost).vm.backToNotification(); await flushPromises();
     expect(f.view.get('.notifications article[aria-current=true]').text()).toContain('站内未读');
   } finally { f.execution.setVisible(false); }
+});
+
+it.each([false,true])("keeps notification B on a late same-project lookup for A (failure %s)",async fail=>{
+  const f=fixture();
+  try {
+    await f.view.get('[data-testid="run-pane-notifications"]').trigger("click"); await flushPromises();
+    const page=f.online.schedules.notifications!;
+    f.online.schedules.notifications={...page,items:[{...page.items[0]!,id:'512',scheduleName:'Task A',jobId:'701',executionId:'702'},...page.items]};
+    await flushPromises();
+    await f.view.get('[data-event="512"]').trigger("click");
+    let release!:()=>void;
+    f.delayJob(new Promise<void>((resolve,reject)=>{release=()=>fail?reject(Error("old")):resolve();}));
+    await f.view.get('[data-testid="notification-run"]').trigger("click"); await flushPromises();
+    expect(f.calls.some(item=>item.operation==='originalJob')).toBe(true);
+    const b=f.view.findAll('[data-event]')[1]!;
+    await b.trigger("click"); await flushPromises();
+    const name=f.view.get('.notice-detail h2').text();expect(name).not.toBe("Task A");
+    release(); await flushPromises();
+    expect(f.view.get('.notice-detail h2').text()).toBe(name);
+    expect(f.online.schedules.returnTo).toBeNull();
+    expect(f.calls.some(item=>item.operation==='status')).toBe(false);
+  } finally { f.execution.setVisible(false); f.view.unmount(); }
 });

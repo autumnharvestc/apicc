@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RecordFilters from "../RecordFilters.vue";
+import { matchesRecord, clearRecordFilters, timestamp } from "../../execution/recordFilters.js";
 import { debugVerdict } from "../../execution/debugVerdict.js";
 import { computed, nextTick, onBeforeUnmount, provide, ref, watch } from "vue";
 import { InboxOutlined } from "@ant-design/icons-vue";
@@ -61,7 +63,7 @@ watch(() => schedules.value.paneRequest, request => {
   if (request && props.active && scopesMatch(e.value.context, request.context)) { hideDetail.value = false; emit("update:pane", request.pane); }
 }, { immediate: true, flush: "post" });
 onBeforeUnmount(() => { intent++; });
-type Row = { key: string; job?: OnlineJob; run?: RunRecord; name: string; targetId?: string; position: string; kind?: string; trial?: boolean; time?: string | number; timeKind?: "started" | "finished" | "submitted"; state: string; tone?: string; verdict?: string; elapsedMs?: number };
+type Row = { key: string; job?: OnlineJob; run?: RunRecord; name: string; targetId?: string; position: string; kind?: string; trial?: boolean; time?: string | number; orderTime?:string|number; timeKind?: "started" | "finished" | "submitted"; state: string; tone?: string; verdict?: string; elapsedMs?: number };
 function toneOf(value: string | undefined) {
   if (!value) return "";
   if (["connected","available","applied","passed","released","archived"].includes(value)) return "pass";
@@ -91,7 +93,8 @@ const rows = computed(() => {
     const full = isFullOnlineJob(job) ? job : undefined;
     const target = full?.task.target;
     const report = selectedKey.value === key && full?.reportState === "archived" && e.value.report?.executionId === job.executionId ? e.value.report : undefined;
-    const facts = full && jobRecordFacts(full, e.value.view, report);
+    const snapshot = full && jobRecordFacts(full, e.value.view);
+    const facts = full && report ? jobRecordFacts(full, e.value.view, report) : snapshot;
     const number = "#" + shortRecordId(job.jobId);
     const recordedAgent = facts?.agentName || (receipt?.agentRef?.agentId === job.agentId ? receipt?.locationName : undefined);
     const currentAgent = e.value.agents?.agents.find(agent => agent.id === job.agentId);
@@ -102,8 +105,9 @@ const rows = computed(() => {
     result.push({ key, job, run: receipt, name: full ? name || code(full.task.target.kind) + " " + number : number,
       targetId: facts?.targetId, position: t("onlineExecution.agent") + " · " + agentName, kind: target?.kind,
       trial: receipt?.target.stressTrial || facts?.trial,
-      time: facts?.startedAt ?? facts?.finishedAt ?? (full ? receipt?.submittedAt : undefined),
-      timeKind: facts?.startedAt !== undefined ? "started" : facts?.finishedAt !== undefined ? "finished" : receipt?.submittedAt ? "submitted" : undefined,
+      orderTime: receipt?.submittedAt ?? snapshot?.startedAt ?? snapshot?.finishedAt,
+      time: receipt?.submittedAt ?? snapshot?.startedAt ?? snapshot?.finishedAt ?? facts?.startedAt ?? facts?.finishedAt,
+      timeKind: receipt?.submittedAt !== undefined ? "submitted" : snapshot?.startedAt !== undefined ? "started" : snapshot?.finishedAt !== undefined ? "finished" : facts?.startedAt !== undefined ? "started" : facts?.finishedAt !== undefined ? "finished" : undefined,
       state: code(job.state), tone: toneOf(job.state), elapsedMs: elapsedMs(facts?.startedAt, facts?.finishedAt), verdict: full && typeof full.summary?.verdict === "string" ? full.summary.verdict : report?.verdict });
   }
   for (const receipt of e.value.submissions) {
@@ -123,7 +127,14 @@ const rows = computed(() => {
   const groupReceipt = (job: OnlineJob) => e.value.submissions.find(run => run.fleetJobs?.some(peer => jobKey(peer) === jobKey(job)));
   e.value.jobs.forEach(job => addJob(job, groupReceipt(job)));
   if (selectedJob.value) addJob(selectedJob.value, groupReceipt(selectedJob.value));
-  return result;
+  return result.sort((a,b)=>timestamp(b.job ? b.orderTime : b.time)-timestamp(a.job ? a.orderTime : a.time));
+});
+const facet = (row:Row)=>({ kind:row.kind ? code(row.kind) : "", location:row.position, state:row.state, verdict:code(row.verdict), time:row.time });
+const visible = computed(()=>rows.value.filter(row=>matchesRecord(workbench.value,facet(row),[row.name,row.key,row.targetId])));
+async function earlier() { try {await e.value.loadEarlier();} catch(error) {props.reportError(error);} }
+watch(visible,items=>{
+  if (props.pane==="records" && selectedKey.value && !hideDetail.value && rows.value.some(row=>row.key===selectedKey.value)
+    && !items.some(row=>row.key===selectedKey.value)) { workbench.value.onlineRecord=null; hideDetail.value=true; }
 });
 const selectedRow = computed(() => rows.value.find(row => row.key === selectedKey.value));
 const stressReceipt = computed(() => selectedRow.value?.run?.target.kind === "stress" ? selectedRow.value.run : undefined);
@@ -158,10 +169,14 @@ async function cancelRow(row: Row) {
     else if (row.run?.location.kind === "local" && row.run.runId === e.value.activeLocalRunId) await e.value.cancelLocal();
   } catch (error) { if (scopesMatch(context,e.value.context)) props.reportError(error); }
 }
-watch(() => [props.pane,e.value.context,props.active] as const, async () => {
-  if (props.pane !== "records" || !props.active) return;
+watch(() => [props.pane,e.value.context,props.active,loading.value, hideDetail.value] as const, async () => {
+  if (props.pane !== "records" || !props.active || loading.value) return;
+  const offset=workbench.value.recordScrollTop;
   await nextTick();
-  if (list.value) list.value.scrollTop = workbench.value.recordScrollTop;
+  if (list.value) {
+    list.value.scrollTop = offset;
+    if(hideDetail.value) list.value.querySelector<HTMLElement>('[aria-current="true"] .record-link')?.focus({preventScroll:true});
+  }
 }, {immediate:true});
 async function choose(row: Row) {
   schedules.value.navigationIntent++;
@@ -173,6 +188,7 @@ async function choose(row: Row) {
   catch (err) { if (live()) issue.value = err instanceof Error ? err.message : String(err); }
 }
 async function inspectLaunch(id?: string) {
+  clearRecordFilters(workbench.value);
   workbench.value.onlineRecord = id ? { runId: id } : null;
   go("records", true); await nextTick(); hideDetail.value = false;
   if (id) try { await e.value.selectSubmission(id); } catch (err) { props.reportError(err); }
@@ -184,8 +200,11 @@ async function original(ctx: OnlineExecutionContext, jobId: string, executionId:
   const job = OnlineJobSchema.parse(await props.adapter.bridge.onlineExecution({operation:"status", context:ctx, runId:jobId,location:{kind:"agent",agentId:ref.agentId}}));
   if (!live()) return false;
   if (job.jobId !== jobId || job.executionId !== executionId || job.agentId !== ref.agentId) throw new Error("fixed-input-mismatch");
+  await e.value.inspect(job, live, true);
+  if (!live()) return false;
+  clearRecordFilters(workbench.value);
   workbench.value.onlineRecord = { jobId: job.jobId, executionId: job.executionId, agentId: job.agentId };
-  await e.value.inspect(job,live); return live();
+  return true;
 }
 async function scheduleReport(row: ScheduleOccurrence) {
   const ctx=e.value.context, plan=schedules.value.selected;
@@ -210,13 +229,13 @@ async function notification(event: NotificationEvent, dest: "schedules"|"records
     if (n !== store.navigationIntent) return;
     const target=e.value.context!, version=store.contextVersion;
     const live=() => n===store.navigationIntent && version===store.contextVersion && scopesMatch(target,e.value.context) && e.value.visible;
-    if (dest === 'records') {
-      e.value.resultSelection=null; e.value.report=null; e.value.localResult=null; e.value.selectedJobId=""; e.value.error="";
-    }
+    if (dest==="records" && event.jobId && event.executionId) {
+      if (!await original(target,event.jobId,event.executionId,live)) return;
+    } else if (dest==="schedules") workbench.value.scheduleId=event.scheduleId;
     store.paneRequest={ context:target,pane:dest }; await nextTick(); await nextTick();
     if (!live()) return;
     if (dest==="schedules") { await store.inspect(event.scheduleId); if (live() && !store.selected) throw new Error(msg("unavailable")); }
-    else if (event.jobId && event.executionId) await original(target,event.jobId,event.executionId,live);
+
   } catch(err) {
     if (n!==store.navigationIntent) return;
     if (e.value.context?.scope.projectId === event.projectId && !scopesMatch(ctx,e.value.context)) {
@@ -279,20 +298,22 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
   <RunWorkbench online :pane="pane" data-testid="online-run-host" @navigate="changePane">
     <p v-if="issue" role="alert">{{ issue }}</p>
     <OnlineRunLaunch v-if="pane==='launch'" :execution="e" :adapter="adapter" :read-only="readOnly" :dirty-stress-plan-id="dirtyStressPlanId" :report-error="reportError" @records="inspectLaunch" />
-    <div v-show="pane==='records'" class="records-layout" data-testid="online-run-records"><aside ref="list" class="record-list" @scroll="workbench.recordScrollTop = ($event.currentTarget as HTMLElement).scrollTop">
-      <header class="record-heading"><h2>{{ t('runRecords.onlineHistory') }}</h2><div class="record-tools">
-        <button :aria-label="t('onlineExecution.refreshNow')" @click="refreshRecords">{{ t('runRecords.refresh') }}</button>
+    <div v-show="pane==='records'" class="records-layout" :class="{inspecting:!!selected && !hideDetail}" data-testid="online-run-records"><aside ref="list" class="record-list" @scroll="!loading && (workbench.recordScrollTop = ($event.currentTarget as HTMLElement).scrollTop)">
+      <header class="record-heading"><h2>{{ t('runImprovements.records') }}</h2><div class="record-tools">
+        <button :aria-label="t('onlineExecution.refreshNow')" @click="refreshRecords">{{ msg("refresh") }}</button>
         <details class="list-settings"><summary>{{ t('runRecords.settings') }}</summary><div><p>{{ msg("recent") }}</p><p>{{ msg("session") }}</p>
           <label>{{ t("onlineExecution.refresh") }} <input type="number" min="1" max="2147483647" :value="e.statusRefreshMs" @change="event => { try {e.setRefreshMs(Number((event.target as HTMLInputElement).value))} catch(err){reportError(err)} }" /> ms</label></div></details>
       </div></header>
+      <RecordFilters :position="workbench" :items="rows.map(facet)" online />
       <p v-if="loading" class="record-loading" role="status">{{ t('onlineExecution.loading') }}</p>
       <div v-else-if="!rows.length" class="record-empty">
         <span class="empty-icon" aria-hidden="true"><InboxOutlined /></span>
         <p>{{ msg("noRecords") }}</p>
         <button class="record-primary" @click="changePane('launch')">{{ msg("launch") }}</button>
       </div>
+      <p v-else-if="!visible.length">{{ t("testPresentation.noMatches") }}</p>
       <table v-else class="record-table"><thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('runRecords.time') }} · UTC</th><th>{{ t('stressReportUi.duration') }}</th><th>{{ t('runRecords.status') }}</th><th>{{ t('runRecords.conclusion') }}</th><th>{{ t('onlineExecution.actions') }}</th></tr></thead>
-        <tbody><tr v-for="row in rows" :key="row.key" class="record-row" :aria-current="row.key===selectedKey" :data-record="row.key" @click="choose(row)">
+        <tbody><tr v-for="row in visible" :key="row.key" class="record-row" :aria-current="row.key===selectedKey" :data-record="row.key" @click="choose(row)">
           <th scope="row"><button class="record-link" :title="[row.name,row.job?.jobId ?? row.run?.runId,row.targetId].filter(Boolean).join(' · ')" @click.stop="choose(row)"><strong v-if="row.trial">{{ t("stressTrust.trial") }} · </strong>{{ row.name }}</button><span class="record-location" :title="row.position">{{ row.position }}</span></th>
           <td class="record-time"><time v-if="row.time !== undefined" :title="recordTime(row.time,locale)" :datetime="String(row.time)"><span v-if="row.timeKind" class="record-time-kind">{{ msg(row.timeKind) }}</span>{{ recordTime(row.time,locale,true) }}</time><template v-else>{{ msg('notRecorded') }}</template></td>
           <td class="record-elapsed num">{{ row.elapsedMs === undefined ? '—' : formatElapsed(row.elapsedMs) }}</td>
@@ -303,7 +324,9 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
             <button v-else class="view-record" @click.stop="choose(row)">{{ t('runRecords.details') }}</button></td>
         </tr></tbody>
       </table>
+      <button v-if="e.olderCursor" data-testid="records-more" :disabled="e.loadingOlder" @click="earlier">{{ t("runImprovements.earlier") }}</button>
     </aside><article class="record-detail">
+      <button v-if="selected && !selectedRow && !hideDetail" class="record-back" @click="returnList">{{msg("back")}}</button>
       <header v-if="selectedRow && !hideDetail" class="record-heading"><h2 :title="selectedRow.targetId">{{ selectedRow.name }}</h2>
         <span v-if="selectedRow.trial" class="pill pill-warn">{{ t("stressTrust.trial") }}</span>
         <template v-if="stressReceipt">
@@ -316,7 +339,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
       <p v-if="hideDetail || !selected">{{ msg("pick") }}</p><OnlineExecutionPanel :report-visible="active && pane==='records' && !hideDetail && !!selected" :project-locator="e.project && e.context && !e.projectAccessLost ? adapter.locator() : undefined" @locate="emit('locate',$event)" v-show="!hideDetail && (selected || e.error)" :execution="e" report-only :ai="ai" @collaboration="emit('collaboration',$event)" />
     </article></div>
     <OnlineSchedulesPanel v-if="pane==='schedules'" :execution="e" :schedules="schedules" :draft-dirty="dirty" @report="scheduleReport" />
-    <OnlineNotificationsPanel v-if="pane==='notifications'" :schedules="schedules" @navigate="notification" />
+    <OnlineNotificationsPanel v-if="pane==='notifications'" :schedules="schedules" :jobs="e.jobs" @navigate="notification" />
   </RunWorkbench>
 </template>
 <style scoped src="../../styles/run-records.css"></style>
@@ -325,8 +348,8 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
 .return{border:0;background:transparent;padding:7px 10px;cursor:pointer;font:inherit}.return{align-self:flex-start;color:var(--accent)}input[type=number]{max-width:92px}.record-detail :deep(.execution){border:0;padding:8px 2px}.record-actions{align-items:baseline}
 .record-location{display:block;margin-top:3px;color:var(--text-muted);font-size:12px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .record-time-kind{display:inline-block;margin:0 6px 0 0;color:var(--text-muted);font-size:11px;font-weight:600}
-.record-time{white-space:nowrap;color:var(--text-secondary);font-variant-numeric:tabular-nums}
-.record-elapsed{white-space:nowrap;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+.record-time{white-space:normal;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+.record-elapsed{white-space:normal;color:var(--text-secondary);font-variant-numeric:tabular-nums}
 .record-row-actions{text-align:end}
 /* 记录表列宽：任务 / 时间 / 耗时 / 状态 / 结论 / 操作 */
 .record-table thead th:nth-child(1){width:26%}

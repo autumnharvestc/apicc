@@ -21,7 +21,7 @@ export interface Place {
   workflowList?: Pick<WorkbenchPosition, "workflowSearch" | "workflowUsages" | "workflowListScroll">;
   apiSubView?: WorkbenchPosition["apiSubView"];
   section?: WorkbenchPosition["requestSection"];
-  run?: Pick<WorkbenchPosition, "localRecord" | "onlineRecord" | "launchTarget" | "launchSearch" | "recordScrollTop" | "scheduleId" | "scheduleSearch" | "scheduleFilter" | "scheduleListScroll" | "scheduleDetailScroll" | "notification">;
+  run?: Pick<WorkbenchPosition, "localRecord" | "onlineRecord" | "launchTarget" | "launchSearch" | "recordQuery" | "recordFilter" | "recordKind" | "recordLocation" | "recordFrom" | "recordTo" | "recordScrollTop" | "scheduleId" | "scheduleSearch" | "scheduleFilter" | "scheduleListScroll" | "scheduleDetailScroll" | "notification">;
 }
 export function placeKey(p: Place) {
   const api = p.locator;

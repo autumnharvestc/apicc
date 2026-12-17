@@ -905,6 +905,7 @@ it('revokes enable consent and a prepared refresh when execution input changes w
   try {
     await inspectSaved(f); await f.view.get('[data-testid="schedule-risk-confirm"]').setValue(true);
     await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click'); await flushPromises();
+    expect.soft((f.view.get('[data-testid="schedule-risk-confirm"]').element as HTMLInputElement).checked).toBe(false);
     await f.view.get('[data-testid="schedule-target"]').setValue('workflow:' + otherWorkflow); await flushPromises();
     expect.soft((f.view.get('[data-testid="schedule-risk-confirm"]').element as HTMLInputElement).checked).toBe(false);
     expect.soft(f.view.get('.risk').text()).toContain(workflowId); expect.soft(f.view.get('.risk').text()).not.toContain(otherWorkflow);
@@ -975,4 +976,22 @@ it.each(['zh-CN', 'en'] as const)('P3f clears only schedule search and preserves
     expect(f.view.get('[data-testid="schedule-weekday"]').attributes('aria-label')).toBe(locale === 'en' ? 'Day of week' : '星期');
     expect(f.calls.some(call => ['save','update','prepare','remove'].includes(call.operation))).toBe(false);
   } finally { f.execution.setVisible(false); f.view.element.remove(); }
+});
+
+it('requires a saved timing rule and fresh consent before enabling', async () => {
+  const f = projectFixture(true);
+  try {
+    await inspectSaved(f);
+    const risk = f.view.get<HTMLInputElement>('[data-testid="schedule-risk-confirm"]');
+    await risk.setValue(true);
+    await f.view.get('[data-testid="schedule-rule-mode"]').setValue("cron");
+    await f.view.get('[data-testid="schedule-cron"]').setValue("0 44 15 * * *");
+    expect.soft(risk.element.checked).toBe(false);
+    await risk.setValue(true);
+    const enable = f.view.get('[data-testid="schedule-enable"]');
+    expect.soft(enable.attributes("disabled")).toBeDefined();
+    await enable.trigger("click"); await flushPromises();
+    expect(f.calls.filter(c=>c.operation==="update")).toHaveLength(0);
+    expect(f.view.findAll('[data-testid="schedule-name"]')).toHaveLength(1);
+  } finally { f.execution.setVisible(false); }
 });

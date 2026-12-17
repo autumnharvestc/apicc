@@ -234,6 +234,8 @@ describe("typed preload contract", () => {
       { invoke: () => api.assetReferences(projectLocator, IDS.model), channel: IpcChannel.AssetReferences, payload: [projectLocator, IDS.model] },
       { invoke: () => api.debugSend({ locator: apiLocator, caseId: testCase.id, envName: null }), channel: IpcChannel.DebugSend, payload: [{ locator: apiLocator, caseId: testCase.id, envName: null }] },
       { invoke: () => api.previewCollection({root:"C:/fixture",locator:collectionLocator}), channel: IpcChannel.PreviewCollection, payload:[{root:"C:/fixture",locator:collectionLocator}] },
+      { invoke: () => api.caseRunsList({root:"C:/fixture",project:projectLocator}), channel:IpcChannel.CaseRunsList, payload:[{root:"C:/fixture",project:projectLocator}] },
+      { invoke: () => api.cancelCollection({locator:collectionLocator, invocationId:"d8c90c8f-e006-4bc5-992f-35987a825047"}), channel:IpcChannel.CancelCollection, payload:[{locator:collectionLocator, invocationId:"d8c90c8f-e006-4bc5-992f-35987a825047"}] },
       { invoke: () => api.runCollection({ locator: collectionLocator, envName: null }), channel: IpcChannel.RunCollection, payload: [{ locator: collectionLocator, envName: null }] },
       { invoke: () => api.importPlan(importPlan), channel: IpcChannel.ImportPlan, payload: [importPlan] },
       { invoke: () => api.importApply(importApply), channel: IpcChannel.ImportApply, payload: [importApply] },
@@ -267,7 +269,7 @@ describe("typed preload contract", () => {
       await test.invoke();
       expect(electron.invoke).toHaveBeenLastCalledWith(test.channel, ...test.payload);
     }
-    expect(cases).toHaveLength(65);
+    expect(cases).toHaveLength(67);
   });
 
   it("validates stress results at the actual preload boundary", async () => {

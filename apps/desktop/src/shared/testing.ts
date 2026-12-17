@@ -31,7 +31,19 @@ export interface EvidenceTarget { available: boolean; changed: boolean; definiti
 export const DatasetExchangeInputSchema = z.object({ context: TestingContextSchema, format: z.enum(["csv", "json"]), content: z.string().max(10 * 1024 * 1024) }).strict();
 export const DatasetExportInputSchema = z.object({ context: TestingContextSchema, locator: DatasetLocatorSchema, format: z.enum(["csv", "json"]) }).strict();
 export interface TestingEnvironment { id: string; name: string; chain?: readonly string[] | null }
-export interface TestingCaseVariant { scope: string; name: string; dataRows?: number | "file"; http?: boolean }
+export function caseRoute(request: ContractCollection["apis"][number]["contract"]["request"]) {
+  // A picker needs a route, never the authority, query string or payload.
+  let path = request.path.trim().split(/[?#]/, 1)[0]!;
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(path)) {
+    try {
+      const url = new URL(path, "https://local.invalid");
+      path = /^https?:$|^wss?:$/.test(url.protocol) ? url.pathname : "";
+    } catch { path = ""; }
+  }
+  if (/[@\\]|%40/i.test(path)) path = "";
+  return { method: request.protocol === "websocket" ? "WS" : request.method, path };
+}
+export interface TestingCaseVariant { scope: string; name: string; method?: string; path?: string; dataRows?: number | "file"; http?: boolean }
 export interface TestingAssets {
   context: TestingContext;
   readOnly: boolean;
@@ -62,7 +74,7 @@ export function suiteCaseChoices(project: ContractProject, owner: TestingContext
       for (const asset of container.apis) {
         const byId = new Map<string, TestingAssets["cases"][number] & { variants: TestingCaseVariant[] }>();
         for (const item of asset.cases) {
-          const variant = { scope: item.scope, name: item.name, dataRows: caseDataRows(project, item),
+          const variant = { ...caseRoute(item.requestOverride ?? asset.contract.request), scope: item.scope, name: item.name, dataRows: caseDataRows(project, item),
             http: (item.requestOverride ?? asset.contract.request).protocol === "http" };
           const previous = byId.get(item.id);
           if (previous) {

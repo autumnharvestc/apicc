@@ -70,12 +70,12 @@ function summarize(runsDir: string, file: string): RunSummary | null {
     const r = parseRunResult(raw);
     if (r) {
       return { kind: r.suite ? "suite" : r.workflowId ? "workflow" : r.kind ?? "collection", projectId: r.projectId ?? r.suite?.projectId, ...provenance, file, collectionName: r.collectionName, startedAt: r.startedAt, total: r.total, passed: r.passed, failed: r.failed, skipped: r.skipped ?? 0, reportingUnits: r.reportingUnits ?? reportingUnits(r).summary,
-        ...(r.reportingMode ? { reportingMode: r.reportingMode, logicalVerdict: r.suite?.verdict ?? r.workflow?.verdict } : {}) };
+        reportingMode: r.reportingMode, logicalVerdict: r.moduleStopped === true ? "aborted" : r.suite?.verdict ?? r.workflow?.verdict };
     }
     const s = parseStressReport(raw);
     if (s) {
       // 压测报告 startedAt 为 epoch ms，摘要统一为 ISO 字符串（与集合行同口径排序）。
-      return { ...summarizeStressReport(s, file), ...provenance };
+      return { ...summarizeStressReport(s, file), ...provenance, ...evidence?.plan };
     }
     return null;
   } catch {
@@ -128,7 +128,8 @@ export function readRun(runsDir: string, file: string, proof?: ArchiveReadProof)
   }
 }
 
-const scopeEvidenceSchema = z.object({ formatVersion: z.literal(1), root: z.string().min(1), scope: ProjectLocatorSchema, sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+const planIdentitySchema = z.object({planId:z.string().min(1), planName:z.string().min(1), planRevision:z.string().min(1)}).strict();
+const scopeEvidenceSchema = z.object({ plan:planIdentitySchema.optional(), formatVersion: z.literal(1), root: z.string().min(1), scope: ProjectLocatorSchema, sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 const contentHash = (content: string) => createHash("sha256").update(content).digest("hex");
 function readArchiveScope(runsDir: string, file: string, content: string) {
   try {
@@ -156,12 +157,12 @@ export function readScopedRun(root: string, scope: ProjectLocator, file: string,
   return report;
 }
 /** Bind the actual final safe bytes, not an earlier in-memory representation. */
-export function writeStressRunScope(root: string, file: string, scope: ProjectLocator): void {
+export function writeStressRunScope(root: string, file: string, scope: ProjectLocator, plan?: z.infer<typeof planIdentitySchema>): void {
   StressReportFileSchema.parse(file); const actualRoot = realpathSync(root);
   const reportPath = join(actualRoot, ".apicc", "runs", file), content = readFileSync(reportPath, "utf8");
   const report = parseCoreStressReport(JSON.parse(content)); const parsedScope = ProjectLocatorSchema.parse(scope);
   if (report.projectId && report.projectId !== parsedScope.projectId) throw new Error("Stress report project mismatch");
-  const evidence = scopeEvidenceSchema.parse({ formatVersion: 1, root: actualRoot, scope: parsedScope, sha256: contentHash(content) });
+  const evidence = scopeEvidenceSchema.parse({ formatVersion: 1, root: actualRoot, scope: parsedScope, plan, sha256: contentHash(content) });
   atomicStressWrite(`${reportPath}.scope`, JSON.stringify(evidence));
 }
 /** Trusted optional per-file budget. Read at most maxBytes+1, including a growing file. */

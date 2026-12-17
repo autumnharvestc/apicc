@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useId } from "vue";
+import { inject, computed, nextTick, ref, useId, watch } from "vue";
 import { CloseOutlined, ExclamationCircleOutlined, LoadingOutlined, SearchOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
 import type { LaunchChoice, LaunchKind } from "../execution/launch.js";
@@ -13,6 +13,7 @@ const props = defineProps<{
   search: string;
   reason?: string;
   notice?: string;
+  choice?: {locator:import("../../../shared/locations.js").ApiLocator;caseId:string;scope:string};
   busy?: boolean;
   loading?: boolean;
   disabled?: boolean;
@@ -24,15 +25,58 @@ const emit = defineEmits<{
   launch: [];
 }>();
 const label = useLaunchMessages();
+const openTarget=inject<import("../execution/launch.js").OpenLaunchTarget|null>("openLaunchTarget",null);
 const { t } = useI18n();
 const radioGroup = useId();
 const kindField = useId();
 const targets = computed(() => {
-  const query = props.search.trim().toLocaleLowerCase();
-  return props.choices.filter(item => !query || [item.label, item.detail, item.modulePath].some(value => value?.toLocaleLowerCase().includes(query)));
+  const words = props.search.trim().toLocaleLowerCase().split(/\s+/);
+  return props.choices.filter(item => {
+    const text=[item.label, item.detail, item.modulePath, item.route?.method, item.route?.path].join(" ").toLocaleLowerCase();
+    return words.every(word=>text.includes(word));
+  });
 });
 const selectedTarget = computed(() => props.choices.find(item => item.id === props.selected));
-const searchLabel = computed(() => t(`runWorkbench.search.${props.kind}`));
+const list = ref<HTMLElement>();
+const folded = ref(new Set<string>());
+watch(() => [props.search, props.kind], () => folded.value.clear());
+function toggle(id: string) {
+  if (folded.value.has(id)) folded.value.delete(id);
+  else folded.value.add(id);
+}
+const selectionVisible = computed(() => {
+  const item = selectedTarget.value;
+  return !!item && targets.value.includes(item) && (!item.route || !folded.value.has(item.route.moduleId));
+});
+defineExpose({ selectionVisible });
+async function reveal() {
+  folded.value.clear();
+  emit("update:search", "");
+  await nextTick();
+  const row = list.value?.querySelector<HTMLInputElement>("input:checked");
+  row?.scrollIntoView?.({block:"nearest"});
+  row?.focus({preventScroll:true});
+}
+type Endpoint = { name: string; method?: string; path?: string; cases: LaunchChoice[] };
+const groups = computed(() => {
+  const modules = new Map<string, { name: string; count: number; endpoints: Map<string, Endpoint> }>();
+  for (const item of targets.value) {
+    const r = item.route;
+    if (!r) continue;
+    const names = item.modulePath?.split(" / ") ?? [];
+    const group = modules.get(r.moduleId) ?? { name: names[0] || label("module"), count: 0, endpoints: new Map<string, Endpoint>() };
+    const key = JSON.stringify([item.modulePath,r.apiId]);
+    const api: Endpoint = group.endpoints.get(key) ?? { name: [...names.slice(1), r.apiName].join(" / "), method: r.method, path: r.path, cases: [] };
+    if(api.path!==r.path) api.path=undefined;
+    if(api.method!==r.method) api.method=undefined;
+    api.cases.push(item);
+    group.count++;
+    group.endpoints.set(key,api);
+    modules.set(r.moduleId,group);
+  }
+  return modules;
+});
+const searchLabel = computed(() => props.kind === "case" ? t("runImprovements.search") : t(`runWorkbench.search.${props.kind}`));
 </script>
 
 <template>
@@ -51,13 +95,38 @@ const searchLabel = computed(() => t(`runWorkbench.search.${props.kind}`));
         </select>
       </div>
       <div class="field">
-        <span class="field-label">{{ searchLabel }}</span>
         <label class="target-search">
           <SearchOutlined aria-hidden="true" />
           <input :value="search" type="search" :placeholder="searchLabel" :aria-label="searchLabel" data-testid="launch-search" @input="emit('update:search', ($event.target as HTMLInputElement).value)" />
         </label>
       </div>
-      <div v-if="targets.length" class="target-list" role="radiogroup" :aria-label="label('choose')">
+      <div v-if="targets.length" ref="list" class="target-list" :class="{ grouped: kind === 'case' }" role="radiogroup" :aria-label="label('choose')">
+        <template v-if="kind === 'case' && groups.size">
+          <section v-for="[id, group] in groups" :key="id" class="case-group">
+            <button type="button" class="module-heading" :aria-expanded="!folded.has(id)" @click="toggle(id)">
+              <span aria-hidden="true">{{ folded.has(id) ? "▸" : "▾" }}</span>
+              <strong :title="group.name">{{ group.name }}</strong>
+              <small>{{ t('runImprovements.count',{count: group.count}) }}</small>
+            </button>
+            <template v-if="!folded.has(id)">
+              <div v-for="[key,api] in group.endpoints" :key="key" class="case-api">
+                <div class="endpoint" :title="[api.name,api.method,api.path].join(' ')">
+                  <span v-if="api.method" :data-method="api.method">{{ api.method }}</span>
+                  <strong>{{ api.name }}</strong><small>{{ api.path }}</small>
+                </div>
+                <label v-for="item in api.cases" :key="item.id" class="target-row" :class="{selected: selected === item.id}" :title="[item.modulePath,api.name,item.label,item.route?.variant].join(' / ')">
+                  <input type="radio" :name="radioGroup" :checked="selected === item.id" :value="item.id" data-testid="launch-target"
+                    :aria-label="[item.modulePath,api.name,item.label,item.route?.variant].join(' / ')"
+                    @click="selected === item.id && emit('update:selected','')" @change="emit('update:selected', item.id)" />
+                  <span>{{ item.label }}</span>
+                  <small v-if="!api.path && item.route?.path" :title="item.route.path">{{api.method ? "" : item.route.method}} {{item.route.path}}</small>
+                  <small v-if="item.route?.variant !== 'base'">{{ item.route?.variant }}</small>
+                </label>
+              </div>
+            </template>
+          </section>
+        </template>
+        <template v-else>
         <label v-for="item in targets" :key="item.id" class="target-row" :class="{ selected: selected === item.id }" :title="[item.modulePath, item.label, item.detail].filter(Boolean).join(' / ')">
           <input type="radio" :name="radioGroup" :checked="selected === item.id" :value="item.id" data-testid="launch-target" @click="selected === item.id && emit('update:selected', '')" @change="emit('update:selected', item.id)" />
           <span class="target-text">
@@ -65,14 +134,22 @@ const searchLabel = computed(() => t(`runWorkbench.search.${props.kind}`));
             <small v-if="item.detail">{{ item.detail }}</small>
           </span>
         </label>
+        </template>
       </div>
       <p v-else class="target-empty" role="status">{{ loading ? label('loading') : label('noTargets') }}</p>
+      <div v-if="selectedTarget && !selectionVisible" class="hidden-choice" role="status">
+        {{ t('runImprovements.hidden') }}
+        <button type="button" class="btn-ghost" data-testid="reveal-selected" @click="reveal">{{ t('runImprovements.reveal') }}</button>
+      </div>
       <p v-if="reason" class="field-error" role="status"><ExclamationCircleOutlined aria-hidden="true" /><span>{{ reason }}</span></p>
     </section>
     <section class="launch-card launch-preview">
-      <header class="card-heading"><h2>{{ label('thisRun') }}</h2></header>
+      <header class="card-heading"><h2>{{ label('thisRun') }}</h2>
+        <button type="button" v-if="openTarget && selectedTarget && kind!=='module' && selectionVisible" data-testid="open-task-definition" class="open-definition"
+          @click="openTarget(kind,selected,choice)">{{ t("runImprovements.definition") }}</button></header>
       <div class="preview-body">
         <template v-if="selectedTarget">
+          <small v-if="selectedTarget.route" class="selected-path">{{ selectedTarget.modulePath }} · {{ selectedTarget.route.method }} {{ selectedTarget.route.path }}<template v-if="selectedTarget.route.variant !== 'base'"> · {{ selectedTarget.route.variant }}</template></small>
           <h3>{{ selectedTarget.label }}</h3>
           <slot />
         </template>
@@ -82,7 +159,7 @@ const searchLabel = computed(() => t(`runWorkbench.search.${props.kind}`));
       <footer class="launch-controls">
         <p v-if="loading" class="controls-status" role="status">{{ label('loading') }}</p>
         <slot name="actions" />
-        <button type="button" class="launch-primary" :disabled="!selectedTarget || !!reason || loading || busy || disabled" data-testid="run-btn" @click="emit('launch')">
+        <button type="button" class="launch-primary" :disabled="!selectionVisible || !!reason || loading || busy || disabled" data-testid="run-btn" @click="selectionVisible && emit('launch')">
           <LoadingOutlined v-if="busy" class="spin" aria-hidden="true" />
           {{ busy ? label('busy') : label(`start.${kind}`) }}
         </button>
@@ -92,6 +169,9 @@ const searchLabel = computed(() => t(`runWorkbench.search.${props.kind}`));
 </template>
 
 <style scoped>
+.open-definition{font:inherit;cursor:pointer;color:var(--accent);border:none;background:transparent;padding:3px 6px;border-radius:5px}
+.open-definition:hover{background:var(--accent-weak)}
+
 .launch-form {
   box-sizing: border-box;
   flex: 1;
@@ -204,6 +284,24 @@ h3 {
   border-radius: var(--radius-md, 8px);
   background: var(--bg);
 }
+.selected-path { color:var(--text-muted); overflow-wrap:anywhere; }
+.hidden-choice, .module-heading, .endpoint { display:flex; align-items:center; gap:8px; padding:6px 10px; min-width:0; }
+.hidden-choice { color:var(--text-muted); justify-content:space-between; }
+.hidden-choice button { color:var(--accent); }
+.target-list.grouped { max-height:none; flex:1; }
+.module-heading { position:sticky; top:0; z-index:1; width:100%; border:none; border-bottom:1px solid var(--divider); text-align:start; color:inherit; font:inherit; background:var(--subtle); cursor:pointer; min-height:34px; }
+.module-heading small { margin-inline-start:auto; color:var(--text-muted); flex:none; }
+.module-heading strong,.endpoint strong,.endpoint small,.case-api .target-row span,.case-api .target-row small { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.case-api + .case-api, .case-group + .case-group { border-top:1px solid var(--divider); }
+.endpoint { padding:9px 12px 3px; }
+.endpoint small { font-family:monospace; color:var(--text-muted); min-width:0; }
+.endpoint strong { font-weight:600; max-width:75%; flex-shrink:0; }
+.endpoint span { font-size:11px; font-weight:650; color:var(--accent); }
+.endpoint [data-method="GET"] { color:var(--success, #168363); }
+.endpoint [data-method="POST"] { color:var(--warning, #b25d12); }
+.endpoint [data-method="DELETE"] { color:var(--fail); }
+.case-api .target-row { padding:3px 14px 3px 31px; min-height:29px; border-top:0; }
+.case-api .target-row.selected { color:var(--accent); font-weight:550; }
 .target-row {
   display: flex;
   min-height: 30px;
@@ -306,7 +404,7 @@ h3 {
 .launch-preview :deep(dd) { color: var(--text); font-weight: 500; }
 @container (max-width: 640px) {
   .launch-form { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(230px, 1fr); overflow-y: auto; }
-  .target-list { max-height: 160px; }
+  .target-list,  .target-list.grouped { max-height: 160px; flex:auto; }
   .launch-card { overflow: visible; }
   .preview-body { overflow: visible; }
 }

@@ -289,6 +289,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
       await verifyTarget();
       // Keep the earlier local context valid while checking the target.
       // Online workspaces remain independently resident.
+      if (collectionsInFlight.size) throw new Error("模块正在运行，请先停止或等待完成再切换本地工作区。");
       if (stress.isActive()) throw new Error("压测正在运行，请先停止压测再切换本地工作区。");
       workflowRuns.abortActive();
       testing.abortActive();
@@ -318,10 +319,14 @@ export function createIpcDeps(options: IpcDepsOptions) {
     ? { append: (result: import("@apicc/core").DebugResult, appendOptions: { ownerKey: string; parentHistoryId?: string }) => requireDebugHistory().append(result, appendOptions) }
     : undefined;
   const debug = createDebugController(session, () => pluginsRuntime.registry(), credentials, debugHistoryAppender);
-  function startDebug(owner: object, input: unknown) {
+  function taskProjectKey(where: {workspaceId:string;groupId:string;projectId:string}) {
+    if (!session.root) throw new Error("No open workspace");
+    return createHash("sha256").update(JSON.stringify([realpathSync(session.root),where.workspaceId,where.groupId,where.projectId])).digest("hex");
+  }
+  function startDebug(owner: object, input: unknown, taskProject?: string) {
     const finish = trackLocalActivity();
     try {
-      const started = debug.start(owner, input);
+      const started = debug.start(owner, input, taskProject);
       void debug.wait(owner, started.runId).then(finish, finish);
       return started;
     } catch (error) {
@@ -340,6 +345,11 @@ export function createIpcDeps(options: IpcDepsOptions) {
     return typeof sender === "object" && sender !== null ? sender : undefined;
   }
 
+  const collectionsInFlight = new Map<object, Map<string, AbortController>>();
+  const collectionKey = (input: RunCollectionInput) => {
+    const l = input.locator;
+    return JSON.stringify([session.root, l.workspaceId, l.groupId, l.projectId, l.collectionId, input.invocationId]);
+  };
   function watchOwner(owner: object | undefined): void {
     if (!owner || watchedDebugOwners.has(owner)) return;
     watchedDebugOwners.add(owner);
@@ -348,6 +358,8 @@ export function createIpcDeps(options: IpcDepsOptions) {
       on?: (event: string, listener: () => void) => unknown;
     };
     const cleanup = () => {
+      for (const controller of collectionsInFlight.get(owner)?.values() ?? []) controller.abort();
+      collectionsInFlight.delete(owner);
       debug.clearOwner(owner);
       testing.clearOwner(owner);
       workflowRuns.clearOwner(owner);
@@ -783,7 +795,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
           if (invocation.mode !== "case") throw new Error("Invalid saved case invocation");
           session.assertTestingContext(context, invocation.locator);
         }
-        return startDebug(requireOwner(owner), invocation) satisfies IpcResultMap[typeof IpcChannel.DebugStart];
+        return startDebug(requireOwner(owner), invocation, context ? taskProjectKey(context.project) : undefined) satisfies IpcResultMap[typeof IpcChannel.DebugStart];
       }
       case IpcChannel.DebugWait: {
         const [input] = a as IpcArgsMap[typeof IpcChannel.DebugWait];
@@ -879,9 +891,24 @@ export function createIpcDeps(options: IpcDepsOptions) {
       // 运行频道（任务 6）：run:collection 走完整 Runner 并固定落盘 .apicc/runs；
       // runs:list/get 读历史（目录不存在/文件损坏已在 runs.ts 侧降级为 []/null）。
       // registry 注入插件运行时（M7-B 任务 2）：插件协议/认证/断言/脚本在运行频道可选。
+      case IpcChannel.CancelCollection: {
+        const current = collectionsInFlight.get(requireOwner(owner))?.get(collectionKey(a[0] as RunCollectionInput));
+        if (!current || current.signal.aborted) return false;
+        current.abort();
+        return true;
+      }
       case IpcChannel.RunCollection: {
         const input = a[0] as RunCollectionInput, context = session.captureDraftWriteContext();
-        const run = await runCollection(session, input, () => pluginsRuntime.registry(), credentials);
+        const key = collectionKey(input), sender = input.invocationId ? requireOwner(owner) : undefined;
+        const active = sender && (collectionsInFlight.get(sender) ?? new Map<string, AbortController>());
+        if (active?.has(key)) throw new Error("duplicate-collection-run");
+        const controller = new AbortController();
+        if (active && sender) { active.set(key, controller); collectionsInFlight.set(sender, active); }
+        const run = await runCollection(session, input, () => pluginsRuntime.registry(), credentials, undefined, controller.signal,()=>active?.delete(key))
+          .finally(() => {
+            active?.delete(key);
+            if (sender && !active?.size) collectionsInFlight.delete(sender);
+          });
         const { archiveFile: _archiveFile, ...report } = run;
         const { workspaceId, groupId, projectId } = input.locator;
         await aiSources?.rememberReport(owner, context, { workspaceId, groupId, projectId }, report, run);
@@ -894,6 +921,11 @@ export function createIpcDeps(options: IpcDepsOptions) {
         const located = session.locateCollection(input.locator);
         if (!located) throw new Error("run-launch-target-unavailable");
         return previewCollectionLaunch(located.project, input.locator.collectionId, input.environmentId);
+      }
+      case IpcChannel.CaseRunsList: {
+        const input = a[0] as IpcArgsMap[typeof IpcChannel.CaseRunsList][0];
+        if (!options.debugHistory || session.root !== input.root || !session.locateProject(input.project)) return [];
+        return requireDebugHistory().listTasks(taskProjectKey(input.project));
       }
       case IpcChannel.RunsList: {
         if (!session.root) throw new Error("尚未打开工作区");

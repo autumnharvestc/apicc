@@ -1,12 +1,17 @@
 <script setup lang="ts">
+import ModuleStopSummary from "./ModuleStopSummary.vue";
+import { observationLocator } from "../ai/observationLocator.js";
+import { useLaunchMessages } from "../execution/launchMessages.js";
+import RecordFilters from "./RecordFilters.vue";
+import { matchesRecord, clearRecordFilters, timestamp } from "../execution/recordFilters.js";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { FileSearchOutlined, HistoryOutlined, SearchOutlined } from "@ant-design/icons-vue";
+import { FileSearchOutlined, HistoryOutlined } from "@ant-design/icons-vue";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import type { EvidenceIdentity, RunResult, StressComparison } from "@apicc/core";
 import { reportingUnits, reportEntryEvidence } from "@apicc/core/report/units";
 import type { ProjectLocator } from "../../../shared/locations.js";
-import type { RunSummary, StressReportDTO } from "../../../shared/types.js";
+import type { RunSummary, StressReportDTO, CaseRunRecord } from "../../../shared/types.js";
 import type { CollaborationLocalSource } from "../../../shared/online/collaboration.js";
 import type { useRunStore } from "../stores/run.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
@@ -23,7 +28,7 @@ import StressReportView from "./StressReportView.vue";
 
 const props = defineProps<{ run: ReturnType<typeof useRunStore>; workspace: ReturnType<typeof useWorkspaceStore>;
   project: ProjectLocator; file?: string | null; ai?: AiStore; reportError: (e: unknown) => void }>();
-const emit = defineEmits<{ opened: []; launch: []; collaboration: [source: CollaborationLocalSource]; "locate-evidence": [identity: EvidenceIdentity] }>();
+const emit = defineEmits<{ "open-debug-record":[id:string]; opened: []; launch: []; collaboration: [source: CollaborationLocalSource]; "locate-evidence": [identity: EvidenceIdentity] }>();
 const { t, te, locale } = useI18n();
 const msg = useRecordMessages();
 const duration = (value: number) => value.toLocaleString(locale.value, { maximumFractionDigits: 2 });
@@ -39,7 +44,13 @@ const rerunTarget = shallowRef<EvidenceIdentity | null>(null), issue = ref(""), 
 const legacyOpen = ref(false), list = ref<HTMLElement>(), showReport = ref(false);
 const root = ref<HTMLElement>();
 /** 列表筛选：即时过滤，不改 store 数据。 */
-const query = ref("");
+const savedCases = shallowRef<CaseRunRecord[]>([]);
+type CaseRow = {kind:"case"; file:string; startedAt:string; task:CaseRunRecord};
+type Item = RunSummary | CaseRow;
+function chooseRecord(row:Item) {
+  if(row.kind!=="case") return open(row);
+  if(row.task.historyId) emit("open-debug-record",row.task.historyId);
+}
 const {container,rememberFocus} = useReportReading(position,computed(() =>
   selected.value && report.value ? JSON.stringify([selectedFile.value,selected.value.archiveDigest]) : ""),showReport);
 let listGeneration = 0, detailGeneration = 0;
@@ -53,11 +64,15 @@ function ownership(row: RunSummary) {
 }
 const current = computed(() => rows.value.filter(row => ownership(row) === "current"));
 const legacy = computed(() => rows.value.filter(row => ownership(row) === "legacy"));
-const visible = computed(() => {
-  const keyword = query.value.trim().toLocaleLowerCase();
-  if (!keyword) return current.value;
-  return current.value.filter(row => [title(row), kind(row), row.file].some(value => value.toLocaleLowerCase().includes(keyword)));
+const items = computed<Item[]>(()=>{
+  const indexed=new Set(savedCases.value.map(row=>row.runId).filter(Boolean));
+  const cases = [...position.value.sessionCases.filter(row=>!row.runId || !indexed.has(row.runId)),...savedCases.value].map((task): CaseRow => ({
+    kind:"case",task,startedAt:task.createdAt,file:"case:"+(task.historyId || task.runId || task.createdAt)
+  }));
+  return [...current.value,...cases].sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt));
 });
+const facet = (row:Item) => ({kind:kind(row),location:t("onlineExecution.local"), state:"",verdict:verdict(row),time:row.startedAt});
+const visible = computed(() => items.value.filter(row=>matchesRecord(position.value,facet(row),[title(row),row.file,row.kind === "stress" ? row.targetLabel : undefined])));
 const trusted = computed(() => !!selected.value?.archiveProject && ownership(selected.value) === "current");
 const workflowResult = computed(() => {
   const run = runReport.value;
@@ -69,10 +84,25 @@ function label(code?: string) {
   for (const ns of ["executionLabels","onlineExecution.states","stress.workbench.verdict","stressFinal.codes"]) if (te(ns + "." + code)) return t(ns + "." + code);
   return code;
 }
-const kind = (row: RunSummary) => t(row.kind === "collection" ? "run.kindCollection" : row.kind === "stress" ? "run.kindStress" : "onlineExecution.states." + row.kind);
-const title = (row: RunSummary) => row.kind === "stress" ? row.target?.kind === "case" ? row.target.caseId : row.target?.workflowId ?? kind(row) : row.collectionName;
-const verdictCode = (row: RunSummary) => row.kind === "stress" ? row.verdict : row.logicalVerdict ?? ((row.reportingUnits?.failed ?? row.failed) ? "failed" : "passed");
-const verdict = (row: RunSummary) => label(verdictCode(row));
+const launchLabel = useLaunchMessages();
+const pending = computed(() => position.value.pendingLocalLaunch);
+function selectObservation(index:number) {
+  const row = runReport.value?.cases[index], file = selected.value?.file, key = context.value;
+  const proof = row && observationLocator(row);
+  if (!file || !trusted.value || !proof || selected.value?.kind !== "collection") return;
+  props.ai?.selectAssertionObservation({
+    target: { ...props.project, ...proof, folderIds: [...proof.folderIds] },
+    basis: { kind: "observation", report: { kind: "run", file }, caseIndex: index },
+    isCurrent: () => context.value === key,
+  });
+}
+const kind = (row: Item) => row.kind === "case" ? t("runImprovements.single") : t(row.kind === "collection" ? "run.kindCollection" : row.kind === "stress" ? "run.kindStress" : "onlineExecution.states." + row.kind);
+const title = (row: Item) => row.kind === "case" ? [row.task.apiName,row.task.caseName].filter(Boolean).join(" / ") || kind(row) : row.kind === "stress" ? row.planName || row.targetLabel || kind(row) : row.collectionName;
+function caseVerdict(row:RunResult["cases"][number]) {
+  return row.skipped ? "skipped" : row.passed ? "passed" : runReport.value?.moduleStopped && row.failureKind === "aborted" ? "aborted" : "failed";
+}
+const verdictCode = (row: Item) => row.kind === "case" ? row.task.result : row.kind === "stress" ? row.verdict : row.logicalVerdict ?? ((row.reportingUnits?.failed ?? row.failed) ? "failed" : "passed");
+const verdict = (row: Item) => label(verdictCode(row));
 const facts = computed(() => {
   const r = runReport.value, s = stress.value;
   const id = r?.suite?.environmentId ?? r?.executionIdentity?.environmentId ?? (s && 'formatVersion' in s && s.formatVersion === 2 ? s.environmentId : undefined);
@@ -83,10 +113,10 @@ const facts = computed(() => {
   const failedNode = r?.workflow?.entries.find(v => v.error);
   const started = r?.startedAt ? Date.parse(r.startedAt) : NaN;
   const finished = r?.finishedAt ? Date.parse(r.finishedAt) : NaN;
-  const elapsed = Number.isFinite(started) && Number.isFinite(finished) && finished >= started ? `${finished - started} ms` : msg("notRecorded");
+  const elapsed = s && "durationMs" in s && typeof s.durationMs === "number" && Number.isFinite(s.durationMs) ? duration(s.durationMs)+" ms" : Number.isFinite(started) && Number.isFinite(finished) && finished >= started ? `${finished - started} ms` : msg("notRecorded");
   return { environment: workflowResult.value?.environmentName === "" ? t("wf.envNone") : r?.envName || (currentName ? t("runRecords.currentName",{name:currentName}) : id ? t("runRecords.environmentId",{id:shortRecordId(id)}) : hasBaseEvidence ? t("run.envNone") : msg("notRecorded")),
     id, rawReason: failedNode?.error,
-    reason: workflowResult.value ? workflowReason(workflowResult.value,t) : r?.workflow?.verdict === "passed" ? "" : r?.cases.flatMap(v => v.assertions ?? []).find(a => !a.pass)?.message ?? workflowFailure(failedNode, t)
+    reason: r?.moduleStopped ? undefined : workflowResult.value ? workflowReason(workflowResult.value,t) : r?.workflow?.verdict === "passed" ? "" : r?.cases.flatMap(v => v.assertions ?? []).find(a => !a.pass)?.message ?? workflowFailure(failedNode, t)
       ?? r?.cases.find(v => v.error)?.error ?? r?.suite?.entries?.find(v => v.error)?.error,
     elapsed };
 });
@@ -106,10 +136,13 @@ async function open(row: RunSummary) {
   } catch (e) { if (token === detailGeneration) issue.value = e instanceof Error ? e.message : String(e); }
 }
 async function refresh(file?: string | null) {
+  if (file) clearRecordFilters(position.value);
   const token = ++listGeneration;
   loading.value = true; issue.value = "";
   try {
-    const values = await props.run.readArchiveList();
+    const [values, cases] = await Promise.all([props.run.readArchiveList(),
+      props.run.readCaseRuns?.(props.workspace.root!,props.project).catch(error=>{if(token===listGeneration) props.reportError(error);return [];}) ?? []]);
+    if(token===listGeneration) savedCases.value=cases;
     if (token !== listGeneration) return;
     rows.value = values;
     await nextTick(); if (token !== listGeneration) return;
@@ -125,9 +158,11 @@ async function refresh(file?: string | null) {
   finally { if (token === listGeneration) loading.value = false; }
 }
 watch([context, () => props.file], ([key, file], previous) => {
-  if (previous?.[0] !== key) { closeDetail(); selectedFile.value = ""; rows.value = []; legacyOpen.value = false; baseline.value = ""; query.value = ""; }
+  if (previous?.[0] !== key) { closeDetail(); selectedFile.value = ""; rows.value = []; savedCases.value=[]; legacyOpen.value = false; baseline.value = ""; }
   if (file || previous?.[0] !== key) void refresh(file);
 }, { immediate: true });
+watch(()=>position.value.pendingLocalLaunch, (pending,old)=>{if (old && !pending) void refresh();});
+watch(visible,list=>{if(selected.value && ownership(selected.value)==="current" && !list.some(r=>r.file===selected.value?.file)) { closeDetail();selectedFile.value="";position.value.localRecord=null; }});
 watch(() => position.value.recordRestore, () => {
   if (!position.value.localRecord) { closeDetail(); selectedFile.value = ""; }
   else void refresh();
@@ -167,26 +202,44 @@ function locateCase(index: number) {
     target.scrollIntoView?.({ block: 'center' });
   });
 }
+function inspectPending() {
+  selectedFile.value = "";
+  position.value.localRecord = null;
+  closeDetail();
+}
+function returnList() {
+  position.value.localRecord = null;
+  closeDetail();
+  nextTick(()=>list.value?.querySelector<HTMLElement>('[aria-current="true"] .record-link')?.focus({preventScroll:true}));
+}
 const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runReport.value.trace, null, 2) : '');
 </script>
 <template>
-  <section ref="root" class="records-layout" data-testid="local-run-records">
+  <section ref="root" class="records-layout" :class="{inspecting:!!selected}" data-testid="local-run-records">
     <aside ref="list" class="record-list" @scroll="position.recordScrollTop = ($event.currentTarget as HTMLElement).scrollTop">
-      <header class="record-heading"><h2>{{ t("runRecords.localHistory") }}</h2><div class="record-tools">
-        <label class="record-search"><SearchOutlined aria-hidden="true" />
-          <input v-model="query" type="search" :placeholder="t('runReports.search')" :aria-label="t('runReports.search')" data-testid="record-search" /></label>
-        <button :aria-label="msg('refresh')" :title="msg('refresh')" @click="refresh()" :disabled="loading">{{ t("runRecords.refresh") }}</button>
+      <header class="record-heading"><h2>{{ t("runImprovements.records") }}</h2><div class="record-tools">
+        <button :aria-label="msg('refresh')" :title="msg('refresh')" @click="refresh()" :disabled="loading">{{ msg("refresh") }}</button>
       </div></header>
+      <RecordFilters :position="position" :items="items.map(facet)" />
       <p v-if="loading" class="record-loading" role="status">{{ t('runReports.loading') }}</p>
-      <template v-if="!loading && !current.length"><div class="record-empty">
+      <template v-if="!loading && !items.length && !position.pendingLocalLaunch"><div class="record-empty">
         <HistoryOutlined class="empty-icon" aria-hidden="true" />
         <p>{{ msg("noRecords") }}</p>
         <button class="record-primary" @click="emit('launch')">{{ msg("launch") }}</button>
       </div></template>
-      <div v-else-if="!visible.length" class="record-empty"><FileSearchOutlined class="empty-icon" aria-hidden="true" /><p>{{ t('testPresentation.noMatches') }}</p></div>
-      <table v-if="visible.length" class="record-table"><thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('reportPresentation.kind') }}</th><th>{{ t('runRecords.time') }} · UTC</th><th>{{ t('runRecords.conclusion') }}</th></tr></thead>
-        <tbody><tr v-for="row in visible" :key="row.file" class="record-row" :data-file="row.file" :aria-current="selectedFile === row.file" @click="open(row)">
-          <th scope="row"><button class="record-link" :title="title(row)" @click.stop="open(row)">{{ title(row) }}</button></th>
+      <div v-else-if="!loading && !visible.length && !pending" class="record-empty"><FileSearchOutlined class="empty-icon" aria-hidden="true" /><p>{{ t('testPresentation.noMatches') }}</p></div>
+      <table v-if="visible.length || pending" class="record-table"><thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('reportPresentation.kind') }}</th><th>{{ t('runRecords.time') }} · UTC</th><th>{{ t('runRecords.conclusion') }}</th></tr></thead>
+        <tbody>
+        <tr v-if="pending" class="record-row" data-testid="pending-record" :key="pending.token" @click="inspectPending" :aria-current="!selected">
+          <th scope="row"><button class="record-link" @click.stop="inspectPending">{{ pending.name }}</button></th>
+          <td><span class="record-kind">{{ launchLabel(pending.kind) }}</span></td>
+          <td class="record-time">{{ recordTime(new Date(pending.started).toISOString(),locale,true) }}</td>
+          <td>{{ t(pending.stopping ? 'runImprovements.stopping' : 'runImprovements.active') }}</td>
+        </tr>
+        <tr v-for="row in visible" :key="row.file" class="record-row" :data-file="row.file" :aria-current="selectedFile === row.file" @click="chooseRecord(row)">
+          <th scope="row"><span v-if="row.kind==='case' && !row.task.historyId">{{ title(row) }} · {{ t(row.task.historyUncertain ? 'runImprovements.uncertain' : 'runImprovements.session') }}
+            <small v-if="row.task.counts">{{ t('runImprovements.counts',row.task.counts) }}</small></span>
+            <button v-else class="record-link" :data-testid="row.kind==='case' ? 'case-run-record' : undefined" :title="title(row)" @click.stop="chooseRecord(row)">{{ title(row) }}</button></th>
           <td><span class="record-kind">{{ kind(row) }}</span></td>
           <td class="record-time" :title="recordTime(row.startedAt,locale)">{{ recordTime(row.startedAt,locale,true) ?? msg("notRecorded") }}</td>
           <td><span class="verdict" :data-verdict="verdictCode(row)">{{ verdict(row) }}</span></td>
@@ -197,12 +250,22 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
       </details>
     </aside>
     <article ref="container" class="record-detail" @click.capture="rememberFocus">
-      <p v-if="issue" role="alert" class="record-issue">{{ issue }}</p><div v-if="!selected" class="record-empty">
+      <p v-if="issue" role="alert" class="record-issue">{{ issue }}</p>
+      <template v-if="!selected && pending">
+        <header class="record-heading"><h2>{{ pending.name }}</h2></header>
+        <dl class="record-facts">
+          <div><dt>{{ launchLabel("environment") }}</dt><dd>{{ pending.environment ?? t("editor.noEnv") }}</dd></div>
+          <div><dt>{{ msg("position") }}</dt><dd>{{ t("onlineExecution.local") }}</dd></div>
+          <div><dt>{{ t("onlineExecution.state") }}</dt><dd>{{ t(pending.stopping ? "runImprovements.stopping" : "runImprovements.active") }}</dd></div>
+        </dl>
+      </template>
+      <div v-else-if="!selected" class="record-empty">
         <FileSearchOutlined class="empty-icon" aria-hidden="true" /><p>{{ msg("pick") }}</p></div>
       <template v-if="selected">
         <header class="record-heading"><h2>{{ title(selected) }}</h2><span class="verdict" :data-verdict="verdictCode(selected)">{{ verdict(selected) }}</span>
-          <button class="record-back" @click="position.localRecord = null; closeDetail()">{{ msg("back") }}</button></header>
+          <button class="record-back" @click="returnList">{{ msg("back") }}</button></header>
         <p v-if="ownership(selected) === 'legacy'" class="record-hint">{{ msg("legacyHint") }}</p><p v-if="facts.reason" class="record-failure" role="alert">{{ facts.reason }}</p>
+        <ModuleStopSummary v-if="runReport?.moduleScope" :scope="runReport.moduleScope" />
         <dl class="record-facts"><div><dt>{{ t("runRecords.actualEnvironment") }}</dt><dd :title="facts.id ?? undefined">{{ facts.environment }}</dd></div>
           <div><dt>{{ msg("position") }}</dt><dd>{{ selected.archiveProject ? t("onlineExecution.local") : msg("notRecorded") }}</dd></div>
           <div><dt>{{ t("onlineExecution.state") }}</dt><dd>{{ label("ended") }}</dd></div>
@@ -210,9 +273,9 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
           <div v-if="runReport?.workflow && runReport.requestFacts"><dt>{{ t("onlineExecution.requestFact") }}</dt><dd>{{ t("wf.control.requestFacts",{started:runReport.requestFacts.requestStarted,completed:runReport.requestFacts.requestCompleted,http:runReport.requestFacts.httpExchanges}) }}</dd></div>
           <div><dt>{{ t("run.duration") }}</dt><dd class="record-elapsed">{{ facts.elapsed }}</dd></div>
         </dl>
-        <details><summary>{{ t('onlineExecution.raw') }}</summary><p class="record-path">{{ selected.file }}</p><p v-if="facts.rawReason" class="record-raw-reason">{{ facts.rawReason }}</p><p>{{ t('onlineExecution.startedAt') }} · {{ recordTime(selected.startedAt,locale) }}</p></details>
-        <header v-if="report" class="record-heading report-heading"><h3>{{ t(runReport?.workflow ? 'wf.report.timeline' : 'runRecords.caseResults') }}</h3>
-          <button class="record-back" :aria-expanded="showReport" @click="showReport = !showReport">{{ t('runRecords.openReport') }}</button></header>
+        <details><summary>{{ t('onlineExecution.raw') }}</summary><p class="record-path">{{ selected.file }}</p><p v-if="selected.kind === 'stress' && selected.planId">{{ selected.planId }} · {{ selected.planRevision }}</p><p v-if="facts.rawReason" class="record-raw-reason">{{ facts.rawReason }}</p><p>{{ t('onlineExecution.startedAt') }} · {{ recordTime(selected.startedAt,locale) }}</p></details>
+        <header v-if="report" class="record-heading report-heading"><h3>{{ t(stress ? 'runImprovements.stressReport' : runReport?.suite ? 'runImprovements.suiteReport' : runReport?.workflow ? 'wf.report.timeline' : 'runRecords.caseResults') }}</h3>
+          <button class="record-back" :aria-expanded="showReport" @click="showReport = !showReport">{{ t(showReport ? 'runImprovements.hideReport' : 'runRecords.openReport') }}</button></header>
         <div v-show="showReport">
         <div v-if="report && trusted" class="record-actions">
           <button @click="emit('collaboration', {kind: stress ? 'stress' : 'run', file:selected.file, project:{...project}})">{{ t("collaboration.publishToProject") }}</button>
@@ -226,7 +289,7 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
             :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running"
             @locate="emit('locate-evidence',$event)" />
           <template v-else>
-          <RunSummaryView :result="runReport" @locate="locateCase" />
+          <RunSummaryView embedded :result="runReport" @locate="locateCase" />
           <details v-if="runReport.trace" class="trace-section"><summary>{{ msg("trace") }} <span class="muted">{{ runReport.trace.events.length }}</span></summary>
             <div class="trace-scroll"><table class="trace-table">
               <thead><tr><th>{{ t('caseEvidence.node') }}</th><th>{{ t('reportPresentation.kind') }}</th><th>{{ t('runRecords.status') }}</th><th>{{ t('reportPresentation.reason') }}</th></tr></thead>
@@ -243,9 +306,12 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
           <CaseEvidencePanel v-for="entry in reportingUnits(runReport).diagnostics" :key="JSON.stringify([entry.entryId,entry.suiteRow])" :evidence="reportEntryEvidence(runReport,entry)" :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running" @locate="emit('locate-evidence',$event)" />
           <details v-for="(row,index) in runReport.cases" :key="index" class="case-entry" :id="caseDetailId(index)">
             <summary><span class="case-name">{{ row.apiName }} / {{ row.caseName }}</span>
-              <span class="verdict" :data-verdict="row.skipped ? 'skipped' : row.passed ? 'passed' : 'failed'">{{ label(row.skipped ? "skipped" : row.passed ? "passed" : "failed") }}</span>
+              <span class="verdict" :data-verdict="caseVerdict(row)">{{ label(caseVerdict(row)) }}</span>
               <span class="case-duration">{{ duration(row.durationMs) }} ms</span></summary>
-            <p v-if="row.error || row.skipReason" class="case-error">{{ row.error ?? row.skipReason }}</p>
+            <button v-if="ai && trusted && selected.kind === 'collection'" class="record-back" data-testid="ai-select-observation"
+              :disabled="!observationLocator(row)" @click="selectObservation(index)">{{ t('ai.selectObservation') }}</button>
+            <p v-if="caseVerdict(row) === 'aborted'">{{ t("runImprovements.caseStopped") }}</p>
+            <p v-else-if="row.error || row.skipReason" class="case-error">{{ row.error ?? row.skipReason }}</p>
             <p v-for="(a,i) in row.assertions" :key="i" class="case-assert" :class="{ fail: !a.pass }">{{ a.message }}</p>
             <CaseEvidencePanel :evidence="row.evidence" :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running" @locate="emit('locate-evidence',$event)" />
           </details>

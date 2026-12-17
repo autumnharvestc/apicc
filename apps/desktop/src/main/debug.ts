@@ -1,5 +1,5 @@
 import type { CaseOutcome, Environment, PluginRegistry, Project, RunResult } from "@apicc/core";
-import { createExecutionEvidenceCollector, CollectionRunner, createDefaultRegistry, createEventBus, createHttpSession, createProjectSnapshot, resolveExecutionEnvironment, selectEffectiveCases } from "@apicc/core";
+import { createExecutionEvidenceCollector, CollectionRunner, createDefaultRegistry, createEventBus, createHttpSession, createProjectSnapshot, resolveExecutionEnvironment, selectEffectiveCases, testDataSelectionsForRequests, readPreparedCaseData } from "@apicc/core";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { findSnapshotApi, resolveSnapshotEnvironment, workspaceRunsDir, prepareDesktopTestData } from "./executionContext.js";
@@ -36,6 +36,8 @@ export async function runCollection(
   registrySource: RegistrySource = defaultRegistry,
   credentials: Pick<ReturnType<typeof createDesktopCredentialHost>, "prepareRunForRequests"> = createDesktopCredentialHost(session),
   memoryArchive?: (file: string, result: RunResult) => void,
+  signal?: AbortSignal,
+  onSettled?:()=>void,
 ): Promise<RunResult & { archiveFile?: string }> {
   const captured = {
     locator: { ...input.locator },
@@ -60,32 +62,63 @@ export async function runCollection(
       asset: asset as import("@apicc/core").ApiAsset, testCase,
     })));
   if (input.preview && !credentialSelections.length) throw new Error("run-launch-no-cases");
-  let prepared: PreparedDesktopExecutionRun;
+  const startedAt=new Date().toISOString();
+  let casesStarted = 0, rowsStarted = 0, requestsStarted = 0;
+  let prepared: PreparedDesktopExecutionRun | undefined;
   try {
     prepared = await credentials.prepareRunForRequests({
       workspaceId: captured.locator.workspaceId,
       groupId: captured.locator.groupId,
       projectId: captured.locator.projectId,
     }, snapshot, credentialSelections, {
-      workspaceRoot: root,
+      workspaceRoot: root, signal,
       ...(env === undefined ? {} : { environmentId: env.id }),
     });
   } catch (error) {
-    throw createExecutionOutputBoundary([]).error(error);
+    if (!signal?.aborted) throw createExecutionOutputBoundary([]).error(error);
   }
-  prepared = await prepareDesktopTestData(prepared, credentialSelections, root, env?.id);
-  const boundary = createExecutionOutputBoundary(prepared.markers);
-  const evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, environmentId: env?.id, dataDigest: prepared.run.preparedTestData?.digest }, prepared.markers);
+  if (prepared && !signal?.aborted) prepared = await prepareDesktopTestData(prepared, credentialSelections, root, env?.id);
+  const boundary = createExecutionOutputBoundary(prepared?.markers ?? []);
+  const evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, environmentId: env?.id, dataDigest: prepared?.run.preparedTestData?.digest }, prepared?.markers ?? []);
   const httpSession = createHttpSession();
   try {
-    const registry = typeof registrySource === "function" ? await registrySource() : registrySource;
-    const runner = new CollectionRunner({ registry, bus: createEventBus(), timeouts, failFast: false });
-    const result = await runner.run(prepared.run, collection.id, {
-      ...(env ? { environmentId: env.id } : {}),
-      workspaceRoot: root,
-      httpSession,
-      observeContainerConsole: evidence.observeContainerConsole, observeCaseExecution: evidence.observe,
-    });
+    let result:RunResult;
+    if (!prepared || signal?.aborted) {
+      result={collectionId:collection.id,collectionName:collection.name,envName:env?.name,startedAt,finishedAt:new Date().toISOString(),total:0,passed:0,failed:0,cases:[]};
+    } else {
+      const registry = typeof registrySource === "function" ? await registrySource() : registrySource;
+      const runner = new CollectionRunner({ registry, bus: createEventBus(), timeouts: {...timeouts, signal}, failFast: false });
+      result = await runner.run(prepared.run, collection.id, {
+        onCaseStart:()=>{casesStarted++;},
+        ...(env ? { environmentId: env.id } : {}),
+        workspaceRoot: root,
+        httpSession,
+        requestGate: signal ? {
+          async enter() { signal.throwIfAborted(); return () => {}; },
+          async beforeRedirect() { signal.throwIfAborted(); },
+        } : undefined,
+        observeContainerConsole: evidence.observeContainerConsole,
+        observeCaseExecution(execution, identity) {
+          rowsStarted++;
+          if (execution.requestStarted) requestsStarted++;
+          return evidence.observe(execution, identity);
+        },
+      });
+    }
+    onSettled?.();
+    if (signal?.aborted) {
+      result.moduleStopped = true;
+      let rowsPlanned: number | undefined;
+      if (prepared) {
+        const { snapshot: source, preparedTestData } = prepared.run;
+        try {
+          const selections = testDataSelectionsForRequests(source, credentialSelections, env?.id);
+          rowsPlanned = selections.reduce((sum, {locator}) =>
+            sum + (readPreparedCaseData(source, preparedTestData, locator)?.rows.length || 1), 0);
+        } catch { /* A preparation failure has no reliable row total. Keep the actual counts. */ }
+      }
+      result.moduleScope = { started: casesStarted, total: credentialSelections.length, rowsStarted, requestsStarted, rowsPlanned };
+    }
     const filename = `run-${collection.id}-${randomUUID()}.json`;
     const { workspaceId, groupId, projectId } = captured.locator;
     const safe = { ...evidence.projectRun(result), projectId };

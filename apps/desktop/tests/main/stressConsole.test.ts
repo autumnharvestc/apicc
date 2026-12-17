@@ -2,7 +2,9 @@ import { expect, it } from "vitest";
 import { StressPlanSchema } from "@apicc/core";
 import { createSession } from "../../src/main/session.js";
 import { createStressController } from "../../src/main/stress.js";
-import { readScopedStressRun } from "../../src/main/runs.js";
+import { join } from "node:path";
+import { createStressPlanRepository } from "../../src/main/stressPlans.js";
+import { listRuns, readScopedStressRun } from "../../src/main/runs.js";
 import { IDS, findApi, makeTempRoot, makeWorkspace, persistWorkspace, projectOne, uuid } from "./helpers/contract-assets.js";
 
 it("reopens full trial logs and limited formal samples in scoped local history", async () => {
@@ -25,10 +27,14 @@ it("reopens full trial logs and limited formal samples in scoped local history",
     const projectLocator = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
     const plan = StressPlanSchema.parse({ formatVersion: 1, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 },
       target: { kind: "case", collectionId: IDS.collectionOne, apiId: IDS.sharedApi, caseId: IDS.sharedCase } });
+    const saved = createStressPlanRepository(session.root!).save(projectLocator, { name:"Saved console plan", plan });
+    const launch = {savedPlanId:saved.id,savedPlanVersion:saved.updatedAt};
+    await expect(async()=>controller.run({kind:"plan",plan,root:session.root!,projectLocator,invocationId:uuid(986),...launch,savedPlanVersion:0})).rejects.toThrow("run-launch-preview-changed");
     for (const trial of [true, undefined] as const) {
       const output = await controller.run({ kind: "plan", plan, root: session.root!, projectLocator,
-        trial, invocationId: uuid(trial ? 987 : 988), confirmedTargetOrigins: ["http://127.0.0.1:1"] });
+        ...(trial ? {} : launch), trial, invocationId: uuid(trial ? 987 : 988), confirmedTargetOrigins: ["http://127.0.0.1:1"] });
       expect(output.file).toBeTruthy();
+      if(!trial) expect(listRuns(join(session.root!, ".apicc","runs")).find(row=>row.file===output.file)).toMatchObject({planId:saved.id, planName:saved.name,planRevision:String(saved.updatedAt)});
       const restored = readScopedStressRun(session.root!, projectLocator, output.file!);
       if (!("formatVersion" in restored)) throw new Error("Expected a plan report");
       expect(restored.load.trial).toBe(trial);

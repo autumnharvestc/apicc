@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RunElapsed from "./RunElapsed.vue";
 import { computed, nextTick, provide, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Button as AButton, Table as ATable } from "ant-design-vue";
@@ -18,6 +19,7 @@ import type { EvidenceIdentity } from "@apicc/core";
 import { reportingUnits, reportEntryEvidence } from "@apicc/core/report/units";
 import type { AiStore } from '../stores/ai.js';
 import { caseEvidenceIdentity } from '../ai/evidenceNavigation.js';
+import { observationLocator } from "../ai/observationLocator.js";
 import { aiReportDigest } from '../../../shared/ai/reportDigest.js';
 const emit = defineEmits<{ (event: "open-debug-record", id: string): void; (event: "locate-evidence", identity: EvidenceIdentity): void; (event: 'collaboration', source: import('../../../shared/online/collaboration.js').CollaborationLocalSource): void }>();
 
@@ -28,6 +30,8 @@ const projectKey = computed(() => props.projectLocator ? projectSessionKey(props
 const position = useWorkbenchPosition(() => projectKey.value);
 provide(workbenchPositionKey, position);
 const pane = computed({ get: () => position.value.runPane, set: value => { position.value.runPane = value; } });
+const launcher = ref<InstanceType<typeof LocalRunLaunch>>();
+const active = computed(()=>position.value.pendingLocalLaunch);
 const file = ref("");
 const previewModule = ref<string | null>("");
 const matchingResultEnvironment = computed(() => (props.run.resultEnvironmentId ?? null) === props.environmentId);
@@ -105,10 +109,7 @@ function analyzeReport() {
       if (identity) emit('locate-evidence', identity);
     } });
 }
-const observationLocator = (record: Record<string, any>) => {
-  const proof: CaseOutcome['locator'] = record.locator ?? record.evidence?.identity.locator;
-  return proof && ['collectionId', 'apiId', 'caseId', 'scope'].every(key => typeof proof[key as keyof typeof proof] === 'string') && Array.isArray(proof.folderIds) ? proof : undefined;
-};
+
 async function selectObservation(record: Record<string, any>) {
   const displayed = props.run.result!, collection = selectedCollectionLocator.value!, root = props.workspace.root;
   const proof = observationLocator(record)!;
@@ -123,12 +124,20 @@ async function selectObservation(record: Record<string, any>) {
   <section ref="root" class="run-view" data-testid="run-view">
     <EmptyState v-if="!workspace.tree || !props.projectLocator" :text="t('run.empty')" />
     <RunWorkbench v-else :pane="pane" @navigate="pane = $event">
-      <LocalRunLaunch v-show="pane === 'launch'" v-bind="props" @records="openRecord" @open-debug-record="id => emit('open-debug-record', id)"
+      <div v-if="active" class="running" role="status" data-testid="active-run">
+        <strong>{{ label(active.kind) }} · {{ active.name }} · {{ t("onlineExecution.local") }}</strong>
+        {{ t(active.stopping ? "runImprovements.stopping" : "runImprovements.active") }}
+        <RunElapsed :start="active.started"/>
+        <button v-if="pane==='launch'" class="btn-secondary" @click="pane='records'">{{ t("runRecords.details") }}</button>
+        <button v-if="launcher?.canCancel" type="button" class="btn-secondary" data-testid="launch-cancel" @click="launcher?.cancel()">{{ label("cancel") }}</button>
+      </div>
+      <LocalRunLaunch ref="launcher" v-show="pane === 'launch'" v-bind="props" @records="openRecord" @open-debug-record="id => emit('open-debug-record', id)"
         @selection="(kind, id) => { previewModule = kind === 'module' ? id : null; }" />
-      <LocalRunRecords v-if="pane === 'records' && props.projectLocator" :run="run" :workspace="workspace" :project="props.projectLocator"  :file="file" @opened="file = ''"
+      <LocalRunRecords @open-debug-record="id => emit('open-debug-record', id)" v-if="pane === 'records' && props.projectLocator" :run="run" :workspace="workspace" :project="props.projectLocator"  :file="file" @opened="file = ''"
         :ai="ai" :report-error="reportError" @launch="pane = 'launch'" @locate-evidence="emit('locate-evidence', $event)" @collaboration="emit('collaboration', $event)" />
       <template v-if="pane === 'launch' && matchingResultEnvironment && selectedCollectionLocator && previewModule !== null && (!position.launchTarget || previewModule === selectedCollectionLocator.collectionId)">
-      <div v-if="run.result" class="run-result">
+      <details v-if="run.result && !('archiveFile' in run.result && run.result.archiveFile) && !run.running" class="run-result" :key="run.result.startedAt">
+        <summary>{{ t('runImprovements.moduleReport') }} · {{ run.result.collectionName }} · {{ run.result.moduleStopped ? t('runImprovements.cancelled') : label('caseOutcome', { passed:run.result.passed, failed:run.result.failed }) }}</summary>
       <div class="summary" data-testid="run-summary">
         <div class="summary-actions">
           <a-button v-if="ai && selectedCollectionLocator" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</a-button>
@@ -189,7 +198,7 @@ async function selectObservation(record: Record<string, any>) {
         </template>
       </a-table>
       </div>
-      </div>
+      </details>
       </template>
     </RunWorkbench>
   </section>
@@ -197,7 +206,13 @@ async function selectObservation(record: Record<string, any>) {
 
 <style scoped>
 .run-view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.run-result { display: flex; flex-direction: column; gap: 12px; padding: 12px; min-width: 0; }
+.running { display:flex; flex:none; align-items:center; gap:10px; background:var(--accent-weak); padding:6px 14px; }
+.running strong { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.run-result { flex:none; padding:0 12px; background:var(--bg); border-top:1px solid var(--divider); }
+.run-result summary { padding:9px 0; cursor:pointer; color:var(--accent); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.run-result[open] { position:absolute; inset:44px 0 0; z-index:3; overflow:auto; }
+.run-result[open] > summary { position:sticky; top:0; background:var(--bg); z-index:4; }
+.run-view :deep(.run-workbench) { position:relative; }
 .summary {
   color: var(--text);
   border: 1px solid var(--border);

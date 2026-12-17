@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "coreBuildIdentity": "c3bbdfa91a202b562920c78c09a64c93ab5a53e07a050c1402364462af0fed88",
+  "coreBuildIdentity": "ce01183b9681b321c86e5557eac9f8a4d9a92519194b89e022b376526a5590d3",
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "anyOf": [
@@ -890,7 +890,7 @@
                                                 "const": "workflow"
                                               },
                                               "result": {
-                                                "$ref": "#/$defs/__schema39"
+                                                "$ref": "#/$defs/__schema40"
                                               }
                                             },
                                             "required": [
@@ -1358,6 +1358,10 @@
                                   {
                                     "type": "object",
                                     "properties": {
+                                      "taskProject": {
+                                        "type": "string",
+                                        "pattern": "^[a-f0-9]{64}$"
+                                      },
                                       "formatVersion": {
                                         "type": "number",
                                         "const": 2
@@ -3282,8 +3286,37 @@
       "__schema38": {
         "type": "object",
         "properties": {
+          "moduleStopped": {
+            "type": "boolean",
+            "const": true
+          },
+          "moduleScope": {
+            "type": "object",
+            "properties": {
+              "started": {
+                "$ref": "#/$defs/__schema39"
+              },
+              "total": {
+                "$ref": "#/$defs/__schema39"
+              },
+              "rowsStarted": {
+                "$ref": "#/$defs/__schema39"
+              },
+              "rowsPlanned": {
+                "$ref": "#/$defs/__schema39"
+              },
+              "requestsStarted": {
+                "$ref": "#/$defs/__schema39"
+              }
+            },
+            "required": [
+              "started",
+              "total"
+            ],
+            "additionalProperties": false
+          },
           "workflowDetail": {
-            "$ref": "#/$defs/__schema39"
+            "$ref": "#/$defs/__schema40"
           },
           "reportingMode": {
             "type": "string",
@@ -3331,7 +3364,7 @@
             }
           },
           "requestFacts": {
-            "$ref": "#/$defs/__schema41"
+            "$ref": "#/$defs/__schema42"
           },
           "trace": {
             "$ref": "#/$defs/__schema43"
@@ -3381,16 +3414,16 @@
                 ]
               },
               "total": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "passed": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "failed": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "skipped": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "entries": {
                 "type": "array",
@@ -3460,19 +3493,19 @@
             "type": "object",
             "properties": {
               "total": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "passed": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "failed": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "skipped": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "entryDiagnostics": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               }
             },
             "required": [
@@ -3514,16 +3547,16 @@
                 ]
               },
               "total": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "passed": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "failed": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "skipped": {
-                "$ref": "#/$defs/__schema42"
+                "$ref": "#/$defs/__schema39"
               },
               "entries": {
                 "type": "array",
@@ -3606,16 +3639,16 @@
             "type": "string"
           },
           "total": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "passed": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "failed": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "skipped": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "cases": {
             "type": "array",
@@ -3643,6 +3676,11 @@
         "additionalProperties": false
       },
       "__schema39": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "__schema40": {
         "type": "object",
         "properties": {
           "environmentName": {
@@ -3658,14 +3696,14 @@
             "type": "string"
           },
           "invocationPath": {
-            "$ref": "#/$defs/__schema40"
+            "$ref": "#/$defs/__schema41"
           },
           "reportingMode": {
             "type": "string",
             "const": "workflow-invocation-v2"
           },
           "requestFacts": {
-            "$ref": "#/$defs/__schema41"
+            "$ref": "#/$defs/__schema42"
           },
           "trace": {
             "$ref": "#/$defs/__schema43"
@@ -3840,7 +3878,7 @@
                     "type": "object",
                     "properties": {
                       "attempt": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema39"
                       },
                       "state": {
                         "type": "string",
@@ -3875,7 +3913,7 @@
                             ]
                           },
                           "attempt": {
-                            "$ref": "#/$defs/__schema42"
+                            "$ref": "#/$defs/__schema39"
                           },
                           "state": {
                             "type": "string",
@@ -3899,7 +3937,7 @@
                             "const": "retry-wait"
                           },
                           "attempt": {
-                            "$ref": "#/$defs/__schema42"
+                            "$ref": "#/$defs/__schema39"
                           },
                           "delayMs": {
                             "type": "number",
@@ -3933,7 +3971,7 @@
                                 "$ref": "#/$defs/__schema62"
                               },
                               "invocationPath": {
-                                "$ref": "#/$defs/__schema40"
+                                "$ref": "#/$defs/__schema41"
                               }
                             },
                             "required": [
@@ -4022,7 +4060,7 @@
                         ]
                       },
                       "result": {
-                        "$ref": "#/$defs/__schema39"
+                        "$ref": "#/$defs/__schema40"
                       }
                     },
                     "required": [
@@ -4035,7 +4073,7 @@
                 "childInvocations": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/__schema39"
+                    "$ref": "#/$defs/__schema40"
                   }
                 },
                 "branches": {
@@ -4050,7 +4088,7 @@
                         "$ref": "#/$defs/__schema62"
                       },
                       "invocationPath": {
-                        "$ref": "#/$defs/__schema40"
+                        "$ref": "#/$defs/__schema41"
                       },
                       "branchId": {
                         "type": "string"
@@ -4093,16 +4131,16 @@
             }
           },
           "total": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "passed": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "failed": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "skipped": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "verdict": {
             "type": "string",
@@ -4140,7 +4178,7 @@
         ],
         "additionalProperties": false
       },
-      "__schema40": {
+      "__schema41": {
         "type": "array",
         "items": {
           "type": "object",
@@ -4171,17 +4209,17 @@
           "additionalProperties": false
         }
       },
-      "__schema41": {
+      "__schema42": {
         "type": "object",
         "properties": {
           "requestStarted": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "requestCompleted": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "httpExchanges": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           }
         },
         "required": [
@@ -4190,11 +4228,6 @@
           "httpExchanges"
         ],
         "additionalProperties": false
-      },
-      "__schema42": {
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 9007199254740991
       },
       "__schema43": {
         "type": "object",
@@ -4259,7 +4292,7 @@
                       "type": "string"
                     },
                     "invocationPath": {
-                      "$ref": "#/$defs/__schema40"
+                      "$ref": "#/$defs/__schema41"
                     }
                   },
                   "required": [
@@ -4282,7 +4315,7 @@
             }
           },
           "totalEvents": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "truncated": {
             "type": "boolean"
@@ -4302,7 +4335,7 @@
         "type": "string"
       },
       "__schema46": {
-        "$ref": "#/$defs/__schema40"
+        "$ref": "#/$defs/__schema41"
       },
       "__schema47": {
         "type": "string"
@@ -5008,13 +5041,13 @@
             ]
           },
           "started": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "exited": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           },
           "peak": {
-            "$ref": "#/$defs/__schema42"
+            "$ref": "#/$defs/__schema39"
           }
         },
         "required": [
@@ -9712,16 +9745,16 @@
                   "type": "string"
                 },
                 "total": {
-                  "$ref": "#/$defs/__schema42"
+                  "$ref": "#/$defs/__schema39"
                 },
                 "passed": {
-                  "$ref": "#/$defs/__schema42"
+                  "$ref": "#/$defs/__schema39"
                 },
                 "failed": {
-                  "$ref": "#/$defs/__schema42"
+                  "$ref": "#/$defs/__schema39"
                 },
                 "skipped": {
-                  "$ref": "#/$defs/__schema42"
+                  "$ref": "#/$defs/__schema39"
                 }
               },
               "required": [
@@ -9740,7 +9773,7 @@
                   "type": "string"
                 },
                 "count": {
-                  "$ref": "#/$defs/__schema42"
+                  "$ref": "#/$defs/__schema39"
                 }
               },
               "required": [
