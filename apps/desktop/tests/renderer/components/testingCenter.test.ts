@@ -147,6 +147,9 @@ describe("current project testing center", () => {
     store[kind]!.name = "已保存 B"; await store.save();
     expect(save.mock.calls.map(([input]) => input.asset.id)).toEqual([b]);
     await click(b);
+    expect(entry(b).attributes("aria-current")).toBe("true");
+    expect(store[kind]?.id).toBe(b);
+    expect(await store.select(kind,"")).toBe(true);await flushPromises();
     expect(sidebar.find('[data-asset-id][aria-current]').exists()).toBe(false);
     expect(panel.find(`[data-testid="${kind}-save"]`).exists()).toBe(false);
     expect(store[kind]).toBeNull();
@@ -381,6 +384,56 @@ describe("current project testing center", () => {
     Object.defineProperty(input.element,"files",{value:[{name:"large.csv",size:12*1024*1024}]});
     await input.trigger("change"); await flushPromises();
     expect(original.importPreview).toBeNull();
+  });
+  it("B3 changes a type on exactly one filtered row",async()=>{
+    const {store,mountDataset}=await testingCenter();await store.newDataset("typed");
+    Object.assign(store.dataset!,{columns:["v"],rows:[{v:"12"},{v:"123"}]});
+    const panel=mountDataset();
+    await panel.get('[data-testid=dataset-filter]').setValue('12');
+    await panel.get('[data-testid=dataset-row] select').setValue('number');
+    expect(store.dataset!.rows).toEqual([{v:12},{v:"123"}]);
+  });
+  it("B3 pastes multiple rows and supports a single undo",async()=>{
+    const {store,mountDataset}=await testingCenter(); await store.newDataset("paste");
+    Object.assign(store.dataset!,{columns:["number","name"],rows:[{number:5,name:"orig"}]});
+    const panel=mountDataset();
+    await panel.get(".typed-cell input").trigger("paste",{clipboardData:{getData:()=>"6\ta\n7\tb"}});
+    expect(store.dataset!.rows).toEqual([{number:6,name:"a"},{number:7,name:"b"}]);
+    await panel.get('[data-testid=dataset-undo]').trigger("click");
+    expect(store.dataset!.rows).toEqual([{number:5,name:"orig"}]);
+  });
+  it("B3 drops only the requested column while preserving whitespace and multiline names",async()=>{
+    const {store,mountDataset}=await testingCenter();await store.newDataset("headers");
+    Object.assign(store.dataset!,{columns:[" keep ","a\nb","drop"],rows:[{" keep ":123,"a\nb":false,drop:2}]});
+    const panel=mountDataset(), ok=vi.spyOn(window,'confirm').mockReturnValue(true);
+    try{
+      await panel.findAll('[data-testid=dataset-drop]')[2]!.trigger('click');
+      expect(store.dataset!.rows).toEqual([{" keep ":123,"a\nb":false}]);
+      expect(store.dataset!.columns).toEqual([" keep ","a\nb"]);
+    }finally{ok.mockRestore()}
+  });
+  it("B3 preserves values across column rename and undoes row deletion",async()=>{
+    const {store,mountDataset}=await testingCenter();await store.newDataset("rename");
+    Object.assign(store.dataset!,{columns:["old"],rows:[{old:null},{old:false},{old:0},{}]});
+    const panel=mountDataset();
+    await panel.get('[data-testid=dataset-rename]').trigger('click');
+    await panel.get('[data-testid=dataset-column-name]').setValue("new");
+    await panel.get('[data-testid=dataset-column-apply]').trigger('click');
+    expect(store.dataset!.rows).toEqual([{new:null},{new:false},{new:0},{}]);
+    await panel.get('[data-testid=dataset-filter]').setValue("false");
+    await panel.get('[data-testid=dataset-row] button').trigger("click");
+    expect(store.dataset!.rows).toEqual([{new:null},{new:0},{}]);
+    await panel.get('[data-testid=dataset-undo]').trigger('click');
+    expect(store.dataset!.rows).toEqual([{new:null},{new:false},{new:0},{}]);
+  });
+  it("B3 filters suite choices by tags and removes only the targeted entry",async()=>{
+    const {store,mountSuite}=await testingCenter();await store.newSuite("edit");
+    store.view!.cases[0]!.tags=["nightly"];
+    const panel=mountSuite();await panel.get('[data-testid=suite-search]').setValue('NIGHTLY');
+    expect(panel.findAll('[data-testid=suite-case-choice]')).toHaveLength(1);
+    await panel.get('[data-testid=suite-case-choice]').setValue(true);
+    await panel.get('[data-testid=suite-remove]').trigger('click');
+    expect(store.suite!.selection).toMatchObject({entries:[]});
   });
   it("B2 rejects a late suite preview after the selection changes",async()=>{
     const {store,mountSuite,api}=await testingCenter(); await store.newSuite("late");const panel=mountSuite();

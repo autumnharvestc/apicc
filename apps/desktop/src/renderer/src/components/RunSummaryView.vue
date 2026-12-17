@@ -66,6 +66,12 @@ const failures = computed<Failure[]>(() => {
   return out;
 });
 const located = ref('');
+function stepFailure(step:number){
+  const count=failures.value.length;
+  const current=failures.value.findIndex(item=>item.key===located.value);
+  const next=failures.value[!step ? 0 : ((current<0? (step>0?-1:0) : current)+count+step)%count];
+  if(next)locate(next);
+}
 function locate(item: Failure) {
   located.value = item.key;
   if (item.scope === 'case') { emit('locate', item.index); return; }
@@ -105,7 +111,7 @@ function locate(item: Failure) {
     <p v-if="result.requestFacts" class="muted request-facts">{{ t('reportPresentation.requestFacts', { ...result.requestFacts }) }}</p>
     <p v-if="result.reportFailure || result.evidenceOmitted" class="notice" data-testid="run-report-limit">{{ t('reportPresentation.incomplete') }}</p>
     <section v-if="failures.length" class="failure-panel" data-testid="run-failures">
-      <header class="failure-head"><h4>{{ t('runReports.failures') }}</h4><span class="muted">{{ failures.length }}</span></header>
+      <header class="failure-head"><h4>{{ t('runReports.failures') }}</h4><span class="muted">{{ failures.length }}</span><button v-for="step in [0,-1,1]" :key="step" type="button" @click="stepFailure(step)">{{t('quality.'+(step===0?'first':step<0?'prev':'next'))}}</button></header>
       <ul class="failure-list">
         <li v-for="item in failures" :key="item.key">
           <button type="button" class="failure-item" :class="{ located: located === item.key }" :data-testid="'run-failure-' + item.key" @click="locate(item)">

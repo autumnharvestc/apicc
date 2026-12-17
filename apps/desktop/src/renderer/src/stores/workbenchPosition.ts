@@ -14,7 +14,7 @@ export function newWorkbenchPosition() {
     localStressDraft: "",
     stressSection:"configuration" as "configuration"|"settings"|"report",
     onlineStressPlanId: "",
-    onlineTestPane: "cases" as "cases" | "datasets" | "suites" | "stress",
+    onlineTestPane: "cases" as "cases" | "scenario" | "datasets" | "suites" | "stress",
     workflowSearch: "",
     workflowUsages: "",
     workflowListScroll: 0,

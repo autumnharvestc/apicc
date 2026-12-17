@@ -30,6 +30,8 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
     failure?: LocalWorkspaceFailure | null;
     error?: string;
   };
+  const lastSelection = new Map<string,string>();
+  const verdicts = reactive(new Map<string,string>());
   const drafts = reactive(new Map<string, Selection>());
   const draftKey = (kind:string, id:string) => JSON.stringify([activeKey,kind,id]);
   function retain() {
@@ -100,6 +102,13 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       if (discard) store.discard();
       return true;
     },
+    lastVerdict(id:string) {return verdicts.get(draftKey("suite",id))},
+    async restorePane(kind:"suite"|"dataset") {
+      if(store[kind] || !store.current || !store.view)return;
+      const id = lastSelection.get(draftKey(kind,""));
+      if (id && (drafts.has(draftKey(kind,id)) || store.view[kind==="suite"?"suites":"datasets"].some(item=>item.id===id)))
+        await store.select(kind,id);
+    },
     otherDrafts() {
       return [...drafts].filter(([k]) => JSON.parse(k)[0] === activeKey).map(([key, draft]) => ({
         key, kind: draft.dataset ? "dataset" as const : "suite" as const, asset:(draft.dataset ?? draft.suite)!,
@@ -107,7 +116,11 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
     },
     discardDraft(k:string) { if (JSON.parse(k)[0] === activeKey) drafts.delete(k); },
     async leave(confirmed = false) {
-      if (options.retainDrafts && !confirmed) return !store.transitioning;
+      if (options.retainDrafts && !confirmed) {
+        if (store.dataset) lastSelection.set(draftKey("dataset",""),store.dataset.id);
+        if (store.suite) lastSelection.set(draftKey("suite",""),store.suite.id);
+        return !store.transitioning;
+      }
       if (!confirmed && !store.confirmLeave()) return false;
       if (confirmed && store.dirty) store.discard();
       return navigate(() => true);
@@ -128,6 +141,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
         [...drafts.keys()].some(k => JSON.parse(k)[0] === scope);
     },
     async evict(root: string, project: ProjectLocator) {
+      for(const cache of [lastSelection,verdicts])for(const id of cache.keys())if(JSON.parse(id)[0]===key(root,project)) cache.delete(id);
       parked.delete(key(root, project));
       for (const k of drafts.keys()) if (JSON.parse(k)[0] === key(root, project)) drafts.delete(k);
       if (activeKey !== key(root, project)) return;
@@ -216,6 +230,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       return navigate(() => {
         const asset = find();
         if (!store.current || id && !asset && !retained) return false;
+        if (id) lastSelection.set(draftKey(kind,""),id); else lastSelection.delete(draftKey(kind,""));
         retain(); store.importText = ""; store.importFormat = "json";
         if (retained) {
           drafts.delete(draftKey(kind,id));
@@ -331,6 +346,13 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       const token = generation; const result = await api.exportDataset({ context: clone(store.view.context), locator: { ...store.view.context.project, datasetId: store.dataset.id }, format });
       return token === generation && store.current ? result : null;
     },
+    recordVerdict(id:string,value:string){verdicts.set(draftKey("suite",id),value);},
+    async refreshCases(){
+      const view=store.view,token=generation;
+      if(!view || !store.current)return;
+      const updated=await api.listTestingAssets({root:view.context.root,project:clone(view.context.project)});
+      if(store.view===view && store.current && generation===token)view.cases=updated.cases;
+    },
     async refresh() {
       if (!store.current || !store.view || store.dirty) return;
       const token = generation; const context = clone(store.view.context);
@@ -412,7 +434,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       const execution = { input, fromLaunch: !!saved, completion: Promise.resolve(), cancel: () => api.cancelSuite(clone(input)) };
       activeRun = execution; store.runningSuiteId=input.locator.suiteId; store.running = true; store.result = null;
       execution.completion = (async () => {
-        try { output = await api.runSuite(input); if (token === generation && store.current && store.suite?.id === input.locator.suiteId) { store.resultBasis = basis; store.result = output; store.error = ""; } }
+        try { output = await api.runSuite(input); if (token === generation && store.current && store.suite?.id === input.locator.suiteId) { if(output.result.suite?.verdict) verdicts.set(draftKey("suite",input.locator.suiteId),output.result.suite.verdict); store.resultBasis = basis; store.result = output; store.error = ""; } }
         catch (error) { if (token === generation && store.current) store.error = message(error); throw error; }
         finally { if (activeRun === execution) { activeRun = null; store.runningSuiteId=""; store.running = false; } }
       })();

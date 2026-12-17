@@ -48,7 +48,7 @@ function submissionKey(target: TaskTarget, planId?: string): string {
   return JSON.stringify([invocation.mode, collectionId, folderIds, apiId,
     ...(invocation.mode === "case" ? [invocation.case.caseId, invocation.case.scope] : [])]);
 }
-export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; suiteId?: string; suiteVersion?: string; stressPlanId?: string; stressVersion?: string; stressTrial?: true; debugRequestLocator?: ApiLocator; debugDraftId?: string; sentVersion?: number}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; stopRequested?: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; fleetJobs?: OnlineJob[]; agentRef?: JobRef; agentDebugLink?: DebugRunLink; error: string };
+export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; suiteId?: string; suiteVersion?: string; stressPlanId?: string; stressVersion?: string; stressTrial?: true; rowIndex?:number; debugRequestLocator?: ApiLocator; debugDraftId?: string; sentVersion?: number}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; stopRequested?: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; fleetJobs?: OnlineJob[]; agentRef?: JobRef; agentDebugLink?: DebugRunLink; error: string };
 type CachedContext = { context: OnlineExecutionContext; lastUsed: number; payloadBytes?: number; debugKeys: Set<string>;
   pending: Set<string>; uncertain: Map<string, RunRecord>; jobs: Map<string, { jobId: string; executionId: string; agentId: string }>; jobCursor: number };
 export interface OnlineExecutionCacheOptions { storage?: ExecutionCacheStorage | null; now?: () => number; preferences?: OnlineExecutionCachePreferences; confirmNewSubmission?: (runId: string) => boolean }
@@ -712,7 +712,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const environmentId = target.kind === 'stress' ? target.plan.environmentId ?? store.environmentId : store.environmentId ?? suite?.environmentId;
       const locationName = location.kind === 'agent' ? store.agents?.agents.find(agent => agent.id === location.agentId)?.name : undefined;
       const environmentName = store.project?.environments.find(env => env.id === environmentId)?.name;
-      const run: RunRecord = shallowReactive({ context, runId, submittedAt: new Date().toISOString(), target: { kind: target.kind, ...(target.kind === "suite" ? { suiteId: target.suiteId, suiteVersion: store.view.assets.version } : {}), ...(savedPlan ? { stressPlanId: savedPlan.id, stressVersion: store.view.assets.version } : {}), ...(stress?.trial ? { stressTrial: true as const } : {}), ...(invocation && invocation.mode !== 'case'
+      const run: RunRecord = shallowReactive({ context, runId, submittedAt: new Date().toISOString(), target: { kind: target.kind, ...(invocation?.mode==="case" && invocation.rowIndex!==undefined?{rowIndex:invocation.rowIndex}:{}), ...(target.kind === "suite" ? { suiteId: target.suiteId, suiteVersion: store.view.assets.version } : {}), ...(savedPlan ? { stressPlanId: savedPlan.id, stressVersion: store.view.assets.version } : {}), ...(stress?.trial ? { stressTrial: true as const } : {}), ...(invocation && invocation.mode !== 'case'
         ? { sentVersion: requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId),
           ...(invocation.mode === 'request' ? {debugRequestLocator: plain(invocation.locator)} : { debugDraftId: invocation.draftId }) }
         : {}) }, targetName, location, locationName, environmentId, environmentName, pending: true, error: '' });
@@ -738,7 +738,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       } catch (error) { const failure = error instanceof z.ZodError && error.issues.some(issue => issue.path.includes('output')) ? new Error('invalid-core-output') : error; run.error = failure instanceof Error ? failure.message : String(failure);
         // A rejected local invocation can already have a terminal receipt. Reconcile
         // against the original context, without changing the user's current selection.
-        if (location.kind === "local" && target.kind === "workflow" && (run.stopRequested || run.error.includes("local-run-cancelled"))) {
+        if (location.kind === "local" && (target.kind === "workflow" || target.kind==="debug" && target.invocation.mode==="case") && (run.stopRequested || run.error.includes("local-run-cancelled"))) {
           if (!run.localReport) {
             try {
               const receipt = await api.onlineExecution({ operation: "report", context, location, runId });
@@ -757,7 +757,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       if (!store.context || !store.activeLocalRunId) return;
       const context = plain(store.context), runId = store.activeLocalRunId;
       const run = runs.get(key(context));
-      const workflow = run?.runId === runId && run.target.kind === "workflow" ? run : undefined;
+      const workflow = run?.runId === runId && (run.target.kind === "workflow" || run.target.kind==="debug") ? run : undefined;
       if (workflow) workflow.stopRequested = true;
       try {
         const receipt = await api.onlineExecution({ operation: 'cancel', context, location: { kind: 'local' }, runId });

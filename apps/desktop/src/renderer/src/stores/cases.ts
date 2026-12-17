@@ -41,7 +41,7 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
       savingKeys: [] as string[],
       pendingDeletes: {} as Record<string, PendingCaseDelete[]>,
       pendingRestoreFields: {} as Record<string, PendingCaseFields[]>,
-      overrideDrafts: new Map<string, { text: string; error: string }>(),
+      overrideDrafts: new Map<string, { text: string; error: string; parked?:unknown }>(),
     }),
     getters: {
       selectedCaseId(): string | null { return this.selectedCase?.caseId ?? null; },

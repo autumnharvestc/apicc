@@ -411,6 +411,27 @@ describe("Core debug service", () => {
     expect(provenancePlan.sourceCategories).toEqual(["project", "environment", "request-override", "module", "auth"]);
   });
 
+  it("B3 runs and replays only the selected project dataset row and refuses missing rows before dispatch", async () => {
+    hits=[];
+    const project=createContractExecutionProject(baseUrl);
+    const asset=project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+    const datasetId="51000000-0000-4000-8000-000000000001";
+    project.datasets=[{formatVersion:1,id:datasetId,name:"data",columns:["item"],rows:[{item:"one"},{item:"two"}]}];
+    asset.contract.request=requestAt("/rows/{{item}}");
+    asset.cases=[{id:"one-case",name:"row",scope:"base",parameters:{},dataDriver:{kind:"dataset",datasetId},preOperations:[],postOperations:[],assertions:[]}];
+    const snapshot=createProjectSnapshot(project);
+    const invocation={mode:"case" as const,locator:ids,case:{...ids,caseId:"one-case",scope:"base"},environmentId:contractExecutionIds.environment,rowIndex:1};
+    const plan=prepareDebugExecution(snapshot,invocation);
+    const preparedTestData=await prepareTestData(plan.snapshot,testDataSelectionsForRequests(plan.snapshot,plan.credentialSelections),{workspaceRoot:process.cwd()});
+    const result=await runDebugExecution(plan,{snapshot:plan.snapshot,preparedTestData,credentialBindings:{versions:{},resolve:()=>{throw Error("no credentials")}}},{registry:createDefaultRegistry()});
+    expect(hits).toHaveLength(1);expect(JSON.stringify(hits)).toContain("/rows/two");
+    expect(result.outcomes.map(row=>row.row)).toEqual([1]);
+    const replay=createDebugReplayInvocation({formatVersion:2,historyId:"10000000-0000-4000-8000-000000000099",createdAt:"2026-10-13T00:00:00.000Z",result});
+    expect(replay).toMatchObject({rowIndex:1});
+    expect(()=>prepareDebugExecution(snapshot,{...invocation,rowIndex:2})).toThrow();
+    expect(hits).toHaveLength(1);
+  });
+
   it("collects each data row from Runner identity and withholds binary bytes containing a known marker", async () => {
     hits = [];
     const dir = mkdtempSync(join(tmpdir(), "apicc-debug-rows-"));

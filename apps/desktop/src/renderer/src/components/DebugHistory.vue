@@ -467,7 +467,7 @@ async function savePreferences() {
           <button v-for="item in history.items" :key="item.historyId" type="button" class="history-row" :aria-current="record?.historyId === item.historyId ? 'true' : undefined" :data-testid="`history-${item.historyId}`" @click="openRecord(item)">
             <span class="row-time">{{ formatTimeShort(item.createdAt) }}</span>
             <span class="method-badge" :class="methodTone(item.method ?? item.mode)">{{ (item.method ?? item.mode ?? "").toUpperCase() }}</span>
-            <span class="row-name">{{ itemName(item) }}</span>
+            <span class="row-name">{{ itemName(item) }}<template v-if="item.rowIndex!==undefined"> · {{ t("quality.oneRow",{n:item.rowIndex+1}) }}</template></span>
             <span class="row-count" :title="t('debugLoop.historyCount', { passed: item.passed, total: item.total })">{{ item.passed }}/{{ item.total }}</span>
             <span class="result-pill" :class="resultTone(item.result)">{{ t(`debugLoop.${item.result}`) }}</span>
           </button>

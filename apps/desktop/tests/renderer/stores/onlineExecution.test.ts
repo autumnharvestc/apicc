@@ -229,7 +229,7 @@ describe("F8 inactive execution cache", () => {
       expect(searches).toEqual([calls[0],calls[0]]); expect(calls).toHaveLength(2);
     } finally { store.setVisible(false); }
   });
-  it("records workflow cancellation before history is opened and retains the uncertain side-effect guard", async () => {
+  it.each(["case","workflow"])("records %s cancellation before history is opened and retains the uncertain side-effect guard", async mode => {
     const runs: string[] = [], confirmations: string[] = [];
     const store = createOnlineExecutionStore({ onlineExecution: async input => {
       if (input.operation === "report") return { executionId: input.runId, verdict: "cancelled", executionFact: "uncertain", reasonCode: "local-run-cancelled" };
@@ -239,7 +239,8 @@ describe("F8 inactive execution cache", () => {
     } }, { confirmNewSubmission: id => { confirmations.push(id); return false; } });
     try {
       activateAt(store, at(1));
-      const target = { kind: "workflow" as const, workflowId };
+      const locator={workspaceId:"ws",groupId:"group",projectId:"project",collectionId:"collection",folderIds:[],apiId:"api"};
+      const target = mode==="workflow"?{ kind: "workflow" as const, workflowId }:{kind:"debug" as const, invocation:DebugInvocationSchema.parse({mode:"case",locator,case:{...locator,caseId:"case",scope:"base"},rowIndex:1})};
       await store.run(target);
       expect(store.submissions[0]).toMatchObject({ pending:false, error:"", localReport:{ executionId:runs[0], verdict:"cancelled", executionFact:"uncertain" } });
       expect(store.report?.verdict).toBe("cancelled");

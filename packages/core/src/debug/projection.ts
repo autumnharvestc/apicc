@@ -717,6 +717,7 @@ function projectReplay(
   if (invocation.mode === "case") {
     return {
       mode: "case",
+      ...(invocation.rowIndex === undefined ? {} : {rowIndex:invocation.rowIndex}),
       sourceKind: "asset",
       ...(safeCase === undefined ? {} : { case: safeCase }),
       ...(identityConflict ? {} : projectedRequest === undefined ? {} : { requestTemplate: projectedRequest }),

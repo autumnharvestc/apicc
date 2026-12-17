@@ -64,6 +64,7 @@ export const DebugInvocationSchema = z.discriminatedUnion("mode", [
   }).strict(),
   DebugInvocationCommonSchema.extend({
     mode: z.literal("case"),
+    rowIndex: z.number().int().min(0).max(9999).optional(),
     case: DebugCaseIdentitySchema,
   }).strict(),
   DebugFreeInvocationOptionsSchema.extend({
@@ -201,6 +202,7 @@ export const DebugReplayDescriptorSchema = z.discriminatedUnion("mode", [
   z.object({
     mode: z.literal("case"),
     sourceKind: z.literal("asset"),
+    rowIndex: z.number().int().min(0).max(9999).optional(),
     case: DebugCaseIdentitySchema.optional(),
     requestTemplate: ApiRequestSchema.optional(),
     parameters: z.record(z.string(), z.string()),
@@ -306,6 +308,7 @@ export const DebugReplayDescriptorV1Schema = z.discriminatedUnion("mode", [
   }).strict(),
   z.object({
     mode: z.literal("case"),
+    rowIndex: z.number().int().min(0).max(9999).optional(),
     case: DebugCaseIdentitySchema.optional(),
     requestTemplate: ApiRequestSchema.optional(),
     parameters: z.record(z.string(), z.string()),
@@ -394,6 +397,7 @@ export const DebugHistoryRecordSchema = z.discriminatedUnion("formatVersion", [
 export const DebugHistoryResultFilterSchema = z.enum(["passed", "failed", "aborted"]);
 
 export const DebugHistorySummarySchema = z.object({
+  rowIndex:z.number().int().min(0).max(9999).optional(),
   taskProject: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   caseName: z.string().optional(),
   historyId: HistoryUuidSchema,

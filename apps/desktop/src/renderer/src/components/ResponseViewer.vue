@@ -456,6 +456,7 @@ function prettyXml(source: string): string | null {
       <div class="response-summary-row">
       <div class="meta" aria-live="polite">
         <h3>{{ t("responseWorkbench.title") }}</h3>
+        <span v-if="debugResult?.replay?.mode==='case' && debugResult.replay.rowIndex!==undefined">{{ t("quality.oneRow",{n:debugResult.replay.rowIndex+1}) }}</span>
         <template v-if="!expanded">
           <span class="compact-status" :class="{ 'compact-error': !cancelled && visibleError, 'compact-warn': cancelled }" :title="compactStatus || staleLabel" data-testid="response-compact-status">
             {{ compactStatus }}

@@ -7,6 +7,7 @@ import type { useDebugStore } from "../stores/debug.js";
 import type { useCasesStore } from "../stores/cases.js";
 import type { useEnvsStore } from "../stores/envs.js";
 import type { createStressStore } from "../stores/stress.js";
+import { inject as injectAction } from "vue";
 import CasePanel from "./CasePanel.vue";
 import ResponseViewer from "./ResponseViewer.vue";
 import EmptyState from "./EmptyState.vue";
@@ -24,6 +25,7 @@ import { useLaunchMessages } from "../execution/launchMessages.js";
  *   「压测」事件上报父级切内嵌 StressPanel 并预选用例）；
  * - 场景用例页签：说明空态（场景清单在侧栏，运行在工作流设计器进行）。
  */
+const importDataset=injectAction<(()=>Promise<void>)|undefined>("importTestDataset",undefined);
 const props = defineProps<{
   editor: ReturnType<typeof useEditorStore>;
   debug?: ReturnType<typeof useDebugStore>;
@@ -43,7 +45,9 @@ const props = defineProps<{
   executionLocation?: unknown;
   externalCaseRun?: import("../stores/debug.js").CaseRunRecord;
   openExternalRecord?: () => void;
-  externalRun?: (identity: import("../stores/cases.js").CaseIdentity) => Promise<void>;
+  externalStop?: () => Promise<void>;
+  onlineDraft?: import("../stores/requestCapture.js").RequestSource;
+  externalRun?: (identity: import("../stores/cases.js").CaseIdentity,version?:string,rowIndex?:number) => Promise<void>;
   externalRunIssue?: string;
   stressDisabled?: boolean;
   externalSuiteStatus?: { runId: string; state: string; previous?: boolean };
@@ -96,6 +100,7 @@ const runError = computed(() => {
 const verdict = computed(() => {
   const record = run.value;
   if (record?.pending) return "running";
+  if (record?.cancelled) return "aborted";
   if (record?.error) return "failed";
   return record?.result ? debugVerdict(record.result) : "idle";
 });
@@ -136,11 +141,13 @@ function showResult() {
       </div>
       <EmptyState v-else-if="interfaceReady === false || !editor.api" :text="t(interfaceLoading ? 'testWorkbench.loadingApi' : 'testPresentation.pickInterface')" />
       <template v-else>
-        <CasePanel workbench :run-context="runContext" :external-case-run="externalCaseRun" :case-available="caseAvailable" :case-unavailable="caseUnavailable" :external-run="externalRun" :external-run-issue="externalRunIssue" :stress-disabled="stressDisabled" :suggest-cases="suggestCases" :project-environment="projectEnvironment" :can-operate="canOperate" :interface-path="interfacePath" :ai="ai" :editor="editor" :cases="cases" :debug="debug" :report-error="reportError" :read-only="readOnly" :operators="testing?.operators" :datasets="testing?.view?.datasets" :refresh-disk="refreshDisk" :refreshing-disk="refreshingDisk" @stress="(caseId: string) => emit('stress', caseId)" @show-result="showResult">
+        <CasePanel workbench :import-dataset="importDataset" :refresh-cases="testing?.refreshCases" :online-draft="onlineDraft" :run-context="runContext" :external-stop="externalStop" :external-case-run="externalCaseRun" :case-available="caseAvailable" :case-unavailable="caseUnavailable" :external-run="externalRun" :external-run-issue="externalRunIssue" :stress-disabled="stressDisabled" :suggest-cases="suggestCases" :project-environment="projectEnvironment" :can-operate="canOperate" :interface-path="interfacePath" :ai="ai" :editor="editor" :cases="cases" :debug="debug" :report-error="reportError" :read-only="readOnly" :operators="testing?.operators" :datasets="testing?.view?.datasets" :refresh-disk="refreshDisk" :refreshing-disk="refreshingDisk" @stress="(caseId: string) => emit('stress', caseId)" @show-result="showResult">
           <template #after-cases="{previous}">
             <section v-if="run" ref="resultRegion" class="asset-region result-region" data-testid="test-result" tabindex="-1" role="region" :aria-label="t('testWorkbench.result')">
               <div class="region-head">
                 <span class="region-label">{{ t(previous ? "quality.previous" : "testWorkbench.result") }}</span>
+                <span v-if="run.uncertain" role="status">{{t("quality.uncertain")}}</span>
+                <span v-if="run.rowIndex!==undefined" data-testid="case-row-result">{{ t("quality.oneRow",{n:run.rowIndex+1}) }}<template v-if="run.fullVerdict"> · {{t("quality.lastGroup")}} {{ t((["aborted","skipped","incomplete"].includes(run.fullVerdict) ? "caseResults." : "executionLabels.")+run.fullVerdict) }}</template></span>
                 <span v-if="previous" data-testid="case-result-stale">{{ t("quality.outdated") }}</span>
                 <span class="status-pill" :data-tone="runTone" data-testid="case-run-status">{{ runStatusLabel }}</span>
                 <div class="region-actions">

@@ -29,7 +29,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
 
-  "pick-api": [locator: ApiLocator];
+  "pick-api": [locator: ApiLocator, hit?: {caseId:string;scope:string}];
   "run-workflow": [locator: WorkflowLocator];
   "open-workflow": [locator: WorkflowLocator];
   "stress-workflow": [locator: WorkflowLocator];
@@ -48,9 +48,13 @@ watch(() => [props.pane, props.activeApiLocator, props.reveal] as const, ([pane,
 const searchInput = ref<HTMLInputElement | null>(null);
 function clearSearch() { search.value = ""; searchInput.value?.focus(); }
 const visibleScenarios = computed(() => props.scenarios.filter(item => matches(item.name)));
+function dirtyLabel(kind:"suite"|"dataset",id:string){
+  const s=props.testing;
+  return s && ((s.dirty && s[kind]?.id===id) || s.otherDrafts?.().some(d=>d.kind===kind && d.asset.id===id)) ? " · "+t("testing.unsaved") : "";
+}
 const assetRows = computed(() => props.pane === "datasets"
-  ? (props.testing?.view?.datasets ?? []).map(item => ({ id: item.id, name: item.name, summary: t("testAssets.rowCount", { rows: item.rows.length, columns: item.columns.length }) }))
-  : (props.testing?.view?.suites ?? []).map(item => ({ id: item.id, name: item.name, summary: "" })));
+  ? (props.testing?.view?.datasets ?? []).map(item => ({ id: item.id, name: item.name, summary: t("testAssets.rowCount", { rows: item.rows.length, columns: item.columns.length })+dirtyLabel("dataset",item.id) }))
+  : (props.testing?.view?.suites ?? []).map(item => ({ id: item.id, name: item.name, summary: (item.selection.kind==="explicit"?t("quality.entries",{n:item.selection.entries.length}):t("testing.query")) + (props.testing?.lastVerdict?.(item.id) ? " · "+t("executionLabels."+props.testing.lastVerdict(item.id)) : "") + dirtyLabel("suite",item.id) })));
 const filteredAssets = computed(() => assetRows.value.filter(item => matches(item.name)));
 /* 仅当前项目的资产可列出：切换项目后旧清单不残留 */
 const visibleAssets = computed(() => testingCurrent.value ? filteredAssets.value : []);
@@ -62,15 +66,24 @@ const testingCurrent = computed(() => {
   return props.testing?.current && actual && selected && actual.workspaceId === selected.workspaceId && actual.groupId === selected.groupId && actual.projectId === selected.projectId;
 });
 
+type Hit={name:string;caseId:string;scope:string;rows?:number|"file"};
+function caseHits(locator:ApiLocator):Hit[]{
+  if(!query.value || !testingCurrent.value) return [];
+  return (props.testing?.view?.cases ?? []).filter(item=>sameApi(item.locator,locator)).flatMap(item=>
+    (item.variants ?? []).filter(v=>matches(v.name) || (v.tags??item.tags).some(matches) || matches(v.method??"") || matches(v.path??"")).map(v=>({
+      caseId:item.caseId,name:v.name,scope:v.scope,rows:v.dataRows
+    })));
+}
 const modules = computed(() => {
   const project = props.activeProjectLocator ? props.workspace.findProject(props.activeProjectLocator) : null;
   return (project?.children ?? []).filter((node) => node.kind === "collection").map((module) => {
-    const apis: Array<{ key: string; label: string; path: string; method?: string; locator: ApiLocator }> = [];
+    const apis: Array<{ hits:Hit[]; key: string; label: string; path: string; method?: string; locator: ApiLocator }> = [];
     const visit = (node: LocalTreeNodeDTO, folders: string[]) => {
       if (node.kind === "api" && props.apiAvailable?.(node.locator) !== false) {
         const path = [...folders, node.label].join(" / ");
-        if (matches(path) || matches(module.label) || sameApi(revealed.value, node.locator)) apis.push({
-          key: node.key, label: node.label, path, method: node.method ?? (node.protocol === "websocket" ? "WS" : undefined),
+        const hits=caseHits(node.locator);
+        if (hits.length || matches(node.method??"") || matches(path) || matches(module.label) || sameApi(revealed.value, node.locator)) apis.push({
+          hits, key: node.key, label: node.label, path, method: node.method ?? (node.protocol === "websocket" ? "WS" : undefined),
           locator: { ...node.locator, folderIds: [...node.locator.folderIds] },
         });
       }
@@ -83,8 +96,8 @@ const modules = computed(() => {
 });
 
 const isAssetPane = computed(() => props.pane === "datasets" || props.pane === "suites");
-const titleKey = computed(() => props.pane === "api-cases" ? "nav.api" : props.pane === "datasets" ? "testing.datasets" : props.pane === "suites" ? "testing.suites" : "test.scenarios");
-const placeholderKey = computed(() => props.pane === "api-cases" ? "testPresentation.searchApi" : props.pane === "suites" ? "testAssets.searchSuites" : props.pane === "datasets" ? "testAssets.searchDatasets" : "testing.search");
+const titleKey = computed(() => props.pane === "api-cases" ? "nav.api" : props.pane === "datasets" ? "testing.datasets" : props.pane === "suites" ? "testing.suites" : "quality.scenario");
+const placeholderKey = computed(() => props.pane === "api-cases" ? "quality.search" : props.pane === "suites" ? "testAssets.searchSuites" : props.pane === "datasets" ? "testAssets.searchDatasets" : "testing.search");
 const visibleCount = computed(() => props.pane === "api-cases"
   ? modules.value.reduce((total, module) => total + module.apis.length, 0)
   : props.pane === "scenario" ? visibleScenarios.value.length : visibleAssets.value.length);
@@ -117,7 +130,7 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
       <template v-if="pane === 'api-cases'">
         <div v-for="module in modules" :key="module.key" class="group-block">
           <div class="group-name"><DownOutlined class="group-caret" /><span class="group-label">{{ module.label }}</span><span class="group-count">{{ module.apis.length }}</span></div>
-          <a-tooltip v-for="a in module.apis" :key="a.key" :title="`${module.label} / ${a.path}`" :trigger="['hover', 'focus']" placement="right">
+          <template v-for="a in module.apis" :key="a.key"><a-tooltip :title="`${module.label} / ${a.path}`" :trigger="['hover', 'focus']" placement="right">
             <button type="button" class="api-item api-detail" :class="{ active: sameApi(activeApiLocator, a.locator) }"
               :title="`${module.label} / ${a.path}`"
               :aria-current="sameApi(activeApiLocator, a.locator) ? 'true' : undefined"
@@ -126,6 +139,11 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
               <span class="api-name">{{ a.label }}</span>
             </button>
           </a-tooltip>
+          <button v-for="hit in a.hits" type="button" class="matched-case" :key="hit.caseId+hit.scope" :title="hit.name" data-testid="case-hit"
+            @click="emit('pick-api',a.locator,{caseId:hit.caseId,scope:hit.scope})">
+            <strong>{{hit.name}}</strong> · {{hit.scope==='base'?t('testWorkbench.baseCase'):hit.scope}}
+            <small v-if="hit.rows"> · {{hit.rows==='file'? t('quality.file') : t('quality.rows',{n:hit.rows})}}</small>
+          </button></template>
         </div>
         <span v-if="!modules.length" class="muted" data-testid="test-no-apis">{{ query ? t('testPresentation.noMatches') : t("test.noApis") }}</span>
       </template>
@@ -152,7 +170,7 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
         <template v-else-if="testingCurrent && testing">
           <button v-for="item in visibleAssets" :key="item.id" type="button" :title="item.name" class="api-item asset-entry"
             :class="{active: selectedId === item.id}" :aria-current="selectedId === item.id ? 'true' : undefined" :data-asset-id="item.id"
-            @click="editAsset(() => testing!.select(pane === 'datasets' ? 'dataset' : 'suite', selectedId === item.id ? '' : item.id))">
+            @click="editAsset(() => testing!.select(pane === 'datasets' ? 'dataset' : 'suite', item.id))">
             <span class="asset-icon"><DatabaseOutlined v-if="pane === 'datasets'" /><FileTextOutlined v-else /></span>
             <span class="asset-name">{{ item.name }}</span>
             <span v-if="item.summary" class="asset-meta">{{ item.summary }}</span>
@@ -165,6 +183,11 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
 </template>
 
 <style scoped src="../styles/editor-controls.css"></style>
+<style scoped>
+.matched-case{width:100%;display:block;padding:4px 8px 6px 30px;text-align:start;background:none;border:0;cursor:pointer;color:var(--text-secondary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.matched-case strong{color:var(--accent);font-weight:500}
+.matched-case:hover{background:var(--hover)}
+</style>
 <style scoped>
 /* 目录栏：白底 + 右侧分隔；标题行（11px 分组标签 + 计数）与工具条各占一行。 */
 .test-side {
@@ -188,7 +211,7 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
 .side-tools { flex: none; padding: 0 10px 8px; }
 .search-field { position: relative; display: flex; align-items: center; }
 .search-field .search-icon { position: absolute; inset-inline-start: 8px; font-size: 12px; color: var(--text-subtle); pointer-events: none; }
-.search-field input { width: 100%; padding-inline-start: 26px; padding-inline-end: 26px; font-size: var(--font-size-sm); }
+.test-side .search-field input:not(.ant-input) { width: 100%; padding-inline-start: 26px; padding-inline-end: 26px; font-size: var(--font-size-sm); }
 .search-field .search-clear {
   position: absolute; inset-inline-end: 1px; top: 1px; bottom: 1px;
   display: inline-flex; align-items: center; justify-content: center;

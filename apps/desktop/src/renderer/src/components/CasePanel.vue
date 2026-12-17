@@ -1,4 +1,13 @@
+<script lang="ts">
+type SavedOverride = {
+  request?:TestCase["requestOverride"]; settings?:TestCase["requestSettingsOverride"];
+  parameters:TestCase["parameters"]; raw:string; error:string;
+  fields:import("@apicc/core").DebugFieldState[]; values:Record<string,string>;
+};
+
+</script>
 <script setup lang="ts">
+import CaseRequestFields from "./CaseRequestFields.vue";
 import { caseVersion } from "../execution/resultVersion.js";
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -40,7 +49,11 @@ const props = defineProps<{
   interfacePath?: string;
   runContext?: unknown;
   externalCaseRun?: import("../stores/debug.js").CaseRunRecord;
-  externalRun?: (identity: CaseIdentity, version?: string) => Promise<void>;
+  externalStop?: () => Promise<void>;
+  refreshCases?:()=>Promise<void>;
+  importDataset?:()=>Promise<void>;
+  onlineDraft?: import("../stores/requestCapture.js").RequestSource;
+  externalRun?: (identity: CaseIdentity, version?: string,rowIndex?:number) => Promise<void>;
   externalRunIssue?: string;
   stressDisabled?: boolean;
   suggestCases?: () => void;
@@ -123,7 +136,8 @@ const saveState = computed(() => {
 // 断言执行结果（只读展示数据）：取自当前用例最近一次运行采集到的证据。
 const assertionResults = computed(() => {
   const rows: { row?: number; sample: number; id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string }[] = [];
-  if (previous.value) return rows;
+  const record=selectedRun.value;
+  if (previous.value || record?.cancelled || record?.result?.failureKind==="aborted" || record?.result?.outcomes?.some(x=>x.failureKind==="aborted")) return rows;
   for (const [index, outcome] of (selectedRun.value?.result?.outcomes ?? []).entries()) {
     if (outcome.caseId && outcome.caseId !== selected.value?.id) continue;
     if (outcome.apiId && props.editor.locator?.apiId && outcome.apiId !== props.editor.locator.apiId) continue;
@@ -185,16 +199,31 @@ function setCaseName(testCase: TestCase, name: string) {
 }
 
 /** 单条用例运行（M9-D）：存编辑缓冲后按该用例发送（结果经共享 debug store 上屏）。 */
-async function runCase(identity: CaseIdentity) {
+const dataRows = computed(()=>props.datasets?.find(item=>item.id===selectedDatasetId.value)?.rows.length ?? 0);
+const rowValue = ref("");
+watch([selectedDatasetId,()=>selected.value?.id,()=>selected.value?.scope,contextKey,dataRows],()=>{rowValue.value=""});
+const canStop = computed(()=> {
+  const run=selectedRun.value;
+  return run?.pending && !run.stopping && (props.externalRun ? run.canStop : !!run.acceptedId);
+});
+async function stopCase(){
+  const record=selectedRun.value;
+  if(!record || !canStop.value) return;
+  try {
+    if(props.externalRun) await props.externalStop?.();
+    else await props.debug?.stopCase(record);
+  } catch(error){ props.reportError?.(error); }
+}
+async function runCase(identity: CaseIdentity, rowIndex?:number) {
   if (props.canOperate?.() === false) return;
   const active = props.editor.api?.cases.find((item) => item.id === identity.caseId && item.scope === identity.scope);
   if (props.workbench && (!active || unavailableRunReason(active))) return;
   try {
     // debug.send captures the complete editor/root identity before its own save await.
     const version = active && versionOf(active,!props.externalRun);
-    if (props.externalRun) await props.externalRun(identity,version);
+    if (props.externalRun) await props.externalRun(identity,version,rowIndex);
     else {
-      const pending = props.projectEnvironment
+      const pending = rowIndex!==undefined ? props.debug?.runCase(props.editor,identity,undefined,props.projectEnvironment?.value,rowIndex) : props.projectEnvironment
         ? props.debug?.runCase(props.editor, identity, undefined, props.projectEnvironment.value)
         : props.debug?.runCase(props.editor, identity);
       const record = props.debug?.caseRunFor(props.editor, identity);
@@ -224,7 +253,10 @@ async function saveCases(includeDeletions = false) {
   saveError.value = "";
   diskFailure.value = null;
   try {
+    const id=overrideKey(identity),before=overrideBuffers.get(id);
     await props.cases.save(includeDeletions);
+    if(before?.parked && overrideBuffers.get(id)===before)overrideBuffers.delete(id);
+    if(contextKey.value===key)void props.refreshCases?.().catch(props.reportError);
   } catch (e) {
     // The online collaboration notice describes expected conflicts and unknown results for this draft.
     if (e instanceof Error && e.message === "online-save-feedback") return;
@@ -238,10 +270,43 @@ async function saveCases(includeDeletions = false) {
   }
 }
 
+const undoRequest=ref<SavedOverride>();
+watch(selected,()=>{undoRequest.value=undefined});
+function rememberRequest(item:TestCase) {
+  const pending = props.cases.pendingRestoreFields[props.editor.activeKey ?? ""]?.find(row=>row.caseId===item.id && row.scope===item.scope && row.generation===session.value?.generation);
+  return JSON.parse(JSON.stringify({request:item.requestOverride,settings:item.requestSettingsOverride,parameters:item.parameters,
+    raw:overrideJson.value,error:overrideError.value,fields:pending?.fields??[],values:pending?.originalValues??{}})) as SavedOverride;
+}
+function restoreRequest(previous:SavedOverride|undefined) {
+  const item=selected.value;
+  if(!item || !previous || props.readOnly) return;
+  if(previous.request) item.requestOverride=previous.request; else delete item.requestOverride;
+  if(previous.settings) item.requestSettingsOverride=previous.settings; else delete item.requestSettingsOverride;
+  item.parameters=previous.parameters;
+  const id=identityOf(item);
+  props.cases.setPendingRestoreFields(id,previous.fields,previous.values);
+  overrideJson.value=previous.raw;overrideError.value=previous.error;
+  if(previous.error)overrideBuffers.set(overrideKey(id),{text:previous.raw,error:previous.error});
+  else overrideBuffers.delete(overrideKey(id));
+  undoRequest.value=undefined;
+}
+function customize(){
+  const current=selected.value;
+  if(!current || props.readOnly || current.requestOverride) return;
+  const parked=overrideBuffers.get(overrideKey(identityOf(current)))?.parked as SavedOverride|undefined;
+  if(parked)restoreRequest(parked);
+  else copyDefaultRequest();
+}
+watch(()=>JSON.stringify(selected.value?.requestOverride),value=>{
+  if(!overrideError.value && value) overrideJson.value=JSON.stringify(JSON.parse(value),null,2);
+});
 function inheritDefaultRequest() {
   if (props.readOnly || !selected.value) return;
   overrideBuffers.delete(overrideKey(identityOf(selected.value)));
+  if(selected.value.requestOverride) overrideBuffers.set(overrideKey(identityOf(selected.value)),{text:"",error:"",parked:rememberRequest(selected.value)});
+  undoRequest.value=undefined;
   delete selected.value.requestOverride;
+  delete selected.value.requestSettingsOverride;
   props.cases.clearRequestRestoreFields({ caseId: selected.value.id, scope: selected.value.scope });
   overrideJson.value = "";
   overrideError.value = "";
@@ -250,13 +315,16 @@ function inheritDefaultRequest() {
 function copyDefaultRequest() {
   if (props.readOnly || !selected.value || !props.editor.api) return;
   overrideBuffers.delete(overrideKey(identityOf(selected.value)));
-  selected.value.requestOverride = JSON.parse(JSON.stringify(props.editor.api.contract.request));
+  if(selected.value.requestOverride) undoRequest.value=rememberRequest(selected.value);
+  const source=session.value ? JSON.parse(session.value.snapshot).contract.request : props.editor.api.contract.request;
+  selected.value.requestOverride = JSON.parse(JSON.stringify(source));
+  delete selected.value.requestSettingsOverride;props.cases.clearRequestRestoreFields(identityOf(selected.value));
   overrideJson.value = JSON.stringify(selected.value.requestOverride, null, 2);
   overrideError.value = "";
 }
 
 function applyCurrentDebugDraft() {
-  if (props.readOnly || !selected.value || !props.editor.api || !props.debug) return;
+  if (props.readOnly || !selected.value || !props.editor.api || (!props.debug && !props.onlineDraft)) return;
   const sessionKey = props.editor.activeKey;
   if (!sessionKey) return;
   const session = props.editor.sessions[sessionKey];
@@ -265,14 +333,15 @@ function applyCurrentDebugDraft() {
   const persisted = (JSON.parse(session.snapshot) as typeof props.editor.api).cases.some((testCase) =>
     testCase.id === identity.caseId && testCase.scope === identity.scope);
   if (persisted && !window.confirm(t("debugLoop.applyDraftConfirm", { name: selected.value.name, scope: selected.value.scope }))) return;
+  undoRequest.value=rememberRequest(selected.value);
   overrideBuffers.delete(overrideKey(identity));
-  const restore = props.debug.restoreForSession(sessionKey, session.generation);
-  const request = JSON.parse(JSON.stringify(props.editor.api.contract.request)) as typeof props.editor.api.contract.request;
+  const restore = props.debug?.restoreForSession(sessionKey, session.generation);
+  const request = JSON.parse(JSON.stringify(props.onlineDraft?.request ?? props.editor.api.contract.request)) as typeof props.editor.api.contract.request;
   const fields = restore?.fields.map((field) => ({ ...field })) ?? [];
   const originalValues = restore ? { ...restore.originalValues } : {};
   selected.value.requestOverride = request;
-  selected.value.parameters = restore ? { ...restore.parameters } : {};
-  const settings = requestTabState.value?.settings ?? props.debug.settings;
+  selected.value.parameters = {...(restore?.parameters??props.onlineDraft?.parameters??{})};
+  const settings = requestTabState.value?.settings ?? props.debug?.settings ?? props.onlineDraft?.settings ?? {};
   if (Object.keys(settings).length > 0) selected.value.requestSettingsOverride = { ...settings };
   else delete selected.value.requestSettingsOverride;
   props.cases.setPendingRestoreFields(identity, fields, originalValues);
@@ -322,7 +391,7 @@ const deleteTarget = ref<{ key: string; identity: CaseIdentity; name: string } |
 function caseActions(testCase: TestCase) {
   const reason = unavailableRunReason(testCase);
   return [
-    { key: "run", label: reason ? t("testWorkbench.unavailableRun", { reason }) : t("case.run"), testId: "case-menu-run", disabled: !!reason },
+    { key: "run", label: reason ? t("testWorkbench.unavailableRun", { reason }) : testCase===selected.value && rowValue.value ? t("quality.oneRow",{n:Number(rowValue.value)+1}) : t("case.run"), testId: "case-menu-run", disabled: !!reason },
     { key: "stress", label: t("case.stress"), testId: "case-menu-stress", disabled: props.stressDisabled },
     { key: "edit", label: t("tree.rename"), disabled: props.readOnly },
     { key: "delete", label: t("case.remove"), testId: "case-menu-delete", disabled: props.readOnly || visibleCases.value.length <= 1, danger: true },
@@ -333,8 +402,9 @@ function onCaseAction(action: string, testCase: TestCase) {
   const identity = identityOf(testCase);
   if (action === "run") {
     if (unavailableRunReason(testCase)) return;
+    const row=testCase===selected.value && rowValue.value ? Number(rowValue.value):undefined;
     selectCase(identity.caseId, identity.scope);
-    void runCase(identity);
+    void runCase(identity,row);
   } else if (action === "stress" && !props.stressDisabled) { selectCase(identity.caseId, identity.scope); emit("stress", identity.caseId); }
   else if (action === "suggest" && !props.readOnly) props.suggestCases?.();
   else if (!props.readOnly && action === "edit") {
@@ -514,8 +584,15 @@ function removeOp(kind: "pre" | "post", index: number) {
             <a-button v-if="selectedRun" size="small" data-testid="case-show-result" @click="emit('show-result')">
               {{ t("testWorkbench.showResult") }}
             </a-button>
-            <a-button size="small" :data-testid="`case-run-${selected.id}`" :data-case-id="selected.id"
-              :disabled="!!runReason" @click="runCase(identityOf(selected))"><PlayCircleOutlined /> {{ t("case.run") }}</a-button>
+            <select v-if="dataRows" data-testid="case-rows" v-model="rowValue" :disabled="!!selectedRun?.pending" :aria-label="t('quality.range')">
+              <option value="">{{ t("quality.allRows",{n:dataRows}) }}</option>
+              <option v-for="n in dataRows" :key="n" :value="String(n-1)">{{ t("quality.oneRow",{n}) }}</option>
+            </select>
+            <a-button v-if="selectedRun?.pending" size="small" danger data-testid="case-stop" :disabled="!canStop" @click="stopCase">
+              {{ selectedRun.stopping ? t("quality.stopping") : t("stress.stop") }}
+            </a-button>
+            <a-button v-else size="small" :data-testid="`case-run-${selected.id}`" :data-case-id="selected.id"
+              :disabled="!!runReason" @click="runCase(identityOf(selected),rowValue ? Number(rowValue) : undefined)"><PlayCircleOutlined /> {{ t("case.run") }}</a-button>
             <a-button size="small" :data-testid="`case-stress-${selected.id}`" :data-case-id="selected.id"
               :disabled="stressDisabled" @click="selectCase(selected.id, selected.scope); emit('stress', selected.id)"><DashboardOutlined /> {{ t("case.stress") }}</a-button>
             <a-button v-if="cases.pendingNames().length" danger size="small" data-testid="case-commit-deletions"
@@ -562,20 +639,25 @@ function removeOp(kind: "pre" | "post", index: number) {
         <div class="group-body case-data-body">
         <label>{{ t(workbench ? 'testPresentation.tags' : 'testing.tags') }}<a-input :title="t('testing.tags')" :value="selected.tags?.join(', ')" :disabled="readOnly" @update:value="value => setTags(value ?? '')" /></label>
         <label>{{ t('testing.caseData') }}<select :value="!selected.dataDriver ? 'none' : selectedDatasetId ?? 'file'" :disabled="readOnly" @change="dataDriver(($event.target as HTMLSelectElement).value)"><option value="none">{{ t('testing.none') }}</option><option value="file">{{ t('testing.externalFile') }}</option><option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }}</option><option v-if="selectedDatasetId && !datasets?.some(item => item.id === selectedDatasetId)" :value="selectedDatasetId">{{ selectedDatasetId }}</option></select></label>
-        <div v-if="selected.dataDriver && !('kind' in selected.dataDriver)" class="case-data-file"><input :value="selected.dataDriver.sourcePath" :disabled="readOnly" :aria-label="t('testing.externalFile')" @input="fileDriver('sourcePath',($event.target as HTMLInputElement).value)" /><select :value="selected.dataDriver.format" :disabled="readOnly" @change="fileDriver('format',($event.target as HTMLSelectElement).value)"><option>csv</option><option>json</option></select><p class="note">{{ t('testing.externalFileHint') }}</p></div>
+        <div v-if="selected.dataDriver && !('kind' in selected.dataDriver)" class="case-data-file"><input :value="selected.dataDriver.sourcePath" :disabled="readOnly" :aria-label="t('testing.externalFile')" @input="fileDriver('sourcePath',($event.target as HTMLInputElement).value)" /><select :value="selected.dataDriver.format" :disabled="readOnly" @change="fileDriver('format',($event.target as HTMLSelectElement).value)"><option>csv</option><option>json</option></select><button type="button" v-if="importDataset" :disabled="readOnly" @click="importDataset">{{t('quality.toDataset')}}</button>
+          <span>{{t('quality.fileOnHost')}}</span></div>
         </div>
         </section>
         <details :key="contextKey + selected.id" :open="!workbench || !!selected.requestOverride" class="case-card group-card case-request-override" data-testid="case-request-override">
-          <summary class="group-head"><span class="group-title">{{ t("debugLoop.caseRequest") }}</span><span class="group-tail"><span v-if="overrideError" class="status-chip is-fail">{{ t("testWorkbench.fixValidation") }}</span><label @click.stop><input type="checkbox" :checked="!selected.requestOverride" :disabled="readOnly" @change="($event.target as HTMLInputElement).checked ? inheritDefaultRequest() : copyDefaultRequest()" />{{ t("debugLoop.inheritRequest") }}</label></span></summary>
+          <summary class="group-head"><span class="group-title">{{ t("debugLoop.caseRequest") }}</span><span class="group-tail"><span v-if="overrideError" class="status-chip is-fail">{{ t("testWorkbench.fixValidation") }}</span><span class="mode-switch" @click.stop>
+            <button type="button" data-testid="case-request-inherit" :disabled="readOnly || savingCurrent || !selected.requestOverride" :aria-pressed="!selected.requestOverride" @click="inheritDefaultRequest">{{t("quality.inherit")}}</button>
+            <button type="button" data-testid="case-request-copy-default" :disabled="readOnly || savingCurrent || !!selected.requestOverride" :aria-pressed="!!selected.requestOverride" @click="customize">{{t("quality.custom")}}</button>
+          </span></span></summary>
           <div class="group-body">
           <div class="override-toolbar">
-            <span data-testid="case-request-mode">{{ selected.requestOverride ? t("debugLoop.requestOverride") : t("debugLoop.inheritRequest") }}</span>
-            <a-button v-if="debug" size="small" :disabled="readOnly" data-testid="case-apply-debug-draft" @click="applyCurrentDebugDraft">{{ t("debugLoop.applyDebugDraft") }}</a-button>
-            <a-button v-else size="small" :disabled="readOnly" data-testid="case-request-copy-default" @click="copyDefaultRequest">{{ t("debugLoop.copyDefaultRequest") }}</a-button>
-            <a-button size="small" :disabled="readOnly || !selected.requestOverride" data-testid="case-request-inherit" @click="inheritDefaultRequest">{{ t("debugLoop.inheritRequest") }}</a-button>
+            <a-button v-if="debug || onlineDraft" size="small" :disabled="readOnly" data-testid="case-apply-debug-draft" @click="applyCurrentDebugDraft">{{ t("debugLoop.applyDebugDraft") }}</a-button>
+            <button type="button" v-if="selected.requestOverride" :disabled="readOnly" data-testid="case-copy-saved" @click="copyDefaultRequest">{{ t('quality.savedRequest') }}</button>
+            <button type="button" v-if="undoRequest" :disabled="readOnly" data-testid="case-undo-request" @click="restoreRequest(undoRequest)">{{t('quality.undo')}}</button>
           </div>
-          <a-textarea v-if="selected.requestOverride" :value="overrideJson" :disabled="readOnly" :rows="8"
-            :aria-label="t('debugLoop.caseRequest')" data-testid="case-request-override-json" @update:value="updateRequestOverride" />
+          <CaseRequestFields v-if="selected.requestOverride" :key="overrideKey(identityOf(selected))" :request="selected.requestOverride" :original="editor.api?.contract.request" :disabled="readOnly || !!overrideError" />
+          <details v-if="selected.requestOverride" :open="!!overrideError"><summary>{{t('quality.rawRequest')}}</summary>
+          <a-textarea :value="overrideJson" :disabled="readOnly" :rows="8"
+            :aria-label="t('debugLoop.caseRequest')" data-testid="case-request-override-json" @update:value="updateRequestOverride" /></details>
           <span v-if="overrideError" class="override-error" role="alert" data-testid="case-request-override-error">{{ overrideError }}</span>
           </div>
         </details>
@@ -651,6 +733,11 @@ function removeOp(kind: "pre" | "post", index: number) {
 </template>
 
 <style scoped src="../styles/editor-controls.css"></style>
+<style scoped>
+.mode-switch{display:inline-flex;border:1px solid var(--border);border-radius:5px;overflow:hidden}
+.mode-switch button,.override-toolbar button{padding:4px 9px;font:inherit;border:0;background:transparent;color:var(--text);cursor:pointer}
+.mode-switch button[aria-pressed=true]{background:var(--hover);color:var(--accent);font-weight:600;opacity:1}
+</style>
 <style scoped>
 .case-panel { padding: 16px; font-size: 13px; display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box; }
 .case-layout, .case-editor { display: flex; flex-direction: column; gap: 16px; min-width: 0; }

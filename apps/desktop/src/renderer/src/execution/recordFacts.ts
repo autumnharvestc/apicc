@@ -89,7 +89,7 @@ function matchesDebug(invocation: DebugInvocation, result: DebugResult) {
   }
   if (source.sourceKind !== "asset" || apiLocatorKey(source.locator) !== apiLocatorKey(invocation.locator)) return false;
   if (invocation.mode === "request") return replay.mode === "request" && (!replay.locator || apiLocatorKey(replay.locator) === apiLocatorKey(invocation.locator));
-  return replay.mode === "case" && replay.identityAvailable !== false && !!replay.case
+  return replay.mode === "case" && invocation.rowIndex === replay.rowIndex && replay.identityAvailable !== false && !!replay.case
     && replay.case.caseId === invocation.case.caseId && replay.case.scope === invocation.case.scope
     && apiLocatorKey(replay.case) === apiLocatorKey(invocation.case) && apiLocatorKey(invocation.case) === apiLocatorKey(invocation.locator);
 }

@@ -1,3 +1,4 @@
+import { debugVerdict } from "../execution/debugVerdict.js";
 import { requestVersion, invocationSettings } from "../lib/requestVersion.js";
 import { validateRequestAddress } from "@apicc/core/request/address";
 import { buildSavedCaseInvocation } from "../execution/launch.js";
@@ -20,7 +21,7 @@ type Editor = ReturnType<typeof useEditorStore>;
 type RunFn = (input: DebugInvocation) => Promise<DebugResult>;
 type StartFn = (onStarted: (runId: string) => boolean) => Promise<DebugResult>;
 type OnRunAccepted = () => void;
-export type CaseRunRecord = { version?: string; startedAt?: string; locationName?: string; tabId?: string; environmentName: string | null; pending: boolean; result: (DebugResult & { historyId?: string }) | null; error: string | null };
+export type CaseRunRecord = { uncertain?:boolean; cancelled?:boolean; rowIndex?: number; fullVerdict?:string; acceptedId?:string; stopping?:boolean; canStop?:boolean; version?: string; startedAt?: string; locationName?: string; tabId?: string; environmentName: string | null; pending: boolean; result: (DebugResult & { historyId?: string }) | null; error: string | null };
 const maxRetainedCaseRuns = 12;
 type OnRunSettled = (result: DebugResult | null, error: string | null) => void;
 type ResultTarget = { root: string; locator: ApiLocator; generation?: number };
@@ -726,7 +727,17 @@ export function useDebugStore(
         const tab = assetTabFor(requestTabs, session.root, session.locator);
         return this.caseRuns[caseRunKey(session, identity, tab)];
       },
-      async runCase(targetEditor: Editor, identity: CaseIdentity, runFn?: RunFn, environmentOverride?: string | null) {
+      async stopCase(record: CaseRunRecord) {
+        if (!record.pending || !record.acceptedId || record.stopping) return;
+        const owner=record.tabId ? this.requestTabs[record.tabId] : this;
+        if(!owner || owner.activeRunId!==record.acceptedId) return;
+        record.stopping=true;
+        try {
+          const receipt=await cancelActiveRun(owner);
+          if (receipt.status==="no-active") record.stopping=false;
+        } catch(error){ record.stopping=false; throw error; }
+      },
+      async runCase(targetEditor: Editor, identity: CaseIdentity, runFn?: RunFn, environmentOverride?: string | null, rowIndex?:number) {
         const activeKey = targetEditor.activeKey;
         const session = activeKey ? targetEditor.sessions[activeKey] : undefined;
         if (!session || session.root !== getContext().root) return;
@@ -747,14 +758,15 @@ export function useDebugStore(
           return;
         }
         const settings = tabState?.settings ?? this.settings;
-        const invocation = buildSavedCaseInvocation(session.locator, identity, env?.id, settings);
+        const invocation = buildSavedCaseInvocation(session.locator, identity, env?.id, settings,rowIndex);
         const key = caseRunKey(session, invocation.case, tab);
         const previous = this.caseRuns[key];
         // Existing debug history remains the durable source for earlier runs.
         // Keep a bounded set of recent results across the testing workspace.
         delete this.caseRuns[key];
-        this.caseRuns[key] = { startedAt: new Date().toISOString(), tabId: tab?.tabId, environmentName: env?.name ?? null, pending: true, result: null, error: null };
+        this.caseRuns[key] = { rowIndex, fullVerdict:rowIndex===undefined?undefined:previous?.rowIndex===undefined && previous?.result ? debugVerdict(previous.result) : previous?.fullVerdict, startedAt: new Date().toISOString(), tabId: tab?.tabId, environmentName: env?.name ?? null, pending: true, result: null, error: null };
         const record = this.caseRuns[key]!;
+        const accepted = () => { record.acceptedId=(tabState ?? this).activeRunId ?? undefined; };
         const settled: OnRunSettled = (result, error) => {
           record.result = result;
           record.error = error;
@@ -762,10 +774,10 @@ export function useDebugStore(
         try {
           if (tab && tabState) {
             tabState.selectedCase = { ...identity };
-            await this.runRequestTabInvocation(tab, targetEditor, invocation, runFn, undefined, undefined, settled);
+            await this.runRequestTabInvocation(tab, targetEditor, invocation, runFn, undefined, accepted, settled);
           } else {
             this.selectCase(identity);
-            await this.runInvocation(targetEditor, invocation, runFn, undefined, undefined, undefined, settled);
+            await this.runInvocation(targetEditor, invocation, runFn, undefined, undefined, accepted, settled);
           }
         } finally {
           record.pending = false;

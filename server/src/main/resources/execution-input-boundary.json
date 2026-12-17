@@ -384,6 +384,11 @@
                     "type": "string",
                     "const": "case"
                   },
+                  "rowIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9999
+                  },
                   "case": {
                     "type": "object",
                     "properties": {

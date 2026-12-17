@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "coreBuildIdentity": "ce01183b9681b321c86e5557eac9f8a4d9a92519194b89e022b376526a5590d3",
+  "coreBuildIdentity": "8e174defa788943ae51b14569762a4e86e6d383e65ad3442583cb3681502a419",
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "anyOf": [
@@ -1244,6 +1244,11 @@
                                                   "mode": {
                                                     "type": "string",
                                                     "const": "case"
+                                                  },
+                                                  "rowIndex": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 9999
                                                   },
                                                   "case": {
                                                     "$ref": "#/$defs/__schema80"
@@ -5396,6 +5401,11 @@
                   "sourceKind": {
                     "type": "string",
                     "const": "asset"
+                  },
+                  "rowIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9999
                   },
                   "case": {
                     "$ref": "#/$defs/__schema80"

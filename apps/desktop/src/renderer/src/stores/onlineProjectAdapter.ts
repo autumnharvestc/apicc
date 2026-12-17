@@ -1,6 +1,6 @@
 import { workflowUsages } from "../../../shared/workflowUsages.js";
 import { guardWorkflowRemoval } from "@apicc/core/workflow/references";
-import { suiteCaseChoices } from "../../../shared/testing.js";
+import { testingEnvironments, stressLinks, suiteCaseChoices } from "../../../shared/testing.js";
 import { shallowReactive, watch } from "vue";
 import { guardPublishedWorkflows, transitionWorkflowStatus, validateEnablement, ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apicc/core/schema";
 import { createProjectAssetContext } from "@apicc/core/assets/context";
@@ -108,10 +108,10 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       context: context(), readOnly: readOnly(),
       datasets: clone((applied.datasets ?? []).filter(asset => !datasetIds || datasetIds.has(asset.id))),
       suites: clone((applied.suites ?? []).filter(asset => !suiteIds || suiteIds.has(asset.id))),
-      environments: applied.environments.map(({ id, name }) => ({ id, name })),
+      environments: testingEnvironments(applied),
       collections: applied.collections.map(({ id, name }) => ({ id, name })),
       workflows: applied.workflows.map(({ id, name, status }) => ({ id, name, status })),
-      cases: suiteCaseChoices(applied, locator()),
+      cases: suiteCaseChoices(applied, locator()), stressLinks:stressLinks(applied),
     };
   }
   const operations: Partial<ApiccApi> = {

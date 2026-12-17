@@ -688,6 +688,7 @@ function createSummary(record: DebugHistoryRecord): DebugHistorySummary {
         apiId: identity.apiId,
       }),
     }),
+    ...(result.mode === "case" && result.replay.mode === "case" && result.replay.rowIndex!==undefined ? {rowIndex: result.replay.rowIndex}:{}),
     ...(result.mode === "case" && result.replay.mode === "case" && result.replay.case?.caseId ? { caseId: result.replay.case.caseId } : {}),
     ...(result.run.collectionName.length === 0 ? {} : { collectionName: result.run.collectionName }),
     ...(firstOutcome === undefined ? {} : { apiName: firstOutcome.apiName }),

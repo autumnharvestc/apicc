@@ -117,6 +117,11 @@ function prepareAssetExecution(snapshot: ProjectSnapshot, invocation: DebugAsset
     if (!sameLocator(invocation.locator, invocation.case)) throw new TypeError("The case identity must match the debug locator.");
     const effective = selectEffectiveCases(sourceAsset.cases, chain, invocation.case.caseId)[0];
     if (!effective) throw new TypeError(`Debug case ${invocation.case.caseId} is not effective in the selected environment.`);
+    if (invocation.rowIndex !== undefined) {
+      const source=effective.dataDriver;
+      const data=source && "datasetId" in source && snapshot.project.datasets?.find(row=>row.id===source.datasetId);
+      if (!data || invocation.rowIndex >= data.rows.length) throw new TypeError("Selected project dataset row is unavailable.");
+    }
     if (effective.scope !== invocation.case.scope) throw new TypeError("The case identity scope is not the current effective case scope.");
     const selected = mutableAsset.cases.find((candidate) => candidate.id === effective.id && candidate.scope === effective.scope);
     if (!selected) throw new TypeError("The selected effective case was not found in the cloned project snapshot.");
@@ -294,6 +299,7 @@ export async function runDebugExecution(
     requireResolvedAddress: plan.invocation.mode !== "case",
     ...(plan.invocation.environmentId === undefined ? {} : { environmentId: plan.invocation.environmentId }),
     caseSelection: plan.caseSelection,
+    ...(plan.invocation.mode === "case" && plan.invocation.rowIndex !== undefined ? { preparedRowIndex: plan.invocation.rowIndex } : {}),
     ...(options.workspaceRoot === undefined ? {} : { workspaceRoot: options.workspaceRoot }),
     ...(options.httpSession === undefined ? {} : { httpSession: options.httpSession }),
     observeHttp: async (event, identity) => { collector.observe(event, observationIdentity(plan, identity)); await options.observeHttp?.(event, identity); },

@@ -100,8 +100,9 @@ const rows = computed(() => {
     const currentAgent = e.value.agents?.agents.find(agent => agent.id === job.agentId);
     const agentName = recordedAgent || (currentAgent ? t("runRecords.currentName", { name: currentAgent.name }) : "#" + shortRecordId(job.agentId));
     const part=target?.kind==="stress" && target.plan.partition;
+    const row=target?.kind==="debug" && target.invocation.mode==="case"?target.invocation.rowIndex:receipt?.target.rowIndex;
     const label=receipt?.target.stressTrial ? receipt.targetName : facts?.targetName || receipt?.targetName;
-    const name=part ? [label || (locale.value.startsWith("en") ? "Multi-agent run" : "多机压测"),(part.index+1)+"/"+part.count].join(" · ") : label;
+    const name=part ? [label || (locale.value.startsWith("en") ? "Multi-agent run" : "多机压测"),(part.index+1)+"/"+part.count].join(" · ") : row===undefined ? label : [label,t("quality.oneRow",{n:row+1})].filter(Boolean).join(" · ");
     result.push({ key, job, run: receipt, name: full ? name || code(full.task.target.kind) + " " + number : number,
       targetId: facts?.targetId, position: t("onlineExecution.agent") + " · " + agentName, kind: target?.kind,
       trial: receipt?.target.stressTrial || facts?.trial,
@@ -115,7 +116,7 @@ const rows = computed(() => {
     if (receipt.job) { const job = e.value.jobs.find(j => jobKey(j) === jobKey(receipt.job!)); if (job) addJob(job, receipt); continue; }
     const local = receipt.result?.output;
     const position = receipt.location.kind === "local" ? t("onlineExecution.local") : t("onlineExecution.agent") + " · " + (receipt.locationName || "#" + shortRecordId(receipt.location.agentId));
-    result.push({key:receipt.runId,run:receipt,name:receipt.targetName || code(receipt.target.kind) + " #" + shortRecordId(receipt.runId),position,kind:receipt.target.kind,time:receipt.submittedAt,timeKind:"submitted",
+    result.push({key:receipt.runId,run:receipt,name:[receipt.targetName || code(receipt.target.kind) + " #" + shortRecordId(receipt.runId), receipt.target.rowIndex===undefined?"":t("quality.oneRow",{n:receipt.target.rowIndex+1})].filter(Boolean).join(" · "),position,kind:receipt.target.kind,time:receipt.submittedAt,timeKind:"submitted",
       trial: receipt.target.stressTrial || (local?.kind === "stress" && local.result.load.trial),
       state:local || receipt.localReport ? code("ended") : receipt.stopRequested ? t(receipt.pending ? "wf.control.stopping" : "wf.report.stopUnknown") : receipt.pending ? msg("awaiting") : msg("uncertain"),
       tone:local || receipt.localReport ? "" : receipt.pending ? "accent" : "warn",

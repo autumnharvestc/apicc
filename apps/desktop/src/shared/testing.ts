@@ -43,7 +43,7 @@ export function caseRoute(request: ContractCollection["apis"][number]["contract"
   if (/[@\\]|%40/i.test(path)) path = "";
   return { method: request.protocol === "websocket" ? "WS" : request.method, path };
 }
-export interface TestingCaseVariant { scope: string; name: string; method?: string; path?: string; dataRows?: number | "file"; http?: boolean }
+export interface TestingCaseVariant { scope: string; name: string; method?: string; path?: string; dataRows?: number | "file"; datasetId?:string; tags?:string[]; http?: boolean }
 export interface TestingAssets {
   context: TestingContext;
   readOnly: boolean;
@@ -52,6 +52,7 @@ export interface TestingAssets {
   environments: TestingEnvironment[];
   collections: Array<{ id: string; name: string }>;
   cases: Array<{ locator: ApiLocator; caseId: string; name: string; apiName?: string; caseName?: string; modulePath?: string; scopes: string[]; variants?: TestingCaseVariant[]; tags: string[]; dataRows?: number | "file" }>;
+  stressLinks?: Array<{id:string; name:string; apiId:string; caseId:string;collectionId:string}>;
   workflows: Array<{ id: string; name: string; status: string }>;
 }
 // Only the inheritance order is needed for case selection. Never send environment values to the picker.
@@ -74,11 +75,12 @@ export function suiteCaseChoices(project: ContractProject, owner: TestingContext
       for (const asset of container.apis) {
         const byId = new Map<string, TestingAssets["cases"][number] & { variants: TestingCaseVariant[] }>();
         for (const item of asset.cases) {
-          const variant = { ...caseRoute(item.requestOverride ?? asset.contract.request), scope: item.scope, name: item.name, dataRows: caseDataRows(project, item),
+          const variant = { ...caseRoute(item.requestOverride ?? asset.contract.request), scope: item.scope, name: item.name, tags:item.tags??[], dataRows: caseDataRows(project, item), ...(item.dataDriver && "kind" in item.dataDriver ? {datasetId:item.dataDriver.datasetId} : {}),
             http: (item.requestOverride ?? asset.contract.request).protocol === "http" };
           const previous = byId.get(item.id);
           if (previous) {
             if (previous.dataRows !== variant.dataRows) delete previous.dataRows;
+            previous.tags=[...new Set([...previous.tags,...(item.tags??[])])];
             previous.scopes.push(item.scope);
             previous.variants.push(variant);
             continue;
@@ -113,3 +115,9 @@ export interface TestingApi {
   cancelSuite(input: SuiteInvocation): Promise<boolean>;
 }
 export type { SuiteRunOverrides };
+
+export function stressLinks(project:ContractProject):TestingAssets["stressLinks"]{
+  return (project.stressPlans??[]).flatMap(({id,name,plan})=>(plan.scenarios??[plan]).flatMap(({target})=>
+    target.kind==="workflow"?[]:[{id,name,apiId:target.apiId,collectionId:target.collectionId,caseId:target.caseId}]));
+}
+export type OpenTestUsage=(kind:"suite"|"stress"|"case",id:string,item?:{locator:ApiLocator;caseId:string;scope:string})=>Promise<void>;

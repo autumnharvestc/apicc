@@ -131,7 +131,12 @@ describe('P3 report presentation', () => {
     expect(assertion.get('header').text()).toContain('失败'); expect(assertion.text()).toContain('差异路径'); expect(assertion.text()).toContain('$.status'); expect(assertion.find('b').exists()).toBe(false);
     expect(wrapper.get('[data-testid="extraction-evidence"]').text()).toContain('custom-v9');
     await wrapper.get('[data-testid="evidence-locate"]').trigger('click'); expect(wrapper.emitted('locate')![0]![0]).toEqual(evidence.identity);
-    await wrapper.get('[data-testid="evidence-rerun"]').trigger('click'); expect(rerun).toHaveBeenCalledExactlyOnceWith(evidence.identity);
+    const consent=vi.spyOn(window,"confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try{
+      const retry=wrapper.get('[data-testid="evidence-rerun"]');
+      await retry.trigger('click');expect(rerun).not.toHaveBeenCalled();
+      await retry.trigger('click');expect(rerun).toHaveBeenCalledExactlyOnceWith(evidence.identity);
+    }finally{consent.mockRestore()}
     await wrapper.get('[data-testid="evidence-copy"]').trigger('click'); expect(writeText).toHaveBeenCalledExactlyOnceWith(JSON.stringify(evidence, null, 2));
     await wrapper.setProps({ disabled: true }); expect(wrapper.get('[data-testid="evidence-rerun"]').attributes('disabled')).toBeDefined();
     i18n.global.locale.value = 'en'; await flushPromises(); expect(assertion.text()).toContain('Actual'); expect(assertion.text()).toContain('业务原文');

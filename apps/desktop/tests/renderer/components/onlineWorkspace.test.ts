@@ -354,6 +354,9 @@ describe('online execution readable projection', () => {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const asset = project.collections[0]!.apis[0]!;
     const originalCase = asset.cases[0]!;
+    const rowsId=crypto.randomUUID();
+    project.datasets=[{formatVersion:1,id:rowsId,name:"QA rows",columns:["item"],rows:[{item:"a"},{item:"b"}]}];
+    originalCase.dataDriver={kind:"dataset",datasetId:rowsId};
     const otherCase = { ...structuredClone(originalCase), id: crypto.randomUUID(), name: "缺少订单号" };
     asset.cases.push(otherCase);
     const otherApi = structuredClone(asset);
@@ -442,6 +445,12 @@ describe('online execution readable projection', () => {
         return;
       }
       await wrapper.get('[data-testid="case-request-copy-default"]').trigger('click');
+      const path = () => wrapper.get<HTMLInputElement>('[data-testid="case-path"]');
+      await path().setValue('/custom-path');
+      await wrapper.get('[data-testid="case-request-inherit"]').trigger('click');
+      await wrapper.get('[data-testid="case-request-copy-default"]').trigger('click');
+      expect(path().element.value).toBe('/custom-path');
+      await wrapper.get('[data-testid="case-copy-saved"]').trigger('click');
       expect(runButton().attributes('disabled')).toBeDefined();
       await wrapper.get('[data-testid="case-save"]').trigger('click');
       await vi.waitFor(() => expect(runButton().attributes('disabled')).toBeUndefined());
@@ -455,8 +464,11 @@ describe('online execution readable projection', () => {
       expect(writes.map(write => write.baseVersion)).toEqual(['1', '2']);
       expect(savedCase(1)).toBeDefined();
       expect(savedCase(1)?.requestOverride).toBeUndefined();
-      await runButton().trigger('click');
-      await vi.waitFor(() => expect(run).toMatchObject({ operation: 'run', environmentId: envId, expectedVersion: '3', target: { kind: 'debug', invocation: { mode: 'case', case: { apiId: asset.contract.id, caseId: originalCase.id, scope: originalCase.scope } } } }));
+      await wrapper.get('[data-testid=case-rows]').setValue("1");
+      await wrapper.get('.case-more').trigger('click');
+      await flushPromises();
+      document.querySelector<HTMLButtonElement>('[data-testid=case-menu-run]')!.click();
+      await vi.waitFor(() => expect(run).toMatchObject({ operation: 'run', environmentId: envId, expectedVersion: '3', target: { kind: 'debug', invocation: { mode: 'case',rowIndex:1, case: { apiId: asset.contract.id, caseId: originalCase.id, scope: originalCase.scope } } } }));
       online.sessions[EXECUTION_CONTEXT.scope.workspaceId]!.projects[0]!.myRole = 'VIEWER';
       await flushPromises();
       expect(wrapper.get('[data-testid="case-save"]').attributes('disabled')).toBeDefined();

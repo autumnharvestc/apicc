@@ -1743,7 +1743,10 @@ async function onTestPane(pane: TestingPane | "stress") {
   }
   testStressOpen.value = false;
   moduleMemory.test.pane = pane; moduleMemory.touch();
-  if ((pane === 'datasets' || pane === 'suites') && testing.current && !testing.dirty) await testing.refresh().catch(reportError);
+  if ((pane === 'datasets' || pane === 'suites') && testing.current) {
+    if (!testing.dirty) await testing.refresh().catch(reportError);
+    if(owner===position.value && moduleMemory.test.pane===pane) await testing.restorePane(pane==="datasets"?"dataset":"suite").catch(reportError);
+  }
 }
 const activeRequestTab = computed(() => {
   const tab = requestTabs.activeTab;
@@ -2312,7 +2315,7 @@ function prepareScenario(locator: WorkflowLocator) {
   selectModule("run");
 }
 
-function onTestPickApi(locator: ApiLocator) {
+function onTestPickApi(locator: ApiLocator,hit?:{caseId:string;scope:string}) {
   testStressOpen.value = false;
   moduleMemory.test.apiLocator = { ...locator, folderIds: [...locator.folderIds] };
   moduleMemory.apiTree.lastApiLocator = { ...locator, folderIds: [...locator.folderIds] };
@@ -2323,7 +2326,12 @@ function onTestPickApi(locator: ApiLocator) {
   testApiLoad.value = { key, loading: true, error: "" };
   const owner = testApiLoad.value;
   const isCurrent = () => testApiLoad.value === owner && view.value === "test" && historyProjectIsCurrent(workspace.root, locator);
-  void loadApiIntoEditor(locator, isCurrent).catch((error: unknown) => {
+  void loadApiIntoEditor(locator, isCurrent).then(()=>{
+    if(!hit || !isCurrent() || editor.activeKey!==key || !editor.api?.cases.some(row=>row.id===hit.caseId && row.scope===hit.scope))return;
+    cases.selectedCase={...hit};
+    const tab=debug.requestTabForSession(key);
+    if(tab) debug.requestTabState(tab).selectedCase={...hit};
+  }).catch((error: unknown) => {
     if (testApiLoad.value === owner) owner.error = error instanceof Error ? error.message : String(error);
   }).finally(() => { if (testApiLoad.value === owner) owner.loading = false; });
 }
@@ -2876,11 +2884,30 @@ provide<import("./execution/launch.js").OpenLaunchTarget>("openLaunchTarget",asy
   } else if(kind==="workflow") await navigation.go(-1,{view:"wf",id,title:t("nav.wf")});
   else if(kind==="stress" || kind==="suite") await openUsage(kind,id,"launch");
 });
+provide("importTestDataset",async()=>{
+  if(!navContext.value || view.value!=="test" || navigation.busy.value)return;
+  const owner=position.value;
+  try{
+    await navigation.go(-1,{view:"test",pane:"datasets",title:t("testing.datasets")});
+    if(position.value!==owner || view.value!=="test")return;
+    const tests=currentTesting.value;
+    if(tests.dirty || tests.busy || tests.readOnly || !await tests.newDataset(t("testing.newDataset")) || position.value!==owner)return;
+    await nextTick();
+    const exchange=document.querySelector<HTMLDetailsElement>('[data-testid=dataset-panel] details.exchange');
+    if(exchange){exchange.open=true;exchange.querySelector<HTMLInputElement>('input[type=file]')?.focus()}
+  }catch(e){reportError(e)}
+});
+provide<import("../../shared/testing.js").OpenTestUsage>("openTestUsage",async (kind,id,item)=>{
+  if(!navContext.value || !id || view.value!=="test" || navigation.busy.value)return;
+  if(kind==="case"){
+    if(item && sameProjectLocator(navContext.value.project,item.locator))await navigation.go(-1,{...casePlace(item.locator,item),search:""});
+  }else await openUsage(kind,id,"dataset");
+});
 async function openUsage(kind:"suite"|"stress", id:string, source:string, index?:number|string, phase?:string) {
   const ctx = navContext.value, owner = position.value;
   if (!ctx || !id || navigation.busy.value) return;
   const request=++testStressIntent;
-  const active=()=>request===testStressIntent && position.value===owner && (source==="launch" ? view.value==="run" && owner.launchTarget?.id===id : view.value==="wf" && !currentDesign.value.workflow);
+  const active=()=>request===testStressIntent && position.value===owner && (source==="dataset" ? view.value==="test" : source==="launch" ? view.value==="run" && owner.launchTarget?.id===id : view.value==="wf" && !currentDesign.value.workflow);
   let target = id;
   try {
     if (kind==="suite" && typeof index==="string") {
@@ -2988,9 +3015,8 @@ async function restorePlace(target: Place, valid: () => boolean) {
       if ((pane === "suites" || pane === "datasets") && id && !await currentTesting.value.select(pane === "suites" ? "suite" : "dataset", id)) return false;
       if (!valid()) return false;
       if (onlineMode.value) {
-        if (pane === "scenario") return false;
         if (pane === "stress" && (!await onlineAssetsView.value?.restoreStress(id ?? "") || !valid())) return false;
-        p.onlineTestPane = pane === "stress" || pane === "datasets" || pane === "suites" ? pane : "cases";
+        p.onlineTestPane = pane === "scenario" || pane === "stress" || pane === "datasets" || pane === "suites" ? pane : "cases";
       } else {
         if (pane === "stress") {
           if (!stress.value.planCurrent()) await openStressLibrary(ctx.project);

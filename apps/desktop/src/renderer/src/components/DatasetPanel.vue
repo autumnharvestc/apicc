@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { FileOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import ActionMenu from "./ActionMenu.vue";
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, inject, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import type { DatasetAsset, JsonValue } from "@apicc/core";
 import type { TestingStore } from "../stores/testing.js";
@@ -17,12 +17,32 @@ let actionSequence = 0;
 const manageColumns = ref(false);
 const dataset = computed(() => props.testing.dataset);
 const columns = computed({
-  get: () => props.testing.pendingDatasetColumns ?? dataset.value?.columns.join("\n") ?? "",
-  set: (value: string) => { props.testing.pendingDatasetColumns = value === dataset.value?.columns.join("\n") ? null : value; },
+  get: () => props.testing.pendingDatasetColumns ?? "",
+  set: (value: string) => { props.testing.pendingDatasetColumns = value || null; },
 });
 const resourceKey = computed(() => JSON.stringify([props.testing.view?.context.root, props.testing.view?.context.project, dataset.value?.id]));
-const pages = computed(() => Math.max(1, Math.ceil((dataset.value?.rows.length ?? 0) / 100)));
-const rows = computed(() => dataset.value?.rows.slice(page.value * 100, page.value * 100 + 100) ?? []);
+const filter=ref(""), renaming=ref<string>(), newName=ref("");
+const indexes=computed(()=>{
+  const term=filter.value.trim().toLocaleLowerCase();
+  return (dataset.value?.rows??[]).flatMap((row,i)=>!term||Object.values(row).some(v=>String(typeof v==="object"?JSON.stringify(v):v).toLocaleLowerCase().includes(term))?[i]:[]);
+});
+const pages=computed(()=>Math.max(1,Math.ceil(indexes.value.length/100)));
+const rows=computed(()=>indexes.value.slice(page.value*100,page.value*100+100).map(index=>({index,row:dataset.value!.rows[index]!})));
+watch(filter,()=>page.value=0,{flush:"sync"});
+watch(pages,n=>page.value=Math.min(page.value,n-1));
+const openUsage=inject<import("../../../shared/testing.js").OpenTestUsage|undefined>("openTestUsage",undefined);
+const usages=computed(()=>{
+  const view=props.testing.view, id=dataset.value?.id;
+  if(!view || !id)return [];
+  const bound=view.cases.flatMap(item=>(item.variants??[]).filter(v=>v.datasetId===id).map(v=>({
+      title:item.name+" · "+(v.scope==="base"?t("testWorkbench.baseCase"):v.scope),caseId:item.caseId,locator:item.locator,scope:v.scope})));
+  const plans=new Map((view.stressLinks??[]).filter(p=>bound.some(c=>p.apiId===c.locator.apiId&&p.collectionId===c.locator.collectionId&&p.caseId===c.caseId)).map(p=>[p.id,p.name]));
+  return [...bound.map(c=>({title:c.title,go:()=>openUsage?.("case",c.caseId,c)})),
+    ...view.suites.filter(s=>s.datasetId===id).map(s=>({title:t('testing.suites')+" / "+s.name,go:()=>openUsage?.("suite",s.id)})),
+    ...Array.from(plans,([key,label])=>({title:t("nav.stress")+" / "+label,go:()=>openUsage?.("stress",key)}))];
+});
+function preventDelete(){if(usages.value.length){showUsage.value=true;return true;}return false}
+const showUsage=ref(false);
 watch(resourceKey, () => { page.value = 0; manageColumns.value = false; error.value = ""; errorIsTyped.value = false; exported.value = null; }, { immediate: true });
 watch(() => dataset.value?.rows.length, () => { page.value = Math.min(page.value, pages.value - 1); });
 watch(() => props.testing.saveFailure, (failure) => { if (!failure && errorIsTyped.value) { error.value = ""; errorIsTyped.value = false; } });
@@ -30,7 +50,39 @@ let exportGeneration = 0, importGeneration = 0;
 const importMode = ref("replace");
 const sourceError = ref("");
 const sourceFile = ref<HTMLInputElement>();
-const undo = ref<Pick<DatasetAsset,"columns"|"rows">>();
+type Checkpoint=Pick<DatasetAsset,"columns"|"rows"> & {errors?:Record<string,string>};
+const undo = ref<Checkpoint>();
+const snapshot=():Checkpoint=>JSON.parse(JSON.stringify({rows:dataset.value?.rows,columns:dataset.value?.columns,errors:props.testing.invalidCells}));
+const defaults=ref(new Map<string,ValueKind>());
+function setDefault(name:string,kind:string){ if(kind)defaults.value.set(name,kind as ValueKind);else defaults.value.delete(name); }
+function rename(){
+  const from=renaming.value,to=newName.value.trim(),d=dataset.value;
+  if(!d||props.testing.readOnly||from===undefined||!d.columns.includes(from))return;
+  if(!to || (from!==to && (d.columns.includes(to)||d.rows.some(r=>Object.hasOwn(r,to))))){error.value=t('testing.columnInvalid'); return;}
+  const prev=snapshot();
+  d.rows=d.rows.map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k===from?to:k,v])));
+  d.columns=d.columns.map(k=>k===from?to:k);
+  const kind=defaults.value.get(from);
+  if(kind){defaults.value.delete(from);defaults.value.set(to,kind)}
+  props.testing.pendingDatasetColumns=null;
+  undo.value=prev;cancelRename();
+}
+function cancelRename(){renaming.value=undefined;error.value="";}
+function dropColumn(name:string){
+  const d=dataset.value;
+  if(!d||props.testing.readOnly||!d.columns.includes(name))return;
+  if(d.rows.some(r=>Object.hasOwn(r,name)) && !window.confirm(t("testAssets.removeColumns",{names:name})))return;
+  const prev=snapshot();
+  d.rows=d.rows.map(r=>Object.fromEntries(Object.entries(r).filter(([k])=>k!==name)));
+  d.columns=d.columns.filter(k=>k!==name);
+  defaults.value.delete(name);undo.value=prev;
+}
+async function firstError(){
+  const key=Object.keys(props.testing.invalidCells)[0];if(!key)return;
+  filter.value="";page.value=Math.floor(JSON.parse(key)[0]/100);
+  await nextTick();document.querySelector<HTMLInputElement>('[data-testid=dataset-panel] input[aria-invalid=true]')?.focus();
+}
+
 const projection = computed(() => {
   const preview = props.testing.importPreview;
   if (!preview || !dataset.value) return null;
@@ -54,7 +106,7 @@ function cancelImport() {
 
 function restore() {
   if (props.testing.readOnly || !dataset.value || !undo.value) return;
-  Object.assign(dataset.value, undo.value);
+  const {errors,...data}=undo.value;Object.assign(dataset.value,data);props.testing.invalidCells=errors??{};defaults.value.clear();filter.value="";
   undo.value = undefined;
 }
 function applyImport() {
@@ -76,7 +128,7 @@ async function loadSource(load: () => Promise<void>) {
 }
 watch([format, content], invalidateSource, {flush:"sync"});
 watch([dataset, resourceKey, () => props.testing.view?.context.revision], () => {
-  undo.value = undefined; invalidateSource(); importMode.value = "replace";
+  defaults.value.clear();showUsage.value=false;filter.value="";renaming.value=undefined;undo.value = undefined; invalidateSource(); importMode.value = "replace";
   if (sourceFile.value) sourceFile.value.value = "";
 }, {flush:"sync"});
 watch([format,resourceKey, () => props.testing.view?.context.revision, () => props.testing.current, content], invalidateExport, {flush:"sync"});
@@ -91,14 +143,9 @@ function field(key: "name" | "description", value: string) { if (!props.testing.
 function applyColumns() {
   if (props.testing.readOnly || !dataset.value) return;
   const names = columns.value.split(/\r?\n/).map(name => name.trim()).filter(Boolean);
-  if (names.length > 256 || new Set(names).size !== names.length) { error.value = t("testing.columnInvalid"); return; }
-  const removed = dataset.value.columns.filter(column => !names.includes(column));
-  if (removed.some(column => dataset.value!.rows.some(row => Object.hasOwn(row, column)))) {
-    if (!window.confirm(t("testAssets.removeColumns", { names: removed.join(", ") }))) return;
-    dataset.value.rows = dataset.value.rows.map(row => Object.fromEntries(Object.entries(row).filter(([column]) => names.includes(column))));
-  }
-  props.testing.invalidCells = Object.fromEntries(Object.entries(props.testing.invalidCells).filter(([key]) => names.includes(JSON.parse(key)[1])));
-  dataset.value.columns = names; props.testing.pendingDatasetColumns = null; error.value = ""; errorIsTyped.value = false;
+  if (!names.length || dataset.value.columns.length+names.length > 256 || new Set(names).size !== names.length || names.some(name=>dataset.value!.columns.includes(name))) { error.value = t("testing.columnInvalid"); return; }
+  const prev=snapshot();
+  dataset.value.columns.push(...names); manageColumns.value=false; props.testing.pendingDatasetColumns = null;undo.value=prev; error.value = ""; errorIsTyped.value = false;
 }
 type ValueKind = "string" | "number" | "boolean" | "null" | "json" | "missing";
 const kinds: ValueKind[] = ["string", "number", "boolean", "null", "json", "missing"];
@@ -121,10 +168,10 @@ function cellText(row: Record<string, JsonValue>, column: string) {
   if (!Object.hasOwn(row, column)) return "";
   return typeof row[column] === "string" ? row[column] : JSON.stringify(row[column]);
 }
-const cellKey = (index: number, column: string) => JSON.stringify([page.value * 100 + index, column]);
+const cellKey = (index: number, column: string) => JSON.stringify([index, column]);
 function writeCell(index: number, column: string, value: JsonValue | undefined) {
   if (props.testing.readOnly || !dataset.value) return;
-  const at = page.value * 100 + index;
+  const at = index;
   const row = { ...dataset.value.rows[at], [column]: value ?? null };
   if (value === undefined) delete row[column];
   dataset.value.rows[at] = row;
@@ -133,8 +180,8 @@ function writeCell(index: number, column: string, value: JsonValue | undefined) 
 }
 function cell(index: number, column: string, text: string) {
   if (props.testing.readOnly || !dataset.value) return;
-  const original = kindOf(dataset.value.rows[page.value * 100 + index]!, column);
-  const type = original === "missing" ? columnKinds.value.get(column) : original;
+  const original = kindOf(dataset.value.rows[index]!, column);
+  const type = original === "missing" ? defaults.value.get(column) ?? columnKinds.value.get(column) : original;
   try {
     let value: JsonValue;
     if (type === "string" || !type || type === "mixed") value = text;
@@ -148,7 +195,7 @@ function cell(index: number, column: string, text: string) {
   } catch { props.testing.invalidCells[cellKey(index,column)] = text; }
 }
 function changeType(index: number, column: string, type: ValueKind) {
-  const row = dataset.value?.rows[page.value * 100 + index];
+  const row = dataset.value?.rows[index];
   if (!row || type === kindOf(row, column)) return;
   const text = props.testing.invalidCells[cellKey(index,column)] ?? cellText(row, column) ?? "";
   if (type === "number" || type === "boolean" || type === "json") {
@@ -156,15 +203,41 @@ function changeType(index: number, column: string, type: ValueKind) {
     if (text) cell(index, column, text);
   } else writeCell(index, column, type === "string" ? text : type === "null" ? null : undefined);
 }
-function addRow() { if (!props.testing.readOnly && dataset.value && dataset.value.rows.length < 10000) { dataset.value.rows.push({}); page.value = pages.value - 1; } }
+function paste(event:ClipboardEvent,start:number,column:string){
+  const d=dataset.value,raw=event.clipboardData?.getData("text/plain");
+  if(!raw || !d || props.testing.readOnly || !/[\n\t]/.test(raw))return;
+  event.preventDefault();
+  const records=raw.replace(/\r\n?/g,"\n").replace(/\n$/,"").split("\n").map(line=>line.split("\t"));
+  const left=d.columns.indexOf(column),visible=indexes.value.slice(indexes.value.indexOf(start),indexes.value.indexOf(start)+records.length);
+  if((filter.value.trim() && visible.length!==records.length)||start+records.length>10000||records.some(r=>r.length+left>d.columns.length)){
+    error.value=t("quality.pasteLimit");return;
+  }
+  const prev=snapshot(), updates=[...d.rows];
+  const invalid={...props.testing.invalidCells},types=columnKinds.value;
+  records.forEach((record,y)=>{
+    const index=visible[y]??start+y, row={...updates[index]};
+    record.forEach((value,x)=>{
+      const key=d.columns[left+x]!,kind=kindOf(row,key),type=kind==="missing"?defaults.value.get(key)??types.get(key):kind;
+      try{
+        const v=type && type!=="string" && type!=="mixed" ? JSON.parse(value):value;
+        if(type==="null"?v!==null:type==="json"?v===null||typeof v!=="object":type==="number"?!Number.isFinite(v):type==="boolean"?typeof v!=="boolean":false)throw Error();
+        Object.defineProperty(row,key,{value:v,writable:true,configurable:true,enumerable:true});
+        delete invalid[cellKey(index,key)];
+      }catch{invalid[cellKey(index,key)]=value;}
+    });
+    updates[index]=row;
+  });
+  d.rows=updates;props.testing.invalidCells=invalid;error.value="";undo.value=prev;
+}
+function addRow() { if (!props.testing.readOnly && dataset.value && dataset.value.rows.length < 10000) { filter.value="";dataset.value.rows.push({}); page.value = pages.value - 1; } }
 function removeRow(index: number) {
   if (props.testing.readOnly || !dataset.value) return;
-  const at = page.value * 100 + index;
-  dataset.value.rows.splice(at, 1);
+  const at = index;
+  const prev=snapshot();dataset.value.rows.splice(at, 1);
   props.testing.invalidCells = Object.fromEntries(Object.entries(props.testing.invalidCells).flatMap(([key,value]) => {
     const [row,column] = JSON.parse(key) as [number,string];
     return row === at ? [] : [[JSON.stringify([row > at ? row - 1 : row,column]), value]];
-  }));
+  }));undo.value=prev;
 }
 async function readFile(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]; if (!file || props.testing.readOnly) return;
@@ -198,12 +271,12 @@ function download() {
       <h2>{{ dataset.name }}</h2>
       <span class="saved-state" :data-tone="testing.dirty ? 'dirty' : 'saved'">{{ t(testing.dirty ? 'testing.unsaved' : 'testAssets.saved') }}</span>
       <span class="region-count">{{ t('testAssets.rowCount', { rows: dataset.rows.length, columns: dataset.columns.length }) }}</span>
-      <div class="asset-actions"><button v-if="undo" data-testid="dataset-undo" :disabled="testing.readOnly || testing.busy || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0" @click="restore">{{ t('quality.undo') }}</button><button class="primary" data-testid="dataset-save" :disabled="!testing.assetDirty || testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0 || (!!error && !errorIsTyped)"
+      <div class="asset-actions"><button v-if="undo" data-testid="dataset-undo" :disabled="testing.readOnly || testing.busy || testing.pendingDatasetColumns !== null" @click="restore">{{ t('quality.undo') }}</button><button class="primary" data-testid="dataset-save" :disabled="!testing.assetDirty || testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0 || (!!error && !errorIsTyped)"
         @click="attempt(() => testing.save())">{{ t('testAssets.saveDataset') }}</button>
         <ActionMenu test-id="dataset-more" :label="t('requestWorkbench.more')" :items="[
           {key:'columns',label:t('testAssets.columns'),disabled:testing.readOnly}, {key:'clear',label:t('testAssets.clear')},
           {key:'delete',label:t('testing.remove'),disabled:testing.readOnly || refreshingDisk || testing.creating || testing.busy || !!testing.diskConflict,danger:true}]"
-          @select="key => key === 'columns' ? manageColumns = !manageColumns : attempt(() => key === 'clear' ? testing.select('dataset', '') : testing.remove(confirmDelete))"><EllipsisOutlined /></ActionMenu>
+          @select="key => key === 'columns' ? manageColumns = !manageColumns : attempt(() => key === 'clear' ? testing.select('dataset', '') : preventDelete() || testing.remove(confirmDelete))"><EllipsisOutlined /></ActionMenu>
       </div>
     </header>
     <p v-if="error || testing.error" class="error" role="alert">{{ testing.saveFailure ? t(`diskRefresh.error.${testing.saveFailure.reason}`) : error || (testing.error === "workbenchPosition.unavailable" ? t(testing.error) : testing.error) }}</p>
@@ -214,18 +287,33 @@ function download() {
       <button v-if="!testing.readOnly" class="primary empty-action" data-testid="dataset-create" @click="attempt(() => testing.newDataset(t('testing.newDataset')))"><PlusOutlined /> {{ t('testing.newDataset') }}</button>
     </div>
     <div v-else class="editor-scroll">
+      <div v-if="usages.length" class="references"><button data-testid="dataset-usage" @click="showUsage=!showUsage">{{ t('quality.used',{n:usages.length}) }}</button>
+        <template v-if="showUsage"><button v-for="(u,i) in usages" :key="i" @click="u.go">{{u.title}}</button></template></div>
       <div class="form-card"><label>{{ t('testing.name') }}<input :value="dataset.name" :disabled="testing.readOnly" data-testid="dataset-name" @input="field('name', ($event.target as HTMLInputElement).value)" /></label>
       <label>{{ t('testing.description') }}<input :value="dataset.description" :disabled="testing.readOnly" @input="field('description', ($event.target as HTMLInputElement).value)" /></label>
       </div><div class="form-card data-table">
       <div class="section-heading"><div class="section-title"><h3>{{ t('testingUi.dataTable') }}</h3><span class="section-count">{{ dataset.rows.length }} {{ t('testing.rows') }}</span></div><button :disabled="testing.readOnly || dataset.rows.length >= 10000" @click="addRow"><PlusOutlined /> {{ t('testing.addRow') }}</button></div>
-      <div v-if="manageColumns || !dataset.columns.length" class="column-editor"><label>{{ t('testing.columns') }}<textarea :aria-label="t('testing.columns')" v-model="columns" :disabled="testing.readOnly" rows="2" /></label><button :disabled="testing.readOnly" @click="applyColumns">{{ t('testing.applyColumns') }}</button></div>
-      <div class="table-scroll"><table><thead><tr><th>{{ t('testAssets.row') }}</th><th v-for="column in dataset.columns" :key="column">{{ column }}<small>{{ t('testAssets.types.' + (columnKinds.get(column) ?? 'missing')) }}</small></th><th>{{ t('testingUi.actions') }}</th></tr></thead><tbody>
-        <tr v-for="(row,index) in rows" :key="page * 100 + index" data-testid="dataset-row"><th>{{ page * 100 + index + 1 }}</th><td v-for="column in dataset.columns" :key="column"><div class="typed-cell">
-        <input :aria-label="t('testingUi.cell', {row:page * 100 + index + 1, column})" :value="testing.invalidCells[cellKey(index,column)] ?? cellText(row,column)" :aria-invalid="Object.hasOwn(testing.invalidCells,cellKey(index,column)) || undefined" :placeholder="kindOf(row,column) === 'missing' ? t('testing.missing') : ''" :disabled="testing.readOnly" @input="cell(index,column,($event.target as HTMLInputElement).value)" @change="cell(index,column,($event.target as HTMLInputElement).value)" />
-        <select :aria-label="t('testAssets.cellType', {row:page * 100 + index + 1, column})" :title="t('testAssets.types.' + kindOf(row,column))"
+      <div class="tools"><input type="search" data-testid="dataset-filter" :aria-label="t('quality.findRow')" :placeholder="t('quality.findRow')" v-model="filter">
+        <button v-if="Object.keys(testing.invalidCells).length" @click="firstError">{{t("quality.locate")}}</button>
+        <button :disabled="testing.readOnly || testing.pendingDatasetColumns!==null || !!Object.keys(testing.invalidCells).length" @click="manageColumns=true">{{t('quality.columns')}}</button></div>
+      <div v-if="renaming!==undefined" class="tools"><input data-testid="dataset-column-name" :aria-label="t('quality.renameColumn')" v-model="newName" @keydown.enter="rename" @keydown.esc="cancelRename"/>
+        <button data-testid="dataset-column-apply" @click="rename">{{t('quality.renameColumn')}}</button><button @click="cancelRename">{{t('quality.cancel')}}</button>
+        <small>{{ t("quality.scripts") }}</small></div>
+      <div v-if="manageColumns || !dataset.columns.length" class="column-editor"><label>{{ t('quality.columns') }}<textarea :aria-label="t('testing.columns')" v-model="columns" :disabled="testing.readOnly" rows="2" /></label><button :disabled="testing.readOnly" @click="applyColumns">{{t("quality.add")}}</button><button @click="columns='';manageColumns=false;error=''">{{t("quality.cancel")}}</button></div>
+      <div class="table-scroll"><table><thead><tr><th>{{ t('testAssets.row') }}</th><th v-for="column in dataset.columns" :key="column">{{ column }}
+        <select :aria-label="t('quality.defaultType',{name:column})" :disabled="testing.readOnly" :value="defaults.get(column)??''" @change="setDefault(column,($event.target as HTMLSelectElement).value)">
+          <option value="">{{ t('testAssets.types.' + (columnKinds.get(column) ?? 'missing')) }}</option><option v-for="k in kinds.filter(k=>k!=='missing')" :value="k" :key="k">{{t('testAssets.types.'+k)}}</option>
+        </select>
+        <span v-if="!testing.readOnly && testing.pendingDatasetColumns===null && !Object.keys(testing.invalidCells).length">
+          <button data-testid="dataset-rename" :title="t('quality.renameColumn')" @click="renaming=column;newName=column;showUsage=true">✎</button>
+          <button data-testid="dataset-drop" :title="t('quality.remove')" @click="dropColumn(column)">×</button>
+        </span></th><th>{{ t('testingUi.actions') }}</th></tr></thead><tbody>
+        <tr v-for="{row,index} in rows" :key="index" data-testid="dataset-row"><th>{{ index + 1 }}</th><td v-for="column in dataset.columns" :key="column"><div class="typed-cell">
+        <input :aria-label="t('testingUi.cell', {row:index + 1, column})" :value="testing.invalidCells[cellKey(index,column)] ?? cellText(row,column)" :aria-invalid="Object.hasOwn(testing.invalidCells,cellKey(index,column)) || undefined" :placeholder="kindOf(row,column) === 'missing' ? t('testing.missing') : ''" :disabled="testing.readOnly" @paste="paste($event,index,column)" @input="cell(index,column,($event.target as HTMLInputElement).value)" @change="cell(index,column,($event.target as HTMLInputElement).value)" />
+        <select :aria-label="t('testAssets.cellType', {row:index + 1, column})" :title="t('testAssets.types.' + kindOf(row,column))"
           :value="kindOf(row,column)" :disabled="testing.readOnly" @change="changeType(index,column,($event.target as HTMLSelectElement).value as ValueKind)">
           <option v-for="type in kinds" :key="type" :value="type">{{ t('testAssets.types.' + type) }}</option>
-        </select></div><p class="error" v-if="Object.hasOwn(testing.invalidCells,cellKey(index,column))" role="alert">{{ t('testAssets.invalidCell', {row: page * 100 + index + 1, column, type:t('testAssets.types.' + (kindOf(row,column) === 'missing' ? columnKinds.get(column) : kindOf(row,column)))}) }}</p></td><td><button class="icon-button" :aria-label="t('testingUi.deleteRow', {row:page * 100 + index + 1})" :title="t('testingUi.deleteRow', {row:page * 100 + index + 1})" :disabled="testing.readOnly" @click="removeRow(index)">×</button></td></tr>
+        </select></div><p class="error" v-if="Object.hasOwn(testing.invalidCells,cellKey(index,column))" role="alert">{{ t('testAssets.invalidCell', {row: index + 1, column, type:t('testAssets.types.' + (kindOf(row,column) === 'missing' ? columnKinds.get(column) : kindOf(row,column)))}) }}</p></td><td><button class="icon-button" :aria-label="t('testingUi.deleteRow', {row:index + 1})" :title="t('testingUi.deleteRow', {row:index + 1})" :disabled="testing.readOnly" @click="removeRow(index)">×</button></td></tr>
       </tbody></table></div>
       <div v-if="pages > 1" class="pagination"><button :aria-label="t('testingUi.previousPage')" :title="t('testingUi.previousPage')" :disabled="page === 0" @click="page--">‹</button><span>{{ page + 1 }} / {{ pages }} · {{ dataset.rows.length }} {{ t('testing.rows') }}</span><button :aria-label="t('testingUi.nextPage')" :title="t('testingUi.nextPage')" data-testid="dataset-page-next" :disabled="page + 1 >= pages" @click="page++">›</button></div>
       <p v-if="!dataset.rows.length" class="hint">{{ t('testing.emptyDraft') }}</p>
@@ -253,6 +341,7 @@ function download() {
 .toolbar{display:flex;align-items:center;gap:10px;flex:none;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--border)}.toolbar strong{flex:1;font-size:17px;min-width:90px}.dirty-badge{color:var(--text-muted);background:var(--subtle);border:1px solid var(--border);border-radius:20px;padding:3px 9px;font-size:12px}
 .editor-scroll{flex:1;min-height:100px;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:2px}.form-card{flex:none;min-width:0;padding:16px;background:var(--bg);border:1px solid var(--border);border-radius:10px;box-shadow:var(--panel-shadow)}h3{font-size:14px;margin:0 0 14px;color:var(--text)}.form-card>label{margin:10px 0}label{display:flex;gap:10px;align-items:center;font-size:13px;min-width:0}label input:not([type=checkbox]){flex:1;min-width:0}input,textarea,select{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--control-radius);padding:7px 9px;box-sizing:border-box;font:inherit;max-width:100%}textarea{width:100%;font-family:var(--font-mono);resize:vertical}select[multiple]{min-width:180px}input[type=checkbox]{accent-color:var(--accent);flex:none}button{color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:var(--control-radius);padding:7px 12px;min-height:32px;cursor:pointer;font:inherit;white-space:nowrap}button:hover:not(:disabled){border-color:var(--accent);background:var(--active-weak)}button.primary{color:var(--accent);background:var(--active-weak);border-color:var(--accent);font-weight:600}button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:default}summary{cursor:pointer;font-weight:600;padding:8px 0;overflow-wrap:anywhere}details[open]>summary{margin-bottom:10px}.hint{color:var(--text-muted);font-size:12px;line-height:1.6;margin:8px 0}.error{color:var(--fail);overflow-wrap:anywhere;margin:0}.empty-state{color:var(--text-muted);text-align:center;padding:40px 12px}.table-scroll{overflow:auto;max-width:100%;max-height:45vh;flex:none;border:1px solid var(--border);border-radius:var(--radius-md);margin:10px 0}table{border-collapse:separate;border-spacing:0;min-width:100%;font-size:12px}th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--border);vertical-align:top}thead th{position:sticky;top:0;background:var(--subtle);z-index:1;white-space:nowrap;color:var(--text-muted);font-weight:600}tbody tr:last-child>*{border-bottom:0}tbody tr:hover{background:var(--hover)}tbody th{font-weight:500}td{overflow-wrap:anywhere}p{line-height:1.6}
 .dataset-panel{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:16px;box-sizing:border-box;gap:12px;background:var(--panel);color:var(--text)}.pagination,.exchange-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.pagination{font-size:12px;color:var(--text-muted)}.exchange-controls{margin:8px 0 12px}.exchange-controls input{min-width:0;flex:1}.exchange>button{margin:8px 8px 0 0}.icon-button{padding:4px 10px;font-size:18px}td input{min-width:160px;width:100%}.import-table code{display:block;min-width:110px;max-width:360px;max-height:160px;overflow:auto;white-space:pre;font:12px/1.6 var(--font-mono)}.exchange>p{font-size:12px}@media(max-width:650px){.dataset-panel{padding:10px}.form-card{padding:12px}.form-card>label{align-items:stretch;flex-direction:column}.exchange-controls{align-items:stretch;flex-direction:column}}
+.tools,.references{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-block:6px}.tools input{width:min(250px,100%)}.data-table th button,.data-table th select{border:0;background:transparent;padding:2px 4px;color:var(--text-muted);height:24px;width:auto}.data-table th{white-space:nowrap}
 </style>
 <style scoped src="../styles/testing-assets.css"></style>
 <style scoped>
@@ -262,7 +351,7 @@ function download() {
 th small { display:block; color:var(--text-muted); font-weight:400; }
 .typed-cell { display:flex; align-items:center; min-width:122px; position:relative; }
 .typed-cell input { width:100%; min-width:122px; }
-.typed-cell select { position:absolute; inset-inline-end:0; width:22px; opacity:0; padding-inline:0; }
+.typed-cell select { position:absolute; inset-inline-end:0; width:22px; opacity:.8; padding-inline:0; }
 .typed-cell:hover select, .typed-cell:focus-within select { opacity:1; }
 .table-scroll table { width:100%; }
 .typed-cell input { padding:2px 7px; height:24px; line-height:18px; }

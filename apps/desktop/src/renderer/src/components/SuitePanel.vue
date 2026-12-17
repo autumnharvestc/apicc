@@ -3,6 +3,7 @@ import { EllipsisOutlined, FileOutlined, LoadingOutlined, PlusOutlined, PlayCirc
 import ActionMenu from "./ActionMenu.vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { selectEffectiveCases } from "@apicc/core/domain/execution-selection";
 import type { SuiteEntry } from "@apicc/core";
 import type { TestingStore } from "../stores/testing.js";
 import { diskErrorMessage } from "../diskRefreshPresentation.js";
@@ -43,6 +44,10 @@ const showChoices = ref(false);
 const suite = computed(() => props.testing.suite);
 const runState = computed(() => props.externalRun ? props.externalStatus?.state :
   (props.testing.currentSuiteRunning ?? props.testing.running) ? "running" : props.testing.result?.result.suite?.verdict);
+watch(()=>props.externalStatus?.state,state=>{
+  if(suite.value && state && ["passed","failed","aborted","cancelled","timed-out","skipped"].includes(state))
+    props.testing.recordVerdict(suite.value.id,state);
+},{immediate:true});
 const runTone = computed(() => {
   const state = runState.value;
   if (!state || state === "unknown") return "idle";
@@ -90,6 +95,43 @@ function toggle(entry: Parameters<typeof checked>[0], value: boolean) {
   if (props.testing.readOnly || suite.value?.selection.kind !== "explicit") return;
   const entries = suite.value.selection.entries; const index = entries.findIndex(item => same(item, entry));
   if (value && index < 0) entries.push({ ...entry, id: crypto.randomUUID() }); else if (!value && index >= 0) entries.splice(index, 1);
+}
+const search=ref(""), filter=ref("all"), marked=ref<string[]>([]);
+watch(resourceKey,()=>{ search.value="";filter.value="all";marked.value=[];showChoices.value=false; });
+function matches(...fields: unknown[]){return fields.join(" ").toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())}
+const cases=computed(()=>props.testing.view?.cases.filter(c=>filter.value!=="workflow" && matches(c.name,c.modulePath,...c.tags) &&
+  (filter.value!=="selected" || checked({kind:"case",...c.locator,caseId:c.caseId}))));
+const flows=computed(()=>props.testing.view?.workflows.filter(w=>filter.value!=="case" && matches(w.name) &&
+  (filter.value!=="selected" || checked({kind:"workflow",workflowId:w.id}))));
+const conflicts=computed(()=>{
+  const s=suite.value?.selection;
+  if(!suite.value?.datasetId || !s)return [];
+  const id=props.projectEnvironment?.value ?? props.environmentId ?? suite.value.environmentId;
+  const chain=id ? props.testing.view?.environments.find(e=>e.id===id)?.chain : [];
+  if(!chain)return [];
+  return props.testing.view?.cases.filter(c=>{
+    const v=selectEffectiveCases((c.variants??[]).map(variant=>({...variant,id:c.caseId})),chain)[0];
+    if(!v || !(v.datasetId || v.dataRows==="file"))return false;
+    return s.kind==="explicit" ? s.entries.some(e=>e.kind==="case" && caseSummary(e)===c)
+    : (!s.collectionIds?.length || s.collectionIds.includes(c.locator.collectionId)) && (!s.caseTags?.length || s.caseTags.some(tag=>(v.tags??c.tags).includes(tag)));
+  })??[];
+});
+function removeAt(index:number){
+  const s=suite.value?.selection;
+  if(!props.testing.readOnly && s?.kind==="explicit" && s.entries[index]){
+    marked.value=marked.value.filter(id=>id!==s.entries[index]!.id);
+    s.entries.splice(index,1);
+  }
+}
+function moveGroup(up:boolean){
+  const s=suite.value?.selection;
+  if(!s || s.kind!=="explicit" || props.testing.readOnly)return;
+  const ids=new Set(marked.value);
+  const order=s.entries.map((_,i)=>i);
+  for(const i of up ? order : order.reverse()){
+    const to=i+(up?-1:1);
+    if(ids.has(s.entries[i]!.id) && s.entries[to] && !ids.has(s.entries[to].id))move(i,to-i);
+  }
 }
 function move(index: number, delta: number) { if (!props.testing.readOnly && suite.value?.selection.kind === "explicit") { const entries = suite.value.selection.entries; if (index + delta >= 0 && index + delta < entries.length) entries.splice(index + delta, 0, ...entries.splice(index, 1)); } }
 function query(key: "collectionIds" | "caseTags", value: string[]) { if (!props.testing.readOnly && suite.value?.selection.kind === "query") { if (value.length) suite.value.selection[key] = value; else delete suite.value.selection[key]; } }
@@ -142,8 +184,8 @@ function analyzeReport() {
       <button v-if="externalStatus" class="ghost-action" type="button" data-testid="suite-open-record"
         @click="emit('external-record', externalStatus.runId)">{{ t("projectWorkbench.viewRun") }}</button>
       <div class="asset-actions">
-        <button v-if="!externalRun || externalPreview" data-testid="suite-preview" :disabled="testing.dirty || testing.running || !testing.current" @click="attempt(preview)">{{ t('quality.scope') }}</button>
-        <button class="run-suite primary" data-testid="suite-run" :disabled="!!externalRunIssue || testing.dirty || testing.running || !testing.current" @click="attempt(() => externalRun ? externalRun(allowDraft) : testing.run(runOverrides()))">
+        <button v-if="!externalRun || externalPreview" data-testid="suite-preview" :disabled="!!conflicts.length || testing.dirty || testing.running || !testing.current" @click="attempt(preview)">{{ t('quality.scope') }}</button>
+        <button class="run-suite primary" data-testid="suite-run" :disabled="!!conflicts.length || !!externalRunIssue || testing.dirty || testing.running || !testing.current" @click="attempt(() => externalRun ? externalRun(allowDraft) : testing.run(runOverrides()))">
           <LoadingOutlined v-if="testing.currentSuiteRunning ?? testing.running" class="spin" /><PlayCircleOutlined v-else /> {{ t('testing.run') }}
         </button>
         <button v-if="!externalRun && (testing.currentSuiteRunning ?? testing.running)" class="cancel-run" data-testid="suite-cancel" :disabled="!testing.running" @click="attempt(() => testing.cancel(testing.suite?.id))">{{ t('testing.cancel') }}</button>
@@ -168,11 +210,15 @@ function analyzeReport() {
         <template v-if="suite.selection.kind === 'explicit'">
           <div class="section-heading"><h3>{{ t('testAssets.order') }}</h3><button :disabled="testing.readOnly" @click="showChoices = !showChoices"><PlusOutlined /> {{ t('testAssets.addCases') }}</button></div>
           <div v-show="showChoices" class="choices">
-            <label v-for="item in testing.view?.cases" :key="JSON.stringify([item.locator,item.caseId])"><input type="checkbox" data-testid="suite-case-choice" :checked="checked({kind:'case', collectionId:item.locator.collectionId, folderIds:item.locator.folderIds, apiId:item.locator.apiId, caseId:item.caseId})" :disabled="testing.readOnly" @change="toggle({kind:'case',collectionId:item.locator.collectionId,folderIds:item.locator.folderIds,apiId:item.locator.apiId,caseId:item.caseId},($event.target as HTMLInputElement).checked)" />{{ [item.modulePath, item.name].filter(Boolean).join(" / ") }} · {{ item.scopes.map(scope => scope === "base" ? t("testWorkbench.baseCase") : scope).join(", ") }}</label>
-            <label v-for="item in testing.view?.workflows" :key="item.id"><input type="checkbox" :checked="checked({kind:'workflow',workflowId:item.id})" :disabled="testing.readOnly" @change="toggle({kind:'workflow',workflowId:item.id},($event.target as HTMLInputElement).checked)" />{{ item.name }} · {{ workflowStatus(item.status) }}</label>
+            <div class="filters"><input type="search" v-model="search" :aria-label="t('quality.find')" :placeholder="t('quality.find')" data-testid="suite-search">
+              <select v-model="filter" :aria-label="t('testing.selection')"><option v-for="kind in ['all','case','workflow','selected']" :key="kind" :value="kind">{{t('quality.filter.'+kind)}}</option></select></div>
+            <span v-if="!cases?.length && !flows?.length">{{t("quality.noMatch")}}</span>
+            <label v-for="item in cases" :key="JSON.stringify([item.locator,item.caseId])"><input type="checkbox" data-testid="suite-case-choice" :checked="checked({kind:'case', collectionId:item.locator.collectionId, folderIds:item.locator.folderIds, apiId:item.locator.apiId, caseId:item.caseId})" :disabled="testing.readOnly" @change="toggle({kind:'case',collectionId:item.locator.collectionId,folderIds:item.locator.folderIds,apiId:item.locator.apiId,caseId:item.caseId},($event.target as HTMLInputElement).checked)" />{{ [item.modulePath, item.name].filter(Boolean).join(" / ") }} · {{ item.scopes.map(scope => scope === "base" ? t("testWorkbench.baseCase") : scope).join(", ") }}</label>
+            <label v-for="item in flows" :key="item.id"><input type="checkbox" :checked="checked({kind:'workflow',workflowId:item.id})" :disabled="testing.readOnly" @change="toggle({kind:'workflow',workflowId:item.id},($event.target as HTMLInputElement).checked)" />{{t("testingUi.workflow")}} / {{ item.name }} · {{ workflowStatus(item.status) }}</label>
           </div>
+          <div v-if="marked.length" class="filters"><span>{{t('quality.marked',{n:marked.length})}}</span><button :disabled="testing.readOnly" @click="moveGroup(true)">{{ t('quality.up') }}</button><button :disabled="testing.readOnly" @click="moveGroup(false)">{{ t('quality.down') }}</button></div>
           <div class="table-scroll"><table class="selected-entries"><thead><tr><th>{{ t('testAssets.sequence') }}</th><th>{{ t('nav.api') }}</th><th>{{ t('testingUi.case') }}</th><th>{{ t('testingUi.actions') }}</th></tr></thead>
-            <tbody><tr v-for="(entry,index) in suite.selection.entries" :key="entry.id" tabindex="-1" :data-source="entry.kind==='workflow'?entry.workflowId:undefined" :data-usage="index"><th>{{ index + 1 }}</th><td>{{ entry.kind === 'workflow' ? t('testingUi.workflow') : caseSummary(entry)?.apiName ?? entry.apiId }}</td><td>{{ label(entry) }}</td><td class="order-controls"><button :aria-label="t('testingUi.moveUp', {name:label(entry)})" :title="t('testingUi.moveUp', {name:label(entry)})" :disabled="testing.readOnly || index === 0" @click="move(index,-1)">↑</button><button :aria-label="t('testingUi.moveDown', {name:label(entry)})" :title="t('testingUi.moveDown', {name:label(entry)})" :disabled="testing.readOnly || index === suite.selection.entries.length - 1" @click="move(index,1)">↓</button></td></tr></tbody></table></div>
+            <tbody><tr v-for="(entry,index) in suite.selection.entries" :key="entry.id" tabindex="0" @keydown.alt.up.prevent="move(index,-1)" @keydown.alt.down.prevent="move(index,1)" :data-source="entry.kind==='workflow'?entry.workflowId:undefined" :data-usage="index"><th><input type="checkbox" :aria-label="label(entry)" :disabled="testing.readOnly" v-model="marked" :value="entry.id"> {{ index + 1 }}</th><td>{{ entry.kind === 'workflow' ? t('testingUi.workflow') : caseSummary(entry)?.apiName ?? entry.apiId }}</td><td>{{ label(entry) }}</td><td class="order-controls"><button :aria-label="t('testingUi.moveUp', {name:label(entry)})" :title="t('testingUi.moveUp', {name:label(entry)})" :disabled="testing.readOnly || index === 0" @click="move(index,-1)">↑</button><button :aria-label="t('testingUi.moveDown', {name:label(entry)})" :title="t('testingUi.moveDown', {name:label(entry)})" :disabled="testing.readOnly || index === suite.selection.entries.length - 1" @click="move(index,1)">↓</button><button :disabled="testing.readOnly" data-testid="suite-remove" @click="removeAt(index)">{{t("quality.remove")}}</button></td></tr></tbody></table></div>
         </template>
         <template v-else>
           <p v-if="!suite.selection.caseTags?.length && !suite.selection.collectionIds?.length" role="status">{{ t('quality.all') }}</p>
@@ -180,6 +226,8 @@ function analyzeReport() {
           <label>{{ t('testing.caseTags') }}<input data-testid="suite-query-tags" :value="suite.selection.caseTags?.join(', ')" :disabled="testing.readOnly" @change="query('caseTags',($event.target as HTMLInputElement).value.split(',').map(value=>value.trim()).filter(Boolean))" /></label>
           <p class="hint">{{ t('testing.queryHint') }}</p>
         </template>
+        <div v-if="conflicts.length" role="alert" class="error">{{ t('quality.conflict',{names:conflicts.map(item=>item.name).join('、')}) }}
+          <button :disabled="testing.readOnly" @click="optional('datasetId','')">{{ t("quality.detach") }}</button></div>
         <label><input type="checkbox" :checked="suite.failFast" :disabled="testing.readOnly" @change="field('failFast',($event.target as HTMLInputElement).checked)" />{{ t('testing.failFast') }}</label>
         </div><details class="form-card fold"><summary>{{ t('testingUi.runSettings') }}</summary>        <label>{{ t('testing.description') }}<input :value="suite.description" :disabled="testing.readOnly" @input="field('description', ($event.target as HTMLInputElement).value)" /></label>
         <label>{{ t('testing.tags') }}<input :value="suite.tags.join(', ')" :disabled="testing.readOnly" @change="field('tags', ($event.target as HTMLInputElement).value.split(',').map(value => value.trim()).filter(Boolean))" /></label>
@@ -233,6 +281,7 @@ function analyzeReport() {
 .editor-scroll{flex:1;min-height:100px;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:2px}.form-card{flex:none;min-width:0;padding:16px;background:var(--bg);border:1px solid var(--border);border-radius:10px;box-shadow:var(--panel-shadow)}h3{font-size:14px;margin:0 0 14px;color:var(--text)}.form-card>label{margin:10px 0}label{display:flex;gap:10px;align-items:center;font-size:13px;min-width:0}label input:not([type=checkbox]){flex:1;min-width:0}input,textarea,select{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--control-radius);padding:7px 9px;box-sizing:border-box;font:inherit;max-width:100%}textarea{width:100%;font-family:var(--font-mono);resize:vertical}select[multiple]{min-width:180px}input[type=checkbox]{accent-color:var(--accent);flex:none}button{color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:var(--control-radius);padding:7px 12px;min-height:32px;cursor:pointer;font:inherit;white-space:nowrap}button:hover:not(:disabled){border-color:var(--accent);background:var(--active-weak)}button.primary{color:var(--accent);background:var(--active-weak);border-color:var(--accent);font-weight:600}button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:default}summary{cursor:pointer;font-weight:600;padding:8px 0;overflow-wrap:anywhere}details[open]>summary{margin-bottom:10px}.hint{color:var(--text-muted);font-size:12px;line-height:1.6;margin:8px 0}.error{color:var(--fail);overflow-wrap:anywhere;margin:0}.empty-state{color:var(--text-muted);text-align:center;padding:40px 12px}.table-scroll{overflow:auto;max-width:100%;max-height:45vh;flex:none;border:1px solid var(--border);border-radius:var(--radius-md);margin:10px 0}table{border-collapse:separate;border-spacing:0;min-width:100%;font-size:12px}th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--border);vertical-align:top}thead th{position:sticky;top:0;background:var(--subtle);z-index:1;white-space:nowrap;color:var(--text-muted);font-weight:600}tbody tr:last-child>*{border-bottom:0}tbody tr:hover{background:var(--hover)}tbody th{font-weight:500}td{overflow-wrap:anywhere}p{line-height:1.6}
 .suite-panel{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;gap:12px;padding:16px;box-sizing:border-box;background:var(--panel);color:var(--text)}.evidence-setting{flex:none;flex-wrap:wrap}.run-toolbar{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--border)}.run-toolbar>label{margin-right:auto}.result-scroll{flex:none;min-height:100px;max-height:46vh;overflow:auto;font-size:var(--font-size-sm);border:0;border-radius:var(--radius-md);background:var(--subtle);padding:10px 12px}.result-scroll>div{margin-bottom:14px}.result-scroll p{margin:6px 0}.result-scroll details{padding:6px 0;border-bottom:1px solid var(--border)}.choices{max-height:180px;overflow:auto;border:1px solid var(--border);border-radius:8px;margin:10px 0;padding:8px}.choices label{padding:6px;overflow-wrap:anywhere}.choices label:hover{background:var(--hover)}.selected-entries{margin:0;padding-left:24px}.selected-entries li{padding:5px 0}.selected-entries li>span{display:inline-block;max-width:calc(100% - 90px);vertical-align:middle;overflow-wrap:anywhere}.selected-entries button{padding:4px 9px;margin-left:6px}td dl{display:grid;grid-template-columns:max-content minmax(180px,1fr);gap:4px 10px;margin:0 0 12px}dt{color:var(--text-muted)}dd{margin:0;overflow-wrap:anywhere}tbody th{max-width:240px;overflow-wrap:anywhere}.result-scroll .table-scroll{max-height:320px}h4{font-size:14px;margin:8px 0;overflow-wrap:anywhere}@media(max-width:650px){.suite-panel{padding:10px}.form-card{padding:12px}.form-card>label:has(input:not([type=checkbox])),.form-card>label:has(select){align-items:stretch;flex-direction:column}.run-toolbar>label{width:100%}.result-scroll{padding:8px}}
 [data-testid="suite-preview-table"] td:nth-child(2),[data-testid="suite-result-table"] td:nth-child(3){white-space:nowrap}
+.filters{display:flex;align-items:center;gap:8px;grid-column:1/-1;margin:6px 0}.filters input{flex:1;min-width:0}.filters select{max-width:135px}.selected-entries th{white-space:nowrap}.order-controls{white-space:nowrap}
 </style>
 <style scoped src="../styles/testing-assets.css"></style>
 <style scoped>

@@ -48,7 +48,12 @@ async function rerunTarget() {
   const token = epoch;
   busy.value = true;
   error.value = "";
-  try { await props.rerun(props.evidence.identity); }
+  try {
+    const i=props.evidence.identity;
+    const row=i.workflowId?i.suiteRow:i.rowIndex;
+    if((i.suiteRunId || i.entryId) && !window.confirm([rerunLabel.value, row===undefined?t("quality.entire"):t("quality.oneRow",{n:row+1}),t("quality.dependencies"), target.value.changed ? t("caseEvidence.changed"):""].filter(Boolean).join("\n")))return;
+    await props.rerun(i);
+  }
   catch (failure) { if (token === epoch) error.value = failure instanceof Error ? failure.message : String(failure); }
   finally { if (token === epoch) busy.value = false; }
 }

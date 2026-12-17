@@ -9,14 +9,14 @@ export type OpenLaunchTarget = (kind:LaunchKind,id:string,choice?:{locator:ApiLo
 export type LaunchKind = "module" | "case" | "suite" | "workflow" | "stress";
 export interface LaunchChoice { id: string; label: string; detail?: string; modulePath?: string; route?: { moduleId: string; apiId: string; apiName: string; method?: string; path?: string; variant: string } }
 
-export function buildSavedCaseInvocation(locator: ApiLocator, selected: { caseId: string; scope: string }, environmentId?: string, settings?: DebugInvocation["settings"]): Extract<DebugInvocation, { mode: "case" }> {
+export function buildSavedCaseInvocation(locator: ApiLocator, selected: { caseId: string; scope: string }, environmentId?: string, settings?: DebugInvocation["settings"],rowIndex?:number): Extract<DebugInvocation, { mode: "case" }> {
   const where = { ...locator, folderIds: [...locator.folderIds] };
-  return { mode: "case", locator: where, case: { ...where, ...selected }, ...(environmentId ? { environmentId } : {}),
+  return { mode: "case", ...(rowIndex === undefined ? {} : {rowIndex}), locator: where, case: { ...where, ...selected }, ...(environmentId ? { environmentId } : {}),
     ...(settings && Object.keys(settings).length ? { settings: { ...settings } } : {}) };
 }
 
-export function runOnlineCase(execution: OnlineExecutionStore, locator: ApiLocator, selected: { caseId: string; scope: string }) {
-  return execution.run({ kind: "debug", invocation: buildSavedCaseInvocation(locator, selected, execution.environmentId) });
+export function runOnlineCase(execution: OnlineExecutionStore, locator: ApiLocator, selected: { caseId: string; scope: string }, rowIndex?:number) {
+  return execution.run({ kind: "debug", invocation: buildSavedCaseInvocation(locator, selected, execution.environmentId,undefined,rowIndex) });
 }
 
 export function runOnlineWorkflow(execution: OnlineExecutionStore, workflow: Workflow, inputs?: Readonly<Record<string, JsonValue>>) {
