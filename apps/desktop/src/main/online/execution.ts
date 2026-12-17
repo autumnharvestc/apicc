@@ -318,6 +318,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           const view = await readOnlineProject(await request("GET", `${path}/assets`, undefined, ProjectAssetsSchema), input.context);
           if (!view.project) throw new Error("legacy-format-read-only");
           if (input.operation === "datasetImport") return importDatasetContent(input.content, input.format);
+          if (view.assets.version !== input.expectedVersion) throw new Error("version_conflict");
           const dataset = view.project.datasets?.find(dataset => dataset.id === input.datasetId);
           if (!dataset) throw new Error("dataset-not-found");
           return exportDatasetContent(dataset, input.format);

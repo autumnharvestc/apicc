@@ -49,7 +49,7 @@ export const OnlineExecutionInputSchema = z.discriminatedUnion("operation", [
   z.object({ ...base, operation: z.literal("publishNew"), name: z.string().min(1).max(128), project: ContractProjectSchema }).strict(),
   z.object({ ...base, operation: z.literal("agents") }).strict(),
   z.object({ ...base, operation: z.literal("datasetImport"), content: z.string().max(10 * 1024 * 1024), format: z.enum(["csv", "json"]) }).strict(),
-  z.object({ ...base, operation: z.literal("datasetExport"), datasetId: z.string().uuid(), format: z.enum(["csv", "json"]) }).strict(),
+  z.object({ ...base, operation: z.literal("datasetExport"), expectedVersion:z.string().min(1), datasetId: z.string().uuid(), format: z.enum(["csv", "json"]) }).strict(),
   z.object({ ...base, operation: z.literal("materials") }).strict(),
   z.object({ ...base, operation: z.literal("attachmentUpload"), attachment: AttachmentWriteSchema }).strict(),
   z.object({ ...base, operation: z.literal("credential"), action: z.enum(["status", "put", "remove"]), ref: SecretRefSchema, storage: z.enum(["project", "local"]), contractProjectId: z.string().uuid(), value: z.string().optional() }).strict(),

@@ -1717,12 +1717,15 @@ function setContainerOperations(
     const input = clone(inputValue);
     const variables = recordOfStrings(input.variables, "variables");
     const globals: ProjectGlobals = ProjectGlobalsSchema.parse({ query: input.query, headers: input.headers, cookies: input.cookies, body: input.body });
-    return mutate((candidate) => {
+    return mutate((candidate, current, replaying) => {
+      if (replaying && candidate.name !== current.workspace.name) {
+        throw localWorkspaceError("revision-conflict", "Workspace revision changed during global settings edit.", current.root);
+      }
       const { project } = locateProjectInCandidate(candidate, locator);
       project.variables = variables;
       project.globals = globals;
       return { value: { variables, ...globals } };
-    });
+    }, { kind: "project-asset", locator, selected: project => ({ variables: project.variables, globals: project.globals }) });
   }
 
   function getProjectGlobals(locatorValue: ProjectLocator): ProjectGlobalSettings {

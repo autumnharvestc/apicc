@@ -170,7 +170,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       const current = locator();
       if (!execution.context || input.locator.workspaceId !== current.workspaceId || input.locator.groupId !== current.groupId || input.locator.projectId !== current.projectId) throw new Error("online-session-changed");
       const captured = editorRoot(); const revision = execution.view!.assets.version;
-      const result = await api.onlineExecution({ context: clone(execution.context), operation: "datasetExport", datasetId: input.locator.datasetId, format: input.format });
+      const result = await api.onlineExecution({ context: clone(execution.context), operation: "datasetExport", expectedVersion:input.context.revision, datasetId: input.locator.datasetId, format: input.format });
       if (captured !== editorRoot() || revision !== execution.view?.assets.version) throw new Error("online-session-changed");
       return z.string().parse(result);
     },
@@ -409,7 +409,9 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     const tree = toTreeNode(facade()); if (tree.kind === "root") workspace.tree = tree;
     const reportCurrentError = (error: Error) => { if (root === editorRoot()) execution.error = error.message; };
     void envs.load(locator()).catch(reportCurrentError);
-    void testing.activate(root, locator(), readOnly(), true).catch(reportCurrentError);
+    void testing.activate(root, locator(), readOnly(), true).then(async () => {
+      if (root === editorRoot() && testing.view && testing.view.context.revision !== execution.view?.assets.version) await testing.refresh();
+    }).catch(reportCurrentError);
     void wfList.load(root, locator()).catch(reportCurrentError);
   }, { immediate: true });
   function validatePosition(latest: ContractProject) {

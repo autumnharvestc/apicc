@@ -57,6 +57,18 @@ export function paramsToRows(list: KeyValuePair[]): ParamRow[] {
 function variableValues(entries: [string, string][]): Record<string, string> {
   return Object.fromEntries(entries.map(([key, value]) => [key.trim(), value]).filter(([key]) => key));
 }
+export function duplicateVariables(rows: VarRow[]): Map<number, number> {
+  const first = new Map<string, number>();
+  const duplicates = new Map<number, number>();
+  rows.forEach(({ key }, index) => {
+    const name = key.trim();
+    if (!name) return;
+    const other = first.get(name);
+    if (other === undefined) first.set(name, index);
+    else { duplicates.set(other, index); duplicates.set(index, other); }
+  });
+  return duplicates;
+}
 export function variablePayload(rows: VarRow[]): Record<string, string> {
   return variableValues(rows.map(({ key, value }) => [key, value]));
 }
@@ -78,7 +90,7 @@ export function reconcileEnvironmentDrafts(store: ReturnType<typeof useEnvsStore
     const next = project && { ...project.globals, variables: project.variables };
     if (next) draft.latestGlobals = next;
     const vars = draft.variableFeedback, params = draft.parameterFeedback;
-    const variableDirty = !sameDiskValue(variablePayload(draft.variableRows), normalizedVariables(draft.globals.variables));
+    const variableDirty = duplicateVariables(draft.variableRows).size > 0 || !sameDiskValue(variablePayload(draft.variableRows), normalizedVariables(draft.globals.variables));
     const parameters = (source: { query: KeyValuePair[]; headers: KeyValuePair[] }) => [parameterPayload(source.query), parameterPayload(source.headers)];
     const parameterDirty = !sameDiskValue(parameters({ query: draft.queryRows, headers: draft.headerRows }), parameters(draft.globals));
     const projectName = project?.name ?? previous?.name ?? "";
@@ -106,7 +118,7 @@ export function reconcileEnvironmentDrafts(store: ReturnType<typeof useEnvsStore
     for (const [id, draftEnv] of draft.environments) {
       const disk = project?.environments.find((entry) => entry.id === id);
       const old = previous?.environments.find((entry) => entry.id === id);
-      const variablesDirty = !sameDiskValue(variablePayload(draftEnv.rows), normalizedVariables(draftEnv.confirmedVariables));
+      const variablesDirty = duplicateVariables(draftEnv.rows).size > 0 || !sameDiskValue(variablePayload(draftEnv.rows), normalizedVariables(draftEnv.confirmedVariables));
       const editedUrls = baseUrlPayload(draftEnv.baseUrls);
       const urlsDirty = !sameDiskValue(editedUrls, baseUrlPayload(draftEnv.confirmedBaseUrls));
       const linkedChanged = (urls?: Record<string, string>) => !sameDiskValue(
@@ -162,11 +174,11 @@ export function environmentDraftsFor(store: ReturnType<typeof useEnvsStore>): Ma
 export function hasEnvironmentDrafts(store: ReturnType<typeof useEnvsStore>, root: string, locator: ProjectLocator, deletedOnly = false): boolean {
   const draft = projectDrafts.get(store)?.get(projectSessionKey(root, locator));
   if (!draft || (deletedOnly && !draft.projectDeleted)) return false;
-  return !sameDiskValue(variablePayload(draft.variableRows), normalizedVariables(draft.globals.variables))
+  return duplicateVariables(draft.variableRows).size > 0 || !sameDiskValue(variablePayload(draft.variableRows), normalizedVariables(draft.globals.variables))
     || !sameDiskValue(parameterPayload(draft.queryRows), parameterPayload(draft.globals.query))
     || !sameDiskValue(parameterPayload(draft.headerRows), parameterPayload(draft.globals.headers))
     || [...draft.environments.values()].some((environment) =>
-      !sameDiskValue(variablePayload(environment.rows), normalizedVariables(environment.confirmedVariables))
+      duplicateVariables(environment.rows).size > 0 || !sameDiskValue(variablePayload(environment.rows), normalizedVariables(environment.confirmedVariables))
       || !sameDiskValue(baseUrlPayload(environment.baseUrls), baseUrlPayload(environment.confirmedBaseUrls)));
 }
 
@@ -174,7 +186,7 @@ export function unsavedEnvironments(store: ReturnType<typeof useEnvsStore>, root
   const draft = environmentDraftsFor(store).get(projectSessionKey(root, locator));
   const items: Array<{ id:string; name?:string; feedback:SaveFeedback; discard:()=>void }> = [];
   if (!draft) return items;
-  if (!sameDiskValue(variablePayload(draft.variableRows),normalizedVariables(draft.globals.variables))) {
+  if (duplicateVariables(draft.variableRows).size > 0 || !sameDiskValue(variablePayload(draft.variableRows),normalizedVariables(draft.globals.variables))) {
     items.push({ id:"gvars", feedback:draft.variableFeedback, discard:() => {
       draft.variableRows = recordToRows(draft.globals.variables);
     } });
@@ -187,7 +199,7 @@ export function unsavedEnvironments(store: ReturnType<typeof useEnvsStore>, root
     } });
   }
   for (const [id, env] of draft.environments) {
-    if (!sameDiskValue(variablePayload(env.rows),normalizedVariables(env.confirmedVariables)) ||
+    if (duplicateVariables(env.rows).size > 0 || !sameDiskValue(variablePayload(env.rows),normalizedVariables(env.confirmedVariables)) ||
         !sameDiskValue(baseUrlPayload(env.baseUrls),baseUrlPayload(env.confirmedBaseUrls))) {
       items.push({ id, name:env.name, feedback:env.feedback, discard:() => {
         env.rows = recordToRows(env.confirmedVariables); env.baseUrls = { ...env.confirmedBaseUrls };

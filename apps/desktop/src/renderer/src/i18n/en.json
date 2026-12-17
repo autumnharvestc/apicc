@@ -1,4 +1,17 @@
 {
+  "quality": {
+    "duplicate": "Duplicate of row {row}",
+    "keep": "Keep this value",
+    "append": "Append",
+    "replace": "Replace",
+    "undo": "Undo",
+    "cancel": "Cancel",
+    "invalid": "Import failed. Check the format.",
+    "limit": "Exceeds 10,000 rows or 256 columns",
+    "changes": "{before} → {after} rows · {columns} columns",
+    "download": "{format} · {count} rows",
+    "refresh": "The dataset revision changed. Refresh before exporting."
+  },
   "runImprovements": {
     "search": "Search modules, APIs, paths or cases",
     "reveal": "Show selection",

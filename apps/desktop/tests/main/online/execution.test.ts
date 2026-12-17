@@ -677,6 +677,8 @@ describe("online execution main boundary", () => {
       await expect(adapter.bridge.exportDataset({ context: editorContext, locator: { ...adapter.locator(), datasetId }, format: 'csv' })).resolves.toBe('"name","count"\r\n"a""b","2"\r\n"","null"');
       await expect(adapter.bridge.exportDataset({ context: editorContext, locator: { ...adapter.locator(), datasetId }, format: 'json' })).resolves.toBe('[\n  {\n    "name": "a\\"b",\n    "count": 2\n  },\n  {\n    "name": "",\n    "count": null\n  }\n]');
       expect(f.requests.filter(item => item.url.endsWith('/assets')).every(item => item.method === 'GET')).toBe(true);
+      assets.version = "2";
+      await expect(adapter.bridge.exportDataset({context:editorContext,locator:{...adapter.locator(),datasetId},format:"json"})).rejects.toThrow(/version_conflict|changed/);
     } finally { adapter.stop(); await f.host.close(); }
   });
   // Break caught: restarting the parent budget after slow admission permits a target request.

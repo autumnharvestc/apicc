@@ -782,3 +782,36 @@ describe("desktop contract workspace session", () => {
     }
   });
 });
+
+it("B1 avoids rewriting unrelated projects on globals save", async () => {
+  const {readFile, appendFile} = await import("node:fs/promises");
+  const {join} = await import("node:path");
+  const temporary=await makeTempRoot();
+  try {
+    await persistWorkspace(temporary.path,makeWorkspace());
+    const other = join(temporary.path,"groups",IDS.groupTwo,"projects",IDS.projectTwo,"project.yaml");
+    await appendFile(other,"\n# preserve unrelated bytes\n");
+    const before = await readFile(other,"utf8");
+    const session = createSession(); await session.open(temporary.path);
+    const locator = {workspaceId:IDS.workspace,groupId:IDS.groupOne,projectId:IDS.projectOne};
+    await session.setProjectGlobals(locator,{...session.getProjectGlobals(locator),variables:{key:"value"}});
+    expect(await readFile(other,"utf8")).toEqual(before);
+    expect(session.getProjectGlobals(locator).variables.key).toBe("value");
+  } finally { await temporary.dispose(); }
+});
+
+it("B1 rebases globals only across independent project edits", async () => {
+  const temporary=await makeTempRoot();
+  try {
+    await persistWorkspace(temporary.path,makeWorkspace());
+    const a = createSession(), b = createSession(); await a.open(temporary.path); await b.open(temporary.path);
+    const one={workspaceId:IDS.workspace,groupId:IDS.groupOne,projectId:IDS.projectOne};
+    const two={workspaceId:IDS.workspace,groupId:IDS.groupTwo,projectId:IDS.projectTwo};
+    await b.setProjectGlobals(two,{...b.getProjectGlobals(two),variables:{key:"b"}});
+    await a.setProjectGlobals(one,{...a.getProjectGlobals(one),variables:{key:"a"}});
+    await expect(b.setProjectGlobals(one,{...b.getProjectGlobals(one),variables:{key:"overwrite"}})).rejects.toThrow();
+    const disk=createSession(); await disk.open(temporary.path);
+    expect(disk.getProjectGlobals(one).variables.key).toBe("a");
+    expect(disk.getProjectGlobals(two).variables.key).toBe("b");
+  } finally { await temporary.dispose(); }
+});

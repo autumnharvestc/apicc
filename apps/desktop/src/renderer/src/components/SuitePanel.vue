@@ -68,7 +68,7 @@ async function attempt(operation: () => unknown | Promise<unknown>) {
   catch (failure) { if (key === resourceKey.value) { error.value = diskErrorMessage(failure, t); errorIsTyped.value = failure instanceof LocalWorkspaceError; } }
 }
 function field(key: string, value: unknown) { if (!props.testing.readOnly && suite.value) Object.assign(suite.value, { [key]: value }); }
-function mode(value: string) { if (!props.testing.readOnly && suite.value) suite.value.selection = value === "query" ? { kind: "query" } : { kind: "explicit", entries: [] }; }
+function mode(value: string) { props.testing.switchSelection(value === "query" ? "query" : "explicit"); }
 function checked(entry: Omit<Extract<SuiteEntry, { kind: "case" }>, "id"> | Omit<Extract<SuiteEntry, { kind: "workflow" }>, "id">) {
   return suite.value?.selection.kind === "explicit" && suite.value.selection.entries.some(item => same(item, entry));
 }

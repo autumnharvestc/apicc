@@ -358,17 +358,79 @@ describe("current project testing center", () => {
       panel.unmount();
     }
   });
-  it("G binds exported bytes to their actual format after the selection changes", async () => {
+  it("B1 preserves alternate mode edits across assets", async () => {
+    const {api,root,projectLocator} = await testingCenter();
+    const store = createTestingStore(api,{retainDrafts:true,confirmDiscard:()=>false}); await store.activate(root,projectLocator);
+    await store.newSuite("alternates"); store.switchSelection("query"); await store.save();
+    const id = store.suite!.id;
+    store.switchSelection("explicit");
+    store.suite!.selection = {kind:"explicit",entries:[{kind:"workflow",id:crypto.randomUUID(),workflowId:crypto.randomUUID()}]};
+    store.switchSelection("query");
+    expect(store.dirty).toBe(true);
+    await store.newDataset("elsewhere"); await store.select("suite",id);
+    store.switchSelection("explicit");
+    expect(store.suite!.selection).toMatchObject({entries:[{kind:"workflow"}]});
+  });
+  it("B1 invalidates a prior import when the new file is invalid", async () => {
+    const {store:original,mountDataset} = await testingCenter();
+    await original.newDataset("invalid file"); const panel=mountDataset();
+    await panel.get('[data-testid=dataset-import-content]').setValue('[{"value":"previous"}]');
+    await panel.get('[data-testid=dataset-import-preview]').trigger("click"); await flushPromises();
+    expect(original.importPreview).not.toBeNull();
+    const input=panel.get('input[type=file]');
+    Object.defineProperty(input.element,"files",{value:[{name:"large.csv",size:12*1024*1024}]});
+    await input.trigger("change"); await flushPromises();
+    expect(original.importPreview).toBeNull();
+  });
+  it("B1 restores both suite selection modes without changing entry IDs", async () => {
+    const {store, mountSuite} = await testingCenter(); await store.newSuite("qa");
+    const panel = mountSuite();
+    await panel.get('[data-testid=suite-case-choice]').setValue(true);
+    const before = JSON.stringify(store.suite!.selection);
+    const mode = panel.findAll("select").find(el=>el.find('option[value="query"]').exists())!;
+    await mode.setValue("query");
+    await panel.get('[data-testid=suite-query-tags]').setValue("smoke");
+    await mode.setValue("explicit");
+    expect(JSON.stringify(store.suite!.selection)).toBe(before);
+    await mode.setValue("query");
+    expect(store.suite!.selection).toMatchObject({caseTags:["smoke"]});
+  });
+  it("B1 isolates import drafts, appends once and undoes before saving", async () => {
+    const {store, mountDataset} = await testingCenter();
+    await store.newDataset("data"); store.dataset!.columns=["old"]; store.dataset!.rows=[{old:1}]; await store.save();
+    const panel = mountDataset(); const rev = store.view!.context.revision;
+    await panel.get('[data-testid=dataset-import-content]').setValue('[{"v":true}]');
+    await panel.get('[data-testid=dataset-import-preview]').trigger("click"); await flushPromises();
+    expect(panel.get('[data-testid=dataset-save]').attributes('disabled')).toBeDefined();
+    await store.save(); expect(store.view!.context.revision).toBe(rev);
+    await panel.get('[data-testid=dataset-import-mode]').setValue("append");
+    await panel.get('[data-testid=dataset-import-apply]').trigger("click");
+    expect(store.dataset!.rows).toEqual([{old:1},{v:true}]);
+    await panel.get('[data-testid=dataset-undo]').trigger("click");
+    expect(store.dataset!.rows).toEqual([{old:1}]); expect(store.dirty).toBe(false);
+  });
+  it("B1 binds exported bytes to their actual format after the selection changes", async () => {
     const { store, mountDataset } = await testingCenter();
     await store.newDataset("exported"); store.dataset!.columns = ["value"]; store.dataset!.rows = [{ value: 1 }]; await store.save();
     const panel = mountDataset();
     await panel.findAll("button").find(button => /导出预览|Preview export/.test(button.text()))!.trigger("click"); await flushPromises();
     await panel.get(".exchange select").setValue("csv");
+    const available = () => panel.findAll("button").some(button => /^(下载|Download)$/.test(button.text()));
+    expect(available()).toBe(false);
+    await panel.get(".exchange select").setValue("json");
+    await panel.findAll("button").find(button => /导出预览|Preview export/.test(button.text()))!.trigger("click"); await flushPromises();
+    store.dataset!.rows[0].value = 2; await store.save(); await flushPromises();
+    expect(available()).toBe(false);
+    await panel.findAll("button").find(button => /导出预览|Preview export/.test(button.text()))!.trigger("click"); await flushPromises();
     let blob!: Blob; const createDescriptor = Object.getOwnPropertyDescriptor(URL, "createObjectURL"); const revokeDescriptor = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
     Object.defineProperty(URL, "createObjectURL", { configurable: true, value: (value: Blob) => { blob = value; return "blob:export-test"; } });
     Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: () => {} });
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { expect(this.download).toBe("exported.json"); });
-    try { await panel.findAll("button").find(button => /^(下载|Download)$/.test(button.text()))!.trigger("click"); expect(blob.type).toBe("application/json"); }
+    try { await panel.findAll("button").find(button => /^(下载|Download)$/.test(button.text()))!.trigger("click"); expect(blob.type).toBe("application/json");
+      const text = await new Promise<string>((resolve,reject) => {
+        const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsText(blob);
+      });
+      expect(JSON.parse(text)).toEqual([{value:2}]); }
     finally { click.mockRestore(); if (createDescriptor) Object.defineProperty(URL, "createObjectURL", createDescriptor); else Reflect.deleteProperty(URL, "createObjectURL"); if (revokeDescriptor) Object.defineProperty(URL, "revokeObjectURL", revokeDescriptor); else Reflect.deleteProperty(URL, "revokeObjectURL"); }
   });
   it("G creates and clears optional query dimensions consistently through save, preview and run", async () => {

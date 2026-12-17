@@ -1,4 +1,17 @@
 {
+  "quality": {
+    "duplicate": "与第 {row} 行重名",
+    "keep": "保留此值",
+    "append": "追加",
+    "replace": "替换",
+    "undo": "撤销",
+    "cancel": "取消",
+    "invalid": "导入失败，请检查格式",
+    "limit": "超出 10,000 行或 256 列",
+    "changes": "{before} 行 → {after} 行 · {columns} 列",
+    "download": "{format} · {count} 行",
+    "refresh": "数据集版本已改变，请刷新后再导出"
+  },
   "runImprovements": {
     "search": "搜索模块、接口、路径或用例",
     "reveal": "显示已选",

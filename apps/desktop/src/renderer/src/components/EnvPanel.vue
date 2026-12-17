@@ -2,7 +2,7 @@
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import type { KeyValuePair } from "@apicc/core";
 import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
-import { baseUrlPayload, environmentDraftsFor, normalizedVariables, parameterPayload, paramsToRows, recordToRows, variablePayload,
+import { baseUrlPayload, duplicateVariables, environmentDraftsFor, normalizedVariables, parameterPayload, paramsToRows, recordToRows, variablePayload,
   type EnvironmentDraft, type FailureStep, type ParamRow, type ProjectDraft, type SaveFeedback, type VarRow } from "../stores/environmentDrafts.js";
 import { isRefreshableFailure, jsonCopy, type DiskDraftConflict } from "../stores/diskDrafts.js";
 import { diskErrorMessage } from "../diskRefreshPresentation.js";
@@ -57,6 +57,18 @@ const environmentList = computed(() => {
 const currentEnvironment = computed(() => environmentList.value.find((env) => env.id === pane.value));
 const environmentDraft = computed(() => currentEnvironment.value ? scope.value?.environments.get(currentEnvironment.value.id) : undefined);
 const variableRows = computed(() => environmentDraft.value?.rows ?? scope.value?.variableRows ?? []);
+const duplicates = computed(() => pane.value === "gparams" ? new Map<number,number>() : duplicateVariables(variableRows.value));
+function focusDuplicate(index: number) {
+  const other = variableRows.value[duplicates.value.get(index)!];
+  if (other) document.querySelector<HTMLInputElement>('[data-row-id="' + other.id + '"] input')?.focus();
+}
+function keepVariable(index: number) {
+  if (environmentReadOnly.value) return;
+  const rows = variableRows.value, selected = rows[index];
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (i !== index && rows[i].key.trim() === selected.key.trim()) rows.splice(i, 1);
+  }
+}
 const variableTestPrefix = computed(() => environmentDraft.value ? "env-var" : "env-global-var");
 const loadError = ref("");
 
@@ -128,7 +140,7 @@ function syncDrafts() {
     projectDraft = drafts.value.get(key)!;
   } else if (!projectDraft.variableFeedback.pending && !projectDraft.parameterFeedback.pending) {
     const previous = projectDraft.globals;
-    if (!projectDraft.variableFeedback.conflict && sameRecord(variablePayload(projectDraft.variableRows), normalizedVariables(previous.variables)) && !sameRecord(globals.variables, previous.variables)) {
+    if (!projectDraft.variableFeedback.conflict && !duplicateVariables(projectDraft.variableRows).size && sameRecord(variablePayload(projectDraft.variableRows), normalizedVariables(previous.variables)) && !sameRecord(globals.variables, previous.variables)) {
       projectDraft.variableRows = recordToRows(globals.variables);
     }
     if (!projectDraft.parameterFeedback.conflict && sameParams(parameterPayload(projectDraft.queryRows), parameterPayload(previous.query)) && !sameParams(globals.query, previous.query)) {
@@ -151,7 +163,7 @@ function syncDrafts() {
     if (existing) {
       if (existing.feedback.pending || existing.feedback.conflict) continue;
       existing.name = env.name;
-      if (sameRecord(variablePayload(existing.rows), normalizedVariables(existing.confirmedVariables)) && !sameRecord(env.variables, existing.confirmedVariables)) {
+      if (!duplicateVariables(existing.rows).size && sameRecord(variablePayload(existing.rows), normalizedVariables(existing.confirmedVariables)) && !sameRecord(env.variables, existing.confirmedVariables)) {
         existing.rows = recordToRows(env.variables);
       }
       if (sameRecord(baseUrlPayload(existing.baseUrls), baseUrlPayload(existing.confirmedBaseUrls)) && !sameRecord(env.baseUrls, existing.confirmedBaseUrls)) {
@@ -229,7 +241,7 @@ const activeDraft = computed(() => {
   if (!draft) return null;
   if (pane.value === "gvars") return {
     feedback: draft.variableFeedback,
-    dirty: !sameRecord(variablePayload(draft.variableRows), normalizedVariables(draft.globals.variables)),
+    dirty: duplicates.value.size > 0 || !sameRecord(variablePayload(draft.variableRows), normalizedVariables(draft.globals.variables)),
     title: t("env.globalVars"), saveLabel: t("env.saveVars"), testId: "env-global-vars-save", savedId: "env-global-vars-saved",
   };
   if (pane.value === "gparams") return {
@@ -241,14 +253,14 @@ const activeDraft = computed(() => {
   const env = environmentDraft.value;
   return env && {
     feedback: env.feedback,
-    dirty: !sameRecord(variablePayload(env.rows), normalizedVariables(env.confirmedVariables))
+    dirty: duplicates.value.size > 0 || !sameRecord(variablePayload(env.rows), normalizedVariables(env.confirmedVariables))
       || !sameRecord(baseUrlPayload(env.baseUrls), baseUrlPayload(env.confirmedBaseUrls)),
     title: currentEnvironment.value!.name, saveLabel: t("env.saveEnvironment"), testId: "env-vars-save", savedId: "env-vars-saved",
   };
 });
 const globalsSaving = computed(() => !!(scope.value?.variableFeedback.pending || scope.value?.parameterFeedback.pending));
 const diskPending = computed(() => props.workspace.hasPendingDiskRefresh?.() ?? false);
-const saveDisabled = computed(() => environmentReadOnly.value || diskPending.value || !!activeDraft.value?.feedback.pending || !!activeDraft.value?.feedback.conflict
+const saveDisabled = computed(() => duplicates.value.size > 0 || environmentReadOnly.value || diskPending.value || !!activeDraft.value?.feedback.pending || !!activeDraft.value?.feedback.conflict
   || ((pane.value === "gvars" || pane.value === "gparams") && globalsSaving.value));
 const statusText = computed(() => {
   const draft = activeDraft.value;
@@ -628,7 +640,11 @@ function rowActions(env: EnvItem) {
                     <tr v-for="(row, index) in variableRows" :key="row.id" :data-row-id="row.id">
                       <td class="key-cell">
                         <a-input v-model:value="row.key" :aria-label="t('env.varName')" :disabled="environmentReadOnly"
-                          :data-testid="`${variableTestPrefix}-key`" :placeholder="t('env.varName')" />
+                          :data-testid="`${variableTestPrefix}-key`" :placeholder="t('env.varName')" :aria-invalid="duplicates.has(index)" />
+                        <div v-if="duplicates.has(index)" class="duplicate-key" role="alert">
+                          <button type="button" @click="focusDuplicate(index)">{{ t('quality.duplicate',{row:duplicates.get(index)!+1}) }}</button>
+                          <button type="button" :disabled="environmentReadOnly" @click="keepVariable(index)">{{ t('quality.keep') }}</button>
+                        </div>
                       </td>
                       <td class="value-cell">
                         <div class="value-box">
@@ -978,4 +994,7 @@ function rowActions(env: EnvItem) {
   .pane-actions { margin-inline-start: 0; }
   .config-table { min-width: 420px; }
 }
+.duplicate-key { display:flex; flex-wrap:wrap; gap:6px; }
+.duplicate-key button { color:var(--danger,#bf302e); padding:2px; font-size:12px; border:none; background:none; cursor:pointer }
+.key-cell :deep(input[aria-invalid=true]) { border-color:var(--danger,#bf302e) }
 </style>

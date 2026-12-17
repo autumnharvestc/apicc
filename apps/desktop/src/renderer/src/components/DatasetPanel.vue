@@ -3,7 +3,7 @@ import { FileOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-
 import ActionMenu from "./ActionMenu.vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { JsonValue } from "@apicc/core";
+import type { DatasetAsset, JsonValue } from "@apicc/core";
 import type { TestingStore } from "../stores/testing.js";
 import { diskErrorMessage } from "../diskRefreshPresentation.js";
 import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
@@ -26,13 +26,66 @@ const rows = computed(() => dataset.value?.rows.slice(page.value * 100, page.val
 watch(resourceKey, () => { page.value = 0; manageColumns.value = false; error.value = ""; errorIsTyped.value = false; exported.value = null; }, { immediate: true });
 watch(() => dataset.value?.rows.length, () => { page.value = Math.min(page.value, pages.value - 1); });
 watch(() => props.testing.saveFailure, (failure) => { if (!failure && errorIsTyped.value) { error.value = ""; errorIsTyped.value = false; } });
-watch([format, content], () => props.testing.invalidateImport(), { flush: 'sync' });
-watch(() => [dataset.value, props.testing.invalidCells, props.testing.pendingDatasetColumns], () => props.testing.invalidateImport(), { deep: true, flush: 'sync' });
+let exportGeneration = 0, importGeneration = 0;
+const importMode = ref("replace");
+const sourceError = ref("");
+const sourceFile = ref<HTMLInputElement>();
+const undo = ref<Pick<DatasetAsset,"columns"|"rows">>();
+const projection = computed(() => {
+  const preview = props.testing.importPreview;
+  if (!preview || !dataset.value) return null;
+  const append = importMode.value === "append";
+  const columns = new Set([...preview.columns,...(append ? dataset.value.columns : [])]).size;
+  const after = preview.rows.length + (append ? dataset.value.rows.length : 0);
+  return {before:dataset.value.rows.length, after, columns, oversized:columns>256 || after>10000};
+});
+function invalidateExport() { exportGeneration++; exported.value = null; }
+function invalidateSource() {
+  importGeneration++;
+  sourceError.value = "";
+  props.testing.invalidateImport();
+}
+function cancelImport() {
+  invalidateSource();
+  content.value = "";
+  importMode.value = "replace";
+  if (sourceFile.value) sourceFile.value.value = "";
+}
+
+function restore() {
+  if (props.testing.readOnly || !dataset.value || !undo.value) return;
+  Object.assign(dataset.value, undo.value);
+  undo.value = undefined;
+}
+function applyImport() {
+  if (!projection.value || projection.value.oversized || props.testing.readOnly) return;
+  const previous = dataset.value && JSON.parse(JSON.stringify({columns:dataset.value.columns, rows:dataset.value.rows}));
+  props.testing.applyImport(importMode.value === "append");
+  undo.value = previous;
+  cancelImport(); page.value = 0;
+}
+async function loadSource(load: () => Promise<void>) {
+  const ticket = ++importGeneration;
+  sourceError.value = "";
+  try { await load(); }
+  catch (failure) {
+    if (ticket !== importGeneration) return;
+    const message = diskErrorMessage(failure,t).replace(/^.*?Error invoking remote method ['"][^'"]+['"]:\s*/i,"").replace(/^Error:\s*/,"");
+    sourceError.value = message.split("\n")[0] || t("quality.invalid");
+  }
+}
+watch([format, content], invalidateSource, {flush:"sync"});
+watch([dataset, resourceKey, () => props.testing.view?.context.revision], () => {
+  undo.value = undefined; invalidateSource(); importMode.value = "replace";
+  if (sourceFile.value) sourceFile.value.value = "";
+}, {flush:"sync"});
+watch([format,resourceKey, () => props.testing.view?.context.revision, () => props.testing.current, content], invalidateExport, {flush:"sync"});
+watch(() => [dataset.value, props.testing.invalidCells, props.testing.pendingDatasetColumns], () => { undo.value = undefined; invalidateSource(); invalidateExport(); }, { deep: true, flush: 'sync' });
 
 async function attempt(operation: () => unknown | Promise<unknown>) {
   const key = resourceKey.value, request = ++actionSequence;
   try { await operation(); if (request === actionSequence && key === resourceKey.value) { error.value = ""; errorIsTyped.value = false; } }
-  catch (failure) { if (request === actionSequence && key === resourceKey.value) { error.value = diskErrorMessage(failure, t); errorIsTyped.value = failure instanceof LocalWorkspaceError; } }
+  catch (failure) { if (request === actionSequence && key === resourceKey.value) { error.value = String(failure).includes("version_conflict") ? t("quality.refresh") : diskErrorMessage(failure, t); errorIsTyped.value = failure instanceof LocalWorkspaceError; } }
 }
 function field(key: "name" | "description", value: string) { if (!props.testing.readOnly && dataset.value) dataset.value[key] = value; }
 function applyColumns() {
@@ -115,21 +168,26 @@ function removeRow(index: number) {
 }
 async function readFile(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]; if (!file || props.testing.readOnly) return;
+  props.testing.invalidateImport();
+  (event.target as HTMLInputElement).value = "";
   if (file.size > 10 * 1024 * 1024) throw new Error(t("testing.sourceLimit"));
   const id = dataset.value?.id; const context = props.testing.view?.context;
+  const ticket = importGeneration;
   const bytes = await file.arrayBuffer();
+  if (ticket !== importGeneration) return;
   if (id !== dataset.value?.id || context !== props.testing.view?.context) return;
   content.value = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   format.value = file.name.toLowerCase().endsWith(".csv") ? "csv" : "json";
 }
 async function exportData() {
+  const ticket = ++exportGeneration;
   const exportedFormat = format.value;
   const result = await props.testing.exportDataset(exportedFormat);
-  if (result === null) return;
+  if (result === null || ticket !== exportGeneration || props.testing.dirty) return;
   exported.value = { format: exportedFormat, text: result };
 }
 function download() {
-  if (!exported.value || !dataset.value) return;
+  if (!exported.value || !dataset.value || props.testing.dirty || !props.testing.current) return;
   const url = URL.createObjectURL(new Blob([exported.value.text], { type: exported.value.format === "json" ? "application/json" : "text/csv;charset=utf-8" }));
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${dataset.value.name || 'dataset'}.${exported.value.format}`; anchor.click(); URL.revokeObjectURL(url);
 }
@@ -140,7 +198,7 @@ function download() {
       <h2>{{ dataset.name }}</h2>
       <span class="saved-state" :data-tone="testing.dirty ? 'dirty' : 'saved'">{{ t(testing.dirty ? 'testing.unsaved' : 'testAssets.saved') }}</span>
       <span class="region-count">{{ t('testAssets.rowCount', { rows: dataset.rows.length, columns: dataset.columns.length }) }}</span>
-      <div class="asset-actions"><button class="primary" data-testid="dataset-save" :disabled="testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0 || (!!error && !errorIsTyped)"
+      <div class="asset-actions"><button v-if="undo" data-testid="dataset-undo" :disabled="testing.readOnly || testing.busy || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0" @click="restore">{{ t('quality.undo') }}</button><button class="primary" data-testid="dataset-save" :disabled="!testing.assetDirty || testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0 || (!!error && !errorIsTyped)"
         @click="attempt(() => testing.save())">{{ t('testAssets.saveDataset') }}</button>
         <ActionMenu test-id="dataset-more" :label="t('requestWorkbench.more')" :items="[
           {key:'columns',label:t('testAssets.columns'),disabled:testing.readOnly}, {key:'clear',label:t('testAssets.clear')},
@@ -163,7 +221,7 @@ function download() {
       <div v-if="manageColumns || !dataset.columns.length" class="column-editor"><label>{{ t('testing.columns') }}<textarea :aria-label="t('testing.columns')" v-model="columns" :disabled="testing.readOnly" rows="2" /></label><button :disabled="testing.readOnly" @click="applyColumns">{{ t('testing.applyColumns') }}</button></div>
       <div class="table-scroll"><table><thead><tr><th>{{ t('testAssets.row') }}</th><th v-for="column in dataset.columns" :key="column">{{ column }}<small>{{ t('testAssets.types.' + (columnKinds.get(column) ?? 'missing')) }}</small></th><th>{{ t('testingUi.actions') }}</th></tr></thead><tbody>
         <tr v-for="(row,index) in rows" :key="page * 100 + index" data-testid="dataset-row"><th>{{ page * 100 + index + 1 }}</th><td v-for="column in dataset.columns" :key="column"><div class="typed-cell">
-        <input :aria-label="t('testingUi.cell', {row:page * 100 + index + 1, column})" :value="testing.invalidCells[cellKey(index,column)] ?? cellText(row,column)" :aria-invalid="Object.hasOwn(testing.invalidCells,cellKey(index,column)) || undefined" :placeholder="kindOf(row,column) === 'missing' ? t('testing.missing') : ''" :disabled="testing.readOnly" @change="cell(index,column,($event.target as HTMLInputElement).value)" />
+        <input :aria-label="t('testingUi.cell', {row:page * 100 + index + 1, column})" :value="testing.invalidCells[cellKey(index,column)] ?? cellText(row,column)" :aria-invalid="Object.hasOwn(testing.invalidCells,cellKey(index,column)) || undefined" :placeholder="kindOf(row,column) === 'missing' ? t('testing.missing') : ''" :disabled="testing.readOnly" @input="cell(index,column,($event.target as HTMLInputElement).value)" @change="cell(index,column,($event.target as HTMLInputElement).value)" />
         <select :aria-label="t('testAssets.cellType', {row:page * 100 + index + 1, column})" :title="t('testAssets.types.' + kindOf(row,column))"
           :value="kindOf(row,column)" :disabled="testing.readOnly" @change="changeType(index,column,($event.target as HTMLSelectElement).value as ValueKind)">
           <option v-for="type in kinds" :key="type" :value="type">{{ t('testAssets.types.' + type) }}</option>
@@ -171,15 +229,21 @@ function download() {
       </tbody></table></div>
       <div v-if="pages > 1" class="pagination"><button :aria-label="t('testingUi.previousPage')" :title="t('testingUi.previousPage')" :disabled="page === 0" @click="page--">‹</button><span>{{ page + 1 }} / {{ pages }} · {{ dataset.rows.length }} {{ t('testing.rows') }}</span><button :aria-label="t('testingUi.nextPage')" :title="t('testingUi.nextPage')" data-testid="dataset-page-next" :disabled="page + 1 >= pages" @click="page++">›</button></div>
       <p v-if="!dataset.rows.length" class="hint">{{ t('testing.emptyDraft') }}</p>
-      </div><details class="exchange form-card fold"><summary>{{ t('testing.importExport') }}</summary>
+      </div><details class="exchange form-card fold" @toggle="!($event.target as HTMLDetailsElement).open && cancelImport()"><summary>{{ t('testing.importExport') }}</summary>
         <div class="exchange-controls"><label>{{ t('testingUi.format') }}<select v-model="format"><option>json</option><option>csv</option></select></label>
-        <input :aria-label="t('testingUi.sourceFile')" type="file" accept=".csv,.json" :disabled="testing.readOnly" @change="event => attempt(() => readFile(event))" /></div>
+        <input :aria-label="t('testingUi.sourceFile')" ref="sourceFile" type="file" accept=".csv,.json" :disabled="testing.readOnly" @change="event => loadSource(() => readFile(event))" /></div>
         <textarea v-model="content" :disabled="testing.readOnly" rows="4" data-testid="dataset-import-content" :aria-label="t('testing.importContent')" />
-        <button data-testid="dataset-import-preview" :disabled="testing.readOnly" @click="attempt(() => testing.previewImport(format, content))">{{ t('testing.importPreview') }}</button>
-        <template v-if="testing.importPreview"><p>{{ t('testing.importRows', { count: testing.importPreview.rows.length }) }}</p><div class="table-scroll import-table"><table data-testid="dataset-import-table"><thead><tr><th>#</th><th v-for="column in testing.importPreview.columns" :key="column">{{ column }}</th></tr></thead><tbody><tr v-for="(row,index) in testing.importPreview.rows.slice(0,100)" :key="index"><th>{{ index + 1 }}</th><td v-for="column in testing.importPreview.columns" :key="column"><code v-if="Object.hasOwn(row, column)">{{ JSON.stringify(row[column]) }}</code><span v-else class="hint">{{ t('testing.missing') }}</span></td></tr></tbody></table></div><button data-testid="dataset-import-apply" :disabled="testing.readOnly" @click="testing.applyImport()">{{ t('testing.applyImport') }}</button></template>
+        <button data-testid="dataset-import-preview" :disabled="testing.readOnly" @click="loadSource(() => testing.previewImport(format, content))">{{ t('testing.importPreview') }}</button>
+        <button v-if="content || sourceError || testing.importPreview" data-testid="dataset-import-cancel" @click="cancelImport">{{ t('quality.cancel') }}</button>
+        <p v-if="sourceError" role="alert" class="error">{{ sourceError }}</p>
+        <template v-if="testing.importPreview && projection">
+          <div class="exchange-controls"><select data-testid="dataset-import-mode" :aria-label="t('testing.applyImport')" v-model="importMode">
+            <option value="replace">{{ t('quality.replace') }}</option><option value="append">{{ t('quality.append') }}</option>
+          </select><span>{{ t('quality.changes',projection) }}</span>
+          <span v-if="projection.oversized" class="error" role="alert">{{ t('quality.limit') }}</span></div><div class="table-scroll import-table"><table data-testid="dataset-import-table"><thead><tr><th>#</th><th v-for="column in testing.importPreview.columns" :key="column">{{ column }}</th></tr></thead><tbody><tr v-for="(row,index) in testing.importPreview.rows.slice(0,100)" :key="index"><th>{{ index + 1 }}</th><td v-for="column in testing.importPreview.columns" :key="column"><code v-if="Object.hasOwn(row, column)">{{ JSON.stringify(row[column]) }}</code><span v-else class="hint">{{ t('testing.missing') }}</span></td></tr></tbody></table></div><button data-testid="dataset-import-apply" :disabled="testing.readOnly || projection.oversized || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0" @click="applyImport">{{ t('testing.applyImport') }}</button></template>
         <button :title="t('testing.exportSaved')" :disabled="testing.dirty" @click="attempt(exportData)">{{ t('testing.exportPreview') }}</button>
         <p class="hint">{{ t('testing.csvHint') }}</p>
-        <template v-if="exported"><textarea :aria-label="t('testingUi.exportContent')" :value="exported.text" readonly rows="4" /><button @click="download">{{ t('testing.download') }}</button></template>
+        <template v-if="exported"><p>{{ t('quality.download',{format:exported.format.toUpperCase(),count:dataset.rows.length}) }}</p><textarea :aria-label="t('testingUi.exportContent')" :value="exported.text" readonly rows="4" /><button @click="download">{{ t('testing.download') }}</button></template>
       </details>
     </div>
   </section>

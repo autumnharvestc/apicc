@@ -595,3 +595,15 @@ describe("EnvPanel", () => {
     expect((errors[0] as Error).message).toBe("boom");
   });
 });
+
+it("B1 protects duplicate normalized names and allows correction", async () => {
+  const {wrapper} = await mountEnvPanel();
+  for(let i=0;i<2;i++){
+    await wrapper.get('[data-testid=env-global-var-add]').trigger("click");
+    await wrapper.findAll('[data-testid=env-global-var-key]')[i].setValue(i?" region ":"region");
+  }
+  expect(wrapper.get('[data-testid=env-global-vars-save]').attributes('disabled')).toBeDefined();
+  expect(wrapper.findAll('[data-testid=env-global-var-key][aria-invalid=true]')).toHaveLength(2);
+  await wrapper.findAll('[data-testid=env-global-var-key]')[1].setValue('region2');
+  expect(wrapper.get('[data-testid=env-global-vars-save]').attributes('disabled')).toBeUndefined();
+});
