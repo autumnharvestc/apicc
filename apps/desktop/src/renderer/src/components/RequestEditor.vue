@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { directoryModuleLabel, distinguishDestinations, destinationPath } from "../directoryLabels.js";
 import { formatRequestAddress as requestUrl, parseRequestAddress } from "@apicc/core/request/address";
 import { addressError, applyAddress, splitPath, protocolBaseUrl } from "../lib/requestAddress.js";
 import RequestAddressIssue from "./RequestAddressIssue.vue";
@@ -294,6 +295,7 @@ const freeSaveParents = computed(() => {
     && project.locator.workspaceId === tab.project.workspaceId
     && project.locator.groupId === tab.project.groupId
     && project.locator.projectId === tab.project.projectId) {
+    const modules = project.children.flatMap(c => c.kind === "collection" ? [c.label] : []);
     const defaults = project.children.filter((child) => child.kind === "collection" && child.isDefault);
     const defaultCollection = defaults.length === 1 ? defaults[0] : undefined;
     const target: RequestSaveTarget = { kind: "project-default", expectedCollectionId: defaultCollection?.id ?? null };
@@ -312,10 +314,11 @@ const freeSaveParents = computed(() => {
           visitFolders(node.children ?? [], label);
         }
       };
-      visitFolders(child.children ?? [], child.label);
+      visitFolders(child.children ?? [], directoryModuleLabel(child.label, child === defaultCollection, modules,
+        name => t("projectDirectory.defaultTarget", { name })));
     }
   }
-  return result;
+  return distinguishDestinations(result, item => destinationPath(item.target));
 });
 const freeSaveTarget = computed(() => freeSaveParents.value.find((item) => item.key === freeSaveParentKey.value && !item.disabled));
 const freeSaveAmbiguous = computed(() => freeSaveParents.value.some((item) => item.disabled));
@@ -428,7 +431,9 @@ async function submitFreeSave() {
     if (operation === freeSaveOperation) {
       const message = error instanceof Error ? error.message : String(error);
       const targetMissing = message.includes("REQUEST_SAVE_TARGET_MISSING");
-      const revisionConflict = /project source revision conflict/i.test(message);
+      const revisionConflict = error instanceof LocalWorkspaceError
+        ? error.failure.reason === "revision-conflict"
+        : /project source revision conflict/i.test(message);
       if (tab.source.saveParent !== undefined && (targetMissing || revisionConflict)) freeSaveNeedsReload.value = true;
       saveError.value = targetMissing ? t("projectDirectory.targetMissing")
         : message.includes("directory-name-conflict") ? t("onlineDirectory.errors.name-conflict")

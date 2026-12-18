@@ -43,7 +43,7 @@ import type { ApiAsset, ApiRequest, DebugFieldState } from "@apicc/core";
 import { formatRequestAddress as copyAddress } from "@apicc/core/request/address";
 import { applyDirectoryChange, duplicateAsset, detachedCopy, locateContainer } from "../../shared/directoryChange.js";
 import { OnlineProjectViewSchema as DirectoryViewSchema } from "../../shared/online/execution.js";
-import { directoryFocus, requireCopySource } from "./directoryPreview.js";
+import { checkMoveSources, directoryFocus, requireCopySource } from "./directoryPreview.js";
 import { directoryEntries, type DirectoryBridge } from "./directoryTools.js";
 import type { OnlineTreeNodeDTO, TreeNodeDTO } from "../../shared/tree-dto.js";
 import type { LocalTreeNodeDTO } from "../../shared/tree-dto.js";
@@ -1012,11 +1012,22 @@ const directoryTools = computed<DirectoryBridge | undefined>(() => {
       async apply(change,revision,target,view) {
         if (!onlineDirectory.writable.value || key!==onlineDirectory.key.value || revision!==online.execution.view?.assets.version
           || onlineDirectory.structurePending.value || online.execution.directoryDraftConflict) throw Error("directory-target-changed");
-        if (change.kind==="move" && (online.execution.dirty || Object.entries(online.sessions[context.scope.workspaceId]?.buffers??{}).some(([path,b])=>path.startsWith(context.scope.projectId+"/") && hasOnlineEditorDrafts(b)) || onlineDirectory.tabHasDraft({...context.scope,ownerId:context.ownerId,baseUrl:online.activeBaseUrl??undefined}) || onlineProjectAdapter.hasDrafts({...context.scope,ownerId:context.ownerId,baseUrl:online.activeBaseUrl??undefined}))) throw Error("directory-draft");
-        if (change.kind==="move") {
-          const sources=SyncSourceSchema.array().parse(await apicc.synchronization({scope:JSON.parse(JSON.stringify({kind:"online",context})),operation:"sources"}));
-          if(sources.some(s=>(change.parents??[change.parent]).some(p=>s.moduleId===p.split("/")[0])))throw Error("directory-sync-bound");
-          if(key!==onlineDirectory.key.value || revision!==online.execution.view?.assets.version || !onlineDirectory.writable.value)throw Error("directory-target-changed");
+        if (change.kind === "move") {
+          await checkMoveSources(change.parents ?? [change.parent], async () =>
+            SyncSourceSchema.array().parse(await apicc.synchronization({
+              scope: JSON.parse(JSON.stringify({ kind: "online", context })), operation: "sources",
+            })), () => {
+              if (!onlineDirectory.writable.value || key !== onlineDirectory.key.value || revision !== online.execution.view?.assets.version
+                || onlineDirectory.structurePending.value || online.execution.directoryDraftConflict) throw Error("directory-target-changed");
+              const scope = { ...context.scope, ownerId: context.ownerId, baseUrl: online.activeBaseUrl ?? undefined };
+              const buffers = online.sessions[scope.workspaceId]?.buffers ?? {};
+              const tab = activeOnlineProjectTab.value;
+              if ((tab && containerTabs.dirty(positions.get(tab.tabId)?.owner))
+                || online.execution.dirty || onlineDirectory.tabHasDraft(scope) || onlineProjectAdapter.hasDrafts(scope)
+                || Object.entries(buffers).some(([path, buffer]) => path.startsWith(scope.projectId + "/") && hasOnlineEditorDrafts(buffer))) {
+                throw Error("directory-draft");
+              }
+            });
         }
         if(target) {
           const destination=online.executionContext(target);

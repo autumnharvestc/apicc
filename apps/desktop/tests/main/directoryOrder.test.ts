@@ -1,4 +1,4 @@
-import { directoryFocus, directoryPreview } from "../../src/renderer/src/directoryPreview.js";
+import { directoryFocus, directoryPreview, places, checkMoveSources } from "../../src/renderer/src/directoryPreview.js";
 import { directoryEntries } from "../../src/renderer/src/directoryTools.js";
 import { describe, expect, it } from "vitest";
 import { createProjectSnapshot, createDefaultCollectionId } from "@apicc/core";
@@ -426,4 +426,43 @@ describe("directory selection after a confirmed write", () => {
     expect(directoryFocus(rows, "api", receipt, "outside")).toBe(rows[4]);
     expect(directoryFocus(rows, "api", { ...receipt, parent: "other" }, "second")).toBeUndefined();
   });
+});
+
+it("distinguishes a regular module with the default name, including child targets", async () => {
+  const { project, workspace } = setup();
+  project.collections[2]!.name = "未分类";
+  const mark = (name: string) => name + "（默认）";
+  const saved = onlineSaveTargets(project, "默认", mark).map(row => row.label);
+  expect(saved).toContain("未分类（默认） / 草稿");
+  expect(saved.filter(name => name === "未分类")).toHaveLength(1);
+  for (const root of [localRoot(workspace), await onlineRoot(project)]) {
+    const targets = directoryEntries(root, project.id, mark).filter(e => e.type !== "api");
+    expect(targets.map(e => e.title).sort()).toEqual([...saved].sort());
+  }
+  expect(places(project, mark).map(item => item.label).sort()).toEqual([...saved].sort());
+});
+
+it("rechecks editor drafts after reading online sync sources, including an empty result", async () => {
+  let dirty = false;
+  const read = async () => { dirty = true; return []; };
+  const verify = () => { if (dirty) throw Error("directory-draft"); };
+  await expect(checkMoveSources(["api-module"], read, verify)).rejects.toThrow("directory-draft");
+  await expect(checkMoveSources(["x/nested","y"], async () => [{moduleId: "x"}], () => {})).rejects.toThrow("directory-sync-bound");
+});
+
+it("disambiguates duplicate legacy labels and literal default suffixes without changing targets", () => {
+  const { project } = setup();
+  const mark = (name: string) => name + "（默认）";
+  project.collections[1]!.name = "未分类";
+  for (const name of ["未分类（默认）", "未分类"]) {
+    project.collections[2]!.name = name;
+    const choices = onlineSaveTargets(project, "默认", mark);
+    const targets = places(project, mark);
+    expect(new Set(choices.map(item => item.label)).size).toBe(choices.length);
+    expect(new Set(targets.map(item => item.label)).size).toBe(targets.length);
+    expect(targets.map(item => item.label).sort()).toEqual(choices.map(item => item.label).sort());
+    const before = new Map(targets.map(item => [item.value, item.label]));
+    project.collections.reverse();
+    expect(new Map(places(project, mark).map(item => [item.value, item.label]))).toEqual(before);
+  }
 });

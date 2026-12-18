@@ -1,3 +1,5 @@
+import { directoryModuleLabel, distinguishDestinations } from "./directoryLabels.js";
+import { isDefaultCollectionId } from "@apicc/core/schema";
 import type { ContractProject, ContractFolder, ApiAsset } from "@apicc/core";
 import { locateContainer, duplicateAsset } from "../../shared/directoryChange.js";
 import { missingModuleVariables, subtreeAssets, transferDependencies, type Transfer } from "../../shared/directoryTransfer.js";
@@ -24,16 +26,28 @@ export function directoryFocus<Row extends Pick<DirectoryEntry, "type" | "id" | 
   return rows.find(row => row.type === type && row.id === receipt.ids[0] && row.parent === receipt.parent);
 }
 
-export function places(project: ContractProject) {
+export async function checkMoveSources(
+  parents: readonly string[], read: () => Promise<readonly { moduleId: string }[]>, checkCurrent: () => void,
+) {
+  checkCurrent();
+  const sources = await read();
+  checkCurrent();
+  const modules = new Set(parents.map(p => p.split("/")[0]));
+  if (sources.some(s => modules.has(s.moduleId))) throw Error("directory-sync-bound");
+}
+
+export function places(project: ContractProject, markDefault?: (name: string) => string) {
+  const modules = project.collections.map(c => c.name);
   const locations: { value: string; label: string }[] = [];
   function visit(item: ContractFolder, parent: string, label: string) {
     const value = parent ? parent + "/" + item.id : item.id;
-    const title = label ? label + " / " + item.name : item.name;
+    const title = label ? label + " / " + item.name :
+      directoryModuleLabel(item.name, isDefaultCollectionId(project.id, item.id), modules, markDefault);
     locations.push({ value, label: title });
     item.folders.forEach((f) => visit(f, value, title));
   }
   for (const row of displayCollections(project)) visit(row, "", "");
-  return locations;
+  return distinguishDestinations(locations, item => item.value);
 }
 function lineage(project: ContractProject, path: string) {
   const ids = path.split("/");

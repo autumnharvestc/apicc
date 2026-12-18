@@ -14,6 +14,7 @@
 //    传送门渲染到 body，菜单项用 langOption（data-locale）查询。
 import { describe, expect, it, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createStressRunInvoker } from "../../src/shared/types.js";
+import { LocalWorkspaceError } from "../../src/shared/workspace-refresh.js";
 import { readContainerValue } from "../../src/shared/containerSettings.js";
 import { stressV2Report } from "../helpers/stressV2.js";
 import { Button as AButton } from "ant-design-vue";
@@ -2481,6 +2482,25 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     } finally { dispose(); }
   });
 
+  it("blocks online moves while a container draft is open, before checking remote sources", async () => {
+    const { wrapper, dispose } = await mountOnlineRequestApp();
+    const synchronization = failingApi.synchronization;
+    try {
+      await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("container-manage").trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="container-description"]').setValue("未提交设置");
+      const tools = wrapper.getComponent(SideTree).props("tools")!;
+      const check = vi.fn(async () => { throw Error("unexpected-read"); });
+      failingApi.synchronization = check;
+      await expect(tools.apply({
+        kind: "move", type: "folder", parent: "source", target: "other", ids: ["folder"],
+      }, tools.revision)).rejects.toThrow("directory-draft");
+      expect(check).not.toHaveBeenCalled();
+      expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("未提交设置");
+    } finally { failingApi.synchronization = synchronization; dispose(); }
+  });
+
   it("online settings reject an unadvanced receipt and retain the draft", async () => {
     const { wrapper, online, dispose } = await mountOnlineRequestApp();
     try {
@@ -2548,6 +2568,43 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect((expectBody("free-save-submit").element as HTMLButtonElement).disabled).toBe(false);
       expect(await failingApi.treeGet()).toEqual(original);
     } finally { create.mockRestore(); wrapper.unmount(); }
+  });
+
+  it("requires an explicit reload and target selection after a typed revision conflict on a local copy", async () => {
+    const wrapper = await mountApp(document.body);
+    const create = vi.spyOn(failingApi, "apiCreateFromRequestDraft");
+    let saved: Awaited<ReturnType<ApiccApi["apiCreateFromRequestDraft"]>> | undefined;
+    try {
+      await openLocalDir(wrapper);
+      await clickApiAndWait(wrapper);
+      const original = await failingApi.treeGet();
+      const module = projectByLabel(original, "示例项目").children.find(item => item.kind === "collection");
+      if (module?.kind !== "collection") throw new Error("Expected fixture module");
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-copy").trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="save-free-btn"]').exists()).toBe(true));
+      create.mockRejectedValueOnce(new LocalWorkspaceError({ localWorkspaceFailure: true, reason: "revision-conflict" }));
+      await submitNewApiDraft(wrapper, "Retargeted copy");
+      await vi.waitFor(() => expect(expectBody("free-save-error").text()).toContain("重新读取保存位置"));
+      expect((expectBody("free-save-submit").element as HTMLButtonElement).disabled).toBe(true);
+      expect(await failingApi.treeGet()).toEqual(original);
+      await expectBody("free-save-reload-targets").trigger("click");
+      await vi.waitFor(() => expect(bodyFind("free-save-reload-targets")?.isVisible()).not.toBe(true));
+      expect((expectBody("free-save-name").element as HTMLInputElement).value).toBe("Retargeted copy");
+      expect((expectBody("free-save-submit").element as HTMLButtonElement).disabled).toBe(true);
+      expect(create).toHaveBeenCalledTimes(1);
+      chooseAppSelect(wrapper, "free-save-target", JSON.stringify(module.locator));
+      await flushPromises();
+      await expectBody("free-save-submit").trigger("click");
+      await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+      saved = await create.mock.results[1]?.value;
+      expect(saved?.locator).toMatchObject({ ...module.locator, folderIds: [] });
+      expect(create.mock.calls[1]?.[0].copy).toEqual(create.mock.calls[0]?.[0].copy);
+    } finally {
+      create.mockRestore();
+      wrapper.unmount();
+      if (saved) await failingApi.nodeDelete({ kind: "api", locator: saved.locator });
+    }
   });
 
   it("directory operations preserve source and cancel a copy without writing", async () => {

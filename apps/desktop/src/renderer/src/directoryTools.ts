@@ -1,3 +1,4 @@
+import { directoryModuleLabel, distinguishDestinations } from "./directoryLabels.js";
 import { directoryPreview, places, type DirectoryView } from "./directoryPreview.js";
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { useProjectRefreshHelp } from "./projectRefreshHelp.js";
@@ -41,13 +42,16 @@ export type DirectoryBridge = {
 type Mode = "order" | "copy" | "move";
 type Sort = "manual" | "asc" | "desc";
 type Entry = DirectoryEntry;
-export function directoryEntries(root: TreeNodeDTO | null | undefined, id: string) {
+export function directoryEntries(root: TreeNodeDTO | null | undefined, id: string, markDefault?: (name: string) => string) {
+  const modules = (root?.children ?? []).flatMap(n => n.kind === 'collection' ? [n.label] : []);
   const result: Entry[] = [];
   function walk(node: TreeNodeDTO, parent: string, prefix: string) {
     if (node.kind !== "collection" && node.kind !== "folder" && node.kind !== "api") return;
     const key = node.source === "local" ? node.id : node.id.split("/").at(node.kind === "api" ? -2 : -1)!;
     const path = node.kind === "collection" ? key : parent + "/" + key;
-    const title = prefix ? prefix + " / " + node.label : node.label;
+    const title = node.kind === "collection"
+      ? directoryModuleLabel(node.label, !!node.isDefault, modules, markDefault)
+      : prefix + " / " + node.label;
     result.push({
       key: node.key,
       id: key,
@@ -70,7 +74,8 @@ export function useDirectoryTools(
   writable: () => boolean,
 ) {
   const refreshHelp = useProjectRefreshHelp();
-  const { locale } = useI18n(),
+  const { locale, t } = useI18n(),
+    markDefault = (name: string) => t("projectDirectory.defaultTarget", { name }),
     say = (zh: string, en: string) => (locale.value === "zh-CN" ? zh : en);
   const sort = ref<Sort>("manual"),
     busy = ref(false),
@@ -78,7 +83,7 @@ export function useDirectoryTools(
     name = ref(""),
     target = ref(""),
     includeCases = ref(false);
-  const entries = computed(() => directoryEntries(root(), props.tools?.id ?? ""));
+  const entries = computed(() => directoryEntries(root(), props.tools?.id ?? "", markDefault));
   const rows = computed(() => new Map(entries.value.map((e) => [e.key, e])));
   const chosen = ref<string[]>([]),
     multi = ref(false);
@@ -302,8 +307,8 @@ export function useDirectoryTools(
     const active = state.value;
     if (!active) return [];
     const project = props.tools?.projects?.find((item) => item.id === targetProject.value);
-    if (project) return targetView.value ? places(targetView.value.project) : [];
-    return entries.value
+    if (project) return targetView.value ? places(targetView.value.project, markDefault) : [];
+    return distinguishDestinations(entries.value
       .filter(
         (e) =>
           e.type !== "api" &&
@@ -313,7 +318,7 @@ export function useDirectoryTools(
         value: e.path,
         label: e.title,
         disabled: active.mode === "move" && active.items.some((item) => e.path === item.parent),
-      }));
+      })), item => item.value);
   });
   function open(node: TreeNodeDTO, mode: Mode, destination?: string, before?: string | null, options = false) {
     const e = rows.value.get(node.key);

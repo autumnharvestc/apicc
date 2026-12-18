@@ -1,3 +1,4 @@
+import { directoryModuleLabel, distinguishDestinations, destinationPath } from "./directoryLabels.js";
 import { displayCollections } from "../../shared/directoryOrder.js";
 import { isDefaultCollectionId } from "@apicc/core/schema";
 import type { ContractProject } from "@apicc/core";
@@ -69,6 +70,7 @@ export function onlineApiTitlePath(root: OnlineTreeNodeDTO | null, apiId: string
 
 export function onlineSaveTargets(project: ContractProject | null, defaultName: string, displayDefault: (name: string) => string) {
   const options: Array<{ target: OnlineDirectoryTarget; label: string }> = [];
+  const modules = (project?.collections ?? []).map(c => c.name);
   const defaults = project?.collections.filter(row => isDefaultCollectionId(project.id, row.id)) ?? [];
   if (defaults.length <= 1) options.push({ target: { kind: "project-default", expectedCollectionId: defaults[0]?.id ?? null },
     label: displayDefault(defaults[0]?.name ?? defaultName) });
@@ -82,7 +84,7 @@ export function onlineSaveTargets(project: ContractProject | null, defaultName: 
         visit(folder.folders, label, target.folderIds);
       }
     };
-    visit(collection.folders, collection.name, []);
+    visit(collection.folders, directoryModuleLabel(collection.name, defaults[0]?.id === collection.id, modules, displayDefault), []);
   }
-  return options;
+  return distinguishDestinations(options, item => destinationPath(item.target));
 }
