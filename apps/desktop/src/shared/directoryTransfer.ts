@@ -161,6 +161,19 @@ function inspectDependencies(blocked: Set<string>, from: ContractProject, to: Co
   return { asset, folder, auth, complete, choices };
 }
 
+// Same-project moves can leave request templates without their source module's variables.
+export function missingModuleVariables(project: ContractProject, parent: string, target: string, assets: ApiAsset[], includeCases: boolean) {
+  const origin = project.collections.find(row => row.id === parent.split("/")[0]);
+  const destination = project.collections.find(row => row.id === target.split("/")[0]);
+  if (!origin || !destination || origin === destination) return [];
+  const missing = new Set(Object.keys(origin.variables)
+    .filter(name => !Object.hasOwn(destination.variables, name) && !Object.hasOwn(project.variables, name)));
+  if (!missing.size) return [];
+  const inspector = inspectDependencies(new Set(), project, project, [], new Set());
+  for (const asset of assets) inspector.asset(clone(includeCases ? asset : { ...asset, cases: [] }));
+  return [...inspector.choices.values()].filter(row => row.kind === "variable" && missing.has(row.source)).map(row => row.source);
+}
+
 // Resolve by typed IDs and follow the dependency graph before publishing any new identity.
 // A project-local credential or a file is never transferred as a side effect of an API copy.
 export function transferDependencies(

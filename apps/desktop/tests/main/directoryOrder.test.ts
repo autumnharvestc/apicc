@@ -370,6 +370,27 @@ it("shows inheritance differences while changing copy destination without exposi
   expect(preview.copyImpact(project, uuid(82), destination.id, say)).toBeUndefined();
 });
 
+it("warns about used module variables missing at a new destination without disclosing their values", async () => {
+  const { copyImpact } = await import("../../src/renderer/src/directoryPreview.js");
+  const { project, workspace, orders } = setup();
+  const target = project.collections[2]!, api = orders.apis[0]!, say = (zh: string) => zh;
+  orders.variables = { scopeMark: "source-only", unused: "private" };
+  api.contract.request.path = "/echo/{{scopeMark}}";
+  const entries = directoryEntries(localRoot(workspace), project.id);
+  const entry = entries.find(row => row.id === api.contract.id)!;
+  const original = structuredClone(api);
+  const changes = directoryPreview(project, project, [entry], target.id, undefined, true, false, "Copy", say).changed;
+  expect(changes).toEqual(["变量", "目标模块未定义变量 · scopeMark"]);
+  expect(copyImpact(project, api.contract.id, target.id, say)).toEqual(changes);
+  expect(copyImpact(project, api.contract.id, orders.id, say)).toEqual([]);
+  expect(api).toEqual(original);
+  target.variables = { scopeMark: "target-only" };
+  expect(copyImpact(project, api.contract.id, target.id, say)).toEqual(["变量"]);
+  target.variables = {};
+  project.variables = { scopeMark: "project-value" };
+  expect(copyImpact(project, api.contract.id, target.id, say)).toEqual(["变量"]);
+});
+
 it("warns before copying between different global and environment parameters", async () => {
   const { inheritanceDiff, requireCopySource } = await import("../../src/renderer/src/directoryPreview.js");
   const { project, orders } = setup(),

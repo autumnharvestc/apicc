@@ -1,6 +1,6 @@
 import type { ContractProject, ContractFolder, ApiAsset } from "@apicc/core";
 import { locateContainer, duplicateAsset } from "../../shared/directoryChange.js";
-import { subtreeAssets, transferDependencies, type Transfer } from "../../shared/directoryTransfer.js";
+import { missingModuleVariables, subtreeAssets, transferDependencies, type Transfer } from "../../shared/directoryTransfer.js";
 import { displayCollections } from "../../shared/directoryOrder.js";
 import type { DirectoryEntry } from "./directoryTools.js";
 
@@ -62,7 +62,9 @@ export function directoryPreview(
   ]);
   const assets: ApiAsset[] = [],
     folders: ContractFolder[] = [];
+  const missing = new Set<string>();
   const rows = items.map((item) => {
+    const start = assets.length;
     if (item.type === "folder") {
       const folder = locateContainer(source, item.path);
       folders.push(folder);
@@ -71,6 +73,9 @@ export function directoryPreview(
       const api = draft ?? locateContainer(source, item.parent).apis.find((a) => a.contract.id === item.id);
       if (!api) throw Error("directory-target-changed");
       assets.push(api);
+    }
+    if (source === destination && target) {
+      for (const key of missingModuleVariables(source, item.parent, target, assets.slice(start), !copy || includeCases)) missing.add(key);
     }
     let label = copy ? (items.length === 1 ? name : item.label + say(" - 副本", " - Copy")) : item.label;
     if (copy && items.length > 1) {
@@ -103,7 +108,7 @@ export function directoryPreview(
   );
   return {
     rows,
-    changed: [...new Set(changed)],
+    changed: withMissingVariables(changed, [...missing], say),
     dependencies,
     apis: assets.length,
     cases: !copy || includeCases ? assets.reduce((sum, a) => sum + a.cases.length, 0) : 0,
@@ -112,6 +117,9 @@ export function directoryPreview(
 }
 
 type Say = (zh: string, en: string) => string;
+function withMissingVariables(changes: string[], missing: string[], say: Say) {
+  return missing.length ? [...changes, say("目标模块未定义变量", "Variables missing from the destination module") + " · " + missing.join(", ")] : changes;
+}
 export function requireCopySource(id: string, revision: string, snapshot: DirectoryView) {
   if (snapshot.project.id !== id || snapshot.revision !== revision) throw Error("directory-target-changed");
   return snapshot.project;
@@ -178,5 +186,9 @@ export function copyImpact(project: ContractProject, source: string, target: str
     for (const folder of node.folders) visit(folder, path + "/" + folder.id);
   }
   for (const collection of project.collections) visit(collection, collection.id);
-  return matches.length === 1 ? inheritanceDiff(project, project, matches, target, say) : undefined;
+  if (matches.length !== 1) return;
+  const parent = matches[0]!;
+  const assets = locateContainer(project, parent).apis.filter(asset => asset.contract.id === source);
+  return withMissingVariables(inheritanceDiff(project, project, matches, target, say),
+    missingModuleVariables(project, parent, target, assets, false), say);
 }
