@@ -175,7 +175,7 @@ export function locateOnlineApi(project: ContractProject, path: string) {
 
 type DirectoryMove = Extract<DirectoryChange, { kind: "move" }>;
 
-function movedApiPath(path: string, move: DirectoryMove): string | undefined {
+export function movedApiPath(path: string, move: DirectoryMove): string | undefined {
   const container = (ids: string) => "collections/" + ids.split("/").join("/folders/");
   if (move.parents) {
     for (const [i,parent] of move.parents.entries()) {

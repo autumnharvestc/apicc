@@ -124,7 +124,7 @@ import { useDesignStore } from "./stores/design.js";
 import { useWfListStore } from "./stores/wfList.js";
 import { useWorkflowDesignStore } from "./stores/workflowDesign.js";
 import { createStressStore } from "./stores/stress.js";
-import { createOnlineStore, locateOnlineApi, type OnlineSession } from "./stores/online.js";
+import { createOnlineStore, locateOnlineApi, movedApiPath, type OnlineSession } from "./stores/online.js";
 import { normalizeOnlineBaseUrl, type OnlineWorkspaceAction, type OnlineWorkspaceActionTarget } from "./onlineWorkspaceActions.js";
 import { createAiStore } from "./stores/ai.js";
 import { createPluginsStore } from "./stores/plugins.js";
@@ -1038,6 +1038,15 @@ const directoryTools = computed<DirectoryBridge | undefined>(() => {
         if (key===onlineDirectory.key.value) {
           online.refreshAppliedProjectTree(change.kind === "move" ? change : undefined);
           const rows = directoryEntries(onlineDirectoryRoot.value, project.id);
+          if (change.kind === "move") {
+            const prefix = context.scope.projectId + "/";
+            const paths = new Set(rows.filter(row => row.type === "api").map(row => row.node.id));
+            navigation.active.value.relocateApis(path => {
+              if (!path.startsWith(prefix)) return;
+              const moved = movedApiPath(path.slice(prefix.length), change);
+              return moved && paths.has(prefix + moved) ? prefix + moved : undefined;
+            });
+          }
           const active = change.kind === "move" ? rows.find(row => row.type === "api" && row.node.id === online.editorPath) : undefined;
           const entry = directoryFocus(rows, change.type, result, active?.id);
           if (entry && change.kind!=="order") {

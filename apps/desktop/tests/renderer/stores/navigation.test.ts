@@ -97,3 +97,19 @@ it("restores the reading layer only for the originating history entry and exchan
   expect(h.entries[1]?.debugReading).toMatchObject({id:"record",exchange:2});
   expect(h.entries[2]?.debugReading).toBeUndefined();
 });
+
+it("remaps saved endpoint visits in place after a move, preserving history anchors and forward navigation", () => {
+  const h = trail();
+  const oldPath = "1/collections/a/apis/x/api.yaml";
+  const newPath = "1/collections/a/folders/b/apis/x/api.yaml";
+  h.observe({ view: "api", id: "other", title: "Y" });
+  h.observe({ view: "api", id: oldPath, title: "X" });
+  const visit = h.anchor();
+  h.observe({ view: "test", id: oldPath, title: "Test" });
+  h.index.value = 1;
+  h.relocateApis(path => path === oldPath ? newPath : undefined);
+  h.observe({ view: "api", id: newPath, title: "X" });
+  expect(h.entries.map(p => p.id)).toEqual(["other", newPath, oldPath]);
+  expect(visit()).toBe(1);
+  expect(h.index.value).toBe(1);
+});

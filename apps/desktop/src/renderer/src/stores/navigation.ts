@@ -53,7 +53,18 @@ export function trail(limit = 60) {
     if (entries.length > limit) entries.shift();
     index.value = entries.length - 1;
   }
-  return { entries, index, observe, anchor };
+  // A confirmed directory move changes the address of a visit, not the visit itself.
+  function relocateApis(destination: (path: string) => string | undefined) {
+    entries.forEach((entry, at) => {
+      if (entry.view !== "api" || entry.pane || !entry.id) return;
+      const id = destination(entry.id);
+      if (!id || id === entry.id) return;
+      const updated = { ...entry, id };
+      visits.set(updated, visits.get(entry)!);
+      entries[at] = updated;
+    });
+  }
+  return { entries, index, observe, anchor, relocateApis };
 }
 
 export function useNavigation(owner: ComputedRef<WorkbenchPosition>, here: ComputedRef<Place | null>,
