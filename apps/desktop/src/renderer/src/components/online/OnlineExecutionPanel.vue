@@ -14,6 +14,7 @@ import { onlineSessionErrorKey } from '../../i18n/index.js';
 import { useRecordMessages } from '../../execution/recordMessages.js';
 import { jobRecordFacts, outputEnvironment, shortRecordId } from '../../execution/recordFacts.js';
 import ResponseViewer from "../ResponseViewer.vue";
+import HistoryAssertions from "../HistoryAssertions.vue";
 import { workflowReason } from "../../wf/workflowReport.js";
 import { useReportReading } from "../../stores/reportReading.js";
 import { useWorkbenchPosition } from "../../stores/workbenchPosition.js";
@@ -326,7 +327,10 @@ const recordedEnvironment = computed(() => {
         </section>
         <template v-if="output && output.kind !== 'stress-failure'">
           <section class="report-block">
-            <ResponseViewer v-if="output.kind === 'debug'" :result="output.result" />
+            <template v-if="output.kind === 'debug'">
+              <HistoryAssertions :outcomes="output.result.outcomes" failures-only />
+              <ResponseViewer :result="output.result" />
+            </template>
             <WfResultDrawer :view-scope="position" v-else-if="output.kind === 'workflow'" :project-locator="projectLocator" @locate="emit('locate',$event)" :open="true" :result="output.result" :location="local || receipt?.location.kind === 'local' ? t('onlineExecution.local') : jobFacts?.agentName || receipt?.locationName || t('onlineExecution.agent')" embedded />
             <StressReportView v-else-if="output.kind === 'stress'" :report="output.result" :execution="stressSummary" />
             <template v-else>

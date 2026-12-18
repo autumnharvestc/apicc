@@ -11,6 +11,7 @@ import type { useDebugStore } from "../stores/debug.js";
 import type { useDebugHistoryStore } from "../stores/debugHistory.js";
 import type { useEditorStore } from "../stores/editor.js";
 import ExecutionConsole from "./ExecutionConsole.vue";
+import HistoryAssertions from "./HistoryAssertions.vue";
 
 const props = defineProps<{
   open: boolean;
@@ -497,6 +498,9 @@ async function savePreferences() {
             <a-alert v-if="record.result.identityAvailable === false || record.result.replay.identityAvailable === false" type="warning" :message="t('debugLoop.identityUnavailable')" />
             <a-alert v-if="currentSourceChanged || currentRestore?.sourceChanged" type="warning" :message="t('debugLoop.sourceChanged')" data-testid="debug-history-source-changed" />
             <a-alert v-if="record.result.replay.mode === 'free' && !freeSourceMatchesCurrentProject" type="warning" :message="t('debugLoop.switchToSourceProject')" data-testid="debug-history-switch-project" />
+            <a-alert v-if="record.result.errorName === 'CredentialError' && record.result.error === 'credential-unavailable'"
+              type="error" :message="t('onlineExecution.reasons.credential-unavailable')" />
+            <HistoryAssertions :outcomes="record.result.outcomes" />
             <div class="exchange-select">
               <label>{{ t("debugLoop.exchange") }}</label>
               <a-select :value="selectedExchange?.order" :options="exchanges.map((item) => ({ label: `#${item.order} · ${t('debugLoop.transport.' + item.transportState)}${item.response ? ` · HTTP ${item.response.status}` : ''}`, value: item.order }))" data-testid="debug-history-exchange" @update:value="(value) => selectedExchangeOrder = value as number" />
