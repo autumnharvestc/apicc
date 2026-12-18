@@ -714,11 +714,15 @@ describe("DesignPanel", () => {
     await wrapper.get('[data-testid="snippet-language"]').setValue("powershell");
     expect(wrapper.get('[data-testid="snippet-copy"]').attributes("disabled")).toBeDefined();
     expect(wrapper.get('[data-testid="snippet-diagnostics"]').text()).toContain("请改用 cURL 或 fetch");
+    expect(wrapper.find('[data-testid="snippet-unsupported"]').exists()).toBe(false);
+    expect(wrapper.find(".snippet-help").exists()).toBe(false);
     i18n.global.locale.value = "en";
     await flushPromises();
     expect(wrapper.get('[data-testid="snippet-diagnostics"]').text()).toContain("Use cURL or fetch");
+    expect(wrapper.text()).not.toContain("not available for this protocol");
     await wrapper.get('[data-testid="snippet-language"]').setValue("javascript-fetch");
     expect(wrapper.get('[data-testid="snippet-code"]').text()).toContain("TextEncoder");
+    expect(wrapper.find(".snippet-help").exists()).toBe(true);
     expect(wrapper.get('[data-testid="snippet-copy"]').attributes("disabled")).toBeUndefined();
   });
 

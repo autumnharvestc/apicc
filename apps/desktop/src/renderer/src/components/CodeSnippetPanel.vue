@@ -59,10 +59,10 @@ onBeforeUnmount(() => { if (copiedTimer) clearTimeout(copiedTimer); });
       <option value="powershell">{{ t("design.snippetLanguages.powershell") }}</option>
       <option value="javascript-fetch">{{ t("design.snippetLanguages.javascript") }}</option>
     </select>
-    <p class="snippet-help">{{ t("design.snippetPlaceholderHelp") }}</p>
+    <p v-if="snippet.code" class="snippet-help">{{ t("design.snippetPlaceholderHelp") }}</p>
     <pre v-if="snippet.code" class="snippet-code" data-testid="snippet-code"><code>{{ snippet.code }}</code></pre>
-    <p v-else class="snippet-unsupported" data-testid="snippet-unsupported">{{ t("design.snippetUnsupported") }}</p>
-    <ul v-if="snippet.diagnostics.length" class="snippet-diagnostics" data-testid="snippet-diagnostics">
+    <p v-else-if="api.request.protocol !== 'http'" class="snippet-unsupported" data-testid="snippet-unsupported">{{ t("design.snippetUnsupported") }}</p>
+    <ul v-if="api.request.protocol === 'http' && snippet.diagnostics.length" class="snippet-diagnostics" data-testid="snippet-diagnostics">
       <li v-for="(diagnostic, index) in snippet.diagnostics" :key="`${diagnostic.code}:${diagnostic.path}:${index}`" :class="`diagnostic-${diagnostic.severity}`">
         {{ diagnosticText(diagnostic.code, diagnostic.message) }} <code v-if="diagnostic.path">{{ diagnostic.path }}</code>
       </li>
