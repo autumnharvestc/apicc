@@ -51,7 +51,9 @@ const fieldValue = (value: number | undefined, unit: string) => value === undefi
 const sourceAddress = (source: SyncSource) => source.kind === 'url' ? source.url : source.repositoryUrl;
 const kindLabel = (source: SyncSource) => source.kind === 'url' ? 'URL' : source.kind === 'git-https' ? 'Git HTTPS' : 'Git SSH';
 const moduleName = (id: string) => props.modules?.find(module => module.id === id)?.name ?? id;
-const checkState = computed(() => props.store.checkStatus?.state ?? '');
+const checkState = computed(() => props.store.scope?.kind === 'local'
+  ? (props.store.localCheckId ? 'running' : props.store.localCheckOutcome)
+  : props.store.checkStatus?.state ?? '');
 const stateTone = (state: string) => state === 'succeeded' ? 'is-pass' : state === 'failed' || state === 'lost' ? 'is-fail' : state === 'cancelled' || !state ? 'is-muted' : 'is-info';
 const checkTone = computed(() => stateTone(checkState.value));
 const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.value) : t('sync.notCollected'));
@@ -75,7 +77,7 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
         </div>
         <div class="sync-tile">
           <span class="sync-tile-label">{{ t('sync.checkState') }}</span>
-          <span class="sync-pill" :class="checkTone"><CheckCircleOutlined v-if="checkTone === 'is-pass'" /><WarningOutlined v-else-if="checkTone === 'is-fail'" /><ClockCircleOutlined v-else-if="checkTone === 'is-info'" /> {{ checkLabel }}</span>
+          <span class="sync-pill" data-testid="sync-check-state" :class="checkTone"><CheckCircleOutlined v-if="checkTone === 'is-pass'" /><WarningOutlined v-else-if="checkTone === 'is-fail'" /><ClockCircleOutlined v-else-if="checkTone === 'is-info'" /> {{ checkLabel }}</span>
         </div>
         <div class="sync-tile">
           <span class="sync-tile-label">{{ t('sync.settings') }}</span>

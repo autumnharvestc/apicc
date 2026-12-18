@@ -44,7 +44,11 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       throw error;
     }
   };
-  const clearPreview = () => { previewGeneration++; detailGeneration++; previewCheck = undefined; stop(); store.candidate = null; store.replacementCandidateId = ''; store.decisions = []; store.keepConfirmed = false; store.error = ''; store.busy = false; store.checkStatus = null; store.lookup = null; store.schedule = null; store.preview = null; store.scheduleError = ''; store.scheduleBusy = false; store.fixedDetails = {}; store.detailErrors = {}; store.detailChangeId = ''; };
+  const clearPreview = () => {
+    store.localCheckId = '';
+    store.localCheckOutcome = '';
+    previewGeneration++; detailGeneration++; previewCheck = undefined; stop(); store.candidate = null; store.replacementCandidateId = ''; store.decisions = []; store.keepConfirmed = false; store.error = ''; store.busy = false; store.checkStatus = null; store.lookup = null; store.schedule = null; store.preview = null; store.scheduleError = ''; store.scheduleBusy = false; store.fixedDetails = {}; store.detailErrors = {}; store.detailChangeId = '';
+  };
   const observeLookup = (lookup: SyncCheckLookup) => { store.lookup = lookup; const latest = lookup.sourceId === store.sourceId ? lookup.latestSuccess?.candidateId : null; if (store.candidate && latest) store.replacementCandidateId = latest === store.candidate.candidate.id ? '' : latest; };
   // The editor can accept an intermediate revision after several successful syncs.
   // Only versions in this live, same-source chain can lead to a newer read. Writes
@@ -173,11 +177,19 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       clearPreview(); previewCheck = null; store.schedule = schedule; const preview = previewGeneration; store.busy = true;
       const intentId = crypto.randomUUID(); store.localCheckId = scope.kind === 'local' ? intentId : '';
       try { const result = await request({ scope, operation: 'check', sourceId, expectedSourceRevision: store.selectedSource?.revision ?? '0', expectedAssetVersion: inspectionVersion(), intentId }); if (!previewCurrent(token, preview, scope, sourceId)) return;
-        if (scope.kind === 'local') store.candidate = SyncCandidateViewSchema.parse(result); else { const accepted = SyncCheckAcceptedSchema.parse(result); previewCheck = accepted.checkId; await store.readCheck(accepted.checkId); }
-      } catch (error) { if (previewCurrent(token, preview, scope, sourceId)) store.error = message(error); }
+        if (scope.kind === 'local') {
+          store.candidate = SyncCandidateViewSchema.parse(result);
+          store.localCheckOutcome = 'succeeded';
+        } else { const accepted = SyncCheckAcceptedSchema.parse(result); previewCheck = accepted.checkId; await store.readCheck(accepted.checkId); }
+      } catch (error) {
+        if (!previewCurrent(token, preview, scope, sourceId)) return;
+        store.error = message(error);
+        if (scope.kind === 'local') store.localCheckOutcome = store.error === 'SYNC_CANCELLED' ? 'cancelled' : 'failed';
+      }
       finally { if (previewCurrent(token, preview, scope, sourceId)) { store.busy = false; store.localCheckId = ''; } }
     },
     localCheckId: '',
+    localCheckOutcome: '' as '' | 'succeeded' | 'failed' | 'cancelled',
     async readCheck(checkId = store.checkStatus?.checkId) {
       if (!checkId || store.scope?.kind !== 'online') return; const scope = copy(store.scope), token = generation, preview = previewGeneration, sourceId = store.sourceId;
       try { const status = SyncCheckStatusSchema.parse(await request({ scope, operation: 'checkStatus', checkId })); if (!previewCurrent(token, preview, scope, sourceId)) return; store.checkStatus = status;

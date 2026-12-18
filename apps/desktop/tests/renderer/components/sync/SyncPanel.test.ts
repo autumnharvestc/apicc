@@ -7,6 +7,64 @@ import { withLocalSync } from '../../../main/sync/fixtures.js';
 import { onlineDetailFailure } from '../../../main/sync/detail-error-fixture.js';
 
 describe('readable synchronization panel', () => {
+  it.each([
+    ['zh-CN', '尚未采集', '正在检查', '检查完成，候选已持久保存'],
+    ['en', 'Not collected', 'Checking', 'Check complete; candidate persisted'],
+  ] as const)('reports only real local checks in the %s header and clears the result with its source', async (lang, idle, running, complete) => {
+    const settings = deferred<unknown>();
+    const f = await mountSyncPanel(lang, { transport: input => input.operation === 'settings' ? settings.promise : undefined });
+    const label = () => f.wrapper.get('[data-testid="sync-check-state"]').text();
+    try {
+      f.store.activate(localScope());
+      f.store.selectSource(source.id);
+      const loading = f.store.load();
+      await f.flush();
+      expect(f.store.busy).toBe(true);
+      expect(label()).toBe(idle);
+      settings.reject(new Error('SYNC_HOST_UNAVAILABLE'));
+      await loading;
+      await f.flush();
+      expect(f.store.error).toBe('SYNC_HOST_UNAVAILABLE');
+      expect(label()).toBe(idle);
+      await f.startOldRequest();
+      expect(label()).toBe(running);
+      await f.completeOldRequest();
+      expect(f.visibleCandidate()).toBeTruthy();
+      expect(label()).toBe(complete);
+      f.store.selectSource(id(84));
+      await f.flush();
+      expect(label()).toBe(idle);
+    } finally { await f.completeOldRequest(); f.unmount(); }
+  });
+  it('drops the local cancellation target and ignores completion after switching source or project', async () => {
+    const f = await mountSyncPanel();
+    try {
+      f.store.activate(localScope());
+      await f.store.load();
+      for (const change of [() => f.store.selectSource(id(84)), () => f.store.activate(localScope(id(86)))]) {
+        await f.startOldRequest();
+        expect(f.store.localCheckId).not.toBe('');
+        change();
+        await f.flush();
+        expect(f.store.localCheckId).toBe('');
+        await f.completeOldRequest();
+        expect(f.visibleCandidate()).toBeNull();
+        expect(f.wrapper.get('[data-testid="sync-check-state"]').text()).toBe('尚未采集');
+      }
+    } finally { await f.completeOldRequest(); f.unmount(); }
+  });
+  it.each([['SYNC_CANCELLED','已取消'], ['SYNC_SOURCE_BUSY','检查失败']])('reflects the local check outcome %s', async (code, expected) => {
+    const f = await mountSyncPanel('zh-CN', {transport: input => input.operation === 'check' ? Promise.reject(new Error(code)) : undefined});
+    try {
+      f.store.activate(localScope());
+      await f.store.load();
+      await f.store.check();
+      await f.flush();
+      expect(f.wrapper.get('[data-testid="sync-check-state"]').text()).toBe(expected);
+      expect(f.visibleCandidate()).toBeNull();
+      expect(f.store.localCheckId).toBe('');
+    } finally { f.unmount(); }
+  });
   it('keeps existing tests until a boundary suggestion is selected', async () => {
     const view = candidateView();
     const changeId = '8'.repeat(64);
