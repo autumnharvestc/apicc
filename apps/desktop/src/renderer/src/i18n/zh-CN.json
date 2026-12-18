@@ -2483,6 +2483,7 @@
     "workflowRefreshFailed": "工作流更改已保存，请重新打开目录以刷新。",
     "revisionConflict": "打开草稿后项目内容已变化，请核对请求并重新读取保存位置。",
     "revisionConflictFree": "打开草稿后项目内容已变化，草稿仍保留。请核对当前项目资源后，在新草稿中保存。",
+    "writeFailed": "无法写入工作区。草稿已保留，请检查目录权限和磁盘空间后重试。",
     "reloadTargets": "刷新位置"
   },
   "responseWorkbench": {

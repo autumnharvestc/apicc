@@ -2550,7 +2550,36 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     } finally { wrapper.unmount(); }
   });
 
-  it("keeps the copy name editable and explains a local name conflict without IPC details", async () => {
+  it("distinguishes same-name project destinations within one group in the copy dialog", async () => {
+    const wrapper = await mountApp(document.body);
+    const created: Array<Extract<Awaited<ReturnType<typeof realNodeCreate>>, { kind: "project" }>> = [];
+    try {
+      await openLocalDir(wrapper);
+      const group = (await failingApi.treeGet()).children?.find(item => item.kind === "group");
+      if (group?.kind !== "group") throw new Error("Expected fixture group");
+      for (let i = 0; i < 2; i++) {
+        const project = await realNodeCreate({ kind: "project", parent: group.locator, name: "Same destination" });
+        if (project.kind !== "project") throw new Error("Expected project");
+        created.push(project);
+      }
+      const workspace = wrapper.getComponent(SideTree).props("workspace") as ReturnType<typeof useWorkspaceStore>;
+      await workspace.refresh();
+      await clickApiAndWait(wrapper);
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-copy-to").trigger("click");
+      await vi.waitFor(() => expect(bodyFind("directory-destination")).not.toBeNull());
+      const choices = wrapper.findAllComponents({ name: "ASelect" })
+        .flatMap(select => (select.props("options") ?? []) as { value: string; label: string }[])
+        .filter(item => String(item.label).includes("Same destination"));
+      expect(choices.map(item => item.label).sort()).toEqual([1, 2].map(index => group.label + " / Same destination · " + index));
+      expect(new Set(choices.map(item => item.value)).size).toBe(2);
+    } finally {
+      wrapper.unmount();
+      for (const project of created) await failingApi.nodeDelete({ kind: "project", locator: project.locator });
+    }
+  });
+
+  it("keeps the copy name editable and explains local name and write failures without IPC details", async () => {
     const wrapper = await mountApp(document.body);
     const create = vi.spyOn(failingApi, "apiCreateFromRequestDraft");
     try {
@@ -2564,7 +2593,12 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await submitNewApiDraft(wrapper, "Duplicate");
       await vi.waitFor(() => expect(expectBody("free-save-error").text()).toContain("目标已有同名接口"));
       expect(expectBody("free-save-error").text()).not.toContain("directory-name-conflict");
-      expect((expectBody("free-save-name").element as HTMLInputElement).value).toBe("Duplicate");
+      create.mockRejectedValueOnce(new Error("Error invoking remote method 'api:create-from-request-draft': Error: Workspace write failed; no success was recorded."));
+      await expectBody("free-save-name").setValue("Retry copy");
+      await expectBody("free-save-submit").trigger("click");
+      await vi.waitFor(() => expect(expectBody("free-save-error").text()).toContain("无法写入工作区"));
+      expect(expectBody("free-save-error").text()).not.toContain("api:create-from-request-draft");
+      expect((expectBody("free-save-name").element as HTMLInputElement).value).toBe("Retry copy");
       expect((expectBody("free-save-submit").element as HTMLButtonElement).disabled).toBe(false);
       expect(await failingApi.treeGet()).toEqual(original);
     } finally { create.mockRestore(); wrapper.unmount(); }

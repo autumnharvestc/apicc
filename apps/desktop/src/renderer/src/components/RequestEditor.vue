@@ -437,8 +437,10 @@ async function submitFreeSave() {
       if (tab.source.saveParent !== undefined && (targetMissing || revisionConflict)) freeSaveNeedsReload.value = true;
       saveError.value = targetMissing ? t("projectDirectory.targetMissing")
         : message.includes("directory-name-conflict") ? t("onlineDirectory.errors.name-conflict")
+        : message.endsWith("Workspace write failed; no success was recorded.") ? t("projectDirectory.writeFailed")
         : message.includes("REQUEST_SAVE_DEFAULT_AMBIGUOUS") ? t("projectDirectory.defaultAmbiguous")
-          : revisionConflict ? t(tab.source.saveParent === undefined ? "projectDirectory.revisionConflictFree" : "projectDirectory.revisionConflict") : message;
+        : revisionConflict ? t(tab.source.saveParent === undefined ? "projectDirectory.revisionConflictFree" : "projectDirectory.revisionConflict")
+        : diskErrorMessage(error, t);
     }
   } finally {
     if (operation === freeSaveOperation) freeSaveBusy.value = false;

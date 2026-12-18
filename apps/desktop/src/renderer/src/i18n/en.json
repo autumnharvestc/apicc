@@ -2483,6 +2483,7 @@
     "workflowRefreshFailed": "Workflow change saved. Reopen the directory to refresh it.",
     "revisionConflict": "This project has changed since the draft was opened. Review the request and reload the available save locations.",
     "revisionConflictFree": "This project has changed since the draft was opened. The draft is still available. Verify the current project definitions before saving it from a new draft.",
+    "writeFailed": "Could not write to the workspace. Your draft is safe. Check folder permissions and available disk space, then try again.",
     "reloadTargets": "Refresh locations"
   },
   "responseWorkbench": {

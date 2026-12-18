@@ -45,6 +45,7 @@ import { applyDirectoryChange, duplicateAsset, detachedCopy, locateContainer } f
 import { OnlineProjectViewSchema as DirectoryViewSchema } from "../../shared/online/execution.js";
 import { checkMoveSources, directoryFocus, requireCopySource } from "./directoryPreview.js";
 import { directoryEntries, type DirectoryBridge } from "./directoryTools.js";
+import { distinguishDestinations } from "./directoryLabels.js";
 import type { OnlineTreeNodeDTO, TreeNodeDTO } from "../../shared/tree-dto.js";
 import type { LocalTreeNodeDTO } from "../../shared/tree-dto.js";
 import type { NodeCreatedDTO } from "../../shared/types.js";
@@ -1087,7 +1088,7 @@ const directoryTools = computed<DirectoryBridge | undefined>(() => {
       locations:directoryEntries(item,item.id).filter(row=>row.type!=="api").map(row=>({value:row.path,label:row.title})),
     }]:[]) : []);
   return {
-    id:locator.projectId, scope, revision:workspace.revision, projects,
+    id:locator.projectId, scope, revision:workspace.revision, projects:distinguishDestinations(projects,item=>item.id),
     async inspect(id) {
       const where=id?projects.find(p=>p.id===id)?.locator:locator;
       if(!where)throw Error("directory-target-changed");
