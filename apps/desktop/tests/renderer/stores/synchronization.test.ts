@@ -122,6 +122,114 @@ it.each(['late receipt', 'late receipt after source change', 'intermediate versi
     }
   },
 );
+it.each(['project', 'operation', 'stamp project', 'stamp mode'] as const)(
+  'keeps the preview and choices until the receipt matches the submitted %s', async mismatch => {
+    let corrected = false;
+    const refresh = vi.fn(async () => undefined);
+    const f = fixture(async input => {
+      if (input.operation !== 'apply' && input.operation !== 'operation') return [];
+      const result = receipt(input.intentId);
+      if (!corrected && mismatch === 'project') result.projectId = id(99);
+      if (!corrected && mismatch === 'operation') result.kind = 'rollback';
+      if (corrected || mismatch !== 'stamp mode') {
+        const projectId = !corrected && mismatch === 'stamp project' ? id(99) : result.projectId;
+        result.afterStamp = { ...result.afterStamp, kind: 'online', assetVersion: '7', projectId };
+      }
+      return result;
+    }, refresh);
+    const { store } = f;
+    store.activate(onlineScope);
+    store.selectSource(source.id);
+    store.assetVersion = '6';
+    store.capabilities = ['sync.apply'];
+    const view = candidateView();
+    view.candidate.stamp = { ...view.candidate.stamp, kind: 'online', assetVersion: '6' };
+    store.candidate = view;
+    const choice = { changeId: '1'.repeat(64), decision: 'take-source' } as const;
+    store.decide(choice);
+    await store.apply();
+    const intentId = store.intentId;
+    expect(store.receipt).toBeNull();
+    expect(store.error).toBe('SYNC_RECEIPT_MISMATCH');
+    expect(store.candidate).toEqual(view);
+    expect(store.decisions).toEqual([choice]);
+    expect(refresh).not.toHaveBeenCalled();
+    corrected = true;
+    await store.reconcile();
+    expect(store.receipt?.intentId).toBe(intentId);
+    expect(store.candidate).toBeNull();
+    expect(store.decisions).toEqual([]);
+    expect(store.error).toBe('');
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(f.applications).toHaveLength(1);
+  },
+);
+it.each([localScope(), onlineScope])('checks the original rollback project and operation on recovery in $kind mode', async scope => {
+  let answer: 'lost' | 'apply' | 'other project' | 'correct' = 'lost';
+  const writes: string[] = [];
+  const api = { synchronization: async (input: SynchronizationInput) => {
+    if (input.operation === 'rollback') { writes.push(input.intentId); throw Error('connection lost'); }
+    if (input.operation !== 'operation') return [];
+    if (answer === 'lost') return null;
+    const result = receipt(input.intentId);
+    if (answer !== 'apply') result.kind = 'rollback';
+    if (answer === 'other project') result.projectId = id(99);
+    result.afterStamp.projectId = result.projectId;
+    if (scope.kind === 'online') result.afterStamp = { ...result.afterStamp, kind: 'online', assetVersion: '7' };
+    return result;
+  } };
+  const newWindow = () => {
+    const store = createSynchronizationStore(api, undefined, sessionStorage);
+    store.activate(scope);
+    store.selectSource(source.id);
+    store.assetVersion = '6';
+    return store;
+  };
+  const prior = newWindow();
+  const afterStamp = candidateView().candidate.stamp;
+  await prior.rollback({ id: id(10), sourceId: source.id, projectId: id(1), afterStamp } as Parameters<typeof prior.rollback>[0]);
+  const store = newWindow();
+  expect(store.intentId).toBe(writes[0]);
+  answer = 'apply';
+  await store.reconcile();
+  expect(store.receipt).toBeNull();
+  answer = 'other project';
+  await store.reconcile();
+  expect(store.receipt).toBeNull();
+  answer = 'correct';
+  await store.reconcile();
+  expect(store.receipt?.kind).toBe('rollback');
+  expect(store.receipt?.intentId).toBe(writes[0]);
+  expect(writes).toHaveLength(1);
+  expect(newWindow().intentId).toBe('');
+});
+it('checks scoped history before recovering a legacy online intent without its contract project', async () => {
+  const result = receipt();
+  result.afterStamp = { ...result.afterStamp, kind: 'online', assetVersion: '7' };
+  const digest = { definitionRevision: 'a'.repeat(64), manifestDigest: 'b'.repeat(64) };
+  const content = { digest: 'c'.repeat(64), bytes: 2, contentType: 'application/vnd.apicc.sync-files+json' };
+  const history = {
+    formatVersion: 1, id: result.historyId, sourceId: source.id, projectId: result.projectId, intentId: result.intentId,
+    operationKind: 'apply', actor: result.actor, createdAtMs: result.completedAtMs, beforeStamp: { ...result.afterStamp, assetVersion: '6' },
+    afterStamp: result.afterStamp, upstream: candidateView().candidate.upstream, before: digest, after: digest,
+    rollback: { beforeContent: content, afterContent: content }, integritySha256: '4'.repeat(64),
+  };
+  sessionStorage.setItem('apicc.sync.pending-intents.v1', JSON.stringify([{
+    scope: onlineScope, intentId: result.intentId, sourceId: source.id, identity: JSON.stringify(['apply', id(6), 'f'.repeat(64), []]),
+  }]));
+  let matches = false;
+  const store = createSynchronizationStore({ synchronization: async input => {
+    if (input.operation === 'operation') return matches ? result : { ...result, projectId: id(99), afterStamp: { ...result.afterStamp, projectId: id(99) } };
+    if (input.operation === 'history') return [history];
+    return null;
+  } }, undefined, sessionStorage);
+  store.activate(onlineScope);
+  await store.reconcile();
+  expect(store.receipt).toBeNull();
+  matches = true;
+  await store.reconcile();
+  expect(store.receipt).toEqual(result);
+});
 it('keeps the committed identity if an explicit refresh temporarily cannot find the receipt', async () => {
   let queried = 0;
   const f = fixture(async input => {

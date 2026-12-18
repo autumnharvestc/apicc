@@ -2878,6 +2878,7 @@
       "deadline-exceeded": "Check exceeded its total deadline",
       "runtime-unavailable": "Private server runtime is unavailable or incompatible",
       "runtime-uncertain": "Host outcome is uncertain; no automatic reread",
+      "SYNC_RECEIPT_MISMATCH": "The receipt does not match this operation. Check the original receipt again without resubmitting.",
       "SYNC_OPERATION_UNKNOWN": "Commit outcome is unconfirmed; query the original intent receipt without reapplying",
       "SYNC_OPERATION_PENDING": "The original operation is committing or reconciling",
       "SYNC_SCHEDULE_OUTCOME_UNKNOWN": "Schedule authorization outcome is uncertain; read its current state without replaying",

@@ -2878,6 +2878,7 @@
       "deadline-exceeded": "检查已超过总期限",
       "runtime-unavailable": "服务端私有运行宿主不可用或版本不兼容",
       "runtime-uncertain": "宿主结果不确定，不会自动重读",
+      "SYNC_RECEIPT_MISMATCH": "回执与本次操作不符。请重新查询原操作的回执，勿重复提交。",
       "SYNC_OPERATION_UNKNOWN": "提交结果尚未确认；请查询原意图回执，勿重新应用",
       "SYNC_OPERATION_PENDING": "原操作仍在提交或对账",
       "SYNC_SCHEDULE_OUTCOME_UNKNOWN": "计划授权结果不确定，请读取当前状态，勿自动重放",

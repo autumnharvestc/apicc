@@ -20,15 +20,28 @@ type PreviewOwner = {
   token: number; preview: number; sourceId: string; candidateId: string | null;
   inspection?: { kind: SyncReceipt['kind']; version: string; projectId: string };
 };
-type Intent = { owner?: PreviewOwner; scope: SyncScope; sourceId: string; intentId: string; identity: string; receipt: SyncReceipt | null; pending: boolean };
+type Intent = {
+  owner?: PreviewOwner; scope: SyncScope; sourceId: string; intentId: string; identity: string;
+  kind: SyncReceipt['kind']; projectId?: string; receipt: SyncReceipt | null; pending: boolean;
+};
 export function createSynchronizationStore(api: SynchronizationPort, refresh: () => Promise<void> = async () => undefined, storage: Storage | null = typeof localStorage === 'undefined' ? null : localStorage) {
   let generation = 0, previewGeneration = 0, lookupGeneration = 0, detailGeneration = 0, detailOwner: symbol | undefined, activation: Promise<unknown> = Promise.resolve(), timer: ReturnType<typeof setTimeout> | undefined;
   // Undefined follows latest success only until a preview is selected; null owns pending manual admission.
   let previewCheck: string | null | undefined;
   const intents = new Map<string, Intent>();
   const persistenceKey = 'apicc.sync.pending-intents.v1';
-  try { const pending = JSON.parse(storage?.getItem(persistenceKey) ?? '[]'); if (Array.isArray(pending)) for (const entry of pending.slice(0, 32)) { const scope = entry.scope as SyncScope; if (scope && typeof entry.intentId === 'string' && typeof entry.sourceId === 'string' && typeof entry.identity === 'string') intents.set(key(scope), { ...entry, receipt: null, pending: false }); } } catch { /* Memory ownership remains authoritative for this window. */ }
-  const persist = () => { try { storage?.setItem(persistenceKey, JSON.stringify([...intents.values()].filter(i => !i.receipt).map(({ scope, sourceId, intentId, identity }) => ({ scope, sourceId, intentId, identity })))); } catch { store.persistenceError = 'SYNC_INTENT_STORAGE_UNAVAILABLE'; } };
+  try {
+    const pending = JSON.parse(storage?.getItem(persistenceKey) ?? '[]');
+    if (Array.isArray(pending)) for (const entry of pending.slice(0, 32)) {
+      const scope = entry.scope as SyncScope;
+      const { sourceId, intentId, identity } = entry;
+      if (!scope || typeof intentId !== 'string' || typeof sourceId !== 'string' || typeof identity !== 'string') continue;
+      const kind = entry.kind ?? (identity.startsWith('rollback:') ? 'rollback' : 'apply');
+      const projectId = entry.projectId ?? (scope.kind === 'local' ? scope.locator.projectId : undefined);
+      intents.set(key(scope), { scope, sourceId, intentId, identity, kind, projectId, receipt: null, pending: false });
+    }
+  } catch { /* Memory ownership remains authoritative for this window. */ }
+  const persist = () => { try { storage?.setItem(persistenceKey, JSON.stringify([...intents.values()].filter(i => !i.receipt).map(({ scope, sourceId, intentId, identity, kind, projectId }) => ({ scope, sourceId, intentId, identity, kind, projectId })))); } catch { store.persistenceError = 'SYNC_INTENT_STORAGE_UNAVAILABLE'; } };
   const stop = () => { if (timer) clearTimeout(timer); timer = undefined; };
   const current = (token: number, scope: SyncScope) => token === generation && key(scope) === key(store.scope);
   const previewCurrent = (token: number, preview: number, scope: SyncScope, sourceId: string) => current(token, scope) && preview === previewGeneration && sourceId === store.sourceId;
@@ -81,11 +94,24 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       try { await store.loadHistory(); } catch { /* A committed receipt is independent from history refresh. */ }
     }
   }
+  function acceptReceipt(intent: Intent, result: SyncReceipt) {
+    if (result.intentId !== intent.intentId || result.sourceId !== intent.sourceId || result.kind !== intent.kind
+      || result.projectId !== intent.projectId || result.afterStamp.projectId !== result.projectId
+      || result.afterStamp.kind !== intent.scope.kind
+      || (intent.scope.kind === 'local' && result.projectId !== intent.scope.locator.projectId)) throw Error('SYNC_RECEIPT_MISMATCH');
+    // A later lookup can lag a known commit. Never turn it back into a pending write.
+    if (!intent.receipt) { intent.receipt = result; persist(); }
+  }
   async function lookupReceipt(intent: Intent) {
     try { const result = SyncReceiptSchema.nullable().parse(await api.synchronization({ scope: intent.scope, operation: 'operation', intentId: intent.intentId }));
-      if (result && (result.intentId !== intent.intentId || result.sourceId !== intent.sourceId)) throw Error('SYNC_RECEIPT_MISMATCH');
-      // A later lookup can lag a known commit. Never turn it back into a pending write.
-      if (result && !intent.receipt) { intent.receipt = result; persist(); }
+      if (result && !intent.projectId && intent.scope.kind === 'online') {
+        // Legacy online intents only stored a server identifier, not the contract UUID.
+        const history = SyncHistoryEntrySchema.array().parse(await api.synchronization({ scope: intent.scope, operation: 'history' }));
+        const match = history.find(row => row.id === result.historyId && row.intentId === intent.intentId
+          && row.sourceId === intent.sourceId && row.operationKind === intent.kind);
+        if (match) intent.projectId = match.projectId;
+      }
+      if (result) acceptReceipt(intent, result);
       if (!intent.receipt && ownsPreview(intent)) store.error = 'SYNC_OPERATION_UNKNOWN';
     } catch (error) { if (ownsPreview(intent)) store.error = message(error); }
   }
@@ -99,13 +125,13 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
     const scopeKey = key(input.scope), prior = intents.get(scopeKey);
     if (prior && !prior.receipt) { await reconcile(prior); return; }
     if (prior?.identity === identity && prior.receipt) return;
-    const intent: Intent = { owner: { token: generation, preview: previewGeneration, sourceId: input.sourceId, candidateId: store.candidate?.candidate.id ?? null }, scope: copy(input.scope), sourceId: input.sourceId, intentId: input.intentId, identity, receipt: null, pending: true };
+    const intent: Intent = { owner: { token: generation, preview: previewGeneration, sourceId: input.sourceId, candidateId: store.candidate?.candidate.id ?? null }, scope: copy(input.scope), sourceId: input.sourceId, intentId: input.intentId, identity, kind: input.operation, projectId, receipt: null, pending: true };
     if (intent.owner && input.scope.kind === 'online' && input.expectedAssetVersion === inspectionVersion()
       && (!acknowledged || acknowledged.projectId === projectId)) {
       intent.owner.inspection = { kind: input.operation, version: input.expectedAssetVersion, projectId };
     }
     intents.set(scopeKey, intent); persist(); store.applying = true; store.receipt = null; store.intentId = intent.intentId; store.intentSourceId = intent.sourceId;
-    try { const result = SyncReceiptSchema.parse(await request(input)); if (result.intentId !== input.intentId || result.sourceId !== input.sourceId) throw Error('SYNC_RECEIPT_MISMATCH'); intent.receipt = result; persist(); }
+    try { acceptReceipt(intent, SyncReceiptSchema.parse(await request(input))); }
     catch (error) {
       if (error instanceof Error && /SYNC_REJECTED:[a-zA-Z0-9_-]+/.test(error.message)) {
         if (intents.get(scopeKey) === intent) intents.delete(scopeKey); persist();
