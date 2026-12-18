@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDefaultRegistry } from "@apicc/core";
+import { createDefaultRegistry, CredentialError } from "@apicc/core";
 import { createSession } from "../../src/main/session.js";
 import { previewCollectionLaunch } from "../../src/main/collectionLaunch.js";
 import { runCollection, sendDebug } from "../../src/main/debug.js";
@@ -449,10 +449,15 @@ describe("debug controller", () => {
     expect(workspaceBytes(session.root!)).toBe(diskBefore);
   });
 
-  it("returns a safe terminal result when credential preparation fails after start", async () => {
+  it.each([
+    { error: new Error("synthetic credential setup failure"), reason: "[REDACTED]" },
+    { error: Object.assign(new Error("synthetic credential setup failure"), { code: "CREDENTIAL_MISSING" }), reason: "[REDACTED]" },
+    { error: new CredentialError("CREDENTIAL_MISSING", "synthetic-ref-id"), reason: "credential-unavailable" },
+    { error: new CredentialError("CREDENTIAL_UNAVAILABLE", "synthetic-ref-id"), reason: "credential-unavailable" },
+  ])("returns a safe terminal result when credential preparation fails after start ($reason)", async ({error, reason}) => {
     const { session, locator } = await setup();
     const credentials: DebugCredentialHost = {
-      prepareRunForRequests: async () => { throw new Error("synthetic credential setup failure"); },
+      prepareRunForRequests: async () => { throw error; },
     };
     const controller = createDebugController(session, () => createDefaultRegistry(), credentials);
     const owner = {};
@@ -474,7 +479,10 @@ describe("debug controller", () => {
 
     expect(result?.failureKind).toBe("config");
     expect(result).toBeDefined();
-    expect(JSON.stringify(result)).not.toContain("synthetic-unprepared-secret");
+    expect(result?.error).toBe(reason);
+    expect(result?.exchanges).toHaveLength(0);
+    expect(result?.outcomes).toHaveLength(0);
+    expect(JSON.stringify(result)).not.toMatch(/synthetic-unprepared-secret|synthetic-ref-id|synthetic credential setup failure/);
     if (result) expect(await controller.wait(owner, started.runId)).toBe(result);
   });
 

@@ -109,6 +109,8 @@ describe('response ownership and failures', () => {
     await wrapper.setProps({ result: { ...failed, outcomes: [], error: '凭据不可用' } });
     expect(wrapper.get('[data-testid="response-terminal-error"]').text()).toContain('凭据不可用');
     expect(wrapper.get('[data-testid="response-terminal-error"]').find('button').exists()).toBe(false);
+    await wrapper.setProps({ result: { ...failed, outcomes: [], error: 'credential-unavailable', errorName: 'CredentialError' } });
+    expect(wrapper.get('[data-testid="response-terminal-error"]').text()).toContain('凭据不可用，请检查绑定');
   });
 
   it('links assertion failures to failed assertions while preserving the HTTP response and user case name', async () => {

@@ -1,6 +1,7 @@
 import {
   abortedDebugResult,
   createHttpSession,
+  CredentialError,
   createProjectSnapshot,
   failedDebugResult,
   prepareDebugExecution,
@@ -157,7 +158,17 @@ export function createDebugController(
           resolveCompletion(abortedDebugResult(plan, runId, entry.startedAt, { markers: credentialMarkers, projectionReliable }));
           return;
         }
-        if (preparation.kind === "error") throw preparation.error;
+        if (preparation.kind === "error") {
+          const error = preparation.error;
+          if (error instanceof CredentialError &&
+              (error.code === "CREDENTIAL_MISSING" || error.code === "CREDENTIAL_UNAVAILABLE")) {
+            // Keep the unprepared request and identity redacted. Neither the reference nor the store's text may cross IPC.
+            const failure = failedDebugResult(plan, runId, entry.startedAt, error, { failureKind: "config" });
+            resolveCompletion({ ...failure, errorName: "CredentialError", error: "credential-unavailable" });
+            return;
+          }
+          throw error;
+        }
         const prepared = await prepareDesktopTestData(preparation.value, plan.credentialSelections, root, invocation.environmentId);
         credentialMarkers = prepared.markers;
         projectionReliable = true;
