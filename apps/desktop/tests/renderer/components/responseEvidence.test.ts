@@ -142,6 +142,7 @@ describe('response ownership and failures', () => {
     await wrapper.get('[data-testid="response-tab-assertions"]').trigger('click');
     await flushPromises();
     const rows = wrapper.get('[data-testid="response-assertions"]');
+    expect(rows.text()).toContain('判定');
     expect(rows.text()).toContain('无法判断');
     expect(rows.text()).toContain('script-ok');
     expect(rows.text()).not.toContain('JSON 断言配置无效');

@@ -84,7 +84,9 @@ function formatTimeShort(value: string): string {
 
 function itemName(item: DebugHistorySummary): string {
   if (item.sourceKind === "free" && (!item.apiName || item.apiName === "Free request")) return t("requestTabs.freeName");
-  return item.apiName ?? item.collectionName ?? item.apiId ?? t("debugLoop.unknownApi");
+  const name = item.apiName ?? item.collectionName ?? item.apiId;
+  if (name === "[REDACTED]" && item.sourceKind === "unavailable") return t("debugLoop.unavailableSource");
+  return name ?? t("debugLoop.unknownApi");
 }
 
 const activeSession = computed(() => props.editor.activeKey ? props.editor.sessions[props.editor.activeKey] : undefined);
@@ -500,7 +502,7 @@ async function savePreferences() {
             <a-alert v-if="record.result.replay.mode === 'free' && !freeSourceMatchesCurrentProject" type="warning" :message="t('debugLoop.switchToSourceProject')" data-testid="debug-history-switch-project" />
             <a-alert v-if="record.result.errorName === 'CredentialError' && record.result.error === 'credential-unavailable'"
               type="error" :message="t('onlineExecution.reasons.credential-unavailable')" />
-            <HistoryAssertions :outcomes="record.result.outcomes" />
+            <HistoryAssertions v-if="record.result.outcomes?.length" :outcomes="record.result.outcomes" />
             <div class="exchange-select">
               <label>{{ t("debugLoop.exchange") }}</label>
               <a-select :value="selectedExchange?.order" :options="exchanges.map((item) => ({ label: `#${item.order} · ${t('debugLoop.transport.' + item.transportState)}${item.response ? ` · HTTP ${item.response.status}` : ''}`, value: item.order }))" data-testid="debug-history-exchange" @update:value="(value) => selectedExchangeOrder = value as number" />

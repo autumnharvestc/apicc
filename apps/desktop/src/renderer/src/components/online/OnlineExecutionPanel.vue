@@ -190,7 +190,7 @@ const failureText = computed(() => {
   let detail: string | undefined;
   if (value?.kind === "failure" || value?.kind === "stress-failure") detail = value.error;
   if (value?.kind === "debug") {
-    const first = value.result.outcomes.flatMap(row => recordedAssertions(row, locale.value)).find(a => !a.pass);
+    const first = (value.result.outcomes ?? []).flatMap(row => recordedAssertions(row, locale.value)).find(a => !a.pass);
     // The assertion section below already shows these details with the original verdict.
     if (first && /^(SCHEMA|RESPONSE)_/.test(first.code) && !value.result.error) return "";
     detail = debugFailureText(value.result.error || first?.message || "", locale.value);
@@ -334,8 +334,8 @@ const recordedEnvironment = computed(() => {
         <template v-if="output && output.kind !== 'stress-failure'">
           <section class="report-block">
             <template v-if="output.kind === 'debug'">
-              <HistoryAssertions :outcomes="output.result.outcomes" failures-only />
-              <ResponseViewer :result="output.result" />
+              <HistoryAssertions v-if="output.result.outcomes?.length" :outcomes="output.result.outcomes" failures-only />
+              <ResponseViewer :result="output.result" contract-failures-shown />
             </template>
             <WfResultDrawer :view-scope="position" v-else-if="output.kind === 'workflow'" :project-locator="projectLocator" @locate="emit('locate',$event)" :open="true" :result="output.result" :location="local || receipt?.location.kind === 'local' ? t('onlineExecution.local') : jobFacts?.agentName || receipt?.locationName || t('onlineExecution.agent')" embedded />
             <StressReportView v-else-if="output.kind === 'stress'" :report="output.result" :execution="stressSummary" />

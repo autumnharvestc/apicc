@@ -27,6 +27,7 @@ const props = withDefaults(defineProps<{
   error?: string | null;
   api?: ApiccApi;
   tabState?: RequestTabDebugState | null;
+  contractFailuresShown?: boolean;
   expanded?: boolean;
 }>(), {
   result: null,
@@ -185,6 +186,8 @@ const terminalError = computed(() => {
   const failed = failedOutcome.value && recordedAssertions(failedOutcome.value, locale.value).find(row => !row.pass);
   const assertion = kind === "assertion" ? failed?.message : "";
   const primary = debugResult.value?.error || failedOutcome.value?.error;
+  if (props.contractFailuresShown && failed && /^(SCHEMA|RESPONSE)_/.test(failed.code)
+    && (!primary || primary === "声明式断言配置无效") && (kind === "config" || kind === "assertion")) return "";
   if (failed?.unknown && (!primary || primary === "声明式断言配置无效") && (kind === "config" || kind === "assertion")) {
     return [zh.value ? "无法判断" : "Inconclusive", failed.message].filter(Boolean).join(" · ");
   }
@@ -260,11 +263,11 @@ const headerColumns = [
   { key: "name", dataIndex: "name", title: "" },
   { key: "value", dataIndex: "value", title: "" },
 ];
-const assertionColumns = [
-  { key: "pass", dataIndex: "pass", title: "" },
-  { key: "caseName", dataIndex: "caseName", title: "" },
-  { key: "message", dataIndex: "message", title: "" },
-];
+const assertionColumns = computed(() => [
+  { key: "pass", dataIndex: "pass", title: zh.value ? "判定" : "Verdict" },
+  { key: "caseName", dataIndex: "caseName", title: zh.value ? "用例" : "Case" },
+  { key: "message", dataIndex: "message", title: zh.value ? "说明" : "Details" },
+]);
 
 const currentOwner = computed(() => props.tabState
   ? JSON.stringify([props.tabState.root, props.tabState.tabId, props.tabState.generation]) : "");

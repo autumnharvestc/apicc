@@ -1,7 +1,7 @@
 import type { DebugResult } from "@apicc/core";
 
 // One case may produce many data rows. Neither the first nor last row represents the run.
-export function debugVerdict({ outcomes, run, error, failureKind }: DebugResult) {
+export function debugVerdict({ outcomes = [], run, error, failureKind }: DebugResult) {
   if (failureKind === "aborted") return "aborted";
   if (error || failureKind || run.failed || outcomes.some(row => !row.skipped && !row.passed && row.failureKind !== "aborted")) return "failed";
   if (outcomes.some(row => row.failureKind === "aborted")) return "aborted";

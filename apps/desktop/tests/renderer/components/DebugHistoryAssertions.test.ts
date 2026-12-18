@@ -8,6 +8,7 @@ import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";
 import { useDebugStore } from "../../../src/renderer/src/stores/debug.js";
 import { useDebugHistoryStore } from "../../../src/renderer/src/stores/debugHistory.js";
+import { debugVerdict } from "../../../src/renderer/src/execution/debugVerdict.js";
 import DebugHistory from "../../../src/renderer/src/components/DebugHistory.vue";
 import OnlineExecutionPanel from "../../../src/renderer/src/components/online/OnlineExecutionPanel.vue";
 import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onlineExecution.js";
@@ -64,13 +65,16 @@ it("replaces stale assertion details with a safe credential explanation before a
   const { history, detail, setLocale } = await showHistory();
   const record = recordWithAssertions();
   record.result.outcomes = [];
+  Object.assign(history, { items: [{ historyId: record.historyId, createdAt: "2026-12-18T17:00:00Z", sourceKind: "unavailable",
+    collectionName: "[REDACTED]", mode: "case", total: 0, passed: 0, result: "failed" }] });
   record.result.errorName = "CredentialError";
   record.result.error = "credential-unavailable";
   record.result.failureKind = "config";
   Object.assign(history, { selected: { record, diagnostics: [] } });
   await flushPromises();
   expect(detail()).toContain("凭据不可用，请检查绑定");
-  expect(detail()).not.toMatch(/credential-unavailable|CredentialError|无法判断/);
+  expect(detail()).not.toMatch(/credential-unavailable|CredentialError|无法判断|\[REDACTED\]/);
+  expect(detail()).toContain("来源不可用");
   setLocale("en");
   await flushPromises();
   expect(detail()).toContain("Credential unavailable. Check its binding.");
@@ -95,4 +99,49 @@ it("opens the selected online report with the historical response reasons and cl
   execution.resultSelection = { kind: "local", runId: crypto.randomUUID() };
   await flushPromises();
   expect(panel.text()).not.toContain("无法验证 not");
+});
+
+it("shows an ambiguous response only once in the open report and keeps HTTP mismatches visible", async () => {
+  const execution = createOnlineExecutionStore({ onlineExecution: async () => [] });
+  const runId = crypto.randomUUID();
+  const { result } = recordWithAssertions();
+  const outcome = result.outcomes[0]!;
+  outcome.evidence!.assertions = [outcome.evidence!.assertions![1]!];
+  Object.assign(outcome, { assertions: [{ pass: false, message: "JSON 断言配置无效" }],
+    passed: false, failureKind: "config", error: "声明式断言配置无效" });
+  result.failureKind = "config";
+  execution.resultSelection = { kind: "local", runId };
+  execution.report = { executionId: runId, verdict: "failed", executionFact: "started", output: { kind: "debug", result } };
+  const { i18n } = createI18nInstance();
+  i18n.global.locale.value = "zh-CN";
+  const panel = mount(OnlineExecutionPanel, { props: { execution, reportOnly: true }, global: { plugins: [i18n] } });
+  await panel.get('[data-testid="record-open-report"]').trigger("click");
+  await flushPromises();
+  const report = panel.get('[data-testid="online-execution-report"]');
+  expect(report.text().match(/无法唯一确定响应状态/g)).toHaveLength(1);
+  expect(report.text()).toContain("无法判断");
+  expect(report.text()).not.toContain("配置无效");
+});
+
+it.each([0, 1])("keeps records without outcomes readable when the summary has %d failures", async failed => {
+  const { history, detail } = await showHistory();
+  const record = recordWithAssertions();
+  const result = record.result;
+  Reflect.deleteProperty(result, "outcomes");
+  result.run.failed = failed;
+  result.run.passed = 1 - failed;
+  Object.assign(history, { selected: { record, diagnostics: [] } });
+  expect(debugVerdict(result)).toBe(failed ? "failed" : "incomplete");
+  await flushPromises();
+  expect(detail()).not.toContain("无法判断");
+
+  const execution = createOnlineExecutionStore({ onlineExecution: async () => [] });
+  const runId = crypto.randomUUID();
+  execution.resultSelection = { kind: "local", runId };
+  execution.report = { executionId: runId, verdict: failed ? "failed" : "passed", executionFact: "started", output: { kind: "debug", result } };
+  const { i18n } = createI18nInstance();
+  const panel = mount(OnlineExecutionPanel, { props: { execution, reportOnly: true }, global: { plugins: [i18n] } });
+  await panel.get('[data-testid="record-open-report"]').trigger("click");
+  await flushPromises();
+  expect(panel.get('[data-testid="online-execution-report"]').find('[data-testid="history-assertions"]').exists()).toBe(false);
 });
