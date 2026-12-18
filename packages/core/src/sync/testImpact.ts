@@ -7,7 +7,7 @@ import { hasUnsafeNumber, numericBounds, parameterDefinition, parameterGroups, r
 import { hash } from "./files.js";
 import type { SyncTestImpact } from "./types.js";
 
-type Location = { group: typeof parameterGroups[number]; id: string } | { group: "body"; path: string[] };
+type Location = { group: typeof parameterGroups[number]; id: string } | { group: "body"; path: (string | null)[] };
 type Field = {
   path: string;
   schema: SchemaNode;
@@ -37,11 +37,11 @@ function fields(asset: ApiAsset, project: ContractProject) {
     if ("variants" in schema) rules.variants = schema.variants;
     const key = JSON.stringify([path, location && location.group !== "body" ? location.id : ""]);
     out.set(key, { path, schema, rules, ...(location ? { location } : {}), ...(response ? { response } : {}) });
-    const child = (key: string) => location?.group === "body" ? { group: "body" as const, path: [...location.path,key] } : location;
+    const child = (key: string | null) => location?.group === "body" ? { group: "body" as const, path: [...location.path,key] } : location;
     if (schema.kind === "object") for (const [key,node] of Object.entries(schema.properties)) {
       visit(node, path + "." + key, schema.required.includes(key), child(key), response, trail, depth + 1);
     }
-    if (schema.kind === "array") visit(schema.items, path + "[0]", false, child("0"), response, trail, depth + 1);
+    if (schema.kind === "array") visit(schema.items, path + "[*]", false, child(null), response, trail, depth + 1);
   };
   const request = asset.contract.request;
   if (request.protocol === "http" && request.body.kind === "json" && request.body.schema) {
@@ -63,6 +63,31 @@ function fields(asset: ApiAsset, project: ContractProject) {
   return out;
 }
 
+// Array schemas describe all elements. Expand against the selected case only after
+// detecting a constraint change, so empty arrays never imply a missing first item.
+function* concreteFields(template: Field, request: HttpRequest): Generator<[Field, JsonValue | undefined]> {
+  const loc = template.location;
+  if (loc?.group !== "body" || !loc.path.includes(null)) { yield [template, bindingInput(request, template)]; return; }
+  if (request.body.kind !== "json") return;
+  let root: JsonValue;
+  try { root = JSON.parse(request.body.content); } catch { return; }
+  const keys = loc.path;
+  let visited = 0;
+  function* walk(value: JsonValue | undefined, path: string, parts: string[]): Generator<[Field, JsonValue | undefined]> {
+    if (++visited > 131072) throw Error("SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED");
+    const key = keys[parts.length];
+    if (key === undefined) {
+      yield [{ ...template, path, location: { group: "body", path: parts } }, value];
+    } else if (key === null) {
+      if (!Array.isArray(value)) return;
+      for (const [index, item] of value.entries()) yield* walk(item, path + "[" + index + "]", [...parts, String(index)]);
+    } else if (value && typeof value === "object" && !Array.isArray(value)) {
+      yield* walk(Object.hasOwn(value, key) ? value[key] : undefined, path + "." + key, [...parts, key]);
+    }
+  }
+  yield* walk(root, "body", []);
+}
+
 function bindingInput(request: HttpRequest, field: Field, replacement?: number): JsonValue | undefined {
   const loc = field.location;
   if (!loc) return undefined;
@@ -73,7 +98,7 @@ function bindingInput(request: HttpRequest, field: Field, replacement?: number):
       if (replacement !== undefined && hasUnsafeNumber(root)) return undefined;
       let value = root;
       for (const [index, key] of loc.path.entries()) {
-        if (!value || typeof value !== "object" || !Object.hasOwn(value,key)) return undefined;
+        if (key === null || !value || typeof value !== "object" || !Object.hasOwn(value,key)) return undefined;
         const record = value as Record<string,JsonValue>;
         if (replacement !== undefined && index === loc.path.length - 1) record[key] = replacement;
         value = record[key]!;
@@ -118,7 +143,7 @@ function usesAssertion(test: ApiTestCase, field: Field) {
     }
     if (a.target !== "bodyJson") return false;
     const selector = field.path.slice((field.response?.status + " " + field.response?.media).length);
-    return !a.path || a.path === "$" || a.path === "$" + selector;
+    return !a.path || a.path === "$" || a.path.replace(/\[\d+\]/g, "[*]") === "$" + selector;
   });
 }
 
@@ -127,6 +152,7 @@ function usesAssertion(test: ApiTestCase, field: Field) {
 export function reviewContractTests(local: ContractProject, applied: ContractProject,
     before: ApiAsset[], after: ApiAsset[]): Review {
   const impacts: SyncTestImpact[] = [];
+  let retained = 0;
   const additions: Review["additions"] = new Map();
   for (const api of before) {
     if (!api.cases.length) continue;
@@ -139,41 +165,45 @@ export function reviewContractTests(local: ContractProject, applied: ContractPro
     }));
     for (const key of new Set([...old.keys(),...next.keys()])) {
       const a = old.get(key), b = next.get(key);
-      const field = b ?? a!;
+      const template = b ?? a!;
       const changed = [...new Set([...Object.keys(a?.rules ?? {}),...Object.keys(b?.rules ?? {})])]
         .filter(k => JSON.stringify(a?.rules[k]) !== JSON.stringify(b?.rules[k]));
       if (!changed.length) continue;
       for (const test of api.cases) {
         const request = test.requestOverride ?? api.contract.request;
-        if (request.protocol !== "http" || field.response && !usesAssertion(test, field)) continue;
-        const input = bindingInput(request, field);
-        if (!field.response && input === undefined && !a?.rules.required && !b?.rules.required) continue;
-        const current = field.response ? "assertion" : classify(a, input, local);
-        const state = field.response ? (b ? "assertion" : "removed") : classify(b, input, applied);
-        const impact: SyncTestImpact = { apiId: api.contract.id, apiName: api.contract.metadata.name, caseId: test.id,
-          name: test.name, field: field.path, keys: changed, current, next: state };
-        if (impacts.length >= 4096) throw Error("SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED");
-        impacts.push(impact);
-        if (!owner || !a || !b || !["above","below","lower","upper"].includes(current) || current === state
-          || field.path.split(".").some(isCredentialFieldName) || b.schema.kind !== "scalar" || typeof input !== "number"
-          || test.dataDriver || Object.keys(test.parameters).length || request.path !== owner.contract.request.path
-          || owner.contract.request.protocol !== "http" || request.method !== owner.contract.request.method) continue;
-        const { minimum,maximum,step } = numericBounds(b.schema);
-        const suggestion = current === "above" || current === "upper" ?
-          maximum === undefined ? undefined : maximum + (current === "above" ? step : 0) :
-          minimum === undefined ? undefined : minimum - (current === "below" ? step : 0);
-        if (suggestion === undefined || hasUnsafeNumber(input) || hasUnsafeNumber(suggestion) || classify(b,suggestion,applied) !== current) continue;
-        const candidate = structuredClone(request);
-        if (bindingInput(candidate, field, suggestion) === undefined) continue;
-        const identity = requestInputKey(candidate);
-        if (seen.has(identity)) continue;
-        seen.add(identity);
-        const changeId = hash(["test-suggestion", api.contract.id, key, test.id, b.rules, identity]);
-        const id = [changeId.slice(0,8), changeId.slice(8,12), "4" + changeId.slice(13,16), "8" + changeId.slice(17,20), changeId.slice(20,32)].join("-");
-        impact.suggestion = suggestion;
-        impact.changeId = changeId;
-        additions.set(changeId, { owner, test: { id, scope: "base", name: field.path + " · " + suggestion,
-          requestOverride: candidate, parameters: {}, tags: ["OpenAPI", "sync"], preOperations: [], postOperations: [], assertions: [], extractors: [] } });
+        if (request.protocol !== "http" || template.response && !usesAssertion(test, template)) continue;
+        for (const [field, input] of concreteFields(template, request)) {
+          if (!field.response && input === undefined && !a?.rules.required && !b?.rules.required) continue;
+          const current = field.response ? "assertion" : classify(a, input, local);
+          const state = field.response ? (b ? "assertion" : "removed") : classify(b, input, applied);
+          const impact: SyncTestImpact = { apiId: api.contract.id, apiName: api.contract.metadata.name, caseId: test.id,
+            name: test.name, field: field.path, keys: changed, current, next: state };
+          if (impacts.length >= 4096) throw Error("SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED");
+          impacts.push(impact);
+          if (!owner || !a || !b || !["above","below","lower","upper"].includes(current) || current === state
+            || field.path.replace(/\[\d+\]/g,"").split(".").some(isCredentialFieldName) || b.schema.kind !== "scalar" || typeof input !== "number"
+            || test.dataDriver || Object.keys(test.parameters).length || request.path !== owner.contract.request.path
+            || owner.contract.request.protocol !== "http" || request.method !== owner.contract.request.method) continue;
+          const { minimum,maximum,step } = numericBounds(b.schema);
+          const suggestion = current === "above" || current === "upper" ?
+            maximum === undefined ? undefined : maximum + (current === "above" ? step : 0) :
+            minimum === undefined ? undefined : minimum - (current === "below" ? step : 0);
+          if (suggestion === undefined || hasUnsafeNumber(input) || hasUnsafeNumber(suggestion) || classify(b,suggestion,applied) !== current) continue;
+          const candidate = structuredClone(request);
+          if (bindingInput(candidate, field, suggestion) === undefined) continue;
+          const identity = requestInputKey(candidate);
+          if (seen.has(identity)) continue;
+          // A single large array can produce many fully independent request copies.
+          retained += JSON.stringify(candidate).length;
+          if (retained > 8 * 1024 * 1024) throw Error("SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED");
+          seen.add(identity);
+          const changeId = hash(["test-suggestion", api.contract.id, key, test.id, b.rules, identity]);
+          const id = [changeId.slice(0,8), changeId.slice(8,12), "4" + changeId.slice(13,16), "8" + changeId.slice(17,20), changeId.slice(20,32)].join("-");
+          impact.suggestion = suggestion;
+          impact.changeId = changeId;
+          additions.set(changeId, { owner, test: { id, scope: "base", name: field.path + " · " + suggestion,
+            requestOverride: candidate, parameters: {}, tags: ["OpenAPI", "sync"], preOperations: [], postOperations: [], assertions: [], extractors: [] } });
+        }
       }
     }
   }

@@ -102,6 +102,16 @@ it("rejects template-bearing seeds and reports sizes outside the bounded generat
   const oversized = core.planContractTests(orderAsset({ type: "string", maxLength: 8200 }));
   expect(oversized.issues.join()).toContain("limit");
 });
+it("mutates each nested array position without changing its siblings or losing limits", () => {
+  const plan = core.planContractTests(orderAsset({ type:"array", example:[[{quantity:10}], [{quantity:11},{quantity:12}]],
+    items:{type:"array",items:{type:"object",properties:{quantity:{type:"integer",minimum:1,maximum:100}}}} }));
+  const row = plan.rows.find(item => item.field === "body[1][1].quantity" && item.rule === "above");
+  expect(row?.valid).toBe(false);
+  expect(row?.request.body).toMatchObject({ content:'[[{"quantity":10}],[{"quantity":11},{"quantity":101}]]' });
+  const large = core.planContractTests(orderAsset({type:"array",example:Array.from({length:96},(_,i)=>i),items:{type:"integer"}}));
+  expect(large.rows.length).toBeLessThanOrEqual(128);
+  expect(large.issues.join()).toContain("limit");
+});
 it("checks constraints before emitting negative samples and diagnoses impossible seeds", () => {
   expect(core.planContractTests).toBeTypeOf("function");
   const schema = { type: "object", properties: {

@@ -55,6 +55,35 @@ describe("complete fixed candidate decisions", () => {
     expect(saved.at(-1)).toMatchObject({ requestOverride: { body: { content: '{"quantity":51}' } }, preOperations: [], assertions: [] });
     await expect(resolveSyncCandidate({ candidate, decisions: { ...decisions, entries: [...decide(candidate, "keep-current").entries, { changeId, decision: "take-source" }] }, planInput })).rejects.toThrow(/SYNC/);
   });
+  it("tracks actual nested array indexes and adopts only the chosen correction", async () => {
+    const f = await threeWayFixture();
+    for (const project of [f.baseProject, f.localProject, f.remoteProject]) {
+      const request = project.collections[0]!.apis[0]!.contract.request;
+      if (request.protocol !== "http") throw Error("HTTP required");
+      request.method = "POST";
+      request.body = { kind:"json", content:"", schema: { kind:"array", items:{kind:"array",items:{
+        kind:"object", required:["quantity"], additionalProperties:true, properties: {
+          quantity: { kind:"scalar", type:"integer", minimum:1, maximum: project === f.remoteProject ? 50 : 100 },
+        },
+      }}}};
+    }
+    const api = f.localProject.collections[0]!.apis[0]!;
+    api.cases = [[], [[], [{quantity:100},{quantity:101}]]].map((data,index) => ApiTestCaseSchema.parse({
+      id: randomUUID(), name: "nested " + index, requestOverride: {...api.contract.request, body: {kind:"json", content:JSON.stringify(data)}},
+    }));
+    const planInput = f.planInput();
+    const candidate = await buildSyncCandidate(planInput);
+    expect(candidate.testImpacts).toMatchObject([
+      {name:"nested 1", field:"body[1][0].quantity", current:"upper", next:"invalid", suggestion:50},
+      {name:"nested 1", field:"body[1][1].quantity", current:"above", next:"invalid", suggestion:51},
+    ]);
+    const decisions = decide(candidate, "take-source");
+    decisions.entries.push({changeId:candidate.testImpacts![1]!.changeId!,decision:"take-source"});
+    const plan = await resolveSyncCandidate({candidate,decisions,planInput});
+    const saved = (await applyResolved(planInput,plan)).collections[0]!.apis[0]!.cases;
+    expect(saved.slice(0,2)).toEqual(api.cases);
+    expect(saved.at(-1)).toMatchObject({requestOverride:{body:{content:'[[],[{"quantity":100},{"quantity":51}]]'}}});
+  });
   it("locates response assertions through referenced model changes", async () => {
     const f = await threeWayFixture();
     const api = f.localProject.collections[0]!.apis[0]!;

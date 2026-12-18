@@ -304,7 +304,12 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
         if (Object.hasOwn(value, k)) visit(root, child, value[k]!, [...path, k], field + "." + k, node.required.includes(k));
       }
     }
-    if (node.kind === "array" && Array.isArray(value) && value.length) visit(root, node.items, value[0]!, [...path, 0], field + "[0]", false);
+    if (node.kind === "array" && Array.isArray(value)) {
+      for (const [index, item] of value.entries()) {
+        if (index >= 64 || rows.length >= limit || visitedFields >= 128) { note(field, "limit"); break; }
+        visit(root, node.items, item, [...path, index], field + "[" + index + "]", false);
+      }
+    }
     const origin = schema.kind === "modelRef" ? context.getModel(schema.modelId)?.name ?? field : field;
     const examples = schema.parameterExamples ?? (!path.length && !root.group && request.protocol === "http" && request.body.kind === "json" ? request.body.mediaExamples : undefined);
     const entries: Sample[] = [
