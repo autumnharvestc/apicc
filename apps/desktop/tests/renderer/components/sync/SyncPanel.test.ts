@@ -11,12 +11,19 @@ describe('readable synchronization panel', () => {
     const view = candidateView();
     const changeId = '8'.repeat(64);
     Object.assign(view.candidate, { testImpacts: [{ apiId: id(20), apiName: 'Order', caseId: id(21), name: 'Over 101',
-      current: 'above', next: 'invalid', field: 'body.quantity', keys: ['maximum'], suggestion: 51, changeId }] });
+      current: 'above', next: 'invalid', field: 'body.lines[1].quantity', keys: ['maximum'], suggestion: 51, changeId },
+      { apiId: id(20), apiName: 'Order', caseId: id(22), name: 'Reply', current: 'assertion', next: 'assertion',
+        field: '200 application/json.body[*].label', keys: ['minLength', 'pattern'] }] });
     const f = await mountSyncPanel('zh-CN', { transport: input => input.operation === 'candidate' ? Promise.resolve(view) : undefined });
     try {
       f.store.activate(localScope()); await f.store.load(); await f.flush();
       f.store.candidate = view; await f.flush();
       expect(f.wrapper.text()).toContain('Over 101');
+      const impacts = f.wrapper.findAll('.sync-test-impacts li');
+      expect(impacts[0]!.text()).toContain('正文.lines[1].quantity · 上界');
+      expect(impacts[0]!.get('[title]').attributes('title')).toBe('body.lines[1].quantity · maximum');
+      expect(impacts[1]!.text()).toContain('200 application/json.body[*].label · 最短字符数、正则模式');
+      expect(impacts[1]!.get('[title]').attributes('title')).toBe('200 application/json.body[*].label · minLength, pattern');
       expect(f.wrapper.text()).toContain('51');
       expect(f.store.decisions).toHaveLength(0);
       await f.wrapper.get('[data-testid="sync-suggest-case"]').setValue(true);

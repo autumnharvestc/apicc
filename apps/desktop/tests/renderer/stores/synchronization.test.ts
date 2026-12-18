@@ -10,6 +10,57 @@ function fixture(action: (input: SynchronizationInput) => Promise<unknown>, refr
   store.activate(localScope()); store.selectSource(source.id); return { store, applications };
 }
 const wrappedReadError = (code: string, channel = 'synchronization:handle') => `Error invoking remote method '${channel}': Error: ${code}`;
+it.each(['apply', 'rollback', 'other source', 'other project', 'newer view', 'unaccepted candidate', 'wrong contract', 'unknown result'] as const)(
+  'uses only an acknowledged same-source version for the next online inspection (%s)', async mode => {
+    const pending = deferred<void>(), entered = deferred<void>();
+    const reads: string[] = [];
+    const f = fixture(async input => {
+      if (input.operation === 'apply' || input.operation === 'rollback') {
+        entered.resolve();
+        await pending.promise;
+        if (mode === 'unknown result') throw Error('SYNC_OPERATION_UNKNOWN');
+        const result = receipt(input.intentId);
+        result.kind = input.operation;
+        if (mode === 'wrong contract') result.projectId = id(99);
+        result.afterStamp = { ...result.afterStamp, kind: 'online', projectId: result.projectId, assetVersion: '7' };
+        return result;
+      }
+      if (input.operation === 'check') { reads.push(input.expectedAssetVersion); throw Error('SYNC_BUSY'); }
+      if (input.operation === 'operation') return null;
+      return [];
+    });
+    const { store } = f;
+    store.activate(onlineScope);
+    store.selectSource(source.id);
+    store.assetVersion = '6';
+    store.capabilities = ['sync.apply'];
+    await store.check();
+    const view = candidateView();
+    view.candidate.stamp = { ...view.candidate.stamp, kind: 'online', assetVersion: mode === 'unaccepted candidate' ? '5' : '6' };
+    store.candidate = view;
+    store.decide({ changeId: '1'.repeat(64), decision: 'take-source' });
+    const submitting = mode === 'rollback'
+      ? store.rollback({ id: id(10), sourceId: source.id, projectId: id(1), afterStamp: view.candidate.stamp } as Parameters<typeof store.rollback>[0])
+      : store.apply();
+    await entered.promise;
+    if (mode === 'other source') store.selectSource(id(40));
+    if (mode === 'other project') {
+      if (onlineScope.kind !== 'online') throw Error('Expected online scope');
+      store.activate({ ...onlineScope, context: { ...onlineScope.context, scope: { ...onlineScope.context.scope, projectId: '42' } } });
+      store.selectSource(source.id);
+    }
+    if (mode === 'newer view') store.assetVersion = '8';
+    pending.resolve();
+    await submitting;
+    await store.check();
+    const accepted = mode === 'newer view' ? '8' : '6';
+    expect(store.assetVersion).toBe(accepted);
+    expect(reads).toEqual(['6', mode === 'apply' || mode === 'rollback' ? '7' : accepted]);
+    store.selectSource(id(41));
+    await store.check();
+    expect(reads.at(-1)).toBe(accepted);
+  },
+);
 function onlineCheckFixture() {
   let phase: 'running' | 'succeeded' | 'failed' = 'running', started = false, rejectStart = false;
   let lookupFailure = false, statusReads = 0, resultCandidateId = id(82), currentCheckId = id(81), checkCreatedAtMs = 1793956009510;

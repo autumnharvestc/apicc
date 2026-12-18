@@ -7,6 +7,22 @@ import { readableReason, shortIdentity } from './presentation.js';
 const props = defineProps<{ view: SyncCandidateView; decisions: SyncDecisions['entries']; search?: string; details?: Record<string, SyncFixedDetail>; detailChangeId?: string; detailBusy?: string[]; detailErrors?: Record<string, string> }>();
 const emit = defineEmits<{ decide: [entry: SyncDecisions['entries'][number]]; reader: [changeId: string]; detail: [changeId: string, side: SyncFixedDetailRequest['side']] }>();
 const { t, te, locale } = useI18n();
+const testFieldNames: Record<string, [string, string]> = {
+  body: ["正文", "Body"], pathParams: ["路径", "Path"], query: ["查询", "Query"],
+  headers: ["请求头", "Header"], cookies: ["Cookie", "Cookie"],
+  minimum: ["下界", "Lower bound"], maximum: ["上界", "Upper bound"], multipleOf: ["倍数", "Multiple"],
+  exclusiveMinimum: ["开区间下界", "Exclusive minimum"], exclusiveMaximum: ["开区间上界", "Exclusive maximum"],
+  minLength: ["最短字符数", "Minimum length"], maxLength: ["最长字符数", "Maximum length"], pattern: ["正则模式", "Pattern"],
+  minItems: ["最少元素数", "Minimum items"], maxItems: ["最多元素数", "Maximum items"], uniqueItems: ["元素唯一性", "Unique items"],
+  required: ["必填", "Required"], nullable: ["允许空值", "Nullable"], enum: ["枚举", "Enum"], type: ["类型", "Type"],
+  kind: ["结构", "Schema kind"], variants: ["候选结构", "Variants"], unsupported: ["不支持的约束", "Unsupported constraint"],
+  additionalProperties: ["允许额外属性", "Allow additional properties"],
+};
+function testFieldLabel(field: string, keys: string[]) {
+  const label = (key: string) => testFieldNames[key]?.[locale.value === "en" ? 1 : 0] ?? key;
+  const path = field.replace(/^(?:body|pathParams|query|headers|cookies)(?=\.|\[|$)/, label);
+  return path + " · " + keys.map(label).join(locale.value === "en" ? ", " : "、");
+}
 const testState = (state: string) => {
   const labels: Record<string, [string,string]> = {
     lower: ["下界", "Lower bound"], upper: ["上界","Upper bound"], above: ["紧邻上界外","Just above the upper bound"],
@@ -47,7 +63,8 @@ const conflictLabel = (reason: string) => t('sync.' + ({ 'both-modified': 'bothM
       <p class="sync-note">{{ locale === "en" ? "Existing tests are retained. Selected boundary cases are added without scripts or assertions." : "保留原用例。勾选后将另建边界用例，不继承脚本与断言。" }}</p>
       <ul>
         <li v-for="(row,index) in view.candidate.testImpacts" :key="index">
-          <strong>{{ row.apiName }} / {{ row.name }}</strong> · {{ row.field }} · {{ row.keys.join(", ") }}
+          <strong>{{ row.apiName }} / {{ row.name }}</strong> ·
+          <span :title="row.field + ' · ' + row.keys.join(', ')">{{ testFieldLabel(row.field, row.keys) }}</span>
           <span class="sync-pill">{{ testState(row.current) }} → {{ testState(row.next) }}</span>
           <label v-if="row.changeId">
             <input type="checkbox" data-testid="sync-suggest-case" :checked="selected(row.changeId) === 'take-source'"

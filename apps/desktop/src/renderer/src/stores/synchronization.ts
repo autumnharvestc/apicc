@@ -55,11 +55,19 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
     } catch (error) { if (ownsPreview(intent)) store.error = message(error); }
     await publish(intent);
   }
-  async function submit(input: Extract<SynchronizationInput, { operation: 'apply' | 'rollback' }>, identity: string) {
+  // A committed sync can precede acceptance of the project update in the editor.
+  // Only chain read-only checks for this source. Never advance the editor's write baseline.
+  let acknowledged: { accepted: string; version: string; sourceId: string } | undefined;
+  function inspectionVersion(): string {
+    return acknowledged && acknowledged.sourceId === store.sourceId && acknowledged.accepted === store.assetVersion
+      ? acknowledged.version : store.assetVersion;
+  }
+  async function submit(input: Extract<SynchronizationInput, { operation: 'apply' | 'rollback' }>, identity: string, projectId: string) {
     const scopeKey = key(input.scope), prior = intents.get(scopeKey);
     if (prior && !prior.receipt) { await reconcile(prior); return; }
     if (prior?.identity === identity && prior.receipt) return;
     const intent: Intent = { owner: { token: generation, preview: previewGeneration, sourceId: input.sourceId, candidateId: store.candidate?.candidate.id ?? null }, scope: copy(input.scope), sourceId: input.sourceId, intentId: input.intentId, identity, receipt: null, pending: true };
+    const accepted = store.assetVersion, inspected = inspectionVersion();
     intents.set(scopeKey, intent); persist(); store.applying = true; store.receipt = null; store.intentId = intent.intentId; store.intentSourceId = intent.sourceId;
     try { const result = SyncReceiptSchema.parse(await request(input)); if (result.intentId !== input.intentId || result.sourceId !== input.sourceId) throw Error('SYNC_RECEIPT_MISMATCH'); intent.receipt = result; persist(); }
     catch (error) {
@@ -71,6 +79,13 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       await reconcile(intent);
     }
     finally { intent.pending = false; }
+    const result = intent.receipt;
+    if (input.scope.kind === 'online' && result?.afterStamp.kind === 'online' && ownsPreview(intent)
+      && result.kind === input.operation && result.projectId === projectId && result.afterStamp.projectId === projectId
+      && input.expectedAssetVersion === inspected && accepted === store.assetVersion
+      && BigInt(result.afterStamp.assetVersion) === BigInt(inspected) + 1n) {
+      acknowledged = { accepted, version: result.afterStamp.assetVersion, sourceId: input.sourceId };
+    }
     await publish(intent);
     if (key(store.scope) === scopeKey && intent.receipt) { if (ownsPreview(intent)) { store.candidate = null; store.decisions = []; } try { await store.loadHistory(); } catch { /* A committed receipt is independent from history refresh. */ } }
   }
@@ -96,13 +111,13 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       return '';
     },
     activate(scope: SyncScope | null) {
-      if (key(scope) === key(store.scope)) return; const previousScope = store.scope; generation++; clearPreview(); store.scope = scope ? copy(scope) : null;
+      if (key(scope) === key(store.scope)) return; const previousScope = store.scope; generation++; acknowledged = undefined; clearPreview(); store.scope = scope ? copy(scope) : null;
       store.sources = []; store.history = []; store.materials = []; store.policy = null; store.settings = null; store.capabilities = null; store.sourceId = ''; store.receipt = null; store.refreshError = ''; store.applying = false; store.intentId = ''; store.intentSourceId = ''; store.scheduleBusy = false;
       const intent = intents.get(key(scope)); if (intent) { store.receipt = intent.receipt; store.applying = intent.pending; store.intentId = intent.intentId; store.intentSourceId = intent.sourceId; }
       activation = scope ? api.synchronization({ scope: copy(scope), operation: 'activate' }).catch(error => { if (key(scope) === key(store.scope)) store.error = message(error); throw error; }) : previousScope ? api.synchronization({ scope: copy(previousScope), operation: 'deactivate' }).catch(() => undefined) : Promise.resolve();
       void activation.catch(() => undefined);
     },
-    selectSource(id: string) { if (id === store.sourceId) return; clearPreview(); store.sourceId = id; if (store.visible) void store.loadSource(); },
+    selectSource(id: string) { if (id === store.sourceId) return; acknowledged = undefined; clearPreview(); store.sourceId = id; if (store.visible) void store.loadSource(); },
     setVisible(visible: boolean) { store.visible = visible; if (!visible) stop(); else if (store.checkStatus) schedulePoll(); },
     async load() {
       if (!store.scope) return; const scope = copy(store.scope), token = generation; store.busy = true;
@@ -133,7 +148,7 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       const schedule = scope.kind === 'online' && store.schedule?.sourceId === sourceId ? store.schedule : null;
       clearPreview(); previewCheck = null; store.schedule = schedule; const preview = previewGeneration; store.busy = true;
       const intentId = crypto.randomUUID(); store.localCheckId = scope.kind === 'local' ? intentId : '';
-      try { const result = await request({ scope, operation: 'check', sourceId, expectedSourceRevision: store.selectedSource?.revision ?? '0', expectedAssetVersion: store.assetVersion, intentId }); if (!previewCurrent(token, preview, scope, sourceId)) return;
+      try { const result = await request({ scope, operation: 'check', sourceId, expectedSourceRevision: store.selectedSource?.revision ?? '0', expectedAssetVersion: inspectionVersion(), intentId }); if (!previewCurrent(token, preview, scope, sourceId)) return;
         if (scope.kind === 'local') store.candidate = SyncCandidateViewSchema.parse(result); else { const accepted = SyncCheckAcceptedSchema.parse(result); previewCheck = accepted.checkId; await store.readCheck(accepted.checkId); }
       } catch (error) { if (previewCurrent(token, preview, scope, sourceId)) store.error = message(error); }
       finally { if (previewCurrent(token, preview, scope, sourceId)) { store.busy = false; store.localCheckId = ''; } }
@@ -177,9 +192,9 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       if (!store.candidate && (store.receipt || store.intentId)) return; if (store.blockReason) throw Error(store.blockReason);
       const candidate = store.candidate!.candidate, decisions = SyncDecisionsSchema.parse({ formatVersion: 1, candidateDigest: candidate.candidateDigest, entries: store.decisions });
       const identity = JSON.stringify(['apply', candidate.id, candidate.candidateDigest, [...decisions.entries].sort((a,b) => a.changeId.localeCompare(b.changeId))]);
-      await submit({ scope: copy(store.scope!), operation: 'apply', sourceId: candidate.sourceId, candidateId: candidate.id, candidateDigest: candidate.candidateDigest, decisions, expectedSourceRevision: candidate.stamp.sourceRevision, expectedAssetVersion: candidate.stamp.kind === 'online' ? candidate.stamp.assetVersion : '0', intentId: crypto.randomUUID() }, identity);
+      await submit({ scope: copy(store.scope!), operation: 'apply', sourceId: candidate.sourceId, candidateId: candidate.id, candidateDigest: candidate.candidateDigest, decisions, expectedSourceRevision: candidate.stamp.sourceRevision, expectedAssetVersion: candidate.stamp.kind === 'online' ? candidate.stamp.assetVersion : '0', intentId: crypto.randomUUID() }, identity, candidate.stamp.projectId);
     },
-    async rollback(history: SyncHistoryEntry) { if (!store.scope || store.applying) return; await submit({ scope: copy(store.scope), operation: 'rollback', sourceId: history.sourceId, historyId: history.id, expectedSourceRevision: store.sources.find(s => s.id === history.sourceId)?.revision ?? history.afterStamp.sourceRevision, expectedAssetVersion: store.assetVersion, intentId: crypto.randomUUID() }, `rollback:${history.id}`); },
+    async rollback(history: SyncHistoryEntry) { if (!store.scope || store.applying) return; await submit({ scope: copy(store.scope), operation: 'rollback', sourceId: history.sourceId, historyId: history.id, expectedSourceRevision: store.sources.find(s => s.id === history.sourceId)?.revision ?? history.afterStamp.sourceRevision, expectedAssetVersion: store.assetVersion, intentId: crypto.randomUUID() }, `rollback:${history.id}`, history.projectId); },
     async reconcile() { const intent = intents.get(key(store.scope)); if (intent) await reconcile(intent); },
     async saveSource(source: SyncSource, expectedRevision: string) { if (!store.scope) return; const scope = copy(store.scope), token = generation, sourceId = store.sourceId; clearPreview(); const preview = previewGeneration; const saved = SyncSourceSchema.parse(await request({ scope, operation: 'saveSource', source, expectedRevision, expectedAssetVersion: store.assetVersion, intentId: crypto.randomUUID() })); if (current(token, scope)) { store.sources = [...store.sources.filter(s => s.id !== saved.id), saved]; if (previewCurrent(token, preview, scope, sourceId)) store.selectSource(saved.id); } },
     async saveSettings(value: Pick<SyncHostSettings, 'maxRedirects' | 'policy'>) { if (store.scope?.kind !== 'local') return; const scope = copy(store.scope), token = generation; const settings = SyncHostSettingsSchema.parse(await request({ scope, operation: 'saveSettings', ...value })); if (current(token, scope)) { store.settings = settings; clearPreview(); } },
