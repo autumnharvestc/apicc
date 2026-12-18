@@ -123,6 +123,7 @@ export function generateRequestSnippet(api: DocumentApi, language: RequestSnippe
   if (enabledCookies.length > 0) headers.push({ name: "Cookie", value: enabledCookies.join("; ") });
 
   const body = buildBody(request.body, diagnostics, api.contractId);
+  const fetchBodyUnsupported = body.kind !== "none" && (request.method === "GET" || request.method === "HEAD");
   const hasContentType = headers.some((header) => header.name.toLowerCase() === "content-type");
   if (!hasContentType && body.kind !== "none" && body.kind !== "multipart") {
     const disabled = request.body.kind === "json" && request.headers.some(header =>
@@ -130,7 +131,9 @@ export function generateRequestSnippet(api: DocumentApi, language: RequestSnippe
     const contentType = disabled ? undefined : inferredContentType(request.body);
     if (contentType) headers.push({ name: "Content-Type", value: contentType });
     else if (disabled && language === "powershell") {
-      diagnostics.push(snippetDiagnostic("SNIPPET_POWERSHELL_CONTENT_TYPE_DISABLED", "request.headers", "Invoke-RestMethod may add a default Content-Type even when it is disabled. Use cURL or fetch to omit it.", api.contractId));
+      const alternative = fetchBodyUnsupported ? "cURL" : "cURL or fetch";
+      diagnostics.push(snippetDiagnostic("SNIPPET_POWERSHELL_CONTENT_TYPE_DISABLED", "request.headers",
+        `Invoke-RestMethod may add a default Content-Type even when it is disabled. Use ${alternative} to omit it.`, api.contractId));
     } else if (!disabled && request.body.kind === "json") {
       diagnostics.push(snippetDiagnostic("SNIPPET_JSON_MEDIA_TYPE_INVALID", "request.body.mediaType", "Set a concrete JSON media type such as application/json or specify a Content-Type header.", api.contractId));
     }
@@ -147,7 +150,7 @@ export function generateRequestSnippet(api: DocumentApi, language: RequestSnippe
     }
   }
 
-  if (language === "javascript-fetch" && body.kind !== "none" && (request.method === "GET" || request.method === "HEAD")) {
+  if (language === "javascript-fetch" && fetchBodyUnsupported) {
     diagnostics.push(snippetDiagnostic("SNIPPET_FETCH_BODY_UNSUPPORTED", "request.body", `Fetch cannot send a ${request.method} request body.`, api.contractId));
   }
   if (language === "powershell" && body.kind === "multipart" && hasDuplicateNames(body.parts)) {

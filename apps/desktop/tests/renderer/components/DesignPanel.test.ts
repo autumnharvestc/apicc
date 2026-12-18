@@ -700,30 +700,41 @@ describe("DesignPanel", () => {
     expect(api.designExportCalls).toHaveLength(0);
   });
 
-  it("禁用 JSON 媒体头时阻止不等价的 PowerShell 复制，并允许切换至 fetch", async () => {
+  it.each(["POST", "GET", "HEAD"] as const)("%s 禁用 JSON 媒体头时只推荐能保留正文的片段", async (method) => {
     const { wrapper, editor, design, i18n } = await mountDesignPanel();
     const request = editor.sessions[editor.activeKey!]!.api.contract.request;
     if (request.protocol !== "http") throw Error("Expected HTTP");
-    request.method = "POST";
+    request.method = method;
     request.body = { kind: "json", content: "{}", mediaType: "application/merge-patch+json" };
     request.headers = [{ kind: "inline", id: crypto.randomUUID(), name: "Content-Type",
       enabled: false, required: false, value: "application/json", schema: { kind: "scalar", type: "string" }, description: "" }];
     await wrapper.get('[data-testid="design-document-tab"]').trigger("click");
     await design.preview();
     await flushPromises();
-    await wrapper.get('[data-testid="snippet-language"]').setValue("powershell");
-    expect(wrapper.get('[data-testid="snippet-copy"]').attributes("disabled")).toBeDefined();
-    expect(wrapper.get('[data-testid="snippet-diagnostics"]').text()).toContain("请改用 cURL 或 fetch");
+    const reason = () => wrapper.get('[data-testid="snippet-diagnostics"]').text();
+    const copyDisabled = () => wrapper.get('[data-testid="snippet-copy"]').attributes("disabled") !== undefined;
+    await wrapper.get('[data-testid="snippet-language-powershell"]').trigger("click");
+    expect(copyDisabled()).toBe(true);
+    expect(reason()).toContain(method === "POST" ? "请改用 cURL 或 fetch" : "请改用 cURL。");
     expect(wrapper.find('[data-testid="snippet-unsupported"]').exists()).toBe(false);
     expect(wrapper.find(".snippet-help").exists()).toBe(false);
     i18n.global.locale.value = "en";
     await flushPromises();
-    expect(wrapper.get('[data-testid="snippet-diagnostics"]').text()).toContain("Use cURL or fetch");
+    expect(reason()).toContain(method === "POST" ? "Use cURL or fetch" : "Use cURL to omit it");
     expect(wrapper.text()).not.toContain("not available for this protocol");
-    await wrapper.get('[data-testid="snippet-language"]').setValue("javascript-fetch");
-    expect(wrapper.get('[data-testid="snippet-code"]').text()).toContain("TextEncoder");
+    i18n.global.locale.value = "zh-CN";
+    await wrapper.get('[data-testid="snippet-language-javascript"]').trigger("click");
+    if (method === "POST") {
+      expect(wrapper.get('[data-testid="snippet-code"]').text()).toContain("TextEncoder");
+      expect(copyDisabled()).toBe(false);
+    } else {
+      expect(copyDisabled()).toBe(true);
+      expect(reason()).toContain(`fetch 无法发送带正文的 ${method} 请求`);
+    }
+    await wrapper.get('[data-testid="snippet-language-curl"]').trigger("click");
+    expect(wrapper.get('[data-testid="snippet-code"]').text()).toContain("--header 'Content-Type:'");
     expect(wrapper.find(".snippet-help").exists()).toBe(true);
-    expect(wrapper.get('[data-testid="snippet-copy"]').attributes("disabled")).toBeUndefined();
+    expect(copyDisabled()).toBe(false);
   });
 
   it("切换请求片段语言不改契约、不触发调试发送或读取凭据", async () => {

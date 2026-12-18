@@ -137,6 +137,19 @@ it.each(languages)("matches the effective JSON media type and explicit opt-out i
   expect(snippet().code).toBe("");
 });
 
+it.each(["GET", "HEAD"] as const)("does not direct %s with a body to fetch when PowerShell is blocked", method => {
+  const { api, project, request } = fixture();
+  request.method = method;
+  request.headers.push({ id: randomUUID(), kind: "inline", name: "Content-Type", value: "application/json",
+    schema: { kind: "scalar", type: "string" }, description: "", required: false, enabled: false });
+  const doc = buildDocumentProjection(createProjectSnapshot(project), { kind: "apis", contractIds: [api.contract.id] }).apis[0]!;
+  const ps = generateRequestSnippet(doc, "powershell");
+  expect(ps.code).toBe("");
+  expect(ps.diagnostics.find(d => d.code === "SNIPPET_POWERSHELL_CONTENT_TYPE_DISABLED")?.message).toContain("Use cURL to omit it");
+  expect(generateRequestSnippet(doc, "javascript-fetch").code).toBe("");
+  expect(generateRequestSnippet(doc, "curl-posix").code).toContain("--header 'Content-Type:'");
+});
+
 it.each(languages)("blocks unsafe inferred media in %s without exposing the input", language => {
   const { api, project, request } = fixture();
   const snippet = () => generateRequestSnippet(buildDocumentProjection(createProjectSnapshot(project),

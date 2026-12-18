@@ -11,7 +11,14 @@ const { t, locale } = useI18n();
 
 function diagnosticText(code: string, fallback: string) {
   if (locale.value !== "zh-CN") return fallback;
-  if (code === "SNIPPET_POWERSHELL_CONTENT_TYPE_DISABLED") return "PowerShell 可能自动添加已禁用的 Content-Type。请改用 cURL 或 fetch。";
+  const request = props.api.request;
+  if (request.protocol === "http") {
+    if (code === "SNIPPET_FETCH_BODY_UNSUPPORTED") return `fetch 无法发送带正文的 ${request.method} 请求。`;
+    if (code === "SNIPPET_POWERSHELL_CONTENT_TYPE_DISABLED") {
+      const alternative = request.method === "GET" || request.method === "HEAD" ? "cURL" : "cURL 或 fetch";
+      return `PowerShell 可能自动添加已禁用的 Content-Type。请改用 ${alternative}。`;
+    }
+  }
   if (code === "SNIPPET_JSON_MEDIA_TYPE_INVALID") return "请选择具体的 JSON 媒体类型或手动指定 Content-Type 请求头。";
   return fallback;
 }
