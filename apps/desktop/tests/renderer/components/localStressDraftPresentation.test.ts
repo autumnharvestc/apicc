@@ -31,20 +31,52 @@ it("offers cancel editing, confirms deletion of a fixed plan, and shows readable
   const f = await contractAssetFixture(); const target = { kind: "workflow" as const, workflowId: "workflow-one" };
   const plan = { formatVersion: 1 as const, id: "saved-one", name: "Saved plan", updatedAt: 1,
     plan: StressPlanSchema.parse({ formatVersion: 1, target, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 10 } }) };
-  f.api.stressPlansList = async () => [plan]; f.api.stressPlansGet = async () => plan;
+  let saved = [plan];
+  f.api.stressPlansList = async () => saved; f.api.stressPlansGet = async () => plan;
   f.api.stressRunsList = async () => [{ kind: "stress", file: "report-internal-name.json", startedAt: "2026-11-27T01:02:03.456Z", totalRequests: 2, ok: 2, failed: 0, rps: 1, verdict: "passed", target }];
-  const remove = vi.fn(async () => plan); f.api.stressPlansRemove = remove;
+  const remove = vi.fn(async () => { saved = []; return plan; }); f.api.stressPlansRemove = remove;
   const stress = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
   await stress.openWorkbench(f.projectLocator, target); await stress.openPlan(plan.id);
   const { i18n } = createI18nInstance();
   const view = mount(StressPanel, { props: { stress, projectLocator: f.projectLocator, workflows: [{ id: target.workflowId, name: "Readable workflow" }], cases: [], envs: [], reportError: vi.fn() }, global: { plugins: [i18n] } });
-  try { await flushPromises(); expect.soft(view.get('.target-name').text()).toContain('Readable workflow');
-    await view.get('[data-testid="stress-plan-name"]').setValue('Changed'); const cancel = view.find('[data-testid="stress-plan-cancel"]'); expect.soft(cancel.exists()).toBe(true); if (cancel.exists()) { await cancel.trigger('click'); expect(stress.planName).toBe('Saved plan'); }
-    const history = view.get('.history-action'); expect.soft(history.text()).toContain('03.456'); expect.soft(history.text()).toContain('UTC'); expect.soft(history.text()).not.toContain('report-internal-name.json');
-    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    try { await view.get('.nav-row .icon-action').trigger('click'); await flushPromises(); expect.soft(remove).not.toHaveBeenCalled(); if (remove.mock.calls.length === 0) { ask.mockReturnValue(true); await view.get('.nav-row .icon-action').trigger('click'); await flushPromises(); expect(remove).toHaveBeenCalledTimes(1); } }
-    finally { ask.mockRestore(); }
-  } finally { view.unmount(); }
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const more = '[data-testid="stress-plan-more-saved-one"]';
+  async function deleteAction() {
+    await view.get(more).trigger("click");
+    await flushPromises();
+    const button = document.querySelector<HTMLButtonElement>('[data-menu-owner="stress-plan-more-saved-one"] [data-testid="stress-plan-delete-saved-one"]');
+    expect(button).not.toBeNull();
+    return button!;
+  }
+  try {
+    await flushPromises();
+    expect(view.get(".target-name").text()).toContain("Readable workflow");
+    const history = view.get(".history-action");
+    expect(history.text()).toContain("03.456");
+    expect(history.text()).toContain("UTC");
+    expect(history.text()).not.toContain("report-internal-name.json");
+    await view.get('[data-testid="stress-plan-name"]').setValue("Changed");
+    expect((await deleteAction()).disabled).toBe(true);
+    await view.get(more).trigger("click");
+    await view.get('[data-testid="stress-plan-cancel"]').trigger("click");
+    await flushPromises();
+    expect(stress.planName).toBe(plan.name);
+    const action = await deleteAction();
+    expect(action.disabled).toBe(false);
+    action.click();
+    await flushPromises();
+    expect(ask).toHaveBeenCalledWith(expect.stringContaining(plan.name));
+    expect(remove).not.toHaveBeenCalled();
+    expect(stress.savedPlanId).toBe(plan.id);
+    ask.mockReturnValue(true);
+    (await deleteAction()).click();
+    await flushPromises();
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith(f.projectLocator, plan.id, { name: plan.name, plan: plan.plan });
+    expect(stress.savedPlanId).toBeNull();
+    expect(view.find(more).exists()).toBe(false);
+  } finally { ask.mockRestore(); view.unmount(); }
 });
 
 it('disables workbench start while its selected plan deletion is pending', async () => {

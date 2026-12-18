@@ -267,7 +267,14 @@ it.each(['relogin', 'actor', 'server', 'workspace', 'project', 'local-source'])(
         f.online.closeWorkspace(context.scope.workspaceId);
       }
       await f.online.login({ baseUrl: change === 'server' ? 'https://other.test' : 'https://control.test', username: 'member', password: 'synthetic' });
-      f.online.openWorkspace({ workspaceId: '11', name: 'Workspace', myRole: 'EDITOR' });
+      const openWorkspace = () => f.online.openWorkspace({ workspaceId: '11', name: 'Workspace', myRole: 'EDITOR' });
+      if (change === 'actor') {
+        // A second account must not inherit the resident workspace, even with an identical URL and ID.
+        expect(openWorkspace).toThrow('online-workspace-server-conflict');
+        expect(f.requests).toHaveLength(0);
+        f.online.closeWorkspace(context.scope.workspaceId);
+      }
+      openWorkspace();
     }
     await expect(f.host.handle({ operation: 'confirm-upload', context, candidateId: local.candidateId }, f.owner)).rejects.toThrow('collaboration-source-changed');
     expect(f.requests).toHaveLength(0);

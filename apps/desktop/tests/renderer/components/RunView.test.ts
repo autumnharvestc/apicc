@@ -204,7 +204,7 @@ describe("RunView", () => {
       startedAt: "2026-09-02T00:00:00.000Z", finishedAt: "2026-09-02T00:00:01.000Z",
       total: 3, passed: 1, failed: 1, skipped: 1,
       cases: [
-        { apiId: "a1", apiName: "通过接口", caseId: "c1", caseName: "通过用例", row: 0, passed: true, durationMs: 5, assertions: [] },
+        { entryId: "first-round", suiteRow: 0, apiId: "a1", apiName: "通过接口", caseId: "c1", caseName: "通过用例", row: 0, passed: true, durationMs: 5, assertions: [] },
         { apiId: "a2", apiName: "跳过接口", caseId: "c2", caseName: "跳过用例", row: 1, passed: false, skipped: true, skipReason: "upstream-failed", durationMs: 0, assertions: [] },
         { apiId: "a3", apiName: "失败接口", caseId: "c3", caseName: "失败用例", passed: false, failureKind: "config", error: "节点引用缺失", durationMs: 0, assertions: [] },
       ],
@@ -227,11 +227,19 @@ describe("RunView", () => {
     expect(wrapper.text()).toContain("upstream-failed");
     expect(wrapper.text()).toContain("config");
     expect(wrapper.findAll('[data-testid="run-table"] .ant-table-row').map(row => row.findAll('td')[3]!.text())).toEqual(["1", "2", "—"]);
-    const entries = wrapper.findAll('[data-testid="run-suite-entries"] tbody tr').map(row => row.findAll('td').map(cell => cell.text()));
+    const entries = wrapper.findAll('[data-testid="run-suite-entries"] tbody tr').map(row => {
+      const [title, ...facts] = row.findAll("td");
+      const details = title!.get("details");
+      expect(details.attributes("open")).toBeUndefined();
+      expect(details.get("summary").text()).toBe("标识");
+      const visible = title!.element.cloneNode(true) as HTMLElement;
+      visible.querySelector("details")!.remove();
+      return [visible.textContent?.trim(), details.get(".identifier").text(), ...facts.map(cell => cell.text())];
+    });
     expect(entries).toEqual([
-      ['first-round', '1', '用例', '通过', '—'],
-      ['second-round', '2', '用例', '跳过', '—'],
-      ['no-round', '—', '用例', '失败', '—'],
+      ["通过接口 / 通过用例", "first-round", "1", "用例", "通过", "—"],
+      ["用例 2", "second-round", "2", "用例", "跳过", "—"],
+      ["用例 3", "no-round", "—", "用例", "失败", "—"],
     ]);
     expect(mixed.cases.map(row => row.row)).toEqual([0, 1, undefined]);
     expect(mixed.suite!.entries!.map(entry => entry.suiteRow)).toEqual([0, 1, undefined]);

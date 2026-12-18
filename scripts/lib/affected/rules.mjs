@@ -10,6 +10,12 @@ const runtime = test('apps/collaboration-runtime/tests/');
 const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 'Test.java';
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  { ...rule('在线工作区归属与协作候选隔离', /^apps\/desktop\/src\/main\/online\/session\.ts$/,
+    desktop('main/online/collaboration')), quickPriority: true },
+  { ...rule('运行结果的套件名称与标识', /^apps\/desktop\/src\/renderer\/src\/components\/RunSummaryView\.vue$/,
+    panel('RunView')), quickPriority: true },
+  { ...rule('本地压测计划菜单与草稿保护', /^apps\/desktop\/src\/renderer\/src\/components\/StressPanel\.vue$/,
+    panel('localStressDraftPresentation')), quickPriority: true },
   { ...rule('运行记录目标与历史身份', /^apps\/desktop\/src\/renderer\/src\/execution\/recordFacts\.ts$/,
     desktop('renderer/recordFacts')), quickPriority: true },
   rule('资产变更脚本授权与协作样例', /^server\/src\/test\/resources\/(?:generate-asset-mutation-fixtures\.mjs|asset-mutation-fixtures\.json)$/,

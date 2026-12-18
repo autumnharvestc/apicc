@@ -190,6 +190,22 @@ test('CI141: read GitHub Actions txt job logs from an extracted archive', t => {
   assert.deepEqual(observed.failures, ['server/src/test/java/com/autumnharvestc/server/execution/StressScenarioAdmissionTest.java']);
 });
 
+test('CI151: keep workspace owner, summary and plan menu regressions in a crowded Quick', () => {
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f) && !f.endsWith('/collaboration.test.ts')).slice(0, 42);
+  for (const [source, suite] of [
+    ['main/online/session.ts', 'main/online/collaboration'],
+    ['renderer/src/components/RunSummaryView.vue', 'renderer/components/RunView'],
+    ['renderer/src/components/StressPanel.vue', 'renderer/components/localStressDraftPresentation'],
+  ]) {
+    const target = desktop + '/tests/' + suite + '.test.ts';
+    const p = analyze([desktop + '/src/' + source, ...crowd], { quick: true });
+    assert.ok(p.tests[target], target + ' was not selected');
+    assert.ok(commands(p).some(c => c.includes('vitest.mjs apps/desktop ') && c.includes(target)));
+    assert.equal(Object.keys(p.tests).length, 16);
+    assert.ok(Object.keys(p.pending).length);
+  }
+});
+
 test('CI149: prioritize the shared run identity projection even when the desktop selection is crowded', () => {
   const facts = desktop + '/tests/renderer/recordFacts.test.ts';
   const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 42);
