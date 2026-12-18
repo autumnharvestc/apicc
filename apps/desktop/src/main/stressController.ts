@@ -56,6 +56,13 @@ export function createStressControllerWithHost(
   credentials: DebugCredentialHost,
 ) {
   let active: { controller: AbortController; finished: Promise<AnyStressRunOutput>; runId: string; root: string; projectLocator: StressStopInput["projectLocator"]; owner?: object } | null = null;
+  async function prepareStressRun(...args: Parameters<DebugCredentialHost["prepareRunForRequests"]>): Promise<PreparedDesktopExecutionRun> {
+    try {
+      return await credentials.prepareRunForRequests(...args);
+    } catch (error) {
+      throw createExecutionOutputBoundary([]).error(error);
+    }
+  }
   let generation = 0;
   const progress = (runId: string, root: string, projectLocator: StressStopInput["projectLocator"], owner?: object, correlation?: Pick<StressProgressDTO, "invocationId" | "target" | "sourceRoot">) => {
     const capturedGeneration = ++generation; let last = -Infinity, timer: ReturnType<typeof setTimeout> | undefined;
@@ -148,20 +155,11 @@ export function createStressControllerWithHost(
     const runId = randomUUID(), projectLocator = { workspaceId: captured.locator.workspaceId, groupId: captured.locator.groupId, projectId: captured.locator.projectId };
     const onProgress = progress(runId, root, projectLocator, owner);
     const finished = Promise.resolve().then(async (): Promise<StressRunOutput> => {
-      let prepared: PreparedDesktopExecutionRun;
-      try {
-        prepared = await credentials.prepareRunForRequests({
-          workspaceId: captured.locator.workspaceId,
-          groupId: captured.locator.groupId,
-          projectId: captured.locator.projectId,
-        }, snapshot, [{ asset: api, testCase }], {
-          workspaceRoot: root,
-          ...(env === undefined ? {} : { environmentId: env.id }),
-          signal: controller.signal,
-        });
-      } catch (error) {
-        throw createExecutionOutputBoundary([]).error(error);
-      }
+      let prepared = await prepareStressRun(projectLocator, snapshot, [{ asset: api, testCase }], {
+        workspaceRoot: root,
+        ...(env === undefined ? {} : { environmentId: env.id }),
+        signal: controller.signal,
+      });
       prepared = await prepareDesktopTestData(prepared, [{ asset: api, testCase }], root, env?.id);
       const boundary = createExecutionOutputBoundary(prepared.markers);
       if (controller.signal.aborted) throw new Error("压测准备已取消");
@@ -282,7 +280,7 @@ export function createStressControllerWithHost(
     const finished = Promise.resolve().then(async (): Promise<StressPlanRunOutput> => {
       authorizeFixedOrigins(fixedTargets(snapshot, compiled).origins, located.project.stressPolicy, confirmedTargetOrigins);
       const selections = compiled.targets.flatMap((target) => [...target.requests]);
-      let prepared = await credentials.prepareRunForRequests(projectLocator, snapshot, selections, { workspaceRoot: root, environmentId: plan.environmentId, signal: controller.signal });
+      let prepared = await prepareStressRun(projectLocator, snapshot, selections, { workspaceRoot: root, environmentId: plan.environmentId, signal: controller.signal });
       prepared = await prepareDesktopTestData(prepared, selections, root, plan.environmentId);
       const execution = bindPreparedStressExecution(compiled, prepared.run);
       const evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, environmentId: plan.environmentId, dataDigest: prepared.run.preparedTestData?.digest }, prepared.markers, { maxSamples: 20 });

@@ -831,6 +831,28 @@ describe("desktop execution credential wiring", () => {
     await temp.dispose();
   });
 
+  it.each([true, false])("keeps a missing stress plan credential reference out of the IPC rejection (trial=%s)", async trial => {
+    received.length = 0;
+    const { session, secretStore, networkPrivateRoot, temp } = await setup();
+    try {
+      secretStore.store.version = async (_scope, ref) => { throw new Core.CredentialError("CREDENTIAL_MISSING", ref.id); };
+      const ipc = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "",
+        credentials: { secretStore: secretStore.store, networkPrivateRoot } });
+      const projectLocator = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
+      const plan = Core.StressPlanSchema.parse({
+        formatVersion: 1, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 },
+        target: { kind: "case", collectionId: IDS.collectionOne, apiId: IDS.deepApi, caseId: IDS.sharedCase },
+      });
+      const error = await ipc.handle(IpcChannel.StressRun, {}, { kind: "plan", plan, root: session.root!, projectLocator,
+        invocationId: uuid(988), confirmedTargetOrigins: [baseUrl], ...(trial ? { trial: true as const } : {}) }).catch((e: unknown) => e);
+      expect(String(error)).not.toContain(SECRET_REF.id);
+      expect(error).toMatchObject({ name: "CredentialError", code: "CREDENTIAL_MISSING", message: "Credential is not available." });
+      expect(error).not.toHaveProperty("refId");
+      expect(received).toHaveLength(0);
+      expect(listRuns(workspaceRunsDir(temp.path))).toEqual([]);
+    } finally { await temp.dispose(); }
+  });
+
   it("runs a fully located stress target from one prepared snapshot and persists a sanitized report", async () => {
     received.length = 0;
     const { session, secretStore, credentials, temp } = await setup();
