@@ -16,7 +16,10 @@ const failureCode = (text: string) => {
   return /SYNC_(?:REJECTED|UNCERTAIN):([a-zA-Z0-9_-]+)/.exec(text)?.[1] ?? text;
 };
 const message = (error: unknown) => error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : error instanceof Error ? failureCode(error.message) : 'SYNC_REQUEST_FAILED';
-type PreviewOwner = { token: number; preview: number; sourceId: string; candidateId: string | null };
+type PreviewOwner = {
+  token: number; preview: number; sourceId: string; candidateId: string | null;
+  inspection?: { kind: SyncReceipt['kind']; version: string; projectId: string };
+};
 type Intent = { owner?: PreviewOwner; scope: SyncScope; sourceId: string; intentId: string; identity: string; receipt: SyncReceipt | null; pending: boolean };
 export function createSynchronizationStore(api: SynchronizationPort, refresh: () => Promise<void> = async () => undefined, storage: Storage | null = typeof localStorage === 'undefined' ? null : localStorage) {
   let generation = 0, previewGeneration = 0, lookupGeneration = 0, detailGeneration = 0, detailOwner: symbol | undefined, activation: Promise<unknown> = Promise.resolve(), timer: ReturnType<typeof setTimeout> | undefined;
@@ -43,31 +46,60 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
   };
   const clearPreview = () => { previewGeneration++; detailGeneration++; previewCheck = undefined; stop(); store.candidate = null; store.replacementCandidateId = ''; store.decisions = []; store.keepConfirmed = false; store.error = ''; store.busy = false; store.checkStatus = null; store.lookup = null; store.schedule = null; store.preview = null; store.scheduleError = ''; store.scheduleBusy = false; store.fixedDetails = {}; store.detailErrors = {}; store.detailChangeId = ''; };
   const observeLookup = (lookup: SyncCheckLookup) => { store.lookup = lookup; const latest = lookup.sourceId === store.sourceId ? lookup.latestSuccess?.candidateId : null; if (store.candidate && latest) store.replacementCandidateId = latest === store.candidate.candidate.id ? '' : latest; };
-  async function publish(intent: Intent) {
-    if (key(store.scope) !== key(intent.scope)) return;
-    store.receipt = intent.receipt; store.intentId = intent.intentId; store.intentSourceId = intent.sourceId; store.applying = intent.pending;
-    if (intent.receipt) { if (ownsPreview(intent)) store.error = ''; store.refreshError = ''; try { await refresh(); } catch (error) { if (key(store.scope) === key(intent.scope)) store.refreshError = message(error); } }
+  // The editor can accept an intermediate revision after several successful syncs.
+  // Only versions in this live, same-source chain can lead to a newer read. Writes
+  // (including rollback) must still use the editor's accepted project baseline.
+  let acknowledged: { versions: Set<string>; version: string; sourceId: string; projectId: string } | undefined;
+  function inspectionVersion(): string {
+    if (acknowledged && (acknowledged.sourceId !== store.sourceId || !acknowledged.versions.has(store.assetVersion))) {
+      acknowledged = undefined;
+    }
+    return acknowledged?.version ?? store.assetVersion;
   }
-  async function reconcile(intent: Intent) {
+  function acknowledge(intent: Intent, result: SyncReceipt) {
+    const inspection = intent.owner?.inspection, stamp = result.afterStamp;
+    if (!inspection || stamp.kind !== 'online' || !ownsPreview(intent)
+      || inspection.kind !== result.kind || inspection.projectId !== result.projectId || stamp.projectId !== result.projectId
+      || inspection.version !== inspectionVersion() || BigInt(stamp.assetVersion) !== BigInt(inspection.version) + 1n) return;
+    const versions = acknowledged?.versions ?? new Set([inspection.version]);
+    versions.add(stamp.assetVersion);
+    acknowledged = { versions, version: stamp.assetVersion, sourceId: intent.sourceId, projectId: result.projectId };
+  }
+  async function publish(intent: Intent) {
+    if (key(store.scope) !== key(intent.scope) || intents.get(key(intent.scope)) !== intent) return;
+    store.receipt = intent.receipt; store.intentId = intent.intentId; store.intentSourceId = intent.sourceId; store.applying = intent.pending;
+    if (!intent.receipt) return;
+    acknowledge(intent, intent.receipt);
+    if (ownsPreview(intent)) { store.error = ''; store.candidate = null; store.decisions = []; store.keepConfirmed = false; }
+    store.refreshError = '';
+    try { await refresh(); } catch (error) { if (key(store.scope) === key(intent.scope)) store.refreshError = message(error); }
+    if (key(store.scope) === key(intent.scope)) {
+      try { await store.loadHistory(); } catch { /* A committed receipt is independent from history refresh. */ }
+    }
+  }
+  async function lookupReceipt(intent: Intent) {
     try { const result = SyncReceiptSchema.nullable().parse(await api.synchronization({ scope: intent.scope, operation: 'operation', intentId: intent.intentId }));
       if (result && (result.intentId !== intent.intentId || result.sourceId !== intent.sourceId)) throw Error('SYNC_RECEIPT_MISMATCH');
-      intent.receipt = result; if (result) persist(); else if (ownsPreview(intent)) store.error = 'SYNC_OPERATION_UNKNOWN';
+      // A later lookup can lag a known commit. Never turn it back into a pending write.
+      if (result && !intent.receipt) { intent.receipt = result; persist(); }
+      if (!intent.receipt && ownsPreview(intent)) store.error = 'SYNC_OPERATION_UNKNOWN';
     } catch (error) { if (ownsPreview(intent)) store.error = message(error); }
-    await publish(intent);
   }
-  // A committed sync can precede acceptance of the project update in the editor.
-  // Only chain read-only checks for this source. Never advance the editor's write baseline.
-  let acknowledged: { accepted: string; version: string; sourceId: string } | undefined;
-  function inspectionVersion(): string {
-    return acknowledged && acknowledged.sourceId === store.sourceId && acknowledged.accepted === store.assetVersion
-      ? acknowledged.version : store.assetVersion;
+  async function reconcile(intent: Intent) {
+    if (intent.pending) return;
+    intent.pending = true;
+    try { await lookupReceipt(intent); } finally { intent.pending = false; }
+    await publish(intent);
   }
   async function submit(input: Extract<SynchronizationInput, { operation: 'apply' | 'rollback' }>, identity: string, projectId: string) {
     const scopeKey = key(input.scope), prior = intents.get(scopeKey);
     if (prior && !prior.receipt) { await reconcile(prior); return; }
     if (prior?.identity === identity && prior.receipt) return;
     const intent: Intent = { owner: { token: generation, preview: previewGeneration, sourceId: input.sourceId, candidateId: store.candidate?.candidate.id ?? null }, scope: copy(input.scope), sourceId: input.sourceId, intentId: input.intentId, identity, receipt: null, pending: true };
-    const accepted = store.assetVersion, inspected = inspectionVersion();
+    if (intent.owner && input.scope.kind === 'online' && input.expectedAssetVersion === inspectionVersion()
+      && (!acknowledged || acknowledged.projectId === projectId)) {
+      intent.owner.inspection = { kind: input.operation, version: input.expectedAssetVersion, projectId };
+    }
     intents.set(scopeKey, intent); persist(); store.applying = true; store.receipt = null; store.intentId = intent.intentId; store.intentSourceId = intent.sourceId;
     try { const result = SyncReceiptSchema.parse(await request(input)); if (result.intentId !== input.intentId || result.sourceId !== input.sourceId) throw Error('SYNC_RECEIPT_MISMATCH'); intent.receipt = result; persist(); }
     catch (error) {
@@ -76,18 +108,10 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
         if (key(store.scope) === scopeKey) { store.intentId = ''; store.intentSourceId = ''; store.applying = false; if (ownsPreview(intent)) store.error = message(error); }
         return;
       }
-      await reconcile(intent);
+      await lookupReceipt(intent);
     }
     finally { intent.pending = false; }
-    const result = intent.receipt;
-    if (input.scope.kind === 'online' && result?.afterStamp.kind === 'online' && ownsPreview(intent)
-      && result.kind === input.operation && result.projectId === projectId && result.afterStamp.projectId === projectId
-      && input.expectedAssetVersion === inspected && accepted === store.assetVersion
-      && BigInt(result.afterStamp.assetVersion) === BigInt(inspected) + 1n) {
-      acknowledged = { accepted, version: result.afterStamp.assetVersion, sourceId: input.sourceId };
-    }
     await publish(intent);
-    if (key(store.scope) === scopeKey && intent.receipt) { if (ownsPreview(intent)) { store.candidate = null; store.decisions = []; } try { await store.loadHistory(); } catch { /* A committed receipt is independent from history refresh. */ } }
   }
   const store = shallowReactive({
     locale: 'zh-CN' as 'zh-CN' | 'en', scope: null as SyncScope | null, sources: [] as SyncSource[], sourceId: '', candidate: null as SyncCandidateView | null,

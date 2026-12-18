@@ -61,6 +61,85 @@ it.each(['apply', 'rollback', 'other source', 'other project', 'newer view', 'un
     expect(reads.at(-1)).toBe(accepted);
   },
 );
+it.each(['late receipt', 'late receipt after source change', 'intermediate version', 'newer view then old view', 'nonconsecutive receipt'] as const)(
+  'keeps a contiguous chain of live online sync receipts (%s)', async mode => {
+    const reads: string[] = [];
+    let lost: ReturnType<typeof receipt> | undefined, lookups = 0;
+    const f = fixture(async input => {
+      if (input.operation === 'apply') {
+        const result = receipt(input.intentId);
+        result.afterStamp = { ...result.afterStamp, kind: 'online',
+          assetVersion: mode === 'nonconsecutive receipt' ? '9' : String(Number(input.expectedAssetVersion) + 1) };
+        if (mode.startsWith('late receipt')) { lost = result; throw Error('unavailable'); }
+        return result;
+      }
+      if (input.operation === 'operation') return ++lookups > 1 ? lost : null;
+      if (input.operation === 'check') { reads.push(input.expectedAssetVersion); throw Error('SYNC_BUSY'); }
+      return [];
+    });
+    const { store } = f;
+    store.activate(onlineScope);
+    store.selectSource(source.id);
+    store.assetVersion = '6';
+    store.capabilities = ['sync.apply'];
+    const submit = async (version: number) => {
+      const view = candidateView();
+      view.candidate.id = id(60 + version);
+      view.candidate.stamp = { ...view.candidate.stamp, kind: 'online', assetVersion: String(version) };
+      store.candidate = view;
+      store.decide({ changeId: '1'.repeat(64), decision: 'take-source' });
+      await store.apply();
+    };
+    await submit(6);
+    if (mode.startsWith('late receipt')) {
+      expect(store.candidate).not.toBeNull();
+      expect(store.receipt).toBeNull();
+      if (mode === 'late receipt after source change') {
+        store.selectSource(id(80));
+        store.candidate = candidateView();
+      }
+      await store.reconcile();
+      expect(store.receipt?.status).toBe('committed');
+      expect(store.candidate?.candidate.id).toBe(mode === 'late receipt' ? undefined : id(6));
+      await store.check();
+      expect(reads).toEqual([mode === 'late receipt' ? '7' : '6']);
+      expect(f.applications).toHaveLength(1);
+      return;
+    }
+    await store.check();
+    if (mode === 'nonconsecutive receipt') { expect(reads).toEqual(['6']); return; }
+    await submit(7);
+    if (mode === 'intermediate version') {
+      store.assetVersion = '7';
+      await store.check();
+      expect(reads).toEqual(['7', '8']);
+    } else {
+      store.assetVersion = '9';
+      await store.check();
+      store.assetVersion = '6';
+      await store.check();
+      expect(reads).toEqual(['7', '9', '6']);
+    }
+  },
+);
+it('keeps the committed identity if an explicit refresh temporarily cannot find the receipt', async () => {
+  let queried = 0;
+  const f = fixture(async input => {
+    if (input.operation === 'apply') return receipt(input.intentId);
+    if (input.operation === 'operation') { queried++; return null; }
+    return [];
+  });
+  f.store.candidate = candidateView();
+  f.store.decide({ changeId: '1'.repeat(64), decision: 'take-source' });
+  await f.store.apply();
+  const committed = f.store.receipt!;
+  await f.store.reconcile();
+  expect(queried).toBe(1);
+  expect(f.store.receipt).toEqual(committed);
+  expect(f.store.intentId).toBe(committed.intentId);
+  await f.store.apply();
+  expect(f.applications).toHaveLength(1);
+});
 function onlineCheckFixture() {
   let phase: 'running' | 'succeeded' | 'failed' = 'running', started = false, rejectStart = false;
   let lookupFailure = false, statusReads = 0, resultCandidateId = id(82), currentCheckId = id(81), checkCreatedAtMs = 1793956009510;
