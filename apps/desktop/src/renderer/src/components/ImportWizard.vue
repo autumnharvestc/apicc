@@ -5,6 +5,7 @@ import { Alert as AAlert, Button as AButton, Checkbox as ACheckbox, Input as AIn
 import type { useImportWizardStore } from "../stores/importW.js";
 import type { PluginsStore } from "../stores/plugins.js";
 import type { CollectionLocator, GroupLocator, ProjectLocator } from "../../../shared/locations.js";
+import { schemaDiagnosticText } from "../schemaDiagnostic.js";
 
 /**
  * 导入向导（antd a-steps 三步；轨二双模式）：① 选择文件——渲染层 input[type=file] 读文本，
@@ -36,7 +37,7 @@ const props = defineProps<{
   targetCollectionName?: string;
 }>();
 const emit = defineEmits<{ (e: "close"): void }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const current = ref(0);
 const targetName = ref("");
@@ -275,7 +276,7 @@ function closeWizard() {
       <a-alert v-for="(diagnostic, index) in warnings" :key="`${diagnostic.code}:${diagnostic.path}:${index}`"
         :type="diagnostic.severity === 'error' ? 'error' : 'warning'"
         :message="`${diagnostic.code}${diagnostic.lossy ? t('import.lossyMarker') : ''}`"
-        :description="`${diagnostic.path ? `${diagnostic.path}: ` : ''}${diagnostic.message}`"
+        :description="`${diagnostic.path ? `${diagnostic.path}: ` : ''}${schemaDiagnosticText(diagnostic, locale) ?? diagnostic.message}`"
         show-icon data-testid="import-warnings" />
       <section class="iw-card">
         <header class="iw-card-head">

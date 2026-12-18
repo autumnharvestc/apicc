@@ -7,6 +7,23 @@ import { withLocalSync } from '../../../main/sync/fixtures.js';
 import { onlineDetailFailure } from '../../../main/sync/detail-error-fixture.js';
 
 describe('readable synchronization panel', () => {
+  it.each(['zh-CN','en'] as const)('identifies schema conflicts and unresolved references without hiding the field or code in %s', async lang => {
+    const view = candidateView();
+    Object.assign(view.candidate, { diagnostics: [
+      {severity:'warning',code:'SCHEMA_CONFLICT',message:'Numeric bounds exclude every value.',path:'parameters/0/schema/minimum'},
+      {severity:'warning',code:'SCHEMA_EXTERNAL_REFERENCE_UNSUPPORTED',message:'External schema references are not fetched and were represented as a string.',path:'schema/$ref'},
+    ] });
+    const f = await mountSyncPanel(lang);
+    try {
+      f.store.activate(localScope()); await f.store.load();
+      f.store.candidate = view; await f.flush();
+      const text = f.wrapper.get('.sync-diagnostics').text();
+      for (const value of ['SCHEMA_CONFLICT','parameters/0/schema/minimum','SCHEMA_EXTERNAL_REFERENCE_UNSUPPORTED','schema/$ref']) expect(text).toContain(value);
+      expect(text).not.toMatch(/Unknown diagnostic|未知诊断/);
+      expect(text).toContain(lang==='en' ? 'Numeric bounds exclude every value.' : '上下界之间没有可用数值');
+      expect(text).toContain(lang==='en' ? 'External schema references are not fetched' : '不会读取外部引用');
+    } finally { f.unmount(); }
+  });
   it.each([
     ['zh-CN', '尚未采集', '正在检查', '检查完成，候选已持久保存'],
     ['en', 'Not collected', 'Checking', 'Check complete; candidate persisted'],

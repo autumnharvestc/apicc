@@ -321,6 +321,12 @@ describe("ImportWizard", () => {
           path: "contract.request.body.schema.modelId",
           message: "引用的目标资产不存在。",
           lossy: false,
+        }, {
+          severity: "warning", code: "SCHEMA_CONFLICT", path: "paths./orders/get/parameters/0/schema/minimum",
+          message: "Numeric bounds exclude every value.", lossy: true,
+        }, {
+          severity: "warning", code: "SCHEMA_PATTERN_UNSUPPORTED", path: "paths./orders/get/parameters/1/schema/pattern",
+          message: "Pattern retained but cannot be evaluated safely using RE2.", lossy: true,
         }],
       };
     };
@@ -342,6 +348,10 @@ describe("ImportWizard", () => {
     expect(diagnostics).toContain("ASSET_REFERENCE_MISSING");
     expect(diagnostics).toContain("contract.request.body.schema.modelId");
     expect(diagnostics).toContain("引用的目标资产不存在。");
+    expect(diagnostics).toContain("SCHEMA_CONFLICT");
+    expect(diagnostics).toContain("上下界之间没有可用数值");
+    expect(diagnostics).toContain("paths./orders/get/parameters/1/schema/pattern");
+    expect(diagnostics).toContain("保留了正则模式");
     expect(wrapper.find('[data-testid="import-apply"]').attributes("disabled")).toBeDefined();
     expect(applyCalls).toBe(0);
   });

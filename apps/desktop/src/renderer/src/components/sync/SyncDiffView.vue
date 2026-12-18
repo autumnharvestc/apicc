@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { CheckCircleOutlined, EditOutlined, ExclamationCircleOutlined, InboxOutlined, MinusCircleOutlined, PlusCircleOutlined, WarningOutlined } from '@ant-design/icons-vue';
 import { presentSyncCandidate, type SyncCandidateView, type SyncFixedDetail, type SyncFixedDetailRequest, type SyncDecisions } from '@apicc/core/sync/shared';
 import { readableReason, shortIdentity } from './presentation.js';
+import { schemaDiagnosticText } from '../../schemaDiagnostic.js';
 const props = defineProps<{ view: SyncCandidateView; decisions: SyncDecisions['entries']; search?: string; details?: Record<string, SyncFixedDetail>; detailChangeId?: string; detailBusy?: string[]; detailErrors?: Record<string, string> }>();
 const emit = defineEmits<{ decide: [entry: SyncDecisions['entries'][number]]; reader: [changeId: string]; detail: [changeId: string, side: SyncFixedDetailRequest['side']] }>();
 const { t, te, locale } = useI18n();
@@ -39,7 +40,15 @@ const sides = ['baseline', 'current', 'source'] as const;
 const sideLabel = (side: typeof sides[number]) => t(side === 'baseline' ? 'sync.baseline' : side === 'current' ? 'sync.current' : 'sync.upstream');
 const absent = (change: Change, side: typeof sides[number]) => change.summaries[side].kind === 'absent';
 const operationTone = (operation: string) => operation === 'add' ? 'is-pass' : operation === 'remove' ? 'is-fail' : 'is-warn';
-const diagnostics = computed(() => presentation.value.diagnostics.map((diagnostic, index) => ({ ...diagnostic, tone: props.view.candidate.diagnostics[index]?.severity === 'error' ? 'is-fail' : props.view.candidate.diagnostics[index]?.severity === 'warning' ? 'is-warn' : 'is-info' })));
+const diagnostics = computed(() => presentation.value.diagnostics.map((diagnostic, index) => {
+  const issue = props.view.candidate.diagnostics[index];
+  const reason = issue && schemaDiagnosticText(issue, locale.value);
+  return {
+    ...diagnostic,
+    message: reason ? `${reason} (${diagnostic.code})` : diagnostic.message,
+    tone: issue?.severity === 'error' ? 'is-fail' : issue?.severity === 'warning' ? 'is-warn' : 'is-info',
+  };
+}));
 const statusTone = computed(() => !props.view.applicable ? 'is-warn' : props.view.candidate.diagnostics.some(d => d.severity === 'error') ? 'is-fail' : 'is-info');
 const conflictsFor = (changeId: string) => props.view.candidate.conflicts.filter(c => c.changeId === changeId);
 const detailKey = (changeId: string, side: string) => `${props.view.candidate.id}:${changeId}:${side}`;
