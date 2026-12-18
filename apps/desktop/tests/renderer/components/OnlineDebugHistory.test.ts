@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { ContractWorkspaceSchema, DebugHistoryPageSchema, DebugHistoryRecordSchema, resolveRequestSettings } from "@apicc/core/schema";
+import { Select } from "ant-design-vue";
+import { ApiTestCaseSchema, ContractWorkspaceSchema, DebugHistoryPageSchema, DebugHistoryRecordSchema, resolveRequestSettings } from "@apicc/core/schema";
 import type { ApiRequest, DebugHistoryPage, DebugHistoryReadResult, DebugHistoryRecord, DebugHistorySummary } from "@apicc/core";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
@@ -67,10 +68,16 @@ async function restore() {
   expect(action.text()).toBe("恢复为新请求");
   await action.trigger("click"); await flushPromises();
 }
-async function fixture() {
+async function fixture(linked = false) {
   const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!, collection = project.collections[0]!, first = collection.apis[0]!;
   first.contract.request.auth = { kind: "none" };
   const second = structuredClone(first); second.contract.id = crypto.randomUUID(); second.contract.metadata.name = "Other API"; collection.apis.push(second);
+  if (linked) {
+    const saved = { scope: "base", parameters: {}, preOperations: [], postOperations: [], assertions: [] };
+    first.cases = ApiTestCaseSchema.array().parse([{ ...saved, id: "target", name: "指定覆盖", parameters: { id: "case-only" },
+      requestOverride: { ...structuredClone(first.contract.request), path: "/override", requestSettings: { totalTimeoutMs: 2800 } } },
+      { ...saved, id: "base", name: "接口默认" }]);
+  }
   const locator = (id = first.contract.id): ApiLocator => ({ workspaceId: "11", groupId: "22", projectId: project.id, collectionId: collection.id, folderIds: [], apiId: id });
   const path = (id = first.contract.id) => `33/collections/${collection.id}/apis/${id}/api.yaml`;
   const view = { project, problems: [], assets: { ...context.scope, format: "contract-files-v1" as const, contractProjectId: project.id, version: "1", manifestHash: "a".repeat(64), files: [first, second].map(asset => ({ path: path(asset.contract.id).slice(3), content: "", size: 0, hash: "a".repeat(64), version: "1" })) } };
@@ -91,6 +98,122 @@ async function fixture() {
 }
 
 describe("saved online API debug history", () => {
+  it.each(["prefix", "query"])("loads an override differing only by %s inheritance", async kind => {
+    const f = await fixture(true);
+    try {
+      const source = f.online.execution.project!.collections[0]!.apis[0]!.cases[0]!.requestOverride!;
+      const active = f.online.editorApi!.contract;
+      active.request = { ...source, ...(kind === "prefix" ? { ignorePathPrefix: true } : { appendQueryKeys: ["page"] }) };
+      const tap = async (id: string) => { await drawer().get('[data-testid="' + id + '"]').trigger("click"); await flushPromises(); };
+      await tap("online-debug-more");
+      await tap("linked-cases-open");
+      const preview = drawer().get('[data-testid="linked-case-preview"]').text();
+      expect(preview).toContain(kind === "prefix" ? "路径前缀" : "查询参数追加规则");
+      await tap("linked-case-load");
+      await tap("linked-case-confirm");
+      expect(active.request).toEqual(source);
+      expect(active.request).not.toHaveProperty("ignorePathPrefix");
+      expect(active.request).not.toHaveProperty("appendQueryKeys");
+    } finally { f.clean(); }
+  });
+  it.each(["edit", "remove", "project-missing"])("revokes an old case confirmation on %s", async kind => {
+    const f = await fixture(true);
+    try {
+      await f.adapter.editor.load(f.locator());
+      const active = f.online.editorApi!.contract;
+      active.request.path = "/preserved";
+      const tap = async (id: string) => { await drawer().get('[data-testid="' + id + '"]').trigger("click"); await flushPromises(); };
+      await tap("online-debug-more");
+      await tap("linked-cases-open");
+      await tap("linked-case-load");
+      expect(drawer().find('[data-testid="linked-case-confirm"]').exists()).toBe(true);
+      const test = f.adapter.editor.api!.cases[0]!;
+      if (kind === "edit") test.requestOverride!.path = "/unsaved";
+      if (kind === "remove") expect(f.adapter.cases.removeCase(test.id, test.scope)).toBe(true);
+      if (kind === "project-missing") f.online.sessions["11"]!.projects = [];
+      await flushPromises();
+      expect(drawer().find('[data-testid="linked-case-confirm"]').exists()).toBe(false);
+      if (kind !== "project-missing") expect(drawer().get('[data-testid="linked-case-blocked"]').text()).toContain("保存");
+      expect(active.request.path).toBe("/preserved");
+      if (kind === "edit") expect(test.requestOverride!.path).toBe("/unsaved");
+      expect(f.online.execution.confirmedProject()!.collections[0]!.apis[0]!.cases[0]!.requestOverride!.path).toBe("/override");
+    } finally { f.clean(); }
+  });
+  it("previews a saved case, then loads only its request into the active online tab on confirmation", async () => {
+    const f = await fixture(true);
+    try {
+      const entry = f.online.editorApi!, buffer = f.online.sessions["11"]!.buffers[f.path()]!;
+      expect(f.online.execution.hasProjectUpdates).toBe(false);
+      expect([buffer.loading, !!buffer.conflict, f.online.execution.saveFeedback?.status]).toEqual([false,false,undefined]);
+      const active = entry.contract.request;
+      active.path = "/draft";
+      buffer.debugParameters = { probe: "transient" };
+      buffer.debugSettings = { totalTimeoutMs: 3100 };
+      const old = buffer.snapshot;
+      const sources = f.online.execution.project!.collections[0]!.apis[0]!;
+      const baseline = JSON.stringify(sources);
+      const tap = async (id: string) => { await drawer().get('[data-testid="' + id + '"]').trigger("click"); await flushPromises(); };
+      const start = async () => { await tap("online-debug-more"); await tap("linked-cases-open"); };
+      await start();
+      const preview = drawer().get('[data-testid="linked-case-preview"]').text();
+      expect(preview).toContain("/draft");
+      expect(preview).toContain("/override");
+      expect(drawer().find('[data-testid="linked-case-run"]').exists()).toBe(false);
+      await tap("linked-case-load");
+      expect(drawer().get('[data-testid="linked-case-warning"]').text()).toContain("未保存");
+      await tap("linked-case-cancel");
+      expect(entry.contract.request.path).toBe("/draft");
+      expect(buffer.debugParameters).toEqual({ probe: "transient" });
+      await tap("linked-case-load");
+      await tap("linked-case-confirm");
+      expect(entry.contract.request).toEqual(sources.cases[0]!.requestOverride);
+      expect(buffer.debugParameters).toEqual({});
+      expect(buffer.debugSettings).toEqual({ totalTimeoutMs: 3100 });
+      expect(buffer.snapshot).toBe(old);
+      expect(f.online.editorDirty).toBe(true);
+      entry.contract.request.path = "/adjusted";
+      expect(JSON.stringify(sources)).toBe(baseline);
+      await start();
+      const select = f.wrapper().findAllComponents(Select).find(item => item.attributes("data-testid") === "debug-case-select")!;
+      select.vm.$emit("update:value", JSON.stringify(["base", "base"]));
+      await flushPromises();
+      expect(drawer().get('[data-testid="linked-case-preview"]').text()).toContain(sources.contract.request.path);
+      await tap("linked-case-load");
+      await tap("linked-case-confirm");
+      expect(entry.contract.request).toEqual(sources.contract.request);
+      expect(f.online.editorDirty).toBe(false);
+      expect(f.calls.map(c => c.operation).filter(k => !["assets", "list", "debugHistoryList"].includes(k))).toEqual([]);
+    } finally { f.clean(); }
+  });
+  it("invalidates an online load confirmation when access, the request or its owner changes", async () => {
+    const f = await fixture(true);
+    try {
+      const tap = async (id: string) => { await drawer().get('[data-testid="' + id + '"]').trigger("click"); await flushPromises(); };
+      await tap("online-debug-more");
+      await tap("linked-cases-open");
+      await tap("linked-case-load");
+      const confirm = () => drawer().find('[data-testid="linked-case-confirm"]').exists();
+      expect(confirm()).toBe(true);
+      const first = f.online.editorApi!;
+      first.contract.request.path = "/late-change";
+      await flushPromises();
+      expect(confirm()).toBe(false);
+      await tap("linked-case-load");
+      const project = f.online.sessions["11"]!.projects[0]!;
+      project.myRole = "VIEWER";
+      await flushPromises();
+      expect(confirm()).toBe(false);
+      project.myRole = "EDITOR";
+      await flushPromises();
+      await tap("linked-case-load");
+      await f.online.selectNode("api", f.path(f.second.contract.id));
+      await flushPromises();
+      expect(confirm()).toBe(false);
+      expect(first.contract.request.path).toBe("/late-change");
+      expect(f.online.editorApi!.contract.request).toEqual(f.second.contract.request);
+      expect(f.online.editorDirty).toBe(false);
+    } finally { f.clean(); }
+  });
   it("filters the project console across requests, excluding foreign contexts and hiding data once access is lost", async () => {
     const f = await fixture();
     try {

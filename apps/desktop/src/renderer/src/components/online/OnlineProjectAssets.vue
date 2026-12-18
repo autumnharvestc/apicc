@@ -21,9 +21,12 @@ import type { TestingPane } from "../../../../shared/testing.js";
 import type { ApiLocator } from "../../../../shared/locations.js";
 import type { CaseIdentity } from "../../stores/cases.js";
 import { apiSessionKey } from "../../stores/localIdentity.js";
+import { caseUnit } from "../../stores/editorDiskRefresh.js";
 import WfDesigner from "../WfDesigner.vue";
 import CredentialEditor from "../CredentialEditor.vue";
 import OnlineApiEditor from "../OnlineApiEditor.vue";
+import LinkedCaseDialog from "../LinkedCaseDialog.vue";
+import { jsonCopy, sameDiskValue } from "../../stores/diskDrafts.js";
 import ProjectAssetsPanel from "../ProjectAssetsPanel.vue";
 import ActionMenu from "../ActionMenu.vue";
 import { addressError } from "../../lib/requestAddress.js";
@@ -48,7 +51,7 @@ import { prepareHistoryRestore, type HistoryRestore } from "../../stores/onlineH
 import OnlineHistoryRepair from "./OnlineHistoryRepair.vue";
 import { locateOnlineApi } from "../../stores/online.js";
 import { collaborationTime } from "./collaborationPresentation.js";
-import { hasProjectAssetDrafts } from "../../stores/assetDrafts.js";
+import { hasAssetControlDrafts, hasInactiveProtocolEdits, hasProjectAssetDrafts } from "../../stores/assetDrafts.js";
 const props = defineProps<{
   activeEnvironment?:import("../../debugEnvironment.js").DebugEnvironmentSelection; online: ReturnType<typeof createOnlineStore>; adapter: ReturnType<typeof createOnlineProjectAdapter>; localProjects: Array<{ label: string; project: ContractProject }>; ai?: import('../../stores/ai.js').AiStore;
   view?: SwitchView; apiActivating?: boolean; materialsOpen?: boolean; assetsOpen?: boolean; titlePath?: string;
@@ -301,8 +304,14 @@ const request = computed(() => draft.value?.request ?? props.online.editorApi?.c
 const requestKey = computed(() => draft.value ? 'draft/' + draft.value.id : props.online.editorPath);
 const debugPathKey = computed(() => JSON.stringify([contextKey.value, requestKey.value]));
 const debugSettingsOpen = ref(false), previewOpen = ref(false);
+const linkedCasesOpen = ref(false), linkedCase = ref<CaseIdentity>();
+const linkedTitle = computed(() => locale.value.startsWith("zh") ? "关联用例" : "Linked cases");
 function debugMenu(key: string) {
   if (key === "settings") debugSettingsOpen.value = true;
+  else if (key === "cases" && selectedEntry.value && !draft.value) {
+    linkedCase.value = undefined;
+    linkedCasesOpen.value = true;
+  }
   else if (key === "preview") previewOpen.value = true;
   else if (key === "session") newDebugSession();
 }
@@ -311,6 +320,59 @@ const requestBuffer = computed(() => {
   return !draft.value && id && path ? props.online.sessions[id]?.buffers[path] : undefined;
 });
 const debugParameters = computed(() => draft.value?.parameters ?? requestBuffer.value?.debugParameters ?? {});
+// The API buffer contains api.yaml only. Case files belong to the accepted project snapshot.
+const savedEntry = computed(() => {
+  if (!linkedCasesOpen.value || !selectedEntry.value || execution.value.projectAccessLost) return;
+  const snapshot = execution.value.confirmedProject();
+  return snapshot && findProjectSaveApi(snapshot, selectedEntry.value);
+});
+const selectedCase = computed(() => {
+  const items = savedEntry.value?.cases, selected = linkedCase.value;
+  return selected ? items?.find(item => item.id === selected.caseId && item.scope === selected.scope) : items?.[0];
+});
+const linkedSource = computed(() => selectedCase.value?.requestOverride ?? savedEntry.value?.contract.request);
+const loadBlocked = computed(() => {
+  const slot = requestBuffer.value;
+  if (!slot?.api || !savedEntry.value || !selectedCase.value) return t("testPresentation.noCases");
+  const key = apiSessionKey(props.adapter.editorRoot(), selectedEntry.value!);
+  const session = props.adapter.editor.sessions[key];
+  const { id, scope } = selectedCase.value;
+  if (session) {
+    const draft = session.api.cases.find(item => item.id === id && item.scope === scope);
+    const invalid = props.adapter.cases.diskDraftUnits(key, session.generation).includes(caseUnit({ caseId: id, scope }));
+    if (invalid || !sameDiskValue(draft, selectedCase.value)) {
+      return locale.value.startsWith("zh") ? "请先在「测试」中核对并保存此用例。" : "Review and save this case in Tests first.";
+    }
+  }
+  const latest = execution.value.latestView?.project;
+  if (slot.conflict || slot.loading || execution.value.saveFeedback?.status === "unknown"
+    || (latest && !sameDiskValue(findProjectSaveApi(latest, selectedEntry.value!), savedEntry.value))) {
+    return locale.value.startsWith("zh") ? "请先核对项目更新和用例版本。" : "Review project updates and the saved case first.";
+  }
+  if (hasAssetControlDrafts(slot, "request") || hasInactiveProtocolEdits(slot)) {
+    return locale.value.startsWith("zh") ? "请先处理未完成的请求字段或其他协议草稿。" : "Resolve unfinished request fields or other protocol drafts first.";
+  }
+  return "";
+});
+const loadReadOnly = computed(() => {
+  const context = execution.value.context;
+  if (!context || props.online.activeWorkspaceId !== context.scope.workspaceId) return true;
+  const session = props.online.sessions[context.scope.workspaceId];
+  return !session || session.workspace.myRole === "VIEWER" || !!session.ownerId && session.ownerId !== context.ownerId
+    || !session.projects.some(row => row.id === context.scope.projectId)
+    || readOnly.value || !props.online.canEdit(props.online.editorPath);
+});
+function loadLinkedCase() {
+  const slot = requestBuffer.value, template = linkedSource.value;
+  if (!linkedCasesOpen.value || !slot?.api || !template || loadBlocked.value || loadReadOnly.value
+    || props.online.saving || execution.value.running) return;
+  slot.api.contract.request = jsonCopy(template);
+  delete slot.inactiveProtocols;
+  delete slot.protocolBaseline;
+  slot.debugParameters = {};
+  linkedCasesOpen.value = false;
+}
+watch([debugPathKey, moduleView, requestBuffer], () => { linkedCasesOpen.value = false; }, { flush: "sync" });
 function resetParameters() {
   if (draft.value) draft.value.parameters = {};
   else if (requestBuffer.value) requestBuffer.value.debugParameters = {};
@@ -880,7 +942,9 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             </template>
             <template #more>
               <ActionMenu :label="t('requestWorkbench.more')" test-id="online-debug-more" :disabled="(!selectedEntry && !draft) || readOnly || execution.running"
-                :items="[{ key: 'preview', label:t('requestPreview.title'), testId:'request-preview-open' }, { key: 'settings', label: t('debugLoop.settings'), testId:'debug-settings-open' }, { key: 'session', label: t('onlineExecution.newSession') }]" @select="debugMenu">⋯</ActionMenu>
+                :items="[{ key: 'preview', label:t('requestPreview.title'), testId:'request-preview-open' },
+                  ...(selectedEntry && !draft ? [{ key: 'cases', label:linkedTitle, testId:'linked-cases-open' }] : []),
+                  { key: 'settings', label: t('debugLoop.settings'), testId:'debug-settings-open' }, { key: 'session', label: t('onlineExecution.newSession') }]" @select="debugMenu">⋯</ActionMenu>
             </template>
             <template #feedback>
               <button v-if="Object.keys(debugParameters).length" class="ghost" data-testid="request-clear-parameters" @click="resetParameters">
@@ -897,6 +961,12 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <RequestPreview v-if="previewOpen && request && execution.project" :request="request" :project="execution.project"
             :parameters="debugParameters" :collection-id="selectedEntry?.collectionId" :folder-ids="selectedEntry?.folderIds" :environment-id="execution.environmentId || undefined"
             :location="execution.location.kind === 'agent' ? t('onlineExecution.agent') : undefined" @close="previewOpen = false" />
+          <LinkedCaseDialog v-if="linkedCasesOpen && savedEntry && request" :title="linkedTitle" :items="savedEntry.cases"
+            :selected="selectedCase" :current="request" :source="linkedSource" :revision="requestBuffer?.version"
+            :dirty="!sameDiskValue(request, savedEntry.contract.request)" :restored="Object.keys(debugParameters).length ? debugParameters : null"
+            :blocked="loadBlocked" :read-only="loadReadOnly" :busy="online.saving || execution.running"
+            :environment-name="execution.project?.environments.find(env => env.id === execution.environmentId)?.name"
+            @select="item => linkedCase = { caseId: item.id, scope: item.scope }" @load="loadLinkedCase" @close="linkedCasesOpen = false" />
           <DebugSettings v-if="debugSettingsOpen" :api="adapter.bridge" :protocol="request?.protocol" :agent="execution.location.kind === 'agent'" :open="debugSettingsOpen" v-model:overrides="debugSettings" @close="debugSettingsOpen = false" />
           <section v-if="selectedEntry || draft" class="api-response" :class="{ expanded: responseOpen }" data-testid="online-debug-response">
             <ResponseViewer :api="adapter.bridge"
