@@ -96,6 +96,17 @@ describe("atomic online directory operations", () => {
 });
 
 import { duplicateAsset, duplicateCase } from "../../../src/shared/directoryChange.js";
+it("reports a duplicate copy name separately from an occupied identity", () => {
+  const project = definition(), collection = project.collections[0]!, source = collection.apis[0]!;
+  const copy = duplicateAsset(source, true);
+  const request = input(project, { kind: "create-api", apiId: copy.contract.id, caseId: copy.cases[0]!.id,
+    defaultNonce: randomUUID(), name: source.contract.metadata.name, copy, request: copy.contract.request,
+    target: { kind: "container", collectionId: collection.id, folderIds: [] } });
+  expect(prepareOnlineDirectoryWrite(view(project), request)).toMatchObject({ status: "name-conflict" });
+  copy.cases[0]!.id = source.cases[0]!.id;
+  expect(prepareOnlineDirectoryWrite(view(project), request)).toMatchObject({ status: "identity-conflict" });
+});
+
 it("recovers exactly the submitted case set after an ambiguous copy",()=>{
   const project=definition(),collection=project.collections[0]!,source=collection.apis[0]!;
   const copy=duplicateAsset(source,true);

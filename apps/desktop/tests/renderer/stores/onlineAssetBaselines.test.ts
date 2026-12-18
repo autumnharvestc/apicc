@@ -69,6 +69,26 @@ async function fixture(route:'directory'|'adapter',configure?:(project:ContractP
   };
 }
 
+it('copies the pending request together with cases saved independently after opening its tab', async () => {
+  const f = await fixture('directory');
+  try {
+    const { online } = f, path = online.editorPath!;
+    const original = clone(f.draft());
+    expect(online.directoryCopyDraft(path)).toBeUndefined();
+    f.draft().contract.request.path = '/pending';
+    const savedCase = { ...clone(original.cases[0]!), id: crypto.randomUUID(), name: 'Saved from Test' };
+    await f.remote(project => project.collections[0]!.apis[0]!.cases.push(savedCase), true);
+    const draft = online.directoryCopyDraft(path)!;
+    expect(draft.contract.request.path).toBe('/pending');
+    expect(draft.cases).toEqual([...original.cases, savedCase]);
+    draft.cases.at(-1)!.name = 'Copy only';
+    expect(f.draft().cases).toEqual(original.cases);
+    expect(online.execution.confirmedProject()!.collections[0]!.apis[0]!.cases.at(-1)!.name).toBe('Saved from Test');
+    expect(online.directoryCopyDraft(path.replace('33/', '44/'))).toBeUndefined();
+    expect(f.calls.filter(row => row.method === 'PUT')).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
 it.each(['api', 'folder'] as const)('keeps the request tab and its private inputs after an online %s move, then saves to its new path', async type => {
   const target = crypto.randomUUID();
   const f = await fixture('directory', project => {

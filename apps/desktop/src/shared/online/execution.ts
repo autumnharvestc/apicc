@@ -66,7 +66,7 @@ export const OnlineDatasetContentSchema = z.object({ columns: z.array(z.string()
 export const OnlinePublishResultSchema = z.object({ scope: ServerProjectScopeSchema, view: OnlineProjectViewSchema }).strict();
 export const OnlineDirectoryResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("saved"), view: OnlineProjectViewSchema, path: z.string(), recovered: z.boolean() }).strict(),
-  z.object({ status: z.enum(["version-conflict", "target-missing", "ambiguous-default", "legacy-layout", "unknown", "identity-conflict"]),
+  z.object({ status: z.enum(["version-conflict", "target-missing", "ambiguous-default", "legacy-layout", "unknown", "identity-conflict", "name-conflict"]),
     view: OnlineProjectViewSchema.optional() }).strict(),
   z.object({ status: z.literal("referenced"), view: OnlineProjectViewSchema,
     references: z.array(z.object({ kind: z.enum(["workflow", "suite", "stress-plan"]), id: z.string(), name: z.string() }).strict()) }).strict(),

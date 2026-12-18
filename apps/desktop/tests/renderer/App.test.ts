@@ -2526,6 +2526,26 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     } finally { wrapper.unmount(); }
   });
 
+  it("keeps the copy name editable and explains a local name conflict without IPC details", async () => {
+    const wrapper = await mountApp(document.body);
+    const create = vi.spyOn(failingApi, "apiCreateFromRequestDraft");
+    try {
+      await openLocalDir(wrapper);
+      await clickApiAndWait(wrapper);
+      const original = await failingApi.treeGet();
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-copy").trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="save-free-btn"]').exists()).toBe(true));
+      create.mockRejectedValueOnce(new Error("Error invoking remote method 'api:create-from-request-draft': Error: directory-name-conflict"));
+      await submitNewApiDraft(wrapper, "Duplicate");
+      await vi.waitFor(() => expect(expectBody("free-save-error").text()).toContain("目标已有同名接口"));
+      expect(expectBody("free-save-error").text()).not.toContain("directory-name-conflict");
+      expect((expectBody("free-save-name").element as HTMLInputElement).value).toBe("Duplicate");
+      expect((expectBody("free-save-submit").element as HTMLButtonElement).disabled).toBe(false);
+      expect(await failingApi.treeGet()).toEqual(original);
+    } finally { create.mockRestore(); wrapper.unmount(); }
+  });
+
   it("directory operations preserve source and cancel a copy without writing", async () => {
     const wrapper=await mountApp(document.body);
     try {

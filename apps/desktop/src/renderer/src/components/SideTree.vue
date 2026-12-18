@@ -784,6 +784,7 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
               <div v-for="row in ops.summary.rows" :key="row.source" :title="row.source">{{ row.source }} → {{row.label}}</div>
             </div>
             <span v-if="ops.summary.rows.some(row=>row.clash)" role="alert">{{ ops.say("目标已有同名项，请更名或更换位置","Name already used at destination") }}</span>
+            <span v-if="ops.state.mode === 'copy' && ops.summary.folders">{{ops.say("文件夹","Folders")}} {{ops.summary.folders}} · {{ops.say("包含空目录、目录设置和前后置操作","Includes empty folders, folder settings and pre- and post-operations")}}</span>
             <span v-if="ops.summary.folders||ops.summary.rows.length>1">{{ops.say("接口","Endpoints")}} {{ops.summary.apis}} · {{ops.state.mode === "copy" ? ops.say("携带用例","Cases included") : ops.say("用例","Cases")}} {{ops.summary.cases}}</span>
             <span v-if="ops.summary.changed.length">{{ops.say("继承变化","Inheritance changes")}} · {{ops.summary.changed.join(" · ")}}</span>
             <span v-if="ops.summary.dependencies.required.length">{{ops.say("新建依赖","Dependencies")}} · {{ops.summary.dependencies.required.join(" · ")}}</span>

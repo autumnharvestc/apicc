@@ -431,6 +431,7 @@ async function submitFreeSave() {
       const revisionConflict = /project source revision conflict/i.test(message);
       if (tab.source.saveParent !== undefined && (targetMissing || revisionConflict)) freeSaveNeedsReload.value = true;
       saveError.value = targetMissing ? t("projectDirectory.targetMissing")
+        : message.includes("directory-name-conflict") ? t("onlineDirectory.errors.name-conflict")
         : message.includes("REQUEST_SAVE_DEFAULT_AMBIGUOUS") ? t("projectDirectory.defaultAmbiguous")
           : revisionConflict ? t(tab.source.saveParent === undefined ? "projectDirectory.revisionConflictFree" : "projectDirectory.revisionConflict") : message;
     }

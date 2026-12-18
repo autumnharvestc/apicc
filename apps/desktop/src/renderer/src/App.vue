@@ -1007,8 +1007,7 @@ const directoryTools = computed<DirectoryBridge | undefined>(() => {
         startOnlineDirectoryAction("api",parent,copy,entry.id,withCases);
       },
       draft(node) {
-        const buffer=online.sessions[context.scope.workspaceId]?.buffers[node.id];
-        return buffer?.api && JSON.stringify(buffer.api)!==buffer.snapshot ? buffer.api : undefined;
+        return online.directoryCopyDraft(node.id);
       },
       async apply(change,revision,target,view) {
         if (!onlineDirectory.writable.value || key!==onlineDirectory.key.value || revision!==online.execution.view?.assets.version

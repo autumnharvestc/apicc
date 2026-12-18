@@ -369,6 +369,18 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         const files = execution.directoryFiles.map(file => ({ ...file, path: `${row.id}/${file.path}`, version: Number(file.version) }));
         return onlineProjectTree(onlineTreeToDto({ workspaceId: context.scope.workspaceId, rootVersion: 0, projects: [row], files }), row.id);
       },
+      directoryCopyDraft(path: string): ApiAsset | undefined {
+        const context = execution.context, buffer = activeSessionOf(this)?.buffers[path];
+        if (!context || !path.startsWith(`${context.scope.projectId}/`) || !this.canWriteDirectory(context)
+          || !buffer?.api || !buffer.snapshot || JSON.stringify(buffer.api) === buffer.snapshot) return;
+        const project = execution.confirmedProject(), captured = formalBaselines.get(buffer);
+        if (!project || !captured || captured.project.id !== project.id || !sameProjectSaveValue(captured.context, context)) return;
+        const source = locateOnlineApi(project, path.slice(context.scope.projectId.length + 1));
+        const baseline = JSON.parse(buffer.snapshot) as ApiAsset;
+        if (!source || source.target.apiId !== buffer.api.contract.id || baseline.contract.id !== source.target.apiId) return;
+        // The Test view can save cases independently while this request tab stays open.
+        return rebaseOnlineApiDraft(project, source.target, baseline, buffer.api);
+      },
       refreshAppliedProjectTree(move?: DirectoryMove): void {
         const session = activeSessionOf(this), context = execution.context, view = execution.view;
         const project = execution.confirmedProject();

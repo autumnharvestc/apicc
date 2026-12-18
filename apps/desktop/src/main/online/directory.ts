@@ -194,8 +194,9 @@ export function prepareOnlineDirectoryWrite(view: OnlineProjectView, input: Onli
     kind => kind === "contract" ? change.apiId : change.caseId, project.id);
   const template=change.copy ?? api;
   if (change.copy && (template.contract.id!==change.apiId || template.cases[0]?.id!==change.caseId
-      || template.cases.some(c=>occupied.has(c.id.toLowerCase())) || container.apis.some(item=>item.contract.metadata.name===name)))
+      || template.cases.some(c=>occupied.has(c.id.toLowerCase()))))
     return { status:"identity-conflict",view };
+  if (change.copy && container.apis.some(item => item.contract.metadata.name === name)) return { status: "name-conflict", view };
   container.apis.push(ApiAssetSchema.parse({ ...template, contract: { ...template.contract, metadata:{...template.contract.metadata,name}, request: change.request, ...(change.responses ? { responses: change.responses } : {}) } }));
   if (change.copy)rankDuplicate(project,[target.id,...target.folderIds].join("/"),change.copySourceId,change.apiId);
   return { project, path: `${targetPath(target.id, target.folderIds)}/apis/${change.apiId}/api.yaml` };

@@ -41,6 +41,9 @@ function lineage(project: ContractProject, path: string) {
   for (let i = 0; i < ids.length; i++) result.push(locateContainer(project, ids.slice(0, i + 1).join("/")));
   return result;
 }
+function folderCount(folder: ContractFolder): number {
+  return 1 + folder.folders.reduce((total, child) => total + folderCount(child), 0);
+}
 export function directoryPreview(
   source: ContractProject,
   destination: ContractProject,
@@ -104,7 +107,7 @@ export function directoryPreview(
     dependencies,
     apis: assets.length,
     cases: !copy || includeCases ? assets.reduce((sum, a) => sum + a.cases.length, 0) : 0,
-    folders: folders.length,
+    folders: folders.reduce((total, folder) => total + folderCount(folder), 0),
   };
 }
 
