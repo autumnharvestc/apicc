@@ -3,6 +3,8 @@ import { createServer } from "node:http";
 import { expect, it } from "vitest";
 import { createProjectSnapshot } from "../../src/assets/snapshot.js";
 import type { ParameterBinding } from "../../src/contract/request.js";
+import { generateRequestSnippet } from "../../src/design/document.js";
+import { buildDocumentProjection } from "../../src/design/projection.js";
 import { createHttpClient } from "../../src/http/client.js";
 import { parseContractOpenapi } from "../../src/import/contractOpenapi.js";
 import { previewContainerSettings } from "../../src/request/containerSettings.js";
@@ -97,4 +99,61 @@ it("does not infer headers for non-JSON requests or evaluate invalid media as he
   }
   request.body = { kind: "none" };
   expect(resolve().actual.headers).toEqual({});
+});
+
+const languages = ["curl-posix", "powershell", "javascript-fetch"] as const;
+
+it.each(languages)("matches the effective JSON media type and explicit opt-out in %s", language => {
+  const media = "application/merge-patch+json";
+  const { api, project, request, resolve } = fixture(media);
+  const snippet = () => generateRequestSnippet(buildDocumentProjection(createProjectSnapshot(project),
+    { kind: "apis", contractIds: [api.contract.id] }).apis[0]!, language);
+  expect(resolve().actual.headers).toEqual({ "Content-Type": media });
+  expect(snippet().code).toContain(media);
+  request.body = { kind: "json", content: "3" };
+  expect(snippet().code).toContain("application/json");
+  const header: ParameterBinding = { id: randomUUID(), kind: "inline", name: "CoNtEnT-TYPE", value: "application/manual",
+    schema: { kind: "scalar", type: "string" }, description: "", required: false, enabled: false };
+  request.headers.push(header);
+  expect(resolve().actual.headers).toEqual({});
+  const disabled = snippet();
+  expect(disabled.code).not.toMatch(/application\//);
+  if (language === "powershell") {
+    expect(disabled.code).toBe("");
+    expect(disabled.diagnostics).toContainEqual(expect.objectContaining({
+      severity: "error", path: "request.headers", code: "SNIPPET_POWERSHELL_CONTENT_TYPE_DISABLED",
+    }));
+  } else if (language === "curl-posix") {
+    expect(disabled.code).toContain("--header 'Content-Type:'");
+  } else {
+    expect(disabled.code).toContain('body: new TextEncoder().encode("3")');
+  }
+  header.enabled = true;
+  request.body = { kind: "json", content: "3", mediaType: "application/*+json" };
+  expect(resolve().actual.headers).toEqual({ "CoNtEnT-TYPE": "application/manual" });
+  expect(snippet().code.match(/content-type/gi)).toHaveLength(1);
+  expect(snippet().code).toContain("application/manual");
+  header.value = "application/json\r\nX-Injected: yes";
+  expect(snippet().code).toBe("");
+});
+
+it.each(languages)("blocks unsafe inferred media in %s without exposing the input", language => {
+  const { api, project, request } = fixture();
+  const snippet = () => generateRequestSnippet(buildDocumentProjection(createProjectSnapshot(project),
+    { kind: "apis", contractIds: [api.contract.id] }).apis[0]!, language);
+  const injected = "application/json\r\nX-Injected: yes";
+  for (const mediaType of ["", "text/plain", "application/*+json", "application/{{secret}}+json", injected]) {
+    request.body = { kind: "json", content: "3", mediaType };
+    const result = snippet();
+    expect(result.code).toBe("");
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      severity: "error", path: "request.body.mediaType", code: "SNIPPET_JSON_MEDIA_TYPE_INVALID",
+    }));
+    expect(JSON.stringify(result)).not.toMatch(/secret|X-Injected/);
+  }
+  request.body = { kind: "binary", file: { path: "sample.bin" }, contentType: injected };
+  expect(snippet().code).toBe("");
+  request.body = { kind: "multipart", entries: [{ kind: "file", id: randomUUID(), enabled: true,
+    name: "file", file: { path: "sample.bin" }, contentType: "application/json;\r\ncharset=UTF-8" }] };
+  expect(snippet().code).toBe("");
 });

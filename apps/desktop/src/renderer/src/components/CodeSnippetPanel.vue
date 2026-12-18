@@ -7,7 +7,14 @@ import type { DocumentApi, RequestSnippetLanguage } from "@apicc/core";
 import { useI18n } from "vue-i18n";
 
 const props = defineProps<{ api: DocumentApi }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+
+function diagnosticText(code: string, fallback: string) {
+  if (locale.value !== "zh-CN") return fallback;
+  if (code === "SNIPPET_POWERSHELL_CONTENT_TYPE_DISABLED") return "PowerShell 可能自动添加已禁用的 Content-Type。请改用 cURL 或 fetch。";
+  if (code === "SNIPPET_JSON_MEDIA_TYPE_INVALID") return "请选择具体的 JSON 媒体类型或手动指定 Content-Type 请求头。";
+  return fallback;
+}
 const language = ref<RequestSnippetLanguage>("curl-posix");
 const snippet = computed(() => generateRequestSnippet(props.api, language.value));
 const copied = ref(false);
@@ -57,7 +64,7 @@ onBeforeUnmount(() => { if (copiedTimer) clearTimeout(copiedTimer); });
     <p v-else class="snippet-unsupported" data-testid="snippet-unsupported">{{ t("design.snippetUnsupported") }}</p>
     <ul v-if="snippet.diagnostics.length" class="snippet-diagnostics" data-testid="snippet-diagnostics">
       <li v-for="(diagnostic, index) in snippet.diagnostics" :key="`${diagnostic.code}:${diagnostic.path}:${index}`" :class="`diagnostic-${diagnostic.severity}`">
-        {{ diagnostic.message }} <code v-if="diagnostic.path">{{ diagnostic.path }}</code>
+        {{ diagnosticText(diagnostic.code, diagnostic.message) }} <code v-if="diagnostic.path">{{ diagnostic.path }}</code>
       </li>
     </ul>
   </section>

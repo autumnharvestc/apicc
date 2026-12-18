@@ -546,7 +546,7 @@ function projectAuth(
 function projectRequestBody(body: DeepReadonly<RequestBody>, secretRefIds: Set<string>): z.infer<typeof DocumentRequestBodySchema> {
   const metadata = {
     ...("required" in body && body.required !== undefined ? { required: body.required } : {}),
-    ...("mediaType" in body && body.mediaType ? { mediaType: sanitizeText(body.mediaType, secretRefIds) } : {}),
+    ...("mediaType" in body && body.mediaType !== undefined ? { mediaType: sanitizeText(body.mediaType, secretRefIds) } : {}),
     ...("mediaExamples" in body && body.mediaExamples ? { mediaExamples: body.mediaExamples.map(e => ({ name: sanitizeText(e.name, secretRefIds), value: sanitizeJson(e.value, secretRefIds) })) } : {}),
     ...("schema" in body && body.schema ? { schema: projectSchema(body.schema, secretRefIds) } : {}),
   };

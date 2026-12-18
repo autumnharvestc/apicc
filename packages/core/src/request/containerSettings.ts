@@ -95,9 +95,7 @@ type ParamKind = "headers" | "query";
 const bodyDefaultLayer = -2;
 
 // Imported media keys are untrusted metadata, not templates. Only forward a concrete JSON type.
-function jsonMediaType(request?: Request): string | undefined {
-  if (request?.protocol !== "http" || request.body.kind !== "json") return;
-  const media = request.body.mediaType ?? "application/json";
+export function jsonMediaType(media = "application/json"): string | undefined {
   if (/^[a-z0-9][a-z0-9!#$&^_.+-]*\/(?:[a-z0-9][a-z0-9!#$&^_.+-]*\+)?json$/i.test(media)) return media;
 }
 
@@ -122,7 +120,8 @@ export function parameterLayers(kind: ParamKind, globals: readonly KeyValuePair[
   }
   let result: LayerParam[] = [];
   // Merge before filtering disabled rows so an explicit opt-out survives materialization.
-  const media = kind === "headers" && jsonMediaType(request);
+  const media = kind === "headers" && request?.protocol === "http" && request.body.kind === "json"
+    && jsonMediaType(request.body.mediaType);
   if (media && !globals.some(row => normalize(row.key) === "content-type")) {
     result.push({ key: "Content-Type", value: media, enabled: true, index: bodyDefaultLayer, overridden: false });
   }

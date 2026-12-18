@@ -700,6 +700,28 @@ describe("DesignPanel", () => {
     expect(api.designExportCalls).toHaveLength(0);
   });
 
+  it("禁用 JSON 媒体头时阻止不等价的 PowerShell 复制，并允许切换至 fetch", async () => {
+    const { wrapper, editor, design, i18n } = await mountDesignPanel();
+    const request = editor.sessions[editor.activeKey!]!.api.contract.request;
+    if (request.protocol !== "http") throw Error("Expected HTTP");
+    request.method = "POST";
+    request.body = { kind: "json", content: "{}", mediaType: "application/merge-patch+json" };
+    request.headers = [{ kind: "inline", id: crypto.randomUUID(), name: "Content-Type",
+      enabled: false, required: false, value: "application/json", schema: { kind: "scalar", type: "string" }, description: "" }];
+    await wrapper.get('[data-testid="design-document-tab"]').trigger("click");
+    await design.preview();
+    await flushPromises();
+    await wrapper.get('[data-testid="snippet-language"]').setValue("powershell");
+    expect(wrapper.get('[data-testid="snippet-copy"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[data-testid="snippet-diagnostics"]').text()).toContain("请改用 cURL 或 fetch");
+    i18n.global.locale.value = "en";
+    await flushPromises();
+    expect(wrapper.get('[data-testid="snippet-diagnostics"]').text()).toContain("Use cURL or fetch");
+    await wrapper.get('[data-testid="snippet-language"]').setValue("javascript-fetch");
+    expect(wrapper.get('[data-testid="snippet-code"]').text()).toContain("TextEncoder");
+    expect(wrapper.get('[data-testid="snippet-copy"]').attributes("disabled")).toBeUndefined();
+  });
+
   it("切换请求片段语言不改契约、不触发调试发送或读取凭据", async () => {
     let modelId = "";
     const { wrapper, api, editor, design } = await mountDesignPanel({}, async (api, locator) => {

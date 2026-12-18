@@ -1,4 +1,5 @@
 import { readerText, readerLanguageControl, readerLanguageScript, readerStyles } from "../report/readerPresentation.js";
+import { jsonMediaType } from "../request/containerSettings.js";
 import { z } from "zod";
 
 import { DocumentDiagnosticSchema, type DocumentApi, type DocumentDiagnostic, type DocumentProjection } from "./projection.js";
@@ -121,6 +122,20 @@ export function generateRequestSnippet(api: DocumentApi, language: RequestSnippe
   }
   if (enabledCookies.length > 0) headers.push({ name: "Cookie", value: enabledCookies.join("; ") });
 
+  const body = buildBody(request.body, diagnostics, api.contractId);
+  const hasContentType = headers.some((header) => header.name.toLowerCase() === "content-type");
+  if (!hasContentType && body.kind !== "none" && body.kind !== "multipart") {
+    const disabled = request.body.kind === "json" && request.headers.some(header =>
+      header.kind !== "unresolved" && !header.enabled && header.name.toLowerCase() === "content-type");
+    const contentType = disabled ? undefined : inferredContentType(request.body);
+    if (contentType) headers.push({ name: "Content-Type", value: contentType });
+    else if (disabled && language === "powershell") {
+      diagnostics.push(snippetDiagnostic("SNIPPET_POWERSHELL_CONTENT_TYPE_DISABLED", "request.headers", "Invoke-RestMethod may add a default Content-Type even when it is disabled. Use cURL or fetch to omit it.", api.contractId));
+    } else if (!disabled && request.body.kind === "json") {
+      diagnostics.push(snippetDiagnostic("SNIPPET_JSON_MEDIA_TYPE_INVALID", "request.body.mediaType", "Set a concrete JSON media type such as application/json or specify a Content-Type header.", api.contractId));
+    }
+  }
+
   for (let index = headers.length - 1; index >= 0; index -= 1) {
     const header = headers[index]!;
     if (!isValidHeaderName(header.name)) {
@@ -130,13 +145,6 @@ export function generateRequestSnippet(api: DocumentApi, language: RequestSnippe
       diagnostics.push(snippetDiagnostic("SNIPPET_HEADER_VALUE_INVALID", "request.headers", "Header values cannot contain control characters.", api.contractId));
       headers.splice(index, 1);
     }
-  }
-
-  const body = buildBody(request.body, diagnostics, api.contractId);
-  const hasContentType = headers.some((header) => header.name.toLowerCase() === "content-type");
-  if (!hasContentType && body.kind !== "none" && body.kind !== "multipart") {
-    const contentType = inferredContentType(request.body);
-    if (contentType) headers.push({ name: "Content-Type", value: contentType });
   }
 
   if (language === "javascript-fetch" && body.kind !== "none" && (request.method === "GET" || request.method === "HEAD")) {
@@ -577,7 +585,7 @@ function inferredContentType(body: Extract<DocumentApi["request"], { protocol: "
   switch (body.kind) {
     case "none":
     case "multipart": return undefined;
-    case "json": return "application/json";
+    case "json": return jsonMediaType(body.mediaType);
     case "xml": return "application/xml";
     case "text": return "text/plain;charset=UTF-8";
     case "graphql": return "application/json";
@@ -595,7 +603,11 @@ function serializeRequest(method: string, url: string, headers: HeaderValue[], b
 function serializeCurl(method: string, url: string, headers: HeaderValue[], body: BodyValue): string {
   const lines = [`curl --globoff --request ${quotePosix(method)} --url ${quotePosix(url)}`];
   for (const header of headers) lines.push(`  --header ${quotePosix(`${header.name}: ${header.value}`)}`);
-  if (body.kind === "text") lines.push(`  --data-raw ${quotePosix(body.value)}`);
+  if (body.kind === "text") {
+    // --data-raw adds application/x-www-form-urlencoded unless the header is removed explicitly.
+    if (!headers.some(header => header.name.toLowerCase() === "content-type")) lines.push("  --header 'Content-Type:'");
+    lines.push(`  --data-raw ${quotePosix(body.value)}`);
+  }
   if (body.kind === "binary") lines.push(`  --data-binary ${quotePosix(`@<PATH_TO_FILE>`)}`);
   if (body.kind === "multipart") {
     for (const part of body.parts) {
@@ -644,7 +656,11 @@ function serializePowerShell(method: string, url: string, headers: HeaderValue[]
 function serializeJavaScript(method: string, url: string, headers: HeaderValue[], body: BodyValue): string {
   const lines: string[] = [];
   let bodyExpression: string | undefined;
-  if (body.kind === "text") bodyExpression = JSON.stringify(body.value);
+  if (body.kind === "text") {
+    bodyExpression = JSON.stringify(body.value);
+    // A string body makes fetch synthesize text/plain, while UTF-8 bytes carry no implicit type.
+    if (!headers.some(header => header.name.toLowerCase() === "content-type")) bodyExpression = `new TextEncoder().encode(${bodyExpression})`;
+  }
   if (body.kind === "binary") {
     lines.push("const bodyFile = null; // Replace with a user-supplied File or Blob.");
     lines.push('if (!(bodyFile instanceof Blob)) throw new Error("Replace bodyFile with a user-supplied File or Blob.");');
@@ -730,6 +746,7 @@ function isCurlFormMetadataRepresentable(value: string): boolean {
   return !/[,;"\\=\u0000-\u001f\u007f]/.test(value);
 }
 function isValidMediaType(value: string): boolean {
+  if (!isValidHeaderValue(value)) return false;
   return /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:\s*;\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+\s*=\s*(?:[!#$%&'*+.^_`|~0-9A-Za-z-]+|"[^"\r\n]*"))*$/i.test(value);
 }
 
