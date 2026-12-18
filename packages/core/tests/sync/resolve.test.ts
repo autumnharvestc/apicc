@@ -84,6 +84,97 @@ describe("complete fixed candidate decisions", () => {
     expect(saved.slice(0,2)).toEqual(api.cases);
     expect(saved.at(-1)).toMatchObject({requestOverride:{body:{content:'[[],[{"quantity":100},{"quantity":51}]]'}}});
   });
+  it("keeps array indexes distinct from literal wildcard and dotted property names", async () => {
+    const f = await threeWayFixture();
+    for (const project of [f.baseProject, f.localProject, f.remoteProject]) {
+      const request = project.collections[0]!.apis[0]!.contract.request;
+      if (request.protocol !== "http") throw Error("HTTP required");
+      const integer = { kind: "scalar", type: "integer", maximum: project === f.remoteProject ? 50 : 100 } as const;
+      request.method = "POST";
+      request.body = { kind: "json", content: "", schema: {
+        kind: "object", required: [], additionalProperties: true, properties: {
+          a: { kind: "array", items: integer },
+          "a[*]": { kind: "scalar", type: "string" },
+          "a[0]": integer,
+          box: { kind: "object", required: [], additionalProperties: true, properties: { qty: integer } },
+          "box.qty": { kind: "scalar", type: "string" },
+        },
+      }};
+    }
+    const api = f.localProject.collections[0]!.apis[0]!;
+    const data = { a: [100, 101], "a[*]": "literal", "a[0]": 101, box: { qty: 100 }, "box.qty": "literal" };
+    api.cases = [ApiTestCaseSchema.parse({
+      id: randomUUID(), name: "array and literal", requestOverride: {
+        ...api.contract.request, body: { kind: "json", content: JSON.stringify(data) },
+      },
+    })];
+    const planInput = f.planInput(), candidate = await buildSyncCandidate(planInput);
+    const impacts = candidate.testImpacts!;
+    expect(impacts.map(row => row.field).sort()).toEqual(['body.a[0]', 'body.a[1]', 'body["a[0]"]', 'body.box.qty'].sort());
+    const decisions = decide(candidate, "take-source");
+    decisions.entries.push({ changeId: impacts.find(row => row.field === 'body["a[0]"]')!.changeId!, decision: "take-source" });
+    const plan = await resolveSyncCandidate({ candidate, decisions, planInput });
+    const saved = (await applyResolved(planInput, plan)).collections[0]!.apis[0]!.cases;
+    expect(saved).toHaveLength(2);
+    const request = saved.at(-1)?.requestOverride;
+    if (request?.protocol !== "http" || request.body.kind !== "json") throw Error("JSON required");
+    expect(JSON.parse(request.body.content)).toEqual({ ...data, "a[0]": 51 });
+  });
+  it("keeps indexed credential names out of numeric parameter suggestions", async () => {
+    const f = await threeWayFixture(), id = randomUUID();
+    for (const project of [f.baseProject, f.localProject, f.remoteProject]) {
+      const request = project.collections[0]!.apis[0]!.contract.request;
+      request.query.push({ id, kind: "inline", name: "token[0]", value: "101", enabled: true,
+        required: false, description: "", schema: { kind: "scalar", type: "integer", maximum: project === f.remoteProject ? 50 : 100 } });
+    }
+    const api = f.localProject.collections[0]!.apis[0]!;
+    api.cases = [ApiTestCaseSchema.parse({ id: randomUUID(), name: "indexed credential" })];
+    const candidate = await buildSyncCandidate(f.planInput());
+    const impact = candidate.testImpacts!.find(row => row.field === "query.token[0]");
+    expect(impact).toMatchObject({ current: "above", next: "invalid" });
+    expect(impact?.suggestion).toBeUndefined();
+  });
+  it("normalizes indexed response assertions without changing literal bracket keys", async () => {
+    const f = await threeWayFixture();
+    for (const project of [f.baseProject, f.localProject, f.remoteProject]) {
+      const model = project.models[0]!.schema;
+      if (model.kind !== "object") throw Error("model");
+      const item = { kind: "scalar", type: "integer", maximum: project === f.remoteProject ? 50 : 100 } as const;
+      model.properties.rows = { kind: "array", items: item };
+      model.properties["a[0]"] = item;
+      model.properties["a[*]"] = item;
+    }
+    const test = f.localProject.collections[0]!.apis[0]!.cases[0]!;
+    for (const path of ['$.rows[2]', '$["a[0]"]']) {
+      test.assertions.push({ id: randomUUID(), target: "bodyJson", path, op: "eq", expected: "10" });
+    }
+    const candidate = await buildSyncCandidate(f.planInput());
+    expect(candidate.testImpacts?.map(row => row.field).sort()).toEqual(['200 application/json.rows[*]', '200 application/json["a[0]"]']);
+  });
+  it("matches wildcard and recursive JSONPath assertions against actual schema paths", async () => {
+    const f = await threeWayFixture();
+    for (const project of [f.baseProject, f.localProject, f.remoteProject]) {
+      const model = project.models[0]!.schema;
+      if (model.kind !== "object") throw Error("model");
+      const qty = { kind: "scalar", type: "integer", maximum: project === f.remoteProject ? 50 : 100 } as const;
+      model.properties.rows = { kind: "array", items: {
+        kind: "object", properties: { qty }, required: [], additionalProperties: true,
+      } };
+      model.properties.extra = { kind: "object", properties: { qty }, required: [], additionalProperties: true };
+    }
+    const api = f.localProject.collections[0]!.apis[0]!;
+    api.cases = ["$.rows.*.qty", "$..qty", "$.extra[0].qty", "$..rows[2].qty", "$..extra..qty"].map(path =>
+      ApiTestCaseSchema.parse({ id: randomUUID(), name: path, assertions: [
+        { id: randomUUID(), target: "bodyJson", path, op: "eq", expected: "10" },
+      ] }));
+    const candidate = await buildSyncCandidate(f.planInput());
+    const affected = (path: string) => candidate.testImpacts?.filter(row => row.name === path).map(row => row.field).sort();
+    expect(affected("$.rows.*.qty")).toEqual(["200 application/json.rows[*].qty"]);
+    expect(affected("$..qty")).toEqual(["200 application/json.extra.qty", "200 application/json.rows[*].qty"]);
+    expect(affected("$.extra[0].qty")).toEqual([]);
+    expect(affected("$..rows[2].qty")).toEqual(["200 application/json.rows[*].qty"]);
+    expect(affected("$..extra..qty")).toEqual(["200 application/json.extra.qty"]);
+  });
   it("locates response assertions through referenced model changes", async () => {
     const f = await threeWayFixture();
     const api = f.localProject.collections[0]!.apis[0]!;

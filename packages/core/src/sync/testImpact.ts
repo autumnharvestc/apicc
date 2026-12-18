@@ -1,9 +1,10 @@
 import type { ApiAsset, ApiTestCase, HttpRequest, JsonValue, SchemaNode } from "../contract/model.js";
 import type { ContractProject } from "../contract/workspace.js";
 import { validateSchemaValue } from "../assert/schemaValue.js";
+import { jsonPathMatchesSchemaField, normalizeSavedAssertionPath } from "../assert/selection.js";
 import { constraintKeys } from "../contract/schemaNode.js";
 import { isCredentialFieldName } from "../import/schemaMapping.js";
-import { hasUnsafeNumber, numericBounds, parameterDefinition, parameterGroups, requestInputKey } from "../testing/contractPlan.js";
+import { contractChildPath, hasUnsafeNumber, numericBounds, parameterDefinition, parameterGroups, requestInputKey } from "../testing/contractPlan.js";
 import { hash } from "./files.js";
 import type { SyncTestImpact } from "./types.js";
 
@@ -39,7 +40,7 @@ function fields(asset: ApiAsset, project: ContractProject) {
     out.set(key, { path, schema, rules, ...(location ? { location } : {}), ...(response ? { response } : {}) });
     const child = (key: string | null) => location?.group === "body" ? { group: "body" as const, path: [...location.path,key] } : location;
     if (schema.kind === "object") for (const [key,node] of Object.entries(schema.properties)) {
-      visit(node, path + "." + key, schema.required.includes(key), child(key), response, trail, depth + 1);
+      visit(node, contractChildPath(path, key), schema.required.includes(key), child(key), response, trail, depth + 1);
     }
     if (schema.kind === "array") visit(schema.items, path + "[*]", false, child(null), response, trail, depth + 1);
   };
@@ -82,7 +83,7 @@ function* concreteFields(template: Field, request: HttpRequest): Generator<[Fiel
       if (!Array.isArray(value)) return;
       for (const [index, item] of value.entries()) yield* walk(item, path + "[" + index + "]", [...parts, String(index)]);
     } else if (value && typeof value === "object" && !Array.isArray(value)) {
-      yield* walk(Object.hasOwn(value, key) ? value[key] : undefined, path + "." + key, [...parts, key]);
+      yield* walk(Object.hasOwn(value, key) ? value[key] : undefined, contractChildPath(path, key), [...parts, key]);
     }
   }
   yield* walk(root, "body", []);
@@ -143,7 +144,9 @@ function usesAssertion(test: ApiTestCase, field: Field) {
     }
     if (a.target !== "bodyJson") return false;
     const selector = field.path.slice((field.response?.status + " " + field.response?.media).length);
-    return !a.path || a.path === "$" || a.path.replace(/\[\d+\]/g, "[*]") === "$" + selector;
+    if (!a.path || a.path === "$") return true;
+    try { return jsonPathMatchesSchemaField(normalizeSavedAssertionPath(a) ?? a.path, "$" + selector); }
+    catch { return false; }
   });
 }
 
@@ -181,7 +184,8 @@ export function reviewContractTests(local: ContractProject, applied: ContractPro
           if (impacts.length >= 4096) throw Error("SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED");
           impacts.push(impact);
           if (!owner || !a || !b || !["above","below","lower","upper"].includes(current) || current === state
-            || field.path.replace(/\[\d+\]/g,"").split(".").some(isCredentialFieldName) || b.schema.kind !== "scalar" || typeof input !== "number"
+            || (field.location?.group === "body" ? field.location.path.some(key => key !== null && isCredentialFieldName(key.replace(/\[\d+\]/g, "")))
+              : field.path.replace(/\[\d+\]/g, "").split(".").some(isCredentialFieldName)) || b.schema.kind !== "scalar" || typeof input !== "number"
             || test.dataDriver || Object.keys(test.parameters).length || request.path !== owner.contract.request.path
             || owner.contract.request.protocol !== "http" || request.method !== owner.contract.request.method) continue;
           const { minimum,maximum,step } = numericBounds(b.schema);

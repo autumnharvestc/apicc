@@ -112,6 +112,33 @@ it("mutates each nested array position without changing its siblings or losing l
   expect(large.rows.length).toBeLessThanOrEqual(128);
   expect(large.issues.join()).toContain("limit");
 });
+it("labels literal keys separately from array indexes in the plan", () => {
+  const integer = { type: "integer", maximum: 10 };
+  const plan = core.planContractTests(orderAsset({ type: "object", properties: {
+    a: { type: "array", items: integer }, "a[0]": integer,
+  } }));
+  expect(plan.rows.filter(row => row.rule === "above").map(row => row.field).sort()).toEqual(['body.a[0]', 'body["a[0]"]']);
+});
+it("grows empty arrays with valid item seeds and isolates size violations", () => {
+  const plan = core.planContractTests(orderAsset({ type: "array", maxItems: 3, example: [],
+    items: { type: "object", required: ["qty"], properties: { qty: { type: "integer", minimum: 2 } } } }));
+  const atMaximum = plan.rows.find(row => row.rule === "maximum");
+  expect(atMaximum).toMatchObject({ valid: true, input: [{ qty: 2 }, { qty: 2 }, { qty: 2 }] });
+  expect(plan.rows.find(row => row.rule === "maxItems")).toMatchObject({ valid: false, reason: "maxItems" });
+});
+it("does not label an array boundary as a uniqueness violation or vice versa", () => {
+  const singleton = core.planContractTests(orderAsset({
+    type: "array", minItems: 1, maxItems: 1, uniqueItems: true, items: { type: "integer" },
+  }));
+  expect(singleton.rows.some(row => row.rule === "uniqueItems")).toBe(false);
+  expect(singleton.issues).toContain("unsupported · body");
+  const uniqueObjects = core.planContractTests(orderAsset({ type: "array", minItems: 1, maxItems: 3, uniqueItems: true,
+    example: [{ name: "fixed" }], items: { type: "object", additionalProperties: false,
+      required: ["name"], properties: { name: { type: "string", enum: ["fixed"] } } } }));
+  expect(uniqueObjects.rows.some(row => row.rule === "maximum")).toBe(false);
+  expect(uniqueObjects.issues).toContain("unsupported · body");
+  expect(uniqueObjects.rows.find(row => row.rule === "uniqueItems")).toMatchObject({ valid: false, reason: "uniqueItems" });
+});
 it("checks constraints before emitting negative samples and diagnoses impossible seeds", () => {
   expect(core.planContractTests).toBeTypeOf("function");
   const schema = { type: "object", properties: {

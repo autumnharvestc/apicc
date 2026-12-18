@@ -55,6 +55,25 @@ export function normalizeSavedAssertionPath(input: Readonly<Pick<Assertion, "tar
 export function jsonPathFieldNames(path: string): readonly string[] {
   return jsonSteps(path).flatMap(step => typeof step.key === "string" ? [step.key] : []);
 }
+/** Schema paths use [*] for arrays. A recursive step can match at any subsequent depth. */
+export function jsonPathMatchesSchemaField(path: string, field: string): boolean {
+  const target = jsonSteps(field);
+  let positions = new Set([0]);
+  for (const { key, recursive } of jsonSteps(path)) {
+    const next = new Set<number>();
+    for (let i = 0, reachable = false; i < target.length; i++) {
+      reachable = positions.has(i) || (recursive && reachable);
+      if (!reachable) continue;
+      const item = target[i]!.key;
+      if (key === null || key === item || item === null && (typeof key === "number" || /^(0|[1-9]\d*)$/.test(key))) {
+        next.add(i + 1);
+      }
+    }
+    if (!next.size) return false;
+    positions = next;
+  }
+  return positions.has(target.length);
+}
 export function validateResponseSelector(selector: ResponseSelector): void {
   if (selector.target === "header" && !selector.headerName?.trim()) throw new AssertionValueError("SELECTOR_CONFIG", "Header name is required");
   if (selector.target === "cookie" && !selector.cookieName?.trim()) throw new AssertionValueError("SELECTOR_CONFIG", "Cookie name is required");

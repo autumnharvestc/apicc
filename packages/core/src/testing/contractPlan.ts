@@ -28,6 +28,11 @@ export const parameterGroups = ["pathParams", "query", "headers", "cookies"] as 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const limit = 128;
 
+// Keep literal keys such as "a[*]" distinct from array indexes in plans and sync reviews.
+export function contractChildPath(parent: string, key: string): string {
+  return /^[A-Za-z_$][\w$-]*$/.test(key) ? parent + "." + key : parent + "[" + JSON.stringify(key) + "]";
+}
+
 // Rewriting one field serializes the whole JSON document, including unrelated IDs.
 export function hasUnsafeNumber(value: JsonValue): boolean {
   const pending = [value];
@@ -97,7 +102,7 @@ function scalarSeeds(node: SchemaNode): JsonValue[] {
   }
 }
 
-function samples(node: SchemaNode, value: JsonValue, required: boolean): Sample[] {
+function samples(node: SchemaNode, value: JsonValue, required: boolean, itemSeed: () => JsonValue | undefined): Sample[] {
   const result: Sample[] = [];
   if (node.kind === "scalar" && (node.type === "integer" || node.type === "number")) {
     const { minimum, maximum, step, middle } = numericBounds(node);
@@ -120,18 +125,20 @@ function samples(node: SchemaNode, value: JsonValue, required: boolean): Sample[
     }
     result.push(["empty", ""], ["type", 1]);
   } else if (Array.isArray(value) && node.kind === "array") {
+    const first = value.length ? value[0] : node.maxItems !== undefined || node.uniqueItems ? itemSeed() : undefined;
     const size = (rule: string, n: number) => {
-      if (n < 0 || n > 64) return;
+      if (n < 0 || n > 64 || (n > 0 && first === undefined)) return;
       const next = value.slice(0, n);
       while (next.length < n) {
-        const i = next.length, first = value[0];
-        next.push(node.items.enum?.[i] ?? (typeof first === "number" ? first + i : typeof first === "string" ? first + i : first ?? 1));
+        const i = next.length;
+        next.push(!i || !node.uniqueItems ? first! : node.items.enum?.[i] ??
+          (typeof first === "number" ? first + i : typeof first === "string" ? first + i : first!));
       }
       result.push([rule, next]);
     };
     if (node.minItems !== undefined) { size("minimum", node.minItems); size("minItems", node.minItems - 1); }
     if (node.maxItems !== undefined) { size("maximum", node.maxItems); size("maxItems", node.maxItems + 1); }
-    if (node.uniqueItems && value.length) result.push(["uniqueItems", [value[0]!, value[0]!, ...value.slice(2)]]);
+    if (node.uniqueItems && first !== undefined) result.push(["uniqueItems", [first, first, ...value.slice(2)]]);
     result.push(["type", "abc"]);
   } else result.push(["type", "abc"]);
   if (node.enum) {
@@ -208,7 +215,7 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
       const entries: [string, JsonValue][] = [];
       for (const [key, child] of Object.entries(node.properties)) {
         if (visits > 512) break;
-        const next = seed(child, field + "." + key, [], depth + 1);
+        const next = seed(child, contractChildPath(field, key), [], depth + 1);
         if (next !== undefined) entries.push([key, next]);
       }
       const value = Object.fromEntries(entries);
@@ -301,7 +308,7 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
     if (!node) return;
     if (node.kind === "object" && value && typeof value === "object" && !Array.isArray(value)) {
       for (const [k, child] of Object.entries(node.properties)) {
-        if (Object.hasOwn(value, k)) visit(root, child, value[k]!, [...path, k], field + "." + k, node.required.includes(k));
+        if (Object.hasOwn(value, k)) visit(root, child, value[k]!, [...path, k], contractChildPath(field, k), node.required.includes(k));
       }
     }
     if (node.kind === "array" && Array.isArray(value)) {
@@ -314,7 +321,7 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
     const examples = schema.parameterExamples ?? (!path.length && !root.group && request.protocol === "http" && request.body.kind === "json" ? request.body.mediaExamples : undefined);
     const entries: Sample[] = [
       ...(examples ?? []).slice(0,10).map(e => ["sample:" + e.name, e.value] as Sample),
-      ...samples(node, value, required),
+      ...samples(node, value, required, () => node.kind === "array" ? seed(node.items, field + "[0]") : undefined),
     ];
     for (const [rule, input] of entries) {
       if (rows.length >= limit) { note(field, "limit"); break; }
@@ -333,6 +340,15 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
       }
       const result = next === undefined ? undefined : check(next, root.schema);
       const reason = next === undefined ? "required" : result?.pass ? undefined : result?.schemaPath?.split(".").at(-1) ?? "unsupported";
+      if (node.kind === "array" && Array.isArray(input)) {
+        if ((rule === "minimum" || rule === "maximum") && reason) { note(field, "unsupported"); continue; }
+        if (rule === "minItems" || rule === "maxItems" || rule === "uniqueItems") {
+          // Size is checked before uniqueness and item constraints. Check those independently too.
+          const remaining = { ...node };
+          delete remaining[rule];
+          if (reason !== rule || !check(input, remaining).pass) { note(field, "unsupported"); continue; }
+        }
+      }
       if (rule === "pattern" && reason !== "pattern" || rule === "outside" && !reason) continue;
       if (reason === "unsupported") { note(field, "unsupported"); continue; }
       if (root.group) {
@@ -349,7 +365,7 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
   const first = roots.find(r => !r.group) ?? roots[0]!;
   const baseline = first.value && typeof first.value === "object" && !Array.isArray(first.value) ?
     Object.entries(first.value).find(([,v]) => typeof v === "number") : undefined;
-  add(baseline ? first.field + "." + baseline[0] : first.field, "baseline", first.field, baseline ? baseline[1] : first.value, undefined, request);
+  add(baseline ? contractChildPath(first.field, baseline[0]) : first.field, "baseline", first.field, baseline ? baseline[1] : first.value, undefined, request);
   for (const root of roots) visit(root, root.schema, root.value, [], root.field, root.required);
   return plan;
 }
