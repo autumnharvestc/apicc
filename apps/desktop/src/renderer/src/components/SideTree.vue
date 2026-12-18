@@ -7,7 +7,7 @@ import { SortAscendingOutlined, AppstoreOutlined, DeleteOutlined, EditOutlined, 
 import { sanitizeNodeName } from "@apicc/core/node-name";
 import type { WorkflowImpactEntryDTO } from "../../../shared/types.js";
 import type { ApiccApi, NodeCreateInput, NodeCreatedDTO } from "../../../shared/types.js";
-import type { ApiLocator, ApiParentLocator, NodeLocator, ProjectLocator, WorkflowLocator } from "../../../shared/locations.js";
+import type { ApiLocator, ApiParentLocator, FolderLocator, NodeLocator, ProjectLocator, WorkflowLocator } from "../../../shared/locations.js";
 import { localTreeNodeKey, type LocalTreeNodeDTO, type OnlineTreeNodeDTO, type TreeNodeDTO } from "../../../shared/tree-dto.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
 import type { useTreeStore } from "../stores/tree.js";
@@ -247,7 +247,7 @@ const projectManageItems = computed(() => [
   { key: "rename", label: t("tree.renameTooltip"), testId: "directory-project-rename" },
   { key: "delete", label: t("tree.deleteTooltip"), testId: "directory-project-delete", divider: true, danger: true },
 ]);
-function reveal(locator: ApiLocator) {
+function reveal(locator: ApiLocator | FolderLocator) {
   const keys = new Set(expanded.value);
   const project = activeProjectNode.value;
   if (!project || project.source !== "local" || project.kind !== "project") return;
@@ -260,12 +260,18 @@ function reveal(locator: ApiLocator) {
     keys.add(parent.key);
   }
   expanded.value = keys;
-  scrollToDirectoryNode(localTreeNodeKey({ source: "local", kind: "api", locator }));
+  if (props.moduleMemory) {
+    props.moduleMemory.apiTree.expanded = [...keys];
+    props.moduleMemory.touch();
+  }
+  scrollToDirectoryNode("apiId" in locator
+    ? localTreeNodeKey({ source: "local", kind: "api", locator })
+    : parent.key);
 }
 
 function revealOnline(path: string) {
   const visit = (node: OnlineTreeNodeDTO): string[] | undefined => {
-    if (node.id === path && (node.kind === "api" || node.kind === "collection")) return [node.key];
+    if (node.id === path && (node.kind === "api" || node.kind === "collection" || node.kind === "folder")) return [node.key];
     for (const child of node.children ?? []) {
       const chain = visit(child);
       if (chain) return [node.key, ...chain];

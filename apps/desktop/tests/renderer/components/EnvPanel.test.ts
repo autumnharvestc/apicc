@@ -226,6 +226,8 @@ describe("EnvPanel", () => {
       await opening;
     }
     await vi.waitFor(() => expect(wrapper.find('[data-testid="env-pane-globals-vars"]').exists()).toBe(true));
+    expect(envs.selectedEnvId).toBeNull();
+    expect(wrapper.find('[data-testid="env-baseurl-input"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="env-global-vars-saved"]').exists()).toBe(false);
   });
 
@@ -532,6 +534,7 @@ describe("EnvPanel", () => {
     const { wrapper, api, workspace, envs, projectLocator } = await mountEnvPanel();
     const env = await envs.create({ locator: projectLocator, name: "preview" });
     const locator = { ...projectLocator, environmentId: env.id };
+    expect(wrapper.get('[data-testid="env-item-' + env.id + '"]').attributes("aria-current")).toBe("page");
     const collectionId = wrapper.get('[data-testid="env-baseurl-input"]').attributes("data-collection-id")!;
     await api.envBaseUrlsSave(locator, { [collectionId]: " " });
     await api.envVarsSave(locator, { " region ": "east" });

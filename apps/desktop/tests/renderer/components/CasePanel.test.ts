@@ -211,6 +211,8 @@ describe("CasePanel", () => {
     expect(wrapper.text()).toContain("从契约生成");
     await preview();
     expect(wrapper.text()).toContain("上界");
+    const invalidObject = wrapper.findAll('.plan-rows article[data-rule="type"]').find(row => row.text().includes("“abc”") && !row.text().includes("quantity"));
+    expect(invalidObject?.get(".violation").text()).toBe("违反约束 · 类型不符");
     await wrapper.get('[data-testid="contract-cancel"]').trigger("click");
     expect(await api.apiGet(apiLocator)).toEqual(before);
     await preview();

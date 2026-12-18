@@ -2497,6 +2497,35 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     } finally { dispose(); }
   });
 
+  it("can preview a local copy after saving a case, without changing a pending request draft", async () => {
+    const wrapper = await mountApp(document.body);
+    try {
+      await openLocalDir(wrapper);
+      await clickApiAndWait(wrapper);
+      const editor = wrapper.getComponent(RequestEditor).props("editor") as ReturnType<typeof useEditorStore>;
+      const locator = JSON.parse(JSON.stringify(editor.locator!));
+      const before = await failingApi.apiGet(locator);
+      await wrapper.get('[data-testid="rail-test"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="case-name"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="case-name"]').setValue("Saved before copy");
+      await wrapper.get('[data-testid="case-save"]').trigger("click");
+      await vi.waitFor(() => expect(editor.dirty).toBe(false), { timeout: 4000 });
+      const saved = await failingApi.apiGet(locator);
+      expect(saved.api.cases[0]?.name).toBe("Saved before copy");
+      expect(saved.api.contract).toEqual(before.api.contract);
+      await wrapper.get('[data-testid="rail-api"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="editor-path"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="editor-path"]').setValue("/pending-copy");
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-copy").trigger("click");
+      await vi.waitFor(() => expect(bodyFind("directory-impact"), document.querySelector(".directory-form")?.textContent ?? "").not.toBeNull());
+      expect(expectBody("directory-submit").attributes("disabled")).toBeUndefined();
+      await expectBody("directory-close").trigger("click");
+      expect(editor.api?.contract.request.path).toBe("/pending-copy");
+      expect(await failingApi.apiGet(locator)).toEqual(saved);
+    } finally { wrapper.unmount(); }
+  });
+
   it("directory operations preserve source and cancel a copy without writing", async () => {
     const wrapper=await mountApp(document.body);
     try {

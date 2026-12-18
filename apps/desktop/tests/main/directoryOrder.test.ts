@@ -1,3 +1,5 @@
+import { directoryFocus, directoryPreview } from "../../src/renderer/src/directoryPreview.js";
+import { directoryEntries } from "../../src/renderer/src/directoryTools.js";
 import { describe, expect, it } from "vitest";
 import { createProjectSnapshot, createDefaultCollectionId } from "@apicc/core";
 import { encodeContractProjectFiles, decodeContractProjectFiles } from "@apicc/core";
@@ -350,6 +352,13 @@ it("copies homonyms from multiple parents without losing the displayed order or 
   expect(orders.apis).toHaveLength(1);
 });
 
+it("counts nested folders, including empty leaves, in a folder copy preview", () => {
+  const { workspace, project } = setup();
+  const entry = directoryEntries(localRoot(workspace), project.id).find(row => row.id === uuid(60))!;
+  const summary = directoryPreview(project, project, [entry], project.collections[2]!.id, undefined, true, true, "Copy", zh => zh);
+  expect(summary).toMatchObject({ folders: 2, apis: 1, cases: 1 });
+});
+
 it("shows inheritance differences while changing copy destination without exposing any values", async () => {
   const preview = await import("../../src/renderer/src/directoryPreview.js");
   const { project, orders } = setup();
@@ -374,4 +383,26 @@ it("warns before copying between different global and environment parameters", a
   expect(() => requireCopySource(project.id, "4", { project, revision: "5" })).toThrow();
   expect(() => requireCopySource(project.id, "4", { project: { ...project, id: uuid(999) }, revision: "4" })).toThrow();
   expect(requireCopySource(project.id, "4", { project, revision: "4" })).toBe(project);
+});
+
+describe("directory selection after a confirmed write", () => {
+  const receipt = { parent: "target", ids: ["first", "second"] };
+  const rows = [
+    { type: "folder", id: "first", parent: "target" },
+    { type: "folder", id: "second", parent: "target" },
+    { type: "api", id: "active", parent: "target/second/nested" },
+    { type: "api", id: "outside", parent: "target/second-similar" },
+    { type: "api", id: "first", parent: "target" },
+    { type: "api", id: "second", parent: "target" },
+  ] as const;
+  it("reveals a previously active descendant, including the second subtree in a batch", () => {
+    expect(directoryFocus(rows, "folder", receipt, "active")).toBe(rows[2]);
+    expect(directoryFocus(rows, "folder", receipt, "outside")).toBe(rows[0]);
+    expect(directoryFocus(rows, "folder", receipt)).toBe(rows[0]);
+  });
+  it("keeps an active endpoint in a moved batch and never selects an unrelated kind or stale parent", () => {
+    expect(directoryFocus(rows, "api", receipt, "second")).toBe(rows[5]);
+    expect(directoryFocus(rows, "api", receipt, "outside")).toBe(rows[4]);
+    expect(directoryFocus(rows, "api", { ...receipt, parent: "other" }, "second")).toBeUndefined();
+  });
 });

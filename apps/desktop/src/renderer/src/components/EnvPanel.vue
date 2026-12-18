@@ -34,7 +34,6 @@ const props = defineProps<{
 }>();
 const { t, locale } = useI18n();
 
-const position = useWorkbenchPosition();
 const pane = ref("gvars");
 const clipped=ref("");
 function checkClip(event:Event,id:string){
@@ -43,6 +42,7 @@ function checkClip(event:Event,id:string){
 }
 const drafts = computed(() => environmentDraftsFor(props.envs));
 const projectKey = computed(() => props.projectLocator ? projectSessionKey(props.workspace.root, props.projectLocator) : "");
+const position = useWorkbenchPosition(() => projectKey.value);
 const loadedKey = computed(() => props.envs.root !== null && props.envs.projectLocator
   ? projectSessionKey(props.envs.root, props.envs.projectLocator) : "");
 const contextReady = computed(() => !!projectKey.value && (projectKey.value === loadedKey.value || props.reviewMissingProject));
@@ -340,7 +340,9 @@ watch([contextReady, () => props.envs.loadedRevision], syncDrafts, { immediate: 
 watch([contextReady, () => props.envs.selectedEnvId, () => props.envs.loadedRevision, () => scope.value?.pane], ([ready, id]) => {
   if (!ready || props.reviewMissingProject) return;
   const saved = scope.value?.pane;
-  const requested = saved ?? (position.value.environmentPane || id);
+  // A store selection (e.g. a newly created environment) takes precedence over
+  // the initial global page. Explicit navigation and per-project drafts still win.
+  const requested = saved ?? (id || position.value.environmentPane);
   if (requested === "gparams" || requested === "gvars" || environmentList.value.some(env => env.id === requested)) pane.value = requested!;
   else {
     pane.value = "gvars";

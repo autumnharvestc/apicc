@@ -43,7 +43,7 @@ import type { ApiAsset, ApiRequest, DebugFieldState } from "@apicc/core";
 import { formatRequestAddress as copyAddress } from "@apicc/core/request/address";
 import { applyDirectoryChange, duplicateAsset, detachedCopy, locateContainer } from "../../shared/directoryChange.js";
 import { OnlineProjectViewSchema as DirectoryViewSchema } from "../../shared/online/execution.js";
-import { requireCopySource } from "./directoryPreview.js";
+import { directoryFocus, requireCopySource } from "./directoryPreview.js";
 import { directoryEntries, type DirectoryBridge } from "./directoryTools.js";
 import type { OnlineTreeNodeDTO, TreeNodeDTO } from "../../shared/tree-dto.js";
 import type { LocalTreeNodeDTO } from "../../shared/tree-dto.js";
@@ -190,7 +190,16 @@ const antdThemeConfig = computed(() => createAntdTheme(resolvedTheme.value));
 
 const { t } = useI18n();
 const workspace = useWorkspaceStore(apicc);
-const diskSubmission = guardLocalDiskWrites(apicc, () => workspace.hasPendingDiskRefresh(), () => workspace.observeAfterWrite(), () => workflowDesign.invalidateResult());
+const diskSubmission = guardLocalDiskWrites(apicc, () => workspace.hasPendingDiskRefresh(), () => workspace.observeAfterWrite(), async method => {
+  workflowDesign.invalidateResult();
+  // In-place edits also advance the directory revision. Creation and structural
+  // writes already refresh their trees. Keep any open preview on its old stamp.
+  if (!["apiSave", "apiRequestDraftSave", "caseSave", "caseDraftSave", "caseDelete"].includes(method)) return;
+  const root = workspace.root;
+  if (root && !workspace.hasPendingOpen()) {
+    await workspace.refresh().catch(error => { if (workspace.root === root) reportError(error); });
+  }
+});
 const localApi = diskSubmission.api;
 const tree = useTreeStore(localApi, workspace);
 const projectTransitionCount = ref(0);
@@ -1029,7 +1038,9 @@ const directoryTools = computed<DirectoryBridge | undefined>(() => {
         await online.execution.saveProject(candidate,"directory");
         if (key===onlineDirectory.key.value) {
           online.refreshAppliedProjectTree(change.kind === "move" ? change : undefined);
-          const entry=directoryEntries(onlineDirectoryRoot.value,project.id).find(e=>e.id===result.ids[0]&&e.parent===result.parent);
+          const rows = directoryEntries(onlineDirectoryRoot.value, project.id);
+          const active = change.kind === "move" ? rows.find(row => row.type === "api" && row.node.id === online.editorPath) : undefined;
+          const entry = directoryFocus(rows, change.type, result, active?.id);
           if (entry && change.kind!=="order") {
             showOnlineDirectoryPath(entry.node.id);
             if (entry.type==="api") await onSelect(entry.node);
@@ -1114,10 +1125,13 @@ const directoryTools = computed<DirectoryBridge | undefined>(() => {
         }
       }
       if (!project && scope===localProjectToolsKey.value && change.kind!=="order") {
-        const entry=directoryEntries(workspace.findProject(locator),locator.projectId).find(e=>e.id===result.ids[0]&&e.parent===result.parent);
-        if(entry?.node.source==="local" && entry.node.kind==="api") {
-          await onSelect(entry.node);
-          sideTree.value?.reveal(entry.node.locator);
+        const tab = activeRequestTab.value;
+        const activeId = change.kind === "move" && tab?.source.kind === "asset" ? tab.source.locator.apiId : undefined;
+        const entry = directoryFocus(directoryEntries(workspace.findProject(locator), locator.projectId), change.type, result, activeId);
+        if (entry?.node.source === "local" && (entry.node.kind === "api" || entry.node.kind === "folder")) {
+          selectDirectoryNode(entry.node);
+          if (entry.node.kind === "api") await onSelect(entry.node);
+          if (scope === localProjectToolsKey.value) sideTree.value?.reveal(entry.node.locator);
         }
       }
       return result;

@@ -21,6 +21,8 @@ const tr = (zh: string, en: string) => locale.value === "zh-CN" ? zh : en;
 const labels: Record<string, [string,string]> = {
   baseline: ["合法基准","Valid sample"], normal: ["正常值","Normal"], minimum: ["下界","Lower bound"], maximum: ["上界","Upper bound"],
   below: ["低于下界","Below minimum"], above: ["高于上界","Above maximum"], negative: ["负数","Negative"], fraction: ["非整数","Fraction"],
+  kind: ["类型不符","Wrong type"], additionalProperties: ["包含未允许的字段","Unexpected property"],
+  anyOf: ["没有匹配的结构","No matching schema"], oneOf: ["须且仅能匹配一种结构","Exactly one schema must match"],
   type: ["类型不符","Wrong type"], null: ["空值","Null"], missing: ["省略必填项","Omit required value"], required: ["缺少必填项","Required"],
   empty: ["空串","Empty string"], enum: ["枚举","Enum"], outside: ["枚举外","Outside enum"], multipleOf: ["倍数","Multiple"],
   minLength: ["最短字符数","Minimum length"], maxLength: ["最长字符数","Maximum length"], pattern: ["正则模式","Pattern"],

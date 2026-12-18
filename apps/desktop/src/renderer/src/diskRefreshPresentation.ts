@@ -10,7 +10,7 @@ const writes = new Set<string>([
 
 /** Keep the editing controls available during reconciliation, while draft
  * submissions still belong to the version the user saw before refresh. */
-export function guardLocalDiskWrites(api: ApiccApi, pending: () => boolean, afterWrite: () => void, onCommit?: () => void) {
+export function guardLocalDiskWrites(api: ApiccApi, pending: () => boolean, afterWrite: () => void, onCommit?: (method: string) => void | Promise<void>) {
   let count = 0;
   return {
     get writing() { return count > 0; },
@@ -21,7 +21,7 @@ export function guardLocalDiskWrites(api: ApiccApi, pending: () => boolean, afte
         return async (...args: unknown[]) => {
           if (pending()) throw localWorkspaceError("busy", "A disk refresh is in progress.");
           count++;
-          try { const result=await method.apply(target, args); onCommit?.(); return result; }
+          try { const result=await method.apply(target, args); await onCommit?.(key); return result; }
           finally { count--; afterWrite(); }
         };
       },

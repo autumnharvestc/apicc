@@ -5,6 +5,25 @@ import { displayCollections } from "../../shared/directoryOrder.js";
 import type { DirectoryEntry } from "./directoryTools.js";
 
 export type DirectoryView = { project: ContractProject; revision: string };
+// Only follow an active endpoint if the receipt places it inside the moved selection.
+export function directoryFocus<Row extends Pick<DirectoryEntry, "type" | "id" | "parent">>(
+  rows: readonly Row[],
+  type: DirectoryEntry["type"],
+  receipt: { ids: string[]; parent: string },
+  movedActiveId?: string,
+): Row | undefined {
+  const ids = new Set(receipt.ids);
+  const prefix = receipt.parent + "/";
+  if (movedActiveId) {
+    const active = rows.find(row => row.type === "api" && row.id === movedActiveId &&
+      (type === "api"
+        ? row.parent === receipt.parent && ids.has(row.id)
+        : type === "folder" && row.parent.startsWith(prefix) && ids.has(row.parent.slice(prefix.length).split("/")[0]!)));
+    if (active) return active;
+  }
+  return rows.find(row => row.type === type && row.id === receipt.ids[0] && row.parent === receipt.parent);
+}
+
 export function places(project: ContractProject) {
   const locations: { value: string; label: string }[] = [];
   function visit(item: ContractFolder, parent: string, label: string) {
