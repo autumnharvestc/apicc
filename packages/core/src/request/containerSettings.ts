@@ -92,6 +92,14 @@ export function withPathPrefixes(path: string, prefixes: readonly string[]): str
 type Param = KeyValuePair & { append?: boolean };
 type LayerParam = Param & { index: number; overridden: boolean };
 type ParamKind = "headers" | "query";
+const bodyDefaultLayer = -2;
+
+// Imported media keys are untrusted metadata, not templates. Only forward a concrete JSON type.
+function jsonMediaType(request?: Request): string | undefined {
+  if (request?.protocol !== "http" || request.body.kind !== "json") return;
+  const media = request.body.mediaType ?? "application/json";
+  if (/^[a-z0-9][a-z0-9!#$&^_.+-]*\/(?:[a-z0-9][a-z0-9!#$&^_.+-]*\+)?json$/i.test(media)) return media;
+}
 
 /** Replace a whole lower-priority query group while retaining this layer's original interleaving. */
 export function parameterLayers(kind: ParamKind, globals: readonly KeyValuePair[], chain: SettingsChain,
@@ -113,6 +121,11 @@ export function parameterLayers(kind: ParamKind, globals: readonly KeyValuePair[
     }
   }
   let result: LayerParam[] = [];
+  // Merge before filtering disabled rows so an explicit opt-out survives materialization.
+  const media = kind === "headers" && jsonMediaType(request);
+  if (media && !globals.some(row => normalize(row.key) === "content-type")) {
+    result.push({ key: "Content-Type", value: media, enabled: true, index: bodyDefaultLayer, overridden: false });
+  }
   layers.forEach((rows, layerIndex) => {
     if (!rows.length) return;
     const index = layerIndex - 1;
@@ -175,7 +188,8 @@ export function previewContainerSettings(input: {
   const caseSource = testCase ? source("case", testCase) : defaults;
   const requestSource = testCase?.requestOverride && !input.request ? caseSource
     : source("api", { id: input.apiId ?? "", name: api?.contract.metadata.name ?? "" });
-  const layerSource = (index: number) => index < 0 ? source("project", project) : sources[index] ?? requestSource;
+  const layerSource = (index: number) => index === bodyDefaultLayer ? defaults
+    : index < 0 ? source("project", project) : sources[index] ?? requestSource;
   const rows: ContainerPreviewRow[] = [];
   const add = (kind: ContainerPreviewRow["kind"], key: string, value: string, owner: Source, disabled = false, overridden = false) => {
     rows.push({ kind, key, value, source: owner, disabled, overridden });

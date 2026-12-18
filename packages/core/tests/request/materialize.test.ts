@@ -559,11 +559,12 @@ describe("materializeRequest", () => {
     const second = materializeRequest(contract, context, inputs({ secrets: { "owned-secret": "initial-token" } }));
 
     first.headers["x-run"] = "changed";
+    first.headers["Content-Type"] = "application/modified+json";
     first.query[0]!.value = "changed";
     if (first.auth.kind === "bearer") first.auth.token = "changed";
     if (first.protocol === "http" && first.body?.kind === "json") first.body.content = "changed";
 
-    expect(second.headers).toEqual({ "x-run": "initial" });
+    expect(second.headers).toEqual({ "x-run": "initial", "Content-Type": "application/json" });
     expect(second.query).toEqual([{ key: "q", value: "initial", enabled: true }]);
     expect(second.auth).toEqual({ kind: "bearer", token: "initial-token" });
     expect(second.protocol === "http" ? second.body : undefined).toEqual({ kind: "json", content: "{\"value\":\"initial\"}" });
