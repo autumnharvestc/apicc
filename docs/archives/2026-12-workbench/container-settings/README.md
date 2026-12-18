@@ -1,6 +1,6 @@
 # 模块与文件夹设置
 
-2026-12-18 · `feature/improve-261213` · 基线 d334fa7（[CI154](https://github.com/autumnharvestc/apicc/actions/runs/50262932532)） · **工作区实施中，分模式验收见证据表**
+2026-12-18 · `feature/improve-261213` · 基线 d334fa7（[CI154](https://github.com/autumnharvestc/apicc/actions/runs/50262932532)） · **2026-12-19 已核对 37 个编号、83 条路径，分模式结果见证据表**
 
 [工作台索引](../README.md) · [逐项需求与验收条件](requirements.md) · [分模式证据](evidence.md) · [需求追踪规则](../../../requirements-tracking.md)
 

@@ -2,7 +2,7 @@
 
 2026-12-18 · 基线 d334fa7 · [需求清单](requirements.md) · [设计决策](README.md)
 
-记录基线后的工作区进度。每行关闭前需补入实际版本、定向验证、同次实测和已知限制，涉及四证时按[追踪说明](../../../requirements-tracking.md)分项填写。
+2026-12-19 更新。37 个编号、83 条适用路径已按[追踪说明](../../../requirements-tracking.md)逐项核对。各批次的版本、覆盖范围和已知限制见下表及[集成记录](../directory/verification.md)。
 
 ### 客户端定向记录
 
@@ -186,7 +186,7 @@
 - [执行宿主](../../../../packages/execution/tests/invoke.test.ts) 14 项通过。调试、套件、工作流、用例压测和工作流压测分别实收一次，路径均为 `/shared/nested/plain`，请求头 `X-Direct` 为 `admin`。同组检查执行上限、禁脚本和结果脱敏。
 - 桌面端 [本地保存](../../../../apps/desktop/tests/main/containerSettings.test.ts)、[凭据保护](../../../../apps/desktop/tests/main/execution-credentials.test.ts)、[任务准备](../../../../apps/desktop/tests/main/onlineScheduling.test.ts)及[请求预览](../../../../apps/desktop/tests/renderer/components/RequestPreview.test.ts)共 4 个测试文件、89 项通过。只读保存被拒绝，凭据库调用为零。任务准备核对版本变化和凭据引用，未派发真实计划。
 
-这些命令不含完整门禁及远端 CI。四证齐全前，保留部分完成状态。
+这些命令不含完整门禁及远端 CI。各模式的实测另见对应编号。
 
 ## 2026-12-18 公共参数实机交叉核验
 

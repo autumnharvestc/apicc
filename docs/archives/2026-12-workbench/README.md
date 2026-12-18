@@ -1,13 +1,13 @@
 # 2026 年 12 月工作台改进归档
 
-覆盖 `feature/improve-261213` 自 `4f7a391` 后至 `a4a0a75` 的改进，2026-12-16 按提交与当时的隔离验收记录补记。按专题列出用户能做什么、为什么这样设计、怎样复核和已知限制。日常操作见[桌面工作台使用指南](../../desktop-workbench-guide.md)。
+2026-12-16 补记 `feature/improve-261213` 自 `4f7a391` 后至 `a4a0a75` 的改进，后续专题按各自基线续记至 2026-12-19。按专题列出用户能做什么、为什么这样设计、怎样复核和已知限制。日常操作见[桌面工作台使用指南](../../desktop-workbench-guide.md)。
 
 | 专题 | 可追溯的变更 | 状态 |
 | --- | --- | --- |
-| [目录管理及本轮实施计划](directory/README.md) · [排序移动需求](directory/requirements.md) · [验收记录](directory/evidence.md) · [集成结论](directory/verification.md) | 2026-12-18，基线 `d334fa7` | 四个专题共 132 项、290 条验收路径。已接入工作区，逐路径验收尚未关闭 |
-| [接口与用例复制](api-copy/README.md) · [逐项需求](api-copy/requirements.md) · [分模式验收](api-copy/evidence.md) | 2026-12-18，基线 `d334fa7` · P1 三项、P2 三项 | 六项方向已接入，跨项目仅同工作区或同一在线会话。移动与排序另按目录管理专题验收 |
-| [OpenAPI 契约、用例与断言](openapi-testing/README.md) · [逐项需求](openapi-testing/requirements.md) · [分模式验收](openapi-testing/evidence.md) | 2026-12-18，基线 `d334fa7` · [可复核的导入样例](openapi-testing/baseline.openapi.json) | 五项方向已接入工作区，导入往返和创建订单十种真实 HTTP 输入已定向核对，分模式四证待齐 |
-| [模块与文件夹设置](container-settings/README.md) · [逐项需求](container-settings/requirements.md) · [验收记录](container-settings/evidence.md) | 2026-12-18，CI154 后，基线 `d334fa7` | 工作区实施中，客户端定向用例与实机按路径分别记录。独立于上一轮已关闭的欠项清单 |
+| [目录管理及本轮实施计划](directory/README.md) · [排序移动需求](directory/requirements.md) · [验收记录](directory/evidence.md) · [集成结论](directory/verification.md) | 2026-12-18，基线 `d334fa7` | 2026-12-19 四个专题共 132 项、290 条验收路径已核对，限制和增量状态见集成结论 |
+| [接口与用例复制](api-copy/README.md) · [逐项需求](api-copy/requirements.md) · [分模式验收](api-copy/evidence.md) | 2026-12-18，基线 `d334fa7` · P1 三项、P2 三项 | 六项方向共 33 项、72 条路径已核对，跨项目仅同工作区或同一在线会话。移动与排序另按目录管理专题验收 |
+| [OpenAPI 契约、用例与断言](openapi-testing/README.md) · [逐项需求](openapi-testing/requirements.md) · [分模式验收](openapi-testing/evidence.md) | 2026-12-18，基线 `d334fa7` · [可复核的导入样例](openapi-testing/baseline.openapi.json) | 五项方向已接入，38 项、85 条路径已核对。含生成、响应断言、三版本同步、导出和人工采用 |
+| [模块与文件夹设置](container-settings/README.md) · [逐项需求](container-settings/requirements.md) · [验收记录](container-settings/evidence.md) | 2026-12-18，CI154 后，基线 `d334fa7` | 37 项、83 条路径已核对。含双端设置和本地、在线本机、代理执行 |
 | [操作文案与确认](#操作文案与确认) | `1990097` | 已实施。保留额外后果、确认对象和作用范围 |
 | [压测计划与执行](stress.md) | `5f4040c` 至 `8f4ec2b`、`277cc25`、`3a25cd6` | 已实施。含六页样板、双代理分配、独立负载和订单分阶段实测 |
 | [接口调试、设计和控制台](api-console.md) | `9fed2fc` 至 `d43fd1f` | 已实施。分开核对选择、收件、写入、历史与脚本日志 |
