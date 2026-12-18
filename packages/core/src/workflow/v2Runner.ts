@@ -53,7 +53,7 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
     await rawOptions.observeCaseExecution?.(value, identity);
   }, observeHttp: async (event, identity) => { if (event.type === "request") requestFacts.httpExchanges++; await (rawOptions.observeHttp ?? deps.observeHttp)?.(event, identity); } };
   const project = execution.snapshot.project;
-  const env = mergedEnvVars(project.environments.find((item) => item.id === environmentId), project);
+  const env = mergedEnvVars(project.environments.find((item) => item.id === environmentId), project, execution.credentialBindings);
   const secrets = new Set<string>();
   const hidden = (value: DeepReadonly<JsonValue>) => value !== null && typeof value !== "object" && secrets.has(String(value));
   rememberPrivate(secrets, env, false);

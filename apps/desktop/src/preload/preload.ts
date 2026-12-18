@@ -1,3 +1,4 @@
+import { PrivateKeysSchema } from "../shared/privateVariables.js";
 import { SynchronizationInputSchema, parseSynchronizationResult } from '../shared/synchronization.js';
 import { contextBridge, ipcRenderer } from "electron";
 import { OnlineExecutionResultSchema } from "../shared/online/execution.js";
@@ -104,6 +105,7 @@ const api: ApiccBridge = {
   runsList: () => invoke(IpcChannel.RunsList),
   runsGet: (file, proof) => proof ? invoke(IpcChannel.RunsGet, file, proof) : invoke(IpcChannel.RunsGet, file),
   ...stressApi,
+  privateVariables: input => ipcRenderer.invoke(IpcChannel.PrivateVariables,input).then((result:unknown)=>PrivateKeysSchema.parse(result)),
   credentialPut: (input) => ipcRenderer.invoke(IpcChannel.CredentialPut, input).then((result: unknown) => CredentialMutationResultSchema.parse(result)),
   credentialRemove: (input) => ipcRenderer.invoke(IpcChannel.CredentialRemove, input).then((result: unknown) => CredentialMutationResultSchema.parse(result)),
   credentialStatus: (input) => ipcRenderer.invoke(IpcChannel.CredentialStatus, input).then((result: unknown) => CredentialStatusResultSchema.parse(result)),

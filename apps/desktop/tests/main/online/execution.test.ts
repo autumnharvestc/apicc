@@ -661,6 +661,14 @@ describe("online execution main boundary", () => {
       now += defaultAgentConfig.debugSessionIdleMs + 1;
       await f.host.handle(input(4));
       await expect.soft(f.host.handle(input(5, b.debugSessionId))).rejects.toThrow('debug-session-expired');
+      const before=requests, saved=JSON.stringify(project);
+      await expect(f.host.handle(input(6,b.debugSessionId),{preparationStatus:true})).resolves.toEqual({kind:"not-submitted",reason:"debug-session-expired"});
+      const file=input(7);
+      if(file.operation!=="run"||file.target.kind!=="debug"||file.target.invocation.mode!=="request"||file.target.invocation.request.protocol!=="http")throw Error("invalid test input");
+      file.target.invocation.request={...file.target.invocation.request,body:{kind:"binary",file:{path:"missing.bin"},contentType:"application/octet-stream"}};
+      await expect(f.host.handle(file,{preparationStatus:true})).resolves.toEqual({kind:"not-submitted",reason:"attachment-unavailable"});
+      expect(requests).toBe(before);
+      expect(JSON.stringify(project)).toBe(saved);
     } finally { releaseTarget?.(); await Promise.allSettled([first, second]); clock.mockRestore(); await f.host.close(); target.closeAllConnections(); await new Promise<void>(resolve => target.close(() => resolve())); }
   });
   // Break caught: enabled online dataset controls falling through to the local-root proxy.

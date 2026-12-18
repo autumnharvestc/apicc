@@ -1,3 +1,4 @@
+import { applicablePrivateVariables, bindPrivateVariables } from "@apicc/core";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from 'node:util';
@@ -220,7 +221,7 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
                 binding.assertCurrent(); checkAlive();
                 if (run) run.started = true;
                 admitted.resolve();
-                return invokeExecution(prepared.prepared, { credentialBindings, preparedTestData: data, network, workspaceRoot: files.workspaceRoot, ...(debugSessionScope && localSession ? { debugSession: { scope: debugSessionScope, session: localSession.record.session } } : {}) }, { signal: abort.signal,
+                return invokeExecution(prepared.prepared, { credentialBindings:bindPrivateVariables(credentialBindings,applicablePrivateVariables(prepared.prepared.snapshot.project,deps.privateVariables?.(input.context,contractScope.projectId)??[],prepared.prepared.environmentId)), preparedTestData: data, network, workspaceRoot: files.workspaceRoot, ...(debugSessionScope && localSession ? { debugSession: { scope: debugSessionScope, session: localSession.record.session } } : {}) }, { signal: abort.signal,
                   ...(pluginSnapshot ? { registryFactory: async (options: Parameters<typeof createExecutionRegistry>[0]) => {
                     const base = createExecutionRegistry(options);
                     try { const host = createUserPluginHostFromSnapshot(pluginSnapshot, { hostVersion: pluginSnapshot.hostVersion, registry: base }); await host.registry(); return base; }

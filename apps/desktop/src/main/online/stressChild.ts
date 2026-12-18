@@ -1,3 +1,4 @@
+import { bindPrivateVariables } from "@apicc/core";
 import { prepareCredentialBindings, bindPreparedTestData, prepareNetworkRun, collectCredentialRefsForRequests, selectCredentialRequests, collectCredentialMarkersForRequests, bindPreparedStressExecution, createExecutionEvidenceCollector, createPreparedStressHost, serveLocalStressWorker, createUserPluginHostFromSnapshot, type SecretStore, type StressWorkerChannel } from '@apicc/core';
 import { prepareProjectFiles, assertStressExecutionDeadline, invokeExecution, createExecutionRegistry, processStressWorkerChannel, localStressClock, localStressClockDomain } from '@apicc/execution/host';
 import { runtimeCompatibilityIdForRuntime, ProjectAssetsSchema } from '@apicc/execution/contract';
@@ -25,7 +26,7 @@ async function prepare(configuration: DesktopStressConfiguration, signal: AbortS
   assertStressExecutionDeadline(prepared, configuration.deadlineAt - Date.now());
   deadline = setTimeout(() => { controller.abort(new Error('job-timeout')); }, Math.max(1, configuration.deadlineAt - Date.now()));
   const requests = selectCredentialRequests(prepared.snapshot, prepared.selections);
-  const credentialBindings = await prepareCredentialBindings(configuration.credentials.scope, collectCredentialRefsForRequests(prepared.snapshot.project, requests), storeFor(configuration.credentials.versions, configuration.credentials.values), configuration.credentials.versions);
+  const credentialBindings = bindPrivateVariables(await prepareCredentialBindings(configuration.credentials.scope, collectCredentialRefsForRequests(prepared.snapshot.project, requests), storeFor(configuration.credentials.versions, configuration.credentials.values), configuration.credentials.versions),configuration.privateVariables??[]);
   const preparedTestData = bindPreparedTestData(prepared.snapshot, configuration.preparedTestData);
   let network;
   if (configuration.network) {

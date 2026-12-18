@@ -1,3 +1,5 @@
+import { bindPrivateVariables,applicablePrivateVariables } from "@apicc/core";
+import { privateStore, localAddress } from "./privateVariables.js";
 import {
   ApiAssetSchema,
   ContractProjectSchema,
@@ -255,7 +257,7 @@ export function createCredentialHost(
 
     try {
       // Core returns immediately for an empty ref list before it reads the store argument.
-      const bindings = await prepareCredentialBindings(capturedScope, refs, refs.length === 0 ? undefined as unknown as SecretStore : getSecretStore());
+      const bindings = bindPrivateVariables(await prepareCredentialBindings(capturedScope, refs, refs.length === 0 ? undefined as unknown as SecretStore : getSecretStore()),applicablePrivateVariables(snapshotValue.project,privateStore(session).capture(localAddress(session.root??"",capturedScope))));
       const markers = collectCredentialOutputMarkers(snapshotValue.project, selectedAssets, bindings);
       const run: ProjectExecutionRun = Object.freeze({ snapshot: snapshotValue, credentialBindings: bindings });
       return { run, refs: Object.freeze(refs.map((ref) => Object.freeze({ ...ref }))), markers: Object.freeze([...markers]) };
@@ -308,7 +310,7 @@ export function createCredentialHost(
     let bindings: Awaited<ReturnType<typeof prepareCredentialBindings>>;
     let markers: readonly string[];
     try {
-      bindings = await prepareCredentialBindings(capturedScope, refs, refs.length === 0 ? undefined as unknown as SecretStore : getSecretStore());
+      bindings = bindPrivateVariables(await prepareCredentialBindings(capturedScope, refs, refs.length === 0 ? undefined as unknown as SecretStore : getSecretStore()),applicablePrivateVariables(snapshotValue.project,privateStore(session).capture(localAddress(networkContext?.workspaceRoot??session.root??"",capturedScope)),networkContext?.environmentId));
       markers = collectCredentialMarkersForRequests(snapshotValue.project, requests, bindings);
     } catch (error) {
       const requestedRef = error instanceof CredentialError

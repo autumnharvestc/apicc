@@ -1,4 +1,5 @@
 import { debugVerdict } from "../execution/debugVerdict.js";
+import { privateRevision } from "../execution/privateRevision.js";
 import { requestVersion, invocationSettings } from "../lib/requestVersion.js";
 import { validateRequestAddress } from "@apicc/core/request/address";
 import { buildSavedCaseInvocation } from "../execution/launch.js";
@@ -406,6 +407,7 @@ export function useDebugStore(
             || !sameProject(session.project, tab.source.project)) return;
           sessionGeneration = session.generation;
         }
+        const privateVersion=privateRevision({root:tab.root,locator:tab.project});
         const ownerIsCurrent = () => {
           if (!requestTabs.isCurrent(tab.tabId, tab.generation, tab.root) || getContext().root !== tab.root) return false;
           if (tab.source.kind === "asset") {
@@ -447,7 +449,7 @@ export function useDebugStore(
           onSettled?.(result, null);
           if (ownerIsCurrent()) {
             state.sentVersion = invocation && invocation.mode !== "case"
-              ? requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId) : undefined;
+              ? requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId, privateVersion) : undefined;
             state.result = result;
             this.rememberConsole(tab.root, tab.project, result);
             state.responseExchangeOrder = null;

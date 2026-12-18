@@ -8,6 +8,7 @@ type SavedOverride = {
 </script>
 <script setup lang="ts">
 import CaseRequestFields from "./CaseRequestFields.vue";
+import { privateRevision } from "../execution/privateRevision.js";
 import { caseVersion } from "../execution/resultVersion.js";
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -121,7 +122,7 @@ function versionOf(item:TestCase, saved=false) {
   const data=item.dataDriver;
   const dataset=data && "datasetId" in data ? props.datasets?.find(row=>row.id===data.datasetId) : undefined;
   const request = saved && session.value ? JSON.parse(session.value.snapshot).contract.request : props.editor.api?.contract.request;
-  return caseVersion(item,request,[props.runContext,environment.value?.value,requestTabState.value?.settings ?? props.debug?.settings,dataset?.columns,dataset?.rows]);
+  return caseVersion(item,request,[props.runContext,privateRevision(session.value),environment.value?.value,requestTabState.value?.settings ?? props.debug?.settings,dataset?.columns,dataset?.rows]);
 }
 const previous = computed(()=>!!selectedRun.value?.result && !!selected.value && (!selectedRun.value.version || selectedRun.value.version !== versionOf(selected.value)));
 const busy = computed(() => !!(requestTabState.value ? requestTabState.value.sending || requestTabState.value.starting
@@ -256,7 +257,7 @@ async function saveCases(includeDeletions = false) {
     const id=overrideKey(identity),before=overrideBuffers.get(id);
     await props.cases.save(includeDeletions);
     if(before?.parked && overrideBuffers.get(id)===before)overrideBuffers.delete(id);
-    if(contextKey.value===key)void props.refreshCases?.().catch(props.reportError);
+    if(contextKey.value===key)await props.refreshCases?.().catch(props.reportError);
   } catch (e) {
     // The online collaboration notice describes expected conflicts and unknown results for this draft.
     if (e instanceof Error && e.message === "online-save-feedback") return;
@@ -654,7 +655,7 @@ function removeOp(kind: "pre" | "post", index: number) {
             <button type="button" v-if="selected.requestOverride" :disabled="readOnly" data-testid="case-copy-saved" @click="copyDefaultRequest">{{ t('quality.savedRequest') }}</button>
             <button type="button" v-if="undoRequest" :disabled="readOnly" data-testid="case-undo-request" @click="restoreRequest(undoRequest)">{{t('quality.undo')}}</button>
           </div>
-          <CaseRequestFields v-if="selected.requestOverride" :key="overrideKey(identityOf(selected))" :request="selected.requestOverride" :original="editor.api?.contract.request" :disabled="readOnly || !!overrideError" />
+          <CaseRequestFields :online="!!externalRun" v-if="selected.requestOverride" :key="overrideKey(identityOf(selected))" :request="selected.requestOverride" :original="editor.api?.contract.request" :disabled="readOnly || !!overrideError" />
           <details v-if="selected.requestOverride" :open="!!overrideError"><summary>{{t('quality.rawRequest')}}</summary>
           <a-textarea :value="overrideJson" :disabled="readOnly" :rows="8"
             :aria-label="t('debugLoop.caseRequest')" data-testid="case-request-override-json" @update:value="updateRequestOverride" /></details>

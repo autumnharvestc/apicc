@@ -1,3 +1,4 @@
+import {localAddress,remoteAddress,privateStore,validatePrivateTarget} from "./privateVariables.js";
 import { handleOnlineSynchronization } from './online/synchronization.js';
 import { createDesktopSyncProviders, type SyncProviderOptions } from './sync/providers.js';
 import { createSynchronizationHost } from './sync/ipc.js';
@@ -1247,6 +1248,26 @@ export function createIpcDeps(options: IpcDepsOptions) {
       case IpcChannel.StressStop: {
         return await stress.stop(a[0] as import("../shared/types.js").StressStopInput | undefined, owner);
       }
+      case IpcChannel.PrivateVariables: {
+        const input=a[0] as import("../shared/privateVariables.js").PrivateInput;
+        if(input.online){
+          const context=input.online;
+          if(!online || !onlineExecution || context.scope.workspaceId!==input.locator.workspaceId ||
+             context.scope.groupId!==input.locator.groupId)throw Error("online-session-changed");
+          const bound=online.captureExecution(context);
+          // Only the project address is used in the read request. Never pass a private operation to the server.
+          return privateStore(online).checkedChange(remoteAddress(context,input.locator.projectId),input,async()=>{
+            const view=await onlineExecution.handle({operation:"assets",context}) as import("../shared/online/execution.js").OnlineProjectView;
+            bound.assertCurrent();
+            if(!view.project)throw Error("private-project-changed");
+            validatePrivateTarget(input,view.project);
+          });
+        }
+        const found=session.locateProject(input.locator);
+        if((session.readOnly&&input.action!=="list")||!session.root||session.root!==input.root||!found||found.group.id!==input.locator.groupId)throw Error("private-project-changed");
+        validatePrivateTarget(input,found.project);
+        return privateStore(session).change(localAddress(session.root,input.locator),input);
+      }
       case IpcChannel.CredentialPut:
         return await credentials.put(a[0] as CredentialPutInput) satisfies IpcResultMap[typeof IpcChannel.CredentialPut];
       case IpcChannel.CredentialRemove:
@@ -1295,7 +1316,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
       case IpcChannel.OnlineExecution: {
         if (!onlineExecution) throw new Error("在线执行未配置");
         const input = a[0] as OnlineExecutionInput;
-        const result = OnlineExecutionResultSchema.parse(await onlineExecution.handle(input));
+        const result = OnlineExecutionResultSchema.parse(await onlineExecution.handle(input,{preparationStatus:true}));
         const local = OnlineLocalResultSchema.safeParse(result);
         if (owner && input.operation === 'run' && local.success) {
           const history = collaborationOnlineResults.get(owner) ?? new Map<string, OnlinePublicationBinding>();

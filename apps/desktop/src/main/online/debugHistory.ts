@@ -18,8 +18,10 @@ export function createOnlineDebugHistory(getStore: () => History, getPreferences
       getStore().listOwned(onlineDebugHistoryOwner(context, locator), { limit: 50, offset }),
     read: (context: OnlineExecutionContext, locator: DebugIdentity, id: string) =>
       getStore().getOwned(id, onlineDebugHistoryOwner(context, locator)),
-    async remember(context: OnlineExecutionContext, result: DebugResult) {
-      if (result.source.sourceKind !== 'asset' || !('locator' in result.source)) return;
+    async remember(context: OnlineExecutionContext, result: DebugResult, verifiedOwner?: DebugIdentity) {
+      const locator=result.source.sourceKind==='asset' && 'locator' in result.source ? result.source.locator
+        : result.source.sourceKind==='unavailable'?verifiedOwner:undefined;
+      if(!locator)return;
       // Storage ownership is separate; the user's recording and retention policy is shared.
       if (getPreferences) {
         const state = await getPreferences();
@@ -31,7 +33,7 @@ export function createOnlineDebugHistory(getStore: () => History, getPreferences
           await store.updatePreferences(state.preferences);
         }
       }
-      const ownerKey = onlineDebugHistoryOwner(context, result.source.locator);
+      const ownerKey = onlineDebugHistoryOwner(context, locator);
       const key = JSON.stringify([ownerKey, result.runId]);
       const prior = writes.get(key);
       if (prior) return prior;

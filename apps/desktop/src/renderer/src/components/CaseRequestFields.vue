@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { bodyKinds, editBodyKind } from "../lib/requestBody.js";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ApiRequest, ParameterBinding } from "@apicc/core";
 import ParameterBatchEditor from "./ParameterBatchEditor.vue";
 import { applyParameterBatch, type ParameterBatch } from "../lib/parameterBatch.js";
 import { sameDiskValue } from "../stores/diskDrafts.js";
-const props=defineProps<{request:ApiRequest;original?:ApiRequest;disabled:boolean}>();
+const props=defineProps<{request:ApiRequest;original?:ApiRequest;online?:boolean;disabled:boolean}>();
 const {t}=useI18n();
 const fields={path:"pathParams", query:"query",header:"headers",cookie:"cookies"} as const;
 type Location=keyof typeof fields;
@@ -36,15 +37,28 @@ function setAuth(kind:string){
   if(kind==="basic")props.request.auth={kind,username:"",password:ref};
   if(kind==="apikey")props.request.auth={kind,name:"",placement:"header",value:ref};
 }
+const body=computed(()=>props.request.protocol==="http" ? props.request.body : undefined);
+const parts=computed(()=>body.value?.kind==="urlencoded"?body.value.fields:body.value?.kind==="multipart"?body.value.entries:[]);
 function setBody(kind:string){
-  const request=props.request;
-  if(props.disabled||request.protocol!=="http"||request.body.kind===kind)return;
-  if(kind==="none") request.body={kind};
-  if(kind==="json"||kind==="text"||kind==="xml") request.body={kind,content:""};
+  if(!props.disabled && props.request.protocol==="http") props.request.body=editBodyKind(props.request.body,kind);
+}
+function addField(){
+  if(props.disabled)return;
+  const field={id:crypto.randomUUID(),enabled:true,name:"",value:""};
+  if(body.value?.kind==="urlencoded")body.value.fields.push(field);
+  if(body.value?.kind==="multipart")body.value.entries.push({kind:"text",...field});
+}
+function toggleFile(i:number){
+  if(props.disabled||body.value?.kind!=="multipart")return;
+  const current=body.value.entries[i];
+  if(!current)return;
+  const {id,enabled,name}=current;
+  body.value.entries[i]=current.kind==="text"?{kind:"file",file:{path:""},id,enabled,name}:{kind:"text",value:"",id,enabled,name};
 }
 </script>
 <template>
-  <fieldset class="case-fields" :disabled="disabled" data-testid="case-request-fields">
+  <div class="case-fields" data-testid="case-request-fields">
+    <fieldset class="case-fields" :disabled="disabled">
     <div class="address">
       <select v-if="request.protocol==='http'" v-model="request.method" :aria-label="t('quality.method')">
         <option v-for="m in ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS']" :key="m">{{ m }}</option>
@@ -52,9 +66,11 @@ function setBody(kind:string){
       <input v-model="request.baseUrl" :placeholder="t('online.baseUrl')" :aria-label="t('online.baseUrl')" />
       <input v-model="request.path" data-testid="case-path" placeholder="/" :aria-label="t('quality.path')" />
     </div>
+    </fieldset>
     <div class="row">
       <button v-for="k in tabs" :key="k" type="button" :aria-pressed="tab===k" :data-testid="'custom-'+k" @click="tab=k">{{ t('quality.req.'+k) }}<b v-if="changed(k)"> •</b></button>
     </div>
+    <fieldset class="case-fields" :disabled="disabled">
     <template v-if="location">
       <div v-for="(p,index) in list" :key="p.id" class="row">
         <input type="checkbox" :checked="p.enabled??true" @change="p.enabled=($event.target as HTMLInputElement).checked" :aria-label="t('quality.enabled')" />
@@ -78,16 +94,45 @@ function setBody(kind:string){
       <input v-if="secret" v-model="secret.id" :aria-label="t('design.secretReference')" :title="t('design.secretReference')" />
       <input v-if="secret" v-model="secret.policy" :aria-label="t('design.secretPolicy')" :title="t('design.secretPolicy')"/>
     </div>
-    <template v-else-if="request.protocol==='http'">
-      <select :value="request.body.kind" :aria-label="t('quality.req.body')" @change="setBody(($event.target as HTMLSelectElement).value)">
-        <option v-for="b in ['none','json','text','xml']" :value="b" :key="b">{{b==='none'?t('testing.none'):b}}</option>
-        <option v-if="!['none','json','text','xml'].includes(request.body.kind)" disabled>{{request.body.kind}}</option>
+    <template v-else-if="body">
+      <select data-testid="case-body-kind" :value="body.kind" :aria-label="t('quality.req.body')" @change="setBody(($event.target as HTMLSelectElement).value)">
+        <option v-for="b in bodyKinds" :value="b" :key="b">{{t('contract.body.'+b)}}</option>
       </select>
-      <textarea v-if="request.body.kind==='json'||request.body.kind==='text'||request.body.kind==='xml'" v-model="request.body.content" :aria-label="t('quality.req.body')" rows="5" />
-      <span v-else-if="request.body.kind!=='none'">{{t('quality.advancedBody')}}</span>
+      <textarea v-if="'content' in body" v-model="body.content" :aria-label="t('quality.req.body')" rows="5" />
+      <template v-else-if="body.kind==='graphql'">
+        <input v-model="body.operationName" placeholder="operationName" aria-label="operationName"/>
+        <textarea v-model="body.query" rows="5" placeholder="GraphQL" aria-label="GraphQL" data-testid="case-graphql-query"/>
+        <textarea v-model="body.variables" rows="3" placeholder="variables (JSON)" aria-label="variables"/>
+      </template>
+      <div v-else-if="body.kind==='binary'" class="row">
+        <input v-model="body.file.path" data-testid="case-file-path" :placeholder="t(online?'quality.boundFile':'quality.caseMaterial')" :aria-label="t(online?'quality.boundFile':'quality.caseMaterial')" />
+        <input v-model="body.contentType" placeholder="Content-Type" aria-label="Content-Type" />
+      </div>
+      <template v-else-if="body.kind==='urlencoded'||body.kind==='multipart'">
+        <div v-for="(item,i) in parts" :key="item.id" class="row">
+          <input type="checkbox" v-model="item.enabled" :aria-label="t('quality.enabled')" />
+          <input v-model="item.name" data-testid="case-field-name" :placeholder="t('requestWorkbench.field')" :aria-label="t('requestWorkbench.field')" />
+          <select v-if="'kind' in item" data-testid="case-part-kind" :value="item.kind" :aria-label="t('testingUi.kind')" @change="toggleFile(i)">
+            <option value="text">{{t("quality.partText")}}</option><option value="file">{{t("quality.partFile")}}</option>
+          </select>
+          <template v-if="'file' in item">
+            <input v-model="item.file.path" data-testid="case-file-path" :placeholder="t(online?'quality.boundFile':'quality.caseMaterial')" :aria-label="t(online?'quality.boundFile':'quality.caseMaterial')" />
+            <input v-model="item.filename" :placeholder="t('quality.fileName')" :aria-label="t('quality.fileName')" />
+            <input v-model="item.contentType" placeholder="Content-Type" aria-label="Content-Type" />
+          </template>
+          <input v-else v-model="item.value" data-testid="case-field-value" :placeholder="t('requestWorkbench.value')" :aria-label="t('requestWorkbench.value')" />
+          <button type="button" :aria-label="t('tree.delete')" @click="parts.splice(i,1)">×</button>
+        </div>
+        <button type="button" data-testid="case-add-field" @click="addField">＋ {{t("quality.add")}}</button>
+      </template>
     </template>
-    <span v-else>{{t('quality.advancedBody')}}</span>
-  </fieldset>
+    <textarea v-else-if="request.protocol==='websocket'" v-model="request.message" aria-label="WebSocket" rows="6" />
+    <template v-else-if="request.protocol==='soap'">
+      <input v-model="request.soapAction" aria-label="SOAPAction" placeholder="SOAPAction" />
+      <textarea v-model="request.envelope" aria-label="SOAP" rows="6" />
+    </template>
+    </fieldset>
+  </div>
 </template>
 <style scoped>
 .case-fields{margin:0;border:0;padding:0;min-width:0;display:grid;gap:8px}

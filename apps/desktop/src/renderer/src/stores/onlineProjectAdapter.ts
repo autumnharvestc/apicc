@@ -1,6 +1,6 @@
 import { workflowUsages } from "../../../shared/workflowUsages.js";
 import { guardWorkflowRemoval } from "@apicc/core/workflow/references";
-import { testingEnvironments, stressLinks, suiteCaseChoices } from "../../../shared/testing.js";
+import { testingWorkflows, testingEnvironments, stressLinks, suiteCaseChoices } from "../../../shared/testing.js";
 import { shallowReactive, watch } from "vue";
 import { guardPublishedWorkflows, transitionWorkflowStatus, validateEnablement, ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apicc/core/schema";
 import { createProjectAssetContext } from "@apicc/core/assets/context";
@@ -110,7 +110,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       suites: clone((applied.suites ?? []).filter(asset => !suiteIds || suiteIds.has(asset.id))),
       environments: testingEnvironments(applied),
       collections: applied.collections.map(({ id, name }) => ({ id, name })),
-      workflows: applied.workflows.map(({ id, name, status }) => ({ id, name, status })),
+      workflows: testingWorkflows(applied),
       cases: suiteCaseChoices(applied, locator()), stressLinks:stressLinks(applied),
     };
   }
@@ -336,6 +336,11 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       return { testCase: submitted, sourceApiRevision: saved.assets.manifestHash };
     },
     credentialStatus: async input => CredentialStatusResultSchema.parse(await credentialAction("status", input.ref)),
+    privateVariables: async input=>{
+      assertProjectScope(input.locator);
+      if(!execution.context || input.root!==editorRoot() || (input.action!=="list"&&readOnly()))throw Error("online-session-changed");
+      return api.privateVariables({...input,online:clone(execution.context)});
+    },
     credentialPut: async input => CredentialMutationResultSchema.parse(await credentialAction("put", input.ref, input.value)),
     credentialRemove: async input => CredentialMutationResultSchema.parse(await credentialAction("remove", input.ref)),
   };

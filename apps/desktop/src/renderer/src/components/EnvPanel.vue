@@ -12,6 +12,7 @@ import { Button as AButton, Checkbox as ACheckbox, Input as AInput, Modal as AMo
 import { DeleteOutlined, EllipsisOutlined, EyeInvisibleOutlined, EyeOutlined, InboxOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import type { EnvironmentLocator, ProjectLocator } from "../../../shared/locations.js";
 import type { EnvItem, useEnvsStore } from "../stores/envs.js";
+import { invalidatePrivateInputs } from "../execution/privateRevision.js";
 import { projectSessionKey } from "../stores/localIdentity.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
 import ActionMenu from "./ActionMenu.vue";
@@ -98,6 +99,57 @@ function markSecret(row:{key:string;id:string}){
 }
 // Preview saved values. Editing an environment does not change the execution selection.
 const canPreview=computed(()=>!props.reviewMissingProject && loadedKey.value===projectKey.value && environmentDraft.value?.feedback.conflict?.reason!=="deleted");
+const savedKeys=computed(()=>Object.keys(environmentDraft.value?.confirmedVariables??scope.value?.globals.variables??{}));
+const privateTarget=computed(()=>canPreview.value && props.privateApi && props.projectLocator && (pane.value==="gvars"||environmentDraft.value)
+  ? JSON.stringify([projectKey.value,pane.value,savedKeys.value]) : "");
+const inherited=ref<Record<string,string[]>>({});
+const privateNames=ref<string[]>([]),privateKey=ref(""),privateValue=ref(""),privateError=ref(false),privateBusy=ref(false);
+let privateSequence=0;
+function closePrivate(){
+  privateValue.value=privateKey.value="";
+  privateError.value=false;
+}
+function editPrivate(name:string){
+  closePrivate();
+  privateKey.value=name;
+}
+async function updatePrivate(action:"list"|"set"|"remove"){
+  if(!privateTarget.value||!props.privateApi||!props.projectLocator||!props.workspace.root)return;
+  if(action!=="list"&&(privateBusy.value||environmentReadOnly.value))return;
+  const sequence=++privateSequence;
+  const originalKey=projectKey.value;
+  const target={locator:{...props.projectLocator},root:props.workspace.root,...(environmentDraft.value?{environmentId:pane.value}:{})};
+  privateBusy.value=true;
+  try{
+    const names=await props.privateApi.privateVariables(action==="list"?{...target,action}:
+      action==="set"?{...target,action,name:privateKey.value,value:privateValue.value}:{...target,action,name:privateKey.value});
+    if(action!=="list")invalidatePrivateInputs(originalKey);
+    if(sequence!==privateSequence)return;
+    privateNames.value=names;
+    if(environmentDraft.value){
+      const chain=new Set<string>([""]);
+      let parent=props.envs.envs.find(item=>item.id===pane.value)?.extends;
+      while(parent){
+        const matches=props.envs.envs.filter(e=>e.name===parent);
+        if(matches.length!==1||chain.has(matches[0]!.id))break;
+        chain.add(matches[0]!.id);parent=matches[0]!.extends;
+      }
+      const lists=await Promise.all([...chain].map(async id=>[id,await props.privateApi!.privateVariables({...target,environmentId:id||undefined,action:"list"})] as const));
+      if(sequence!==privateSequence)return;
+      inherited.value=Object.fromEntries(lists);
+    }
+    if(action!=="list")closePrivate();
+  }catch{if(sequence===privateSequence)privateError.value=true}
+  finally{if(sequence===privateSequence)privateBusy.value=false}
+}
+watch(privateTarget,()=>{
+  ++privateSequence;inherited.value={};closePrivate();privateNames.value=[];privateBusy.value=false;
+  void updatePrivate("list");
+},{immediate:true,flush:"sync"});
+function privateSource(id:string,name:string,source:string){
+  const keys=(currentEnvironment.value?.id??"")===id?privateNames.value:inherited.value[id];
+  return keys?.includes(name)?source+" · "+t("quality.localEnabled"):source;
+}
 const effective=computed(()=>{
   if(!canPreview.value)return {invalid:false,rows:[]};
   const env=props.envs.envs.find(e=>e.id===pane.value);
@@ -110,7 +162,7 @@ const effective=computed(()=>{
     if(seen.has(parent.id)){invalid=true;break;}
     seen.add(parent.id);
     for(const [name,value] of Object.entries(parent.variables))
-      if(!vars.has(name))vars.set(name,{value,source:parent.name,global:globals[name]});
+      if(!vars.has(name))vars.set(name,{value,source:privateSource(parent.id,name,parent.name),global:globals[name]});
     for(const [id,value] of Object.entries(parent.baseUrls))
       if(!urls.has(id))urls.set(id,{value,source:parent.name});
     const id:string|undefined=parent.extends;
@@ -119,7 +171,7 @@ const effective=computed(()=>{
     parent=matches.length===1?matches[0]:undefined;
     if(!parent)invalid=true;
   }
-  for(const [name,value] of Object.entries(globals))if(!vars.has(name))vars.set(name,{value,source:t("env.globalVars")});
+  for(const [name,value] of Object.entries(globals))if(!vars.has(name))vars.set(name,{value,source:privateSource("",name,t("env.globalVars"))});
   const rows=[...Array.from(vars,([key,v])=>({key,...v})),...Array.from(urls,([id,v])=>({key:collections.value.find(m=>m.id===id)?.name??id,...v,global:undefined}))];
   return {invalid,rows:rows.filter(row=>matchFilter(row.key,row.source)).map(r=>({
     ...r,hidden:SECRET_KEY_PATTERN.test(r.key)||masks.value.has(maskKey(r.key)),
@@ -734,6 +786,20 @@ function rowActions(env: EnvItem) {
                 <h2 id="env-variable-title">{{ t(environmentDraft ? "env.envVars" : "env.globalVars") }}</h2>
                 <span class="section-count">{{ variableRows.length }}</span>
               </div>
+              <div v-if="privateTarget && privateKey" class="private-row" data-testid="private-editor" @keydown.esc.stop="!privateBusy && closePrivate()">
+                <strong>{{privateKey}}</strong>
+                <input v-model="privateValue" data-testid="variable-private-value" type="password" autocomplete="new-password" :disabled="privateBusy" :placeholder="t('quality.localValue')" :aria-label="t('quality.localValue')"/>
+                <a-button size="small" type="primary" data-testid="variable-private-save" :disabled="privateBusy||!privateValue.trim()||!savedKeys.includes(privateKey)" @click="updatePrivate('set')">{{t('common.save')}}</a-button>
+                <a-button v-if="privateNames.includes(privateKey)" size="small" data-testid="variable-private-clear" :disabled="privateBusy" @click="updatePrivate('remove')">{{t('quality.clearLocal')}}</a-button>
+                <a-button size="small" data-testid="variable-private-cancel" :disabled="privateBusy" @click="closePrivate">{{t('common.cancel')}}</a-button>
+                <small>{{t('quality.sessionPrivate')}}</small>
+              </div>
+              <span v-if="privateError" role="alert">{{t('quality.privateInvalid')}}</span>
+              <div v-if="privateNames.length" class="private-row" data-testid="private-active">
+                <span>{{t('quality.localEnabled')}}</span>
+                <button v-for="name in privateNames" :key="name" :disabled="privateBusy || environmentReadOnly" @click="editPrivate(name)">{{name}}</button>
+                <small>{{t('quality.sessionPrivate')}}</small>
+              </div>
               <div v-if="variableRows.length" class="table-scroll" role="region" aria-labelledby="env-variable-title" tabindex="0">
                 <table class="config-table variable-table" :data-testid="`${variableTestPrefix}-table`">
                   <thead><tr><th scope="col" class="name-cell">{{ t("env.varName") }}</th><th scope="col" class="value-cell">{{ t("env.varValue") }}</th>
@@ -764,6 +830,7 @@ function rowActions(env: EnvItem) {
                       </td>
                       <td class="note-cell">
                         <span v-if="!row.key.trim()" class="note-warn">{{ t("env.blankKeyHint") }}</span>
+                        <a-button v-else-if="privateTarget && savedKeys.includes(row.key.trim()) && !duplicates.has(index)" type="link" size="small" :disabled="privateBusy || environmentReadOnly" data-testid="variable-private-open" @click="editPrivate(row.key.trim())">{{ t(privateNames.includes(row.key.trim())?'quality.localEnabled':'quality.localValue') }}</a-button>
                         <span v-else-if="isSecretRow(row)" class="secret-badge">{{ t("testing.sensitive") }}</span>
                         <span v-else class="note-muted">—</span>
                       </td>
@@ -1105,4 +1172,8 @@ function rowActions(env: EnvItem) {
 .key-cell :deep(input[aria-invalid=true]) { border-color:var(--danger,#bf302e) }
 .private-panel{display:grid;gap:8px;padding:10px}.private-search{display:flex;gap:8px}.private-search select{min-width:0;flex:1}
  .env-filter{padding:8px 0 0;width:min(380px,100%)}.current-environment{font-size:11px;color:var(--accent);white-space:nowrap}.resolved summary{cursor:pointer;font-weight:600;padding:8px 0}.resolved td{overflow-wrap:anywhere}.mask-key{margin-inline-start:5px;background:transparent;color:var(--text-muted);border:none;cursor:pointer}.mask-key[aria-pressed=true]{color:var(--accent)}
+.private-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-block:6px;overflow-wrap:anywhere}
+.private-row input{min-width:100px;flex:1;border:1px solid var(--border);border-radius:5px;background:var(--control-bg);color:inherit;padding:5px}
+.private-row small{width:100%;color:var(--text-secondary)}
+.private-row button:not(.ant-btn){background:var(--accent-weak);color:var(--accent);border:none;border-radius:4px;padding:3px 6px;cursor:pointer}
 </style>

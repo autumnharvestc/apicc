@@ -83,7 +83,7 @@ export const MemberRunInputSchema = z.object({ context: OnlineExecutionContextSc
 export type MemberRunInput = z.infer<typeof MemberRunInputSchema>;
 export type MemberExecutionContext = OnlineExecutionContext;
 export interface MemberSession { captureExecution(context: MemberExecutionContext): { serverId: string; userId: string; token(): string | Promise<string>; assertCurrent(): void } }
-export interface MemberExecutionDependencies { session: MemberSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: Pick<UserPluginHost, 'snapshot'> }
+export interface MemberExecutionDependencies { privateVariables?:(context:MemberExecutionContext,projectId:string)=>readonly import("@apicc/core").PrivateVariable[]; session: MemberSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: Pick<UserPluginHost, 'snapshot'> }
 declare const preparedMemberRun: unique symbol;
 export interface MemberPreparationSummary {
   readonly runId:string; readonly location:ExecutionLocation; readonly snapshotId:string; readonly manifestHash:string;

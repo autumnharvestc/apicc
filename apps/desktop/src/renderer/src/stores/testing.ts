@@ -354,7 +354,15 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       const view=store.view,token=generation;
       if(!view || !store.current)return;
       const updated=await api.listTestingAssets({root:view.context.root,project:clone(view.context.project)});
-      if(store.view===view && store.current && generation===token)view.cases=updated.cases;
+      if(store.view!==view || !store.current || generation!==token)return;
+      view.cases=updated.cases;
+      store.invalidatePreview();
+      // A case save moves the project revision too. Rebase only if the selected asset has not changed.
+      const asset=store.suite??store.dataset;
+      if(!asset||store.diskConflict||store.saveFailure)return;
+      const saved=(store.suite?updated.suites:updated.datasets).find(item=>item.id===asset.id);
+      if(store.creating ? !!saved : !store.snapshot || !sameDiskValue(saved,JSON.parse(store.snapshot)))return;
+      store.view=updated;
     },
     async refresh() {
       if (!store.current || !store.view || store.dirty) return;

@@ -201,6 +201,24 @@ describe("F8 inactive execution cache", () => {
       store.activate(at(2)); store.activate(at(1)); expect(store.resultSelection).toBeNull(); expect(calls).toBe(2);
     } finally { store.setVisible(false); }
   });
+  it("a known preparation rejection permits retry without an uncertain submission",async()=>{
+    const ids:string[]=[];let confirmations=0;
+    const store=createOnlineExecutionStore({onlineExecution:async input=>{
+      if(input.operation!=="run")throw Error("unexpected lookup");
+      ids.push(input.runId);return {kind:"not-submitted",reason:"agent-incompatible"};
+    }},{confirmNewSubmission:()=>{confirmations++;return false;}});
+    activateAt(store,at(1));store.selectLocation({kind:"agent",agentId:"5"});
+    for(let i=0;i<2;i++)await expect(store.run({kind:"workflow",workflowId})).rejects.toThrow("agent-incompatible");
+    expect(new Set(ids).size).toBe(2);expect(confirmations).toBe(0);
+    const request = ApiRequestSchema.parse({ protocol: 'http', method: 'POST', baseUrl: 'https://synthetic.test', path: '/debug', pathParams: [], cookies: [], headers: [], query: [], auth: { kind: 'none' }, body: { kind: 'json', content: JSON.stringify({ synthetic: 'x'.repeat(20_000) }) } });
+    const invocation = DebugInvocationSchema.parse({ mode: 'request', locator: { workspaceId: 'ws', groupId: 'group', projectId: 'project', collectionId: 'collection', folderIds: [], apiId: 'api' }, request, parameters: {}, fields: [] });
+    await expect(store.run({kind:"debug",invocation})).rejects.toThrow("agent-incompatible");
+    expect(store.submissions).toHaveLength(0);
+    expect(store.resultSelection).toBeNull();
+    store.activate(at(2));store.activate(at(1));
+    expect(store.submissions).toHaveLength(0);
+    expect(store.resultSelection).toBeNull();
+  });
   it("F8 retains an uncertain submitted RPC instead of treating its rejection as physical release", async () => {
     const calls: string[] = [], searches: string[] = [], confirmations: string[] = [];
     let confirmNew = false, recovered = false;

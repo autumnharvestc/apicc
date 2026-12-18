@@ -3,6 +3,7 @@ type InputRow = { key: string; value: string };
 const drafts = new WeakMap<StressTarget, InputRow[]>();
 </script>
 <script setup lang="ts">
+import ActionMenu from "./ActionMenu.vue";
 import { computed, reactive, watch, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { StressPlan, StressTarget, JsonValue } from "@apicc/core";
@@ -131,6 +132,11 @@ watch(() => !!edit.value || missing.value || (rows.value.length>0 && invalid.val
         </div>
       </div>
       <button class="plus" data-testid="stress-scenario-add" :disabled="disabled||locked||!next||mapped||rows.length>=16" @click="add"><PlusOutlined /> {{ local(plan.dataPolicy?'defaultPolicy':'add') }}</button>
+      <ActionMenu v-if="next && !disabled && !locked && !mapped && rows.length<16" class="icon"
+        test-id="stress-target-actions" :label="en?'Target actions':'目标操作'"
+        :items="[{key:'case',testId:'stress-target-case',label:en?'Go to cases':'前往用例'},
+                 {key:'workflow',testId:'stress-target-workflow',label:en?'New workflow':'新建工作流'}]"
+        @select="emit('create',$event==='case'?'case':'workflow')"><EllipsisOutlined /></ActionMenu>
       <div v-if="!next||mapped||rows.length>=16" class="relative" @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (help=false)">
         <button class="icon" :aria-expanded="help" data-testid="stress-scenario-help" :aria-label="en?'Why unavailable?':'不可用原因'" @click="help=!help"><QuestionCircleOutlined /></button>
         <div v-if="help" class="pop">

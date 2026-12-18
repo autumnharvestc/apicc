@@ -637,3 +637,28 @@ it("writes a private credential outside project variables, and restricts online 
   expect(wrapper.get("[data-testid=env-private-id]").text()).toContain("explicit-local");
   expect(wrapper.find("[data-testid=env-private-id] option[value=qa-local]").exists()).toBe(false);
 });
+it("private overrides stay outside shared settings, clear on cancel and only show status",async()=>{
+  const {wrapper,api,projectLocator}=await mountEnvPanel();
+  await wrapper.get("[data-testid=env-global-var-add]").trigger("click");
+  await wrapper.get("[data-testid=env-global-var-key]").setValue("region");
+  await wrapper.get("[data-testid=env-global-var-value]").setValue("shared");
+  await wrapper.get("[data-testid=env-global-vars-save]").trigger("click"); await flushPromises();
+  const before=await api.globalsGet(projectLocator);
+  const name="region";
+  await vi.waitFor(async()=>expect((await api.globalsGet(projectLocator)).variables).toEqual({region:"shared"}));
+  Object.assign(before,await api.globalsGet(projectLocator));
+  expect(name).toBeTruthy();
+  const change=vi.spyOn(api,"privateVariables").mockImplementation(async input=>input.action==="set"?[input.name]:[]);
+  await wrapper.get("[data-testid=variable-private-open]").trigger("click");
+  await wrapper.get("[data-testid=variable-private-value]").setValue("sample-value");
+  await wrapper.get("[data-testid=variable-private-cancel]").trigger("click");
+  expect(change).not.toHaveBeenCalledWith(expect.objectContaining({action:"set"}));
+  await wrapper.get("[data-testid=variable-private-open]").trigger("click");
+  expect(wrapper.get<HTMLInputElement>("[data-testid=variable-private-value]").element.value).toBe("");
+  await wrapper.get("[data-testid=variable-private-value]").setValue("sample-value");
+  await wrapper.get("[data-testid=variable-private-save]").trigger("click");
+  await flushPromises();
+  expect(change).toHaveBeenCalledWith(expect.objectContaining({action:"set",name,value:"sample-value"}));
+  expect(wrapper.text()).not.toContain("sample-value");
+  expect(await api.globalsGet(projectLocator)).toEqual(before);
+});

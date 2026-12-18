@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { privateRevision } from "./execution/privateRevision.js";
 // 组合根（装配约定）：store 工厂每调用一次即新建独立 Pinia 实例、得到互不相通的
 // 状态副本——因此全部 store 只能在此一次性创建，再经 props 向下传递；
 // SideTree/RequestEditor/TopBar 等组件内部禁止重复调用工厂。
@@ -2512,8 +2513,9 @@ const bindIndexLoader = createBindIndexLoader(
 );
 const wfBindIndex = ref<WfBindIndex | null>(null);
 watch(
-  [() => workspace.root, () => selectedProjectLocator.value ? JSON.stringify(selectedProjectLocator.value) : null, () => workspace.opened, () => workspace.tree],
+  [() => workspace.root, () => selectedProjectLocator.value ? JSON.stringify(selectedProjectLocator.value) : null, () => workspace.opened, () => workspace.tree, () => view.value==="wf" ? Object.values(editor.sessions).map(s=>s.sourceApiRevision).join(",") : null],
   async ([root, projectKey]) => {
+    if(view.value!=="wf")return;
     wfBindIndex.value = null;
     try {
       const locator = projectKey && selectedProjectLocator.value ? { ...selectedProjectLocator.value } : null;
@@ -2582,7 +2584,7 @@ const responseStale = computed(() => {
   if (!state?.result || !tab || state.sentVersion === undefined) return false;
   const free = tab.source.kind === "free" ? editor.freeSessions[tab.tabId] : undefined;
   const request = free ? free.request : editor.api?.contract.request;
-  return !!free?.urlDraftInvalid || state.sentVersion !== requestVersion(request, state.parameters, state.settings, state.selectedEnvironmentId);
+  return !!free?.urlDraftInvalid || state.sentVersion !== requestVersion(request, state.parameters, state.settings, state.selectedEnvironmentId, privateRevision({root:tab.root,locator:tab.project}));
 });
 const responseExpanded = computed({
   get: () => responseState.value?.responseExpanded ?? legacyResponseExpanded.value,
@@ -3831,7 +3833,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             :wf-list="wfList"
             :workspace="workspace"
             :project-locator="selectedProjectLocator"
-            :bind-index="wfBindIndex"
+            :bind-index="wfBindIndex" :environment-chains="stressEnvs"
             :report-error="reportError"
             @usage="openUsage" @locate-evidence="locateWorkflowEvidence"
             @stress-workflow="onTestWorkflowStress"

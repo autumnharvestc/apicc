@@ -864,6 +864,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       return session.referencesTo(locator, assetId);
     },
 
+    async privateVariables(input) { if(input.action==="list")return [];throw Error("desktop-only"); },
     async credentialPut(input: CredentialPutInput): Promise<CredentialMutationResult> {
       await ensureReady();
       if (!credentialContextExists(input.locator)) return { ok: false, error: { code: "CREDENTIAL_CONTEXT_INVALID", refId: input.ref.id, message: "Credential project context is invalid." } };

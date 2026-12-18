@@ -1,3 +1,5 @@
+import { privateRevision } from "../execution/privateRevision.js";
+import { PreparationRefusalSchema } from "../../../shared/online/execution.js";
 import { requestVersion } from "../lib/requestVersion.js";
 import { fleetApproval, fleetPassed, partitionStress, prepareFleet, type FleetMeasurement } from "../../../shared/online/stressFleet.js";
 import { reactive, shallowReactive, ref, watch } from "vue";
@@ -713,16 +715,25 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const locationName = location.kind === 'agent' ? store.agents?.agents.find(agent => agent.id === location.agentId)?.name : undefined;
       const environmentName = store.project?.environments.find(env => env.id === environmentId)?.name;
       const run: RunRecord = shallowReactive({ context, runId, submittedAt: new Date().toISOString(), target: { kind: target.kind, ...(invocation?.mode==="case" && invocation.rowIndex!==undefined?{rowIndex:invocation.rowIndex}:{}), ...(target.kind === "suite" ? { suiteId: target.suiteId, suiteVersion: store.view.assets.version } : {}), ...(savedPlan ? { stressPlanId: savedPlan.id, stressVersion: store.view.assets.version } : {}), ...(stress?.trial ? { stressTrial: true as const } : {}), ...(invocation && invocation.mode !== 'case'
-        ? { sentVersion: requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId),
+        ? { sentVersion: requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId,location.kind==="local" && store.project ? privateRevision({root:"online:"+JSON.stringify(context),locator:{...context.scope,projectId:store.project.id}}) : 0),
           ...(invocation.mode === 'request' ? {debugRequestLocator: plain(invocation.locator)} : { debugDraftId: invocation.draftId }) }
         : {}) }, targetName, location, locationName, environmentId, environmentName, pending: true, error: '' });
       cached.pending.add(runId); cached.payloadBytes = undefined;
       // Bound the desktop results to the same terminal history limit as the execution host.
-      const history = [run, ...(histories.get(key(context)) ?? [])].slice(0, 100);
+      // Keep the previous tail until the host has determined whether it admitted this run.
+      const previousHistory = histories.get(key(context)) ?? [];
+      const history = [run, ...previousHistory].slice(0, 100);
       histories.set(key(context), history); store.submissions = history;
       runs.set(key(context), run); chooseRun(run); store.error = ''; publishRun(run);
+      let refused=false;
       try {
         const raw = await api.onlineExecution({ operation: "run", context, runId, location, ...(peers.length && target.kind==="stress" ? {peerAgentIds:peers,fleetApproval:store.fleetApproval(target.plan)} : {}), target: plain(runTarget), expectedVersion: store.view.assets.version, environmentId: target.kind === 'stress' ? environmentId : store.environmentId, ...(target.kind === 'debug' && debugSessions.has(sessionKey) ? { debugSessionId: debugSessions.get(sessionKey) } : {}), runConfig: stress ? { stress } : {}, materials: { projectId: context.scope.projectId, ...plain(store.materials) }, localOnlyRefIds: [...store.localOnlyRefIds] });
+        const rejection=PreparationRefusalSchema.safeParse(raw);
+        if(rejection.success){
+          refused=true;
+          const reason=rejection.data.reason;
+          throw Error(reason);
+        }
         if (location.kind === 'local') { const result = OnlineLocalResultSchema.parse(raw); if (result.runId !== runId) throw new Error('fixed-input-mismatch'); run.result = result; if (result.debugSessionId) { debugSessions.set(sessionKey, result.debugSessionId); cached.debugKeys.add(sessionKey); } }
         else if (peers.length) {
           const jobs = OnlineJobSchema.array().length(peers.length+1).parse(raw);
@@ -738,7 +749,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       } catch (error) { const failure = error instanceof z.ZodError && error.issues.some(issue => issue.path.includes('output')) ? new Error('invalid-core-output') : error; run.error = failure instanceof Error ? failure.message : String(failure);
         // A rejected local invocation can already have a terminal receipt. Reconcile
         // against the original context, without changing the user's current selection.
-        if (location.kind === "local" && (target.kind === "workflow" || target.kind==="debug" && target.invocation.mode==="case") && (run.stopRequested || run.error.includes("local-run-cancelled"))) {
+        if (!refused && location.kind === "local" && (target.kind === "workflow" || target.kind==="debug" && target.invocation.mode==="case") && (run.stopRequested || run.error.includes("local-run-cancelled"))) {
           if (!run.localReport) {
             try {
               const receipt = await api.onlineExecution({ operation: "report", context, location, runId });
@@ -751,7 +762,23 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         if (/version_conflict/.test(run.error) && key(context) === key(store.context)) void store.checkForUpdates();
         throw failure;
       }
-      finally { run.pending = false; cached.pending.delete(runId); if (!run.result && !run.job && (!run.localReport || run.localReport.executionFact === "uncertain")) cached.uncertain.set(identity,run); cached.payloadBytes = undefined; publishRun(run); prune(); }
+      finally {
+        run.pending = false;
+        cached.pending.delete(runId);
+        cached.payloadBytes = undefined;
+        if (!refused && !run.result && !run.job && (!run.localReport || run.localReport.executionFact === "uncertain")) cached.uncertain.set(identity,run);
+        publishRun(run);
+        if (refused && runs.get(key(context))===run) {
+          histories.set(key(context),previousHistory);
+          runs.delete(key(context));
+          if(key(context)===key(store.context)){
+            store.submissions=previousHistory;
+            const selected=store.resultSelection;
+            if(selected && "runId" in selected && selected.runId===runId)store.resultSelection=null;
+          }
+        }
+        prune();
+      }
     },
     async cancelLocal() {
       if (!store.context || !store.activeLocalRunId) return;

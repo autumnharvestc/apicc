@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { EllipsisOutlined, FileOutlined, LoadingOutlined, PlusOutlined, PlayCircleOutlined } from "@ant-design/icons-vue";
 import ActionMenu from "./ActionMenu.vue";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { selectEffectiveCases } from "@apicc/core/domain/execution-selection";
 import type { SuiteEntry } from "@apicc/core";
@@ -103,19 +103,39 @@ const cases=computed(()=>props.testing.view?.cases.filter(c=>filter.value!=="wor
   (filter.value!=="selected" || checked({kind:"case",...c.locator,caseId:c.caseId}))));
 const flows=computed(()=>props.testing.view?.workflows.filter(w=>filter.value!=="case" && matches(w.name) &&
   (filter.value!=="selected" || checked({kind:"workflow",workflowId:w.id}))));
-const conflicts=computed(()=>{
+const openUsage=inject<import("../../../shared/testing.js").OpenTestUsage|undefined>("openTestUsage",undefined);
+const selectionDetails=computed(()=>{
   const s=suite.value?.selection;
-  if(!suite.value?.datasetId || !s)return [];
-  const id=props.projectEnvironment?.value ?? props.environmentId ?? suite.value.environmentId;
-  const chain=id ? props.testing.view?.environments.find(e=>e.id===id)?.chain : [];
-  if(!chain)return [];
-  return props.testing.view?.cases.filter(c=>{
-    const v=selectEffectiveCases((c.variants??[]).map(variant=>({...variant,id:c.caseId})),chain)[0];
-    if(!v || !(v.datasetId || v.dataRows==="file"))return false;
-    return s.kind==="explicit" ? s.entries.some(e=>e.kind==="case" && caseSummary(e)===c)
-    : (!s.collectionIds?.length || s.collectionIds.includes(c.locator.collectionId)) && (!s.caseTags?.length || s.caseTags.some(tag=>(v.tags??c.tags).includes(tag)));
-  })??[];
+  if(!s || !suite.value || !props.testing.view)return [];
+  if(s.kind==="explicit"&&!suite.value.datasetId)return [];
+  const id=props.projectEnvironment?.value || props.environmentId || suite.value.environmentId;
+  const explicit=new Set<string>(),workflows=new Set<string>(),indirect=new Set<string>();
+  const key=(c:{collectionId:string;folderIds:readonly string[];apiId:string},caseId:string)=>JSON.stringify([c.collectionId,c.folderIds,c.apiId,caseId]);
+  if(s.kind==="explicit"){
+    for(const entry of s.entries){
+      if(entry.kind==="case")explicit.add(key(entry,entry.caseId));
+      else workflows.add(entry.workflowId);
+    }
+    const index=new Map(props.testing.view.workflows.map(item=>[item.id,item]));
+    for(const flow of workflows){
+      for(const call of index.get(flow)?.calls??[])workflows.add(call);
+      for(const req of index.get(flow)?.requests??[])indirect.add(JSON.stringify([req.apiId,req.caseId]));
+    }
+  }
+  const view=props.testing.view;
+  const chain=id ? view.environments.find(e=>e.id===id)?.chain : [];
+  return view.cases.map(c=>{
+    const v=chain && selectEffectiveCases((c.variants??[]).map(variant=>({...variant,id:c.caseId})),chain)[0];
+    const reason=s.kind==="explicit" ? (explicit.has(key(c.locator,c.caseId)) || indirect.has(JSON.stringify([c.locator.apiId,c.caseId])) ? "" : "explicit")
+      : s.collectionIds?.length && !s.collectionIds.includes(c.locator.collectionId) ? "outsideCollection"
+      : !v ? "outsideScope"
+      : s.caseTags?.length && !s.caseTags.some(tag=>v.tags?.includes(tag)) ? "outsideTags" : "";
+    return {c,v,reason,name:v ? [c.apiName,v.name].filter(Boolean).join(" / ") : c.name};
+  });
 });
+const excluded=computed(()=>selectionDetails.value.filter(item=>item.reason && item.reason!=="explicit"));
+const conflicts=computed(()=>suite.value?.datasetId ? selectionDetails.value.filter(item=>
+  !item.reason && (item.v?.datasetId || item.v?.dataRows==="file")) : []);
 function removeAt(index:number){
   const s=suite.value?.selection;
   if(!props.testing.readOnly && s?.kind==="explicit" && s.entries[index]){
@@ -226,7 +246,17 @@ function analyzeReport() {
           <label>{{ t('testing.caseTags') }}<input data-testid="suite-query-tags" :value="suite.selection.caseTags?.join(', ')" :disabled="testing.readOnly" @change="query('caseTags',($event.target as HTMLInputElement).value.split(',').map(value=>value.trim()).filter(Boolean))" /></label>
           <p class="hint">{{ t('testing.queryHint') }}</p>
         </template>
+        <details v-if="excluded.length" data-testid="suite-exclusions" class="excluded">
+          <summary>{{t('quality.excluded',{count:excluded.length})}}</summary>
+          <div v-for="{c,v,reason,name} in excluded" :key="JSON.stringify([c.locator,c.caseId])">
+            <span>{{ c.modulePath }} / {{ name }}</span><span>{{ t('quality.'+reason) }}<small v-if="reason==='outsideTags' && v?.tags?.length"> · {{v.tags.join(', ')}}</small></span>
+          </div>
+        </details>
         <div v-if="conflicts.length" role="alert" class="error">{{ t('quality.conflict',{names:conflicts.map(item=>item.name).join('、')}) }}
+          <template v-if="openUsage">
+            <button v-for="{c,v,name} in conflicts" :key="JSON.stringify([c.locator,c.caseId])" type="button" data-testid="conflict-case"
+              @click="attempt(()=>openUsage?.('case',c.caseId,{locator:c.locator,caseId:c.caseId,scope:v!.scope}))">{{ t('quality.openConflict') }} · {{c.modulePath}} / {{name}} · {{v!.scope==='base'?t('testWorkbench.baseCase'):v!.scope}}</button>
+          </template>
           <button :disabled="testing.readOnly" @click="optional('datasetId','')">{{ t("quality.detach") }}</button></div>
         <label><input type="checkbox" :checked="suite.failFast" :disabled="testing.readOnly" @change="field('failFast',($event.target as HTMLInputElement).checked)" />{{ t('testing.failFast') }}</label>
         </div><details class="form-card fold"><summary>{{ t('testingUi.runSettings') }}</summary>        <label>{{ t('testing.description') }}<input :value="suite.description" :disabled="testing.readOnly" @input="field('description', ($event.target as HTMLInputElement).value)" /></label>
@@ -282,6 +312,10 @@ function analyzeReport() {
 .suite-panel{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;gap:12px;padding:16px;box-sizing:border-box;background:var(--panel);color:var(--text)}.evidence-setting{flex:none;flex-wrap:wrap}.run-toolbar{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--border)}.run-toolbar>label{margin-right:auto}.result-scroll{flex:none;min-height:100px;max-height:46vh;overflow:auto;font-size:var(--font-size-sm);border:0;border-radius:var(--radius-md);background:var(--subtle);padding:10px 12px}.result-scroll>div{margin-bottom:14px}.result-scroll p{margin:6px 0}.result-scroll details{padding:6px 0;border-bottom:1px solid var(--border)}.choices{max-height:180px;overflow:auto;border:1px solid var(--border);border-radius:8px;margin:10px 0;padding:8px}.choices label{padding:6px;overflow-wrap:anywhere}.choices label:hover{background:var(--hover)}.selected-entries{margin:0;padding-left:24px}.selected-entries li{padding:5px 0}.selected-entries li>span{display:inline-block;max-width:calc(100% - 90px);vertical-align:middle;overflow-wrap:anywhere}.selected-entries button{padding:4px 9px;margin-left:6px}td dl{display:grid;grid-template-columns:max-content minmax(180px,1fr);gap:4px 10px;margin:0 0 12px}dt{color:var(--text-muted)}dd{margin:0;overflow-wrap:anywhere}tbody th{max-width:240px;overflow-wrap:anywhere}.result-scroll .table-scroll{max-height:320px}h4{font-size:14px;margin:8px 0;overflow-wrap:anywhere}@media(max-width:650px){.suite-panel{padding:10px}.form-card{padding:12px}.form-card>label:has(input:not([type=checkbox])),.form-card>label:has(select){align-items:stretch;flex-direction:column}.run-toolbar>label{width:100%}.result-scroll{padding:8px}}
 [data-testid="suite-preview-table"] td:nth-child(2),[data-testid="suite-result-table"] td:nth-child(3){white-space:nowrap}
 .filters{display:flex;align-items:center;gap:8px;grid-column:1/-1;margin:6px 0}.filters input{flex:1;min-width:0}.filters select{max-width:135px}.selected-entries th{white-space:nowrap}.order-controls{white-space:nowrap}
+.excluded{grid-column:1/-1;max-height:220px;overflow:auto}
+.excluded summary{cursor:pointer;color:var(--text-secondary)}
+.excluded div{display:grid;grid-template-columns:3fr 2fr;gap:8px;border-top:1px solid var(--border);padding:6px;overflow-wrap:anywhere}
+.excluded div span:last-child{color:var(--text-secondary)}
 </style>
 <style scoped src="../styles/testing-assets.css"></style>
 <style scoped>

@@ -90,3 +90,22 @@ it('uses readable Chinese labels for the existing workflow node types',async()=>
   expect(values()).toEqual(['占位','赋值','延时','断言','子流程']);
   input(w,'reader-language','en','change');expect(values()).toEqual(kinds);
 });
+
+it('returns to a real stress-report section with browser history',async()=>{
+  const w=open(renderStressHtml(stressReportFixture()));
+  const links=[...w.document.querySelectorAll<HTMLAnchorElement>('aside nav a[href^="#"]')];
+  const ids=[...new Set(links.map(link=>link.hash))];
+  expect(ids.length).toBeGreaterThan(1);
+  const go=async(action:()=>void)=>{
+    const done=new Promise<void>(resolve=>w.addEventListener('hashchange',()=>resolve(),{once:true}));
+    action();
+    await done;
+  };
+  for(const id of ids.slice(0,2)){
+    expect(w.document.getElementById(decodeURIComponent(id.slice(1)))).toBeTruthy();
+    await go(()=>links.find(a=>a.hash===id)!.click());
+    expect(w.location.hash).toBe(id);
+  }
+  await go(()=>w.history.back());
+  expect(w.location.hash).toBe(ids[0]);
+});

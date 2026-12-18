@@ -1,3 +1,6 @@
+import { PreparationRefusalSchema } from "../../shared/online/execution.js";
+import { applicablePrivateVariables, type DebugIdentity } from "@apicc/core";
+import { privateStore, remoteAddress } from "../privateVariables.js";
 import { z } from "zod";
 import { fleetApproval, prepareFleet } from "../../shared/online/stressFleet.js";
 import { createHash } from "node:crypto";
@@ -24,12 +27,12 @@ import type { createDesktopDebugHistoryStore } from '../debugHistory.js';
 type LocalRun = { context: string; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean };
 export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: PluginsRuntime; debugHistory?: () => ReturnType<typeof createDesktopDebugHistoryStore>; debugHistoryPreferences?: ReturnType<typeof createDesktopDebugHistoryStore>['getPreferences'] }) {
   const history = deps.debugHistory && createOnlineDebugHistory(deps.debugHistory, deps.debugHistoryPreferences);
-  async function rememberDebug<T>(context: OnlineExecutionInput['context'], value: T): Promise<T> {
+  async function rememberDebug<T>(context: OnlineExecutionInput['context'], value: T, owner?:DebugIdentity): Promise<T> {
     const local = OnlineLocalResultSchema.safeParse(value);
     const report = local.success ? undefined : OnlineReportSchema.safeParse(value);
     const output = local.success ? local.data.output : report?.success ? report.data.output : undefined;
     if (history && output?.kind === 'debug') {
-      try { await history.remember(context, output.result); }
+      try { await history.remember(context, output.result,owner); }
       catch {
         output.result.warnings.push('debug-history-save-failed');
         return (local.success ? local.data : report?.success ? report.data : value) as T;
@@ -55,7 +58,8 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
   };
   let localStore: SecretStore | undefined;
   const getLocalStore = () => localStore ??= deps.localStore?.() ?? createSystemSecretStore({ privateRoot: defaultCredentialPrivateRoot() });
-  const member = createMemberExecutionClient({ ...deps, localStore: getLocalStore });
+  const privateVariables=(context:OnlineExecutionInput["context"],projectId:string)=>privateStore(deps.session).capture(remoteAddress(context,projectId));
+  const member = createMemberExecutionClient({ ...deps, localStore: getLocalStore, privateVariables });
 
   // Stress retains its desktop process orchestration; ordinary member execution uses the shared client.
   async function runStress(input: Extract<OnlineExecutionInput,{operation:'run'}>, batch?: {
@@ -175,7 +179,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
                   const values = Object.fromEntries(Object.keys(credentialBindings.versions).map(refId => [refId, credentialBindings.resolve({ id: refId, policy: 'test-auto' })]));
                   const { stressConfig: _agentConfig, ...fixedPrepare } = prepareInput;
                   if (run) run.started = true;
-                  return runDesktopStress({ protocolVersion: 1, identity: { context: input.context, runId: input.runId, snapshotId: snapshot.snapshotId, manifestHash: snapshot.assets.manifestHash, coreBuildId: identity.coreBuildId, scriptApiId: identity.scriptApiId, runtimeCompatibilityId, scriptPlanDigest: prepared.scriptPlanDigest }, assets: snapshot.assets, prepare: { ...fixedPrepare, profile: prepared.prepared.profile }, deadlineAt: Date.now() + remainingMs, cancelGraceMs: policy.cancelGraceMs, workspaceRoot: files.workspaceRoot, preparedTestData: data, credentials: { scope: contractScope, versions: { ...credentialBindings.versions }, values }, ...(fixedNetwork ? { network: fixedNetwork } : {}), ...(pluginSnapshot ? { pluginSnapshot } : {}) }, abort.signal,value=>{processObservation=value;});
+                  return runDesktopStress({ protocolVersion: 1, identity: { context: input.context, runId: input.runId, snapshotId: snapshot.snapshotId, manifestHash: snapshot.assets.manifestHash, coreBuildId: identity.coreBuildId, scriptApiId: identity.scriptApiId, runtimeCompatibilityId, scriptPlanDigest: prepared.scriptPlanDigest }, assets: snapshot.assets, prepare: { ...fixedPrepare, profile: prepared.prepared.profile }, deadlineAt: Date.now() + remainingMs, cancelGraceMs: policy.cancelGraceMs, workspaceRoot: files.workspaceRoot, preparedTestData: data, privateVariables:applicablePrivateVariables(prepared.prepared.snapshot.project,privateVariables(input.context,contractScope.projectId),prepared.prepared.environmentId), credentials: { scope: contractScope, versions: { ...credentialBindings.versions }, values }, ...(fixedNetwork ? { network: fixedNetwork } : {}), ...(pluginSnapshot ? { pluginSnapshot } : {}) }, abort.signal,value=>{processObservation=value;});
               });
             });
             binding.assertCurrent(); checkAlive();
@@ -197,7 +201,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
   return {
     hasActiveLocalStress: () => Array.from(localRuns.values()).some(run => !run.settled),
     async close() { closed = true; await member.close(); for (const run of localRuns.values()) run.abort.abort(new Error("local-run-cancelled")); await Promise.allSettled([...localRuns.values()].map(run => run.completion)); localRuns.clear(); },
-    async handle(raw: OnlineExecutionInput, trusted: { signal?: AbortSignal } = {}): Promise<unknown> {
+    async handle(raw: OnlineExecutionInput, trusted: { signal?: AbortSignal; preparationStatus?:boolean } = {}): Promise<unknown> {
       // Material/identity checks deliberately precede any request to the server.
       const binding = deps.session.captureExecution(raw.context);
       if (raw.operation === "run" && raw.location.kind === "agent" && raw.localOnlyRefIds.length) throw new Error("local-material-required");
@@ -420,12 +424,25 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           const { operation: _operation, ...memberInput } = input;
           const signal = new AbortController().signal;
           try {
-          const prepared = await member.prepare({...memberInput,target:input.target},signal);
+          let prepared;
+          try { prepared=await member.prepare({...memberInput,target:input.target},signal); }
+          catch(error){
+            // Only a failure before start is a verified refusal. Preserve uncertainty once dispatch is possible.
+            const text=error instanceof ExecutionHttpError ? error.code : error instanceof Error ? error.message : "";
+            const reason=text==="runtime-mismatch"&&input.location.kind==="agent"?"agent-incompatible":
+              text?.startsWith("runtime-mismatch:")?"runtime-mismatch":
+              text?.startsWith("script-admission-denied")?"script-admission-denied":
+              text==="Declared input file is unavailable"||text==="Undeclared or duplicate attachment"?"attachment-unavailable":
+              /credential|secret-unavailable/i.test(text??"")?"credential-unavailable":text;
+            const refused=PreparationRefusalSchema.safeParse({kind:"not-submitted",reason});
+            if(trusted.preparationStatus)return refused.success ? refused.data : {kind:"not-submitted",reason:"preparation-failed"};
+            throw error;
+          }
           const started = await member.start(prepared,input.runId,signal);
           if(input.location.kind==='agent')return started.job!;
           const result = await member.report(input.context,input.location,input.runId,signal);
           if(!('output' in result))throw new Error(result.reasonCode??'local-execution-failed');
-          return rememberDebug(input.context, result);
+          return rememberDebug(input.context, result, input.target.kind==="debug" && "locator" in input.target.invocation ? input.target.invocation.locator : undefined);
           } catch (error) { throw adaptMemberExecutionError(error); }
         }
       }

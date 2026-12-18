@@ -508,6 +508,7 @@ export interface ApiccApi extends TestingApi {
   /** stress:stop：abort 活动运行（停发新采样、等在途完成），返回部分报告；无活动运行抛「没有进行中的压测」。 */
   stressStop(input?: StressStopInput): Promise<AnyStressRunOutput>;
   onStressProgress(listener: (progress: StressProgressDTO) => void): () => void;
+  privateVariables(input: import("./privateVariables.js").PrivateInput): Promise<string[]>;
   credentialPut(input: CredentialPutInput): Promise<CredentialMutationResult>;
   credentialRemove(input: CredentialRefInput): Promise<CredentialMutationResult>;
   credentialStatus(input: CredentialRefInput): Promise<CredentialStatusResult>;

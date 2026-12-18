@@ -52,7 +52,7 @@ const locations = computed(() => {
       const issue = onlineExecutionLocationIssue(execution, agent.id);
       return {
         key: `agent:${agent.id}`, testId: `project-agent-option-${agent.id}`,
-        label: issue ? `${agent.name} · ${translate(issue)}` : agent.name,
+        label: issue ? `${agent.name} · ${translate(issue)}` : agent.name+" · "+t("quality.sharedOnly"),
         checked: location.kind === "agent" && location.agentId === agent.id,
         disabled: execution.running || !!issue,
       };

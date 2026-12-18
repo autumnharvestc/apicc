@@ -10,6 +10,7 @@ export interface BindOption {
 }
 
 /** 单项目绑定索引；取数与名称解析均按完整 API 定位符分区。 */
+interface BindingCase {scope:string;names:string[];templates?:string[]}
 export interface WfBindIndex {
   projectLocator: ProjectLocator | null;
   /** 当前项目全部接口 id：Workflow 节点仅持有 API id，missing 检测在项目内进行。 */
@@ -18,7 +19,7 @@ export interface WfBindIndex {
   apiNames: Map<string, string>;
   /** 完整 API 定位符 + case id key → 用例名。 */
   caseNames: Map<string, string>;
-  caseMeta?: Map<string, {scope:string; names:string[]}|null>;
+  caseMeta?: Map<string,BindingCase[]>;
   /** 供持久化的 Workflow API id 反解完整 API 位置；重复 id 保留全部以消除串名。 */
   apiLocatorsById: Map<string, ApiLocator[]>;
   /** 集合→接口→用例级联选项。 */
@@ -123,7 +124,7 @@ export async function buildBindIndex(
   collectProjectApis(project, entries);
   const casesByApi = new Map<string, BindOption[]>();
   const caseNames = new Map<string, string>();
-  const caseMeta = new Map<string,{scope:string;names:string[]}|null>();
+  const caseMeta = new Map<string,BindingCase[]>();
   await Promise.all(entries.map(async (entry) => {
     const key = apiLocatorKey(entry.locator);
     try {
@@ -132,7 +133,9 @@ export async function buildBindIndex(
       for (const item of detail.api.cases) {
         const identity=apiCaseKey(entry.locator,item.id);
         caseNames.set(identity,item.name);
-        caseMeta.set(identity,caseMeta.has(identity)?null:{scope:item.scope,names:(item.extractors??[]).map(rule=>rule.name)});
+        if(!caseMeta.has(identity))caseMeta.set(identity,[]);
+        caseMeta.get(identity)!.push({scope:item.scope,names:(item.extractors??[]).map(rule=>rule.name),
+          templates:requestTemplates(item.requestOverride??detail.api.contract?.request)});
       }
     } catch {
       casesByApi.set(key, []);
@@ -209,4 +212,23 @@ export function createBindIndexLoader(
       return index;
     },
   };
+}
+
+// Keep names only. A template occurrence may resolve to another layer at execution.
+export function requestTemplates(request:unknown){
+  const found=new Set<string>();
+  function scan(value:unknown){
+    if(typeof value==="string"){
+      for(const m of value.matchAll(/\{\{\s*([^{}\s]+)\s*\}\}/g))found.add(m[1]!);
+    }else if(value && typeof value==="object"){
+      if("enabled" in value && value.enabled===false)return;
+      for(const [key,part] of Object.entries(value)){
+        if(["description","file","filename","contentType","name","key","id","refId"].includes(key))continue;
+        if(key==="value" && "encoded" in value && value.encoded===true)continue;
+        scan(part);
+      }
+    }
+  }
+  scan(request);
+  return [...found];
 }

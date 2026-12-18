@@ -9,6 +9,7 @@ import { createTestingStore } from "../../../src/renderer/src/stores/testing.js"
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { contractAssetFixture } from "../helpers/contract-assets.js";
 import DatasetPanel from "../../../src/renderer/src/components/DatasetPanel.vue";
+import CaseRequestFields from "../../../src/renderer/src/components/CaseRequestFields.vue";
 import SuitePanel from "../../../src/renderer/src/components/SuitePanel.vue";
 import TestSidebar from "../../../src/renderer/src/components/TestSidebar.vue";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";
@@ -653,4 +654,72 @@ describe("current project testing center", () => {
       root:store.result!.context.root, project:store.result!.context.project, kind:"archive", id:store.result!.archiveFile,
     })]);
   });
+});
+
+it("closure: explain exclusions per effective case and navigate without changing either binding",async()=>{
+  const {store,i18n}=await testingCenter();
+  i18n.global.locale.value="zh-CN";
+  await store.newSuite("scope");store.switchSelection("query");
+  const c=store.view!.cases[0]!;
+  c.variants=[{scope:"base",name:"base",tags:["alpha"],datasetId:"source"},{scope:"another",name:"other",tags:["beta"]}];
+  store.suite!.datasetId="suite";
+  const open=vi.fn();
+  const panel=mount(SuitePanel,{props:{testing:store},global:{plugins:[i18n],provide:{openTestUsage:open}}});
+  await panel.get('[data-testid=suite-query-tags]').setValue("beta");
+  expect(panel.get('[data-testid=suite-exclusions]').text()).toContain("标签");
+  expect(panel.find('[data-testid=conflict-case]').exists()).toBe(false);
+  await panel.get('[data-testid=suite-query-tags]').setValue("alpha");
+  await panel.get('[data-testid=conflict-case]').trigger('click');
+  expect(open).toHaveBeenCalledWith("case",c.caseId,{locator:c.locator,caseId:c.caseId,scope:"base"});
+  expect(store.suite!.datasetId).toBe("suite"); expect(c.variants[0]!.datasetId).toBe("source");
+  c.variants.splice(0,1);await flushPromises();
+  expect(panel.get('[data-testid=suite-exclusions]').text()).toContain("环境");
+  await panel.get('select[multiple]').setValue([]);
+});
+it("closure: edit form, multipart, binary and GraphQL case bodies",async()=>{
+  const {api,apiLocator,i18n}=await testingCenter();
+  const {reactive}=await import("vue");
+  const request=reactive((await api.apiGet(apiLocator)).api.contract.request);
+  const panel=mount(CaseRequestFields,{props:{request,disabled:false},global:{plugins:[i18n]}});
+  await panel.get('[data-testid=custom-body]').trigger('click');
+  for(const kind of ["urlencoded","multipart","binary","graphql"]) {
+    await panel.get('[data-testid=case-body-kind]').setValue(kind);
+    if(kind==="urlencoded"||kind==="multipart"){
+      await panel.get('[data-testid=case-add-field]').trigger("click");
+      await panel.get('[data-testid=case-field-name]').setValue('q');
+      await panel.get('[data-testid=case-field-value]').setValue('test');
+      if(kind==="multipart")await panel.get('[data-testid=case-part-kind]').setValue("file");
+      else expect(request).toMatchObject({body:{kind,fields:[{name:"q",value:"test"}]}});
+    }
+    if(kind==="binary"||kind==="multipart"){
+      await panel.get('[data-testid=case-file-path]').setValue('files/test.txt');
+      expect(JSON.stringify(request)).toContain('files/test.txt');
+    }
+    if(kind==="graphql"){
+      await panel.get('[data-testid=case-graphql-query]').setValue('{name}');
+      expect(request).toMatchObject({body:{kind,query:'{name}'}});
+    }
+  }
+  await panel.setProps({disabled:true});
+  expect(panel.get('[data-testid=custom-body]').element.matches(":disabled")).toBe(false);
+  expect(panel.get('[data-testid=case-body-kind]').element.matches(":disabled")).toBe(true);
+});
+
+it("refresh after editing a conflict target preserves suite edits and advances only a safe revision",async()=>{
+  const {store,api,apiLocator}=await testingCenter();
+  await store.newSuite("scope");store.switchSelection("query");await store.save();
+  const detail=await api.apiGet(apiLocator);
+  store.suite!.name="pending";
+  detail.api.cases[0]!.tags=["selected"];
+  await api.apiSave(apiLocator,detail.api,detail.sourceApiRevision);
+  const before=store.view!.context.revision;
+  await store.refreshCases();
+  expect(store.view!.context.revision).not.toBe(before);
+  expect(store.suite!.name).toBe("pending");
+  await store.save();await store.previewSuite();expect(store.preview?.plan.entries).toHaveLength(1);
+  const revision=store.view!.context.revision;
+  const other=structuredClone(JSON.parse(JSON.stringify(store.view)));
+  other.suites[0].name="a colleague";other.context.revision="other";
+  vi.spyOn(api,"listTestingAssets").mockResolvedValueOnce(other);
+  await store.refreshCases();expect(store.view!.context.revision).toBe(revision);
 });

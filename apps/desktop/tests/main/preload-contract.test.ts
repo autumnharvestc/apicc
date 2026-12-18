@@ -255,6 +255,7 @@ describe("typed preload contract", () => {
       { invoke: () => api.wfRun({ locator: workflowLocator, envName: null }), channel: IpcChannel.WfRun, payload: [{ locator: workflowLocator, envName: null }] },
       { invoke: () => api.stressRun({ locator: apiLocator, caseId: testCase.id, concurrency: 1, maxIterations: 1 }), channel: IpcChannel.StressRun, payload: [{ locator: apiLocator, caseId: testCase.id, concurrency: 1, maxIterations: 1 }] },
       { invoke: () => api.authConfig("https://contracts.example.test"), channel: IpcChannel.OnlineAuthConfig, payload: ["https://contracts.example.test"] },
+      { invoke: () => api.privateVariables({action:"list",locator:{workspaceId:IDS.workspace,groupId:IDS.groupOne,projectId:IDS.projectOne}}), channel:IpcChannel.PrivateVariables, payload:[{action:"list",locator:{workspaceId:IDS.workspace,groupId:IDS.groupOne,projectId:IDS.projectOne}}] },
       { invoke: () => api.credentialPut({ locator: { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne }, ref: { id: "new-ref", policy: "test-auto" }, value: "synthetic value" }), channel: IpcChannel.CredentialPut, payload: [{ locator: { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne }, ref: { id: "new-ref", policy: "test-auto" }, value: "synthetic value" }] },
       { invoke: () => api.credentialRemove({ locator: { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne }, ref: { id: "new-ref", policy: "test-auto" } }), channel: IpcChannel.CredentialRemove, payload: [{ locator: { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne }, ref: { id: "new-ref", policy: "test-auto" } }] },
       { invoke: () => api.credentialStatus({ locator: { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne }, ref: { id: "new-ref", policy: "test-auto" } }), channel: IpcChannel.CredentialStatus, payload: [{ locator: { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne }, ref: { id: "new-ref", policy: "test-auto" } }] },
@@ -264,12 +265,13 @@ describe("typed preload contract", () => {
       if (test.channel === IpcChannel.StressRun) {
         electron.invoke.mockResolvedValueOnce({ ok: false, error: { code: "target_denied", message: "denied", targetOrigin: "https://api.example.test" } });
       }
+      if(test.channel===IpcChannel.PrivateVariables)electron.invoke.mockResolvedValueOnce([]);
       if (test.channel === IpcChannel.CredentialPut || test.channel === IpcChannel.CredentialRemove) electron.invoke.mockResolvedValueOnce({ ok: true });
       if (test.channel === IpcChannel.CredentialStatus) electron.invoke.mockResolvedValueOnce({ ok: true, status: "missing" });
       await test.invoke();
       expect(electron.invoke).toHaveBeenLastCalledWith(test.channel, ...test.payload);
     }
-    expect(cases).toHaveLength(67);
+    expect(cases).toHaveLength(68);
   });
 
   it("validates stress results at the actual preload boundary", async () => {

@@ -1,3 +1,4 @@
+import { privateLayer } from "../credentials/privateVariables.js";
 import type { DeepReadonly, ProjectSnapshot } from "../assets/snapshot.js";
 import type { ApiAsset } from "../contract/model.js";
 import type { ContractCollection, ContractFolder, ContractProject } from "../contract/workspace.js";
@@ -180,7 +181,7 @@ export function createStressCaseSession(
   const project = selectedRun.snapshot.project;
   const stressPolicy = mutableStressPolicy(project.stressPolicy);
   const location = locateApi(project, target.collectionId, target.apiId);
-  const environment = resolveExecutionEnvironment(project, target.collectionId, target.environmentId);
+  const environment = resolveExecutionEnvironment(project, target.collectionId, target.environmentId,selectedRun.credentialBindings);
   const testCase = selectEffectiveCases(location.asset.cases, environment.chain, target.caseId)[0];
   if (!testCase) {
     if (!location.asset.cases.some((candidate) => candidate.id === target.caseId)) {
@@ -190,7 +191,7 @@ export function createStressCaseSession(
   }
   const envVars = environment.variables;
   const baseUrl = environment.baseUrl;
-  const resolver = createVariableResolver({ layers: [envVars, location.collection.variables, project.variables] });
+  const resolver = createVariableResolver({ layers: [envVars, location.collection.variables, privateLayer(project.variables,selectedRun.credentialBindings)] });
   const persisted = new Map<string, string>(Object.entries(options.initialInputs ?? {}));
   const persistedSnapshot: Record<string, string> = { ...(options.initialInputs ?? {}) };
   for (const [key, value] of persisted) resolver.setRuntime(key, value);

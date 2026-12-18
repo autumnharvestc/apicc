@@ -239,3 +239,17 @@ it.each([true, false])(
     expect(view.find("dialog[open]").exists()).toBe(false);
   },
 );
+
+it.each([false,true])("keeps creation reachable even with other available targets (%s)",async online=>{
+  const {view,plan,field}=editor(online,3);
+  const original=JSON.stringify(plan);
+  for(const kind of ["case","workflow"]){
+    await field("stress-target-actions").trigger("click");
+    const action=document.querySelector<HTMLButtonElement>('[data-testid="stress-target-'+kind+'"]')!;
+    expect(action).toBeTruthy();
+    action.click();
+    await nextTick();
+  }
+  expect(view.emitted("create")).toEqual([["case"],["workflow"]]);
+  expect(JSON.stringify(plan)).toBe(original);
+});

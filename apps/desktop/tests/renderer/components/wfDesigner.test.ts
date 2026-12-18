@@ -1424,6 +1424,22 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     expect(document.querySelector('[data-testid="wf-result-state"]')?.textContent).toContain("已停止");
   });
 
+  it("refuses to locate a report step without its node identity",async()=>{
+    const ctx=await mountRunnableFlow();
+    const original=ctx.design.workflow!.id;
+    const inspect=vi.spyOn(ctx.design,"inspectNode");
+    ctx.api.wfRun=async()=>({workflowId:original,workflowName:"original",status:"published",
+      nodeResults:[{nodeId:"",kind:"noop",state:"noop"}],total:1,passed:1,failed:0,skipped:0,warnings:[],startedAt:"",finishedAt:""});
+    await runWorkflowFromUi(ctx);
+    const btn=document.querySelector("[data-testid=wf-locate-row]");
+    if(btn)await new DOMWrapper(btn).trigger("click");
+    await flushPromises();
+    expect(inspect).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-testid=wf-view-case]")).toBeNull();
+    expect(drawerState()).toBe("open");
+    expect(ctx.design.workflow!.id).toBe(original);
+  });
+
   it("keeps the original report on failed child navigation and closes it only after selecting a real node", async () => {
     const ctx = await mountRunnableFlow();
     const nodeId = ctx.design.workflow!.nodes[0]!.id;

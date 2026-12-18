@@ -108,6 +108,7 @@ export const IpcChannel = {
   StressCompare: "stress:compare",
   StressExport: "stress:export",
   StressStop: "stress:stop",
+  PrivateVariables: "private-variables:change",
   CredentialPut: "credentials:put",
   CredentialRemove: "credentials:remove",
   CredentialStatus: "credentials:status",

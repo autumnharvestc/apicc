@@ -1,3 +1,4 @@
+import { privateLayer } from "../credentials/privateVariables.js";
 import { createExecutionConsole, scriptDiagnostic, type ExecutionConsole } from "../report/console.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -134,7 +135,7 @@ export class CollectionRunner {
     const project = selectedRun.snapshot.project;
     const collection = project.collections.find((candidate) => candidate.id === collectionId);
     if (!collection) throw new Error(`配置错误: 项目快照中不存在集合 ${collectionId}`);
-    const executionEnvironment = resolveExecutionEnvironment(project, collection.id, opts.environmentId);
+    const executionEnvironment = resolveExecutionEnvironment(project, collection.id, opts.environmentId,selectedRun.credentialBindings);
     const env = executionEnvironment.environment;
     const startedAt = new Date();
     const chain = executionEnvironment.chain;
@@ -148,7 +149,7 @@ export class CollectionRunner {
     const globals = mutableGlobals(project.globals);
     const envVars = executionEnvironment.variables;
     const baseUrl = executionEnvironment.baseUrl;
-    const resolver = createResolver(envVars, collection.variables, project.variables);
+    const resolver = createResolver(envVars, collection.variables, privateLayer(project.variables,selectedRun.credentialBindings));
     const engine = this.deps.registry.getScriptEngine("javascript");
     assertScriptRequirements(this.deps.registry, collectionScriptRequirements(selectedRun.snapshot, collectionId, opts));
     // 预留：报告与运行历史可经 this.deps.registry.getStorage() 适配，本任务不消费。
@@ -186,7 +187,7 @@ export class CollectionRunner {
     };
     const runOperations = (scope: "module" | "folder", phase: "pre" | "post", ops: readonly DeepReadonly<Operation>[]): void => {
       if (this.deps.timeouts.signal?.aborted) return;
-      const operationResolver = createResolver(envVars, collection.variables, project.variables);
+      const operationResolver = createResolver(envVars, collection.variables, privateLayer(project.variables,selectedRun.credentialBindings));
       restorePersisted(operationResolver, persisted);
       for (const operation of ops) {
         for (const [name, binding] of extractionState.bindings) operationResolver.setRuntime(name, binding.text);
@@ -243,7 +244,7 @@ export class CollectionRunner {
           if (this.deps.failFast) state.stopped = true;
           continue;
         }
-        const caseResolver = createResolver(envVars, collection.variables, project.variables);
+        const caseResolver = createResolver(envVars, collection.variables, privateLayer(project.variables,selectedRun.credentialBindings));
         const prepared = prepareCaseExecution(tc, selectedRun.snapshot.context, api.id, (op) => this.deps.registry.getAssert(op));
         const observationSettings = resolveRequestSettings(tc.requestSettingsOverride, this.deps.requestSettings, {
           connectTimeoutMs: this.deps.timeouts.connectTimeoutMs,

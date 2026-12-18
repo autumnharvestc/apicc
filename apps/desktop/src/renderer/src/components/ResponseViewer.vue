@@ -182,7 +182,8 @@ const terminalError = computed(() => {
   const kind = failureKind.value;
   const assertion = kind === "assertion" ? failedOutcome.value?.assertions.find(row => !row.pass)?.message : "";
   const transport = kind === "transport" ? exchanges.value.find(item => item.transportState === "failed") : undefined;
-  const reason = debugResult.value?.error || failedOutcome.value?.error || assertion || transport?.failureCode;
+  const rawReason = debugResult.value?.error || failedOutcome.value?.error || assertion || transport?.failureCode;
+  const reason = rawReason==="A request file source could not be captured." ? t("quality.fileUnavailable") : rawReason;
   const category = kind && kind !== "aborted" ? labelCode("failure", kind) : "";
   return [...new Set([category, reason].filter(Boolean))].join(" · ");
 });

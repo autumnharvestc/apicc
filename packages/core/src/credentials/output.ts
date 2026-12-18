@@ -1,3 +1,4 @@
+import { privateMarkers } from "./privateVariables.js";
 import type { DeepReadonly, ProjectSnapshot } from "../assets/snapshot.js";
 import type { ApiAsset, ApiRequest, AuthBinding, InlineAuthBinding, SecretRef } from "../contract/model.js";
 import type { ContractProject } from "../contract/workspace.js";
@@ -92,7 +93,7 @@ export function collectCredentialMarkersForRequests(
   requests: readonly EffectiveCredentialRequest[],
   preparedBindings: CredentialBindings,
 ): string[] {
-  const markers: string[] = [];
+  const markers = privateMarkers(preparedBindings);
   const add = (value: string): void => {
     if (value.length > 0) markers.push(value);
   };

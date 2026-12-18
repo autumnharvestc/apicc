@@ -53,7 +53,7 @@ export interface TestingAssets {
   collections: Array<{ id: string; name: string }>;
   cases: Array<{ locator: ApiLocator; caseId: string; name: string; apiName?: string; caseName?: string; modulePath?: string; scopes: string[]; variants?: TestingCaseVariant[]; tags: string[]; dataRows?: number | "file" }>;
   stressLinks?: Array<{id:string; name:string; apiId:string; caseId:string;collectionId:string}>;
-  workflows: Array<{ id: string; name: string; status: string }>;
+  workflows: Array<{ id: string; name: string; status: string; calls?:string[]; requests?:Array<{apiId:string;caseId?:string}> }>;
 }
 // Only the inheritance order is needed for case selection. Never send environment values to the picker.
 export function testingEnvironments(project: ContractProject): TestingEnvironment[] {
@@ -121,3 +121,18 @@ export function stressLinks(project:ContractProject):TestingAssets["stressLinks"
     target.kind==="workflow"?[]:[{id,name,apiId:target.apiId,collectionId:target.collectionId,caseId:target.caseId}]));
 }
 export type OpenTestUsage=(kind:"suite"|"stress"|"case",id:string,item?:{locator:ApiLocator;caseId:string;scope:string})=>Promise<void>;
+
+/** Only carry selection identities, never executable steps or variable values, into the suite picker. */
+export function testingWorkflows(project:ContractProject):TestingAssets["workflows"]{
+  return project.workflows.map(flow=>{
+    const calls=new Set<string>(), requests:Array<{apiId:string;caseId?:string}>=[];
+    for(const node of flow.nodes){
+      if(node.kind==="request"&&node.apiId)requests.push({apiId:node.apiId,caseId:node.caseId});
+      if("workflowId" in node)calls.add(node.workflowId);
+      if(node.kind==="parallel")for(const branch of node.branches)calls.add(branch.workflowId);
+      if(node.policy?.onError)calls.add(node.policy.onError.workflowId);
+      if(node.policy?.finally)calls.add(node.policy.finally.workflowId);
+    }
+    return {id:flow.id,name:flow.name,status:flow.status,calls:[...calls],requests};
+  });
+}

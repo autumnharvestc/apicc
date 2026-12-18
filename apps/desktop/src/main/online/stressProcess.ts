@@ -6,6 +6,7 @@ import { InvocationOutputSchema, type OnlineExecutionContext, type OnlineExecuti
 
 /** Private parent-created wire only. Functions, server tokens and renderer filesystem paths never cross it. */
 export interface DesktopStressConfiguration {
+  privateVariables?: readonly import("@apicc/core").PrivateVariable[];
   protocolVersion: 1;
   identity: { context: OnlineExecutionContext; runId: string; snapshotId: string; manifestHash: string; coreBuildId: string; scriptApiId: string; runtimeCompatibilityId: string; scriptPlanDigest: string };
   assets: ProjectAssets;

@@ -1,3 +1,4 @@
+import { PrivateInputSchema } from "./privateVariables.js";
 import { SynchronizationInputSchema } from './synchronization.js';
 import { z } from "zod";
 import { OnlineExecutionInputSchema } from "./online/execution.js";
@@ -344,6 +345,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.StressCompare]: z.tuple([ProjectLocatorSchema, StressCompareInputSchema]),
   [IpcChannel.StressExport]: z.tuple([ProjectLocatorSchema, StressExportInputSchema]),
   [IpcChannel.StressStop]: z.union([z.tuple([]), z.tuple([z.object({ runId: z.string().uuid(), root: z.string().min(1), projectLocator: ProjectLocatorSchema }).strict()])]),
+  [IpcChannel.PrivateVariables]: z.tuple([PrivateInputSchema]),
   [IpcChannel.CredentialPut]: z.tuple([CredentialPutInputSchema]),
   [IpcChannel.CredentialRemove]: z.tuple([CredentialRefInputSchema]),
   [IpcChannel.CredentialStatus]: z.tuple([CredentialRefInputSchema]),
@@ -512,6 +514,7 @@ const resultMethodByChannel = {
   [IpcChannel.StressCompare]: "stressCompare",
   [IpcChannel.StressExport]: "stressExport",
   [IpcChannel.StressStop]: "stressStop",
+  [IpcChannel.PrivateVariables]: "privateVariables",
   [IpcChannel.CredentialPut]: "credentialPut",
   [IpcChannel.CredentialRemove]: "credentialRemove",
   [IpcChannel.CredentialStatus]: "credentialStatus",

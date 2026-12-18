@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { privateRevision } from "../../execution/privateRevision.js";
 import { debugVerdict } from "../../execution/debugVerdict.js";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import { computed, nextTick, onBeforeUnmount, provide, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
@@ -543,7 +544,7 @@ const staleResult = computed(() => {
   const location = execution.value.location;
   return record.location.kind !== location.kind ||
     (record.location.kind === "agent" && location.kind === "agent" && record.location.agentId !== location.agentId) ||
-    record.target.sentVersion !== requestVersion(request.value, debugParameters.value, debugSettings.value, execution.value.environmentId);
+    record.target.sentVersion !== requestVersion(request.value, debugParameters.value, debugSettings.value, execution.value.environmentId, location.kind==="local" ? privateRevision({root:props.adapter.editorRoot(),locator:props.adapter.locator()}) : 0);
 });
 const canCancelDebug = computed(() => {
   const job = debugJob.value;
@@ -604,7 +605,7 @@ async function debugRequest() {
     responseOpen.value = true;
   }
   try { await pending; } catch (error) {
-    if (debugPathKey.value === address) responseError.value = error instanceof Error ? error.message : String(error);
+    if (debugPathKey.value === address) responseError.value = issueText(error instanceof Error ? error.message : String(error));
   }
 }
 const caseVersions = reactive(new Map<string,{version:string;rowIndex?:number;fullVerdict?:string}>());
@@ -630,7 +631,7 @@ const businessSubmission = computed(() => {
   const id = businessReceipts.get(businessKey.value);
   return id ? execution.value.submissions.find(item => item.runId === id) : undefined;
 });
-const workflowSnapshots=reactive(new Map<string,{id:string;version:unknown;workflow:Workflow}>());
+const workflowSnapshots=reactive(new Map<string,{id:string;version:unknown;executionKey:string;workflow:Workflow}>());
 const workflowReceipt=computed(()=>moduleView.value==="wf"?businessSubmission.value:undefined);
 const workflowJob=computed(()=>{
   const original=workflowReceipt.value?.job;
@@ -655,7 +656,7 @@ const workflowRunView=computed(()=>{
   const stopped = archive?.verdict === "cancelled";
   const stopStatus = stopped ? "stopped" : receipt.stopRequested && !archive && !output ? pending ? "stopping" : !result ? "stopUnknown" : undefined : undefined;
   const location = receipt.location.kind === "local" ? t("onlineExecution.local") : receipt.locationName || t("onlineExecution.agent");
-  return {runId: receipt.runId, pending, canStop:canStop && !stopStatus, error:error && !stopStatus ? issueText(error) : "", result,
+  return {runId: receipt.runId, matchesContext:snapshot?.executionKey===JSON.stringify([execution.value.location,execution.value.environmentId]), pending, canStop:canStop && !stopStatus, error:error && !stopStatus ? issueText(error) : "", result,
     location, stopStatus, uncertain:stopped && archive?.executionFact === "uncertain" };
 });
 async function stopWorkflow() {
@@ -777,10 +778,11 @@ async function workflowRun(workflow: Workflow, inputs?: Readonly<Record<string, 
   if (props.adapter.workflowDesign.dirty) throw new Error(t("wf.unsaved"));
   const owner=businessKey.value;
   const version=execution.value.view?.assets.version;
+  const executionKey=JSON.stringify([execution.value.location,execution.value.environmentId]);
   const before=businessReceipts.get(owner);
   const pending=submitBusiness(() => runOnlineWorkflow(execution.value, workflow, inputs));
   const id=businessReceipts.get(owner);
-  if (id && before!==id) workflowSnapshots.set(owner,{id,version,workflow:JSON.parse(JSON.stringify(workflow))});
+  if (id && before!==id) workflowSnapshots.set(owner,{id,version,executionKey,workflow:JSON.parse(JSON.stringify(workflow))});
   await pending;
 }
 function suitePreview(allowDraft: boolean) {
@@ -967,7 +969,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <ProjectAssetsPanel :key="contextKey" ref="assetsPanel" direct :assets="adapter.assets" :drafts="adapter.assetDrafts" :api="adapter.bridge" :read-only="readOnly" :credential-context-key="contextKey" />
         </a-modal>
         <EnvPanel :private-api="adapter.bridge" :private-ids="execution.localOnlyRefIds??[]" :active-environment="activeEnvironment" v-if="moduleView === 'envs'" class="asset-scroll" :envs="adapter.envs" :workspace="adapter.workspace" :project-locator="adapter.locator()" :report-error="reportError" />
-        <WfDesigner v-if="moduleView === 'wf'" class="asset-scroll" :ai="ai" :workflow-design="adapter.workflowDesign" :wf-list="adapter.wfList" :workspace="adapter.workspace" :project-locator="adapter.locator()" :bind-index="bindIndex" :report-error="reportError" @locate-evidence="(identity,_project,_root,done)=>action(async()=>{let ok=false;try{ok=!!(await visitWorkflowCase(identity))}finally{done?.(ok)}})" :external-run="workflowRun" :external-scope="JSON.stringify([contextKey,execution.location,execution.environmentId,execution.view?.assets.version])" :external-state="workflowRunView" :external-stop="stopWorkflow" @usage="(kind,id,source,index,phase)=>emit('usage',kind,id,source,index,phase)" @online-record="id=>action(()=>showBusinessRecord(id))" :external-run-issue="businessRunIssue" @stress-workflow="loc => openStress({ kind: 'workflow', workflowId: loc.workflowId })" />
+        <WfDesigner v-if="moduleView === 'wf'" class="asset-scroll" :ai="ai" :workflow-design="adapter.workflowDesign" :wf-list="adapter.wfList" :workspace="adapter.workspace" :project-locator="adapter.locator()" :bind-index="bindIndex" :project-environment="activeEnvironment" :environment-chains="adapter.testing.view?.environments" :report-error="reportError" @locate-evidence="(identity,_project,_root,done)=>action(async()=>{let ok=false;try{ok=!!(await visitWorkflowCase(identity))}finally{done?.(ok)}})" :external-run="workflowRun" :external-scope="JSON.stringify([contextKey,execution.location,execution.environmentId,execution.view?.assets.version])" :external-state="workflowRunView" :external-stop="stopWorkflow" @usage="(kind,id,source,index,phase)=>emit('usage',kind,id,source,index,phase)" @online-record="id=>action(()=>showBusinessRecord(id))" :external-run-issue="businessRunIssue" @stress-workflow="loc => openStress({ kind: 'workflow', workflowId: loc.workflowId })" />
         <TestWorkbench v-if="moduleView === 'test' || stressVisited" v-show="moduleView === 'test'" :pane="testPage" online :read-only="readOnly" @update:pane="page => action(() => changeTestPage(page))">
           <template v-if="testPage !== 'stress'" #navigation>
             <TestSidebar :reveal="position.testReveal" :workspace="adapter.workspace" :active-project-locator="adapter.locator()"

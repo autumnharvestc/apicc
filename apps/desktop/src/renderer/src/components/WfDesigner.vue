@@ -40,7 +40,9 @@ import {
 } from "../wf/wfCanvas.js";
 import WfList from "./WfList.vue";
 import WfInput from "./WfInput.vue";
-import { variableChoices, inputIssue, type NamedInputs } from "../wf/inputs.js";
+import { selectEffectiveCases } from "@apicc/core/domain/execution-selection";
+import { workflowReport } from "../wf/workflowReport.js";
+import { variablesInScope, latestPreview, maskedSample, variableChoices, inputIssue, type NamedInputs , sampleMatchesContext} from "../wf/inputs.js";
 import {layoutSteps,placeStep,removal,type Placement} from "../wf/steps.js";
 import { UndoOutlined, RedoOutlined, AimOutlined, PartitionOutlined } from "@ant-design/icons-vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
@@ -78,11 +80,12 @@ const props = defineProps<{
   workspace: ReturnType<typeof useWorkspaceStore>;
   projectLocator: ProjectLocator | null;
   bindIndex: WfBindIndex | null;
+  environmentChains?:import("../../../shared/testing.js").TestingEnvironment[];
   reportError: (e: unknown) => void;
   ai?: import('../stores/ai.js').AiStore;
   projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection;
   externalRunIssue?: string;
-  externalState?: {runId:string;pending:boolean;canStop:boolean;error:string;location?:string;stopStatus?:string;uncertain?:boolean;result:import("@apicc/core").WorkflowRunResult|null};
+  externalState?: {matchesContext?:boolean;runId:string;pending:boolean;canStop:boolean;error:string;location?:string;stopStatus?:string;uncertain?:boolean;result:import("@apicc/core").WorkflowRunResult|null};
   externalScope?: string;
   externalStop?: ()=>Promise<void>;
   externalRun?: (workflow: import("@apicc/core").Workflow, inputs?: Readonly<Record<string, JsonValue>>) => Promise<void>;
@@ -653,10 +656,44 @@ function resolveCase(apiId:string,caseId:string) {
   const candidates=index?.apiLocatorsById.get(apiId);
   if(!index||candidates?.length!==1)return;
   const locator=candidates[0]!;
-  const item=index.caseMeta?.get(apiCaseKey(locator,caseId));
+  const variants=index.caseMeta?.get(apiCaseKey(locator,caseId));
+  if(!variants?.length || effectiveEnvironment.value.problem)return;
+  const env=effectiveEnvironment.value.name;
+  const chain=env?props.environmentChains?.find(e=>e.name===env && (!props.projectEnvironment || e.id===props.projectEnvironment.value))?.chain:[];
+  if(!chain)return;
+  const item=selectEffectiveCases(variants.map(v=>({...v,id:caseId})),chain)[0];
+  if(item && variants.filter(v=>v.scope===item.scope).length!==1)return;
   if(item)return {locator,item};
 }
 provide('wf-choices',computed(()=>wf.value?variableChoices(wf.value,selectedNodeId.value,(api,caseId)=>resolveCase(api,caseId)?.item.names??[]):[]));
+const variableSteps=computed(()=>{
+  const current=visibleResult.value;
+  if(!current || current.workflowId!==wf.value?.id || busy.value || effectiveEnvironment.value.problem)return [];
+  if(!sampleMatchesContext({environment:effectiveEnvironment.value.name??"",snapshot:current.environmentName,
+    sameLocation:!props.externalRun || props.externalState?.matchesContext===true}))return [];
+  return workflowReport(current).steps;
+});
+function nodeTitle(id:string){
+  const pos=wf.value?.nodes.findIndex(n=>n.id===id)??-1;
+  const n=wf.value?.nodes[pos];
+  return n ? "#"+(pos+1)+" "+(n.label||t("wf.control.kinds."+n.kind)) : "";
+}
+const variableLinks=computed(()=>{
+  const flow=wf.value;
+  if(!flow)return [];
+  return variablesInScope(flow,selectedNodeId.value,(api,id)=>resolveCase(api,id)?.item).map(item=>{
+    const step=variableSteps.value.find(s=>s.node.nodeId===item.owner);
+    const row=step?.rows.at(-1);
+    const owner=flow.nodes.find(n=>n.id===item.owner);
+    const scope=owner?.kind==="request" && owner.apiId && owner.caseId ? resolveCase(owner.apiId,owner.caseId)?.item.scope : undefined;
+    const source=row?.evidence?.identity.locator;
+    const sample=step?.node.state!=="passed" ? undefined : step.node.kind==="assign" ? maskedSample(step.node.facts?.assignments?.find(a=>a.name===item.name)?.value)
+      : owner?.kind==="request" && source && scope && source.apiId===owner.apiId && source.caseId===owner.caseId &&
+        scope===source.scope && row?.passed && !row.skipped && (row.attempt??1)===(step?.node.attempts?.at(-1)?.attempt??row.attempt??1)
+        ? latestPreview(item.name,row.evidence?.extractions) : undefined;
+    return {...item,sample};
+  });
+});
 const boundCase = computed(() => {
   // A restored selection exists before the canvas and multi-select state are mounted.
   const node = wf.value?.nodes.find(item => item.id === selectedNodeId.value);
@@ -1209,6 +1246,18 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
         <!-- 右侧属性面板（310px） -->
         <aside class="wf-panel" data-testid="wf-panel">
           <div v-if="bindingIssue" role="alert" class="binding-issue">{{ t("nav.bindingMissing") }}</div>
+          <details v-if="variableLinks.length" class="variable-links" data-testid="wf-variable-links">
+            <summary>{{t("quality.variableLinks")}} · {{variableLinks.length}}</summary>
+            <article v-for="item in variableLinks" :key="JSON.stringify([item.owner,item.name])">
+              <strong>{{item.name}}</strong> · {{item.owner?t("quality.inRun"):t("quality.flowInput")}}
+              <button v-if="item.owner" class="wf-ghost" @click="reveal(item.owner,true)">{{nodeTitle(item.owner)}}</button>
+              <div v-if="item.owner" data-testid="wf-sample">{{item.sample?t('quality.nearest')+' · '+item.sample:t('quality.noSample')}}</div>
+              <div :title="t('quality.staticOnly')">{{item.uses.length||item.exported?t('quality.uses'):t('quality.noUses')}}
+                <button v-for="id in item.uses" :key="id" class="wf-ghost" data-testid="wf-variable-use" @click="reveal(id,true)">{{nodeTitle(id)}}</button>
+                <span v-if="item.exported"> · {{t('quality.flowOutput')}}</span>
+              </div>
+            </article>
+          </details>
           <div class="wf-property-interaction" :inert="workspace.readOnly" :aria-disabled="workspace.readOnly">
             <WfPropertyPanel
               :can-visit="!!boundCase" @visit="visitBinding"
@@ -1432,6 +1481,11 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
 }
 .wf-designer .wf-canvas-empty-action:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-weak); }
 .wf-panel { width: 310px; flex: 0 0 310px; min-width: 0; border-left: 1px solid var(--border); overflow: auto; background: var(--bg); }
+.variable-links {padding:10px 14px;border-bottom:1px solid var(--border);overflow-wrap:anywhere;font-size:12px}
+.variable-links summary {cursor:pointer;color:var(--accent)}
+.variable-links article {padding:7px 0;line-height:1.8}
+.variable-links article + article {border-top:1px solid var(--border)}
+.variable-links button {max-width:100%;white-space:normal;text-align:left}
 .wf-property-interaction { width: 100%; }
 .wf-readonly-references { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-top: 1px solid var(--divider); }
 .wf-designer .wf-ghost {

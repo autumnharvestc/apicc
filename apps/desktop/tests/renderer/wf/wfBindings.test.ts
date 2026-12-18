@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ApiDetail } from "../../../src/shared/types.js";
 import type { ApiLocator, ProjectLocator } from "../../../src/shared/locations.js";
 import type { LocalApiTreeNodeDTO, LocalCollectionTreeNodeDTO, LocalGroupTreeNodeDTO, LocalProjectTreeNodeDTO, LocalRootTreeNodeDTO } from "../../../src/shared/tree-dto.js";
-import { apiCaseKey, apiLocatorKey, buildBindIndex, createBindIndexLoader, findBindPath, type FetchApiDetail } from "../../../src/renderer/src/wf/wfBindings.js";
+import { requestTemplates, apiCaseKey, apiLocatorKey, buildBindIndex, createBindIndexLoader, findBindPath, type FetchApiDetail } from "../../../src/renderer/src/wf/wfBindings.js";
 
 const project1: ProjectLocator = { workspaceId: "ws", groupId: "g1", projectId: "p1" };
 const project2: ProjectLocator = { workspaceId: "ws", groupId: "g1", projectId: "p2" };
@@ -187,4 +187,12 @@ describe("createBindIndexLoader", () => {
     expect(await loader.load(null)).toBeNull();
     expect(loader.current).toBeNull();
   });
+});
+
+it("ignores inactive template fields and file metadata when tracing consumers",()=>{
+  expect(requestTemplates({baseUrl:"https://{{host}}",path:"/order/{{id}}",body:{kind:"multipart",entries:[
+    {enabled:true,name:"{{key}}",value:"{{item}}"},
+    {enabled:false,value:"{{inactive}}"},
+    {kind:"file",file:{path:"{{file}}"},filename:"{{filename}}"}
+  ]}})).toEqual(["host","id","item"]);
 });

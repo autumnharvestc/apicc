@@ -1,3 +1,4 @@
+import {bindPrivateVariables,privateMarkers} from "../../src/credentials/privateVariables.js";
 import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
 
@@ -568,4 +569,13 @@ describe("materializeRequest", () => {
     expect(second.protocol === "http" ? second.body : undefined).toEqual({ kind: "json", content: "{\"value\":\"initial\"}" });
     expect(context.getContract(contractId)?.request).toEqual(request);
   });
+});
+
+it("covers private tenant markers after materialization normalizes the actual host",()=>{
+  for(const tenant of ["QAPrivate42","区域"]){
+    const effective=materialize(httpRequest({baseUrl:"https://{{tenant}}.test"}),{variables:{tenant}});
+    const markers=privateMarkers(bindPrivateVariables({resolve(){return ""},versions:{}},[{name:"tenant",value:tenant}]));
+    expect(new URL(effective.url).hostname).toBe(new URL("https://"+tenant+".test").hostname);
+    expect(markers).toContain(new URL(effective.url).hostname.split(".")[0]);
+  }
 });

@@ -185,7 +185,7 @@ const requestPanel = computed({
 });
 const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 const authKinds = ["none", "bearer", "basic", "apikey"];
-const bodyKinds = ["none", "json", "xml", "text", "graphql", "urlencoded", "multipart", "binary"];
+import { bodyKinds, editBodyKind } from "../lib/requestBody.js";
 const parameterLocations = ["path", "query", "header", "cookie"] as const;
 type ParameterLocation = (typeof parameterLocations)[number];
 const parameterKeys: Record<ParameterLocation, ParameterListKey> = {
@@ -676,19 +676,7 @@ function setAuthKind(kind: string) {
 function setBodyKind(kind: string) {
   const current = request.value;
   if (!current || current.protocol !== "http") return;
-  const previous = current.body;
-  if (kind === "none") current.body = { kind: "none" };
-  else if (kind === "json" || kind === "xml" || kind === "text") {
-    current.body = { kind, content: previous.kind === kind ? previous.content : "" };
-  } else if (kind === "graphql") {
-    current.body = previous.kind === "graphql" ? previous : { kind, query: "", variables: "" };
-  } else if (kind === "urlencoded") {
-    current.body = previous.kind === "urlencoded" ? previous : { kind, fields: [] };
-  } else if (kind === "multipart") {
-    current.body = previous.kind === "multipart" ? previous : { kind, entries: [] };
-  } else if (kind === "binary") {
-    current.body = previous.kind === "binary" ? previous : { kind, file: { path: "" }, contentType: "application/octet-stream" };
-  }
+  current.body = editBodyKind(current.body,kind);
 }
 
 function setBodyText(value: string) {
@@ -865,7 +853,7 @@ async function saveRequest(requestOnly: boolean) {
         <span v-else>{{ locale === "en" ? "No assertion results" : "无断言结果" }}</span>
         <span v-if="caseResult.message" class="assertion-failure" :title="caseResult.message">{{ caseResult.message }}</span>
       </p>
-      <p v-if="freeSession?.urlDraftInvalid" class="request-feedback error" role="alert" data-testid="free-url-draft-error">{{ t('editor.invalidFullUrl') }}</p>
+      <p v-if="freeSession?.urlDraftInvalid" class="request-feedback error" role="alert" data-testid="free-url-draft-error">{{ freeSession.urlDraft.includes('#') ? t('quality.removeFragment') : t('editor.invalidFullUrl') }}</p>
       <p v-if="environmentUnavailable" class="request-feedback error" role="status">{{ t("environmentShortcut.unavailable") }}</p>
       <section v-if="environmentChoiceOpen" class="migration-choice" data-testid="request-environment-migration"
         aria-labelledby="request-environment-title" @keydown.esc.stop="environmentChoiceOpen = false">
