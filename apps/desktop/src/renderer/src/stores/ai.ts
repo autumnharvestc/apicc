@@ -341,8 +341,8 @@ export function createAiStore(deps: {
       },
 
       /** Prepare the current API through the trusted host; sending requires a separate confirmation. */
-      async fetchSuggestions(caseIdentity?: { caseId: string; scope: string }, basis: Extract<AiPrepareInput['selection']['business'], { purpose: 'assertion-suggestion' }>['basis'] = { kind: 'contract' }, entryIsCurrent: () => boolean = () => true, localRules: ContractRow[] = []): Promise<void> {
-        ruleRows = localRules;
+      async fetchSuggestions(caseIdentity?: { caseId: string; scope: string }, basis: Extract<AiPrepareInput['selection']['business'], { purpose: 'assertion-suggestion' }>['basis'] = { kind: 'contract' }, entryIsCurrent: () => boolean = () => true, plan?: { savedContractRows: ContractRow[] }): Promise<void> {
+        ruleRows = plan?.savedContractRows ?? [];
         const target = activeTarget(this.settings?.revision ?? null);
         if (!target || getContext().readOnly) {
           this.error = this.businessError = "ai-source-unavailable";
@@ -357,8 +357,10 @@ export function createAiStore(deps: {
               ? { purpose: 'assertion-suggestion', target: { collectionId, folderIds, apiId, ...caseIdentity }, basis }
               : { purpose: "case-suggestion", target: { collectionId, folderIds, apiId } } },
           bodySelection: [],
-          currentDraft: { sourceApiRevision: session.sourceApiRevision,
-            contract: JSON.parse(JSON.stringify(session.api.contract)), documentation: session.api.documentation },
+          // The contract plan uses the host's saved source even when it has zero candidates.
+          // Only the separate editor actions explicitly ask to overlay current edits.
+          ...(plan ? {} : { currentDraft: { sourceApiRevision: session.sourceApiRevision,
+            contract: JSON.parse(JSON.stringify(session.api.contract)), documentation: session.api.documentation } }),
         };
         const requestGeneration = ++suggestionGeneration;
         this.suggestLoading = true;

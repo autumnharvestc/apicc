@@ -145,7 +145,7 @@ async function save() {
       </a-button>
       <template v-if="plan">
         <span>{{ tr("已保存的定义","Saved definition") }} · {{ picked.length }} / {{ plan.rows.length }}</span>
-        <a-button v-if="ai" size="small" :disabled="busy || readOnly || ai.suggestLoading" data-testid="contract-ai" @click="ai.fetchSuggestions(undefined, undefined, () => !!plan && !stale, plan.rows).catch(reportError)">
+        <a-button v-if="ai" size="small" :disabled="busy || readOnly || ai.suggestLoading" data-testid="contract-ai" @click="ai.fetchSuggestions(undefined, undefined, () => !!plan && !stale, { savedContractRows: plan.rows }).catch(reportError)">
           {{ tr("AI 补充场景…","Suggest with AI…") }}
         </a-button>
         <a-button size="small" :disabled="busy" data-testid="contract-cancel" @click="close">{{ tr("取消","Cancel") }}</a-button>

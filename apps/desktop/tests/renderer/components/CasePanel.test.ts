@@ -74,6 +74,16 @@ function deferred<T>() {
 }
 
 describe("CasePanel", () => {
+  it("requests AI supplements from the saved contract without including unrelated edits", async () => {
+    const fetchSuggestions = vi.fn().mockResolvedValue(undefined);
+    const { wrapper, editor } = await mountCasePanel({ workbench: true, ai: { fetchSuggestions } });
+    editor.api!.contract.metadata.name = "PRIVATE-UNSAVED-EDIT";
+    await wrapper.get('[data-testid="contract-preview"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="contract-ai"]').trigger("click");
+    expect(fetchSuggestions).toHaveBeenCalledWith(undefined, undefined, expect.any(Function),
+      { savedContractRows: expect.any(Array) });
+  });
   it("distinguishes inherited authentication from explicitly anonymous case requests on the wire", async () => {
     const { wrapper, api, editor, apiLocator } = await mountCasePanel();
     const receipts: Array<string | undefined> = [];

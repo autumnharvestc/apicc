@@ -78,6 +78,25 @@ async function withConfig(ctx: Awaited<ReturnType<typeof seeded>>) {
 }
 
 describe("F7e T11 explicit outbound preparation", () => {
+  it("keeps unsaved edits out of saved contract suggestions and still uses them in ordinary suggestions", async () => {
+    const { api, ai, editor } = await seeded();
+    await ai.init();
+    const inspections: unknown[] = [], prepared: AiPrepareInput[] = [];
+    const inspect = api.aiInspectChoices, prepare = api.aiPrepareAssistance;
+    api.aiInspectChoices = async input => { if (input.operation === 'capture') inspections.push(input.input); return inspect(input); };
+    api.aiPrepareAssistance = async input => { prepared.push(input); return prepare(input); };
+    editor.api!.contract.metadata.name = "PRIVATE-UNSAVED-EDIT";
+    await ai.fetchSuggestions(undefined, undefined, () => true, { savedContractRows: [] });
+    expect(inspections).toHaveLength(1);
+    expect(prepared).toHaveLength(1);
+    expect(inspections[0]).not.toHaveProperty("currentDraft");
+    expect(prepared[0]).not.toHaveProperty("currentDraft");
+    expect(JSON.stringify([inspections, prepared])).not.toContain("PRIVATE-UNSAVED-EDIT");
+    ai.dismissSuggestions();
+    await ai.fetchSuggestions();
+    expect(prepared[1]?.currentDraft?.contract.metadata.name).toBe("PRIVATE-UNSAVED-EDIT");
+    expect(editor.api!.contract.metadata.name).toBe("PRIVATE-UNSAVED-EDIT");
+  });
   // Catches using retired endpoint/model execution instead of preparing the exact current API.
   it("prepares the current API using the saved profile and waits for confirmation without changing the draft", async () => {
     const { api, ai, editor } = await seeded();
