@@ -43,6 +43,10 @@
       "types": "./dist/design/document.d.ts",
       "default": "./dist/design/document.js"
     },
+    "./design/openapi": {
+      "types": "./dist/design/openapi.d.ts",
+      "default": "./dist/design/openapi.js"
+    },
     "./design/projection": {
       "types": "./dist/design/projection.d.ts",
       "default": "./dist/design/projection.js"

@@ -171,6 +171,94 @@ describe('captured response examples', () => {
     expect(button.attributes('disabled')).toBeDefined();
   });
 
+  it.each([['3.0','json','3.0.3'],['3.1','yaml','3.1.0']] as const)('exports only the visible online draft as OpenAPI %s %s with typed constraints', async (version, encoding, expected) => {
+    const {project,asset,i18n} = fixture();
+    const draft = ApiAssetSchema.parse(asset);
+    draft.contract.request.path = '/draft';
+    draft.contract.request.auth = {kind:'bearer',token:{id:'fake-secret-ref',policy:'local'}};
+    const reply = draft.contract.responses[0]!;
+    if(reply.kind !== 'inline') throw new Error('expected inline response');
+    reply.content['application/json']!.schema = {kind:'scalar',type:'integer',nullable:true,maximum:106,minimum:1,default:0};
+    const saveFile = vi.fn().mockResolvedValue('out.'+encoding);
+    const wrapper = mount(OnlineApiDesign,{props:{project,asset:draft,invalid:false,readOnly:true,revision:'saved-1',saveFile},global:{plugins:[i18n]}});
+    const formats = wrapper.get('[data-testid="online-design-format"]');
+    expect(formats.text()).toContain('OpenAPI '+version);
+    await formats.get('input[value="openapi-'+version+'"]').setValue();
+    await wrapper.get('[data-testid="online-design-encoding"] input[value="'+encoding+'"]').setValue();
+    await wrapper.get('[data-testid="online-design-export"]').trigger('click');
+    await flushPromises();
+    expect(saveFile).toHaveBeenCalledOnce();
+    const [name,content] = saveFile.mock.calls[0]!;
+    expect(name).toBe('api.openapi.'+encoding);
+    expect(content).not.toContain('fake-secret-ref');
+    const doc = encoding === 'json' ? JSON.parse(content) : parse(content);
+    expect(doc.openapi).toBe(expected);
+    expect(Object.keys(doc.paths)).toEqual(['/draft']);
+    expect(doc.paths['/draft'].get.responses['200'].content['application/json'].schema).toMatchObject({
+      maximum:106,minimum:1,default:0,...(version==='3.0'?{type:'integer',nullable:true}:{type:['integer','null']}),
+    });
+    expect(asset.contract.request.path).toBe('/customer');
+    expect(wrapper.text()).toContain('out.'+encoding);
+  });
+
+  it('requires a fresh confirmation for lossy online exports and discards it on cancellation, draft or format changes', async () => {
+    const {project,asset,i18n} = fixture();
+    const response = asset.contract.responses[0]!;
+    if(response.kind !== 'inline') throw new Error('expected inline response');
+    response.content['application/json']!.schema = {kind:'scalar',type:'null'};
+    const saveFile = vi.fn().mockResolvedValue('');
+    const wrapper = mount(OnlineApiDesign,{props:{project,asset,invalid:false,readOnly:false,revision:'saved-1',saveFile},global:{plugins:[i18n]}});
+    const format = wrapper.get('[data-testid="online-design-format"]');
+    await format.get('input[value="openapi-3.0"]').setValue();
+    const start = () => wrapper.get('[data-testid="online-design-export"]').trigger('click');
+    const confirm = '[data-testid="online-design-confirm"]';
+    await start();
+    const notice = wrapper.get('[data-testid="online-design-diagnostics"]');
+    expect(notice.text()).toContain('null');
+    expect(notice.text()).toContain('responses');
+    expect(notice.text()).toContain('OPENAPI_NULL_SCHEMA_UNSUPPORTED');
+    expect(wrapper.get(confirm).text()).toBe('仍然导出');
+    await wrapper.get('[data-testid="online-design-cancel"]').trigger('click');
+    expect(wrapper.find(confirm).exists()).toBe(false);
+    await start();
+    await wrapper.setProps({revision:'saved-2'});
+    expect(wrapper.find(confirm).exists()).toBe(false);
+    await start();
+    await format.get('input[value="openapi-3.1"]').setValue();
+    expect(wrapper.find(confirm).exists()).toBe(false);
+    await format.get('input[value="openapi-3.0"]').setValue();
+    await start();
+    const changed=ApiAssetSchema.parse(asset);
+    changed.contract.request.path='/updated';
+    await wrapper.setProps({asset:changed});
+    expect(wrapper.find(confirm).exists()).toBe(false);
+    await start();
+    expect(saveFile).not.toHaveBeenCalled();
+    await wrapper.get(confirm).trigger('click');
+    await flushPromises();
+    expect(saveFile).toHaveBeenCalledOnce();
+    expect(JSON.parse(saveFile.mock.calls[0]![1]).paths['/updated']).toBeDefined();
+    expect(wrapper.find(confirm).exists()).toBe(false);
+  });
+
+  it('blocks structural errors with a location, and never offers a save without a projection or file boundary', async () => {
+    const {project,asset,i18n} = fixture();
+    asset.contract.responses=[];
+    const saveFile = vi.fn().mockResolvedValue('');
+    const wrapper = mount(OnlineApiDesign,{props:{project,asset,invalid:false,readOnly:false,revision:'saved-1',saveFile},global:{plugins:[i18n]}});
+    await wrapper.get('[data-testid="online-design-format"] input[value="openapi-3.1"]').setValue();
+    const exportButton = '[data-testid="online-design-export"]';
+    await wrapper.get(exportButton).trigger('click');
+    expect(wrapper.get('[data-testid="online-design-diagnostics"]').text()).toContain('contract.responses');
+    expect(wrapper.text()).toContain('至少');
+    expect(wrapper.find('[data-testid="online-design-confirm"]').exists()).toBe(false);
+    await wrapper.setProps({invalid:true});
+    expect(wrapper.get(exportButton).attributes('disabled')).toBeDefined();
+    await wrapper.setProps({invalid:false,saveFile:undefined});
+    expect(wrapper.find(exportButton).exists()).toBe(false);
+    expect(saveFile).not.toHaveBeenCalled();
+  });
+
   it('binds confirmation to the original API, result and selected exchange, never copying an incomplete body', async () => {
     const { asset, result, viewer } = fixture();
     const old = result.exchanges[0]!;

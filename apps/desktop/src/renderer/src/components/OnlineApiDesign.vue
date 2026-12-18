@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
-import { Button as AButton, Input as AInput, Select as ASelect } from "ant-design-vue";
+import { computed, ref, shallowRef, watch } from "vue";
+import { Button as AButton, Input as AInput, Radio as ARadio, Select as ASelect } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
-import type { ApiAsset, ContractCollection, ContractFolder, ContractProject } from "@apicc/core";
+import { stringify as stringifyYaml } from "yaml";
+import type { ApiAsset, ContractCollection, ContractFolder, ContractProject, DocumentScope } from "@apicc/core";
 import { ApiAssetSchema } from "@apicc/core/schema";
 import { createReadonlyProjectAssetContext } from "@apicc/core/assets/context";
 import { buildDocumentProjection } from "@apicc/core/design/projection";
 import { renderDocumentHtml, renderDocumentMarkdown } from "@apicc/core/design/document";
+import { exportOpenapi, type OpenapiExportDiagnostic } from "@apicc/core/design/openapi";
+import { exportDiagnosticText } from "../../../shared/openapiDiagnostic.js";
 import DocumentPreview from "./DocumentPreview.vue";
 
 const props = defineProps<{
@@ -20,11 +23,12 @@ const props = defineProps<{
 const { t, locale } = useI18n();
 const zh = computed(() => locale.value.startsWith("zh"));
 const ATextarea = AInput.TextArea;
+const ARadioGroup = ARadio.Group;
 const metadata = computed(() => props.asset.contract.metadata);
 const lifecycle = computed(() => ["draft", "published", "deprecated"].map(value => ({
   value, label: t("desktopPresentation.status." + value),
 })));
-const projection = computed(() => {
+const source = computed(() => {
   if (props.invalid) return null;
   const parsed = ApiAssetSchema.safeParse(props.asset);
   if (!parsed.success) return null;
@@ -42,27 +46,61 @@ const projection = computed(() => {
     const context = createReadonlyProjectAssetContext({
       projectId: project.id, assets: [draft], models: project.models, components: project.components,
     });
-    const view = buildDocumentProjection({ project, context, definitionRevision: props.revision }, { kind: "apis", contractIds: [id] });
-    return view.apis.length === 1 ? view : null;
+    const snapshot = { project, context, definitionRevision: props.revision };
+    const scope: DocumentScope = { kind: "apis", contractIds: [id] };
+    const view = buildDocumentProjection(snapshot, scope);
+    return view.apis.length === 1 ? { snapshot, scope, view } : null;
   } catch {
     return null;
   }
 });
 
-const format = ref<"md" | "html">("md");
+const projection = computed(() => source.value?.view ?? null);
+const format = ref<"md" | "html" | "openapi-3.0" | "openapi-3.1">("md");
+const encoding = ref<"json" | "yaml">("json");
+const review = shallowRef<{ issues: OpenapiExportDiagnostic[]; output?: { name: string; content: string } }>();
 const saving = ref(false), message = ref("");
-watch(projection, () => { message.value = ""; });
-async function download() {
-  const current = projection.value;
+// Consent belongs to one exact draft and export format. Never reuse it after a buffer switch.
+watch([source, format, encoding, () => props.readOnly, () => props.saveFile], () => {
+  message.value = "";
+  review.value = undefined;
+}, { flush: "sync" });
+async function download(confirmed = false) {
+  const current = source.value;
   if (!current || saving.value || !props.saveFile) return;
+  const approved = confirmed ? review.value?.output : undefined;
+  if (confirmed && !approved) return;
+  review.value = undefined;
   saving.value = true;
   message.value = "";
   try {
-    const content = format.value === "md" ? renderDocumentMarkdown(current) : renderDocumentHtml(current);
-    const path = await props.saveFile("api." + format.value, content);
-    if (path && projection.value === current) message.value = t("design.exported", { path });
+    let output = approved;
+    if (!output && (format.value === "openapi-3.0" || format.value === "openapi-3.1")) {
+      const result = exportOpenapi(current.snapshot, current.scope, {
+        version: format.value === "openapi-3.0" ? "3.0" : "3.1", allowLossy: false,
+      });
+      const errors = result.diagnostics.filter(issue => issue.severity === "error");
+      if (errors.length) {
+        review.value = { issues: errors };
+        return;
+      }
+      output = {
+        name: "api.openapi." + encoding.value,
+        content: encoding.value === "yaml" ? stringifyYaml(result.document) : JSON.stringify(result.document, null, 2) + "\n",
+      };
+      if (result.blocked) {
+        review.value = { issues: result.diagnostics.filter(issue => issue.lossy), output };
+        return;
+      }
+    }
+    output ??= {
+      name: "api." + format.value,
+      content: format.value === "md" ? renderDocumentMarkdown(current.view) : renderDocumentHtml(current.view),
+    };
+    const path = await props.saveFile(output.name, output.content);
+    if (path && source.value === current) message.value = t("design.exported", { path });
   } catch {
-    if (projection.value === current) message.value = zh.value ? "导出失败，请检查保存位置。" : "Export failed. Check the destination.";
+    if (source.value === current) message.value = zh.value ? "导出失败，请检查契约和保存位置。" : "Export failed. Check the contract and destination.";
   } finally {
     saving.value = false;
   }
@@ -82,9 +120,31 @@ async function download() {
     </label>
     <div v-if="saveFile" class="export">
       <span>{{ zh ? '仅导出当前接口草稿，不会保存项目。' : 'Export this API draft without saving the project.' }}</span>
-      <a-select v-model:value="format" :aria-label="t('design.exportFormat')" :disabled="saving"
-        :options="[{ value: 'md', label: 'Markdown' }, { value: 'html', label: 'HTML' }]" />
-      <a-button data-testid="online-design-export" :disabled="!projection" :loading="saving" @click="download">{{ t('design.export') }}</a-button>
+      <ARadioGroup v-model:value="format" data-testid="online-design-format" :aria-label="t('design.exportFormat')" :disabled="saving">
+        <a-radio value="md">Markdown</a-radio>
+        <a-radio value="html">HTML</a-radio>
+        <a-radio value="openapi-3.0">OpenAPI 3.0</a-radio>
+        <a-radio value="openapi-3.1">OpenAPI 3.1</a-radio>
+      </ARadioGroup>
+      <ARadioGroup v-if="format.startsWith('openapi-')" v-model:value="encoding" data-testid="online-design-encoding"
+        :aria-label="t('design.exportEncoding')" :disabled="saving">
+        <a-radio value="json">JSON</a-radio>
+        <a-radio value="yaml">YAML</a-radio>
+      </ARadioGroup>
+      <a-button data-testid="online-design-export" :disabled="!projection || !!review?.output" :loading="saving" @click="download()">{{ t('design.export') }}</a-button>
+    </div>
+    <div v-if="review" role="alert" class="diagnostics" data-testid="online-design-diagnostics">
+      <strong v-if="review.output">{{ zh ? 'OpenAPI 导出会省略或转换以下内容。是否继续？' : 'OpenAPI will omit or change the following details. Continue?' }}</strong>
+      <strong v-else>{{ zh ? '无法导出 OpenAPI，请先修复以下问题。' : 'Fix these issues before exporting OpenAPI.' }}</strong>
+      <ul>
+        <li v-for="(issue, index) in review.issues" :key="index">
+          <code>{{ issue.path }}</code> · {{ exportDiagnosticText(issue, zh) }} <small>({{ issue.code }})</small>
+        </li>
+      </ul>
+      <div v-if="review.output" class="actions">
+        <a-button data-testid="online-design-cancel" @click="review = undefined">{{ zh ? '取消' : 'Cancel' }}</a-button>
+        <a-button data-testid="online-design-confirm" @click="download(true)">{{ zh ? '仍然导出' : 'Export anyway' }}</a-button>
+      </div>
     </div>
     <span v-if="message" role="status">{{ message }}</span>
     <details v-if="revision" data-testid="online-design-source">
@@ -101,7 +161,10 @@ async function download() {
 label { display: grid; gap: 4px; min-width: 0; color: var(--text-secondary); font-size: var(--font-size-sm); }
 .export { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .export span { flex: 1 1 190px; color: var(--text-muted); font-size: var(--font-size-sm); }
-.export :deep(.ant-select) { min-width: 126px; }
+.export :deep(.ant-radio-group), .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.diagnostics { min-width: 0; overflow-wrap: anywhere; font-size: var(--font-size-sm); }
+.diagnostics ul { max-height: 12rem; overflow: auto; padding-inline-start: 1.4em; margin-block: 8px; }
+.diagnostics small { color: var(--text-muted); }
 [role=status] { overflow-wrap: anywhere; }
 details { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 summary { cursor: pointer; color: var(--accent); }

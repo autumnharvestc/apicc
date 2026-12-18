@@ -3,6 +3,7 @@ import { handleOnlineSynchronization } from './online/synchronization.js';
 import { createDesktopSyncProviders, type SyncProviderOptions } from './sync/providers.js';
 import { createSynchronizationHost } from './sync/ipc.js';
 import type { SynchronizationInput } from '../shared/synchronization.js';
+import { exportDiagnosticText } from '../shared/openapiDiagnostic.js';
 import { createHash, randomUUID } from "node:crypto";
 import { createTestingController } from "./testing.js";
 import { createWorkflowController } from "./workflow.js";
@@ -1181,8 +1182,11 @@ export function createIpcDeps(options: IpcDepsOptions) {
             ...(input.infoVersion === undefined ? {} : { infoVersion: input.infoVersion }),
             allowLossy: false,
           });
-          if (result.diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
-            throw new Error("OpenAPI 导出包含结构错误；未写入输出文件");
+          const structuralError = result.diagnostics.find(diagnostic => diagnostic.severity === "error");
+          if (structuralError) {
+            const zh = input.locale !== "en";
+            const summary = zh ? "无法导出 OpenAPI，未写入文件。" : "OpenAPI export failed. No file was written.";
+            throw new Error(`${summary} ${structuralError.path} · ${exportDiagnosticText(structuralError, zh)} (${structuralError.code})`);
           }
           if (result.blocked) {
             const diagnostics = result.diagnostics.filter((diagnostic) => diagnostic.lossy)

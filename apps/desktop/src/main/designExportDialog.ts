@@ -1,8 +1,9 @@
 import type { MessageBoxOptions } from 'electron';
+import { exportDiagnosticText } from '../shared/openapiDiagnostic.js';
 
 export function lossyExportDialog(diagnostics: readonly { code: string; path: string; message: string }[], locale: 'zh-CN' | 'en' = 'en'): MessageBoxOptions {
   const en = locale === 'en';
-  const visible = diagnostics.slice(0, 10).map(({code,path,message}) => `${code} — ${path}: ${message}`);
+  const visible = diagnostics.slice(0, 10).map(issue => `${issue.code} — ${issue.path}: ${exportDiagnosticText(issue, !en)}`);
   if (diagnostics.length > visible.length) {
     const remaining = diagnostics.length - visible.length;
     visible.push(en ? `… ${remaining} more diagnostic(s)` : `… 另有 ${remaining} 项诊断`);
