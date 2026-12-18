@@ -1,4 +1,4 @@
-import { privateLayer } from "../credentials/privateVariables.js";
+import { privateEnvironmentReader, privateLayer } from "../credentials/privateVariables.js";
 import type { DeepReadonly, ProjectSnapshot } from "../assets/snapshot.js";
 import type { ApiAsset } from "../contract/model.js";
 import type { ContractCollection, ContractFolder, ContractProject } from "../contract/workspace.js";
@@ -181,7 +181,9 @@ export function createStressCaseSession(
   const project = selectedRun.snapshot.project;
   const stressPolicy = mutableStressPolicy(project.stressPolicy);
   const location = locateApi(project, target.collectionId, target.apiId);
-  const environment = resolveExecutionEnvironment(project, target.collectionId, target.environmentId,selectedRun.credentialBindings);
+  const environment = resolveExecutionEnvironment(
+    project, target.collectionId, target.environmentId, privateEnvironmentReader(selectedRun.credentialBindings),
+  );
   const testCase = selectEffectiveCases(location.asset.cases, environment.chain, target.caseId)[0];
   if (!testCase) {
     if (!location.asset.cases.some((candidate) => candidate.id === target.caseId)) {

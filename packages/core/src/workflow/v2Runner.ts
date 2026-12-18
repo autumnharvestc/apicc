@@ -3,6 +3,7 @@ import type { ProjectExecutionRun } from "../runner/runner.js";
 import { CollectionRunner, CollectionRunError } from "../runner/runner.js";
 import { createEventBus } from "../events/bus.js";
 import { mergedEnvVars } from "../domain/envChain.js";
+import { privateEnvironmentReader } from "../credentials/privateVariables.js";
 import { assertWorkflowPlanOwner, compileWorkflowPlan, validateWorkflowRunOptions, type CompiledWorkflowPlan } from "./plan.js";
 import { findProjectApi } from "./references.js";
 import { type WorkflowRunner, runSingleNode, type NodeResult, type WorkflowRunnerOptions, type WorkflowRunResult } from "./runner.js";
@@ -53,7 +54,9 @@ export async function runWorkflowV2(execution: ProjectExecutionRun, workflowId: 
     await rawOptions.observeCaseExecution?.(value, identity);
   }, observeHttp: async (event, identity) => { if (event.type === "request") requestFacts.httpExchanges++; await (rawOptions.observeHttp ?? deps.observeHttp)?.(event, identity); } };
   const project = execution.snapshot.project;
-  const env = mergedEnvVars(project.environments.find((item) => item.id === environmentId), project, execution.credentialBindings);
+  const env = mergedEnvVars(
+    project.environments.find((item) => item.id === environmentId), project, privateEnvironmentReader(execution.credentialBindings),
+  );
   const secrets = new Set<string>();
   const hidden = (value: DeepReadonly<JsonValue>) => value !== null && typeof value !== "object" && secrets.has(String(value));
   rememberPrivate(secrets, env, false);

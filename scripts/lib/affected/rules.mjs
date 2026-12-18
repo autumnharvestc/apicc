@@ -10,6 +10,9 @@ const runtime = test('apps/collaboration-runtime/tests/');
 const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 'Test.java';
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  // Vite loads the renderer entry dynamically. The import graph of the test itself misses this edge.
+  { ...rule('桌面生产渲染包与宿主隔离', /^(?:packages\/core\/src\/(?:shared|index|(?:domain|credentials)\/[^/]+)|apps\/desktop\/(?:vite\.config|src\/renderer\/src\/(?:main|api\/[^/]+)))\.ts$/,
+    desktop('renderer/api/bundle-isolation')), quickPriority: true },
   { ...rule('在线工作区归属与协作候选隔离', /^apps\/desktop\/src\/main\/online\/session\.ts$/,
     desktop('main/online/collaboration')), quickPriority: true },
   { ...rule('运行结果的套件名称与标识', /^apps\/desktop\/src\/renderer\/src\/components\/RunSummaryView\.vue$/,

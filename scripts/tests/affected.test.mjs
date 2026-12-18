@@ -190,6 +190,21 @@ test('CI141: read GitHub Actions txt job logs from an extracted archive', t => {
   assert.deepEqual(observed.failures, ['server/src/test/java/com/autumnharvestc/server/execution/StressScenarioAdmissionTest.java']);
 });
 
+test('CI153: production renderer isolation runs for changes to shared Core and desktop entry points', () => {
+  const bundle = desktop + '/tests/renderer/api/bundle-isolation.test.ts';
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 42);
+  for (const source of [
+    'packages/core/src/domain/envChain.ts', 'packages/core/src/domain/executionSelection.ts',
+    'packages/core/src/credentials/privateVariables.ts', 'packages/core/src/shared.ts',
+    desktop + '/src/renderer/src/api/index.ts', desktop + '/vite.config.ts',
+  ]) {
+    const p = analyze([source, ...crowd], {quick:true});
+    assert.ok(p.tests[bundle], source + ' did not select renderer isolation');
+    assert.ok(commands(p).some(c => c.includes('vitest.mjs apps/desktop ') && c.includes(bundle)));
+    assert.equal(Object.keys(p.tests).length, 16);
+  }
+});
+
 test('CI151: keep workspace owner, summary and plan menu regressions in a crowded Quick', () => {
   const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f) && !f.endsWith('/collaboration.test.ts')).slice(0, 42);
   for (const [source, suite] of [

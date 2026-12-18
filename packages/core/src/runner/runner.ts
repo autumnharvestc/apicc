@@ -1,4 +1,4 @@
-import { privateLayer } from "../credentials/privateVariables.js";
+import { privateEnvironmentReader, privateLayer } from "../credentials/privateVariables.js";
 import { createExecutionConsole, scriptDiagnostic, type ExecutionConsole } from "../report/console.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -135,7 +135,9 @@ export class CollectionRunner {
     const project = selectedRun.snapshot.project;
     const collection = project.collections.find((candidate) => candidate.id === collectionId);
     if (!collection) throw new Error(`配置错误: 项目快照中不存在集合 ${collectionId}`);
-    const executionEnvironment = resolveExecutionEnvironment(project, collection.id, opts.environmentId,selectedRun.credentialBindings);
+    const executionEnvironment = resolveExecutionEnvironment(
+      project, collection.id, opts.environmentId, privateEnvironmentReader(selectedRun.credentialBindings),
+    );
     const env = executionEnvironment.environment;
     const startedAt = new Date();
     const chain = executionEnvironment.chain;

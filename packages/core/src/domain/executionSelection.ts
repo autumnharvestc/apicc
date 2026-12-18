@@ -1,9 +1,7 @@
-import type { CredentialBindings } from "../credentials/types.js";
-import { privateLayer } from "../credentials/privateVariables.js";
 import type { DeepReadonly } from "../assets/snapshot.js";
 import type { ContractProject } from "../contract/workspace.js";
 import type { Environment } from "./common.js";
-import { environmentLayers } from "./envChain.js";
+import { environmentLayers, type EnvironmentVariableReader } from "./envChain.js";
 
 export interface ExecutionEnvironment {
   readonly environment?: DeepReadonly<Environment>;
@@ -36,7 +34,7 @@ export function resolveExecutionEnvironment(
   project: DeepReadonly<ContractProject>,
   collectionId: string,
   environmentId?: string,
-  bindings?: CredentialBindings,
+  readVariables?: EnvironmentVariableReader,
 ): ExecutionEnvironment {
   if (environmentId === undefined) return { chain: [], variables: {} };
   const environment = project.environments.find((candidate) => candidate.id === environmentId);
@@ -47,7 +45,7 @@ export function resolveExecutionEnvironment(
   const variables: Record<string, string> = {};
   let baseUrl: string | undefined;
   for (const layer of layers.reverse()) {
-    Object.assign(variables, privateLayer(layer.variables,bindings,layer.id));
+    Object.assign(variables, readVariables ? readVariables(layer) : layer.variables);
     const candidate = layer.baseUrls[collectionId];
     if (candidate !== undefined) baseUrl = candidate;
   }

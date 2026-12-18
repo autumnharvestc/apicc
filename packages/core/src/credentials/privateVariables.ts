@@ -1,4 +1,4 @@
-import {environmentLayers} from "../domain/envChain.js";
+import { environmentLayers, type EnvironmentVariableReader } from "../domain/envChain.js";
 import type { ContractProject } from "../contract/workspace.js";
 import type { DeepReadonly } from "../assets/context.js";
 import type { CredentialBindings } from "./types.js";
@@ -18,6 +18,9 @@ export function privateLayer(shared:Readonly<Record<string,string>>, bindings?:C
   if(!values?.length)return shared;
   return {...shared,...Object.fromEntries(values.filter(v=>v.environmentId===environmentId && Object.hasOwn(shared,v.name))
     .map(v=>[v.name,v.value]))};
+}
+export function privateEnvironmentReader(bindings?: CredentialBindings): EnvironmentVariableReader {
+  return layer => privateLayer(layer.variables, bindings, layer.id);
 }
 export function privateMarkers(bindings:CredentialBindings){
   const markers=new Set<string>();

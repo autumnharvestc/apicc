@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import { applicablePrivateVariables,bindPrivateVariables, privateLayer } from "../src/credentials/privateVariables.js";
+import { applicablePrivateVariables, bindPrivateVariables, privateEnvironmentReader, privateLayer } from "../src/credentials/privateVariables.js";
 import { collectCredentialMarkersForRequests } from "../src/credentials/output.js";
 import { resolveExecutionEnvironment } from "../src/domain/executionSelection.js";
 import { mergedEnvVars } from "../src/domain/envChain.js";
@@ -16,8 +16,11 @@ it("isolates private values per run, keeps environment precedence and protects e
   const b=bindPrivateVariables(raw,[...entries,{name:"host",value:"https://MyHost.example:443"}]);
   entries[0]!.value="mutated";
   expect(privateLayer(project.variables,b).value).toBe("my+value 100%");
-  expect(resolveExecutionEnvironment(project,"m","b",b).variables).toEqual({x:"child",y:"maskedValue",baseUrl:"url"});
-  expect(mergedEnvVars(project.environments[1]!,project,b)).toEqual({x:"child",y:"maskedValue"});
+  const readVariables = privateEnvironmentReader(b);
+  expect(resolveExecutionEnvironment(project,"m","b",readVariables).variables).toEqual({x:"child",y:"maskedValue",baseUrl:"url"});
+  expect(mergedEnvVars(project.environments[1]!,project,readVariables)).toEqual({x:"child",y:"maskedValue"});
+  expect(resolveExecutionEnvironment(project,"m","b").variables).toEqual({x:"child",y:"default",baseUrl:"url"});
+  expect(mergedEnvVars(project.environments[1]!,project)).toEqual({x:"child",y:"default"});
   expect(collectCredentialMarkersForRequests(project,[],b)).toEqual(expect.arrayContaining(["my+value 100%","my%2Bvalue+100%25","my%2Bvalue%20100%25","https://myhost.example","myhost.example"]));
   expect(JSON.stringify(b)).not.toContain("maskedValue");
   expect(JSON.stringify(project)).toBe(original);
