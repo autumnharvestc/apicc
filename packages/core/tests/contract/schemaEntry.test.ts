@@ -17,6 +17,10 @@ describe("renderer-safe schema entry", () => {
     const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
       exports?: Record<string, unknown>;
     };
+    expect(manifest.exports?.["./design/openapi"]).toEqual({
+      types: "./dist/design/openapi.d.ts",
+      default: "./dist/design/openapi.js",
+    });
     expect(manifest.exports?.["./assets/context"]).toEqual({
       types: "./dist/assets/context.d.ts",
       default: "./dist/assets/context.js",
@@ -26,6 +30,8 @@ describe("renderer-safe schema entry", () => {
       "utf8",
     );
     expect(onlineStore).toMatch(/import\s*\{\s*createProjectAssetContext\s*\}\s*from\s*["']@apicc\/core\/assets\/context["']/);
+    const designEntry = await import("@apicc/core/design/openapi");
+    expect(typeof designEntry.exportOpenapi).toBe("function");
     const contextEntry = await import("@apicc/core/assets/context");
     expect(typeof contextEntry.createProjectAssetContext).toBe("function");
   });

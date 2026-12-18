@@ -589,3 +589,12 @@ test('executable worker fixtures reach the real multi-process stress suite', () 
   const p = analyze(['packages/execution/tests/fixtures/stress-worker.mjs']);
   assert.ok(p.tests['packages/execution/tests/stress.test.ts']);
 });
+
+test('Core manifest changes check browser exports and the actual OpenAPI consumer', () => {
+  const result = analyze(['packages/core/package.json'], {quick:true});
+  for (const path of ['packages/core/tests/contract/schemaEntry.test.ts', 'packages/core/tests/export/openapi.test.ts',
+    'apps/desktop/tests/renderer/components/apiDesignCapture.test.ts']) {
+    assert.ok(result.tests[path], path);
+  }
+  assert.ok(!result.gaps.some(message => message.includes('packages/core/package.json')));
+});
