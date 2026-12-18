@@ -129,6 +129,28 @@ describe('response ownership and failures', () => {
     expect(wrapper.get('.ant-tabs-tabpane-active [data-testid="response-assertions"]').text()).toContain('订单金额应为 12');
   });
 
+  it('uses recorded verdicts and preserves trailing script assertions when a response cannot be resolved', async () => {
+    const failed = result();
+    failed.run = { ...failed.run, passed: 0, failed: 1 };
+    failed.failureKind = 'config';
+    failed.outcomes = [{ ...failed.outcomes[0]!, passed: false, failureKind: 'config', error: '声明式断言配置无效',
+      assertions: [{ pass: false, message: 'JSON 断言配置无效' }, { pass: true, message: 'script-ok' }],
+      evidence: { ...evidence(), assertions: [{ pass: false, id: preview('id'), op: preview('schema'), selector: preview('{}'),
+        code: preview('SCHEMA_RESPONSE'), message: preview('Contract response schema has zero or ambiguous matches') }] } }];
+    const wrapper = mount(ResponseViewer, { props: { result: failed }, global: { plugins: [language()] } });
+    expect(wrapper.get('[data-testid="response-terminal-error"]').text()).toContain('无法唯一确定响应状态');
+    await wrapper.get('[data-testid="response-tab-assertions"]').trigger('click');
+    await flushPromises();
+    const rows = wrapper.get('[data-testid="response-assertions"]');
+    expect(rows.text()).toContain('无法判断');
+    expect(rows.text()).toContain('script-ok');
+    expect(rows.text()).not.toContain('JSON 断言配置无效');
+    expect(wrapper.get('.assertion-summary').text()).toContain('0 失败');
+    expect(wrapper.get('.assertion-summary').text()).toContain('1 无法判断');
+    await wrapper.setProps({ result: { ...failed, error: 'The request address is invalid for this protocol.' } });
+    expect(wrapper.get('[data-testid="response-terminal-error"]').text()).toContain('请求地址');
+  });
+
   it('shows the transport cause and keeps sub-millisecond timings distinct from zero', async () => {
     const failed = result();
     failed.run = { ...failed.run, passed: 0, failed: 1 };

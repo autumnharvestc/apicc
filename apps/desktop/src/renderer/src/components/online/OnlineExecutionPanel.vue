@@ -14,6 +14,7 @@ import { onlineSessionErrorKey } from '../../i18n/index.js';
 import { useRecordMessages } from '../../execution/recordMessages.js';
 import { jobRecordFacts, outputEnvironment, shortRecordId } from '../../execution/recordFacts.js';
 import ResponseViewer from "../ResponseViewer.vue";
+import { debugFailureText, recordedAssertions } from "../../contractAssertionText.js";
 import HistoryAssertions from "../HistoryAssertions.vue";
 import { workflowReason } from "../../wf/workflowReport.js";
 import { useReportReading } from "../../stores/reportReading.js";
@@ -188,7 +189,12 @@ const failureText = computed(() => {
   const value = output.value;
   let detail: string | undefined;
   if (value?.kind === "failure" || value?.kind === "stress-failure") detail = value.error;
-  if (value?.kind === "debug") detail = value.result.outcomes.flatMap(row => row.assertions).find(a => !a.pass)?.message ?? value.result.error;
+  if (value?.kind === "debug") {
+    const first = value.result.outcomes.flatMap(row => recordedAssertions(row, locale.value)).find(a => !a.pass);
+    // The assertion section below already shows these details with the original verdict.
+    if (first && /^(SCHEMA|RESPONSE)_/.test(first.code) && !value.result.error) return "";
+    detail = debugFailureText(value.result.error || first?.message || "", locale.value);
+  }
   if (value?.kind === "suite") detail = value.result.cases.flatMap(row => row.assertions).find(a => !a.pass)?.message
     ?? value.result.cases.find(row => row.error)?.error ?? value.result.suite?.entries?.find(row => row.error)?.error;
   if (value?.kind === "workflow") {

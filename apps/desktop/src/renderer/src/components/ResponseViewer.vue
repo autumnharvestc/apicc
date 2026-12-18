@@ -4,6 +4,7 @@ import { recordTime, useRecordMessages } from "../execution/recordMessages.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Table as ATable, Tag as ATag } from "ant-design-vue";
+import { recordedAssertions, debugFailureText } from "../contractAssertionText.js";
 import type { DebugResult } from "@apicc/core";
 import type { ApiccApi, DebugOutput } from "../../../shared/types.js";
 import type { RequestTabDebugState } from "../stores/debug.js";
@@ -106,7 +107,8 @@ const outcomeTone = computed(() => terminalState.value === "passed" ? "tone-pass
     : terminalState.value === "aborted" ? "tone-warn" : "tone-neutral");
 const assertionCounts = computed(() => ({
   passed: assertionRows.value.filter((row) => row.pass).length,
-  failed: assertionRows.value.filter((row) => !row.pass).length,
+  failed: assertionRows.value.filter((row) => !row.pass && !row.unknown).length,
+  unknown: assertionRows.value.filter((row) => row.unknown).length,
 }));
 const requestBodyText = computed(() => {
   const body = request.value?.body;
@@ -149,7 +151,7 @@ const projectedBodyText = computed(() => projectionNotes.value.length
 const outcomes = computed(() => debugResult.value?.outcomes ?? (legacyResult.value ? [legacyResult.value.outcome] : []));
 const syntheticName = computed(() => debugResult.value?.mode === "free" ? t("debugLoop.freeSource")
   : debugResult.value?.mode === "request" ? (zh.value ? "调试请求" : "Debug request") : "");
-const assertionRows = computed(() => outcomes.value.flatMap((outcome) => outcome.assertions.map((assertion) => ({
+const assertionRows = computed(() => outcomes.value.flatMap((outcome) => recordedAssertions(outcome, locale.value).map((assertion) => ({
   ...assertion, caseName: syntheticName.value || outcome.caseName,
 }))));
 const failedIndex = computed(() => outcomes.value.findIndex(row => !row.skipped && !row.passed));
@@ -180,12 +182,17 @@ const failureKind = computed(() => debugResult.value?.failureKind ?? failedOutco
 const terminalError = computed(() => {
   if (terminalState.value === "aborted" || props.cancelled) return "";
   const kind = failureKind.value;
-  const assertion = kind === "assertion" ? failedOutcome.value?.assertions.find(row => !row.pass)?.message : "";
+  const failed = failedOutcome.value && recordedAssertions(failedOutcome.value, locale.value).find(row => !row.pass);
+  const assertion = kind === "assertion" ? failed?.message : "";
+  const primary = debugResult.value?.error || failedOutcome.value?.error;
+  if (failed?.unknown && (!primary || primary === "声明式断言配置无效") && (kind === "config" || kind === "assertion")) {
+    return [zh.value ? "无法判断" : "Inconclusive", failed.message].filter(Boolean).join(" · ");
+  }
   const transport = kind === "transport" ? exchanges.value.find(item => item.transportState === "failed") : undefined;
-  const rawReason = debugResult.value?.error || failedOutcome.value?.error || assertion || transport?.failureCode;
+  const rawReason = primary || assertion || transport?.failureCode;
   const reason = kind === "config" && debugResult.value?.errorName === "CredentialError" && rawReason === "credential-unavailable"
     ? t("onlineExecution.reasons.credential-unavailable")
-    : rawReason === "A request file source could not be captured." ? t("quality.fileUnavailable") : rawReason;
+    : rawReason === "A request file source could not be captured." ? t("quality.fileUnavailable") : debugFailureText(rawReason ?? "", locale.value);
   const category = kind && kind !== "aborted" ? labelCode("failure", kind) : "";
   return [...new Set([category, reason].filter(Boolean))].join(" · ");
 });
@@ -591,11 +598,12 @@ function prettyXml(source: string): string | null {
           <p v-if="assertionRows.length" class="assertion-summary">
             <span class="tone-pass-text">{{ assertionCounts.passed }} {{ t("response.passed") }}</span>
             <span class="tone-fail-text">{{ assertionCounts.failed }} {{ t("response.failed") }}</span>
+            <span v-if="assertionCounts.unknown">{{ assertionCounts.unknown }} {{ zh ? "无法判断" : "Inconclusive" }}</span>
           </p>
           <div class="assertions" data-testid="response-assertions">
             <a-table size="small" :pagination="false" :columns="assertionColumns" :data-source="assertionRows" :row-key="assertionRowKey" :custom-row="assertionRowProps">
               <template #bodyCell="{ column, record: row }">
-                <span v-if="column.key === 'pass'" class="status-pill" :class="row.pass ? 'tone-pass' : 'tone-fail'">{{ row.pass ? t("response.passed") : t("response.failed") }}</span>
+                <span v-if="column.key === 'pass'" class="status-pill" :class="row.pass ? 'tone-pass' : row.unknown ? 'tone-warn' : 'tone-fail'">{{ row.unknown ? (zh ? "无法判断" : "Inconclusive") : row.pass ? t("response.passed") : t("response.failed") }}</span>
                 <span v-else class="message">{{ column.key === 'caseName' ? row.caseName : row.message }}</span>
               </template>
             </a-table>

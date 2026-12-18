@@ -2,23 +2,20 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { DebugResult } from "@apicc/core";
-import { contractFailure, inconclusive } from "../contractAssertionText.js";
+import { recordedAssertions } from "../contractAssertionText.js";
 
 const props = defineProps<{ outcomes: DebugResult["outcomes"]; failuresOnly?: boolean }>();
 const { t, locale } = useI18n();
 const rows = computed(() => props.outcomes.flatMap(outcome => {
   // Keep each stored verdict with its own evidence. Current assertions may have changed since the run.
-  const proofs = outcome.evidence?.assertions;
-  const assertions = proofs?.length
-    ? proofs.map(a => ({ pass: a.pass, code: a.code.text, message: a.message.text }))
-    : outcome.assertions.map(a => ({ pass: a.pass, code: "", message: a.message }));
+  const assertions = recordedAssertions(outcome, locale.value);
   return assertions.flatMap(a => {
     if (props.failuresOnly && (a.pass || !/^(SCHEMA|RESPONSE)_/.test(a.code))) return [];
-    const unknown = !a.pass && inconclusive(a.code);
+    const unknown = a.unknown;
     return [{
       name: outcome.caseName, row: outcome.row, pass: a.pass, unknown,
       verdict: unknown ? (locale.value === "zh-CN" ? "无法判断" : "Inconclusive") : t(a.pass ? "response.passed" : "response.failed"),
-      reason: a.pass ? "" : contractFailure(a.code, a.message, locale.value),
+      reason: a.pass ? "" : a.message,
     }];
   });
 }));

@@ -9,6 +9,8 @@ import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";
 import { useDebugStore } from "../../../src/renderer/src/stores/debug.js";
 import { useDebugHistoryStore } from "../../../src/renderer/src/stores/debugHistory.js";
 import DebugHistory from "../../../src/renderer/src/components/DebugHistory.vue";
+import OnlineExecutionPanel from "../../../src/renderer/src/components/online/OnlineExecutionPanel.vue";
+import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onlineExecution.js";
 
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", { configurable: true,
@@ -37,7 +39,7 @@ async function showHistory() {
   const history = useDebugHistoryStore(api);
   const { i18n, setLocale } = createI18nInstance();
   setLocale("zh-CN");
-  history.selected = { record: recordWithAssertions(), diagnostics: [] };
+  Object.assign(history, { selected: { record: recordWithAssertions(), diagnostics: [] } });
   mount(DebugHistory, { props: { api, open: true, history, editor, debug }, global: { plugins: [i18n] } });
   await flushPromises();
   return { history, setLocale, detail: () => document.querySelector('[data-testid="debug-history-detail"]')!.textContent! };
@@ -65,11 +67,32 @@ it("replaces stale assertion details with a safe credential explanation before a
   record.result.errorName = "CredentialError";
   record.result.error = "credential-unavailable";
   record.result.failureKind = "config";
-  history.selected = { record, diagnostics: [] };
+  Object.assign(history, { selected: { record, diagnostics: [] } });
   await flushPromises();
   expect(detail()).toContain("凭据不可用，请检查绑定");
   expect(detail()).not.toMatch(/credential-unavailable|CredentialError|无法判断/);
   setLocale("en");
   await flushPromises();
   expect(detail()).toContain("Credential unavailable. Check its binding.");
+});
+
+it("opens the selected online report with the historical response reasons and clears them when switching records", async () => {
+  const execution = createOnlineExecutionStore({ onlineExecution: async () => [] });
+  const runId = crypto.randomUUID();
+  const { result } = recordWithAssertions();
+  execution.resultSelection = { kind: "local", runId };
+  execution.report = { executionId: runId, verdict: "failed", executionFact: "started", output: { kind: "debug", result } };
+  const { i18n } = createI18nInstance();
+  i18n.global.locale.value = "zh-CN";
+  const panel = mount(OnlineExecutionPanel, { props: { execution, reportOnly: true }, global: { plugins: [i18n] } });
+  await panel.get('[data-testid="record-open-report"]').trigger("click");
+  await flushPromises();
+  const report = panel.get('[data-testid="online-execution-report"]');
+  expect(report.text()).toContain("HTTP 418，预期 200");
+  expect(report.text()).toContain("无法判断");
+  expect(report.text()).toContain("无法唯一确定响应状态");
+  expect(report.text()).toContain("无法验证 not");
+  execution.resultSelection = { kind: "local", runId: crypto.randomUUID() };
+  await flushPromises();
+  expect(panel.text()).not.toContain("无法验证 not");
 });
