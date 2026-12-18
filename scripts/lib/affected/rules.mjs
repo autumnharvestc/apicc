@@ -10,6 +10,8 @@ const runtime = test('apps/collaboration-runtime/tests/');
 const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 'Test.java';
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  rule('桌面选择框指示图与同步、用例编辑', /^apps\/desktop\/src\/renderer\/src\/styles\/(?:select-arrow\.svg|(?:editor-controls|sync-presentation)\.css)$/,
+    panel('sync/SyncPanel'), panel('CasePanel')),
   rule('Core 浏览器入口与在线契约导出', /^packages\/core\/package\.json$/,
     core('contract/schemaEntry'), core('export/openapi'), panel('apiDesignCapture')),
   // Vite loads the renderer entry dynamically. The import graph of the test itself misses this edge.

@@ -598,3 +598,9 @@ test('Core manifest changes check browser exports and the actual OpenAPI consume
   }
   assert.ok(!result.gaps.some(message => message.includes('packages/core/package.json')));
 });
+
+test('select indicator assets cover sync and editor consumers without a JS import', () => {
+  const result = analyze(['apps/desktop/src/renderer/src/styles/select-arrow.svg'], {quick:true});
+  assert.ok(result.tests['apps/desktop/tests/renderer/components/sync/SyncPanel.test.ts']);
+  assert.ok(result.tests['apps/desktop/tests/renderer/components/CasePanel.test.ts']);
+});
