@@ -213,6 +213,7 @@ describe("typed preload contract", () => {
       { invoke: () => api.apiGet(apiLocator), channel: IpcChannel.ApiGet, payload: [apiLocator] },
       { invoke: () => api.debugProjectContext(projectLocator), channel: IpcChannel.DebugProjectContext, payload: [projectLocator] },
       { invoke: () => api.apiSave(apiLocator, asset, "source-revision"), channel: IpcChannel.ApiSave, payload: [apiLocator, asset, "source-revision"] },
+      { invoke: () => api.apiSave(apiLocator, asset, "source-revision", { kind: "append-contract-cases", models: [project.models[0]!], components: [] }), channel: IpcChannel.ApiSave, payload: [apiLocator, asset, "source-revision", { kind: "append-contract-cases", models: [project.models[0]!], components: [] }] },
       { invoke: () => api.apiRequestDraftSave(apiLocator, asset.contract.request, "source-revision", []), channel: IpcChannel.ApiRequestDraftSave, payload: [apiLocator, asset.contract.request, "source-revision", []] },
       { invoke: () => api.caseSave({ ...apiLocator, caseId: testCase.id, scope: testCase.scope }, testCase, "source-revision", []), channel: IpcChannel.CaseSave, payload: [{ ...apiLocator, caseId: testCase.id, scope: testCase.scope }, testCase, "source-revision", []] },
       { invoke: () => api.caseDraftSave({ ...apiLocator, caseId: testCase.id, scope: testCase.scope }, testCase, "source-revision", [{ caseId: "old-case-id", scope: "old-scope" }], [{ path: "request.path", status: "redacted", needsInput: true }]), channel: IpcChannel.CaseDraftSave, payload: [{ ...apiLocator, caseId: testCase.id, scope: testCase.scope }, testCase, "source-revision", [{ caseId: "old-case-id", scope: "old-scope" }], [{ path: "request.path", status: "redacted", needsInput: true }]] },
@@ -271,7 +272,7 @@ describe("typed preload contract", () => {
       await test.invoke();
       expect(electron.invoke).toHaveBeenLastCalledWith(test.channel, ...test.payload);
     }
-    expect(cases).toHaveLength(68);
+    expect(cases).toHaveLength(69);
   });
 
   it("validates stress results at the actual preload boundary", async () => {

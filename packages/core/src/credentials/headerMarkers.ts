@@ -1,4 +1,15 @@
 import { isCredentialFieldName } from "../import/schemaMapping.js";
+import type { KeyValuePair } from "../domain/primitives.js";
+
+/** Query parameters also occur in the final URL, including encoded delimiters. */
+export function observeCredentialQuery(query: readonly KeyValuePair[], addMarker: (value: string) => void): void {
+  for (const { key, value } of query) {
+    if (!value || !isCredentialFieldName(key)) continue;
+    addMarker(value);
+    try { addMarker(encodeURIComponent(value)); } catch { /* The HTTP client rejects malformed Unicode. */ }
+    addMarker(new URLSearchParams({ v: value }).toString().slice(2));
+  }
+}
 
 // Use the same private boundary for requests, intermediate hops, and terminal responses.
 export function observeCredentialHeader(name: string, value: string, addMarker: (value: string) => void): void {

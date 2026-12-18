@@ -22,6 +22,34 @@ function evaluate(value: unknown, schema: SchemaNode, context = assets()) {
   return { prepared, outcome: evaluateCaseAssertions(prepared, response, createVariableResolver({ layers: [] }))[0]! };
 }
 describe("F4 supported SchemaNode value validation", () => {
+  it("checks typed bounds, decimal steps, Unicode lengths, array duplicates and item locations", () => {
+    const item: SchemaNode = { kind: "scalar", type: "number", exclusiveMinimum: 0, maximum: 1, multipleOf: 0.1 };
+    const list: SchemaNode = { kind: "array", items: item, minItems: 1, maxItems: 2, uniqueItems: true };
+    expect(evaluate([0.3, 1], list).outcome.pass).toBe(true);
+    for (const [input, path] of [[[], "minItems"], [[1,1], "uniqueItems"], [[1,2,3], "maxItems"], [[0], "items.exclusiveMinimum"], [[0.05], "items.multipleOf"]] as const) {
+      expect(evaluate(input, list).outcome).toMatchObject({ pass: false, schemaPath: "$schema." + path });
+    }
+    const str: SchemaNode = { kind: "scalar", type: "string", minLength: 1, maxLength: 1, pattern: "^🦦$", nullable: true };
+    expect(evaluate("🦦", str).outcome.pass).toBe(true);
+    expect(evaluate(null, str).outcome.pass).toBe(true);
+    expect(evaluate("a", str).outcome).toMatchObject({ pass: false, schemaPath: "$schema.pattern" });
+    expect(evaluate("🦦🦦", str).outcome).toMatchObject({ pass: false, schemaPath: "$schema.maxLength" });
+  });
+  it("binds explicit response choices before parsing a body, including empty responses", () => {
+    const api = ApiAssetSchema.parse(contractFixture());
+    const content = { "application/json": { schema: { kind: "scalar" as const, type: "integer" as const }, examples: [] } };
+    api.contract.responses = ["200", "400", "204"].map(status => ({ kind: "inline", id: crypto.randomUUID(), status, description: "", headers: {}, content: status === "204" ? {} : content }));
+    const options = { useContractResponse: true, allowedResponses: [{ status: "200", media: "application/json" }, { status: "204", media: "" }] };
+    const testCase = TestCaseSchema.parse({ id: "case", name: "case", assertions: [{ id: "schema", target: "bodyJson", op: "schema", options }] });
+    const compiled = compileCaseAssertions(testCase, assets([api]), registry, { contractId: api.contract.id });
+    const run = (status: number, bodyText = "", media = "application/json") => evaluateCaseAssertions(compiled, { status, timeMs: 1, headers: { "Content-Type": media }, bodyText }, createVariableResolver({ layers: [] }))[0];
+    expect(run(200, "1")).toMatchObject({ pass: true });
+    expect(run(400, "1")).toMatchObject({ pass: false, kind: "assertion", code: "RESPONSE_STATUS" });
+    expect(run(200, "1", "text/html")).toMatchObject({ pass: false, code: "RESPONSE_MEDIA" });
+    expect(run(204)).toMatchObject({ pass: true });
+    expect(run(204, "1")).toMatchObject({ pass: false, code: "RESPONSE_BODY" });
+    expect(run(500)).toMatchObject({ pass: false, code: "RESPONSE_STATUS" });
+  });
   it.each([["x", false, "oneOf matched 0 branches"], [1.5, true, "Schema matched"], [1, false, "oneOf matched 2 branches"]])("oneOf exact one for %j", (value, pass, message) => {
     const schema: SchemaNode = { kind: "oneOf", variants: [{ kind: "scalar", type: "number" }, { kind: "scalar", type: "integer" }] };
     expect(evaluate(value, schema).outcome).toMatchObject({ pass, message });

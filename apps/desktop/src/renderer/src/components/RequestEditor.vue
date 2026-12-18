@@ -5,7 +5,10 @@ import RequestAddressIssue from "./RequestAddressIssue.vue";
 import ParameterBatchEditor from "./ParameterBatchEditor.vue";
 import { applyParameterBatch, type ParameterBatch } from "../lib/parameterBatch.js";
 import { switchProtocolDraft } from "../stores/assetDrafts.js";
-import { computed, nextTick, ref, toRaw, watch } from "vue";
+import { computed, inject, nextTick, ref, toRaw, watch } from "vue";
+import CopyTargetImpact from "./CopyTargetImpact.vue";
+import EffectiveSettings from "./EffectiveSettings.vue";
+import { authSelection, commonOverrides, settingsKey } from "../stores/containerSettings.js";
 import { useI18n } from "vue-i18n";
 import { DeleteOutlined, DownOutlined, EllipsisOutlined, PlusOutlined, SlidersOutlined } from "@ant-design/icons-vue";
 import { Alert as AAlert, Button as AButton, Checkbox as ACheckbox, Input as AInput, Modal as AModal, RadioButton as ARadioButton, RadioGroup as ARadioGroup, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Textarea as ATextarea, Tooltip as ATooltip } from "ant-design-vue";
@@ -84,6 +87,8 @@ const props = defineProps<{
 }>();
 const { t, locale } = useI18n();
 const isFreeRequest = computed(() => props.requestTab?.source.kind === "free");
+const containerSettings = inject(settingsKey, undefined);
+const inherits = computed(() => !!containerSettings && !isFreeRequest.value && !!props.editor.api);
 const freeSession = computed(() => {
   const tab = props.requestTab;
   if (!tab || tab.source.kind !== "free" || props.editor.activeFreeId !== tab.tabId) return null;
@@ -341,6 +346,7 @@ function openFreeSaveDialog() {
   saveFeedback.value = "";
   const source = props.requestTab?.source;
   const parent = source?.kind === "free" ? source.saveParent : undefined;
+  if (freeSession.value?.copy && !freeSaveName.value) freeSaveName.value=freeSession.value.copy.contract.metadata.name;
   const currentDefault = freeSaveParents.value.find((item) => "kind" in item.target);
   freeSaveParentKey.value = parent === null ? currentDefault?.key ?? "" : parent ?
     freeSaveParents.value.find((item) => "kind" in item.target && !("folderIds" in parent)
@@ -473,6 +479,7 @@ function switchProtocol(next: ApiRequest["protocol"]) {
   if (!session || !current || current.protocol === next || props.editor.readOnly || freeSession.value?.urlDraftInvalid) return;
   const saved = JSON.parse(session.snapshot);
   const common = {
+    ...commonOverrides(current),
     baseUrl: protocolBaseUrl(current.baseUrl, next),
     path: current.path,
     pathParams: cloneContract(current.pathParams),
@@ -665,8 +672,10 @@ function bindParameter(location: ParameterLocation, index: number, componentId: 
 
 function setAuthKind(kind: string) {
   const current = request.value;
-  if (!current) return;
-  if (kind === "none") current.auth = { kind: "none" };
+  if (!current || props.editor.readOnly) return;
+  if (kind === "none" && inherits.value) current.disableInheritedAuth = true;
+  else delete current.disableInheritedAuth;
+  if (kind === "none" || kind === "inherit") current.auth = { kind: "none" };
   else if (kind === "bearer") current.auth = { kind: "bearer", token: secretRef() };
   else if (kind === "basic") current.auth = { kind: "basic", username: "", password: secretRef() };
   else if (kind === "apikey") current.auth = { kind: "apikey", name: "", placement: "header", value: secretRef() };
@@ -840,7 +849,7 @@ async function saveRequest(requestOnly: boolean) {
             <span :data-testid="sendAction === 'cancel' ? 'debug-cancel' : 'send-btn'">{{ sendAction === "cancel" ? t('debugLoop.cancelRun') : sending ? t('editor.sending') : t('editor.send') }}</span>
           </button>
           <a-button v-if="!isFreeRequest" data-testid="save-btn" :loading="savingCurrent" :disabled="invalidAddress || savingCurrent || editor.readOnly || refreshingDisk || blockedAssetSave || pendingRestoreFields.length > 0" @click="saveRequest(false)">{{ t('editor.save') }}</a-button>
-          <a-button v-else data-testid="save-free-btn" :disabled="invalidAddress || editor.readOnly || refreshingDisk || freeSession?.urlDraftInvalid || pendingRestoreFields.length > 0 || !props.saveFreeRequest" @click="openFreeSaveDialog">{{ t('debugLoop.freeSaveAsApi') }}</a-button>
+          <a-button v-else data-testid="save-free-btn" :disabled="invalidAddress || editor.readOnly || refreshingDisk || freeSession?.urlDraftInvalid || pendingRestoreFields.length > 0 || !props.saveFreeRequest" @click="openFreeSaveDialog">{{ freeSession?.copy?t("common.save"):t('debugLoop.freeSaveAsApi') }}</a-button>
           <ActionMenu ref="requestMore" :key="credentialContextKey" test-id="request-more" :label="t('requestWorkbench.more')" :items="moreItems" @select="selectRequestAction"><EllipsisOutlined /></ActionMenu>
         </div>
       </div>
@@ -876,7 +885,7 @@ async function saveRequest(requestOnly: boolean) {
         :disabled="refreshingDisk" @click="refreshDisk">{{ t("diskRefresh.action") }}</a-button>
     </header>
 
-    <a-modal :open="freeSaveOpen" :title="t('debugLoop.freeSaveTitle')" :confirm-loading="freeSaveBusy" @cancel="closeFreeSaveDialog">
+    <a-modal :open="freeSaveOpen" :title="freeSession?.copy ? (locale==='zh-CN'?'保存副本':'Save copy') : t('debugLoop.freeSaveTitle')" :confirm-loading="freeSaveBusy" @cancel="closeFreeSaveDialog">
       <div class="free-save-fields">
         <label for="free-save-name">{{ t("debugLoop.freeSaveName") }}</label>
         <a-input id="free-save-name" v-model:value="freeSaveName" data-testid="free-save-name" :disabled="freeSaveBusy" />
@@ -893,6 +902,8 @@ async function saveRequest(requestOnly: boolean) {
             :options="freeSaveParents.map((item) => ({ label: item.label, value: item.key, disabled: item.disabled }))"
             data-testid="free-save-target" @update:value="(value) => { freeSaveParentKey = String(value); saveError = '' }" />
         </div>
+        <CopyTargetImpact v-if="freeSession?.copy && freeSaveOpen" :source="freeSession.copySourceId" :target="freeSaveTarget?.target" />
+        <a-checkbox v-if="freeSession?.copy" v-model:checked="freeSession.includeCopiedCases" :disabled="freeSaveBusy" data-testid="copy-with-cases">{{ locale==='zh-CN'?'包含测试用例':'Include test cases' }} ({{ freeSession.copy.cases.length }})</a-checkbox>
         <p v-if="freeSaveTargetMissing" role="alert" data-testid="free-save-target-missing">{{ t('projectDirectory.targetMissing') }}</p>
         <p v-if="freeSaveAmbiguous" role="status">{{ t('projectDirectory.defaultAmbiguous') }}</p>
         <a-button v-if="requestTab?.source.kind === 'free' && requestTab.source.saveParent !== undefined && (freeSaveNeedsReload || freeSaveTargetMissing)"
@@ -983,7 +994,7 @@ async function saveRequest(requestOnly: boolean) {
             <div class="auth-controls">
               <label class="auth-kind">
                 <span>{{ t("design.authKind") }}</span>
-                <a-select :value="request.auth.kind === 'componentRef' ? `component:${request.auth.componentId}` : request.auth.kind" data-testid="auth-type" :aria-label="t('design.authKind')" :disabled="editor.readOnly" :options="[...authKinds.map((value) => ({ label: t(`contract.auth.${value}`), value })), ...(assets?.components.filter((item) => item.kind === 'auth').map((item) => ({ label: item.name, value: `component:${item.id}` })) ?? [])]" @update:value="(value) => setAuthKind(value as string)" />
+                <a-select :value="authSelection(request,inherits)" data-testid="auth-type" :aria-label="t('design.authKind')" :disabled="editor.readOnly" :options="[...(inherits ? [{ label: locale === 'zh-CN' ? '继承上级' : 'Inherit', value: 'inherit' }] : []), ...authKinds.map((value) => ({ label: t(`contract.auth.${value}`), value })), ...(assets?.components.filter((item) => item.kind === 'auth').map((item) => ({ label: item.name, value: `component:${item.id}` })) ?? [])]" @update:value="(value) => setAuthKind(value as string)" />
               </label>
               <button v-if="authReference && !sharedAuth && api && credentialProjectLocator" type="button" class="editor-detail-button"
                 data-testid="auth-manage-credentials" aria-controls="request-credential-controls" :aria-expanded="credentialManagementOpen"
@@ -1107,6 +1118,13 @@ async function saveRequest(requestOnly: boolean) {
           </div>
         </div>
       </a-tab-pane>
+      <a-tab-pane v-if="inherits && editor.api" key="effective">
+        <template #tab><span data-testid="tab-effective">{{ locale==='zh-CN' ? '生效预览' : 'Effective settings' }}</span></template>
+        <div class="panel">
+          <EffectiveSettings :request="request" :api-id="editor.api.contract.id" :disabled="editor.readOnly"
+            :environment-id="selectedEnvironmentId" :invocation="tabDebugState?.settings ?? debug.settings" />
+        </div>
+      </a-tab-pane>
     </a-tabs>
     <details v-if="assets && !isFreeRequest && metadata && editor.api" class="request-extra">
       <summary>{{ t("requestWorkbench.responseContract") }}</summary>
@@ -1122,7 +1140,8 @@ async function saveRequest(requestOnly: boolean) {
     </details>
     </div>
     <RequestPreview v-if="previewOpen && request && api && projectNode && projectLocator" :request="request"
-      :components="assets?.components" :local="{ api, locator:projectLocator, node:projectNode }" :parameters="tabDebugState?.parameters"
+      :components="assets?.components" :local="{ api, locator:projectLocator, node:projectNode, root:requestTab?.root }" :parameters="tabDebugState?.parameters"
+      :folder-ids="isFreeRequest ? undefined : editor.locator?.folderIds"
       :collection-id="isFreeRequest ? undefined : editor.locator?.collectionId" :environment-id="selectedEnvironmentId || undefined"
       @close="previewOpen = false" />
     <DebugSettings v-if="api" :protocol="request?.protocol" :open="settingsOpen" :api="api" :debug="debug" :editor="editor" :request-tab="requestTab" @close="settingsOpen = false" />

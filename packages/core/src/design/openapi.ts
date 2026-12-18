@@ -1,3 +1,4 @@
+import { constraintKeys } from "../contract/schemaNode.js";
 import type { DeepReadonly, ProjectSnapshot } from "../assets/snapshot.js";
 import type {
   ApiContract,
@@ -41,6 +42,7 @@ export interface OpenapiExportResult {
 }
 
 interface ApiExportContext {
+  exampleComponents: Record<string, unknown>;
   snapshot: ProjectSnapshot;
   location: DocumentApiLocation;
   contract: DeepReadonly<ApiContract>;
@@ -74,6 +76,7 @@ export function exportOpenapi(
     addDiagnostic(diagnostics, "error", "OPENAPI_VERSION_INVALID", "options.version", "Choose OpenAPI 3.0 or 3.1.", false);
   }
   const contexts: ApiExportContext[] = [];
+  const exampleComponents: OasRecord = Object.create(null) as OasRecord;
   for (const location of selected.locations) {
     const contract = snapshot.context.getContract(location.asset.contract.id);
     if (!contract) {
@@ -85,6 +88,7 @@ export function exportOpenapi(
     for (const diagnostic of documentDesignDiagnostics(snapshot, contract.id, closure)) diagnostics.push(fromDocumentDiagnostic(diagnostic));
     const components = snapshot.project.components.filter((component) => closure.componentIds.has(component.id));
     contexts.push({
+      exampleComponents,
       snapshot,
       location,
       contract,
@@ -161,6 +165,7 @@ export function exportOpenapi(
     paths,
   };
   const components: OasRecord = Object.create(null) as OasRecord;
+  if (Object.keys(exampleComponents).length > 0) setSafe(components, "examples", exampleComponents);
   if (Object.keys(schemas).length > 0) setSafe(components, "schemas", schemas);
   if (Object.keys(securitySchemes).length > 0) setSafe(components, "securitySchemes", securitySchemes);
   if (Object.keys(components).length > 0) setSafe(document, "components", components);
@@ -253,6 +258,10 @@ function operationToOpenapi(
         schema,
       };
       if (parameter.description.trim()) output.description = sanitizeDocumentProse(parameter.description, context.secretRefIds);
+      if (parameter.schema.parameterExamples?.length) {
+        output.examples = Object.fromEntries(parameter.schema.parameterExamples.map((sample) =>
+          [sample.name, exportSample(sample.component, sample.value, context, parameter.name)]));
+      }
       parameters.push(output);
       if (parameter.value !== undefined && parameter.value !== "") {
         addDiagnostic(diagnostics, "warning", "OPENAPI_PARAMETER_RUNTIME_VALUE_OMITTED", `request.${group.location}[${index}].value`, "Local parameter values are not copied into the OpenAPI contract.", false, contract.id);
@@ -358,7 +367,7 @@ function requestBodyToOpenapi(
     case "json":
     case "xml":
     case "text": {
-      const mediaType = body.kind === "json" ? "application/json" : body.kind === "xml" ? "application/xml" : "text/plain";
+      const mediaType = body.mediaType ?? (body.kind === "json" ? "application/json" : body.kind === "xml" ? "application/xml" : "text/plain");
       const item: OasRecord = {};
       if (body.schema) item.schema = schemaToOpenapi(body.schema, {
         version, modelNames, secretRefIds: context.secretRefIds, diagnostics,
@@ -428,7 +437,14 @@ function requestBodyToOpenapi(
       addDiagnostic(diagnostics, "warning", "OPENAPI_GRAPHQL_SEMANTICS_UNSUPPORTED", "request.body", "GraphQL operation semantics are not represented by the supported OpenAPI contract subset.", true, context.contract.id);
       return undefined;
   }
-  return { content: media };
+  if ("schema" in body || "mediaExamples" in body) {
+    const entry = Object.values(media)[0] as OasRecord;
+    if (body.mediaExamples?.length) entry.examples = Object.fromEntries(body.mediaExamples.map(e => [e.name, exportSample(e.component, e.value, context)]));
+    if ((body.kind === "urlencoded" || body.kind === "multipart") && body.schema) {
+      entry.schema = schemaToOpenapi(body.schema, { version, modelNames, secretRefIds: context.secretRefIds, diagnostics, ownerId: context.contract.id, path: "request.body.schema" });
+    }
+  }
+  return { content: media, ...("required" in body && body.required !== undefined ? { required: body.required } : {}) };
 }
 
 function responseMap(
@@ -468,7 +484,7 @@ function responseMap(
           addDiagnostic(diagnostics, "error", "OPENAPI_EXAMPLE_NAME_DUPLICATE", `contract.responses[${index}].content.${mediaType}.examples[${exampleIndex}]`, "Response examples need unique names to be represented in OpenAPI.", false, context.contract.id);
           return;
         }
-        setSafe(examples, resolved.name, {
+        setSafe(examples, resolved.name, resolved.component ? exportSample(resolved.component, resolved.value, context) : {
           summary: sanitizeDocumentText(resolved.name, context.secretRefIds),
           value: sanitizeJsonValue(resolved.value, context.secretRefIds),
         });
@@ -497,7 +513,16 @@ function resolveResponse(
     addDiagnostic(diagnostics, "error", "OPENAPI_RESPONSE_REFERENCE_INVALID", `${path}.componentId`, "The response component reference is missing or has the wrong kind.", false, context.contract.id);
     return undefined;
   }
-  return component.definition;
+  return { ...component.definition, status: binding.status ?? component.definition.status };
+}
+
+function exportSample(name: string | undefined, raw: DeepReadonly<JsonValue>, context: ApiExportContext, fieldName?: string) {
+  const value = sanitizeJsonValue(raw, context.secretRefIds, fieldName);
+  if (!name || !/^[a-z0-9._-]+$/i.test(name)) return { value };
+  const examples = context.exampleComponents;
+  if (Object.hasOwn(examples, name) && JSON.stringify(examples[name]) !== JSON.stringify({ value })) return { value };
+  setSafe(examples, name, { value });
+  return { $ref: "#/components/examples/" + name };
 }
 
 function resolveExample(
@@ -505,14 +530,14 @@ function resolveExample(
   context: ApiExportContext,
   diagnostics: OpenapiExportDiagnostic[],
   path: string,
-): { name: string; value: DeepReadonly<JsonValue> } | undefined {
+): { name: string; value: DeepReadonly<JsonValue>; component?: string } | undefined {
   if (binding.kind === "inline") return { name: binding.name, value: binding.value };
   const component = context.components.find((candidate) => candidate.id === binding.componentId);
   if (!component || component.kind !== "example") {
     addDiagnostic(diagnostics, "error", "OPENAPI_EXAMPLE_REFERENCE_INVALID", `${path}.componentId`, "The example component reference is missing or has the wrong kind.", false, context.contract.id);
     return undefined;
   }
-  return { name: component.definition.name, value: component.definition.value };
+  return { name: binding.name ?? component.definition.name, value: component.definition.value, component: component.name };
 }
 
 function authRequirement(
@@ -613,6 +638,19 @@ interface SchemaContext {
 
 function schemaToOpenapi(schema: DeepReadonly<SchemaNode>, context: SchemaContext): OasRecord {
   const output: OasRecord = Object.create(null) as OasRecord;
+  for (const key of constraintKeys) if (schema[key] !== undefined) output[key] = schema[key];
+  if (schema.unsupported?.length) addDiagnostic(context.diagnostics, "warning", "OPENAPI_SCHEMA_LOSS", context.path, "Unsupported schema constraints: " + schema.unsupported.join(", "), true, context.ownerId);
+  if (context.version === "3.0") {
+    for (const [bound, flag] of [["minimum", "exclusiveMinimum"], ["maximum", "exclusiveMaximum"]] as const) {
+      const limit = schema[flag];
+      if (limit === undefined) continue;
+      const inclusive = schema[bound];
+      if (inclusive !== undefined && (bound === "minimum" ? inclusive > limit : inclusive < limit)) delete output[flag];
+      else { output[bound] = limit; output[flag] = true; }
+    }
+    if (schema.nullable) output.nullable = true;
+  }
+  const typed = (name: string) => schema.nullable && context.version === "3.1" && name !== "null" ? [name, "null"] : name;
   if (schema.description !== undefined) output.description = sanitizeDocumentProse(schema.description, context.secretRefIds);
   if (schema.default !== undefined) output.default = sanitizeJsonValue(schema.default, context.secretRefIds, context.fieldName);
   if (schema.enum !== undefined) output.enum = schema.enum.map((value) => sanitizeJsonValue(value, context.secretRefIds, context.fieldName));
@@ -641,10 +679,10 @@ function schemaToOpenapi(schema: DeepReadonly<SchemaNode>, context: SchemaContex
         addDiagnostic(context.diagnostics, "warning", "OPENAPI_NULL_SCHEMA_UNSUPPORTED", context.path, "OpenAPI 3.0 cannot represent a null-only schema; this schema is emitted unconstrained.", true, context.ownerId);
         return output;
       }
-      output.type = schema.type;
+      output.type = typed(schema.type);
       return output;
     case "object": {
-      output.type = "object";
+      output.type = typed("object");
       const properties: OasRecord = Object.create(null) as OasRecord;
       for (const [name, child] of Object.entries(schema.properties)) {
         setSafe(properties, name, schemaToOpenapi(child, { ...context, path: `${context.path}.properties.${name}`, fieldName: name }));
@@ -657,7 +695,7 @@ function schemaToOpenapi(schema: DeepReadonly<SchemaNode>, context: SchemaContex
       return output;
     }
     case "array":
-      output.type = "array";
+      output.type = typed("array");
       output.items = schemaToOpenapi(schema.items, { ...context, path: `${context.path}.items`, fieldName: undefined });
       return output;
     case "allOf":

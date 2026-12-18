@@ -17,6 +17,7 @@ import {
 import {
   ContractEnvironmentSchema,
   ContractProjectSchema,
+  DirectoryOrderSchema,
   ContractWorkspaceSchema,
   type ContractCollection,
   type ContractFolder,
@@ -25,6 +26,7 @@ import {
   type ContractWorkspace,
 } from "../contract/workspace.js";
 import { StringRecordSchema } from "../contract/schemaNode.js";
+import { ContainerSettingsSchema } from "../request/containerSettings.js";
 import { createProjectAssetContext } from "../assets/context.js";
 import type { LoadProblem } from "../plugin/types.js";
 import { WorkflowSchema } from "../workflow/model.js";
@@ -137,6 +139,7 @@ const ProjectFileSchema = z.object({
   environments: z.array(ContractEnvironmentSchema).default([]),
   workflows: z.array(WorkflowSchema).default([]),
   stressPolicy: StressPolicySchema,
+  directoryOrder: DirectoryOrderSchema.optional(),
   collectionOrder: z.array(IdSchema),
   modelOrder: z.array(IdSchema),
   componentOrder: z.array(ComponentOrderSchema),
@@ -148,6 +151,8 @@ const ProjectFileSchema = z.object({
 const CollectionFileSchema = z.object({
   id: IdSchema,
   name: z.string(),
+  description: z.string().optional(),
+  settings: ContainerSettingsSchema.optional(),
   variables: StringRecordSchema(z.string()).default({}),
   preOperations: OperationListSchema,
   postOperations: OperationListSchema,
@@ -157,6 +162,8 @@ const CollectionFileSchema = z.object({
 const FolderFileSchema = z.object({
   id: IdSchema,
   name: z.string(),
+  description: z.string().optional(),
+  settings: ContainerSettingsSchema.optional(),
   preOperations: OperationListSchema,
   postOperations: OperationListSchema,
   folderOrder: z.array(IdSchema),
@@ -227,6 +234,8 @@ function encodeFolder(
   addYamlFile(files, folderMetadataFilePath(location, folderIds), FolderFileSchema, {
     id,
     name,
+    description: folder.description,
+    settings: folder.settings,
     preOperations,
     postOperations,
     folderOrder: folder.folders.map((child) => child.id),
@@ -242,6 +251,8 @@ function encodeCollection(files: Map<string, string>, project: ProjectFileLocati
   addYamlFile(files, collectionMetadataFilePath(location), CollectionFileSchema, {
     id,
     name,
+    description: collection.description,
+    settings: collection.settings,
     variables,
     preOperations,
     postOperations,
@@ -259,6 +270,7 @@ function encodeProject(files: Map<string, string>, groupId: string, project: Con
     id, name, variables, globals, environments, workflows, stressPolicy,
     ...(project.stressPlans === undefined ? {} : { stressPlans: project.stressPlans }),
     ...(project.mock === undefined ? {} : { mock: project.mock }),
+    ...(project.directoryOrder ? { directoryOrder: project.directoryOrder } : {}),
     collectionOrder: project.collections.map((collection) => collection.id),
     modelOrder: project.models.map((model) => model.id),
     componentOrder: project.components.map((component) => ({ kind: component.kind, id: component.id })),
@@ -777,6 +789,8 @@ async function loadFolder(
   return {
     id: data.id,
     name: data.name,
+    ...(data.description === undefined ? {} : { description: data.description }),
+    ...(data.settings === undefined ? {} : { settings: data.settings }),
     preOperations: data.preOperations,
     postOperations: data.postOperations,
     folders,
@@ -836,6 +850,8 @@ async function loadCollections(
     collections.push({
       id: data.id,
       name: data.name,
+      ...(data.description === undefined ? {} : { description: data.description }),
+      ...(data.settings === undefined ? {} : { settings: data.settings }),
       variables: data.variables,
       preOperations: data.preOperations,
       postOperations: data.postOperations,
@@ -1068,6 +1084,7 @@ async function loadProjects(
       globals: data.globals,
       environments: data.environments,
       collections,
+      ...(data.directoryOrder ? { directoryOrder: data.directoryOrder } : {}),
       workflows: data.workflows,
       stressPolicy: data.stressPolicy,
       ...(data.stressPlans === undefined ? {} : { stressPlans: data.stressPlans }),

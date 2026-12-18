@@ -9,7 +9,8 @@ export function newWorkbenchPosition() {
   return reactive({
     view: "api" as SwitchView,
     apiSubView: "debug" as ApiSubView,
-    requestSection: "params" as "params" | "headers" | "body" | "auth",
+    requestSection: "params" as "params" | "headers" | "body" | "auth" | "effective",
+    containerPath: "",
     localStressOpen: false,
     localStressDraft: "",
     stressSection:"configuration" as "configuration"|"settings"|"report",

@@ -395,8 +395,7 @@ const sessionDebugHistory = computed(() => {
     if (item.target.debugDraftId && item.target.debugDraftId === requestBuffer.value?.debugDraftId) return true;
     const saved = item.target.debugRequestLocator;
     return saved && saved.workspaceId === where.workspaceId && saved.groupId === where.groupId
-      && saved.projectId === where.projectId && saved.collectionId === where.collectionId && saved.apiId === where.apiId
-      && saved.folderIds.length === where.folderIds.length && saved.folderIds.every((id, index) => id === where.folderIds[index]);
+      && saved.projectId === where.projectId && saved.apiId === where.apiId;
   });
 });
 const debugHistory = computed(() => {
@@ -896,7 +895,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             </template>
           </OnlineApiEditor>
           <RequestPreview v-if="previewOpen && request && execution.project" :request="request" :project="execution.project"
-            :parameters="debugParameters" :collection-id="selectedEntry?.collectionId" :environment-id="execution.environmentId || undefined"
+            :parameters="debugParameters" :collection-id="selectedEntry?.collectionId" :folder-ids="selectedEntry?.folderIds" :environment-id="execution.environmentId || undefined"
             :location="execution.location.kind === 'agent' ? t('onlineExecution.agent') : undefined" @close="previewOpen = false" />
           <DebugSettings v-if="debugSettingsOpen" :api="adapter.bridge" :protocol="request?.protocol" :agent="execution.location.kind === 'agent'" :open="debugSettingsOpen" v-model:overrides="debugSettings" @close="debugSettingsOpen = false" />
           <section v-if="selectedEntry || draft" class="api-response" :class="{ expanded: responseOpen }" data-testid="online-debug-response">

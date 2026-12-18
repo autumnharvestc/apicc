@@ -646,12 +646,15 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       }
       if (!sameProjectSaveValue(savedProject()?.stressPlans?.find(item => item.id === id), next)) throw new Error("version_conflict");
     },
-    async saveProject(project: ContractProject, mode: "whole-draft" | "api-buffer" = "whole-draft") {
+    async saveProject(project: ContractProject, mode: "whole-draft" | "api-buffer" | "directory" = "whole-draft") {
       const context = store.context && plain(store.context); if (!context || !store.view) throw new Error("online-project-unavailable");
       if (mode === "whole-draft" && store.directoryDraftConflict) throw new Error("online-directory-project-draft-conflict");
-      const token = generation; const view = OnlineProjectViewSchema.parse(await api.onlineExecution({ operation: "saveProject", context, project: plain(project), expectedVersion: store.view.assets.version }));
+      const token = generation; const view = OnlineProjectViewSchema.parse(await api.onlineExecution({
+        operation: "saveProject", context, project: plain(project), expectedVersion: store.view.assets.version,
+        ...(mode === "directory" ? { directoryOnly: true as const } : {}),
+      }));
       if (!current(token, context)) throw new Error("online-session-changed");
-      acceptProjectView(context, view, mode === "api-buffer");
+      acceptProjectView(context, view, mode !== "whole-draft");
     },
     acceptDirectoryView(context: OnlineExecutionContext, view: OnlineProjectView): boolean {
       return acceptProjectView(context, view, true);

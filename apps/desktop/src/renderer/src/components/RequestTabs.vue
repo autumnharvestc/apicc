@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
+import ContainerTabs from "./ContainerTabs.vue";
+import { settingsKey } from "../stores/containerSettings.js";
 import { CloseOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
 import type { ProjectLocator } from "../../../shared/locations.js";
@@ -16,6 +18,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ (event: "new-free"): void; (event: "activate", tabId: string): void }>();
 const { t } = useI18n();
+const settings = inject(settingsKey, undefined);
+const selected = computed(() => settings?.active.value ? "" : props.tabs.activeId);
 const list = ref<HTMLElement>();
 
 function sameProject(left: ProjectLocator, right: ProjectLocator): boolean {
@@ -30,7 +34,7 @@ const visibleIds = computed(() => props.project ? props.tabs.order.filter((id) =
 function title(tabId: string): string {
   const tab = props.tabs.tabs[tabId];
   if (!tab) return "";
-  if (tab.source.kind === "free") return t("requestTabs.freeName");
+  if (tab.source.kind === "free") return props.editor.freeSessions[tabId]?.copy?.contract.metadata.name ?? t("requestTabs.freeName");
   const key = apiSessionKey(tab.root, tab.source.locator);
   return key ? props.editor.sessions[key]?.api.contract.metadata.name ?? tab.source.locator.apiId : tab.source.locator.apiId;
 }
@@ -61,13 +65,13 @@ watch(() => props.tabs.activeId, async (tabId) => {
 <template>
   <nav class="request-tabs" data-testid="request-tabs" :aria-label="t('requestTabs.title')">
     <div ref="list" class="request-tab-list" role="tablist">
-      <div v-for="tabId in visibleIds" :key="tabId" class="request-tab-entry" :class="{ active: tabs.activeId === tabId }">
+      <div v-for="tabId in visibleIds" :key="tabId" class="request-tab-entry" :class="{ active: selected === tabId }">
         <button
           type="button"
           role="tab"
           class="request-tab"
-          :class="{ active: tabs.activeId === tabId }"
-          :aria-selected="tabs.activeId === tabId ? 'true' : 'false'"
+          :class="{ active: selected === tabId }"
+          :aria-selected="selected === tabId ? 'true' : 'false'"
           :data-testid="`request-tab-${tabId}`"
           :title="title(tabId)"
           :aria-label="hasDrafts?.(tabId) ? title(tabId) + ' · ' + t('tabs.draft') : title(tabId)"
@@ -78,6 +82,7 @@ watch(() => props.tabs.activeId, async (tabId) => {
         </button>
         <button type="button" class="request-tab-close" :aria-label="`${t('common.close')} ${title(tabId)}`" :data-testid="`request-tab-close-${tabId}`" @click.stop="close(tabId)"><CloseOutlined /></button>
       </div>
+      <ContainerTabs v-if="project" />
     </div>
     <button type="button" class="request-tab-new" data-testid="request-tab-new-free" :disabled="!project" @click="emit('new-free')"><PlusOutlined /> {{ t("requestTabs.newFree") }}</button>
   </nav>

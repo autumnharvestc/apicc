@@ -8,6 +8,9 @@ import { privateRevision } from "./execution/privateRevision.js";
 // 保持 main-split 上下结构（editor-pane / 可拖拽分割条 / viewer-pane）。
 import { ref, shallowRef, shallowReactive, reactive, computed, provide, watch, onMounted, onBeforeUnmount, nextTick, type ComponentPublicInstance } from "vue";
 import WorkbenchNavigation from "./components/WorkbenchNavigation.vue";
+import ContainerSettingsPanel from "./components/ContainerSettingsPanel.vue";
+import { createContainerTabs, dirty as settingsDirty, plain as copySettings, useContainerSettings } from "./stores/containerSettings.js";
+import { applyContainerValue } from "../../shared/containerSettings.js";
 import WorkbenchDrafts from "./components/WorkbenchDrafts.vue";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import { suiteUsageIndex } from "../../shared/workflowUsages.js";
@@ -34,8 +37,14 @@ import { apicc } from "./api";
 import { stressCaseChoices } from "./execution/stressTargets.js";
 import SyncPanel from './components/sync/SyncPanel.vue';
 import { createSynchronizationStore } from './stores/synchronization.js';
+import { SyncSourceSchema } from '@apicc/core/sync/shared';
 import type { SyncScope } from '../../shared/synchronization.js';
-import type { ApiRequest, DebugFieldState } from "@apicc/core";
+import type { ApiAsset, ApiRequest, DebugFieldState } from "@apicc/core";
+import { formatRequestAddress as copyAddress } from "@apicc/core/request/address";
+import { applyDirectoryChange, duplicateAsset, detachedCopy, locateContainer } from "../../shared/directoryChange.js";
+import { OnlineProjectViewSchema as DirectoryViewSchema } from "../../shared/online/execution.js";
+import { requireCopySource } from "./directoryPreview.js";
+import { directoryEntries, type DirectoryBridge } from "./directoryTools.js";
 import type { OnlineTreeNodeDTO, TreeNodeDTO } from "../../shared/tree-dto.js";
 import type { LocalTreeNodeDTO } from "../../shared/tree-dto.js";
 import type { NodeCreatedDTO } from "../../shared/types.js";
@@ -145,6 +154,7 @@ import { currentLocale, useLocale } from "./i18n/bridge.js";
 import { onlineSessionErrorKey } from "./i18n/index.js";
 import { themePreference, resolveTheme, applyTheme, createAntdTheme, savePreference, type Theme } from "./theme.js";
 import { localTreeNodeKey, type LocalTreeIdentity } from "../../shared/tree-dto.js";
+import { displayCollections } from "../../shared/directoryOrder.js";
 import { isOnlineDirectoryBlank, labelOnlineProjectTree, onlineApiTitlePath, onlineProjectTree, onlineSaveTargets } from "./onlineDirectory.js";
 import { useOnlineDirectory } from "./stores/onlineDirectory.js";
 
@@ -335,6 +345,7 @@ const evictSessions = createEvictProjectSessions({ editor, online, workflowDesig
   mockDrafts.delete(projectSessionKey(root, locator));
   await apicc.mockProjectClose({ root, locator });
 } });
+const containerTabs = createContainerTabs();
 const tabs = createTabsStore({
   workspace,
   tree,
@@ -350,6 +361,7 @@ const tabs = createTabsStore({
       session?.$dispose();
       stressSessions.delete(key);
     }
+    containerTabs.clear(positions.get(tab.tabId)?.owner);
     positions.delete(tab.tabId);
     if ('projectId' in tab) {
       const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
@@ -369,6 +381,7 @@ const tabs = createTabsStore({
   onProjectActivated: restoreLastApiForTab,
   confirmTestingDraft: () => onlineAssetsView.value?.confirmLeave() ?? true,
   onlineProjectSaving: tab => {
+    if (containerTabs.saving(positions.get(tab.tabId)?.owner)) return true;
     const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
     return online.saving || online.execution.hasUnresolvedAssetWrite(owner) || onlineDirectory.tabHasUnresolvedWrite(owner) || !!onlineProjectAdapter.stressEditor(owner)?.saving;
   },
@@ -377,6 +390,7 @@ const tabs = createTabsStore({
     return () => { projectTransitionCount.value -= 1; };
   },
   localProjectSaving: (root,project) => {
+    if (containerTabs.saving(projectSessionKey(root,project))) return true;
     // Recheck the owning session even on Home or with another tab in front.
     const plans = stressSessions.get(projectSessionKey(root,project));
     if (plans?.planDeleting || plans?.projectDrafts(root,project).some(draft=>draft.saving)) return true;
@@ -392,8 +406,10 @@ const tabs = createTabsStore({
     return unsavedEnvironments(envs,root,project).some(row=>row.feedback.pending);
   },
   testingHasDrafts: (root, project) => testing.hasDraft(root, project) || workflowDesign.hasParkedDraft(root, project) || !!stressSessions.get(projectSessionKey(root, project))?.hasDraft(root, project),
-  environmentHasDrafts: (root, project, deletedOnly) => hasEnvironmentDrafts(envs, root, project, deletedOnly),
+  environmentHasDrafts: (root, project, deletedOnly) => hasEnvironmentDrafts(envs, root, project, deletedOnly)
+    || (!deletedOnly && containerTabs.dirty(projectSessionKey(root, project))),
   onlineDirectoryHasDraft: (tab) => {
+    if (containerTabs.dirty(positions.get(tab.tabId)?.owner)) return true;
     const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
     return hasOnlinePlanEdits(positions.get(tab.tabId)?.position) || onlineDirectory.tabHasDraft(owner) || onlineProjectAdapter.hasDrafts(owner) || online.schedules.hasProjectDrafts(owner);
   },
@@ -428,6 +444,7 @@ async function activateRequestTab(tabId: string, showRequestEditor = true, navig
     && projectSessionKey(tab.root, tab.project) === projectSessionKey(activeLocalProjectTab.value.workspaceRef.dir, activeLocalProjectTab.value.projectLocator))
     position.value.apiRequestId = tabId;
   if (showRequestEditor) {
+    position.value.containerPath = "";
     view.value = "api";
     apiSubView.value = "debug";
   }
@@ -446,7 +463,7 @@ async function activateRequestTab(tabId: string, showRequestEditor = true, navig
   await loadApiIntoEditor(tab.source.locator, isCurrent, false);
 }
 
-function openFreeRequestTab(saveParent?: ApiParentLocator | null): void {
+function openFreeRequestTab(saveParent?: ApiParentLocator | null, copy?:ApiAsset,copySourceId?:string,includeCopiedCases=false): void {
   const context = selectedProjectContext.value;
   if (!context || isHome.value || onlineMode.value || context.root !== workspace.root
     || (saveParent && !sameProjectLocator(saveParent, context.locator))) return;
@@ -456,6 +473,10 @@ function openFreeRequestTab(saveParent?: ApiParentLocator | null): void {
     const tabId = requestTabs.open({ kind: "free", project: { ...context.locator }, draftId: crypto.randomUUID(), saveParent });
     debug.requestTabState(requestTabs.tabs[tabId]!).projectEnvironmentAdopted = true;
     void activateRequestTab(tabId).then(() => {
+      const free=editor.freeSessions[tabId];
+      if(copy && free && free.root===context.root && sameProjectLocator(free.project,context.locator)) {
+        free.copy=copy;free.copySourceId=copySourceId;free.includeCopiedCases=includeCopiedCases; free.request=copy.contract.request;free.urlDraft=copyAddress(free.request);
+      }
       if (saveParent === undefined || requestTabs.activeId !== tabId || localProjectToolsKey.value !== projectSessionKey(context.root, context.locator)) return;
       if (directoryOverlay.value) directoryOpen.value = false;
       void nextTick(() => document.querySelector<HTMLElement>('[data-testid="editor-full-url"]')?.focus({ preventScroll: true }));
@@ -947,10 +968,168 @@ function showOnlineDirectoryPath(path: string) {
   void nextTick(() => sideTree.value?.revealOnline(path));
 }
 const onlineDirectory = useOnlineDirectory(online, onlineDirectoryContext, onlineDirectoryRoot, showOnlineDirectoryPath);
-const onlineDirectoryTargets = computed(() => onlineSaveTargets(online.execution.view?.project ?? null, t("projectDirectory.defaultCollectionName"),
+const directoryTools = computed<DirectoryBridge | undefined>(() => {
+  const context=onlineDirectoryContext.value;
+  if (context) {
+    const project=online.execution.confirmedProject();
+    const key=onlineDirectory.key.value;
+    if (!project || !onlineDirectoryRoot.value || !online.execution.view || !key) return;
+    return {
+      id:project.id, scope:key, revision:online.execution.view.assets.version,
+      projects:online.projects.flatMap(row=>{
+        const other=online.executionContext(row.id);
+        return other && row.id!==context.scope.projectId && online.canWriteDirectory(other)
+          ? [{id:row.id,label:row.name+" · "+row.id}] : [];
+      }),
+      async inspect(id){
+        if(!id)return {project,revision:this.revision};
+        const destination=online.executionContext(id);
+        if(!destination||!online.canWriteDirectory(destination)||key!==onlineDirectory.key.value)throw Error("directory-target-changed");
+        const view=DirectoryViewSchema.parse(await apicc.onlineExecution({operation:"assets",context:destination}));
+        if(!view.project||view.problems.length)throw Error("directory-dependency");
+        return {project:view.project,revision:view.assets.version};
+      },
+      async seed(entry,name,draft,withCases,path){
+        const parent=directoryEntries(onlineDirectoryRoot.value,project.id).find(e=>e.path===path)?.node;
+        const asset=draft??locateContainer(project,entry.parent).apis.find(a=>a.contract.id===entry.id);
+        if(!asset||asset.contract.id!==entry.id||parent?.source!=="online"||!onlineDirectory.writable.value||key!==onlineDirectory.key.value) throw Error("directory-target-changed");
+        const copy=duplicateAsset(asset,true);
+        copy.contract.metadata.name=name;
+        startOnlineDirectoryAction("api",parent,copy,entry.id,withCases);
+      },
+      draft(node) {
+        const buffer=online.sessions[context.scope.workspaceId]?.buffers[node.id];
+        return buffer?.api && JSON.stringify(buffer.api)!==buffer.snapshot ? buffer.api : undefined;
+      },
+      async apply(change,revision,target,view) {
+        if (!onlineDirectory.writable.value || key!==onlineDirectory.key.value || revision!==online.execution.view?.assets.version
+          || onlineDirectory.structurePending.value || online.execution.directoryDraftConflict) throw Error("directory-target-changed");
+        if (change.kind==="move" && (online.execution.dirty || Object.entries(online.sessions[context.scope.workspaceId]?.buffers??{}).some(([path,b])=>path.startsWith(context.scope.projectId+"/") && hasOnlineEditorDrafts(b)) || onlineDirectory.tabHasDraft({...context.scope,ownerId:context.ownerId,baseUrl:online.activeBaseUrl??undefined}) || onlineProjectAdapter.hasDrafts({...context.scope,ownerId:context.ownerId,baseUrl:online.activeBaseUrl??undefined}))) throw Error("directory-draft");
+        if (change.kind==="move") {
+          const sources=SyncSourceSchema.array().parse(await apicc.synchronization({scope:JSON.parse(JSON.stringify({kind:"online",context})),operation:"sources"}));
+          if(sources.some(s=>(change.parents??[change.parent]).some(p=>s.moduleId===p.split("/")[0])))throw Error("directory-sync-bound");
+          if(key!==onlineDirectory.key.value || revision!==online.execution.view?.assets.version || !onlineDirectory.writable.value)throw Error("directory-target-changed");
+        }
+        if(target) {
+          const destination=online.executionContext(target);
+          if(change.kind!=="copy"||!view||!destination||!online.canWriteDirectory(destination)||target===context.scope.projectId)throw Error("directory-target-changed");
+          const source=DirectoryViewSchema.parse(await apicc.onlineExecution({operation:"assets",context}));
+          if (!source.project || source.problems.length || key!==onlineDirectory.key.value ||
+              revision!==online.execution.view?.assets.version || !online.canWriteDirectory(destination)) {
+            throw Error("directory-target-changed");
+          }
+          const latest=requireCopySource(project.id,revision,{project:source.project,revision:source.assets.version});
+          const candidate=JSON.parse(JSON.stringify(view.project));
+          const result=applyDirectoryChange(candidate,JSON.parse(JSON.stringify(change)),latest);
+          DirectoryViewSchema.parse(await apicc.onlineExecution({operation:"saveProject",context:destination,project:candidate,expectedVersion:view.revision,directoryOnly:true}));
+          return result;
+        }
+        const candidate=JSON.parse(JSON.stringify(project));
+        const result=applyDirectoryChange(candidate,JSON.parse(JSON.stringify(change)));
+        await online.execution.saveProject(candidate,"directory");
+        if (key===onlineDirectory.key.value) {
+          online.refreshAppliedProjectTree(change.kind === "move" ? change : undefined);
+          const entry=directoryEntries(onlineDirectoryRoot.value,project.id).find(e=>e.id===result.ids[0]&&e.parent===result.parent);
+          if (entry && change.kind!=="order") {
+            showOnlineDirectoryPath(entry.node.id);
+            if (entry.type==="api") await onSelect(entry.node);
+          }
+        }
+        return result;
+      },
+    };
+  }
+  const locator=activeProjectLocator.value;
+  if (!locator || onlineMode.value || !workspace.tree || !workspace.findProject(locator)) return;
+  const root=workspace.root,scope=localProjectToolsKey.value;
+  const checkCopySource = (node:TreeNodeDTO | undefined) => {
+    if(node?.source!=="local"||node.kind!=="api")throw Error("directory-target-changed");
+    const key=apiSessionKey(root,node.locator);
+    const session=editor.sessions[key];
+    if(!session)throw Error("directory-target-changed");
+    if (debug.hasUnresolvedRestoreInput(key,session.generation) || cases.hasUnresolvedRestoreInput(key,session.generation)) {
+      throw Error("directory-incomplete");
+    }
+  };
+  const projects=workspace.tree.children.flatMap(group=>group.kind==="group" ? group.children.flatMap(item=>
+    item.kind==="project" && !sameProjectLocator(item.locator,locator) ? [{
+      id:projectSessionKey(root,item.locator),label:group.label+" / "+item.label,locator:item.locator,
+      locations:directoryEntries(item,item.id).filter(row=>row.type!=="api").map(row=>({value:row.path,label:row.title})),
+    }]:[]) : []);
+  return {
+    id:locator.projectId, scope, revision:workspace.revision, projects,
+    async inspect(id) {
+      const where=id?projects.find(p=>p.id===id)?.locator:locator;
+      if(!where)throw Error("directory-target-changed");
+      return apicc.directoryInspect({root,locator:JSON.parse(JSON.stringify(where))});
+    },
+    async seed(entry,name,draft,withCases,path){
+      const parent=directoryEntries(workspace.findProject(locator),locator.projectId).find(e=>e.path===path)?.node;
+      if(entry.node.source!=="local"||entry.node.kind!=="api"||parent?.source!=="local"||(parent.kind!=="collection"&&parent.kind!=="folder"))throw Error("directory-target-changed");
+      if(draft)checkCopySource(entry.node);
+      const asset=draft??(await apicc.apiGet(JSON.parse(JSON.stringify(entry.node.locator)))).api;
+      if(asset.contract.id!==entry.id||localProjectToolsKey.value!==scope||workspace.readOnly||this.revision!==workspace.revision)throw Error("directory-target-changed");
+      const copy=duplicateAsset(asset,true);
+      copy.contract.metadata.name=name;
+      openFreeRequestTab(JSON.parse(JSON.stringify(parent.locator)),copy,entry.id,withCases);
+    },
+    draft(node) {
+      if (node.source!=="local"||node.kind!=="api")return;
+      const buf=editor.sessions[apiSessionKey(root,node.locator)];
+      return buf && JSON.stringify(buf.api)!==buf.snapshot?buf.api:undefined;
+    },
+    async apply(change,revision,project) {
+      if (scope!==localProjectToolsKey.value || root!==workspace.root || workspace.readOnly || revision!==workspace.revision) throw Error("directory-target-changed");
+      const destination=project?projects.find(item=>item.id===project)?.locator:locator;
+      if(!destination)throw Error("directory-target-changed");
+      if (change.kind==="move" && activeLocalProjectTab.value && tabs.projectHasDrafts(activeLocalProjectTab.value.tabId))throw Error("directory-draft");
+      if (change.kind==="copy" && change.draft) {
+        const entry = directoryEntries(workspace.findProject(locator),locator.projectId)
+          .find(e=>e.type==="api"&&e.id===change.ids[0]&&e.parent===change.parent);
+        checkCopySource(entry?.node);
+      }
+      const result=await apicc.directoryApply(JSON.parse(JSON.stringify({
+        locator:destination,root,revision,change,...(project?{source:locator}:{}),
+      })));
+      if(workspace.root!==root)return result;
+      await refreshLocalProject();
+      if(change.kind==="move"&&root===workspace.root) {
+        const rows=directoryEntries(workspace.findProject(locator),locator.projectId);
+        for(const tab of Object.values(requestTabs.tabs)){
+          if(tab.root!==root||tab.source.kind!=="asset"||!sameProjectLocator(tab.project,locator))continue;
+          const old=tab.source.locator;
+          const found=rows.find(e=>e.type==="api"&&e.id===old.apiId)?.node;
+          if(found?.source!=="local"||found.kind!=="api"||apiSessionKey(root,old)===apiSessionKey(root,found.locator))continue;
+          const oldKey=apiSessionKey(root,old);
+          const session=editor.sessions[oldKey];
+          const next=JSON.parse(JSON.stringify(found.locator));
+          if (!debug.relocateRequestTab(tab, next)) continue;
+          if(session){
+            const nextKey=apiSessionKey(root,next);
+            session.locator=next;
+            editor.sessions[nextKey]=session;
+            delete editor.sessions[oldKey];
+            if(editor.activeKey===oldKey)editor.activeKey=nextKey;
+          }
+        }
+      }
+      if (!project && scope===localProjectToolsKey.value && change.kind!=="order") {
+        const entry=directoryEntries(workspace.findProject(locator),locator.projectId).find(e=>e.id===result.ids[0]&&e.parent===result.parent);
+        if(entry?.node.source==="local" && entry.node.kind==="api") {
+          await onSelect(entry.node);
+          sideTree.value?.reveal(entry.node.locator);
+        }
+      }
+      return result;
+    },
+  };
+});
+provide("copyDirectory",directoryTools);
+const onlineDirectoryTargets = computed(() => onlineSaveTargets(online.execution.confirmedProject(), t("projectDirectory.defaultCollectionName"),
   name => t("projectDirectory.defaultTarget", { name })));
 const onlineSavedApiPath = computed(() => onlineApiTitlePath(onlineDirectoryRoot.value, online.editorPath));
 async function activateOnlineRequest(path: string) {
+  position.value.containerPath = "";
   const scope = onlineDirectory.key.value;
   onlineDirectory.hideDraft();
   await online.selectNode('api', path);
@@ -968,14 +1147,15 @@ function closeOnlineRequestDraft(id: string, scope: string) {
 }
 let onlineDirectoryOrigin: HTMLElement | null = null;
 let onlineDirectoryOriginScope = '';
-function startOnlineDirectoryAction(action: string, node: OnlineTreeNodeDTO) {
+function startOnlineDirectoryAction(action: string, node: OnlineTreeNodeDTO, copy?:ApiAsset,copySourceId?:string,includeCopiedCases=false) {
   const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const previous = onlineDirectory.draft.value;
-  onlineDirectory.start(action, node);
+  onlineDirectory.start(action, node,copy,copySourceId,includeCopiedCases);
   if (!onlineDirectory.dialog.value && (!onlineDirectory.draft.value || onlineDirectory.draft.value === previous)) return;
   onlineDirectoryOrigin = origin;
   onlineDirectoryOriginScope = onlineDirectory.key.value;
   if (action === 'api') {
+    position.value.containerPath = "";
     if (directoryOverlay.value) directoryOpen.value = false;
     void nextTick(() => {
       if (onlineDirectoryOriginScope !== onlineDirectory.key.value) return;
@@ -1363,6 +1543,7 @@ async function onAiSuggest(trigger: HTMLElement) {
  * 不再静默覆盖未保存编辑。其余节点仅记录选中态。
  */
 async function onSelect(node: TreeNodeDTO | NodeCreatedDTO) {
+  if (node.kind === "api") position.value.containerPath = "";
   if (node.source === "online") {
     if (node.kind === "file") return;
     if (node.kind === "project") openProjectTabFor(node);
@@ -1717,7 +1898,7 @@ const synchronization = createSynchronizationStore(apicc, async () => {
   if (syncScope.value?.kind === 'online') { await online.execution.load(); if (online.execution.error) throw Error(online.execution.error); }
   else await refreshLocalProject();
 });
-const syncModules = computed(() => syncScope.value?.kind === 'online' ? (online.execution.project?.collections ?? []).map(collection => ({ id: collection.id, name: collection.name })) : syncScope.value?.kind === 'local' ? (workspace.findProject(syncScope.value.locator)?.children ?? []).flatMap(node => node.kind === 'collection' ? [{ id: node.locator.collectionId, name: node.label }] : []) : []);
+const syncModules = computed(() => syncScope.value?.kind === 'online' ? (online.execution.project ? displayCollections(online.execution.project) : []).map(collection => ({ id: collection.id, name: collection.name })) : syncScope.value?.kind === 'local' ? (workspace.findProject(syncScope.value.locator)?.children ?? []).flatMap(node => node.kind === 'collection' ? [{ id: node.locator.collectionId, name: node.label }] : []) : []);
 const syncScopeKey = computed(() => JSON.stringify(syncScope.value));
 const projectOnlineTarget = computed(() => {
   const tab = activeOnlineProjectTab.value;
@@ -1802,6 +1983,12 @@ watch(() => JSON.stringify([projectTransitionPending.value, workspace.hasPending
   if (isHome.value || projectTransitionPending.value || workspace.hasPendingDiskRefresh() || reviewingMissingEnvironmentProject.value
     || (!context && !!testing.diskConflict)) return;
   void testing.activate(context?.root ?? '', !onlineMode.value ? context?.locator ?? null : null, workspace.readOnly, true).catch(reportError);
+});
+watch(() => workspace.tree, () => {
+  const context = selectedProjectContext.value;
+  if (!onlineMode.value && context && testing.current && testing.view?.context.root === context.root
+    && testing.view.context.project.projectId === context.locator.projectId && !workspace.hasPendingDiskRefresh())
+    void testing.refreshCases().catch(reportError);
 });
 async function onTestPane(pane: TestingPane | "stress") {
   const owner = position.value;
@@ -1999,6 +2186,7 @@ async function saveFreeRequestAsApi(
       : { ...targetParent },
     name,
     request: submitted,
+    ...(free.copy ? {copy:JSON.parse(JSON.stringify(free.includeCopiedCases?free.copy:detachedCopy(free.copy))),copySourceId:free.copySourceId} : {}),
     sourceProjectRevision: free.sourceProjectRevision,
     fields: submittedFields,
   });
@@ -2811,6 +2999,7 @@ function runPaletteCommand(id: string) {
   }
   if (id.startsWith("tab:")) { void tabs.activateTab(id.slice("tab:".length)).catch(reportError); return; }
   if (id.startsWith("api:")) {
+    position.value.containerPath = "";
     const api = paletteApis.value.find((entry) => entry.key === id.slice("api:".length));
     if (!api) return;
     if ("path" in api) {
@@ -2882,6 +3071,98 @@ const currentCases = computed(() => onlineMode.value ? onlineProjectAdapter.case
 const navContext = computed(() => onlineMode.value ? online.execution.project && online.execution.context
   ? { root: onlineProjectAdapter.editorRoot(), project: onlineProjectAdapter.locator() } : null
   : selectedProjectLocator.value ? { root: workspace.root, project: selectedProjectLocator.value } : null);
+const settings = useContainerSettings(containerTabs, position, computed(() => {
+  const ctx = navContext.value;
+  const page = position.value;
+  const owner = positions.get(tabs.activeTabId ?? "")?.owner;
+  if (!ctx || !owner || isHome.value || onlineProjectAccessLost.value || projectTransitionPending.value) return null;
+  const remote = onlineMode.value;
+  const { root, project: locator } = ctx;
+  const store = remote ? onlineProjectAdapter.envs : envs;
+  const environmentDraft = () => environmentDraftsFor(store).get(projectSessionKey(root, locator));
+  const current = () => position.value === page && !isHome.value && !projectTransitionPending.value;
+  return {
+    owner, revision: remote ? online.execution.view?.assets.version ?? "" : workspace.revision,
+    writable: remote ? onlineDirectory.writable.value && !onlineDirectory.structurePending.value && !online.execution.directoryDraftConflict
+      : !workspace.readOnly && !workspace.hasPendingDiskRefresh(),
+    environmentId: footerEnvironment.value?.value ?? undefined,
+    async read() {
+      if (!current()) throw Error("container-conflict");
+      if (!remote) return apicc.directoryInspect(copySettings({ root, locator }));
+      const project = online.execution.confirmedProject();
+      if (!project || !online.execution.view || project.id !== locator.projectId || onlineDirectory.key.value !== JSON.stringify(online.execution.context)) throw Error("container-conflict");
+      return { project, revision: online.execution.view.assets.version };
+    },
+    async write(path, value, snapshot) {
+      if (!current()) throw Error("container-conflict");
+      const draft = environmentDraft();
+      const sentCells = new Map<string, string | undefined>();
+      if (value.baseUrls) {
+        for (const env of snapshot.project.environments) {
+          if (env.baseUrls[path] === value.baseUrls[env.id]) continue;
+          const open = draft?.environments.get(env.id);
+          if (open && (open.feedback.pending || open.feedback.conflict || open.baseUrls[path] !== open.confirmedBaseUrls[path])) throw Error("container-env-draft");
+          sentCells.set(env.id, open ? open.baseUrls[path] : env.baseUrls[path]);
+        }
+      }
+      if (remote) {
+        if (!onlineDirectory.writable.value || online.execution.view?.assets.version !== snapshot.revision || online.execution.hasProjectUpdates) throw Error("container-conflict");
+        const candidate = copySettings(snapshot.project);
+        applyContainerValue(candidate, path, value);
+        await online.execution.saveProject(candidate, "directory");
+        const receipt = online.execution.view?.assets.version;
+        if (!current() || !receipt || BigInt(receipt) < BigInt(snapshot.revision) ||
+            (receipt === snapshot.revision && !sameProjectSaveValue(candidate, snapshot.project))) throw Error("version_conflict");
+        if (current()) online.refreshAppliedProjectTree();
+      } else {
+        await apicc.containerSettingsSave(copySettings({ root, locator, path, value, revision: snapshot.revision }));
+        if (workspace.root === root) await refreshLocalProject();
+      }
+      // The environment editor may have opened or changed while the write was in flight.
+      if (value.baseUrls) {
+        const latest = environmentDraft();
+        for (const [id, sent] of sentCells) {
+          const open = latest?.environments.get(id);
+          if (!open || open.feedback.conflict) continue;
+          const url = value.baseUrls[id];
+          const applyCell = (cells: Record<string, string>) => {
+            if (url === undefined) delete cells[path];
+            else cells[path] = url;
+          };
+          if (!open.feedback.pending) applyCell(open.confirmedBaseUrls);
+          if (open.baseUrls[path] !== sent && open.baseUrls[path] !== url) {
+            open.conflictFields = { variables: false, baseUrls: true };
+            open.feedback.conflict = {
+              reason: "changed", name: open.name, moduleUrlName: value.name,
+              restore: () => {
+                applyCell(open.confirmedBaseUrls);
+                applyCell(open.baseUrls);
+                open.conflictFields = undefined;
+                open.feedback.conflict = undefined;
+              },
+            };
+          } else if (!open.feedback.pending) {
+            applyCell(open.baseUrls);
+          }
+        }
+      }
+    },
+    environment(id) {
+      if (!current()) return;
+      page.environmentPane = id;
+      const draft = environmentDraft();
+      if (draft) draft.pane = id;
+      view.value = "envs";
+    },
+  };
+}), () => reportError(t("workbenchPosition.unavailable")));
+function openContainerSettings(node: TreeNodeDTO) {
+  const root = onlineMode.value ? onlineDirectoryRoot.value : selectedProjectLocator.value && workspace.findProject(selectedProjectLocator.value);
+  const target = directoryEntries(root, navContext.value?.project.projectId ?? "").find(entry => entry.key === node.key);
+  if (!target || target.type === "api") return reportError(t("workbenchPosition.unavailable"));
+  if (directoryOverlay.value) directoryOpen.value = false;
+  settings.visit(target.path);
+}
 function casePlace(locator: ApiLocator, item?: { caseId: string; scope: string }): Place {
   const ctx = navContext.value!;
   const api = currentEditor.value.sessions[apiSessionKey(ctx.root,locator)]?.api;
@@ -2907,6 +3188,7 @@ const currentPlace = computed<Place | null>(() => {
         node: design.selectedNode, edge: design.selectedEdge, viewport: { ...design.viewport }, report, jumped:p.reportJump };
     }
     case "api": {
+      if (settings.active.value) return settings.place(settings.active.value);
       const draft=onlineHere && onlineDirectory.showingDraft.value && onlineDirectory.draft.value;
       if (draft) return {view,pane:"draft",id:draft.id,title:draft.name||t("nav.request"),apiSubView:p.apiSubView,section:p.requestSection};
       const tab = requestTabs.tabs[p.apiRequestId];
@@ -3042,6 +3324,7 @@ async function restorePlace(target: Place, valid: () => boolean) {
     p.workflowReport = target.report ?? "";
     view.value = dest;
   } else if (dest === "api") {
+    if (pane === "container") return !!id && await settings.open(id, target.settingsSection, undefined, valid);
     if (target.debugReading && !onlineMode.value) {
       const reading=target.debugReading;
       await debugHistory.openRecord(reading.id,valid);
@@ -3052,10 +3335,13 @@ async function restorePlace(target: Place, valid: () => boolean) {
     if (onlineMode.value && pane==="draft") {
       if (!id || !onlineDirectory.activateDraft(id)) return false;
     } else if (onlineMode.value && id) {
-      const node = findOnlineDirectoryNode(onlineDirectoryRoot.value, n => n.kind === "api" && n.id === id);
-      if (!node || node.kind !== "api") return false;
+      const token = id.match(/\/apis\/([^/]+)\/api\.yaml$/)?.[1];
+      const candidates = directoryEntries(onlineDirectoryRoot.value, ctx.project.projectId).filter(e=>e.type==="api" && e.id===token);
+      const node = findOnlineDirectoryNode(onlineDirectoryRoot.value, n => n.kind === "api" && n.id === id) ??
+        (candidates.length===1 ? candidates[0]?.node : undefined);
+      if (node?.source !== "online" || node.kind !== "api") return false;
       await onSelect(node);
-      if (!valid() || position.value.apiPath !== id) return false;
+      if (!valid() || position.value.apiPath !== node.id) return false;
     } else if (id) {
       const tab = requestTabs.tabs[id];
       if (!tab || ctx.root !== tab.root || !sameProjectLocator(ctx.project,tab.project)) return false;
@@ -3064,9 +3350,19 @@ async function restorePlace(target: Place, valid: () => boolean) {
       p.apiRequestId = id;
     }
     view.value = dest;
+    p.containerPath = "";
     p.apiSubView = target.apiSubView ?? "debug";
     p.requestSection = target.section ?? "params";
   } else if (dest === "test") {
+    const previous=target.locator;
+    if(previous && sameProjectLocator(ctx.project,previous)){
+      const tree=onlineMode.value ? onlineDirectoryRoot.value : workspace.findProject(ctx.project);
+      const candidates=directoryEntries(tree,ctx.project.projectId).filter(e=>e.type==="api" && e.id===previous.apiId);
+      if(candidates.length===1){
+        const [collectionId,...folderIds]=candidates[0]!.parent.split("/");
+        if(collectionId)target={...target,locator:{...previous,collectionId,folderIds}};
+      }
+    }
     if (target.locator && !target.item) {
       if (!sameProjectLocator(ctx.project,target.locator)) return false;
       if (onlineMode.value) {
@@ -3229,6 +3525,10 @@ const unsaved = computed<DraftLink[]>(() => {
   const design = currentDesign.value;
   const status = (saving: boolean, conflict: unknown, failure?: unknown) =>
     saving ? t("nav.saving") : conflict ? t("nav.conflict") : failure ? t("nav.failure") : undefined;
+  for (const tab of settings.list.value) if (settingsDirty(tab)) result.push({
+    key: "container:" + tab.path, place: settings.place(tab), status: status(tab.saving, tab.conflict, tab.error) || t("tabs.draft"),
+    blocked: tab.saving, discard: () => settings.close(tab, true),
+  });
   if (design.dirty && design.workflow && design.locator && design.root === root && sameProjectLocator(project,design.locator)) {
     const id = design.locator.workflowId;
     result.push({ key:"wf:"+id, place:{ view:"wf", title:design.workflow.name, id, node: design.selectedNode, viewport:design.viewport },
@@ -3371,6 +3671,7 @@ async function reviewItem(tabId:string,item?:DraftLink,save=false) {
     const live = unsaved.value.find(row=>row.key===item.key);
     if (!save || tabs.activeTabId!==tabId || !live || live.blocked || !currentPlace.value || placeKey(item.place)!==placeKey(currentPlace.value)) return;
     if (item.place.view==="wf") await currentDesign.value.save();
+    else if (item.place.pane === "container" && settings.active.value) await settings.save(settings.active.value);
     else if (item.place.pane==="datasets" || item.place.pane==="suites") await currentTesting.value.save();
   } catch(error) { reportError(error); }
 }
@@ -3486,6 +3787,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
                只读装饰、空态文案覆写 -->
           <SideTree
             ref="sideTree"
+            :tools="directoryTools"
             class="side-col"
             :api="apicc"
             :workspace="workspace"
@@ -3509,6 +3811,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             :readonly="onlineMode"
             :empty-text="onlineMode ? t(online.execution.busy ? 'onlineExecution.loading' : 'online.treeEmpty') : undefined"
             @select="onSelect"
+            @container-settings="openContainerSettings"
             @import-interfaces="openDirectoryImport"
             @new-interface="openFreeRequestTab"
             @project-renamed="onDirectoryProjectRenamed"
@@ -3542,7 +3845,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
           <OnlineRequestTabs v-if="!isHome && onlineMode && view === 'api' && onlineProjectContextAvailable" ref="onlineRequestTabs"
             :online="online" :draft="onlineDirectory.draft.value" :showing-draft="onlineDirectory.showingDraft.value" :writable="onlineDirectory.writable.value"
             :drafts="onlineDirectory.draftsForScope.value" :draft-scope="onlineDirectory.key.value"
-            @select="path => activateOnlineRequest(path).catch(reportError)" @show-draft="(id, scope) => onlineDirectory.activateDraft(id, scope)"
+            @select="path => activateOnlineRequest(path).catch(reportError)" @show-draft="(id, scope) => { if (onlineDirectory.activateDraft(id, scope)) position.containerPath = '' }"
             @close-draft="closeOnlineRequestDraft" @empty="clearOnlineRequests" @new-request="onlineDirectoryRoot && startOnlineDirectoryAction('api', onlineDirectoryRoot)" />
         <div class="right-col" data-testid="main-split">
           <div v-if="(!onlineMode || isHome) && workspace.hasPendingDiskRefresh()" class="disk-refresh-notice" role="status">{{ t("diskRefresh.reading", { name: workspace.name }) }}</div>
@@ -3592,6 +3895,8 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             <p>{{ t(online.execution.projectReadIssue === 'online-project-identity-changed' ? 'onlineProjectUpdate.identityChanged' : 'onlineProjectUpdate.accessLost') }}</p>
             <a-button data-testid="return-to-project-list" @click="returnToProjectList">{{ t("workbenchPosition.projectList") }}</a-button>
           </div>
+          <ContainerSettingsPanel v-else-if="view === 'api' && settings.active.value" :key="settings.active.value.path"
+            :tab="settings.active.value" class="panel-view" />
           <OnlineProjectAssets ref="onlineAssetsView" v-else-if="onlineMode && onlineProjectContextAvailable && online.execution.context" class="panel-view" :ai="ai" :online="online" :adapter="onlineProjectAdapter" :local-projects="onlinePublishProjects"
             :view="view" :api-activating="onlineRequestActivating" :materials-open="onlineMaterialsOpen" :assets-open="onlineAssetsOpen" :open-project="openRelatedOnlineProject"
             @close-materials="onlineMaterialsOpen = false" @close-assets="onlineAssetsOpen = false" @update:view="view = $event"
@@ -3892,6 +4197,11 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
     <!-- AI 配置对话框与建议抽屉（M6-C 任务 1）：接口头部入口按钮置显隐/拉取 -->
     <AiConfigDialog :ai="ai" :for-suggestion="aiSettingsForSuggestion" />
     <AiSuggestionsDrawer @evidence="rememberAnalysis" :ai="ai" :open-case-settings="openSuggestionSettings" />
+    <ConfirmDialog v-if="settings.pendingClose.value" open danger
+      :title="t('common.close') + ' · ' + settings.title(settings.pendingClose.value.tab)"
+      :confirm-text="t('common.discardClose')" @cancel="settings.finishClose(false)" @confirm="settings.finishClose(true)">
+      {{ t('nav.discard', { name: settings.title(settings.pendingClose.value.tab) }) }}
+    </ConfirmDialog>
     <ConfirmDialog :open="!!closeReview" :title="t('nav.unsaved')" :busy="reviewBusy"
       :busy-message="t('nav.saving')" :danger="!!closeReview?.tabId" @cancel="closeReview=undefined" @confirm="finishReview"
       :confirm-text="closeReview?.tabId ? t('common.discardClose') : (currentLocale()==='zh-CN'?'继续退出':'Continue quitting')">
@@ -3902,7 +4212,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             <div v-for="row in unsaved" :key="row.key">
               <button @click="reviewItem(tab.tabId,row)">{{row.place.title}}</button>
               <span v-if="row.status">{{row.status}}</span>
-              <button v-if="row.place.view==='wf'||row.place.pane==='datasets'||row.place.pane==='suites'" :disabled="row.blocked" @click="reviewItem(tab.tabId,row,true)">{{t('common.save')}}</button>
+              <button v-if="row.place.view==='wf'||row.place.pane==='datasets'||row.place.pane==='suites'||row.place.pane==='container'" :disabled="row.blocked || (row.place.pane==='container' && !settings.writable.value)" @click="reviewItem(tab.tabId,row,true)">{{t('common.save')}}</button>
               <button v-if="row.discard" :disabled="row.blocked" @click="confirmReviewDiscard(row)">{{t('common.discardChanges')}}</button>
             </div>
           </template>

@@ -14,6 +14,7 @@
 //    传送门渲染到 body，菜单项用 langOption（data-locale）查询。
 import { describe, expect, it, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createStressRunInvoker } from "../../src/shared/types.js";
+import { readContainerValue } from "../../src/shared/containerSettings.js";
 import { stressV2Report } from "../helpers/stressV2.js";
 import { Button as AButton } from "ant-design-vue";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper, type VueWrapper } from "@vue/test-utils";
@@ -29,6 +30,7 @@ import WfDesigner from "../../src/renderer/src/components/WfDesigner.vue";
 import CasePanel from "../../src/renderer/src/components/CasePanel.vue";
 import EnvPanel from "../../src/renderer/src/components/EnvPanel.vue";
 import RequestEditor from "../../src/renderer/src/components/RequestEditor.vue";
+import EffectiveSettings from "../../src/renderer/src/components/EffectiveSettings.vue";
 import OAuthManager from "../../src/renderer/src/components/OAuthManager.vue";
 import SideTree from "../../src/renderer/src/components/SideTree.vue";
 import ImportWizard from "../../src/renderer/src/components/ImportWizard.vue";
@@ -160,7 +162,7 @@ async function mountApp(attachTo?: HTMLElement, stubs?: Record<string, boolean>)
 }
 
 /** Real contract-file inventory so App activation and the empty-state picker share the actual online editor path. */
-async function mountOnlineRequestApp(withStress = false) {
+async function mountOnlineRequestApp(withStress = false, parameterId?: string) {
   const names = ['onlineLogin', 'onlineWorkspaceList', 'onlineWorkspaceOpen', 'onlineWorkspaceActivate', 'onlineTreeView', 'onlineExecution'] as const;
   const originals = new Map(names.map(name => [name, failingApi[name]]));
   const rememberedDirectory = localStorage.getItem('apicc.onlineDirectory');
@@ -176,6 +178,10 @@ async function mountOnlineRequestApp(withStress = false) {
   second.contract.metadata.name = 'Second request';
   collection.apis = [first, second]; collection.folders = [];
   project.models = []; project.components = []; project.workflows = [];
+  if (parameterId) project.components.push({
+    formatVersion:1, id:parameterId, kind:"parameter", name:"Imported tag", description:"",
+    definition:{ location:"query", name:"tag", schema:{ kind:"scalar", type:"string" }, required:true, description:"" },
+  });
   if (withStress) {
     const workflowId = '00000000-0000-4000-8000-000000000091';
     project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: workflowId, name:'Scenario',status:'enabled',nodes:[{id:'noop',kind:'noop'}],edges:[] }];
@@ -2011,6 +2017,525 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     } finally {
       save.mockRestore();
     }
+  });
+
+  async function restoreSettingsAfterTest(wrapper: VueWrapper) {
+    const tree = wrapper.getComponent(SideTree);
+    const locator = tree.props("activeProjectLocator")!;
+    const root = tree.props("workspace").root;
+    const { project } = await failingApi.directoryInspect({ root, locator });
+    const path = project.collections[0]!.id;
+    const before = readContainerValue(project, path);
+    return async () => {
+      const { revision } = await failingApi.directoryInspect({ root, locator });
+      await failingApi.containerSettingsSave({ root, locator, path, revision, value: before });
+      expect(readContainerValue((await failingApi.directoryInspect({ root, locator })).project, path)).toEqual(before);
+    };
+  }
+
+  it("opens module settings once, protects duplicate variables and persists valid drafts", async () => {
+    const wrapper = await mountApp(document.body);
+    await openLocalDir(wrapper);
+    const restore = await restoreSettingsAfterTest(wrapper);
+    try {
+      async function openSettings() {
+        await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
+        expect(expectBody("container-manage").text()).toBe("模块设置");
+        await expectBody("container-manage").trigger("click");
+        await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
+      }
+      await openSettings();
+      expect(wrapper.findAll('[data-container-section]')).toHaveLength(8);
+      await wrapper.get('[data-testid="container-description"]').setValue("保留草稿");
+      await openSettings();
+      expect(wrapper.findAll('[data-testid="container-tab"]')).toHaveLength(1);
+      expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("保留草稿");
+      await wrapper.get('[data-container-section="variables"]').trigger("click");
+      for (const key of ["region", " region "]) {
+        await wrapper.get('[data-testid="container-var-add"]').trigger("click");
+        await wrapper.findAll('[data-testid="container-var-key"]').at(-1)!.setValue(key);
+      }
+      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      expect(wrapper.get('[data-testid="container-error"]').text()).toContain("重复");
+      expect(document.activeElement?.getAttribute("data-testid")).toBe("container-var-key");
+      await wrapper.findAll('[data-testid="container-var-key"]').at(-1)!.setValue("zone");
+      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-saved"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="container-close"]').trigger("click");
+      await openSettings();
+      expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("保留草稿");
+    } finally { wrapper.unmount(); await restore(); }
+  });
+
+  it("settings preview follows the source and comes back to the same request draft", async () => {
+    const wrapper = await mountApp(document.body);
+    await openLocalDir(wrapper);
+    const restore = await restoreSettingsAfterTest(wrapper);
+    try {
+      await clickApiAndWait(wrapper);
+      const editor = wrapper.getComponent(RequestEditor).props("editor");
+      editor.sessions[editor.activeKey!]!.api.contract.request.query.push({
+        id: "api-only", name: "localOnly", kind: "inline", schema: { kind: "scalar", type: "string" },
+        enabled: true, required: false, description: "", value: "keep",
+      });
+      await wrapper.get('[data-testid="editor-path"]').setValue("/changed");
+      await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("container-manage").trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
+      await wrapper.get('[data-container-section="parameters"]').trigger("click");
+      await wrapper.get('[data-testid="container-headers-add"]').trigger("click");
+      await wrapper.findAll('[data-testid="container-headers-key"]').at(-1)!.setValue("X-Client");
+      await wrapper.findAll('[data-testid="container-headers-value"]').at(-1)!.setValue("orders");
+      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-saved"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="container-close"]').trigger("click");
+      await wrapper.get('[data-testid="tab-effective"]').trigger("click");
+      const row = () => wrapper.findAll('[data-testid="effective-row"]').find(entry => entry.text().includes("X-Client"))!;
+      await vi.waitFor(() => expect(row()?.text()).toContain("orders"));
+      const localOnly = wrapper.findAll('[data-testid="effective-row"]').find(entry => entry.text().includes("localOnly"))!;
+      expect(localOnly.get(".value").text()).toBe("keep");
+      expect(localOnly.find('[data-testid="effective-restore"]').exists()).toBe(false);
+      const request = editor.sessions[editor.activeKey!]!.api.contract.request;
+      const imported = { kind:"inline" as const, id:crypto.randomUUID(), name:"x-client", value:"3",
+        schema:{ kind:"scalar" as const, type:"integer" as const, examples:[3] }, required:true, enabled:true, description:"Imported" };
+      request.headers.push(imported);
+      await flushPromises();
+      const contract = () => wrapper.findAll('[data-testid="effective-row"]').find(entry => entry.text().includes("x-client"))!;
+      expect(contract().text()).toContain("契约参数");
+      expect(contract().find('[data-testid="effective-restore"]').exists()).toBe(false);
+      expect(request.headers.at(-1)).toEqual(imported);
+      request.headers.pop();
+      await flushPromises();
+      await row().get('[data-testid="effective-disable"]').trigger("click");
+      expect(row().text()).toContain("已禁用");
+      expect(request.headers.at(-1)).toMatchObject({ inheritedOverride: true, name:"X-Client" });
+      const custom = request.headers.at(-1)!;
+      if (custom.kind !== "inline") throw Error("expected inline parameter");
+      custom.schema = { kind:"scalar", type:"string", examples:["custom"] };
+      await flushPromises();
+      expect(row().find('[data-testid="effective-restore"]').exists()).toBe(false);
+      custom.schema = { kind:"scalar", type:"string" };
+      await flushPromises();
+      await row().get('[data-testid="effective-restore"]').trigger("click");
+      expect(row().text()).toContain("orders");
+      await row().get('[data-testid="effective-source"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-headers-value"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="nav-back"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="editor-path"]').exists()).toBe(true));
+      await vi.waitFor(() => expect(row()?.text()).toContain("orders"));
+      expect((wrapper.get('[data-testid="editor-path"]').element as HTMLInputElement).value).toBe("/changed");
+    } finally { wrapper.unmount(); await restore(); }
+  });
+
+  it("keeps two nested settings drafts apart and saves only the chosen folder and script order", async () => {
+    const wrapper = await mountApp(document.body);
+    await openLocalDir(wrapper);
+    const tree = wrapper.getComponent(SideTree);
+    const workspace = tree.props("workspace");
+    const locator = tree.props("activeProjectLocator")!;
+    const root = workspace.root;
+    const before = await failingApi.directoryInspect({ root, locator });
+    const collectionId = before.project.collections[0]!.id;
+    const parent = await realNodeCreate({ kind: "folder", parent: { ...locator, collectionId }, name: "same" });
+    if (parent.kind !== "folder") throw Error("Expected parent");
+    try {
+      const child = await realNodeCreate({ kind: "folder", parent: parent.locator, name: "same" });
+      if (child.kind !== "folder") throw Error("Expected child");
+      await workspace.refresh();
+      await expandAllCollapsedTreeContainers(wrapper);
+      async function openFolder(id: string) {
+        const node = wrapper.findAll('[data-testid="tree-container-row"]').find(row => row.get(".row-title").attributes("data-node-id") === id)!;
+        await node.get('[data-testid="tree-more"]').trigger("click");
+        expect(expectBody("container-manage").text()).toBe("文件夹设置");
+        await expectBody("container-manage").trigger("click");
+        await flushPromises();
+        expect(wrapper.findAll('[data-container-section]')).toHaveLength(6);
+        expect(wrapper.find('[data-container-section="variables"]').exists()).toBe(false);
+        expect(wrapper.find('[data-container-section="urls"]').exists()).toBe(false);
+      }
+      await openFolder(parent.id);
+      await wrapper.get('[data-testid="container-description"]').setValue("保留父级草稿");
+      await openFolder(child.id);
+      expect(wrapper.findAll('[data-testid="container-tab"]')).toHaveLength(2);
+      await wrapper.get('[data-testid="container-description"]').setValue("子目录描述");
+      await wrapper.get('[data-container-section="pre"]').trigger("click");
+      for (const script of ["first", "second"]) {
+        await wrapper.get('[data-testid="container-pre-add"]').trigger("click");
+        await wrapper.findAll('[data-testid="container-op-content"]').at(-1)!.setValue(script);
+      }
+      await wrapper.get('[aria-label="上移操作 2"]').trigger("click");
+      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-saved"]').exists()).toBe(true));
+      const restored = await failingApi.directoryInspect({ root, locator });
+      const folders = restored.project.collections.find(module => module.id === collectionId)!.folders;
+      const stored = folders.find(node => node.id === parent.id)!;
+      expect(stored.description).toBeUndefined();
+      expect(stored.folders.find(node => node.id === child.id)).toMatchObject({ description: "子目录描述", preOperations: [{ content: "second" }, { content: "first" }] });
+      await wrapper.findAll('[data-testid="container-tab"]')[0]!.trigger("click");
+      await flushPromises();
+      const close = wrapper.findAll('[data-testid="container-close"]')[0]!;
+      (close.element as HTMLButtonElement).focus();
+      await close.trigger("click");
+      expect(expectBody("dialog-confirm").text()).toContain("放弃");
+      await expectBody("dialog-cancel").trigger("click");
+      await flushPromises();
+      expect(document.activeElement).toBe(close.element);
+      expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("保留父级草稿");
+      await close.trigger("click");
+      await expectBody("dialog-confirm").trigger("click");
+      expect(wrapper.findAll('[data-testid="container-tab"]')).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+      await failingApi.nodeDelete({ kind: "folder", locator: parent.locator });
+      expect((await failingApi.directoryInspect({ root, locator })).project).toEqual(before.project);
+    }
+  });
+
+  it("module settings show inherited URLs and refuse to overwrite editable environment cells", async () => {
+    const wrapper = await mountApp(document.body);
+    await openLocalDir(wrapper);
+    const tree = wrapper.getComponent(SideTree);
+    const workspace = tree.props("workspace");
+    const locator = tree.props("activeProjectLocator")!;
+    const root = workspace.root;
+    const before = await failingApi.directoryInspect({ root, locator });
+    const id = before.project.collections[0]!.id;
+    const base = await failingApi.envCreate({ locator, name: "基准", baseUrls: { [id]: "https://parent.invalid" } });
+    const child = await failingApi.envCreate({ locator, name: "子环境", extends: base.name });
+    try {
+      await workspace.refresh();
+      await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("container-manage").trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-container-section="urls"]').trigger("click");
+      const url = () => wrapper.get('[data-environment="' + child.id + '"]');
+      expect(url().attributes("placeholder")).toBe("https://parent.invalid");
+      expect((url().element as HTMLInputElement).value).toBe("");
+      await url().setValue("https://account:example@orders.invalid");
+      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.find('[data-testid="container-error"]').text()).toContain("Base URL");
+      expect(document.activeElement).toBe(url().element);
+      await url().setValue("https://orders.invalid");
+      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-saved"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="rail-envs"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="env-item-' + child.id + '"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="env-item-' + child.id + '"]').trigger("click");
+      const cell = wrapper.get('[data-testid="env-baseurl-input"][data-collection-id="' + id + '"]');
+      expect((cell.element as HTMLInputElement).value).toBe("https://orders.invalid");
+      await cell.setValue("");
+      expect(cell.element.parentElement?.textContent).toContain("继承自 基准");
+      await cell.setValue("https://env-draft.invalid");
+      await wrapper.get('[data-testid="rail-api"]').trigger("click");
+      await flushPromises();
+      await url().setValue("");
+      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-error"]').text()).toContain("环境页"));
+      const saved = await failingApi.directoryInspect({ root, locator });
+      expect(saved.project.environments.find(env => env.id === child.id)!.baseUrls[id]).toBe("https://orders.invalid");
+      await wrapper.get('[data-testid="rail-envs"]').trigger("click");
+      const activeCell = () => wrapper.find('[data-testid="env-baseurl-input"][data-collection-id="' + id + '"]');
+      await vi.waitFor(() => expect(activeCell().exists()).toBe(true));
+      await activeCell().setValue("https://orders.invalid");
+      await wrapper.get('[data-testid="rail-api"]').trigger("click");
+      await flushPromises();
+      await url().setValue("https://saved-module.invalid");
+      const write = failingApi.containerSettingsSave;
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const waiting = vi.spyOn(failingApi, "containerSettingsSave").mockImplementation(async input => {
+        await gate;
+        return write(input);
+      });
+      try {
+        await wrapper.get('[data-testid="container-save"]').trigger("click");
+        await vi.waitFor(() => expect(waiting).toHaveBeenCalledOnce());
+        await wrapper.get('[data-testid="rail-envs"]').trigger("click");
+        await vi.waitFor(() => expect(activeCell().exists()).toBe(true));
+        await activeCell().setValue("https://edited-during-save.invalid");
+        release();
+        await vi.waitFor(() => expect(wrapper.find('[data-testid="env-disk-conflict"]').exists()).toBe(true));
+        expect((activeCell().element as HTMLInputElement).value).toBe("https://edited-during-save.invalid");
+        const persisted = await failingApi.directoryInspect({ root, locator });
+        expect(persisted.project.environments.find(env => env.id === child.id)!.baseUrls[id]).toBe("https://saved-module.invalid");
+        await wrapper.get('[data-testid="env-reload-module-url"]').trigger("click");
+        await expectBody("dialog-cancel").trigger("click");
+        expect((activeCell().element as HTMLInputElement).value).toBe("https://edited-during-save.invalid");
+        await wrapper.get('[data-testid="env-reload-module-url"]').trigger("click");
+        await expectBody("dialog-confirm").trigger("click");
+        await vi.waitFor(() => expect((activeCell().element as HTMLInputElement).value).toBe("https://saved-module.invalid"));
+        expect(wrapper.find('[data-testid="env-disk-conflict"]').exists()).toBe(false);
+      } finally { release(); waiting.mockRestore(); }
+    } finally {
+      wrapper.unmount();
+      for (const env of [child, base]) await failingApi.nodeDelete({ kind: "environment", locator: { ...locator, environmentId: env.id } });
+      expect((await failingApi.directoryInspect({ root, locator })).project).toEqual(before.project);
+    }
+  });
+
+  it("module settings keep drafts during project switches and block an intervening rename", async () => {
+    const wrapper = await mountApp(document.body);
+    await openLocalDir(wrapper);
+    const tree = wrapper.getComponent(SideTree);
+    const workspace = tree.props("workspace") as ReturnType<typeof useWorkspaceStore>;
+    const project = tree.props("activeProjectLocator")!;
+    const other = await realNodeCreate({ kind: "project", parent: { workspaceId: project.workspaceId, groupId: project.groupId }, name: "隔离项目" });
+    if (other.kind !== "project") throw Error("Expected project");
+    const item = workspace.findProject(project)!.children.find(item => item.kind === "collection")!;
+    if (item.kind !== "collection") throw Error("Expected module");
+    try {
+      await workspace.refresh();
+      await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("container-manage").trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-testid="container-description"]').setValue("保留修改");
+      await wrapper.get('[data-testid="topbar-home"]').trigger("click");
+      await wrapper.get('[data-testid="project-card-' + other.id + '"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="project-tab-1"]').attributes("aria-selected")).toBe("true"));
+      expect(wrapper.find('[data-testid="container-tab"]').exists()).toBe(false);
+      await wrapper.get('[data-testid="project-tab-0"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-description"]').exists()).toBe(true));
+      expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("保留修改");
+      await failingApi.nodeRename({ kind: "collection", locator: item.locator }, "外部重命名");
+      await workspace.refresh();
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-error"]').text()).toContain("保留草稿"));
+      expect(wrapper.get('[data-testid="container-save"]').attributes("disabled")).toBeDefined();
+      expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("保留修改");
+    } finally {
+      wrapper.unmount();
+      await failingApi.nodeRename({ kind:"collection", locator:item.locator }, item.label);
+      await failingApi.nodeDelete({ kind: "project", locator: other.locator });
+      expect(projectByLabel(await failingApi.treeGet(),"示例项目").children.some(child => child.label === item.label)).toBe(true);
+    }
+  });
+
+  it("online settings retain concurrent URL edits and allow reloading only the conflicted module", async () => {
+    const { wrapper, online, dispose } = await mountOnlineRequestApp();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    try {
+      const initial = failingApi.onlineExecution;
+      let writes = 0;
+      failingApi.onlineExecution = async input => {
+        if (input.operation !== "saveProject") return initial(input);
+        writes++;
+        const project = ContractProjectSchema.parse(input.project);
+        const files = [...encodeContractProjectFiles(project).files].map(([path, content]) =>
+          ({ path, content, version:"2", hash:"a".repeat(64), size:Buffer.byteLength(content) }));
+        await gate;
+        return { project, problems:[], assets:{ ...online.execution.view!.assets, version:"2", files } };
+      };
+      await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("container-manage").trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-container-section="urls"]').trigger("click");
+      const input = wrapper.get('[data-testid="container-base-url"]');
+      const environment = input.attributes("data-environment")!;
+      await input.setValue("https://saved-module.invalid");
+      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      await vi.waitFor(() => expect(writes).toBe(1));
+      await wrapper.get('[data-testid="rail-envs"]').trigger("click");
+      const envButton = () => wrapper.find('[data-testid="env-item-' + environment + '"]');
+      await vi.waitFor(() => expect(envButton().exists()).toBe(true));
+      await envButton().trigger("click");
+      const cell = () => wrapper.find<HTMLInputElement>('[data-testid="env-baseurl-input"]');
+      await vi.waitFor(() => expect(cell().exists()).toBe(true));
+      await cell().setValue("https://edited-during-save.invalid");
+      release();
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="env-disk-conflict"]').exists()).toBe(true));
+      expect(cell().element.value).toBe("https://edited-during-save.invalid");
+      expect(wrapper.get('[data-testid="env-disk-conflict"]').text()).not.toContain("磁盘");
+      await wrapper.get('[data-testid="env-reload-module-url"]').trigger("click");
+      await expectBody("dialog-confirm").trigger("click");
+      await vi.waitFor(() => expect(cell().element.value).toBe("https://saved-module.invalid"));
+      expect(wrapper.find('[data-testid="env-disk-conflict"]').exists()).toBe(false);
+      expect(writes).toBe(1);
+    } finally { release(); dispose(); }
+  });
+
+  it("online settings round-trip ordered query groups, script identity, false and zero via a versioned receipt", async () => {
+    const parameterId = crypto.randomUUID();
+    const { wrapper, online, dispose } = await mountOnlineRequestApp(false, parameterId);
+    let directoryOnly: boolean | undefined;
+    try {
+      const initial = failingApi.onlineExecution;
+      failingApi.onlineExecution = async input => {
+        if (input.operation !== "saveProject") return initial(input);
+        directoryOnly = input.directoryOnly;
+        if (input.expectedVersion !== "1") throw Error("version_conflict");
+        const project = ContractProjectSchema.parse(input.project);
+        const files = [...encodeContractProjectFiles(project).files].map(([path, content]) =>
+          ({ path, content, version: "2", hash: "a".repeat(64), size: Buffer.byteLength(content) }));
+        return { project, problems: [], assets: { ...online.execution.view!.assets, version: "2", files } };
+      };
+      await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("container-manage").trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-container-section="auth"]').trigger("click");
+      await wrapper.get('[data-testid="container-auth"]').setValue("bearer");
+      await wrapper.get('[data-testid="container-reference"]').setValue("reference-only");
+      await wrapper.get('[data-container-section="post"]').trigger("click");
+      await wrapper.get('[data-testid="container-post-add"]').trigger("click");
+      await wrapper.findAll('[data-testid="container-op-content"]').at(-1)!.setValue("synthetic-script");
+      await wrapper.get('[data-container-section="parameters"]').trigger("click");
+      for (const value of ["first", "", "third"]) {
+        await wrapper.get('[data-testid="container-query-add"]').trigger("click");
+        await wrapper.findAll('[data-testid="container-query-key"]').at(-1)!.setValue("tag");
+        await wrapper.findAll('[data-testid="container-query-value"]').at(-1)!.setValue(value);
+      }
+      await wrapper.get('[data-container-section="request"]').trigger("click");
+      const redirect = '[data-source-field="requestSettings:followRedirects"]';
+      const maximum = '[data-source-field="requestSettings:maxRedirects"]';
+      await wrapper.get(redirect).setValue("true");
+      expect(wrapper.get(redirect + " option").text()).toBe("继承 · 关闭");
+      await wrapper.get(maximum).setValue("2");
+      expect(wrapper.get(maximum).attributes("placeholder")).toBe("继承 · 10");
+      await wrapper.get(redirect).setValue("false");
+      await wrapper.get('[data-source-field="requestSettings:maxRedirects"]').setValue("0");
+      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-saved"]').exists()).toBe(true));
+      expect(directoryOnly).toBe(true);
+      const saved = online.execution.confirmedProject()!.collections[0]!;
+      expect(saved.settings).toMatchObject({
+        auth: { kind: "bearer", token: { id: "reference-only" } }, requestSettings: { maxRedirects: 0, followRedirects: false },
+        query: [{ key:"tag", value:"first" }, { key:"tag", value:"" }, { key:"tag", value:"third" }],
+      });
+      expect(saved.postOperations.at(-1)).toMatchObject({ id: expect.any(String), content: "synthetic-script" });
+      await wrapper.get('[data-testid="container-close"]').trigger("click");
+      await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("container-manage").trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-container-section="post"]').trigger("click");
+      expect(wrapper.findAll('[data-testid="container-op-content"]').at(-1)!.attributes("data-source-field")).toBe(saved.postOperations.at(-1)!.id);
+      await wrapper.get('[data-testid="container-close"]').trigger("click");
+      await wrapper.get('[data-testid="online-tab-effective"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="effective-settings"]').text()).toContain("Authorization"));
+      const preview = wrapper.get('[data-testid="effective-settings"]');
+      await preview.get(redirect).setValue("true");
+      expect(preview.get(redirect + " option").text()).toBe("继承 · 关闭");
+      await preview.get(maximum).setValue("3");
+      expect(preview.get(maximum).attributes("placeholder")).toBe("继承 · 0");
+      await preview.get(redirect).setValue("");
+      await preview.get(maximum).setValue("");
+      expect(saved.settings?.requestSettings).toMatchObject({ maxRedirects: 0, followRedirects: false });
+      expect(preview.text()).not.toContain("reference-only");
+      expect(preview.text()).toContain("••••••");
+      const query = () => preview.findAll('[data-testid="effective-row"]').filter(row => row.text().includes("tag"));
+      expect(query().map(row => row.get(".value").text())).toEqual(["first", "空值", "third"]);
+      await query()[0]!.get('[data-testid="effective-override"]').trigger("click");
+      await query()[0]!.get('[data-testid="effective-value"]').setValue("override");
+      await query()[0]!.get('.override button').trigger("click");
+      expect(query().map(row => row.get(".value").text())).toEqual(["override"]);
+      await query()[0]!.get('[data-testid="effective-restore"]').trigger("click");
+      expect(query().map(row => row.get(".value").text())).toEqual(["first", "空值", "third"]);
+      await query()[0]!.get('[data-testid="effective-append"]').trigger("click");
+      await query()[0]!.get('[data-testid="effective-value"]').setValue("appended");
+      await query()[0]!.get('.override button').trigger("click");
+      expect(query().map(row => row.get(".value").text())).toEqual(["first", "空值", "third", "appended"]);
+      await query()[3]!.get('[data-testid="effective-restore"]').trigger("click");
+      expect(query().map(row => row.get(".value").text())).toEqual(["first", "空值", "third"]);
+      const request = wrapper.getComponent(EffectiveSettings).props("request")!;
+      const original = { id:crypto.randomUUID(), kind:"inline" as const, name:"tag", description:"",
+        schema:{ kind:"scalar" as const, type:"string" as const }, required:false, enabled:true, value:"old" };
+      request.query.push(original);
+      request.appendQueryKeys = ["tag"];
+      await flushPromises();
+      expect(query()[0]!.find('[data-testid="effective-override"]').exists()).toBe(false);
+      expect(query()[0]!.find('[data-testid="effective-disable"]').exists()).toBe(false);
+      expect(query()[3]!.find('[data-testid="effective-restore"]').exists()).toBe(false);
+      expect(request.query.at(-1)).toEqual(original);
+      request.query.pop();
+      const ref = { id:crypto.randomUUID(), kind:"componentRef" as const, componentId:parameterId, expectedKind:"parameter" as const, value:"retained" };
+      request.query.push(ref);
+      await flushPromises();
+      expect(query()[3]!.get(".value").text()).toBe("retained");
+      expect(query()[0]!.find('[data-testid="effective-override"]').exists()).toBe(false);
+      expect(query()[0]!.find('[data-testid="effective-disable"]').exists()).toBe(false);
+      expect(query()[3]!.find('[data-testid="effective-restore"]').exists()).toBe(false);
+      expect(request.query.at(-1)).toEqual(ref);
+      request.query.pop();
+      delete request.appendQueryKeys;
+      await flushPromises();
+      expect(online.execution.view!.assets.version).toBe("2");
+      await query()[0]!.get('[data-testid="effective-source"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.findAll('[data-testid="container-query-value"]')).toHaveLength(3));
+      await wrapper.get('[data-testid="nav-back"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="online-api-editor"]').exists()).toBe(true));
+      expect(wrapper.get('[data-testid="online-tab-effective"]').element.closest('[role="tab"]')?.getAttribute("aria-selected")).toBe("true");
+    } finally { dispose(); }
+  });
+
+  it("opens online settings and retains input after a failed write", async () => {
+    const { wrapper, dispose } = await mountOnlineRequestApp();
+    try {
+      await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("container-manage").trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="container-description"]').setValue("在线草稿");
+      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-error"]').exists()).toBe(true));
+      expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("在线草稿");
+    } finally { dispose(); }
+  });
+
+  it("online settings reject an unadvanced receipt and retain the draft", async () => {
+    const { wrapper, online, dispose } = await mountOnlineRequestApp();
+    try {
+      const initial = failingApi.onlineExecution;
+      failingApi.onlineExecution = async input => input.operation === "saveProject"
+        ? JSON.parse(JSON.stringify(online.execution.view)) : initial(input);
+      await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("container-manage").trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-testid="container-description"]').setValue("旧收据不可清空草稿");
+      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.find('[data-testid="container-saved"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="container-error"]').exists()).toBe(true);
+      expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("旧收据不可清空草稿");
+    } finally { dispose(); }
+  });
+
+  it("directory operations preserve source and cancel a copy without writing", async () => {
+    const wrapper=await mountApp(document.body);
+    try {
+      await openLocalDir(wrapper);
+      const original=await failingApi.treeGet();
+      const row=wrapper.get('[data-testid="tree-container-row"]');
+      await row.get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-order").trigger("click");
+      expect(expectBody("directory-arrange").text()).toContain("上移");
+      await expectBody("directory-close").trigger("click");
+      await clickApiAndWait(wrapper);
+      const source=wrapper.get('[data-testid="tree-api-row"]');
+      await source.get('[data-testid="tree-more"]').trigger("click");
+      const menuOrder = [...document.querySelectorAll("[data-testid]")].map(node=>node.getAttribute("data-testid"));
+      expect(menuOrder.indexOf("directory-copy")).toBeGreaterThan(menuOrder.indexOf("node-rename"));
+      expect(menuOrder.indexOf("directory-copy")).toBeLessThan(menuOrder.indexOf("node-delete"));
+      await expectBody("directory-copy-to").trigger("click");
+      expect(expectBody("directory-name").element).toBeTruthy();
+      await expectBody("directory-close").trigger("click");
+      await source.get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-copy").trigger("click");
+      await vi.waitFor(()=>expect(wrapper.get('[data-testid="request-tabs"]').text()).toContain("副本"));
+      const shortcut={key:"d", ctrlKey:true};
+      await wrapper.get('[data-testid="tree-search"]').trigger("keydown",shortcut);
+      await flushPromises();
+      expect(wrapper.get('[data-testid="request-tabs"]').text().match(/副本/g)).toHaveLength(1);
+      await source.trigger("keydown",shortcut);
+      await vi.waitFor(()=>expect(wrapper.get('[data-testid="request-tabs"]').text().match(/副本/g)).toHaveLength(2));
+      await wrapper.get('[data-testid="directory-sort"]').trigger("click");
+      await expectBody("directory-desc").trigger("click");
+      expect(await failingApi.treeGet()).toEqual(original);
+      const workspace=wrapper.getComponent(SideTree).props("workspace") as ReturnType<typeof useWorkspaceStore>;
+      const parent=wrapper.getComponent(SideTree).props("activeProjectLocator")!;
+      const initial=workspace.revision;
+      await realNodeCreate({kind:"collection",name:"another module",parent});
+      await workspace.refresh();
+      expect(workspace.revision).not.toEqual(initial);
+      expect(workspace.revision).toEqual(workspace.tree?.revision);
+    } finally { wrapper.unmount(); }
   });
 
   it("目录空项目首存默认模块，取消无写入，改名后复用同一模块", async () => {

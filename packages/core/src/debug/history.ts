@@ -171,12 +171,19 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
     return listPartition(filterValue);
   }
 
-  async function listOwned(ownerKeyValue: string, filterValue: DebugHistoryListFilter = {}): Promise<DebugHistoryPage> {
-    return listPartition(filterValue, parseOwnerKey(ownerKeyValue));
+  async function listOwned(ownerKeyValue: string, filterValue: DebugHistoryListFilter = {}, previousOwner?: string): Promise<DebugHistoryPage> {
+    return listPartition(filterValue, parseOwnerKey(ownerKeyValue), previousOwner === undefined ? undefined : parseOwnerKey(previousOwner));
   }
 
-  async function listPartition(filterValue: DebugHistoryListFilter, ownerKey?: string): Promise<DebugHistoryPage> {
+  async function listPartition(filterValue: DebugHistoryListFilter, ownerKey?: string, previousOwner?: string): Promise<DebugHistoryPage> {
     const { summaries, diagnostics } = await scan(ownerKey);
+    if (ownerKey && previousOwner && ownerKey !== previousOwner) {
+      const legacy = await scan(previousOwner);
+      const ids = new Set(summaries.map(item => item.runId));
+      summaries.push(...legacy.summaries.filter(item => !ids.has(item.runId)));
+      summaries.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.historyId.localeCompare(a.historyId));
+      diagnostics.push(...legacy.diagnostics);
+    }
     const filter = DebugHistoryListFilterSchema.parse(filterValue);
     const matching = summaries.filter((summary) => matchesFilter(summary, filter));
     const items = matching.slice(filter.offset, filter.offset + filter.limit);
@@ -314,7 +321,29 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
     return new DebugHistoryStoreError("Debug history preferences are invalid; append and retention are paused.", issue);
   }
 
-  return { append, list, listTasks, listOwned, get, getOwned, delete: remove, cleanup, getPreferences, updatePreferences };
+  // A legacy partition used the mutable directory path. Keep that original locator
+  // as a lookup hint without moving records, rewriting snapshots or copying secrets.
+  async function rememberOriginalLocation(ownerValue: string, locator: z.input<typeof DebugIdentitySchema>) {
+    const key = parseOwnerKey(ownerValue);
+    const root = await canonicalRoot(false);
+    if (!root) return;
+    const validated = DebugIdentitySchema.parse(locator);
+    await writeAtomic(root, safeChild(root, join("locations", key + ".json")), JSON.stringify(validated));
+  }
+  async function originalLocation(ownerValue: string) {
+    const key = parseOwnerKey(ownerValue);
+    const root = await canonicalRoot(false);
+    if (!root) return undefined;
+    const info = await safeFileInfo(root, safeChild(root, join("locations", key + ".json")));
+    if (!info || info.size > MAX_SUMMARY_BYTES) return undefined;
+    try {
+      const result=DebugIdentitySchema.safeParse(JSON.parse(await readFile(info.path, "utf8")));
+      if (result.success) return result.data;
+    } catch { /* Damaged location hints cannot grant access to a partition. */ }
+    return undefined;
+  }
+
+  return { append, list, listTasks, listOwned, get, getOwned, delete: remove, cleanup, getPreferences, updatePreferences, originalLocation, rememberOriginalLocation };
 
   async function canonicalRoot(create: boolean): Promise<string | null> {
     if (create) await mkdir(configuredRoot, { recursive: true });

@@ -136,7 +136,10 @@ export function useWorkspaceStore(api: ApiccApi) {
         return enqueueContextOperation(async () => {
           if (epoch !== contextEpoch) return;
           const tree = await readTree();
-          if (epoch === contextEpoch) this.tree = tree;
+          if (epoch === contextEpoch) {
+            this.tree = tree;
+            if (tree.revision) this.revision=tree.revision;
+          }
         });
       },
 

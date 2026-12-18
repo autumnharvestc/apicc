@@ -2,6 +2,7 @@ import { createProjectSnapshot } from "../assets/snapshot.js";
 import type { ContractProject } from "../contract/workspace.js";
 import { SyncCandidateSchema, SyncPlanInputSchema, type SyncCandidate, type SyncDiagnostic, type SyncEntityKind, type SyncIdentityMap, type SyncPlanInput } from "./types.js";
 import { assertBytes, canonical, hash, order, readSyncProject, sortedFiles } from "./files.js";
+import { reviewContractTests } from "./testImpact.js";
 import { summarizeSyncValue } from "./summary.js";
 
 type Obj = Record<string, unknown>;
@@ -166,11 +167,13 @@ export async function compareSyncInput(value: SyncPlanInput): Promise<SyncCompar
     changed(undefined,localNode?.value,node.value,{id:node.id,kind:node.kind,key:entry.externalKey,path:node.path,field:node.field,layer:ancestor.change.layer,label:entry.externalKey});
     edits[edits.length-1]!.identityOnly = true;
   }
-  const referenceImpacts = transitionReferences(local,compose(e=>e.remote),edits);
+  const proposed = compose(e=>e.remote);
+  const referenceImpacts = transitionReferences(local,proposed,edits);
+  const { impacts } = reviewContractTests(local, proposed, projectApis(local), projectApis(proposed));
   const changes = edits.map(e=>e.change).sort((a,b)=>order(a.changeId,b.changeId));
   const candidateDigest = hash(["apicc-sync-candidate-v1",input]);
   const idHex = `${candidateDigest.slice(0,12)}8${candidateDigest.slice(13,16)}a${candidateDigest.slice(17,32)}`;
-  const candidate = SyncCandidateSchema.parse({ formatVersion:1,id:`${idHex.slice(0,8)}-${idHex.slice(8,12)}-${idHex.slice(12,16)}-${idHex.slice(16,20)}-${idHex.slice(20)}`,sourceId:input.source.id,stamp:input.stamp,upstream:input.upstream,candidateDigest,
+  const candidate = SyncCandidateSchema.parse({ ...(impacts.length ? { testImpacts: impacts } : {}), formatVersion:1,id:`${idHex.slice(0,8)}-${idHex.slice(8,12)}-${idHex.slice(12,16)}-${idHex.slice(16,20)}-${idHex.slice(20)}`,sourceId:input.source.id,stamp:input.stamp,upstream:input.upstream,candidateDigest,
     summary:{added:changes.filter(c=>c.operation === "add").length,updated:changes.filter(c=>c.operation === "update").length,removed:changes.filter(c=>c.operation === "remove").length,conflicts:conflicts.length},diagnostics,changes,conflicts:conflicts.sort((a,b)=>order(a.changeId,b.changeId)),referenceImpacts });
   assertBytes(candidate,input.budget.maxCompareOutputBytes,"SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED");
   return {input,candidate,local,base,remote,edits,compose: select=>compose(select)};

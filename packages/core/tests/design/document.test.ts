@@ -36,6 +36,23 @@ function multiApiProjection() {
 }
 
 describe("document export", () => {
+  it("documents required bodies and named media examples independently from schema examples", () => {
+    const project = projectionProject();
+    const request = project.collections[0]!.apis[0]!.contract.request;
+    if (request.protocol !== "http") throw Error("HTTP required");
+    request.body = { kind: "json", content: "", required: true, mediaExamples: [{ name: "small-order", value: { quantity: 1, password: "secret-example" } }],
+      schema: { kind: "object", required: ["quantity"], additionalProperties: false, properties: { quantity: { kind: "scalar", type: "integer", maximum: 100 } } } };
+    const projection = buildDocumentProjection(createProjectSnapshot(project), { kind: "project" });
+    const html = document.renderDocumentHtml(projection);
+    expect(html).toContain("请求体必填");
+    const markdown = document.renderDocumentMarkdown(projection);
+    expect(markdown).toContain("Request body required");
+    for (const text of [markdown,html]) {
+      expect(text).toContain("small-order");
+      expect(text).toContain("maximum");
+      expect(text).not.toContain("secret-example");
+    }
+  });
   it("exports only a redacted test-case summary in Markdown and HTML", () => {
     const project = projectionProject();
     const api = project.collections[0]!.apis[0]!;

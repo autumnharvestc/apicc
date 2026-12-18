@@ -19,7 +19,38 @@ const emit = defineEmits<{
   "clear:control-drafts": [prefix: string];
   "move:control-drafts": [fromPrefix: string, toPrefix: string];
 }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const zh = computed(() => locale.value === "zh-CN");
+const constraints = {
+  minimum: ["下界（含）", "Minimum"], maximum: ["上界（含）", "Maximum"],
+  exclusiveMinimum: ["下界（不含）", "Exclusive minimum"], exclusiveMaximum: ["上界（不含）", "Exclusive maximum"],
+  multipleOf: ["倍数", "Multiple of"], minLength: ["最短字符数", "Minimum length"], maxLength: ["最长字符数", "Maximum length"],
+  minItems: ["最少元素数", "Minimum items"], maxItems: ["最多元素数", "Maximum items"],
+} as const;
+type Bound = keyof typeof constraints;
+const bounds = computed<Bound[]>(() => {
+  const n = props.modelValue;
+  if (n?.kind === "array") return ["minItems","maxItems"];
+  if (n?.kind !== "scalar") return [];
+  if (n.type === "number" || n.type === "integer") return ["minimum","maximum","exclusiveMinimum","exclusiveMaximum","multipleOf"];
+  return n.type === "string" ? ["minLength","maxLength"] : [];
+});
+const invalid = ref<Partial<Record<Bound, string>>>({});
+function updateBound(key: Bound, input: HTMLInputElement) {
+  if (props.readOnly) return;
+  const n = input.valueAsNumber;
+  const count = /Length|Items/.test(key);
+  const error = input.validity.badInput || (input.value !== "" && (!Number.isFinite(n) || (count && (!Number.isSafeInteger(n) || n < 0)) || (key === "multipleOf" && n <= 0)));
+  const message = zh.value ? "请检查数值范围" : "Check the numeric range";
+  if (error) invalid.value[key] = message;
+  else delete invalid.value[key];
+  const path = props.draftScope + "." + key;
+  if (props.draftScope) {
+    if (error) emit("update:controlDraft", path, input.value, message);
+    else clearControlDrafts(path);
+  }
+  if (!error) replace(copy => { if (input.value === "") delete copy[key]; else copy[key] = n; });
+}
 const propertyName = ref("");
 type AnnotationField = "default" | "examples" | "enum";
 const annotationDrafts = ref<Partial<Record<AnnotationField, string>>>({});
@@ -259,6 +290,27 @@ function parseAnnotation(key: AnnotationField, value: string) {
         </select>
         <span class="type-badge">{{ typeBadge(node) }}</span>
       </div>
+      <div class="schema-bounds">
+        <label v-if="node.kind === 'scalar' || node.kind === 'object' || node.kind === 'array'">
+          <input :checked="node.nullable" @change="replace(copy => { copy.nullable = ($event.target as HTMLInputElement).checked; })" type="checkbox" data-testid="schema-nullable" :disabled="readOnly" />
+          {{ zh ? '允许空值 null' : 'Allow null' }}
+        </label>
+        <label v-for="key in bounds" :key="key">
+          {{ constraints[key][zh ? 0 : 1] }}
+          <input type="number" :step="/Length|Items/.test(key) ? 1 : 'any'" :disabled="readOnly" :data-testid="'schema-' + key"
+            :value="drafts?.[draftScope + '.' + key]?.value ?? node[key]" @input="updateBound(key, $event.target as HTMLInputElement)" />
+          <span v-if="invalid[key]" role="alert">{{ invalid[key] }}</span>
+        </label>
+        <label v-if="node.kind === 'scalar' && node.type === 'string'">
+          {{ zh ? '正则模式' : 'Pattern' }}
+          <input :disabled="readOnly" data-testid="schema-pattern" :value="node.pattern" @change="replace(copy => { const v = ($event.target as HTMLInputElement).value; if (v) copy.pattern = v; else delete copy.pattern; })" />
+        </label>
+        <label v-if="node.kind === 'array'">
+          <input type="checkbox" data-testid="schema-uniqueItems" :checked="node.uniqueItems" :disabled="readOnly" @change="replace(copy => { copy.uniqueItems = ($event.target as HTMLInputElement).checked; })" />
+          {{ zh ? '元素不可重复' : 'Unique items' }}
+        </label>
+      </div>
+      <p v-if="node.unsupported?.length" role="alert">{{ zh ? '无法验证' : 'Unable to validate' }} · {{ node.unsupported.join(', ') }}</p>
       <div v-if="node.kind === 'scalar'" class="row row-inline">
         <label>{{ t('contract.schemaType') }}</label>
         <select data-testid="schema-scalar-type" :value="node.type" @change="replace((copy) => { if (copy.kind === 'scalar') copy.type = ($event.target as HTMLSelectElement).value as typeof copy.type; })">
@@ -320,6 +372,10 @@ function parseAnnotation(key: AnnotationField, value: string) {
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
+.schema-bounds { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; }
+.schema-bounds label { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.schema-bounds input:not([type=checkbox]) { width:108px; min-width:0; }
+.schema-bounds [role=alert] { color:var(--fail); }
 .schema-editor { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow-xs); min-width: 0; padding: 10px 12px; display: grid; gap: 8px; font-size: 12px; }
 .schema-editor:disabled { background: var(--subtle); box-shadow: none; }
 legend { font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 0 6px; }

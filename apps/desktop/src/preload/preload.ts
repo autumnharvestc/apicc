@@ -49,6 +49,9 @@ const api: ApiccBridge = {
   wsValidate: () => invoke(IpcChannel.WsValidate),
   treeGet: () => invoke(IpcChannel.TreeGet),
   nodeCreate: (input) => invoke(IpcChannel.NodeCreate, input),
+  directoryInspect: input => invoke(IpcChannel.DirectoryInspect, input),
+  containerSettingsSave: input => invoke(IpcChannel.ContainerSettingsSave, input),
+  directoryApply: input => invoke(IpcChannel.DirectoryApply, input),
   nodeRename: (node, name) => invoke(IpcChannel.NodeRename, node, name),
   nodeDelete: (node) => invoke(IpcChannel.NodeDelete, node),
   envCreate: (input) => invoke(IpcChannel.EnvCreate, input),
@@ -62,7 +65,9 @@ const api: ApiccBridge = {
   apiGet: (locator) => invoke(IpcChannel.ApiGet, locator),
   apiCreateFromRequestDraft: (input) => invoke(IpcChannel.ApiCreateFromRequestDraft, input),
   debugProjectContext: (locator) => invoke(IpcChannel.DebugProjectContext, locator),
-  apiSave: (locator, asset, expectedSourceApiRevision) => invoke(IpcChannel.ApiSave, locator, asset, expectedSourceApiRevision),
+  apiSave: (locator, asset, expectedSourceApiRevision, preview) => preview
+    ? invoke(IpcChannel.ApiSave, locator, asset, expectedSourceApiRevision, preview)
+    : invoke(IpcChannel.ApiSave, locator, asset, expectedSourceApiRevision),
   apiRequestDraftSave: (locator, request, revision, fields) => invoke(IpcChannel.ApiRequestDraftSave, locator, request, revision, fields),
   caseSave: (locator, testCase, expectedSourceApiRevision, fields) => invoke(IpcChannel.CaseSave, locator, testCase, expectedSourceApiRevision, fields),
   caseDraftSave: (locator, testCase, revision, deletedCases, fields) => invoke(IpcChannel.CaseDraftSave, locator, testCase, revision, deletedCases, fields),

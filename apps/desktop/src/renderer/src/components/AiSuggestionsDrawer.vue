@@ -21,7 +21,7 @@ import '../styles/ai-presentation.css';
  */
 const emit=defineEmits<{evidence:[id:string]}>();
 const props = defineProps<{ ai: ReturnType<typeof createAiStore>; openCaseSettings?: () => void }>();
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
 const missingCaseModel = computed(() => !!props.openCaseSettings && props.ai.businessPurpose === "case-suggestion"
   && props.ai.businessError === "missing-model");
 const errorMessage = computed(() => {
@@ -111,12 +111,19 @@ function downloadAnalysis() {
       >
         <a-checkbox
           :checked="ai.selectedIds.includes(row.id)"
+          :disabled="ai.caseOverlap?.[row.id] === 'duplicate'"
           data-testid="ai-suggest-check"
           :aria-label="`${t('ai.selectCandidate')}: ${row.name}`"
           @update:checked="() => ai.toggleSelect(row.id)"
         />
         <div class="ai-suggest-main">
           <span class="ai-suggest-name" data-testid="ai-suggest-name">{{ row.name }}</span>
+          <p class="ai-hint">{{ locale === "en" ? "AI suggestion · verify business expectations" : "AI 推断 · 业务预期待人工确认" }}</p>
+          <p v-if="ai.caseOverlap?.[row.id]" class="ai-note is-warn">
+            {{ ai.caseOverlap[row.id] === "duplicate" ? (locale === "en" ? "Duplicate case" : "已有相同用例") :
+              ai.caseOverlap[row.id] === "rule" ? (locale === "en" ? "Shares input with a rule candidate" : "输入与规则候选有重叠") :
+              (locale === "en" ? "Same input as another case" : "与其他用例输入相同") }}
+          </p>
           <span class="ai-suggest-meta">
             <span data-testid="ai-suggest-scope">{{ t("ai.colScope") }}: {{ row.scope }}</span>
             <span data-testid="ai-suggest-assertions">{{ t("ai.colAssertions") }}: {{ row.assertions.length }}</span>

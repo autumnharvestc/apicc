@@ -680,6 +680,34 @@ describe("complete-locator IPC bridge", () => {
     }
   });
 
+  it("checks the captured contract components again inside an append write", async () => {
+    const temporary = await makeTempRoot();
+    try {
+      const workspace = makeWorkspace();
+      const project = projectOne(workspace);
+      const component = project.components.find(item => item.kind === "parameter")!;
+      const request = project.collections[0]!.apis[0]!.contract.request;
+      if (request.protocol !== "http") throw Error("HTTP required");
+      request.headers = [{ id: uuid(80), kind: "componentRef", expectedKind: "parameter", componentId: component.id, enabled: true, value: "test" }];
+      await persistWorkspace(temporary.path, workspace);
+      const session = createSession();
+      await session.open(temporary.path);
+      const deps = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "" });
+      const first = locators();
+      const before = structuredClone(session.locateApi(first.api)!.api);
+      const selected = { ...before.cases[0]!, id: uuid(81), scope: "base", requestOverride: before.contract.request };
+      const asset = { ...before, cases: [...before.cases, selected] };
+      const submit = (dependency: typeof component) => invokeRaw(deps, IpcChannel.ApiSave, first.api,
+        asset, getSourceApiRevision(before), { kind: "append-contract-cases", models: [], components: [dependency] });
+      const changed = { ...component, definition: { ...component.definition, required: true } };
+      await session.saveComponent({ ...first.project, componentId: component.id, componentKind: component.kind }, changed);
+      await expect(submit(component)).rejects.toThrow(/contract-stale/);
+      expect(session.locateApi(first.api)!.api).toEqual(before);
+      await expect(submit(changed)).resolves.toMatchObject({ api: { cases: asset.cases } });
+    } finally {
+      await temporary.dispose();
+    }
+  });
   it("saves and renames the exact duplicate-id API and modifies only the selected physical case", async () => {
     const temporary = await makeTempRoot();
     try {

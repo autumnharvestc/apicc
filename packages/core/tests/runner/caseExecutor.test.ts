@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { adoptContractRows, planContractTests } from "../../src/testing/contractPlan.js";
+import { parseContractOpenapi } from "../../src/import/contractOpenapi.js";
+import { decodeContractProjectFiles, encodeContractProjectFiles } from "../../src/storage/contractFiles.js";
 import { createServer } from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -119,6 +122,70 @@ function deps(client: ProtocolClient, beforeSend?: CaseExecutionDeps["beforeSend
 }
 
 describe("executeCase", () => {
+  it("treats an explicitly approved HTTP error as expected only for a matching contract assertion", async () => {
+    const get = { responses: { 400: { description: "invalid", content: { "application/json": { schema: { type: "integer" } } } } } };
+    const { project } = parseContractOpenapi({ openapi: "3.1.0", servers: [{url:"http://example.test"}], paths: { "/orders": { get } } });
+    const asset = project.collections[0]!.apis[0]!;
+    const assertion = { id: "a", op: "schema", target: "bodyJson" as const, options: { useContractResponse: true, allowedResponses: [{status:"400",media:"application/json"}] } };
+    asset.cases = [{ ...testCase, parameters: {}, preOperations: [], postOperations: [], assertions: [assertion] }];
+    const snapshot = createProjectSnapshot(project);
+    const test = async (bodyText: string, allow = true) => {
+      const status = { ...response, status: 400, headers: { "Content-Type": "application/json" }, bodyText };
+      return executeCase({ ...input(), asset, assetContext: snapshot.context, testCase: { ...asset.cases[0]!, assertions: allow ? [assertion] : [] } },
+        { ...deps({ name:"response",canHandle:()=>true,execute:async()=>status }), resolveAssert: op => builtinAssertOperators.find(o => o.op === op) });
+    };
+    expect((await test("1")).outcome.passed).toBe(true);
+    expect((await test("null")).outcome.passed).toBe(false);
+    expect((await test("1", false)).failureKind).toBe("http");
+  });
+  it("sends the ten saved contract overrides verbatim to HTTP and reports real assertion failures", async () => {
+    const receipts: unknown[] = [];
+    const server = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += String(chunk);
+      receipts.push({ method: req.method, path: req.url, body: JSON.parse(body) });
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(body);
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const client = createHttpClient();
+    try {
+      const url = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+      const schema = { type: "object", required: ["quantity","productId"], properties: {
+        quantity: { type: "integer", default: 1, minimum: 1, maximum: 100 },
+        productId: { type: "string", example: "P-001", minLength: 1, maxLength: 32 },
+        paymentMethod: { type: "string", enum: ["wechat","alipay","bank"] },
+      } };
+      const content = { "application/json": { schema } };
+      const post = { requestBody: { required: true, content }, responses: { 200: { description: "ok", content } } };
+      const { project } = parseContractOpenapi({ openapi: "3.1.0", servers: [{url}], paths: { "/orders": { post } } });
+      const asset = project.collections[0]!.apis[0]!;
+      const plan = planContractTests(asset);
+      const selected = plan.rows.filter(r => r.field === "body.quantity").map(row => ({ ...row, choices: plan.responses }));
+      asset.cases = adoptContractRows(selected, () => crypto.randomUUID());
+      const decoded = await decodeContractProjectFiles(encodeContractProjectFiles(project).files);
+      expect(decoded.problems).toEqual([]);
+      const snapshot = createProjectSnapshot(decoded.project!);
+      const saved = snapshot.project.collections[0]!.apis[0]!;
+      expect(saved.contract.request).toMatchObject({ body: { kind: "json", content: "" } });
+      expect(receipts).toHaveLength(0);
+      const outcomes = [];
+      for (const testCase of saved.cases) {
+        const result = await executeCase({ ...input(), asset: saved, assetContext: snapshot.context, testCase, row: {}, isDataDriven: false },
+          { ...deps(client), resolveAssert: op => builtinAssertOperators.find(o => o.op === op),
+            resolveAuth: type => builtinAuthProviders.find(p => p.type === type), timeouts: { connectTimeoutMs: 2000, totalTimeoutMs: 5000 } });
+        outcomes.push(result.outcome.passed);
+      }
+      const inputs = [50,1,100,0,101,-1,1.5,"abc",null,undefined];
+      expect(receipts).toEqual(inputs.map(quantity => ({ method: "POST", path: "/orders", body: {
+        productId: "P-001", paymentMethod: "wechat", ...(quantity !== undefined ? { quantity } : {}) } })));
+      expect(outcomes).toEqual([true,true,true,false,false,false,false,false,false,false]);
+    } finally {
+      await client.close();
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
   it("F7a checks a late-selected SDK first hop even without optional metadata preselection", async () => {
     let transportCalls = 0;
     const checked: string[] = [];

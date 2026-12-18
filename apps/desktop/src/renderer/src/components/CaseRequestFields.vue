@@ -5,9 +5,10 @@ import { useI18n } from "vue-i18n";
 import type { ApiRequest, ParameterBinding } from "@apicc/core";
 import ParameterBatchEditor from "./ParameterBatchEditor.vue";
 import { applyParameterBatch, type ParameterBatch } from "../lib/parameterBatch.js";
+import { authSelection } from "../stores/containerSettings.js";
 import { sameDiskValue } from "../stores/diskDrafts.js";
 const props=defineProps<{request:ApiRequest;original?:ApiRequest;online?:boolean;disabled:boolean}>();
-const {t}=useI18n();
+const {t,locale}=useI18n();
 const fields={path:"pathParams", query:"query",header:"headers",cookie:"cookies"} as const;
 type Location=keyof typeof fields;
 const tabs=[...Object.keys(fields) as Location[],"auth","body"] as const;
@@ -16,6 +17,7 @@ const location=computed(()=>tab.value==="auth"||tab.value==="body"?undefined:tab
 const list=computed(()=>location.value ? props.request[fields[location.value]]:[]);
 const key=(name:typeof tabs[number])=> name==="auth"||name==="body"?name:fields[name];
 function changed(name:typeof tabs[number]){
+  if(name==="auth" && props.request.disableInheritedAuth!==props.original?.disableInheritedAuth) return true;
   const k=key(name);
   return !sameDiskValue(Reflect.get(props.request,k),props.original && Reflect.get(props.original,k));
 }
@@ -29,10 +31,16 @@ function apply(batch:ParameterBatch) {
 }
 const auth=computed(()=>props.request.auth);
 const secret=computed(()=>auth.value.kind==="basic"?auth.value.password:auth.value.kind==="apikey"?auth.value.value:auth.value.kind==="bearer"?auth.value.token:undefined);
+const selection=computed(()=>authSelection(props.request,true));
 function setAuth(kind:string){
-  if(props.disabled || kind===auth.value.kind) return;
+  if(props.disabled || kind===selection.value) return;
+  if(kind==="none") props.request.disableInheritedAuth=true;
+  else delete props.request.disableInheritedAuth;
+  if(kind==="none" || kind==="inherit") {
+    props.request.auth={kind:"none"};
+    return;
+  }
   const ref={id:crypto.randomUUID(),policy:"test-auto"};
-  if(kind==="none")props.request.auth={kind};
   if(kind==="bearer")props.request.auth={kind,token:ref};
   if(kind==="basic")props.request.auth={kind,username:"",password:ref};
   if(kind==="apikey")props.request.auth={kind,name:"",placement:"header",value:ref};
@@ -85,9 +93,10 @@ function toggleFile(i:number){
       </div>
     </template>
     <div v-else-if="tab==='auth'" class="row">
-      <select :value="auth.kind" :aria-label="t('design.authKind')" @change="setAuth(($event.target as HTMLSelectElement).value)">
-        <option value="none">{{ t('testing.none') }}</option><option value="basic">Basic</option><option value="bearer">Bearer</option><option value="apikey">API Key</option>
-        <option v-if="auth.kind==='componentRef'" value="componentRef" disabled>{{t('quality.referenced')}}</option>
+      <select :value="selection" :aria-label="t('design.authKind')" @change="setAuth(($event.target as HTMLSelectElement).value)">
+        <option value="inherit">{{ locale==='zh-CN' ? '继承上级' : 'Inherit' }}</option>
+        <option value="none">{{ locale==='zh-CN' ? '无需认证' : 'No authentication' }}</option><option value="basic">Basic</option><option value="bearer">Bearer</option><option value="apikey">API Key</option>
+        <option v-if="auth.kind==='componentRef'" :value="'component:' + auth.componentId" disabled>{{t('quality.referenced')}}</option>
       </select>
       <input v-if="auth.kind==='basic'" v-model="auth.username" :placeholder="t('contract.username')" :aria-label="t('contract.username')" />
       <template v-if="auth.kind==='apikey'"><input v-model="auth.name" :aria-label="t('contract.apiKeyName')" :placeholder="t('contract.apiKeyName')"/><select v-model="auth.placement" :aria-label="t('design.apiKeyPlacement')"><option value="header">Header</option><option value="query">Query</option></select></template>

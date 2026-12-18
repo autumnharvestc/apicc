@@ -6,6 +6,7 @@ import type { ApiAsset, ApiRequest } from "../contract/model.js";
 import type { ContractCollection, ContractFolder, ContractProject } from "../contract/workspace.js";
 import { resolveExecutionEnvironment, selectEffectiveCases } from "../domain/executionSelection.js";
 import { getEffectiveCaseRequest } from "../request/effective.js";
+import { effectiveAuth } from "../request/containerSettings.js";
 import type { TestCase } from "../domain/common.js";
 import { createEventBus } from "../events/bus.js";
 import type { HttpSession } from "../http/session.js";
@@ -135,8 +136,9 @@ function prepareAssetExecution(snapshot: ProjectSnapshot, invocation: DebugAsset
   const sourceCategories: DebugSourceCategory[] = ["project"];
   if (environment !== undefined) sourceCategories.push("environment");
   if (requestOverrideSelected) sourceCategories.push("request-override");
-  if (containsComponentReference(requestTemplate)) sourceCategories.push("module");
-  if (requestTemplate.auth.kind !== "none") sourceCategories.push("auth");
+  const settings = snapshot.context.getContainerSettings?.(sourceAsset.contract.id) ?? [];
+  if (settings.length || containsComponentReference(requestTemplate)) sourceCategories.push("module");
+  if (effectiveAuth(settings, requestTemplate).kind !== "none") sourceCategories.push("auth");
 
   const executionSnapshot = createProjectSnapshot(mutableProject);
   const executionAsset = findApi(

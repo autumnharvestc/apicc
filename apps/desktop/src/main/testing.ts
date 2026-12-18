@@ -1,3 +1,4 @@
+import { displayCollections } from "../shared/directoryOrder.js";
 import { workflowArchive } from "./workflowArchive.js";
 import { createExecutionEvidenceCollector, createProjectSnapshot, compileWorkflowPlan, workflowPlanRequests, parseDatasetContent, prepareTestData, resolveSuitePlan, suiteCaseRequests, suiteToRunResult, SuiteRunner, validateSuiteData, validateSuiteExecution, type PluginRegistry } from "@apicc/core";
 import { writeRunScope } from "./runs.js";
@@ -27,7 +28,7 @@ export function createTestingController(session: ReturnType<typeof createSession
     const project = found.project;
     const cases = suiteCaseChoices(project, input.project);
     return Promise.resolve(plain({ context: { ...input, revision: session.revision }, readOnly: session.readOnly, datasets: project.datasets ?? [], suites: project.suites ?? [], cases, stressLinks:stressLinks(project),
-      environments: testingEnvironments(project), collections: project.collections.map(({ id, name }) => ({ id, name })), workflows: testingWorkflows(project) }));
+      environments: testingEnvironments(project), collections: displayCollections(project).map(({ id, name }) => ({ id, name })), workflows: testingWorkflows(project) }));
   }
   function check(input: SuiteInvocation) {
     session.assertTestingContext(input.context, input.locator);

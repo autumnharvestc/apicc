@@ -2,7 +2,7 @@
 import { ref, watch } from "vue";
 import { Modal as AModal } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
-import type { ApiRequest, ComponentAsset, ContractProject } from "@apicc/core";
+import type { ApiRequest, ComponentAsset, ContractProject, ContainerSettings } from "@apicc/core";
 import { ContractProjectSchema } from "@apicc/core/schema";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import type { ApiccApi } from "../../../shared/types.js";
@@ -11,15 +11,16 @@ import { previewRequest } from "../lib/requestPreview.js";
 
 const props = defineProps<{
   request: ApiRequest; parameters?: Record<string,string>; collectionId?:string;
+  folderIds?: readonly string[];
   components?: ComponentAsset[];
   environmentId?:string; location?:string; project?:ContractProject;
-  local?:{ api:ApiccApi; locator:ProjectLocator; node:LocalProjectTreeNodeDTO };
+  local?:{ api:ApiccApi; locator:ProjectLocator; node:LocalProjectTreeNodeDTO; root?:string };
 }>();
 defineEmits<{ close: [] }>();
 const { t } = useI18n();
 const preview = ref<ReturnType<typeof previewRequest>>();
 const failed = ref(false);
-watch(() => [props.local, props.project, props.components, props.collectionId, props.request, props.environmentId, props.parameters], async (_,__,cleanup)=>{
+watch(() => [props.local, props.project, props.components, props.collectionId, props.folderIds, props.request, props.environmentId, props.parameters], async (_,__,cleanup)=>{
   let current = true;
   cleanup(()=>{ current=false; });
   failed.value = false;
@@ -27,9 +28,11 @@ watch(() => [props.local, props.project, props.components, props.collectionId, p
   try {
     const { local, collectionId } = props;
     let project = props.project;
-    const collection = project?.collections.find(item=>item.id === collectionId);
-    let moduleVariables = collection ? { id:collection.id, variables:collection.variables } : undefined;
-    if (local) {
+    let moduleVariables: { id: string; variables: Record<string, string> } | undefined;
+    if (local?.root && collectionId) {
+      project = (await local.api.directoryInspect({ root: local.root, locator: { ...local.locator } })).project;
+      if (!current) return;
+    } else if (local) {
       const {api,node,locator} = local;
       const [globals, detail] = await Promise.all([api.globalsGet({...locator}), collectionId
         ? api.containerGet({kind:"collection", locator:{...locator,collectionId}}) : undefined]);
@@ -39,8 +42,21 @@ watch(() => [props.local, props.project, props.components, props.collectionId, p
         environments:node.envs.map(({id,name,extends:parent,variables,baseUrls})=>({id,name,extends:parent,variables,baseUrls})) });
       if (detail?.kind === "collection") moduleVariables={id:detail.locator.collectionId, variables:detail.operations.variables};
     }
+    const settings: ContainerSettings[] = [];
+    const collection = project?.collections.find(item=>item.id === collectionId);
+    if (collection) {
+      moduleVariables = collection;
+      if (collection.settings) settings.push(collection.settings);
+      let folders = collection.folders;
+      for (const id of props.folderIds ?? []) {
+        const folder = folders.find(item => item.id === id);
+        if (!folder) throw Error("preview-unavailable");
+        if (folder.settings) settings.push(folder.settings);
+        folders = folder.folders;
+      }
+    }
     if (!project || (collectionId && !moduleVariables)) throw Error("preview-unavailable");
-    preview.value = previewRequest(props.request,project,moduleVariables,props.environmentId,props.parameters);
+    preview.value = previewRequest(props.request,project,moduleVariables,props.environmentId,props.parameters,settings);
   } catch { if (current) failed.value = true; }
 }, {immediate:true});
 </script>

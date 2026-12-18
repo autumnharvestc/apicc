@@ -676,6 +676,32 @@ it("closure: explain exclusions per effective case and navigate without changing
   expect(panel.get('[data-testid=suite-exclusions]').text()).toContain("环境");
   await panel.get('select[multiple]').setValue([]);
 });
+it("keeps inherited and anonymous case authentication distinct in read-only and editable online mode",async()=>{
+  const {api,apiLocator,i18n}=await testingCenter();
+  i18n.global.locale.value="en";
+  const {reactive}=await import("vue");
+  const request=reactive((await api.apiGet(apiLocator)).api.contract.request);
+  request.auth={kind:"componentRef",componentId:crypto.randomUUID(),expectedKind:"auth"};
+  const panel=mount(CaseRequestFields,{props:{request,online:true,disabled:true},global:{plugins:[i18n]}});
+  await panel.get('[data-testid=custom-auth]').trigger("click");
+  const field=panel.get<HTMLSelectElement>('select[aria-label="Authentication kind"]');
+  expect(field.element.value).toBe("component:"+request.auth.componentId);
+  expect(field.element.matches(":disabled")).toBe(true);
+  expect(field.text()).toContain("No authentication");
+  expect(field.text()).toContain("Inherit");
+  await field.setValue("none");
+  expect(request.auth.kind).toBe("componentRef");
+  await panel.setProps({disabled:false});
+  await field.setValue("none");
+  expect(request.disableInheritedAuth).toBe(true);
+  await field.setValue("basic");
+  expect(request.disableInheritedAuth).toBeUndefined();
+  expect(request.auth.kind).toBe("basic");
+  await field.setValue("inherit");
+  expect(request.auth.kind).toBe("none");
+  expect(request.disableInheritedAuth).toBeUndefined();
+});
+
 it("closure: edit form, multipart, binary and GraphQL case bodies",async()=>{
   const {api,apiLocator,i18n}=await testingCenter();
   const {reactive}=await import("vue");

@@ -176,6 +176,8 @@ export interface WorkspaceOpenResult extends OpenResult { disposition: "opened" 
 export interface WorkspaceRefreshResult extends OpenResult { previousWorkspace: ContractWorkspace }
 export interface ApiDetail { api: ApiAsset; locator: ApiLocator; sourceApiRevision: string; sourceProjectRevision: string; envs: Array<{ id: string; name: string; locator: EnvironmentLocator }> }
 export interface CreateApiFromRequestDraftInput {
+  copy?: ApiAsset;
+  copySourceId?:string;
   project: ProjectLocator;
   targetParent: import("./locations.js").RequestSaveTarget;
   name: string;
@@ -439,6 +441,9 @@ export interface ApiccApi extends TestingApi {
   wsValidate(): Promise<LoadProblem[]>;
   treeGet(): Promise<LocalTreeNodeDTO>;
   nodeCreate(input: NodeCreateInput): Promise<NodeCreatedDTO>;
+  directoryInspect(input:{root:string;locator:ProjectLocator}):Promise<{project:ContractProject;revision:string}>;
+  containerSettingsSave(input: import("./containerSettings.js").ContainerSettingsSave): Promise<void>;
+  directoryApply(input: { locator: ProjectLocator; source?: ProjectLocator; root: string; revision: string; change: import("./directoryChange.js").DirectoryChange }): Promise<import("./directoryChange.js").DirectoryReceipt>;
   nodeRename(node: NodeLocator, name: string): Promise<void>;
   nodeDelete(node: NodeLocator): Promise<void>;
   envCreate(input: EnvCreateInput): Promise<Environment>;
@@ -452,7 +457,7 @@ export interface ApiccApi extends TestingApi {
   apiGet(locator: ApiLocator): Promise<ApiDetail>;
   apiCreateFromRequestDraft(input: CreateApiFromRequestDraftInput): Promise<CreateApiFromRequestDraftResult>;
   debugProjectContext(locator: ProjectLocator): Promise<DebugProjectContext>;
-  apiSave(locator: ApiLocator, api: ApiAsset, expectedSourceApiRevision: string): Promise<ApiSaveResult>;
+  apiSave(locator: ApiLocator, api: ApiAsset, expectedSourceApiRevision: string, preview?: import("./contractPreview.js").ContractPreview): Promise<ApiSaveResult>;
   apiRequestDraftSave(locator: ApiLocator, request: import("@apicc/core").ApiRequest, expectedSourceApiRevision: string, fields: DebugFieldState[]): Promise<ApiRequestDraftSaveResult>;
   caseSave(locator: CaseLocator, testCase: ApiTestCase, expectedSourceApiRevision: string, fields: DebugFieldState[]): Promise<CaseDraftSaveResult>;
   caseDraftSave(locator: CaseLocator, testCase: ApiTestCase, expectedSourceApiRevision: string, deletedCases: CaseDraftDeletion[], fields: DebugFieldState[]): Promise<CaseDraftSaveResult>;

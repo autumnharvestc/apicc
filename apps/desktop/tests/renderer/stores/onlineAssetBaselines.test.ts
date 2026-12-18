@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
+import { adoptContractRows, planContractTests } from '@apicc/core/schema';
 import { createHash } from 'node:crypto';
 import { ContractWorkspaceSchema, decodeContractProjectFiles, encodeContractProjectFiles, type ApiAsset, type ContractProject, type JsonValue, type SchemaNode } from '@apicc/core';
 import { projectAssetsManifestHash } from '@apicc/execution/host';
@@ -13,6 +14,7 @@ import { createOnlineExecutionHost } from '../../../src/main/online/execution.js
 import { readOnlineProject } from '../../../src/main/online/projectAssets.js';
 import type { ApiccApi } from '../../../src/shared/types.js';
 import { rebaseOnlineApiDraft } from '../../../src/renderer/src/stores/onlineAssetBaseline.js';
+import { applyDirectoryChange, duplicateAsset, type DirectoryChange } from '../../../src/shared/directoryChange.js';
 
 const context={serverId:'https://control.test/api/v1',ownerId:'7',scope:{workspaceId:'11',groupId:'22',projectId:'33'}};
 const clone=<T,>(value:T):T=>JSON.parse(JSON.stringify(value));
@@ -66,6 +68,141 @@ async function fixture(route:'directory'|'adapter',configure?:(project:ContractP
     async close(){adapter.stop();online.execution.setVisible(false);await host.close();},
   };
 }
+
+it.each(['api', 'folder'] as const)('keeps the request tab and its private inputs after an online %s move, then saves to its new path', async type => {
+  const target = crypto.randomUUID();
+  const f = await fixture('directory', project => {
+    const module = project.collections[0]!;
+    project.collections.push({ id: target, name: 'Destination', variables: {}, folders: [], apis: [], preOperations: [], postOperations: [] });
+    if (type === 'folder') module.folders[0]!.folders[0]!.apis.push(duplicateAsset(module.apis[0]!, false));
+  });
+  try {
+    const { online } = f;
+    const candidate = clone(online.execution.confirmedProject()!);
+    const module = candidate.collections[0]!, folder = module.folders[0]!, child = folder.folders[0]!;
+    const api = type === 'folder' ? child.apis[0]! : module.apis[0]!;
+    const tail = (type === 'folder' ? `folders/${folder.id}/folders/${child.id}/` : '') + `apis/${api.contract.id}/api.yaml`;
+    const original = `33/collections/${module.id}/${tail}`, destination = `33/collections/${target}/${tail}`;
+    await online.selectNode('api', original);
+    const session = online.sessions['11']!, tab = session.buffers[original]!;
+    tab.debugParameters = { user: 'tab-only' };
+    tab.debugSettings = { totalTimeoutMs: 5123 };
+    const move: DirectoryChange = {kind: 'move', type, ids: [type === 'folder' ? folder.id : api.contract.id], parent: module.id, target};
+    applyDirectoryChange(candidate, move);
+    await online.execution.saveProject(candidate, 'api-buffer');
+    online.refreshAppliedProjectTree(move);
+    expect(online.editorPath).toBe(destination);
+    expect(session.buffers[original]).toBeUndefined();
+    expect(session.buffers[destination]).toBe(tab);
+    expect(tab.debugParameters).toEqual({ user: 'tab-only' });
+    expect(tab.debugSettings).toEqual({ totalTimeoutMs: 5123 });
+    expect(online.editorDirty).toBe(false);
+    online.editorApi!.documentation = 'Edited after moving';
+    await online.saveApi();
+    const saved = online.execution.confirmedProject()!.collections[1]!;
+    expect((type === 'folder' ? saved.folders[0]!.folders[0]! : saved).apis[0]!.documentation).toBe('Edited after moving');
+    expect(online.editorDirty).toBe(false);
+    expect(JSON.stringify(f.calls)).not.toContain('tab-only');
+  } finally { await f.close(); }
+});
+
+it('keeps edits made while the move is pending and saves them on the moved API', async () => {
+  const f = await fixture('directory');
+  try {
+    const { online } = f;
+    const candidate = clone(online.execution.confirmedProject()!), module = candidate.collections[0]!, folder = module.folders[0]!;
+    const move: DirectoryChange = { kind: 'move', type: 'api', ids: [f.locator.apiId], parent: module.id, target: module.id + '/' + folder.id };
+    applyDirectoryChange(candidate, move);
+    const gate = f.holdNextPut(), saving = online.execution.saveProject(candidate, 'api-buffer');
+    await gate.started;
+    online.editorApi!.documentation = 'Typed during move';
+    gate.release();
+    await saving;
+    online.refreshAppliedProjectTree(move);
+    expect(online.editorPath).toBe(`33/collections/${module.id}/folders/${folder.id}/apis/${f.locator.apiId}/api.yaml`);
+    expect(online.editorDirty).toBe(true);
+    expect(online.editorApi!.documentation).toBe('Typed during move');
+    await online.saveApi();
+    expect(online.execution.confirmedProject()!.collections[0]!.folders[0]!.apis[0]!.documentation).toBe('Typed during move');
+    expect(online.editorDirty).toBe(false);
+  } finally { await f.close(); }
+});
+
+it.each(['refresh', 'different API', 'different branch'])('does not move a private tab without a matching receipt (%s)', async reason => {
+  const f = await fixture('directory');
+  try {
+    const session = f.online.sessions['11']!;
+    session.buffers[f.online.editorPath!]!.debugParameters = { user: 'tab-only' };
+    const module = f.online.execution.confirmedProject()!.collections[0]!;
+    const move: DirectoryChange = { kind: 'move', type: 'api', ids: [f.locator.apiId], parent: module.id, target: module.id + '/' + module.folders[0]!.id };
+    await f.remote(project => {
+      const source = project.collections[0]!, folder = source.folders[0]!, asset = source.apis.pop()!;
+      const destination = reason === 'different branch' ? folder.folders[0]! : folder;
+      destination.apis.push(reason === 'different API' ? duplicateAsset(asset, false) : asset);
+    }, true);
+    f.online.refreshAppliedProjectTree(reason === 'refresh' ? undefined : move);
+    expect(f.online.editorPath).toBeNull();
+    expect(Object.keys(session.buffers)).toEqual([]);
+  } finally { await f.close(); }
+});
+
+it("blocks an outdated online model preview and can adopt the new boundary without losing a draft", async () => {
+  const f = await fixture("adapter", project => {
+    const model = project.models[0]!;
+    model.schema = { kind: "scalar", type: "integer", minimum: 1, maximum: 100 };
+    const api = project.collections[0]!.apis[0]!;
+    api.contract.request = { protocol: "http", method: "POST", path: "/orders", baseUrl: "https://example.test", auth: { kind: "none" },
+      query: [], headers: [], cookies: [], pathParams: [], body: { kind: "json", content: "", schema: { kind: "modelRef", modelId: model.id } } };
+  });
+  try {
+    const editor = f.adapter.editor;
+    const preview = async () => {
+      const revision = editor.sessions[editor.activeKey!]!.sourceApiRevision;
+      const resources = await editor.contractResources();
+      const cases = adoptContractRows(planContractTests(f.current(), resources).rows.filter(r => r.rule === "maximum"), () => crypto.randomUUID());
+      expect(cases).toHaveLength(1);
+      return () => editor.appendContractCases(revision, cases, resources);
+    };
+    f.draft().documentation = "keep";
+    const submitOld = await preview();
+    await f.remote(project => { project.models[0]!.schema.maximum = 50; }, true);
+    await expect(submitOld()).rejects.toThrow(/contract-stale/);
+    expect(f.calls.filter(c => c.method === "PUT")).toHaveLength(0);
+    const submitNew = await preview();
+    await submitNew();
+    expect(f.calls.filter(c => c.method === "PUT")).toHaveLength(1);
+    expect(f.current().cases.at(-1)).toMatchObject({ requestOverride: { body: { content: "50" } } });
+    expect(f.draft().documentation).toBe("keep");
+  } finally { await f.close(); }
+});
+it("appends two selected rule cases to the saved online version and retains the editing buffer", async () => {
+  const f = await fixture('adapter', project => {
+    const api = project.collections[0]!.apis[0]!;
+    api.contract.request = { protocol: "http", method: "POST", path: "/orders", baseUrl: "https://example.test", auth: { kind: "none" },
+      query: [], headers: [], cookies: [], pathParams: [], body: { kind: "json", content: "", schema: { kind: "scalar", type: "integer", minimum: 1, maximum: 100 } } };
+  });
+  try {
+    const editor = f.adapter.editor;
+    const session = editor.sessions[editor.activeKey!]!;
+    const revision = session.sourceApiRevision;
+    const before = clone(f.current());
+    const resources = await editor.contractResources();
+    const rows = planContractTests(before, resources).rows.filter(r => r.rule === "above" || r.rule === "maximum");
+    const cases = adoptContractRows(rows, () => crypto.randomUUID());
+    f.draft().documentation = "not submitted";
+    const puts = () => f.calls.filter(c => c.method === "PUT").length;
+    expect(puts()).toBe(0);
+    await editor.appendContractCases(revision, cases, resources);
+    expect(puts()).toBe(1);
+    expect(f.current().cases).toHaveLength(before.cases.length + 2);
+    expect(f.current().contract).toEqual(before.contract);
+    expect(f.current().documentation).toEqual(before.documentation);
+    expect(f.draft().documentation).toBe("not submitted");
+    expect(f.draft().cases).toEqual(f.current().cases);
+    await expect(editor.appendContractCases(revision, cases, resources)).rejects.toThrow();
+    expect(puts()).toBe(1);
+  } finally { await f.close(); }
+});
 
 describe.each(['directory','adapter'] as const)('online %s API baseline',route=>{
   it.each(['model','component'] as const)('uses a newly saved %s without discarding the open API draft',async kind=>{

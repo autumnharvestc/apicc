@@ -73,6 +73,51 @@ function requestTabsFor(ws: Awaited<ReturnType<typeof useWorkspaceStore>>, proje
 }
 
 describe("debug store", () => {
+  it("relocates a converted tab without losing private inputs or rewriting the last execution", async () => {
+    const { api, editor, ws, project, apiNode } = await seeded();
+    const tabs = requestTabsFor(ws, project.locator);
+    const debug = useDebugStore(api, editor, () => ({ root: ws.root, readOnly: false }), tabs);
+    const id = tabs.open({ kind: "free", project: project.locator, draftId: crypto.randomUUID() });
+    const free = debug.requestTabState(tabs.tabs[id]!);
+    free.parameters = { account: "private example" };
+    free.settings = { totalTimeoutMs: 5123 };
+    const tab = tabs.commitFreeToAsset(id, apiNode.locator);
+    debug.commitRequestTabConversion(tab, editor.sessions[editor.activeKey!]!.generation, free);
+    const before = debug.requestTabState(tab);
+    before.selectedCase = { caseId: editor.api!.cases[0]!.id, scope: "base" };
+    before.result = fakeDebugResult({ mode: "request", locator: apiNode.locator, request: editor.api!.contract.request, parameters: {}, fields: [] });
+    expect(debug.isRequestTabDirty(id)).toBe(false);
+    const generation = tab.generation;
+    const next = { ...apiNode.locator, collectionId: crypto.randomUUID(), folderIds: [crypto.randomUUID()] };
+    expect(debug.relocateRequestTab(tab, next)).toBe(true);
+    expect(tabs.isCurrent(id, generation, ws.root)).toBe(false);
+    expect(tabs.open({ kind: "asset", locator: next })).toBe(id);
+    expect(debug.requestTabState(tab)).toMatchObject({
+      parameters: { account: "private example" }, settings: { totalTimeoutMs: 5123 },
+      selectedCase: { caseId: editor.api!.cases[0]!.id, scope: "base" },
+      result: { source: { locator: apiNode.locator } },
+    });
+    expect(debug.isRequestTabDirty(id)).toBe(false);
+    debug.requestTabState(tab).parameters.account = "edited during move";
+    expect(debug.relocateRequestTab(tab, { ...next, folderIds: [] })).toBe(true);
+    expect(debug.isRequestTabDirty(id)).toBe(true);
+    expect(debug.requestTabState(tab).parameters.account).toBe("edited during move");
+  });
+
+  it("rejects a different API, a different group and a closed tab during relocation", async () => {
+    const { api, editor, ws, project, apiNode } = await seeded();
+    const tabs = requestTabsFor(ws, project.locator);
+    const debug = useDebugStore(api, editor, () => ({ root: ws.root, readOnly: false }), tabs);
+    const id = tabs.open({ kind: "asset", locator: apiNode.locator });
+    const tab = tabs.tabs[id]!, generation = tab.generation;
+    expect(debug.relocateRequestTab(tab, { ...apiNode.locator, apiId: crypto.randomUUID() })).toBe(false);
+    expect(debug.relocateRequestTab(tab, { ...apiNode.locator, groupId: crypto.randomUUID() })).toBe(false);
+    expect(tabs.isCurrent(id, generation, ws.root)).toBe(true);
+    await tabs.close(id);
+    expect(debug.relocateRequestTab(tab, { ...apiNode.locator, collectionId: crypto.randomUUID() })).toBe(false);
+    expect(tabs.order).toEqual([]);
+  });
+
   it("从未保存的请求草稿发送，不先保存正式资源", async () => {
     const { api, editor, debug, project, apiNode } = await seeded();
     const environment = await api.envCreate({ locator: project.locator, name: "dev" });
@@ -330,7 +375,11 @@ describe("debug store", () => {
     };
     expect(debug.applyRestore(restoreA, true, editor)).toBe(true);
     const apiSave = vi.spyOn(api, "apiSave");
+    const keyA = editor.activeKey!, generationA = editor.sessions[keyA]!.generation;
     await editor.load(apiB.locator);
+    expect(debug.hasUnresolvedRestoreInput(keyA, generationA)).toBe(true);
+    expect(debug.hasUnresolvedRestoreInput(keyA, generationA + 1)).toBe(false);
+    expect(debug.hasUnresolvedRestoreInput(editor.activeKey!, editor.sessions[editor.activeKey!]!.generation)).toBe(false);
     const readonlyB: Extract<DebugInvocation, { mode: "request" }> = {
       mode: "request", locator: apiB.locator, request: { ...editor.api!.contract.request, path: "/readonly-b" }, parameters: {},
       fields: [{ path: "request.path", status: "redacted", needsInput: true }],

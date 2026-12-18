@@ -604,7 +604,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
 
     async treeGet(): Promise<LocalTreeNodeDTO> {
       await ensureReady();
-      const tree = toTreeNode(currentWorkspace());
+      const tree = { ...toTreeNode(currentWorkspace()), revision:session.revision??undefined };
       if (tree.source !== "local" || tree.kind !== "root") throw new Error("memory tree must be a local workspace root");
       return tree;
     },
@@ -635,6 +635,19 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
         protocol: value.contract.request.protocol, ...(method === undefined ? {} : { method }) };
     },
 
+    async directoryInspect(input){await ensureReady();return session.directoryInspect(input);},
+    async containerSettingsSave(input){
+      await ensureReady();
+      if (session.readOnly) throw new Error("工作区处于只读模式，不能写入");
+      const context = session.captureDraftWriteContext();
+      if (input.revision !== context.revision || input.root !== context.root) throw Error("container-conflict");
+      const auth = input.value.settings.auth;
+      const secrets = await createCredentialHost(session, () => secretStore)
+        .getKnownCredentialLiteralsForProject(input.locator, auth ? [{ auth }] : [], context);
+      session.assertDraftWriteContext(context);
+      return session.containerSettingsSave(input, secrets);
+    },
+    async directoryApply(input) { await ensureReady(); return session.directoryApply(input); },
     async nodeRename(node: NodeLocator, name: string): Promise<void> {
       await ensureReady();
       await session.renameNode(node, name);
@@ -741,9 +754,9 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       };
     },
 
-    async apiSave(locator: ApiLocator, api: ApiAsset, expectedSourceApiRevision: string) {
+    async apiSave(locator: ApiLocator, api: ApiAsset, expectedSourceApiRevision: string, preview) {
       await ensureReady();
-      return session.saveApi(locator, api, [], undefined, expectedSourceApiRevision);
+      return session.saveApi(locator, api, [], undefined, expectedSourceApiRevision, preview);
     },
 
     async apiRequestDraftSave(locator: ApiLocator, request: ApiRequest, expectedSourceApiRevision: string, fields) {

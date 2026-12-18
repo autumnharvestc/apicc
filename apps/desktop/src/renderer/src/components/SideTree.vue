@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from "vue";
+import { useDirectoryTools, type DirectoryBridge } from "../directoryTools.js";
+import { reactive, ref, computed, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
-import { Button as AButton, Tree as ATree, Tooltip as ATooltip } from "ant-design-vue";
-import { AppstoreOutlined, DeleteOutlined, EditOutlined, FolderOutlined, MoreOutlined, PlusOutlined, ProjectOutlined } from "@ant-design/icons-vue";
+import { Modal as AModal, Select as ASelect, Input as AInput, Checkbox as ACheckbox, Button as AButton, Tree as ATree, Tooltip as ATooltip } from "ant-design-vue";
+import { SortAscendingOutlined, AppstoreOutlined, DeleteOutlined, EditOutlined, FolderOutlined, MoreOutlined, PlusOutlined, ProjectOutlined } from "@ant-design/icons-vue";
 import { sanitizeNodeName } from "@apicc/core/node-name";
 import type { WorkflowImpactEntryDTO } from "../../../shared/types.js";
-import type { ApiccApi, ContainerTarget, NodeCreateInput, NodeCreatedDTO } from "../../../shared/types.js";
+import type { ApiccApi, NodeCreateInput, NodeCreatedDTO } from "../../../shared/types.js";
 import type { ApiLocator, ApiParentLocator, NodeLocator, ProjectLocator, WorkflowLocator } from "../../../shared/locations.js";
 import { localTreeNodeKey, type LocalTreeNodeDTO, type OnlineTreeNodeDTO, type TreeNodeDTO } from "../../../shared/tree-dto.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
@@ -14,7 +15,6 @@ import type { useWorkflowDesignStore } from "../stores/workflowDesign.js";
 import type { useModuleMemoryStore } from "../stores/moduleMemory.js";
 import EmptyState from "./EmptyState.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
-import ContainerManageDialog from "./ContainerManageDialog.vue";
 import ActionMenu from "./ActionMenu.vue";
 
 /**
@@ -33,6 +33,7 @@ import ActionMenu from "./ActionMenu.vue";
  * 渲染为无动作叶子，emptyText 注入在线空态文案。本地模式行为不变（不传新 props）。
  */
 const props = defineProps<{
+  tools?: DirectoryBridge;
   api: ApiccApi;
   workspace: ReturnType<typeof useWorkspaceStore>;
   tree: ReturnType<typeof useTreeStore>;
@@ -66,6 +67,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [node: TreeNodeDTO | NodeCreatedDTO]; "import-interfaces": [targetKey: string];
   "new-interface": [parent: ApiParentLocator | null];
+  "container-settings": [node: TreeNodeDTO];
   "project-renamed": [root: string, locator: ProjectLocator, name: string];
   "project-deleted": [root: string, locator: ProjectLocator];
   "online-directory-action": [action: string, node: OnlineTreeNodeDTO];
@@ -148,9 +150,10 @@ const isEmpty = computed(() => {
   return false;
 });
 const emptyText = computed(() => props.emptyText ?? t("tree.empty"));
+const ops = reactive(useDirectoryTools(props, () => rootNode.value, () => props.onlineProject ? !!props.onlineWritable : !isReadOnly.value));
 const treeData = computed<TreeDataNode[]>(() => {
   const mapNodes = (nodes?: TreeNodeDTO[]): TreeDataNode[] =>
-    (nodes ?? []).filter((node): boolean => node.kind !== "file").map((n) => {
+    (nodes ?? []).filter((node): boolean => node.kind !== "file").sort((a,b) => ops.sort==="manual" ? 0 : ops.compare(a,b)).map((n) => {
       // M2-B 收口：project 节点在 children 尾部追加工作流叶子（由 workflows 摘要合成，
       // 状态随 DTO 带给色点渲染；树 refresh 后重算，重命名/删除自动反映）。
       const children =
@@ -331,6 +334,11 @@ function nodeCreateItems(node: TreeNodeDTO) {
 }
 
 function rowMenuItems(node: TreeNodeDTO) {
+  const container = node.kind === "collection" || node.kind === "folder";
+  const writable = node.source === "online" ? props.onlineWritable : !isReadOnly.value;
+  const settings = container ? [{ key: "manage", testId: "container-manage", divider: !!writable,
+    label: node.kind === "folder" ? ops.say("文件夹设置", "Folder settings") : ops.say("模块设置", "Module settings") }] : [];
+  if (!writable) return settings;
   if (node.source === "online") {
     if (!props.onlineWritable || !["collection", "folder", "api"].includes(node.kind)) return [];
     return [
@@ -338,30 +346,48 @@ function rowMenuItems(node: TreeNodeDTO) {
         { key: "api", label: t("tree.newApi"), testId: "new-api" },
         { key: "folder", label: t("tree.newFolder"), testId: "new-folder" },
       ] : []),
-      { key: "rename", label: t("tree.renameTooltip"), testId: "node-rename" },
+      ...settings,
+      { key: "rename", label: t("tree.renameTooltip"), testId: "node-rename", divider: container },
+      ...ops.actions(node),
       { key: "delete", label: t("tree.deleteTooltip"), testId: "node-delete", danger: true },
     ];
   }
-  const container = node.kind === "collection" || node.kind === "folder";
   return [
     ...nodeCreateItems(node),
-    ...(container ? [{ key: "manage", label: t("container.manage"), testId: "container-manage" }] : []),
-    ...(container || node.kind === "project" || props.compact ? [
-      { key: "rename", label: t("tree.renameTooltip"), testId: "node-rename" },
-      { key: "delete", label: t("tree.deleteTooltip"), testId: "node-delete", divider: true, danger: true },
+    ...settings,
+    ...(container || node.kind === "project" || props.compact || props.tools && node.kind==="api" ? [
+      { key: "rename", label: t("tree.renameTooltip"), testId: "node-rename", divider: container },
+      ...ops.actions(node),
+      { key: "delete", label: t("tree.deleteTooltip"), testId: "node-delete", divider: !container, danger: true },
     ] : []),
   ];
 }
 
+function duplicateFocused(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.altKey || event.shiftKey || event.repeat || props.hidden ||
+      !props.tools || ops.state || ops.busy || ops.multi || document.querySelector('[role="dialog"]:not([aria-hidden=true])')) return;
+  const focus = event.target;
+  if (!(focus instanceof HTMLElement) || focus.closest('input,textarea,select,[contenteditable],.action-rail')) return;
+  const key = focus.closest<HTMLElement>('[data-directory-node]')?.dataset.directoryNode ??
+    (focus === directory.value ? props.onlineSelectedKey ?? selectedKeys.value[0] : undefined);
+  const entry = key ? ops.rows.get(key) : undefined;
+  if (!entry || entry.type !== "api" || !ops.actions(entry.node).some(item => item.key === "copy")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  ops.open(entry.node, "copy");
+}
+
 function runNodeAction(node: TreeNodeDTO | null, action: string) {
   if (!node || props.hidden) return;
+  if (action === "manage" && (node.kind === "folder" || node.kind === "collection")) return emit("container-settings", node);
+  if (action==="copyTo") return ops.open(node,"copy",undefined,undefined,true);
+  if (action==="order"||action==="copy"||action==="move") return ops.open(node,action);
   if (node.source === "online") {
     if (props.onlineWritable && rowMenuItems(node).some(item => item.key === action)) emit("online-directory-action", action, node);
     return;
   }
   if (isReadOnly.value) return;
-  if (action === "manage") openManage(node);
-  else if (action === "rename") node.kind === "workflow" ? startWorkflowRename(node) : startRename(node);
+  if (action === "rename") node.kind === "workflow" ? startWorkflowRename(node) : startRename(node);
   else if (action === "delete") node.kind === "workflow" ? startWorkflowDelete(node) : startDelete(node);
   else if (action === "group") startCreateGroup();
   else if (action === "api" && scoped.value && node.source === "local" && (node.kind === "folder" || node.kind === "collection")) {
@@ -384,26 +410,12 @@ function restoreActionFocus() {
   });
 }
 
-// —— 容器管理对话框（M10）：以完整 ContainerTarget 定位，不接受裸 kind/id ——
-const manageState = ref<{ open: boolean; target: ContainerTarget | null; name: string }>({ open: false, target: null, name: "" });
 let scopeGeneration = 0;
 watch(() => props.scopeKey, () => {
   scopeGeneration += 1;
   dialog.value = { ...dialog.value, open: false };
-  manageState.value.open = false;
   returnFocus = null;
 });
-function openManage(node: TreeNodeDTO) {
-  if (node.source !== "local" || (node.kind !== "collection" && node.kind !== "folder")) return;
-  rememberActionFocus();
-  manageState.value = {
-    open: true,
-    target: node.kind === "collection"
-      ? { kind: "collection", locator: { ...node.locator } }
-      : { kind: "folder", locator: { ...node.locator, folderIds: [...node.locator.folderIds] } },
-    name: node.label,
-  };
-}
 
 // —— 对话框（创建/重命名/删除共用一个 ConfirmDialog 实例） ——
 interface DialogState {
@@ -638,11 +650,13 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
 </script>
 
 <template>
-  <aside ref="directory" class="side" :class="{ compact }" tabindex="-1" data-testid="side-tree">
+  <aside ref="directory" class="side" :class="{ compact }" tabindex="-1" data-testid="side-tree" @keydown.ctrl.d="duplicateFocused">
     <div v-if="showCreateInHeader" class="directory-header">
       <div class="directory-heading">
         <span class="sider-title" data-testid="sider-title">{{ t("workbench.directory") }}</span>
         <div class="directory-actions">
+          <ActionMenu v-if="tools" test-id="directory-sort" :label="ops.say('目录排序和多选','Sort and select')" :items="ops.sortItems"
+            :hidden="hidden" @select="key=>key==='multiple' ? (ops.chosen=[],ops.multi=!ops.multi) : ops.changeSort(key)"><SortAscendingOutlined /></ActionMenu>
           <ActionMenu v-if="(onlineProject || createTarget) && createItems.length" :key="JSON.stringify([scopeKey, (onlineProject ?? createTarget)?.key])"
             test-id="directory-create" :label="t('workbench.createIn', { name: (onlineProject ?? createTarget)?.label })" :items="createItems"
             :hidden="hidden" @opened="openedImportTarget = importTargetKey" @select="selectDirectoryAction"><PlusOutlined /></ActionMenu>
@@ -652,6 +666,12 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
         </div>
       </div>
       <slot name="search" />
+    </div>
+    <div v-if="ops.multi" class="directory-selection" data-testid="directory-selection">
+      <span>{{ ops.say("已选","Selected") }} {{ ops.chosen.length }}</span>
+      <ActionMenu v-if="ops.selection" test-id="directory-batch" :label="ops.say('批量操作','Batch actions')"
+        :items="ops.actions(ops.selection.node)" @select="runNodeAction(ops.selection?.node ?? null, $event)" />
+      <a-button type="link" size="small" @click="ops.clear">{{ ops.say("取消","Cancel") }}</a-button>
     </div>
     <div class="directory-tree">
       <EmptyState v-if="isEmpty || !rootNode" :text="emptyText" />
@@ -665,8 +685,12 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
         <a-tree :key="scopeKey ?? rootNode.key" class="tree" :tree-data="treeData" :expanded-keys="effectiveExpandedKeys" :selected-keys="onlineProject ? [onlineSelectedKey ?? ''] : selectedKeys" :virtual="false" block-node @select="selectTreeNode" @expand="expandTreeNode">
           <template #title="{ dto }">
             <div class="node" :class="{ selected: onlineProject ? onlineSelectedKey === dto.key : selectedKeys.includes(dto.key) }"
-              :data-directory-node="dto.key"
+              :data-directory-node="dto.key" :data-drop="ops.hint===dto.key?ops.zone:undefined"
+              :draggable="ops.manual && ops.rows.has(dto.key) && !ops.rows.get(dto.key)?.fixed"
+              @dragstart="ops.start($event,dto)" @dragover="ops.over($event,dto)" @dragend="ops.stop" @drop="ops.over($event,dto,true)" @keydown.esc="ops.stop"
               :data-testid="dto.kind === 'api' ? 'tree-api-row' : dto.kind === 'workflow' ? 'tree-workflow-row' : dto.kind === 'file' ? 'tree-file-row' : dto.kind === 'collection' || dto.kind === 'folder' ? 'tree-container-row' : undefined">
+              <input v-if="ops.multi && ops.rows.has(dto.key)" type="checkbox" :checked="ops.chosen.includes(dto.key)" :disabled="!ops.eligible(ops.rows.get(dto.key)!)"
+                :aria-label="dto.label" @click.stop @change="ops.toggle(dto.key)"/>
               <button v-if="dto.kind !== 'api' && dto.kind !== 'file' && dto.kind !== 'workflow'"
                 type="button" class="toggle" data-testid="tree-group-toggle" :aria-expanded="effectiveExpandedKeys.includes(dto.key)"
                 :title="t('workbench.toggleNode', { name: dto.label })" :aria-label="t('workbench.toggleNode', { name: dto.label })" @click.stop="toggle(dto)">
@@ -689,14 +713,14 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
               </a-tooltip>
               <span v-if="dto.kind === 'collection' && dto.isDefault" class="default-marker"
                 :title="t('projectDirectory.defaultHint')" data-testid="tree-default-collection">{{ t("projectDirectory.defaultLabel") }}</span>
-              <span v-if="dto.source === 'online' ? rowMenuItems(dto).length : !isReadOnly" class="action-rail" @click.stop @keydown.stop>
+              <span v-if="rowMenuItems(dto).length || (dto.source === 'local' && !isReadOnly)" class="action-rail" @click.stop @keydown.stop>
                 <ActionMenu v-if="rowMenuItems(dto).length" class="icon-action more-trigger"
                   test-id="tree-more" :label="t('projectDirectory.rowActions', { name: dto.label })" :items="rowMenuItems(dto)"
                   :hidden="hidden"
                   @select="runNodeAction(dto, $event)">
                   <MoreOutlined />
                 </ActionMenu>
-                <template v-if="dto.source === 'local' && !compact && dto.kind !== 'collection' && dto.kind !== 'folder' && dto.kind !== 'project'">
+                <template v-if="dto.source === 'local' && !compact && !(tools && dto.kind==='api') && dto.kind !== 'collection' && dto.kind !== 'folder' && dto.kind !== 'project'">
                   <button type="button" class="icon-action" data-testid="node-rename" :aria-label="t('tree.renameTooltip')" :title="t('tree.renameTooltip')" @click.stop="runNodeAction(dto, 'rename')"><EditOutlined /></button>
                   <button type="button" class="icon-action danger" data-testid="node-delete" :aria-label="t('tree.deleteTooltip')" :title="t('tree.deleteTooltip')" @click.stop="runNodeAction(dto, 'delete')"><DeleteOutlined /></button>
                 </template>
@@ -706,16 +730,6 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
         </a-tree>
       </template>
     </div>
-    <ContainerManageDialog
-      v-if="manageState.open && manageState.target"
-      :api="api"
-      :target="manageState.target"
-      :name="manageState.name"
-      :read-only="workspace.readOnly"
-      :report-error="reportError"
-      @close="manageState.open = false; restoreActionFocus()"
-      @saved="workspace.refresh().catch(() => undefined)"
-    />
     <ConfirmDialog
       :open="dialog.open"
       :danger="dialog.action === 'delete'" :confirm-text="t(dialog.action === 'delete' ? 'common.delete' : dialog.action === 'rename' ? 'common.save' : 'common.create')"
@@ -736,6 +750,63 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
       </template>
       <p v-if="dialog.projectDelete && projectDrafts" class="impact-warning">{{ t("projectDirectory.deleteProjectDrafts") }}</p>
     </ConfirmDialog>
+    <a-modal v-if="ops.state" open :title="ops.state.mode === 'order' ? ops.say('调整顺序','Reorder') : ops.state.mode === 'copy' ? ops.say('复制','Duplicate') : ops.say('移动到','Move to')"
+      :mask-closable="false" :closable="!ops.busy" @cancel="ops.close">
+      <div class="directory-form">
+        <strong>{{ ops.state.entry.title }}{{ ops.state.items.length > 1 ? ' × ' + ops.state.items.length : '' }}</strong>
+        <div v-if="ops.state.mode==='order'" class="directory-sort" data-testid="directory-arrange">
+          <a-button v-for="button in ops.buttons" :key="button.label" :disabled="button.disabled || ops.busy" @click="ops.reorder(ops.state.entry,button.before,ops.state.stamp)">{{ button.label }}</a-button>
+        </div>
+        <template v-else>
+          <template v-if="ops.state.mode==='copy'">
+            <label v-if="ops.state.draft">{{ ops.say('复制来源','Source') }}
+              <a-select v-model:value="ops.version" :options="[{value:'draft',label:ops.say('当前草稿','Current draft')},{value:'saved',label:ops.say('已保存版本','Saved version')}]"/>
+            </label>
+            <label v-if="ops.state.items.length===1">{{ ops.say('名称','Name') }}
+              <a-input v-model:value="ops.name" data-testid="directory-name" :maxlength="256"/>
+            </label>
+            <label v-if="tools?.projects?.length">{{ ops.say('目标项目','Project') }}
+              <a-select v-model:value="ops.targetProject" show-search option-filter-prop="label" :options="[{value:'',label:ops.say('当前项目','This project')},...tools.projects.map(p=>({value:p.id,label:p.label}))]" @change="ops.target=''"/>
+            </label>
+          </template>
+          <label>{{ ops.say('目标位置','Destination') }}
+            <a-select v-model:value="ops.target" show-search option-filter-prop="label" :options="ops.destinations" data-testid="directory-destination"/>
+          </label>
+          <div v-if="ops.loading" role="status">{{ops.say("加载中…","Loading…")}}</div>
+          <div v-else-if="ops.summary" class="directory-impact" data-testid="directory-impact">
+            <div v-if="ops.summary.rows.length>1" class="directory-review">
+              <div v-for="row in ops.summary.rows" :key="row.source" :title="row.source">{{ row.source }} → {{row.label}}</div>
+            </div>
+            <span v-if="ops.summary.rows.some(row=>row.clash)" role="alert">{{ ops.say("目标已有同名项，请更名或更换位置","Name already used at destination") }}</span>
+            <span v-if="ops.summary.folders||ops.summary.rows.length>1">{{ops.say("接口","Endpoints")}} {{ops.summary.apis}} · {{ops.state.mode === "copy" ? ops.say("携带用例","Cases included") : ops.say("用例","Cases")}} {{ops.summary.cases}}</span>
+            <span v-if="ops.summary.changed.length">{{ops.say("继承变化","Inheritance changes")}} · {{ops.summary.changed.join(" · ")}}</span>
+            <span v-if="ops.summary.dependencies.required.length">{{ops.say("新建依赖","Dependencies")}} · {{ops.summary.dependencies.required.join(" · ")}}</span>
+            <label v-for="choice in ops.choices" :key="choice.key" class="directory-mapping">
+              <span>{{ choice.kind === 'variable' ? ops.say('项目变量','Project variable') : ops.say('用例环境','Case environment') }} · {{ choice.source }}</span>
+              <a-select v-if="choice.options.length" v-model:value="ops.mappingValues[choice.key]"
+                :aria-label="choice.source" :options="choice.options" show-search option-filter-prop="label" allow-clear
+                :placeholder="ops.say('选择目标','Select destination')" data-testid="directory-mapping"/>
+              <span v-else role="alert">{{ ops.say('目标项目没有可选项','No matching options in the destination') }}</span>
+            </label>
+            <span v-if="ops.collision" role="alert">{{ ops.say('每个来源需选择不同目标','Choose a distinct target for each source') }}</span>
+            <span v-if="ops.unresolved.length" role="alert">{{ops.say("需先处理","Resolve first")}} · {{ops.unresolved.join(" · ")}}</span>
+          </div>
+          <a-checkbox v-if="ops.targetProject && ops.summary?.dependencies.required.length" v-model:checked="ops.includeDependencies">{{ops.say('复制引用的组件、模型和数据集','Copy referenced components, models and datasets')}}</a-checkbox>
+          <a-checkbox v-if="ops.state.mode==='copy'" v-model:checked="ops.includeCases">{{ ops.say('包含测试用例','Include test cases') }}</a-checkbox>
+        </template>
+        <div role="alert" v-if="ops.error">{{ ops.error }}</div>
+      </div>
+      <template #footer>
+        <a-button data-testid="directory-close" :disabled="ops.busy" @click="ops.close">{{ ops.say('取消','Cancel') }}</a-button>
+        <a-button v-if="ops.state.mode!=='order'" type="primary" data-testid="directory-submit" :loading="ops.busy" :disabled="ops.blocked || !ops.target || (ops.state.mode==='copy' && ops.state.items.length===1 && !ops.name.trim())" @click="ops.confirm">
+          {{ ops.state.mode==='copy'?ops.say('复制','Duplicate'):ops.say('移动','Move') }}</a-button>
+      </template>
+    </a-modal>
+    <div v-if="!ops.state && (ops.undo || ops.error || ops.copied)" class="directory-notice" role="status">
+      {{ ops.error || (ops.copied ? ops.say('已复制到 ','Copied to ') + ops.copied : ops.say('顺序已更新','Order updated')) }}
+      <a-button v-if="ops.undo" type="link" size="small" :disabled="ops.busy" @click="ops.submit(ops.undo.change,ops.undo.revision)">{{ ops.say('撤销','Undo') }}</a-button>
+      <button type="button" :aria-label="ops.say('关闭','Close')" @click="ops.undo=undefined;ops.error='';ops.copied=''">×</button>
+    </div>
   </aside>
 </template>
 
@@ -763,6 +834,8 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
   white-space: nowrap;
 }
 
+.directory-selection { display:flex; align-items:center; padding:2px 10px; gap:6px; }
+.directory-selection span:first-child { margin-inline-end:auto; }
 .directory-tree { flex: 1; min-height: 0; overflow: auto; padding: 2px 6px 12px; }
 
 /* —— 根行（工作区名） —— */
@@ -988,4 +1061,17 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
   font-size: var(--font-size-sm);
   line-height: 1.7;
 }
+.node[data-drop="inside"] { background:var(--primary-soft,#deeaff);outline:1px solid var(--primary,#3456ef) }
+.node[data-drop="before"] {box-shadow: inset 0 2px #3456ef}
+.node[data-drop="after"] {box-shadow: inset 0 -2px #3456ef}
+.directory-impact {display:grid;gap:6px;color:var(--text-secondary,#506484)}
+.directory-review{max-height:130px;overflow:auto}
+.directory-mapping { display:grid; gap:4px; min-width:0; margin-top:6px }
+.directory-form,.directory-form > label:not(.ant-checkbox-wrapper) {display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
+.directory-form > label:not(.ant-checkbox-wrapper) {gap:4px}
+.directory-form > .ant-checkbox-wrapper {display:flex;align-items:center;margin-inline-start:0}
+.directory-form [role=alert]{color:var(--danger,#be2525)}
+.directory-sort,.directory-notice{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.directory-notice{padding:8px;overflow-wrap:anywhere;max-height:9em;overflow:auto}
+.directory-notice button:last-child{margin-inline-start:auto;background:transparent;border:none;cursor:pointer}
 </style>

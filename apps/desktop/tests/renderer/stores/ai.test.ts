@@ -557,6 +557,19 @@ describe("ai store：可信准备与显式确认（迁移既有业务覆盖）",
 });
 
 describe("ai store：勾选采用与丢弃（裁定③④，沿用任务 1 语义）", () => {
+  it("identifies duplicate model suggestions and keeps one copy after adoption", async () => {
+    const ctx = await withConfig(await seeded());
+    await ctx.ai.fetchSuggestions();
+    await ctx.ai.confirmAssistance();
+    const first = ctx.ai.suggestions![0]!;
+    ctx.ai.suggestions!.push({ ...first, id: "other", name: "same request and assertions" });
+    const before = ctx.editor.api!.cases.length;
+    ctx.ai.toggleSelect(first.id);
+    ctx.ai.toggleSelect("other");
+    expect(ctx.ai.adopt()).toBe(1);
+    expect(ctx.editor.api!.cases).toHaveLength(before + 1);
+    expect(ctx.editor.api!.cases.at(-1)?.tags).toContain("AI");
+  });
   it("adopt：勾选并入 editor.api.cases（沿用 core 本地 id），列表清空、抽屉关闭、**不触发保存**", async () => {
     const ctx = await withConfig(await seeded());
     await ctx.ai.fetchSuggestions();

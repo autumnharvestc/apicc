@@ -123,6 +123,7 @@ describe("parseContractOpenapi", () => {
     const pet = imported.project.models.find((model) => model.name === "Pet");
     expect(pet?.schema).toMatchObject({ kind: "object" });
     if (pet?.schema.kind !== "object") throw new Error("Expected the Pet model to be an object schema.");
+    expect(asset.contract.responses).toContainEqual(expect.objectContaining({ kind: "componentRef", status: "404" }));
     expect(pet.schema.properties.friend).toMatchObject({ kind: "modelRef", modelId: pet.id });
 
     expect(JSON.stringify(imported)).not.toContain("synthetic-import-token");
@@ -130,7 +131,6 @@ describe("parseContractOpenapi", () => {
       expect.objectContaining({ code: "SCHEMA_EXTERNAL_REFERENCE_UNSUPPORTED", ownerId: expect.any(String), path: expect.stringContaining("remote") }),
       expect.objectContaining({ code: "SCHEMA_KEYWORD_UNKNOWN", ownerId: expect.any(String), path: expect.stringContaining("x-vendor-shape") }),
       expect.objectContaining({ code: "AUTH_VALUE_REMOVED", ownerId: expect.any(String), path: expect.stringContaining("Token/example") }),
-      expect.objectContaining({ code: "RESPONSE_REFERENCE_STATUS_UNREPRESENTED", ownerId: asset.contract.id, path: expect.stringContaining("404") }),
       expect.objectContaining({ code: "REQUEST_BODY_FIELD_UNSUPPORTED", ownerId: asset.contract.id, path: expect.stringContaining("requestBody/description") }),
       expect.objectContaining({ code: "OPENAPI_OPERATION_FIELD_UNSUPPORTED", ownerId: asset.contract.id, path: expect.stringContaining("externalDocs") }),
     ]));
@@ -179,15 +179,14 @@ describe("parseContractOpenapi", () => {
     expect(request.path).toBe("/pets/{id}");
     expect(request.pathParams).toHaveLength(1);
     expect(request.query).toHaveLength(1);
-    expect(request.query[0]).toMatchObject({ kind: "inline", name: "page", schema: { kind: "scalar", type: "integer", default: 1, examples: [4] } });
+    expect(request.query[0]).toMatchObject({ kind: "inline", name: "page", schema: { kind: "scalar", type: "integer", default: 1, parameterExamples: [{ name: "example", value: 4 }] } });
     expect("value" in request.query[0] ? request.query[0].value : undefined).toBeUndefined();
     expect(request.headers).toHaveLength(1);
     expect(request.headers[0]).toMatchObject({ kind: "componentRef", expectedKind: "parameter" });
-    expect(request.body).toMatchObject({ kind: "json", content: "", schema: { kind: "modelRef" } });
+    expect(request.body).toMatchObject({ kind: "json", required: true, content: "", schema: { kind: "modelRef" } });
     expect(request.auth).toMatchObject({ kind: "componentRef", expectedKind: "auth" });
     expect(imported.diagnostics).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: "ASSET_MODEL_REFERENCE_CYCLE", ownerId: expect.any(String), path: expect.stringContaining("schema.modelId") }),
-      expect.objectContaining({ code: "REQUEST_BODY_REQUIRED_UNREPRESENTED", ownerId: asset.contract.id, path: expect.stringContaining("parameters/2/required") }),
     ]));
   });
 
@@ -277,9 +276,7 @@ describe("parseContractOpenapi", () => {
     expect(multiple?.kind).toBe("allOf");
     if (multiple?.kind !== "allOf") throw new Error("Expected all same-level composition keywords to be retained.");
     expect(multiple.variants.map((variant) => variant.kind)).toEqual(["scalar", "scalar", "oneOf", "anyOf"]);
-    expect(imported.diagnostics).toEqual(expect.arrayContaining([
-      expect.objectContaining({ code: "SCHEMA_KEYWORD_UNSUPPORTED", ownerId: models.get("MultipleCompositions")?.id, path: expect.stringContaining("allOf/0/minLength") }),
-    ]));
+    expect(multiple.variants[1]).toMatchObject({ type: "string", minLength: 2 });
   });
 
   it("does not infer a string shape from untyped required or additionalProperties composition siblings", () => {
@@ -375,12 +372,10 @@ describe("parseContractOpenapi", () => {
     expect(request.protocol).toBe("http");
     if (request.protocol !== "http") throw new Error("Expected the OpenAPI HTTP request.");
     expect(request.body).toMatchObject({ kind: "json", content: "", schema: { kind: "object" } });
-    expect(JSON.stringify(request.body)).not.toContain("request-only-Ada");
+    expect(request.body).toMatchObject({ mediaExamples: [{ name: "example", value: { displayName: "request-only-Ada" } }] });
     expect(JSON.stringify(asset.contract.responses)).toContain("visible-response-example");
     const diagnosticPaths = imported.diagnostics.map((diagnostic) => `${diagnostic.code}:${diagnostic.path}`);
     for (const path of [
-      "REQUEST_BODY_MEDIA_FIELD_UNSUPPORTED:requestBody/content/application/json/example",
-      "REQUEST_BODY_MEDIA_FIELD_UNSUPPORTED:requestBody/content/application/json/examples",
       "REQUEST_BODY_MEDIA_FIELD_UNSUPPORTED:requestBody/content/application/json/encoding",
       "REQUEST_BODY_MEDIA_FIELD_UNSUPPORTED:requestBody/content/application/json/x-request-unknown",
       "OPENAPI_EXTERNAL_REFERENCE_UNSUPPORTED:requestBody/content/application/json/examples/remote/$ref",

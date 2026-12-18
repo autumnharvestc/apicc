@@ -12,9 +12,10 @@ import { privateRevision } from "../execution/privateRevision.js";
 import { caseVersion } from "../execution/resultVersion.js";
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Button as AButton, Input as AInput, Select as ASelect, Tooltip as ATooltip } from "ant-design-vue";
+import { Modal as AModal, Button as AButton, Input as AInput, Select as ASelect, Tooltip as ATooltip } from "ant-design-vue";
 import { DashboardOutlined, EllipsisOutlined, PlayCircleOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons-vue";
 import type { DatasetAsset, TestCase } from "@apicc/core";
+import ContractTestPlan from "./ContractTestPlan.vue";
 import { ApiRequestSchema } from "@apicc/core/schema";
 import type { useCasesStore } from "../stores/cases.js";
 import type { CaseIdentity } from "../stores/cases.js";
@@ -65,7 +66,7 @@ const props = defineProps<{
   refreshingDisk?: boolean;
 }>();
 const emit = defineEmits<{ (e: "stress", caseId: string): void; (e: "show-result"): void }>();
-const { t } = useI18n();
+const { t,locale } = useI18n();
 const overrideJson = ref("");
 const overrideError = ref("");
 const assertionError = ref("");
@@ -136,14 +137,14 @@ const saveState = computed(() => {
 });
 // 断言执行结果（只读展示数据）：取自当前用例最近一次运行采集到的证据。
 const assertionResults = computed(() => {
-  const rows: { row?: number; sample: number; id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string }[] = [];
+  const rows: { code?: string; row?: number; sample: number; id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string }[] = [];
   const record=selectedRun.value;
   if (previous.value || record?.cancelled || record?.result?.failureKind==="aborted" || record?.result?.outcomes?.some(x=>x.failureKind==="aborted")) return rows;
   for (const [index, outcome] of (selectedRun.value?.result?.outcomes ?? []).entries()) {
     if (outcome.caseId && outcome.caseId !== selected.value?.id) continue;
     if (outcome.apiId && props.editor.locator?.apiId && outcome.apiId !== props.editor.locator.apiId) continue;
     for (const item of outcome.evidence?.assertions ?? []) {
-      rows.push({ row: outcome.row, sample: index + 1, id: item.id.text, pass: item.pass, message: item.message.text, actual: item.actual?.text, expected: item.expected?.text, differencePath: item.differencePath?.text });
+      rows.push({ code: item.code?.text, row: outcome.row, sample: index + 1, id: item.id.text, pass: item.pass, message: item.message.text, actual: item.actual?.text, expected: item.expected?.text, differencePath: item.differencePath?.text });
     }
   }
   return rows;
@@ -389,11 +390,21 @@ function updateScope(testCase: TestCase, scope: string) {
 }
 
 const deleteTarget = ref<{ key: string; identity: CaseIdentity; name: string } | null>(null);
+const copyTarget=ref<{key:string;identity:CaseIdentity}>();
+function copyCurrentCase(version:"saved"|"draft"){
+  const target=copyTarget.value;
+  copyTarget.value=undefined;
+  if(!target||target.key!==contextKey.value||props.readOnly)return;
+  const newItem=props.cases.copyCase(target.identity,version,locale.value==="zh-CN"?" - 副本":" - Copy");
+  selectCase(newItem.id,newItem.scope);
+  void nextTick(()=>editorRoot.value?.querySelector<HTMLInputElement>('[data-testid="case-name"]')?.select());
+}
 function caseActions(testCase: TestCase) {
   const reason = unavailableRunReason(testCase);
   return [
     { key: "run", label: reason ? t("testWorkbench.unavailableRun", { reason }) : testCase===selected.value && rowValue.value ? t("quality.oneRow",{n:Number(rowValue.value)+1}) : t("case.run"), testId: "case-menu-run", disabled: !!reason },
     { key: "stress", label: t("case.stress"), testId: "case-menu-stress", disabled: props.stressDisabled },
+    { key: "copy", label: locale.value==="zh-CN"?"复制":"Duplicate", testId:"case-menu-copy", disabled: props.readOnly },
     { key: "edit", label: t("tree.rename"), disabled: props.readOnly },
     { key: "delete", label: t("case.remove"), testId: "case-menu-delete", disabled: props.readOnly || visibleCases.value.length <= 1, danger: true },
   ];
@@ -401,6 +412,12 @@ function caseActions(testCase: TestCase) {
 
 function onCaseAction(action: string, testCase: TestCase) {
   const identity = identityOf(testCase);
+  if (action==="copy" && !props.readOnly) {
+    const saved=session.value?.snapshot ? (JSON.parse(session.value.snapshot) as {cases:TestCase[]}).cases.find(c=>c.id===testCase.id&&c.scope===testCase.scope) : undefined;
+    copyTarget.value={key:contextKey.value,identity};
+    if(!saved||JSON.stringify(saved)===JSON.stringify(testCase))copyCurrentCase("draft");
+    return;
+  }
   if (action === "run") {
     if (unavailableRunReason(testCase)) return;
     const row=testCase===selected.value && rowValue.value ? Number(rowValue.value):undefined;
@@ -570,6 +587,9 @@ function removeOp(kind: "pre" | "post", index: number) {
       </div>
 
       <div class="case-editor">
+      <ContractTestPlan v-if="editor.api.contract.request.protocol === 'http' && !caseUnavailable" :key="contextKey"
+        :editor="editor" :selected="selected" :ai="ai" :read-only="readOnly || savingCurrent || refreshingDisk || diskCaseBlocked"
+        :report-error="reportError" :can-operate="canOperate" @saved="item => { selectCase(item.id, item.scope); refreshCases?.().catch(reportError); }" />
       <div v-if="workbench && !selected" class="empty-cases">
         <h2>{{ editor.api.contract.metadata.name }}</h2>
         <p v-if="caseUnavailable" role="status">{{ t("workbenchPosition.unavailable") }}</p>
@@ -603,7 +623,7 @@ function removeOp(kind: "pre" | "post", index: number) {
             <a-button size="small" type="primary" data-testid="case-save" :disabled="readOnly || refreshingDisk || diskCaseBlocked || savingCurrent"
               @click="saveCases()">{{ t("case.save") }}</a-button>
             <ActionMenu test-id="case-detail-more" :label="t('requestWorkbench.more')"
-              :items="[...caseActions(selected).filter(item => item.key === 'edit' || item.key === 'delete'), ...(suggestCases ? [{ key: 'suggest', label: t('ai.suggestBtn'), disabled: readOnly || ai?.suggestLoading }] : [])]"
+              :items="[...caseActions(selected).filter(item => item.key === 'copy' || item.key === 'edit' || item.key === 'delete'), ...(suggestCases ? [{ key: 'suggest', label: t('ai.suggestBtn'), disabled: readOnly || ai?.suggestLoading }] : [])]"
               @select="onCaseAction($event, selected!)"><EllipsisOutlined /></ActionMenu>
           </div>
         </div>
@@ -726,6 +746,14 @@ function removeOp(kind: "pre" | "post", index: number) {
       <slot name="after-cases" :previous="previous" />
       </div>
       </div>
+      <a-modal v-if="copyTarget" open :title="locale==='zh-CN'?'选择复制来源':'Duplicate from'" @cancel="copyTarget=undefined">
+        {{ visibleCases.find(c=>c.id===copyTarget!.identity.caseId&&c.scope===copyTarget!.identity.scope)?.name }}
+        <template #footer>
+          <a-button @click="copyTarget=undefined">{{ locale==='zh-CN'?'取消':'Cancel' }}</a-button>
+          <a-button @click="copyCurrentCase('saved')">{{ locale==='zh-CN'?'已保存版本':'Saved version' }}</a-button>
+          <a-button type="primary" @click="copyCurrentCase('draft')">{{ locale==='zh-CN'?'当前草稿':'Draft' }}</a-button>
+        </template>
+      </a-modal>
       <ConfirmDialog v-if="workbench" :open="deleteTarget !== null"
       danger :confirm-text="t('common.delete')" :title="t('testWorkbench.deleteCase', { name: deleteTarget?.name ?? '' })"
         @cancel="finishDelete(false)" @confirm="finishDelete(true)" />

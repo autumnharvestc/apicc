@@ -1,5 +1,7 @@
 /** Side-effect-light schema entry point for renderer/preload runtime validation. */
 export * from "./ai/config.js";
+export { ContainerSettingsSchema, previewContainerSettings, effectiveAuth, parameterLayers, pathPrefixes,
+  type ContainerSettings, type ContainerPreviewRow } from "./request/containerSettings.js";
 export { AiCaseWireOutputSchema, AiAssertionWireOutputSchema, AiWireAssertionSchema, AiWireStringEntriesSchema } from "./ai/types.js";
 export { AiAssertionOutputSchema } from "./ai/assertions.js";
 export { AiAnalysisOutputSchema } from "./ai/analysis.js";
@@ -231,6 +233,7 @@ export * from "./stress/plan.js";
 export * from "./stress/reportV2.js";
 export { StressStatisticsSchema, type StressStatistics } from "./stress/model.js";
 export * from "./testing/model.js";
+export * from "./testing/contractPlan.js";
 export * from "./workflow/model.js";
 export { validateEnablement, transitionWorkflowStatus, guardPublishedWorkflows } from "./workflow/validate.js";
 export * from "./workflow/predicate.js";
@@ -240,3 +243,5 @@ export type { AssertOperatorDescriptor } from "./plugin/types.js";
 export { builtinAssertDescriptors } from "./assert/operators.js";
 export { StressComparisonSchema } from "./stress/compare.js";
 export { stressArrivalWindowNotices, type StressArrivalWindowNotice } from "./stress/arrivalWindow.js";
+
+export {referencesFromApiAsset,referencesFromComponentAsset,referencesFromModelAsset,type AssetReference} from "./assets/graph.js";

@@ -1,4 +1,4 @@
-import { collectionScriptRequirements, workflowScriptRequirements, mergeScriptRequirements, compileWorkflowPlan, resolveSuitePlan, prepareDebugExecution, selectCredentialRequests, suiteCaseRequests, workflowPlanRequests, resolveRequestSettings, RequestSettingsOverrideSchema, assertRequestSettingsApplicable, createEvidenceBudget, type ProjectSnapshot, type DebugExecutionPlan, type ResolvedSuitePlan, type CompiledWorkflowPlan, type CredentialRequestSelection, type RequestSettingsOverride, type CoreScriptRequirement, type EvidenceLimits } from "@apicc/core";
+import { collectionScriptRequirements, workflowScriptRequirements, mergeScriptRequirements, compileWorkflowPlan, resolveSuitePlan, prepareDebugExecution, selectCredentialRequests, suiteCaseRequests, workflowPlanRequests, scopedRequestSettings, RequestSettingsOverrideSchema, assertRequestSettingsApplicable, createEvidenceBudget, type ProjectSnapshot, type DebugExecutionPlan, type ResolvedSuitePlan, type CompiledWorkflowPlan, type CredentialRequestSelection, type RequestSettingsOverride, type CoreScriptRequirement, type EvidenceLimits } from "@apicc/core";
 import { TaskTargetSchema, ExecutionProfileSchema, type TaskTarget, type ExecutionProfile, type ServerProjectScope } from "../contract/index.js";
 import { executionCapabilities } from "./capabilities.js";
 import { ProjectAssetsSchema, type ProjectAssets, type ScriptRequirement } from "../contract/index.js";
@@ -126,18 +126,20 @@ export function prepareExecution(input: PrepareExecutionInput): PreparedExecutio
     workflowPlan = compileWorkflowPlan(snapshot, target.workflowId, { environmentId }); selections = workflowPlanRequests(snapshot, workflowPlan);
     scriptRequirements = workflowScriptRequirements(snapshot, target.workflowId, environmentId);
   }
-  const requiredCapabilities = [...new Set([`task:${target.kind}`, ...(target.kind === "stress" ? ["stress:local-workers-v1"] : []), ...selectCredentialRequests(snapshot, selections).map(({ request }) => `protocol:${request.protocol}`), ...(scriptRequirements.length ? ["script:trusted-core"] : [])])].sort();
+  const requests = selectCredentialRequests(snapshot, selections);
+  const requiredCapabilities = [...new Set([`task:${target.kind}`, ...(target.kind === "stress" ? ["stress:local-workers-v1"] : []), ...requests.map(({ request }) => `protocol:${request.protocol}`), ...(scriptRequirements.length ? ["script:trusted-core"] : [])])].sort();
   const available = executionCapabilities(profile);
   for (const capability of [...requiredCapabilities, ...(input.requiredCapabilities ?? [])]) if (!available.includes(capability)) throw new Error(`Execution profile ${profile} lacks ${capability}${scriptRequirements.length ? `: ${scriptRequirements[0]!.scriptId}` : ""}`);
   const scriptTimeoutMs = input.scriptTimeoutMs ?? 3000; const maximum = input.maxScriptTimeoutMs ?? 10000;
   if (![scriptTimeoutMs, maximum].every(value => Number.isSafeInteger(value) && value > 0 && value <= 2147483647) || scriptTimeoutMs > maximum) throw new Error("scriptTimeoutMs exceeds valid maximum");
   const requestSettings = RequestSettingsOverrideSchema.parse({ ...(target.kind === "debug" ? target.invocation.settings : {}), ...input.requestSettings });
   const limits = RequestSettingsOverrideSchema.parse(input.requestSettingsLimits ?? {});
-  for (const selected of selections) {
-    const { request } = selectCredentialRequests(snapshot, [selected])[0]!;
-    assertRequestSettingsApplicable(request.protocol, selected?.testCase?.requestSettingsOverride ?? {}, requestSettings);
-    const settings = resolveRequestSettings(selected?.testCase?.requestSettingsOverride, requestSettings);
+  for (const [index, { asset, request }] of requests.entries()) {
+    const testCase = selections[index]!.testCase;
+    assertRequestSettingsApplicable(request.protocol, request.requestSettings ?? {}, testCase?.requestSettingsOverride ?? {}, requestSettings);
+    const settings = scopedRequestSettings(snapshot.context.getContainerSettings?.(asset.contract.id) ?? [], request, testCase, requestSettings);
     for (const name of Object.keys(limits) as (keyof RequestSettingsOverride)[]) {
+      if (request.protocol !== "http" && name !== "connectTimeoutMs" && name !== "totalTimeoutMs") continue;
       const ceiling = limits[name]!; const actual = settings[name];
       if (typeof ceiling === "number" && typeof actual === "number" ? actual > ceiling : ceiling === false && actual === true) throw new Error(`Request setting ${name} exceeds administrator maximum`);
     }

@@ -1,7 +1,9 @@
-import type { JsonValue, SchemaNode } from "../contract/schemaNode.js";
+import { compileRegex } from "../assert/regex.js";
+import { constraintShape, constraintKeys, type SchemaAnnotations, type JsonValue, type SchemaNode } from "../contract/schemaNode.js";
 import type { ContractImportDiagnostic } from "./contractOpenapi.js";
 
 export interface SchemaMappingContext {
+  legacy?: boolean;
   ownerId: string;
   sourcePath: string;
   modelIds: ReadonlyMap<string, string>;
@@ -21,7 +23,7 @@ const schemaKeywords = new Set([
 ]);
 
 const supportedKeys = new Set([
-  "$ref", "type", "description", "default", "enum", "examples", "example", "items", "properties",
+  ...constraintKeys, "nullable", "x-nullable", "$ref", "type", "description", "default", "enum", "examples", "example", "items", "properties",
   "required", "additionalProperties", "allOf", "anyOf", "oneOf",
 ]);
 
@@ -102,10 +104,23 @@ export function mapContractSchema(input: unknown, context: SchemaMappingContext)
     return { kind: "scalar", type: "string" };
   }
 
+  if (Array.isArray(source.type) && source.type.length > 0 && source.type.every((t) => ["number", "integer", "string", "boolean", "object", "array", "null"].includes(t))) {
+    const types = [...new Set(source.type)];
+    const nonNull = types.filter(t => t !== "null");
+    if (nonNull.length <= 1) {
+      return { ...mapContractSchema({ ...source, type: nonNull[0] ?? "null" }, context),
+        ...(types.length === 2 ? { nullable: true } : {}) };
+    }
+    const { description, example, examples, default: fallback, enum: values, ...shape } = source;
+    return {
+      ...mapAnnotations({ description, example, examples, default: fallback, enum: values }, context),
+      kind: "anyOf", variants: types.map(type => mapContractSchema({ ...shape, type }, context)),
+    };
+  }
   if (typeof source.$ref === "string") {
     const modelId = context.modelIds.get(source.$ref);
     for (const key of Object.keys(source)) {
-      if (["$ref", "description", "default", "enum", "example", "examples"].includes(key)) continue;
+      if ((!context.legacy && Object.hasOwn(constraintShape, key)) || ["$ref", "description", "default", "enum", "example", "examples"].includes(key)) continue;
       const code = schemaKeywords.has(key) ? "SCHEMA_KEYWORD_UNSUPPORTED" : "SCHEMA_KEYWORD_UNKNOWN";
       addDiagnostic(context, code, `${context.sourcePath}/${key}`, "This keyword beside a schema reference is not represented by the contract schema model.");
     }
@@ -115,7 +130,7 @@ export function mapContractSchema(input: unknown, context: SchemaMappingContext)
     addDiagnostic(context, code, `${context.sourcePath}/$ref`, source.$ref.startsWith("#/")
       ? "The local schema reference was not found and was represented as a string."
       : "External schema references are not fetched and were represented as a string.");
-    return { ...annotations, kind: "scalar", type: "string" };
+    return { ...annotations, unsupported: ["$ref"], kind: "scalar", type: "string" };
   }
 
   for (const key of Object.keys(source)) {
@@ -128,6 +143,8 @@ export function mapContractSchema(input: unknown, context: SchemaMappingContext)
   }
 
   const annotations = mapAnnotations(source, context);
+  const unsupported = Object.keys(source).filter(k => !supportedKeys.has(k) && !k.startsWith("x-") && !["title", "description", "deprecated", "xml", "externalDocs", "$comment", "$id", "$schema"].includes(k));
+  if (unsupported.length) annotations.unsupported = [...(annotations.unsupported ?? []), ...unsupported];
   const compositionKinds = (["allOf", "oneOf", "anyOf"] as const).filter((kind) => source[kind] !== undefined);
   if (compositionKinds.length > 0) {
     const hasBaseShape = source.type !== undefined
@@ -224,25 +241,55 @@ export function mapContractSchema(input: unknown, context: SchemaMappingContext)
     boolean: "boolean",
     null: "null",
   };
-  if (typeof type === "string" && scalarTypes[type]) return { ...annotations, kind: "scalar", type: scalarTypes[type] };
-  if (Array.isArray(type)) {
-    const variants = type.flatMap((item) => {
-      const mapped = typeof item === "string" ? scalarTypes[item] : undefined;
-      return mapped ? [{ kind: "scalar" as const, type: mapped }] : [];
-    });
-    if (variants.length === type.length) return { ...annotations, kind: "oneOf", variants };
-  }
-
-  if (type !== undefined) addDiagnostic(context, "SCHEMA_TYPE_UNSUPPORTED", `${context.sourcePath}/type`, "The source type is not supported and was represented as a string.");
-  return { ...annotations, kind: "scalar", type: "string" };
+  if (typeof type === "string" && Object.hasOwn(scalarTypes, type)) return { ...annotations, kind: "scalar", type: scalarTypes[type]! };
+  addDiagnostic(context, "SCHEMA_TYPE_UNSUPPORTED", `${context.sourcePath}/type`, "Missing or unsupported type. A string placeholder cannot determine validity.");
+  return { ...annotations, unsupported: [...(annotations.unsupported ?? []), "type"], kind: "scalar", type: "string" };
 }
 
-function mapAnnotations(source: Record<string, unknown>, context: SchemaMappingContext): Pick<SchemaNode, "description" | "default" | "examples" | "enum"> {
+function mapAnnotations(source: Record<string, unknown>, context: SchemaMappingContext): SchemaAnnotations {
   const annotationPath = context.sourcePath;
   const lastSegment = annotationPath.split("/").at(-1) ?? "";
   const sensitive = isCredentialFieldName(lastSegment);
   const description = typeof source.description === "string" ? source.description : undefined;
-  const annotations: Pick<SchemaNode, "description" | "default" | "examples" | "enum"> = {};
+  const annotations: SchemaAnnotations = {};
+
+  const diagnose = (code: string, key: string, reason: string) => {
+    addDiagnostic(context, code, `${annotationPath}/${key}`, reason);
+    (annotations.unsupported ??= []).push(key);
+  };
+  if (context.legacy && (source.nullable === true || source["x-nullable"] === true)) annotations.nullable = true;
+  if (!context.legacy && source.nullable !== undefined) diagnose("SCHEMA_KEYWORD_UNSUPPORTED", "nullable", "Use a type union with null in OpenAPI 3.1.");
+  for (const key of constraintKeys) {
+    const value = source[key];
+    if (value === undefined) continue;
+    if (context.legacy && (key === "exclusiveMinimum" || key === "exclusiveMaximum")) {
+      const bound = key === "exclusiveMinimum" ? "minimum" : "maximum";
+      if (value === false) continue;
+      if (value !== true || annotations[bound] === undefined) {
+        diagnose("SCHEMA_CONFLICT", key, "An exclusive flag needs a corresponding numeric bound.");
+      } else {
+        annotations[key] = annotations[bound];
+        delete annotations[bound];
+      }
+      continue;
+    }
+    if (!constraintShape[key].safeParse(value).success) {
+      diagnose("SCHEMA_CONFLICT", key, "Invalid constraint value. Validation is unavailable.");
+      continue;
+    }
+    Object.assign(annotations, { [key]: value });
+  }
+  const min = Math.max(annotations.minimum ?? -Infinity, annotations.exclusiveMinimum ?? -Infinity);
+  const max = Math.min(annotations.maximum ?? Infinity, annotations.exclusiveMaximum ?? Infinity);
+  if (min > max || (min === max && (annotations.exclusiveMinimum === min || annotations.exclusiveMaximum === max))) {
+    diagnose("SCHEMA_CONFLICT", "minimum", "Numeric bounds exclude every value.");
+  }
+  if ((annotations.minItems ?? 0) > (annotations.maxItems ?? Infinity)) diagnose("SCHEMA_CONFLICT", "minItems", "Minimum item count exceeds maximum.");
+  if ((annotations.minLength ?? 0) > (annotations.maxLength ?? Infinity)) diagnose("SCHEMA_CONFLICT", "minLength", "Minimum length exceeds maximum.");
+  if (annotations.pattern !== undefined) {
+    try { compileRegex(annotations.pattern); }
+    catch { diagnose("SCHEMA_PATTERN_UNSUPPORTED", "pattern", "Pattern retained but cannot be evaluated safely using RE2."); }
+  }
 
   if (source.default !== undefined) {
     if (isJsonValue(source.default)) {

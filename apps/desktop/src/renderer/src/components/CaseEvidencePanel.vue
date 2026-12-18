@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { contractFailure, inconclusive } from "../contractAssertionText.js";
 import ExecutionConsole from "./ExecutionConsole.vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -117,12 +118,12 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
         <h4 class="block-title">{{ t('response.assertions') }}</h4>
         <article v-for="(assertion,index) in evidence.assertions" :key="index" class="proof-card" data-testid="assertion-evidence">
           <header>
-            <strong class="verdict" :class="assertion.pass ? 'is-pass' : 'is-fail'">{{ t(assertion.pass ? 'response.passed' : 'response.failed') }}</strong>
+            <strong class="verdict" :class="assertion.pass ? 'is-pass' : 'is-fail'">{{ !assertion.pass && inconclusive(assertion.code.text) ? (locale === 'zh-CN' ? '无法判断' : 'Inconclusive') : t(assertion.pass ? 'response.passed' : 'response.failed') }}</strong>
             <span v-if="!workflowRow" class="mono fact-id">{{ assertion.id.text }}</span>
             <span v-if="workflowRow">{{ te("wf.report."+assertion.op.text) ? t("wf.report."+assertion.op.text) : assertion.op.text }}</span>
             <code v-else class="mono">{{ assertion.op.text }} · {{ assertion.code.text }}</code>
           </header>
-          <p v-if="!workflowRow || !assertion.pass && !assertion.actual" class="business-text">{{ assertion.message.text }}</p>
+          <p v-if="!workflowRow || !assertion.pass && !assertion.actual" class="business-text">{{ contractFailure(assertion.code.text, assertion.message.text, locale) }}</p>
           <dl class="proof-fields">
             <div><dt>{{ t('caseEvidence.selector') }}</dt><dd>{{ selector(assertion.selector.text) }}</dd></div>
             <div v-if="assertion.differencePath"><dt>{{ t('caseEvidence.differencePath') }}</dt><dd>{{ assertion.differencePath.text }}</dd></div>

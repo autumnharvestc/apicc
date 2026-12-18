@@ -356,6 +356,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       const updated=await api.listTestingAssets({root:view.context.root,project:clone(view.context.project)});
       if(store.view!==view || !store.current || generation!==token)return;
       view.cases=updated.cases;
+      view.collections=updated.collections;
       store.invalidatePreview();
       // A case save moves the project revision too. Rebase only if the selected asset has not changed.
       const asset=store.suite??store.dataset;

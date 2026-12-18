@@ -136,6 +136,7 @@ function collectProjectMappings(project: ContractProject, targetProjectId: strin
 
 function collectCollectionMappings(collection: ContractCollection, projectId: string, scope: string, mapper: IdMapper, createTargetId?: (allocatedId: string) => string): void {
   mapper.declare("collection", collection.id, projectId, createTargetId);
+  if (collection.settings?.auth) collectAuthMapping(collection.settings.auth, projectId, mapper);
   collectOperations(collection.preOperations, operationScope(scope, "pre"), mapper);
   collectOperations(collection.postOperations, operationScope(scope, "post"), mapper);
   for (const folder of collection.folders) collectFolderMappings(folder, scope, projectId, mapper);
@@ -144,6 +145,7 @@ function collectCollectionMappings(collection: ContractCollection, projectId: st
 
 function collectFolderMappings(folder: ContractFolder, parentScope: string, projectId: string, mapper: IdMapper): void {
   mapper.declare("folder", folder.id, parentScope);
+  if (folder.settings?.auth) collectAuthMapping(folder.settings.auth, projectId, mapper);
   const scope = folderScope(parentScope, folder.id);
   collectOperations(folder.preOperations, operationScope(scope, "pre"), mapper);
   collectOperations(folder.postOperations, operationScope(scope, "post"), mapper);
@@ -328,6 +330,7 @@ function findFolderApiAsset(folder: ContractFolder, contractId: string): ApiAsse
 }
 
 function rewriteCollection(source: ContractCollection, target: ContractCollection, projectId: string, mapper: IdMapper, scope: string): void {
+  if (source.settings?.auth && target.settings?.auth) rewriteAuth(source.settings.auth, target.settings.auth, projectId, mapper);
   target.preOperations.forEach((operation, index) => {
     operation.id = mapper.reference("operation", source.preOperations[index].id, operationScope(scope, "pre"));
   });
@@ -340,6 +343,7 @@ function rewriteCollection(source: ContractCollection, target: ContractCollectio
 }
 
 function rewriteFolder(source: ContractFolder, target: ContractFolder, projectId: string, mapper: IdMapper, parentScope: string): void {
+  if (source.settings?.auth && target.settings?.auth) rewriteAuth(source.settings.auth, target.settings.auth, projectId, mapper);
   const scope = folderScope(parentScope, source.id);
   target.preOperations.forEach((operation, index) => {
     operation.id = mapper.reference("operation", source.preOperations[index].id, operationScope(scope, "pre"));
@@ -392,9 +396,8 @@ function rewriteRequest(source: ApiRequest, target: ApiRequest, contractId: stri
   target.cookies.forEach((parameter, index) => rewriteParameter(source.cookies[index], parameter, contractId, projectId, mapper));
   rewriteAuth(source.auth, target.auth, projectId, mapper);
   if (source.protocol === "http" && target.protocol === "http") {
-    if (source.body.kind === "json" || source.body.kind === "xml" || source.body.kind === "text") {
-      if (target.body.kind === source.body.kind && source.body.schema && target.body.schema) rewriteSchema(target.body.schema, projectId, mapper);
-    } else if (source.body.kind === "urlencoded" && target.body.kind === "urlencoded") {
+    if ("schema" in target.body && target.body.schema) rewriteSchema(target.body.schema, projectId, mapper);
+    if (source.body.kind === "urlencoded" && target.body.kind === "urlencoded") {
       target.body.fields.forEach((field, index) => {
         field.id = mapper.reference("requestEntry", source.body.kind === "urlencoded" ? source.body.fields[index].id : field.id, contractId);
       });

@@ -1,4 +1,4 @@
-import { observeCredentialHeader } from "../credentials/headerMarkers.js";
+import { observeCredentialHeader, observeCredentialQuery } from "../credentials/headerMarkers.js";
 import { projectConsole } from "../report/console.js";
 import type { ConsoleRecord } from "../report/consoleModel.js";
 import { Buffer } from "node:buffer";
@@ -565,6 +565,7 @@ function boundDebugResult(result: DebugResult, limits: EvidenceLimits): DebugRes
 }
 
 function observeRequestCredentials(request: ExecutableRequest, addMarker: (value: string) => void): void {
+  observeCredentialQuery(request.query, addMarker);
   for (const [name, value] of Object.entries(request.headers)) observeCredentialHeader(name, value, addMarker);
 }
 

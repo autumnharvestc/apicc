@@ -7,6 +7,22 @@ import { withLocalSync } from '../../../main/sync/fixtures.js';
 import { onlineDetailFailure } from '../../../main/sync/detail-error-fixture.js';
 
 describe('readable synchronization panel', () => {
+  it('keeps existing tests until a boundary suggestion is selected', async () => {
+    const view = candidateView();
+    const changeId = '8'.repeat(64);
+    Object.assign(view.candidate, { testImpacts: [{ apiId: id(20), apiName: 'Order', caseId: id(21), name: 'Over 101',
+      current: 'above', next: 'invalid', field: 'body.quantity', keys: ['maximum'], suggestion: 51, changeId }] });
+    const f = await mountSyncPanel('zh-CN', { transport: input => input.operation === 'candidate' ? Promise.resolve(view) : undefined });
+    try {
+      f.store.activate(localScope()); await f.store.load(); await f.flush();
+      f.store.candidate = view; await f.flush();
+      expect(f.wrapper.text()).toContain('Over 101');
+      expect(f.wrapper.text()).toContain('51');
+      expect(f.store.decisions).toHaveLength(0);
+      await f.wrapper.get('[data-testid="sync-suggest-case"]').setValue(true);
+      expect(f.store.decisions).toContainEqual({ changeId, decision: 'take-source' });
+    } finally { f.unmount(); }
+  });
   it('audit review owns one source save, freezes its form and exits only after its receipt', async () => {
     const pending = deferred<unknown>(), writes: any[] = [];
     const f = await mountSyncPanel('en', { transport: input => { if (input.operation === 'saveSource') { writes.push(input); return pending.promise; } } });

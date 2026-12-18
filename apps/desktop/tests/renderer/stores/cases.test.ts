@@ -18,6 +18,78 @@ async function seeded(root = mkdtempSync(join(tmpdir(), "apicc-case-seeded-")), 
 }
 
 describe("cases store", () => {
+  it("rejects a read-only batch or a stale API revision while keeping pending changes", async () => {
+    for (const readOnly of [true, false]) {
+      const { editor, api, fixture } = await seeded(undefined, readOnly);
+      const fixed = editor.sessions[editor.activeKey!]!;
+      const base = await api.apiGet(fixture.apiLocator);
+      const addition = { ...base.api.cases[0]!, id: crypto.randomUUID(), name: "selected" };
+      editor.api!.cases[0]!.name = "not submitted";
+      if (!readOnly) {
+        base.api.documentation = "concurrent";
+        await api.apiSave(fixture.apiLocator, base.api, base.sourceApiRevision);
+      }
+      await expect(editor.appendContractCases(fixed.sourceApiRevision, [addition], await editor.contractResources())).rejects.toThrow();
+      expect((await api.apiGet(fixture.apiLocator)).api).toEqual(base.api);
+      expect(editor.api!.cases[0]!.name).toBe("not submitted");
+      expect(editor.api!.cases).toHaveLength(base.api.cases.length);
+    }
+  });
+  it("isolates duplicates by physical scope and allows choosing the persisted version",async()=>{
+    const {editor,cases}=await seeded();
+    const source=editor.api!.cases[0]!;
+    const original=source.name;
+    source.name="draft";
+    source.tags=["draft mark"];
+    const identity={caseId:source.id,scope:source.scope};
+    const persisted=cases.copyCase(identity,"saved"," - Copy");
+    expect(persisted.id).not.toBe(source.id);
+    expect(persisted.name).toBe(original+" - Copy");
+    const draft=cases.copyCase(identity,"draft"," - Copy");
+    expect(draft.tags).toEqual(["draft mark"]);
+    draft.tags!.push("isolated");
+    expect(source.tags).toEqual(["draft mark"]);
+    expect(cases.selectedCase).toEqual({caseId:draft.id,scope:source.scope});
+    expect(()=>cases.copyCase({...identity,scope:"stale"},"draft"," - Copy")).toThrow();
+    const ro=await seeded(undefined,true);
+    expect(()=>ro.cases.copyCase(identity,"draft"," - Copy")).toThrow();
+  });
+  it("keeps missing restore fields on a draft copy until repaired independently of the source", async () => {
+    const { api, fixture, editor, cases } = await seeded();
+    const source = editor.api!.cases[0]!;
+    const identity = { caseId: source.id, scope: source.scope };
+    source.parameters.account = "[REDACTED]";
+    source.requestOverride = JSON.parse(JSON.stringify(editor.api!.contract.request));
+    source.requestOverride!.headers.push({ kind: "inline", id: crypto.randomUUID(), name: "X-Missing",
+      schema: { kind: "scalar", type: "string" }, value: "[REDACTED]", enabled: true, required: false, description: "" });
+    cases.setPendingRestoreFields(identity, [
+      { path: "parameters.account", status: "redacted", needsInput: true },
+      { path: "request", status: "redacted", needsInput: true },
+    ], { "parameters.account": '"[REDACTED]"', request: JSON.stringify(source.requestOverride) });
+
+    const saved = cases.copyCase(identity, "saved", " - Copy");
+    await cases.save();
+    const before = (await api.apiGet(fixture.apiLocator)).api.cases;
+    expect(before).toContainEqual(saved);
+    const draft = cases.copyCase(identity, "draft", " - Copy");
+    expect(draft.requestOverride!.headers.at(-1)!.id).not.toBe(source.requestOverride!.headers.at(-1)!.id);
+    await expect(cases.save()).rejects.toThrow(/补齐/);
+    draft.parameters.account = "repaired account";
+    await expect(cases.save()).rejects.toThrow(/补齐/);
+    expect((await api.apiGet(fixture.apiLocator)).api.cases).toEqual(before);
+    draft.requestOverride!.headers.at(-1)!.value = "repaired header";
+    await cases.save();
+    expect((await api.apiGet(fixture.apiLocator)).api.cases).toContainEqual(draft);
+
+    cases.select(source.id, source.scope);
+    await expect(cases.save()).rejects.toThrow(/补齐/);
+    expect(source.parameters.account).toBe("[REDACTED]");
+    const key = editor.activeKey!, generation = editor.sessions[key]!.generation;
+    editor.deactivate();
+    expect(cases.hasUnresolvedRestoreInput(key, generation)).toBe(true);
+    expect(cases.hasUnresolvedRestoreInput(key, generation + 1)).toBe(false);
+  });
+
   it("creates a complete base case and selects its physical identity", async () => {
     const { editor, cases } = await seeded();
     const before = editor.api!.cases.length;

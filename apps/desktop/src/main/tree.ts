@@ -1,3 +1,4 @@
+import { displayCollections } from "../shared/directoryOrder.js";
 import type { ApiAsset, ContractCollection, ContractFolder, ContractProject, ContractWorkspace } from "@apicc/core";
 import { isDefaultCollectionId } from "@apicc/core/schema";
 import type { ApiLocator, CollectionLocator, FolderLocator, GroupLocator, ProjectLocator, WorkflowLocator, WorkspaceLocator } from "../shared/locations.js";
@@ -31,8 +32,8 @@ function folderNode(
     key: localTreeNodeKey(identity),
     label: folder.name,
     children: [
-      ...folder.apis.map((asset) => apiNode({ ...typedLocator, apiId: asset.contract.id }, asset)),
       ...folder.folders.map((child) => folderNode({ ...typedLocator, folderIds: [...typedLocator.folderIds, child.id] }, child)),
+      ...folder.apis.map((asset) => apiNode({ ...typedLocator, apiId: asset.contract.id }, asset)),
     ],
   };
 }
@@ -47,15 +48,15 @@ function collectionNode(locator: ProjectLocator, collection: ContractCollection)
     label: collection.name,
     ...(isDefaultCollectionId(locator.projectId, collection.id) ? { isDefault: true } : {}),
     children: [
-      ...collection.apis.map((asset) => apiNode({ ...typedLocator, folderIds: [], apiId: asset.contract.id }, asset)),
       ...collection.folders.map((folder) => folderNode({ ...typedLocator, folderIds: [folder.id] }, folder)),
+      ...collection.apis.map((asset) => apiNode({ ...typedLocator, folderIds: [], apiId: asset.contract.id }, asset)),
     ],
   };
 }
 
 function projectNode(locator: ProjectLocator, project: ContractProject): LocalTreeNodeDTO {
   const identity = { source: "local" as const, kind: "project" as const, locator };
-  const collections = project.collections.map((collection) => collectionNode(locator, collection));
+  const collections = displayCollections(project).map((collection) => collectionNode(locator, collection));
   return {
     ...identity,
     id: project.id,
@@ -88,10 +89,7 @@ function projectNode(locator: ProjectLocator, project: ContractProject): LocalTr
         locator: workflowLocator,
       };
     }),
-    children: [
-      ...collections.filter((node) => node.kind === "collection" && !node.isDefault),
-      ...collections.filter((node) => node.kind === "collection" && node.isDefault),
-    ],
+    children: collections,
   };
 }
 

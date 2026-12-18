@@ -2,7 +2,7 @@ import { OnlineExecutionContextSchema, ExecutionLocationSchema, OnlineProjectVie
 export { OnlineExecutionContextSchema, ExecutionLocationSchema, OnlineProjectViewSchema, OnlineJobSchema, InvocationOutputSchema, OnlineReportSchema, OnlineLocalStressSchema, OnlineLocalResultSchema, type OnlineExecutionContext, type ExecutionLocation, type OnlineProjectView, type OnlineJob, type OnlineReport, type OnlineLocalResult } from "@apicc/execution/client/memberTypes";
 export { FullOnlineJobSchema, MinimalOnlineJobSchema, isFullOnlineJob, onlineJobScope, type FullOnlineJob } from '@apicc/execution/client/memberTypes';
 import { z } from "zod";
-import { ApiRequestSchema, ContractProjectSchema, JsonValueSchema, SecretRefSchema, ResponseBindingSchema, DebugIdentitySchema, DebugHistoryPageSchema, DebugHistoryReadResultSchema } from "@apicc/core/schema";
+import { ApiAssetSchema, ApiRequestSchema, ContractProjectSchema, JsonValueSchema, SecretRefSchema, ResponseBindingSchema, DebugIdentitySchema, DebugHistoryPageSchema, DebugHistoryReadResultSchema } from "@apicc/core/schema";
 import { ProjectSaveConflictSchema, ProjectSaveOperationSchema } from "@apicc/core/collaboration/project-save";
 import { CredentialMutationResultSchema, CredentialStatusResultSchema } from "../credentials.js";
 import { EntityIdSchema, ServerProjectScopeSchema, TaskTargetSchema, RunConfigSchema, FixedMaterialSelectionSchema, AssetDeltaSchema, FixedNetworkInputSchema, ProjectExecutionAgentsSchema, ConfigVersionSchema, CredentialMetadataSchema, AttachmentMetadataSchema, AttachmentWriteSchema } from "@apicc/execution/contract";
@@ -28,7 +28,7 @@ export const OnlineDirectoryChangeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("rename-node"), target: OnlineDirectoryNodeTargetSchema, name: onlineAssetName }).strict(),
   z.object({ kind: z.literal("delete-node"), target: OnlineDirectoryNodeTargetSchema }).strict(),
   z.object({ kind: z.literal("create-api"), apiId: uuid, caseId: uuid, defaultNonce: uuid,
-    target: OnlineDirectoryTargetSchema, name: onlineAssetName, request: ApiRequestSchema, responses: z.array(ResponseBindingSchema).optional() }).strict(),
+    copy: ApiAssetSchema.optional(), copySourceId:uuid.optional(), target: OnlineDirectoryTargetSchema, name: onlineAssetName, request: ApiRequestSchema, responses: z.array(ResponseBindingSchema).optional() }).strict(),
 ]);
 export type OnlineDirectoryChange = z.infer<typeof OnlineDirectoryChangeSchema>;
 export const OnlineDirectoryWriteSchema = z.object({ ...base, operation: z.literal("directoryWrite"), expectedVersion: ConfigVersionSchema,
@@ -42,7 +42,8 @@ export const OnlineExecutionInputSchema = z.discriminatedUnion("operation", [
   z.object({ ...base, operation: z.literal("debugHistoryGet"), locator: DebugIdentitySchema, historyId: uuid }).strict(),
   z.object({ ...base, operation: z.literal("assets") }).strict(),
   z.object({ ...base, operation: z.literal("save"), delta: AssetDeltaSchema }).strict(),
-  z.object({ ...base, operation: z.literal("saveProject"), project: ContractProjectSchema, expectedVersion: ConfigVersionSchema }).strict(),
+  z.object({ ...base, operation: z.literal("saveProject"), project: ContractProjectSchema, expectedVersion: ConfigVersionSchema,
+    directoryOnly: z.literal(true).optional() }).strict(),
   OnlineDirectoryWriteSchema,
   OnlineAssetEditWriteSchema,
   z.object({ ...base, operation: z.literal("publish"), project: ContractProjectSchema }).strict(),

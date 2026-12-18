@@ -25,6 +25,7 @@ interface LocalBase<K extends LocalTreeKind, L> {
 }
 
 export interface LocalRootTreeNodeDTO extends LocalBase<"root", WorkspaceLocator> {
+  revision?:string;
   children: LocalTreeNodeDTO[];
 }
 

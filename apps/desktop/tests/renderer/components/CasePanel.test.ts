@@ -12,10 +12,13 @@ import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js
 import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";
 import { useCasesStore } from "../../../src/renderer/src/stores/cases.js";
 import { useDebugStore } from "../../../src/renderer/src/stores/debug.js";
+import SchemaEditor from "../../../src/renderer/src/components/SchemaEditor.vue";
 import CasePanel from "../../../src/renderer/src/components/CasePanel.vue";
 import ExtractionEditor from "../../../src/renderer/src/components/ExtractionEditor.vue";
 import AssertionEditor from "../../../src/renderer/src/components/AssertionEditor.vue";
-import type { Assertion } from "@apicc/core";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { ContractProjectSchema, createDefaultRegistry, createProjectSnapshot, prepareDebugExecution, runDebugExecution, type Assertion } from "@apicc/core";
 
 beforeAll(() => {
   // jsdom 未实现 matchMedia；antd 组件（响应式断点）挂载时需要。
@@ -71,6 +74,161 @@ function deferred<T>() {
 }
 
 describe("CasePanel", () => {
+  it("distinguishes inherited authentication from explicitly anonymous case requests on the wire", async () => {
+    const { wrapper, api, editor, apiLocator } = await mountCasePanel();
+    const receipts: Array<string | undefined> = [];
+    const server = createServer((req,res) => { receipts.push(req.headers.authorization); res.end("ok"); });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      await wrapper.get('[data-testid="case-add"]').trigger("click");
+      await wrapper.get('[data-testid="case-request-copy-default"]').trigger("click");
+      const item = editor.api!.cases.at(-1)!;
+      item.requestOverride!.baseUrl = "http://127.0.0.1:" + (server.address() as {port:number}).port;
+      item.requestOverride!.path = "/login";
+      await wrapper.get('[data-testid="custom-auth"]').trigger("click");
+      const select = () => wrapper.get<HTMLSelectElement>('[data-testid="case-request-fields"] select[aria-label="认证类型"]');
+      expect(select().element.value).toBe("inherit");
+      expect(select().text()).toContain("无需认证");
+      const saveAndSend = async (anonymous: boolean) => {
+        await wrapper.get('[data-testid="case-save"]').trigger("click");
+        await vi.waitFor(() => expect(editor.dirty).toBe(false));
+        const saved = (await api.apiGet(apiLocator)).api;
+        expect(saved.contract.request.disableInheritedAuth).toBeUndefined();
+        expect(saved.cases.find(entry => entry.id === item.id)!.requestOverride?.disableInheritedAuth).toBe(anonymous ? true : undefined);
+        const project = ContractProjectSchema.parse({ id: apiLocator.projectId, name: "Fixture", globals: {},
+          collections: [{ id: apiLocator.collectionId, name: "Orders", apis: [saved],
+            settings: { auth: { kind: "bearer", token: { id: "module", policy: "test-auto" } } } }] });
+        const plan = prepareDebugExecution(createProjectSnapshot(project), { mode: "case", locator: apiLocator,
+          case: { ...apiLocator, caseId: item.id, scope: item.scope } });
+        const result = await runDebugExecution(plan, { snapshot: plan.snapshot, credentialBindings: { resolve: () => "test-only", versions: {} } },
+          { registry: createDefaultRegistry(), credentialMarkers: ["test-only"] });
+        expect(result.run.passed).toBe(1);
+      };
+      await select().setValue("none");
+      expect(wrapper.get('[data-testid="custom-auth"]').text()).toContain("•");
+      expect(receipts).toEqual([]);
+      await saveAndSend(true);
+      expect(receipts).toEqual([undefined]);
+      await wrapper.get('[data-testid="custom-auth"]').trigger("click");
+      expect(select().element.value).toBe("none");
+      await select().setValue("inherit");
+      await saveAndSend(false);
+      expect(receipts).toEqual([undefined, "Bearer test-only"]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+  it("displays selected branches and distinguishes an inconclusive response from a failed check", () => {
+    const assertion: Assertion = { id: "schema", target: "bodyJson", op: "schema", options: { useContractResponse: true,
+      allowedResponses: [{ status: "201", media: "application/json" }, { status: "204", media: "" }] } };
+    const panel = mount(AssertionEditor, { props: { assertions: [assertion], results: [{ id: "schema", pass: false, message: "Ambiguous response 201", code: "SCHEMA_RESPONSE" }] },
+      global: { plugins: [createI18nInstance().i18n] } });
+    expect(panel.text()).toContain("201 · application/json");
+    expect(panel.text()).toContain("204 · 无正文");
+    expect(panel.text()).toContain("无法判断");
+  });
+  it("keeps decimal constraints and nullable edits in the design schema", async () => {
+    const panel = mount(SchemaEditor, { props: { modelValue: { kind: "scalar", type: "number", minimum: 0 } }, global: { plugins: [createI18nInstance().i18n] } });
+    expect(panel.text()).toContain("倍数");
+    await panel.get('[data-testid="schema-multipleOf"]').setValue("0.25");
+    expect(panel.emitted("update:modelValue")?.[0]?.[0]).toMatchObject({ minimum: 0, multipleOf: 0.25 });
+    await panel.get('[data-testid="schema-nullable"]').setValue(true);
+    expect(panel.emitted("update:modelValue")?.[1]?.[0]).toMatchObject({ nullable: true });
+  });
+  it("rejects an outdated contract preview after a model edit and saves the refreshed boundary", async () => {
+    const { wrapper, api, editor, apiLocator } = await mountCasePanel({ workbench: true });
+    const { workspaceId, groupId, projectId } = apiLocator;
+    const project = { workspaceId, groupId, projectId };
+    const model = await api.modelCreate(project, { name: "Quantity", description: "",
+      schema: { kind: "scalar", type: "integer", minimum: 1, maximum: 100 } });
+    const request = editor.api!.contract.request;
+    if (request.protocol !== "http") throw Error("HTTP required");
+    request.body = { kind: "json", content: "", required: true, schema: { kind: "modelRef", modelId: model.id } };
+    await editor.save();
+    const before = (await api.apiGet(apiLocator)).api;
+    editor.api!.cases[0]!.name = "pending";
+    const preview = async () => {
+      await wrapper.get('[data-testid="contract-preview"]').trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-rule="maximum"] input[type="checkbox"]').setValue(true);
+    };
+    await preview();
+    expect(wrapper.get('[data-rule="maximum"]').text()).toContain("100");
+    await api.modelSave({ ...project, modelId: model.id }, { ...model, schema: { kind: "scalar", type: "integer", minimum: 1, maximum: 50 } });
+    await wrapper.get('[data-testid="contract-save"]').trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("请重新生成"));
+    expect((await api.apiGet(apiLocator)).api).toEqual(before);
+    expect(editor.api!.cases[0]!.name).toBe("pending");
+    expect(wrapper.get<HTMLInputElement>('[data-rule="maximum"] input[type="checkbox"]').element.checked).toBe(true);
+    await preview();
+    expect(wrapper.get('[data-rule="maximum"]').text()).toContain("50");
+    await api.modelCreate(project, { name: "Unrelated", description: "", schema: { kind: "scalar", type: "string" } });
+    await wrapper.get('[data-testid="contract-save"]').trigger("click");
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="contract-save"]').exists()).toBe(false), { timeout: 4000 });
+    const after = (await api.apiGet(apiLocator)).api;
+    expect(after.cases.slice(0, -1)).toEqual(before.cases);
+    expect(after.cases.at(-1)).toMatchObject({ requestOverride: { body: { content: "50" } } });
+    expect(editor.api!.cases[0]!.name).toBe("pending");
+  });
+  it("requires a refreshed response model before adding an assertion to the case draft", async () => {
+    const { wrapper, api, editor, apiLocator } = await mountCasePanel({ workbench: true });
+    const { workspaceId, groupId, projectId } = apiLocator;
+    const project = { workspaceId, groupId, projectId };
+    const model = await api.modelCreate(project, { name: "Result", description: "", schema: { kind: "scalar", type: "string" } });
+    editor.api!.contract.responses = [{ kind: "inline", id: crypto.randomUUID(), status: "200", description: "", headers: {},
+      content: { "application/json": { schema: { kind: "modelRef", modelId: model.id }, examples: [] } } }];
+    await editor.save();
+    const before = (await api.apiGet(apiLocator)).api;
+    const choose = async () => {
+      await wrapper.get('[data-testid="contract-preview"]').trigger("click");
+      await flushPromises();
+      await wrapper.get('.contract-plan > details input[type="checkbox"]').setValue(true);
+    };
+    await choose();
+    await api.modelSave({ ...project, modelId: model.id }, { ...model, schema: { kind: "scalar", type: "integer" } });
+    await wrapper.get('.contract-plan > details button').trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("请重新生成");
+    expect(editor.api!.cases).toEqual(before.cases);
+    await choose();
+    await wrapper.get('.contract-plan > details button').trigger("click");
+    await flushPromises();
+    expect(editor.api!.cases[0]!.assertions).toHaveLength(before.cases[0]!.assertions.length + 1);
+    expect((await api.apiGet(apiLocator)).api).toEqual(before);
+  });
+  it("previews, cancels and saves selected contract cases as one batch without saving unrelated drafts", async () => {
+    const { wrapper, api, editor, apiLocator } = await mountCasePanel({ workbench: true });
+    const contract = editor.api!.contract;
+    if (contract.request.protocol !== "http") throw Error("HTTP required");
+    contract.request.body = { kind: "json", content: "", required: true, schema: { kind: "object", required: ["quantity"], additionalProperties: true, properties: { quantity: { kind: "scalar", type: "integer", minimum: 1, maximum: 100 } } } };
+    contract.responses = [{ kind: "inline", id: crypto.randomUUID(), status: "204", description: "", headers: {}, content: {} }];
+    await editor.save();
+    const before = await api.apiGet(apiLocator);
+    editor.api!.cases[0]!.name = "other draft";
+    const preview = async () => { await wrapper.get('[data-testid="contract-preview"]').trigger("click"); await flushPromises(); };
+    expect(wrapper.text()).toContain("从契约生成");
+    await preview();
+    expect(wrapper.text()).toContain("上界");
+    await wrapper.get('[data-testid="contract-cancel"]').trigger("click");
+    expect(await api.apiGet(apiLocator)).toEqual(before);
+    await preview();
+    await wrapper.get('[data-testid="contract-filter"]').setValue("quantity");
+    await wrapper.get('[data-rule="maximum"] input[type="checkbox"]').setValue(true);
+    await wrapper.get('[data-rule="maximum"] [data-testid="contract-response"]').setValue(true);
+    await wrapper.get('[data-rule="above"] input[type="checkbox"]').setValue(true);
+    await wrapper.get('[data-testid="contract-save"]').trigger("click");
+    await flushPromises();
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="contract-save"]').exists(), wrapper.text()).toBe(false), { timeout: 4000 });
+    const after = await api.apiGet(apiLocator);
+    expect(after.api.contract).toEqual(before.api.contract);
+    expect(after.api.cases).toHaveLength(before.api.cases.length + 2);
+    expect(after.api.cases[0]).toEqual(before.api.cases[0]);
+    expect(editor.api!.cases[0]!.name).toBe("other draft");
+    expect(after.api.cases.at(-2)).toMatchObject({ requestOverride: { body: { content: '{"quantity":100}' } }, assertions: [{ op: "schema", options: { allowedResponses: [{ status: "204", media: "" }] } }] });
+    expect(after.api.cases.at(-1)).toMatchObject({ requestOverride: { body: { content: '{"quantity":101}' } }, assertions: [] });
+  });
   it.each(['zh-CN', 'en'] as const)('P3g translates extraction choices while retaining protocol values in %s', async locale => {
     const { i18n } = createI18nInstance(); i18n.global.locale.value = locale;
     const items: import('@apicc/core').ExtractionDefinition[] = [{ id: 'e', name: 'business-value', selector: { target: 'bodyJson', path: '$', match: 'first' }, method: 'value', required: true, sensitive: false }];

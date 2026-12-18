@@ -1,3 +1,4 @@
+import { duplicateAsset,detachedCopy } from "../../../shared/directoryChange.js";
 import { addressError } from "../lib/requestAddress.js";
 import { computed, reactive, ref, shallowReactive, shallowRef, watch, type ComputedRef } from "vue";
 import type { ApiRequest, ContractProject, ResponseBinding } from "@apicc/core";
@@ -11,6 +12,9 @@ import { isOnlineDirectoryBlank, onlineContainerTarget } from "../onlineDirector
 import { hasInactiveProtocolEdits, invalidApiControlDrafts, type ProtocolDraftOwner } from "./assetDrafts.js";
 
 type Draft = ProtocolDraftOwner & {
+  copy?: import("@apicc/core").ApiAsset;
+  copySourceId?:string;
+  includeCopiedCases?:boolean;
   parameters?: Record<string,string>; settings?: import("@apicc/core").RequestSettingsOverride;
   id: string; name: string; request: ApiRequest; responses: ResponseBinding[]; expectedVersion: string; expectedContractProjectId: string | null;
   initialProjectId: string; caseId: string; defaultNonce: string; target: OnlineDirectoryTarget | null;
@@ -118,7 +122,7 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     return matches.length > 1 ? null : { kind: "project-default", expectedCollectionId: matches[0]?.id ?? null };
   }
 
-  function start(action: string, node: OnlineTreeNodeDTO) {
+  function start(action: string, node: OnlineTreeNodeDTO, copy?:import("@apicc/core").ApiAsset,copySourceId?:string,includeCopiedCases=false) {
     const view = online.execution.view;
     if (!writable.value || !context.value || !view || !key.value) return;
     if (pendingStructure.has(key.value) || writingStructure.has(key.value)) { error.value = "unknown"; return; }
@@ -130,10 +134,12 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
       return;
     }
     if (action !== "api") return;
-    const target = node.kind === "project" ? defaultTarget(view.project) : onlineContainerTarget(node, context.value.scope.projectId);
-    const initial = createDraft({ id: crypto.randomUUID(), name: "", request: emptyRequest(), responses: [], target,
+    const fallback = defaultTarget(online.execution.confirmedProject());
+    const target = node.kind === "project" || (node.kind === "collection" && node.isDefault && fallback)
+      ? fallback : onlineContainerTarget(node, context.value.scope.projectId);
+    const initial = createDraft({ copy,copySourceId,includeCopiedCases,id: copy?.contract.id??crypto.randomUUID(), name: copy?.contract.metadata.name??"", request: copy?.contract.request??emptyRequest(), responses: copy?.contract.responses??[], target,
       expectedVersion: view.assets.version, expectedContractProjectId: view.assets.contractProjectId,
-      initialProjectId: crypto.randomUUID(), caseId: crypto.randomUUID(), defaultNonce: crypto.randomUUID(),
+      initialProjectId: crypto.randomUUID(), caseId: copy?.cases[0]?.id??crypto.randomUUID(), defaultNonce: crypto.randomUUID(),
       pending: null, busy: false, error: "", needsTarget: !target, controlDrafts: {}, protocolBaseline: blankRequest });
     let group = drafts.get(key.value);
     if (!group) { group = shallowReactive(new Map<string, Draft>()); drafts.set(key.value, group); }
@@ -242,7 +248,7 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     if (!owner || !current || current.busy || !writable.value) return;
     if (!current.pending && (addressError(current.request) || invalidApiControlDrafts(current, current.request.protocol))) { current.error = "invalid"; return; }
     const submitted = current.pending ?? (current.target && current.name.trim() ? makeInput({ kind: "create-api", apiId: current.id, caseId: current.caseId,
-      defaultNonce: current.defaultNonce, target: current.target, name: current.name.trim(), request: current.request, responses: current.responses },
+      ...(current.copy?{copy:current.includeCopiedCases?current.copy:detachedCopy(current.copy),copySourceId:current.copySourceId}:{}),defaultNonce: current.defaultNonce, target: current.target, name: current.name.trim(), request: current.request, responses: current.responses },
       current.expectedVersion, current.expectedContractProjectId, current.initialProjectId) : null);
     if (!submitted || (verifyOnly !== !!current.pending)) return;
     const parsed = OnlineDirectoryWriteSchema.safeParse(submitted);
@@ -263,7 +269,8 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
         if (preserveHidden) {
           // The saved buffer belongs to another project. Keep local-only state
           // in the original tab group without reusing the confirmed write IDs.
-          const copy = createDraft({ ...plain(current), id: crypto.randomUUID(), caseId: crypto.randomUUID(),
+          const template=current.copy?duplicateAsset(current.copy,true):undefined;
+          const copy = createDraft({ ...plain(current), copy:template, id: template?.contract.id??crypto.randomUUID(), caseId: template?.cases[0]?.id??crypto.randomUUID(),
             initialProjectId: crypto.randomUUID(), defaultNonce: crypto.randomUUID(), pending: null, busy: false,
             expectedVersion: result.view.assets.version, expectedContractProjectId: result.view.assets.contractProjectId,
             target: null, needsTarget: true, error: "saved-copy" });

@@ -17,7 +17,7 @@ export interface SaveFeedback {
   saved: boolean;
   error: { step: FailureStep; message: string } | null;
   failure?: LocalWorkspaceFailure;
-  conflict?: DiskDraftConflict;
+  conflict?: DiskDraftConflict & { moduleUrlName?: string };
 }
 export interface EnvironmentDraft {
   rows: VarRow[];

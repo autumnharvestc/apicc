@@ -58,6 +58,48 @@ function fixture() {
   return { project, collection, folder, asset, invocation };
 }
 
+it("checks effective per-field limits before execution for debug, suite, workflow and stress", () => {
+  const { project, collection, folder, asset, invocation } = fixture();
+  const before = hits;
+  collection.settings = { requestSettings: { followRedirects: true, totalTimeoutMs: 50000 } };
+  folder.settings = { requestSettings: { totalTimeoutMs: 2500 } };
+  const plan = StressPlanSchema.parse({ formatVersion: 1, target: { kind: "case", collectionId: collection.id,
+    apiId: asset.contract.id, caseId: ids.case }, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } });
+  const targets: PrepareExecutionInput["target"][] = [{ kind: "debug", invocation }, { kind: "suite", suiteId, allowDraft: false },
+    { kind: "workflow", workflowId }, { kind: "stress", plan }];
+  for (const target of targets) {
+    const input = { snapshot: createProjectSnapshot(project), target, profile: "no-script" as const,
+      requestSettingsLimits: { followRedirects: false, totalTimeoutMs: 3000 } };
+    expect(() => prepareExecution(input)).toThrow(/followRedirects/);
+    expect(() => prepareExecution({ ...input, requestSettings: { followRedirects: false } })).not.toThrow();
+  }
+  expect(hits).toBe(before);
+});
+
+it("sends the saved inherited configuration for debug, suite, workflow and both stress targets", async () => {
+  const { project, collection, folder, asset, invocation } = fixture();
+  collection.settings = { pathPrefix: "/shared", auth: asset.contract.request.auth,
+    headers: [{ key: "X-Direct", value: "module", enabled: true }] };
+  folder.settings = { pathPrefix: "/nested", headers: [{ key: "X-Direct", value: "admin", enabled: true }] };
+  asset.contract.request.auth = { kind: "none" };
+  const targets: PrepareExecutionInput["target"][] = [{ kind: "debug", invocation },
+    { kind: "suite", suiteId, allowDraft: false }, { kind: "workflow", workflowId }];
+  for (const target of [{ kind: "case", collectionId: collection.id, apiId: asset.contract.id, caseId: ids.case }, { kind: "workflow", workflowId }]) {
+    targets.push({ kind: "stress", plan: StressPlanSchema.parse({ formatVersion: 1, target,
+      load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } }) });
+  }
+  const snapshot = createProjectSnapshot(project);
+  for (const target of targets) {
+    const start = hits;
+    const prepared = prepareExecution({ snapshot, target, profile: "no-script" });
+    const result = await invokeExecution(prepared, { credentialBindings: credentials });
+    expect(result.kind).toBe(target.kind);
+    expect(hits - start).toBe(1);
+    expect(seen.at(-1)).toMatchObject({ url: expect.stringMatching(/^\/shared\/nested\/plain\?/), direct: "admin" });
+    expect(JSON.stringify(result)).not.toContain("private-token");
+  }
+});
+
 it("runs the three existing Core entries with a genuinely engine-free registry", async () => {
   const registry = createExecutionRegistry({ profile: "no-script" }); expect(registry.getScriptEngine("javascript")).toBeUndefined(); await registry.close();
   const { project, invocation, asset } = fixture();

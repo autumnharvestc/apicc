@@ -13,6 +13,7 @@ import {
 import { WorkflowSchema } from "../workflow/model.js";
 import { ApiAssetSchema, ComponentAssetSchema, ModelAssetSchema, type ApiAsset, type ComponentAsset, type ModelAsset } from "./model.js";
 import { StringRecordSchema } from "./schemaNode.js";
+import { ContainerSettingsSchema, type ContainerSettings } from "../request/containerSettings.js";
 import { MockProjectConfigSchema, type MockProjectConfig } from "../mock/config.js";
 import { DatasetAssetSchema, SuiteAssetSchema, type DatasetAsset, type SuiteAsset } from "../testing/model.js";
 import { SavedStressPlanSchema, type SavedStressPlan } from "../stress/plan.js";
@@ -38,7 +39,10 @@ export interface ContractGroup {
   projects: ContractProject[];
 }
 
+export const DirectoryOrderSchema = z.record(z.string().max(8192).refine(key => key.split("/").every(id => ContainerIdSchema.safeParse(id).success)), z.array(ContainerIdSchema));
+
 export interface ContractProject {
+  directoryOrder?: Record<string, string[]>;
   id: string;
   name: string;
   variables: Record<string, string>;
@@ -56,6 +60,8 @@ export interface ContractProject {
 }
 
 export interface ContractCollection {
+  description?: string;
+  settings?: ContainerSettings;
   id: string;
   name: string;
   variables: Record<string, string>;
@@ -66,6 +72,8 @@ export interface ContractCollection {
 }
 
 export interface ContractFolder {
+  description?: string;
+  settings?: ContainerSettings;
   id: string;
   name: string;
   preOperations: Operation[];
@@ -77,6 +85,8 @@ export interface ContractFolder {
 export const ContractFolderSchema: z.ZodType<ContractFolder> = z.lazy(() => z.object({
   id: ContainerIdSchema,
   name: z.string(),
+  description: z.string().optional(),
+  settings: ContainerSettingsSchema.optional(),
   preOperations: OperationListSchema,
   postOperations: OperationListSchema,
   folders: z.array(ContractFolderSchema).default([]),
@@ -86,6 +96,8 @@ export const ContractFolderSchema: z.ZodType<ContractFolder> = z.lazy(() => z.ob
 export const ContractCollectionSchema: z.ZodType<ContractCollection> = z.object({
   id: ContainerIdSchema,
   name: z.string(),
+  description: z.string().optional(),
+  settings: ContainerSettingsSchema.optional(),
   variables: StringRecordSchema(z.string()).default({}),
   preOperations: OperationListSchema,
   postOperations: OperationListSchema,
@@ -99,6 +111,7 @@ export const ContractProjectSchema: z.ZodType<ContractProject> = z.object({
   variables: StringRecordSchema(z.string()).default({}),
   globals: ProjectGlobalsSchema,
   environments: z.array(ContractEnvironmentSchema).default([]),
+  directoryOrder: DirectoryOrderSchema.optional(),
   collections: z.array(ContractCollectionSchema).default([]),
   workflows: z.array(WorkflowSchema).default([]),
   stressPolicy: StressPolicySchema,

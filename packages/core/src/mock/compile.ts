@@ -325,7 +325,7 @@ function resolveResponse(binding: DeepReadonly<ResponseBinding>, snapshot: Proje
   if (binding.kind === "inline") return binding;
   const component = snapshot.context.getComponent(binding.componentId);
   if (!component || component.kind !== "response") return undefined;
-  return component.definition as DeepReadonly<ResponseDefinition>;
+  return { ...component.definition, status: binding.status ?? component.definition.status } as DeepReadonly<ResponseDefinition>;
 }
 
 function compileHeaders(

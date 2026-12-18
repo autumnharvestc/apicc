@@ -74,6 +74,23 @@ it('prepares suite dependencies and produces explicit readable refresh differenc
   expect(second.snapshotVersion).toBe('2');expect(second.execution.snapshotId).toBe('67');expect(second.execution.preparation.scriptPlanDigest).not.toBe(first.execution.preparation.scriptPlanDigest);expect(second.snapshotDiff.areas.find(a=>a.area==='scripts')!.changed).toBe(true);expect(second.snapshotDiff.areas.find(a=>a.area==='data')!.changed).toBe(false);
   expect(f.calls.some(c=>c.url.endsWith('/execution-snapshots/66'))).toBe(true);
 });
+it.each(["workflow", "suite"] as const)("tracks saved container settings and inherited credentials in a %s schedule", async kind => {
+  const f = await fixture();
+  const collection = f.project.collections[0]!;
+  const request = collection.apis[0]!.contract.request;
+  collection.preOperations = [];
+  collection.postOperations = [];
+  collection.settings = { auth: request.auth, pathPrefix: "v1" };
+  request.auth = { kind: "none" };
+  const input: OnlineSchedulePreparationInput = { ...f.input, target: kind === "suite" ? { kind, suiteId, allowDraft: false } : { kind, workflowId } };
+  const first = await prepareOnlineSchedule({ session: f.session, fetch: f.fetcher }, input);
+  expect(first.execution.materials.credentials).toContainEqual({ refId: "api-token", mode: "current-at-trigger" });
+  f.revise(project => { project.collections[0]!.settings!.pathPrefix = "v2"; });
+  const second = await prepareOnlineSchedule({ session: f.session, fetch: f.fetcher }, { ...input, expectedVersion: "2",
+    previous: { execution: first.execution, snapshotVersion: first.snapshotVersion, manifestHash: first.manifestHash } });
+  expect(second.snapshotDiff.areas.filter(area => area.changed).map(area => area.area)).toEqual(["target"]);
+  expect(f.calls.some(call => call.url.includes("/jobs"))).toBe(false);
+});
 it('compares actual saved data independently from unchanged scripts',async()=>{
   const f=await fixture();const first=await prepareOnlineSchedule({session:f.session,fetch:f.fetcher},f.input);f.advanceData();
   const third=await prepareOnlineSchedule({session:f.session,fetch:f.fetcher},{...f.input,expectedVersion:'3',previous:{execution:first.execution,snapshotVersion:first.snapshotVersion,manifestHash:first.manifestHash}});

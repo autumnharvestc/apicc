@@ -56,7 +56,30 @@ export function StringRecordSchema<Value>(valueSchema: z.ZodType<Value>): z.ZodT
     }).meta({ apiccJsonWireSchema: z.record(z.string(), valueSchema) });
 }
 
-export interface SchemaAnnotations {
+export const constraintShape = {
+  minimum: z.number().optional(),
+  maximum: z.number().optional(),
+  exclusiveMinimum: z.number().optional(),
+  exclusiveMaximum: z.number().optional(),
+  multipleOf: z.number().positive().optional(),
+  minLength: z.number().int().nonnegative().optional(),
+  maxLength: z.number().int().nonnegative().optional(),
+  pattern: z.string().optional(),
+  minItems: z.number().int().nonnegative().optional(),
+  maxItems: z.number().int().nonnegative().optional(),
+  uniqueItems: z.boolean().optional(),
+};
+export const constraintKeys = Object.keys(constraintShape) as (keyof typeof constraintShape)[];
+export const NamedExamplesSchema = z.array(z.object({
+  name: z.string(), value: JsonValueSchema, component: z.string().optional(),
+}).strict());
+const constraints = z.object({
+  ...constraintShape,
+  nullable: z.boolean().optional(),
+  parameterExamples: NamedExamplesSchema.optional(),
+  unsupported: z.array(z.string()).optional(),
+});
+export interface SchemaAnnotations extends z.infer<typeof constraints> {
   description?: string;
   default?: JsonValue;
   examples?: JsonValue[];
@@ -72,6 +95,7 @@ export type SchemaNode = SchemaAnnotations & (
 );
 
 const annotationsShape = {
+  ...constraints.shape,
   description: z.string().optional(),
   default: JsonValueSchema.optional(),
   examples: z.array(JsonValueSchema).optional(),

@@ -1,3 +1,4 @@
+import { displayCollections } from "../../shared/directoryOrder.js";
 import { isDefaultCollectionId } from "@apicc/core/schema";
 import type { ContractProject } from "@apicc/core";
 import type { OnlineDirectoryTarget, OnlineProjectView } from "../../shared/online/execution.js";
@@ -20,7 +21,7 @@ export function isOnlineDirectoryBlank(view: OnlineProjectView | null): boolean 
 
 export function labelOnlineProjectTree(root: OnlineTreeNodeDTO, project: ContractProject | null): OnlineTreeNodeDTO {
   const names = new Map<string, { label: string; isDefault?: boolean; method?: string }>();
-  for (const collection of project?.collections ?? []) {
+  for (const collection of project ? displayCollections(project) : []) {
     const id = `${root.id}/collections/${collection.id}`;
     names.set(id, { label: collection.name, isDefault: isDefaultCollectionId(project!.id, collection.id) });
     const walk = (container: Pick<typeof collection, "folders" | "apis">, path: string) => {
@@ -34,8 +35,11 @@ export function labelOnlineProjectTree(root: OnlineTreeNodeDTO, project: Contrac
     };
     walk(collection, id);
   }
+  const rank = new Map([...names.keys()].map((path,index) => [path,index]));
   const map = (node: OnlineTreeNodeDTO): OnlineTreeNodeDTO => ({ ...node, ...names.get(node.id),
-    children: node.children?.filter(child => child.kind !== "file").map(map) });
+    children: node.children?.filter(child => child.kind !== "file").map(map).sort((a,b) =>
+      Number(a.kind === "api") - Number(b.kind === "api") ||
+      (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)) });
   const mapped = map(root);
   const children = mapped.children ?? [];
   mapped.children = [...children.filter(child => !child.isDefault), ...children.filter(child => child.isDefault)];
@@ -68,8 +72,8 @@ export function onlineSaveTargets(project: ContractProject | null, defaultName: 
   const defaults = project?.collections.filter(row => isDefaultCollectionId(project.id, row.id)) ?? [];
   if (defaults.length <= 1) options.push({ target: { kind: "project-default", expectedCollectionId: defaults[0]?.id ?? null },
     label: displayDefault(defaults[0]?.name ?? defaultName) });
-  for (const collection of project?.collections ?? []) {
-    options.push({ target: { kind: "container", collectionId: collection.id, folderIds: [] }, label: collection.name });
+  for (const collection of project ? displayCollections(project) : []) {
+    if (defaults.length !== 1 || defaults[0]?.id !== collection.id) options.push({ target: { kind: "container", collectionId: collection.id, folderIds: [] }, label: collection.name });
     const visit = (folders: typeof collection.folders, path: string, folderIds: string[]) => {
       for (const folder of folders) {
         const target = { kind: "container" as const, collectionId: collection.id, folderIds: [...folderIds, folder.id] };

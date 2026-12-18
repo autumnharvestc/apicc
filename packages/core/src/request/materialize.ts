@@ -5,6 +5,7 @@ import type { KeyValuePair, ProjectGlobals } from "../domain/model.js";
 import { hasUrlDotSegment, normalizeResolvedBaseUrl, renderQueryValue, resolvePathVariables, validateRequestAddress } from "./address.js";
 import { materializeBody, type RuntimeBody } from "./body.js";
 import { materializeParameters, RequestMaterializationError, type MaterializedParameter } from "./parameters.js";
+import { effectiveAuth, parameterLayers, pathPrefixes, withPathPrefixes } from "./containerSettings.js";
 
 export interface MaterializeInputs {
   resolve(template: string): string;
@@ -40,6 +41,8 @@ export function materializeRequest(
   inputs: MaterializeInputs,
   effectiveRequest: DeepReadonly<ApiRequest> = contract.request,
 ): MaterializedRequest {
+  const chain = context.getContainerSettings?.(contract.id) ?? [];
+  const binding = effectiveAuth(chain, effectiveRequest);
   const gate = context.checkGate("execution", contract.id, effectiveRequest);
   if (!gate.ok) {
     throw Object.assign(
@@ -58,17 +61,30 @@ export function materializeRequest(
   };
   const resolveQuery = (value: string) => renderQueryValue(value, resolveAddress, part => part);
   const pathParams = materializeParameters(request.pathParams, "path", context, resolveAddress);
-  const path = materializePath(request.path, pathParams, resolveAddress);
+  const rawPath = materializePath(request.path, pathParams, resolveAddress);
+  const prefixes = pathPrefixes(chain, request).map(item => resolvePathVariables(item.value, resolveAddress));
+  if (prefixes.length && validateRequestAddress({ baseUrl: "", path: rawPath, protocol: request.protocol })) {
+    throw new RequestMaterializationError("REQUEST_URL_INVALID", "The request path is invalid.");
+  }
+  const path = withPathPrefixes(rawPath, prefixes);
   const requestBaseUrl = resolveAddress(request.baseUrl);
   const baseUrl = requestBaseUrl !== ""
     ? requestBaseUrl
     : inputs.envBaseUrl === undefined ? requestBaseUrl : resolveAddress(inputs.envBaseUrl);
-  const url = joinRequestUrl(baseUrl, path, request.protocol);
+  const url = joinRequestUrl(baseUrl, path, request.protocol, prefixes.some(value => /[^/]/.test(value)));
   const queryParams = materializeParameters(request.query, "query", context, resolveQuery);
   const headerParams = materializeParameters(request.headers, "header", context, inputs.resolve);
   const cookieParams = materializeParameters(request.cookies, "cookie", context, inputs.resolve);
-  const query = mergeQuery(queryParams, inputs.globals.query ?? [], resolveQuery);
-  const { headers, explicitCookieHeader } = mergeHeaders(headerParams, inputs.globals.headers ?? [], inputs.resolve);
+  const merge = (kind: "query" | "headers", parameters: MaterializedParameter[], resolve: (template: string) => string) => {
+    const rows = parameters.map(({ name, value, enabled }) => ({ key: name, value, enabled }));
+    return parameterLayers(kind, inputs.globals[kind] ?? [], chain, rows, request, id => context.getComponent(id))
+      .filter(item => item.enabled || (kind === "query" && item.index === chain.length))
+      .map(({ key, value, enabled, index }) => ({ key, value: index === chain.length ? value : resolve(value), enabled }));
+  };
+  const query = merge("query", queryParams, resolveQuery);
+  const headerRows = merge("headers", headerParams, inputs.resolve);
+  const explicitCookieHeader = headerRows.find(row => row.key.toLowerCase() === "cookie")?.value;
+  const headers = Object.fromEntries(headerRows.filter(row => row.key.toLowerCase() !== "cookie").map(row => [row.key, row.value]));
   let cookieHeaderMode: MaterializedCommon["cookieHeaderMode"];
   if (explicitCookieHeader !== undefined) {
     headers.Cookie = explicitCookieHeader;
@@ -80,7 +96,7 @@ export function materializeRequest(
       cookieHeaderMode = "parameters";
     }
   }
-  const auth = materializeAuth(request.auth, context, inputs);
+  const auth = materializeAuth(binding, context, inputs);
   const common: MaterializedCommon = { url, headers, query, auth, ...(cookieHeaderMode === undefined ? {} : { cookieHeaderMode }) };
 
   switch (request.protocol) {
@@ -114,7 +130,7 @@ function materializePath(pathTemplate: string, parameters: MaterializedParameter
   return path;
 }
 
-function joinRequestUrl(rawBaseUrl: string, path: string, protocol: ApiRequest["protocol"]): string {
+function joinRequestUrl(rawBaseUrl: string, path: string, protocol: ApiRequest["protocol"], prefixed: boolean): string {
   if (hasUrlDotSegment(path)) {
     throw new RequestMaterializationError("REQUEST_PATH_DOT_SEGMENT", "The request path contains a segment that URL normalization would remove.");
   }
@@ -129,43 +145,8 @@ function joinRequestUrl(rawBaseUrl: string, path: string, protocol: ApiRequest["
 
   const relativePath = path.replace(/^\/+/, "");
   const basePath = base.pathname.replace(/\/+$/, "");
-  base.pathname = `${basePath}/${relativePath}`;
+  base.pathname = prefixed ? withPathPrefixes(path, [basePath]) : `${basePath}/${relativePath}`;
   return base.href;
-}
-
-function mergeQuery(parameters: MaterializedParameter[], globals: readonly KeyValuePair[], resolve: (template: string) => string): KeyValuePair[] {
-  const requestNames = new Set(parameters.map((parameter) => parameter.name));
-  const inherited = globals
-    .filter((parameter) => parameter.enabled && parameter.key.length > 0 && !requestNames.has(parameter.key))
-    .map((parameter) => ({ key: parameter.key, value: resolve(parameter.value), enabled: true }));
-  const request = parameters.map((parameter) => ({ key: parameter.name, value: parameter.value, enabled: parameter.enabled }));
-  return [...inherited, ...request];
-}
-
-function mergeHeaders(
-  parameters: MaterializedParameter[],
-  globals: readonly KeyValuePair[],
-  resolve: (template: string) => string,
-): { headers: Record<string, string>; explicitCookieHeader?: string } {
-  const headersByName = new Map<string, { name: string; value: string }>();
-  const requestNames = new Set(parameters.map((parameter) => parameter.name.toLowerCase()));
-
-  for (const parameter of globals) {
-    if (!parameter.enabled || parameter.key.length === 0 || requestNames.has(parameter.key.toLowerCase())) continue;
-    const value = resolve(parameter.value);
-    headersByName.set(parameter.key.toLowerCase(), { name: parameter.key, value });
-  }
-
-  for (const parameter of parameters) {
-    const normalizedName = parameter.name.toLowerCase();
-    if (parameter.enabled) headersByName.set(normalizedName, { name: parameter.name, value: parameter.value });
-    else headersByName.delete(normalizedName);
-  }
-
-  const cookieHeader = headersByName.get("cookie");
-  headersByName.delete("cookie");
-  const headers = Object.fromEntries([...headersByName.values()].map(({ name, value }) => [name, value])) as Record<string, string>;
-  return { headers, explicitCookieHeader: cookieHeader?.value };
 }
 
 function mergeCookies(

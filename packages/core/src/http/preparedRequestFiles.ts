@@ -2,7 +2,8 @@ import type { DeepReadonly, ProjectSnapshot } from "../assets/snapshot.js";
 import type { ApiRequest } from "../contract/model.js";
 import { selectCredentialRequests, type CredentialRequestSelection } from "../credentials/output.js";
 import type { ExecutableRequest } from "../plugin/types.js";
-import { resolveRequestSettings, type RequestSettingsOverride } from "../request/settings.js";
+import type { RequestSettingsOverride } from "../request/settings.js";
+import { scopedRequestSettings } from "../request/containerSettings.js";
 import { captureRequestFiles, HttpFileError, type CapturedRequestFiles, type CapturedRequestFileOwner } from "./files.js";
 
 /** Host-only selected file ownership; borrowed runtime bindings never own the parent handles. */
@@ -24,7 +25,8 @@ export async function prepareRequestFiles(
     for (let index = 0; index < selections.length; index++) {
       options.signal?.throwIfAborted();
       const request = selected[index]!.request;
-      const settings = resolveRequestSettings(selections[index]!.testCase?.requestSettingsOverride, options.requestSettings);
+      const chain = snapshot.context.getContainerSettings?.(selected[index]!.asset.contract.id) ?? [];
+      const settings = scopedRequestSettings(chain, request, selections[index]!.testCase, options.requestSettings);
       const owner = await captureRequestFiles(request, { workspaceRoot: options.workspaceRoot, uploadLimitBytes: settings.uploadLimitBytes });
       owners.push(owner);
       // Every selection's budget is checked and every owner retained, even for shared definitions.

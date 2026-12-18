@@ -1,4 +1,5 @@
 export { version } from "./version.js";
+export { ContainerSettingsSchema, previewContainerSettings, scopedRequestSettings, type ContainerSettings, type ContainerPreviewRow } from "./request/containerSettings.js";
 export * from "./ai/config.js";
 export * from "./ai/budgets.js";
 export * from "./ai/catalog.js";

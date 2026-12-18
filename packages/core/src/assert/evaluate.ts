@@ -7,7 +7,7 @@ import { NormalizedAssertionSchema, ResponseSelectorSchema, type NormalizedAsser
 import type { VariableResolver } from "../variables/resolver.js";
 import { AssertionValueError, normalizeSavedAssertionPath, selectResponseValue, validateResponseSelector } from "./selection.js";
 import { compileRegex, type CompiledRegex } from "./regex.js";
-import { prepareValueSchema, selectContractResponseSchema } from "./schemaValue.js";
+import { prepareValueSchema, selectContractResponseSchema, type ResponseChoice } from "./schemaValue.js";
 import { parseExpected } from "./operators.js";
 
 export interface AssertionOutcome extends AssertResult {
@@ -18,6 +18,7 @@ export interface AssertionOutcome extends AssertResult {
 }
 export interface CompiledAssertion {
   assertion: NormalizedAssertion; selector: ResponseSelector; operator?: AssertOperator;
+  choices?: ResponseChoice[];
   diagnostic?: AssertResult; schema?: DeepReadonly<SchemaNode>; regex?: CompiledRegex;
 }
 export interface CompiledCaseAssertions {
@@ -64,7 +65,7 @@ export function compileCaseAssertions(testCase: TestCase, context: ProjectAssetC
       if (!operator) throw new AssertionValueError("OPERATOR_UNKNOWN", `Operator is not registered: ${input.op}`);
       entry.operator = operator;
       const options = entry.assertion.options ?? {};
-      const allowed = input.op === "regex" ? ["flags"] : input.op === "schema" ? ["schema", "useContractResponse"] : [];
+      const allowed = input.op === "regex" ? ["flags"] : input.op === "schema" ? ["schema", "useContractResponse", "allowedResponses"] : [];
       if (builtins.has(input.op) && Object.keys(options).some((key) => !allowed.includes(key))) throw new AssertionValueError("OPTIONS_CONFIG", `Unsupported ${input.op} option`);
       if (input.op === "regex" && options.flags !== undefined && typeof options.flags !== "string") throw new AssertionValueError("REGEX_CONFIG", "Regex flags must be text");
       if (input.op === "regex") compileRegex("", options.flags as string | undefined);
@@ -73,6 +74,14 @@ export function compileCaseAssertions(testCase: TestCase, context: ProjectAssetC
       if (input.op === "schema") {
         const inline = options.schema !== undefined;
         if ((options.useContractResponse !== undefined && options.useContractResponse !== true) || inline === (options.useContractResponse === true)) throw new AssertionValueError("SCHEMA_CONFIG", "Choose schema XOR useContractResponse=true");
+        if (options.allowedResponses !== undefined) {
+          const choices = options.allowedResponses;
+          if (inline || !Array.isArray(choices) || !choices.length || choices.length > 256 ||
+              !choices.every(c => c && typeof c === "object" && !Array.isArray(c) && typeof c.status === "string" && typeof c.media === "string")) {
+            throw new AssertionValueError("SCHEMA_CONFIG", "Choose at least one declared response status and media type.");
+          }
+          entry.choices = choices as ResponseChoice[];
+        }
         if (inline) entry.schema = prepareValueSchema(options.schema, context);
         else {
           if (!owner || !context.getContract(owner.contractId)) throw new AssertionValueError("SCHEMA_REFERENCE", "Contract response schema requires the owning contract");
@@ -107,10 +116,13 @@ export function evaluateCaseAssertions(compiled: CompiledCaseAssertions, respons
       expected = assertion.expected === undefined ? undefined : resolver.resolve(assertion.expected);
       const regex = entry.regex ?? validateExpected(assertion, expected, operator!);
       if (!response) throw new AssertionValueError("RESPONSE_MISSING", "Response is unavailable", "assertion");
+      const schema = assertion.op === "schema" && assertion.options?.useContractResponse === true
+        ? selectContractResponseSchema(compiled.context, compiled.owner!.contractId, response, entry.choices)
+        : entry.schema;
+      if (entry.choices && !schema) return { ...base, pass: true, code: "ASSERTION_PASSED", message: "Empty response matched" };
       const selection = selectResponseValue(selector, response);
       actual = selection.value;
       if (!selection.found && assertion.op !== "notExists") throw new AssertionValueError("ASSERTION_MISSING", "Actual value is missing", "assertion");
-      const schema = assertion.op === "schema" && assertion.options?.useContractResponse === true ? selectContractResponseSchema(compiled.context, compiled.owner!.contractId, response) : entry.schema;
       const result = operator!.evaluate(actual, expected, { found: selection.found, options: assertion.options, assets: compiled.context, ...(schema ? { schema } : {}), ...(regex ? { regex } : {}) });
       return { ...base, ...result, code: result.code ?? (result.pass ? "ASSERTION_PASSED" : "ASSERTION_FAILED"), ...(actual !== undefined ? { actual } : {}), ...(expected !== undefined ? { expected } : {}), ...(!result.pass && !result.kind ? { kind: "assertion" as const } : {}) };
     } catch (error) {

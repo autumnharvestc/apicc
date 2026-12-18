@@ -8,7 +8,7 @@ import { AiSettingsWriteSchema, type AiSettingsWriteInput, type AiSettingsView, 
 import { aiReportDigest } from '../../../shared/ai/reportDigest.js';
 import { aiFactRows, aiFactTitle, aiProgramFacts, aiSourceSections } from '../ai/presentation.js';
 import { initI18n } from '../i18n/bridge.js';
-import { AiPurposeSchema } from "@apicc/core/schema";
+import { AiPurposeSchema, requestInputKey, type ApiTestCase, type ContractRow } from "@apicc/core/schema";
 
 type Editor = ReturnType<typeof useEditorStore>;
 export interface AiDisplayConnection { id: string; name: string; revision: number; providerId?: string }
@@ -78,6 +78,26 @@ export function createAiStore(deps: {
   const api = deps.api;
   const editor = deps.editor;
   const currentEditor = () => deps.getEditor?.() ?? editor;
+  // Rule previews are compared locally. Never include their requests in the host DTO.
+  let ruleRows: ContractRow[] = [];
+  const overlap = (candidate: AiSuggestedCase, previous: AiSuggestedCase[] = []) => {
+    const asset = currentEditor().api;
+    if (!asset) return "";
+    const wire = (item: ApiTestCase) => {
+      const request = item.requestOverride ?? asset.contract.request;
+      return request.protocol === "http" ? requestInputKey(request) : JSON.stringify(request);
+    };
+    const inputs = (item: ApiTestCase) => JSON.stringify([wire(item), Object.entries(item.parameters).sort(([a],[b]) => a.localeCompare(b)), item.dataDriver, item.requestSettingsOverride]);
+    const behavior = (item: ApiTestCase) => JSON.stringify([item.scope, item.assertions.map(({id, ...rest}) => rest),
+      item.preOperations.map(op => op.content), item.postOperations.map(op => op.content), item.extractors ?? []]);
+    const key = inputs(candidate);
+    const same = [...asset.cases, ...previous].filter(c => inputs(c) === key);
+    if (same.some(c => behavior(c) === behavior(candidate))) return "duplicate";
+    if (ruleRows.some(r => requestInputKey(r.request) === wire(candidate) ||
+      (r.input !== undefined && Object.hasOwn(candidate.parameters, r.field.split(".").at(-1)!)
+        && candidate.parameters[r.field.split(".").at(-1)!] === String(r.input)))) return "rule";
+    return same.length ? "existing" : "";
+  };
   const getContext = deps.getContext ?? (() => ({
     root: currentEditor().activeKey === null ? "" : currentEditor().sessions[currentEditor().activeKey!]?.root ?? "",
     readOnly: false,
@@ -183,6 +203,10 @@ export function createAiStore(deps: {
     }),
     getters: {
       canSelectContentEvidence(state): boolean { return state.contentChoices !== null && choiceInput?.selection.business.purpose === 'report-analysis'; },
+      caseOverlap(state): Record<string, string> {
+        const list = state.suggestions ?? [];
+        return Object.fromEntries(list.map((c, index) => [c.id, overlap(c, list.slice(0,index))]));
+      },
       canAdopt(state): boolean {
         return !getContext().readOnly
           && currentEditor().api !== null
@@ -317,7 +341,8 @@ export function createAiStore(deps: {
       },
 
       /** Prepare the current API through the trusted host; sending requires a separate confirmation. */
-      async fetchSuggestions(caseIdentity?: { caseId: string; scope: string }, basis: Extract<AiPrepareInput['selection']['business'], { purpose: 'assertion-suggestion' }>['basis'] = { kind: 'contract' }, entryIsCurrent: () => boolean = () => true): Promise<void> {
+      async fetchSuggestions(caseIdentity?: { caseId: string; scope: string }, basis: Extract<AiPrepareInput['selection']['business'], { purpose: 'assertion-suggestion' }>['basis'] = { kind: 'contract' }, entryIsCurrent: () => boolean = () => true, localRules: ContractRow[] = []): Promise<void> {
+        ruleRows = localRules;
         const target = activeTarget(this.settings?.revision ?? null);
         if (!target || getContext().readOnly) {
           this.error = this.businessError = "ai-source-unavailable";
@@ -588,11 +613,12 @@ export function createAiStore(deps: {
           }
         }
         for (const row of this.suggestions ?? []) {
-          if (!selected.has(row.id)) continue;
+          if (!selected.has(row.id) || overlap(row) === "duplicate" || target.cases.some(c => c.id === row.id)) continue;
           target.cases.push({
             id: row.id,
             name: row.name,
             scope: row.scope,
+            tags: ["AI"],
             parameters: { ...row.parameters },
             preOperations: row.preOperations.map((operation) => ({ ...operation })),
             postOperations: row.postOperations.map((operation) => ({ ...operation })),

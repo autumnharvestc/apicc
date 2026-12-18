@@ -1,5 +1,6 @@
 import type { ApiAsset, ApiContract, ApiRequest, ComponentAsset, ModelAsset, ParameterBinding } from "../contract/model.js";
 import type { DatasetAsset } from "../testing/model.js";
+import { effectiveAuth, settingsChainForApi, type SettingsChain } from "../request/containerSettings.js";
 import { workflowCalls } from "../workflow/references.js";
 import { referencesFromSuite, suiteReferenceDiagnostics } from "../testing/references.js";
 import type { CaseReferenceLocator, TestingReference } from "../testing/references.js";
@@ -55,6 +56,7 @@ export interface ProjectAssetContextInput extends ProjectAssetGraphInput {
 }
 
 export interface ProjectAssetContextReadView {
+  getContainerSettings?(apiId: string): SettingsChain;
   getContract(id: string): DeepReadonly<ApiContract> | undefined;
   getModel(id: string): DeepReadonly<ModelAsset> | undefined;
   getComponent(id: string): DeepReadonly<ComponentAsset> | undefined;
@@ -160,6 +162,9 @@ function createContext(input: ProjectAssetContextInput, sharedReadOnly: boolean)
   const copy = <T extends object>(value: T): T => sharedReadOnly ? value : cloneDefinitionValue(value);
 
   const view: ProjectAssetContextReadView = {
+    getContainerSettings(apiId) {
+      return input.project ? copy(settingsChainForApi(input.project, apiId)) : [];
+    },
     getContract(id) {
       const asset = indexes().assetIds.get(id);
       return asset ? copy(asset.contract) : undefined;
@@ -192,7 +197,7 @@ function createContext(input: ProjectAssetContextInput, sharedReadOnly: boolean)
         const noContract: AssetDiagnostic[] = [{ code: "ASSET_NOT_FOUND", ownerId: input.projectId, path: "contractId", targetId: input.projectId }];
         return { ok: false, diagnostics: noContract };
       }
-      const executionDiagnostics = executionDiagnosticsFor(currentInput(), contractId, effectiveRequest);
+      const executionDiagnostics = executionDiagnosticsFor(currentInput(), contractId, effectiveRequest, view.getContainerSettings?.(contractId) ?? []);
       return { ok: executionDiagnostics.length === 0, diagnostics: executionDiagnostics };
     },
   };
@@ -505,6 +510,7 @@ function executionDiagnosticsFor(
   input: ProjectAssetGraphInput,
   contractId: string,
   effectiveRequest?: DeepReadonly<ApiRequest>,
+  chain: SettingsChain = [],
 ): AssetDiagnostic[] {
   const index = buildIndexes(input);
   const root = index.assetIds.get(contractId);
@@ -522,7 +528,8 @@ function executionDiagnosticsFor(
   const visited = new Set<string>();
   const issues: AssetDiagnostic[] = [];
   const reachableModelIds = new Set<string>();
-  const requestToCheck = effectiveRequest ?? root.contract.request;
+  const selected = effectiveRequest ?? root.contract.request;
+  const requestToCheck = { ...selected, auth: effectiveAuth(chain, selected) };
   const caseIndex = effectiveRequest === undefined
     ? -1
     : root.cases.findIndex((testCase) => testCase.requestOverride === effectiveRequest);

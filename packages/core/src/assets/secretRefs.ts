@@ -17,7 +17,7 @@ function secretRefForBinding(auth: DeepReadonly<AuthBinding>): DeepReadonly<Secr
 }
 
 function visitProjectSecretRefs(project: DeepReadonly<ContractProject>, visit: (ref: DeepReadonly<SecretRef>) => void): void {
-  const visitRequest = (request: DeepReadonly<ApiRequest>) => {
+  const visitRequest = (request: Pick<DeepReadonly<ApiRequest>, "auth">) => {
     const ref = secretRefForBinding(request.auth);
     if (ref) visit(ref);
   };
@@ -29,11 +29,13 @@ function visitProjectSecretRefs(project: DeepReadonly<ContractProject>, visit: (
   };
 
   const visitFolder = (folder: DeepReadonly<ContractProject["collections"][number]["folders"][number]>): void => {
+    if (folder.settings?.auth) visitRequest({ auth: folder.settings.auth });
     for (const api of folder.apis) visitApi(api);
     for (const child of folder.folders) visitFolder(child);
   };
 
   for (const collection of project.collections) {
+    if (collection.settings?.auth) visitRequest({ auth: collection.settings.auth });
     for (const api of collection.apis) visitApi(api);
     for (const folder of collection.folders) visitFolder(folder);
   }

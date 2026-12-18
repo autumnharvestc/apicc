@@ -51,6 +51,27 @@ async function fixture() {
 }
 
 describe("在线接口真实契约编辑", () => {
+  it("online draft authentication distinguishes explicit opt-out from inheritance after saving", async () => {
+    const f = await fixture();
+    const draft = reactive({ name: "Login", request: asset().contract.request, target: null, busy: false, error: "", pending: null, needsTarget: true });
+    await f.wrapper.setProps({ draft, draftWritable: true });
+    await f.tab("auth");
+    const select = () => f.wrapper.get('[data-testid="auth-type"]');
+    expect(select().text()).toContain("保存后继承上级");
+    await f.choose("auth-type", "none");
+    expect(draft.request).toMatchObject({ auth: { kind: "none" }, disableInheritedAuth: true });
+    expect(select().text()).toContain("无认证");
+    await f.protocol("soap");
+    expect(draft.request.disableInheritedAuth).toBe(true);
+    await f.choose("auth-type", "inherit");
+    expect(draft.request.disableInheritedAuth).toBeUndefined();
+    expect(f.wrapper.find('[data-testid="online-tab-effective"]').exists()).toBe(false);
+    await f.choose("auth-type", "none");
+    await f.choose("auth-type", "bearer");
+    expect(draft.request.auth.kind).toBe("bearer");
+    expect(draft.request.disableInheritedAuth).toBeUndefined();
+    expect(f.online.editorDirty).toBe(false);
+  });
   it("批量编辑遇到外部参数更新时停止应用，切换协议后丢弃旧弹窗", async () => {
     const f = await fixture();
     await f.tab("query");

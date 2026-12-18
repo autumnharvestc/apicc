@@ -286,7 +286,19 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
         case "saveProject": {
           const current = await request("GET", `${path}/assets`, undefined, ProjectAssetsSchema); assertAssetsScope(current, input.context);
           if (current.version !== input.expectedVersion) throw new Error("version_conflict");
-          const delta = onlineProjectDelta(input.project, current);
+          // Compare both definitions after decoding. Unchanged YAML may contain comments or custom formatting.
+          // Initializing a blank project remains exclusive to directoryWrite and publish.
+          const before = input.directoryOnly ? await readOnlineProject(current, input.context) : undefined;
+          if (before && !before.project) throw new Error("legacy-format-read-only");
+          const delta = before ? onlineDirectoryDelta(input.project, before) : onlineProjectDelta(input.project, current);
+          if (before) {
+            binding.assertCurrent();
+            if (!delta.changes.length && !delta.deletes.length) return before;
+          }
+          if (history && delta.deletes.length) {
+            await history.noteMoves(input.context, input.project.id, delta.deletes, delta.changes.map(file=>file.path));
+            binding.assertCurrent();
+          }
           const stored = await request("PUT", `${path}/assets`, delta, ProjectAssetsSchema);
           binding.invalidateTree();
           return readOnlineProject(stored, input.context);

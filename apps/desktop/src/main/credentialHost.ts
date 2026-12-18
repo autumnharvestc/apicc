@@ -10,7 +10,7 @@ import {
   collectCredentialRefsFromRequestDrafts,
   collectCredentialOutputMarkers,
   collectProjectCredentialRefs,
-  getEffectiveCaseRequest,
+  collectDefinedProjectCredentialRefs,
   prepareCredentialBindings,
   selectCredentialRequests,
   type ApiAsset,
@@ -355,27 +355,20 @@ export function createCredentialHost(
 
   async function getKnownCredentialLiteralsForProject(
     locatorValue: ProjectLocator,
-    candidateRequestValue: ApiRequest | readonly ApiRequest[],
+    candidateRequestValue: Pick<ApiRequest, "auth"> | readonly Pick<ApiRequest, "auth">[],
     draftWriteContext: DraftWriteContext,
   ): Promise<readonly string[]> {
     session.assertDraftWriteContext(draftWriteContext);
-    const candidateRequests: readonly ApiRequest[] = Array.isArray(candidateRequestValue)
+    const candidateRequests: readonly Pick<ApiRequest, "auth">[] = Array.isArray(candidateRequestValue)
       ? candidateRequestValue
-      : [candidateRequestValue as ApiRequest];
+      : [candidateRequestValue as Pick<ApiRequest, "auth">];
     const locator = ProjectLocatorSchema.parse(locatorValue);
     const location = session.locateProject(locator);
     if (!location || location.project.id !== locator.projectId || location.group.id !== locator.groupId) {
       throw new Error("The project context is unavailable for draft credential checks.");
     }
-    const assets = collectSnapshotAssets(location.project);
-    const selections = assets.flatMap((asset) => [
-      { asset, request: asset.contract.request },
-      ...asset.cases.map((testCase) => ({ asset, request: getEffectiveCaseRequest(asset, testCase) })),
-    ]);
     const refs = new Map<string, SecretRef>();
-    for (const ref of collectCredentialRefsForRequests(location.project, [
-      ...selections,
-    ])) refs.set(ref.id, ref);
+    for (const ref of collectDefinedProjectCredentialRefs(location.project)) refs.set(ref.id, ref);
     for (const ref of collectCredentialRefsFromRequestDrafts(location.project, candidateRequests)) {
       refs.set(ref.id, ref);
     }

@@ -344,6 +344,18 @@ function renderApiHtml(api: DocumentApi): string {
 }
 
 function renderBodyHtml(api: DocumentApi): string {
+  if (api.request.protocol !== "http") return renderBodyContentHtml(api);
+  const body = api.request.body;
+  const requirement = "required" in body && body.required !== undefined
+    ? "<p>" + (body.required ? readerText("请求体必填", "Request body required") : readerText("请求体可选", "Request body optional")) + "</p>"
+    : "";
+  const examples = "mediaExamples" in body ? body.mediaExamples?.map(sample =>
+    "<details><summary>" + readerText("媒体示例", "Media example") + " · " + htmlEscape(sample.name) + "</summary>"
+    + htmlCode(JSON.stringify(sample.value, null, 2), "JSON") + "</details>").join("") : "";
+  return requirement + renderBodyContentHtml(api) + (examples ?? "");
+}
+
+function renderBodyContentHtml(api: DocumentApi): string {
   const request = api.request;
   if (request.protocol === "soap") return htmlCode(request.envelope, "SOAP envelope");
   if (request.protocol === "websocket") return htmlCode(request.message ?? "", "WebSocket message");
@@ -469,6 +481,17 @@ function renderAuth(auth: DocumentApi["request"]["auth"]): string {
 }
 
 function renderBodyMarkdown(api: DocumentApi): string {
+  if (api.request.protocol !== "http") return renderBodyContentMarkdown(api);
+  const body = api.request.body;
+  const requirement = "required" in body && body.required !== undefined
+    ? body.required ? "Request body required" : "Request body optional"
+    : "";
+  const examples = "mediaExamples" in body ? body.mediaExamples?.map(sample =>
+    "Media example · " + escapeMarkdown(sample.name) + "\n\n" + codeFence(JSON.stringify(sample.value, null, 2), "json")).join("\n\n") : "";
+  return [requirement, renderBodyContentMarkdown(api), examples].filter(Boolean).join("\n\n");
+}
+
+function renderBodyContentMarkdown(api: DocumentApi): string {
   const request = api.request;
   if (request.protocol !== "http") {
     return request.protocol === "soap" ? codeFence(request.envelope, "xml") : codeFence(request.message ?? "", "text");

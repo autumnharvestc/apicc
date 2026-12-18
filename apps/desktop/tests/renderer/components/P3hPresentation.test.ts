@@ -33,4 +33,9 @@ it.each(['zh-CN', 'en'] as const)('P3h localizes contract enums without changing
   await wrapper.get('[data-testid="design-api-status"]').setValue('published');
   await wrapper.get('[data-testid="design-auth-kind"]').setValue('basic');
   expect(editor.api!.contract.metadata.status).toBe('published'); expect(editor.api!.contract.request.auth.kind).toBe('basic');
+  await wrapper.get('[data-testid="design-auth-kind"]').setValue('none');
+  expect(editor.api!.contract.request).toMatchObject({ auth: { kind: 'none' }, disableInheritedAuth: true });
+  await wrapper.get('[data-testid="design-auth-kind"]').setValue('inherit');
+  expect(editor.api!.contract.request.auth.kind).toBe('none');
+  expect(editor.api!.contract.request.disableInheritedAuth).toBeUndefined();
 });

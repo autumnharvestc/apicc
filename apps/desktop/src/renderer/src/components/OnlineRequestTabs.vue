@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import ContainerTabs from "./ContainerTabs.vue";
+import { settingsKey } from "../stores/containerSettings.js";
 import { useI18n } from 'vue-i18n';
 import { CloseOutlined, EditOutlined, PlusOutlined, UnorderedListOutlined } from '@ant-design/icons-vue';
 import { Button as AButton, Modal as AModal } from 'ant-design-vue';
@@ -21,6 +23,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ select: [path: string]; 'new-request': []; 'show-draft': [id: string, scope: string]; 'close-draft': [id: string, scope: string]; empty: [scope: string] }>();
 const { t, locale } = useI18n();
+const settings = inject(settingsKey, undefined);
 const session = computed(() => props.online.activeWorkspaceId ? props.online.sessions[props.online.activeWorkspaceId] : undefined);
 const scope = computed(() => props.draftScope ?? JSON.stringify(props.online.execution.context));
 const displayedDrafts = computed(() => props.drafts ?? (props.draft ? [props.draft] : []));
@@ -185,8 +188,8 @@ function close(tab: RequestTab, afterClose?: () => void) {
 <template>
   <nav class="request-tabs" data-testid="online-request-tabs" :aria-label="t('requestTabs.title')">
     <div ref="list" class="request-tab-list" role="tablist" :aria-label="t('requestTabs.title')">
-      <div v-for="(tab, index) in tabs" :key="tab.key" class="request-tab-entry" :class="{ active: activeKey === tab.key }">
-        <button type="button" role="tab" class="request-tab" :aria-selected="activeKey === tab.key" :tabindex="activeKey === tab.key ? 0 : -1"
+      <div v-for="(tab, index) in tabs" :key="tab.key" class="request-tab-entry" :class="{ active: !settings?.active.value && activeKey === tab.key }">
+        <button type="button" role="tab" class="request-tab" :aria-selected="!settings?.active.value && activeKey === tab.key" :tabindex="activeKey === tab.key ? 0 : -1"
           :title="tab.title" :aria-label="menuItems[index]?.label" :data-testid="tab.kind === 'draft' ? `online-request-draft-${tab.key}` : undefined"
           @click="activate(tab.key)" @keydown="onTabKeydown($event, index)">
           <span v-if="tab.method" class="request-tab-method" :class="METHOD_TONES[tab.method] ?? 'tone-other'">{{ tab.method }}</span>
@@ -195,6 +198,7 @@ function close(tab: RequestTab, afterClose?: () => void) {
         <button type="button" class="request-tab-close" :aria-label="t('common.close') + ' ' + tab.title"
           :tabindex="activeKey === tab.key ? 0 : -1" :disabled="tab.blocked" @click="requestClose(tab)"><CloseOutlined /></button>
       </div>
+      <ContainerTabs />
     </div>
     <ActionMenu v-if="overflow" :key="scope" test-id="online-request-list" :label="locale === 'zh-CN' ? '已打开的请求' : 'Open requests'"
       :items="menuItems" @select="activate"><UnorderedListOutlined /></ActionMenu>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { contractFailure, inconclusive, responseSelection } from "../contractAssertionText.js";
 import { computed, reactive } from "vue";
 import { useI18n } from "vue-i18n";
 import { Input as AInput, Select as ASelect, Button as AButton } from "ant-design-vue";
@@ -8,11 +9,11 @@ import { compileRegex } from "@apicc/core/assert/regex";
 import type { Assertion } from "@apicc/core";
 import type { AssertionOperatorDTO } from "../../../shared/testing.js";
 
-type AssertionResult = { row?: number; sample?: number; id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string };
+type AssertionResult = { code?: string; row?: number; sample?: number; id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string };
 
 const props = defineProps<{ assertions: Assertion[]; readOnly?: boolean; operators?: AssertionOperatorDTO[]; workbench?: boolean; results?: AssertionResult[]; canAdd?: boolean }>();
 const emit = defineEmits<{ (e: "validity", message: string): void; (e: "add"): void }>();
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
 const errors = reactive<Record<string, string>>({});
 const parseErrors = reactive<Record<string, string>>({});
 const operators = computed(() => props.operators ?? Object.entries(builtinAssertDescriptors).map(([op, descriptor]) => ({ op, descriptor })));
@@ -112,12 +113,13 @@ function remove(index: number) {
         <a-input :value="row.expected" :disabled="readOnly" :placeholder="descriptor(row)?.expectedFormat ?? 'text'" data-testid="assert-expected" @update:value="value => set(row, 'expected', value)" />
       </label>
       <div class="cell-result">
-        <span v-if="resultOf(row)" class="result-badge" :class="resultOf(row)!.pass ? 'is-pass' : 'is-fail'">{{ t(resultOf(row)!.pass ? 'response.passed' : 'response.failed') }}</span>
+        <span v-if="resultOf(row)" class="result-badge" :class="resultOf(row)!.pass ? 'is-pass' : 'is-fail'">{{ resultOf(row)!.failures.length && resultOf(row)!.failures.every(f => inconclusive(f.code)) ? (locale === "zh-CN" ? "无法判断" : "Inconclusive") : t(resultOf(row)!.pass ? 'response.passed' : 'response.failed') }}</span>
         <span v-else class="result-badge is-idle">{{ workbench ? t("testingUi.notRun") : "—" }}</span>
       </div>
       <div class="cell-actions">
         <a-button class="delete-assertion" size="small" danger type="text" data-testid="assert-delete" :title="t('testPresentation.assertionDelete', { index: index + 1 })" :aria-label="t('testPresentation.assertionDelete', { index: index + 1 })" :disabled="readOnly" @click="remove(index)"><DeleteOutlined /></a-button>
       </div>
+      <p v-if="responseSelection(row, locale)" class="row-error">{{ locale === "zh-CN" ? "允许的响应" : "Allowed responses" }} · {{ responseSelection(row, locale) }}</p>
       <div v-if="hasQualifier(row)" class="assertion-extra">
         <label class="qualifier" v-if="row.target === 'header'">{{ t('case.headerName') }}<a-input :value="row.headerName" :disabled="readOnly" data-testid="assert-header-name" @update:value="value => set(row, 'headerName', value)" /></label>
         <label class="qualifier" v-if="row.target === 'cookie'">{{ t('testing.cookieName') }}<a-input :value="row.cookieName" :disabled="readOnly" @update:value="value => set(row, 'cookieName', value)" /></label>
@@ -135,7 +137,7 @@ function remove(index: number) {
           <div class="diff-cell"><span class="diff-label">{{ t('caseEvidence.actual') }}</span><code>{{ failure.actual ?? '—' }}</code></div>
           <div class="diff-cell"><span class="diff-label">{{ t('caseEvidence.expected') }}</span><code>{{ failure.expected ?? '—' }}</code></div>
           <div v-if="failure.differencePath" class="diff-cell"><span class="diff-label">{{ t('caseEvidence.differencePath') }}</span><code>{{ failure.differencePath }}</code></div>
-          <span v-if="failure.message">{{ failure.message }}</span>
+          <span v-if="failure.message">{{ contractFailure(failure.code, failure.message, locale) }}</span>
         </div>
       </details>
       <details class="advanced-options"><summary :title="t('testPresentation.advanced')" :aria-label="t('testPresentation.advanced')"><EllipsisOutlined v-if="workbench" /><span v-else>{{ t('testPresentation.advanced') }}</span></summary>

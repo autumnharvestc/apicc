@@ -1,3 +1,7 @@
+import {subtreeAssets} from "../shared/directoryTransfer.js";
+import { assertContractPreview, contractPreview, type ContractPreview } from "../shared/contractPreview.js";
+import { rankDuplicate, applyDirectoryChange, type DirectoryChange, type DirectoryReceipt } from "../shared/directoryChange.js";
+import { loadSyncState } from "@apicc/core/sync";
 import { guardPublishedWorkflows } from "@apicc/core/schema";
 import { guardWorkflowRemoval as guardWorkflowCallers } from "@apicc/core/workflow/references";
 import { createStressPlanRepository, localWorkflowUsages } from "./stressPlans.js";
@@ -7,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { applyContainerValue, ContainerSettingsSaveSchema, type ContainerSettingsSave } from "../shared/containerSettings.js";
 import {
   ApiAssetSchema,
   ApiTestCaseSchema,
@@ -21,6 +26,7 @@ import {
   StressPolicySchema,
   WorkflowSchema,
   cloneProjectDefinition,
+  collectDefinedProjectCredentialRefs,
   createDefaultCollectionId,
   isDefaultCollectionId,
   buildImportMergePlan,
@@ -146,6 +152,8 @@ export interface CreateApiInput {
 }
 
 export interface CreateApiFromRequestDraftInput {
+  copy?:ApiAsset;
+  copySourceId?:string;
   project: ProjectLocator;
   targetParent: RequestSaveTarget;
   name: string;
@@ -340,15 +348,7 @@ function appendDefaultCollection(project: ContractProject): ContractCollection {
 }
 
 function secretRefsInProject(project: ContractProject): Set<string> {
-  const refs = new Set<string>();
-  const add = (auth: ApiAsset["contract"]["request"]["auth"]): void => {
-    if (auth.kind === "bearer") refs.add(auth.token.id);
-    else if (auth.kind === "basic") refs.add(auth.password.id);
-    else if (auth.kind === "apikey") refs.add(auth.value.id);
-  };
-  for (const api of projectApis(project)) add(api.contract.request.auth);
-  for (const component of project.components) if (component.kind === "auth") add(component.definition);
-  return refs;
+  return new Set(collectDefinedProjectCredentialRefs(project).map(ref => ref.id));
 }
 
 function allSecretRefs(workspace: ContractWorkspace, exceptProject?: ContractProject): Set<string> {
@@ -1346,14 +1346,22 @@ function setContainerOperations(
         baseUrl: request.baseUrl,
         path: request.path,
       }, newId, project.id);
+      const template = inputValue.copy ? ApiAssetSchema.parse(inputValue.copy) : api;
+      if (inputValue.copy) {
+        if (container.apis.some(item=>item.contract.metadata.name===api.contract.metadata.name)) throw Error("directory-name-conflict");
+        if (containsKnownCredentialLiteral(template,knownCredentialLiterals)) throw Error("directory-dependency");
+        const occupied=allProjectIds(project);
+        if(template.cases.some(item=>occupied.has(item.id)))throw Error("directory-identity-conflict");
+      }
       const completeApi = ApiAssetSchema.parse({
-        ...api,
-        contract: { ...api.contract, request },
+        ...template,
+        contract: { ...template.contract, metadata:{ ...template.contract.metadata,name:api.contract.metadata.name }, request },
       });
       if (allProjectIds(project).has(completeApi.contract.id)) {
         throw new Error(`Target identity collision for contract:${completeApi.contract.id}`);
       }
       container.apis.push(completeApi);
+      if(inputValue.copy)rankDuplicate(project,[targetCollection.id,...("folderIds" in target?target.folderIds:[])].join("/"),inputValue.copySourceId,completeApi.contract.id);
       const locator: ApiLocator = {
         ...projectLocator,
         collectionId: targetCollection.id,
@@ -1381,6 +1389,7 @@ function setContainerOperations(
     knownCredentialLiterals: readonly string[] = [],
     draftWriteContext?: DraftWriteContext,
     expectedSourceApiRevision?: string,
+    preview?: ContractPreview,
   ): Promise<{ api: ApiAsset; sourceApiRevision: string; sourceProjectRevision: string }> {
     const locator = parseLocator(ApiLocatorSchema, locatorValue, "API");
     const input = ApiAssetSchema.parse(clone(inputValue));
@@ -1403,6 +1412,7 @@ function setContainerOperations(
           throw new WorkspaceStorageError("revision-conflict", `API source revision conflict at ${JSON.stringify(locator)}: expected ${expectedSourceApiRevision}, received ${actualRevision}`);
         }
       }
+      if (preview) assertContractPreview(preview, contractPreview(located.project.id, located.api, located.project));
       if (input.contract.id !== locator.apiId) throw new Error("API contract.id must match its locator");
       const removed = located.api.cases.filter((before) => !input.cases.some((after) => after.id === before.id && after.scope === before.scope));
       const removedLogicalCases = new Set(removed.map((testCase) => testCase.id).filter((caseId) => !input.cases.some((item) => item.id === caseId)));
@@ -1917,6 +1927,36 @@ function setContainerOperations(
     });
   }
 
+  async function directoryApply(input: {locator:ProjectLocator;source?:ProjectLocator;root:string;revision:string;change:DirectoryChange}, secrets:readonly string[]=[]): Promise<DirectoryReceipt> {
+    const {locator,source,root,revision,change}=clone(input);
+    const context=captureDraftWriteContext();
+    if(root!==requireActive().root)throw Error("directory-target-changed");
+    if(change.kind==="move" && storage===fileStorage){
+      const state=await loadSyncState(root,{groupId:locator.groupId,projectId:locator.projectId});
+      if(state?.sources.some(({source})=>(change.parents??[change.parent]).some(p=>source.moduleId===p.split("/")[0]))) throw Error("directory-sync-bound");
+    }
+    return mutate((candidate,current)=>{
+      assertDraftWriteContext(context,current);
+      if(current.revision!==revision || (source && change.kind!=="copy"))throw Error("directory-target-changed");
+      if(change.kind==="copy" && change.draft && containsKnownCredentialLiteral(change.draft,secrets)) throw Error("directory-credential");
+      const {project}=locateProjectInCandidate(candidate,locator);
+      const origin=source?locateProjectInCandidate(candidate,source).project:project;
+      const value=applyDirectoryChange(project,change,origin);
+      if(change.kind==="move"){
+        const changedModules=new Set((change.parents??[change.parent]).map(p=>p.split("/")[0]).filter(id=>id!==change.target.split("/")[0]));
+        // The external local plan library is outside the transactional project files.
+        const destination=project.collections.find(c=>c.id===change.target.split("/")[0])!;
+        const moved=new Set(subtreeAssets(destination).map(a=>a.contract.id));
+        for(const {plan} of listLocalPlans(root,locator))for(const {target} of [plan,...plan.scenarios??[]]) {
+          if(target.kind==="case" && changedModules.has(target.collectionId) && moved.has(target.apiId))throw Error("directory-local-plan");
+        }
+      }
+      if(change.kind!=="move")return {value};
+      const remaining=new Set(listContractWorkspaceDefinitionFiles(candidate));
+      return {value,deletions:listContractWorkspaceDefinitionFiles(current.workspace).filter(file=>!remaining.has(file))};
+    });
+  }
+
   async function renameNode(nodeValue: NodeLocator, rawName: string): Promise<void> {
     const node = parseLocator(NodeLocatorSchema, nodeValue, "node");
     const name = sanitizeNodeName(rawName);
@@ -2343,6 +2383,28 @@ function setContainerOperations(
     renameWorkflow,
     deleteWorkflow,
     workflowImpact,
+    directoryInspect(input:{root:string;locator:ProjectLocator}){
+      const live=requireActive();
+      if(input.root!==live.root)throw Error("directory-target-changed");
+      return {project:clone(locateProjectInCandidate(live.workspace,input.locator).project),revision:live.revision};
+    },
+    directoryApply,
+    async containerSettingsSave(input: ContainerSettingsSave, secrets: readonly string[] = []) {
+      const { root, revision, locator, path, value } = ContainerSettingsSaveSchema.parse(input);
+      const context = captureDraftWriteContext();
+      return mutate((candidate, current) => {
+        assertDraftWriteContext(context, current);
+        if (root !== current.root || revision !== current.revision) throw Error("container-conflict");
+        if (containsKnownCredentialLiteral(value, secrets)) throw Error("container-credential");
+        const { project } = locateProjectInCandidate(candidate, locator);
+        const auth = value.settings.auth;
+        if (auth?.kind === "componentRef" && !project.components.some(item => item.kind === "auth" && item.id === auth.componentId)) {
+          throw Error("container-conflict");
+        }
+        applyContainerValue(project, path, value);
+        return { value: undefined };
+      });
+    },
     renameNode,
     deleteNode,
     cloneProject,

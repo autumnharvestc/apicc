@@ -17,6 +17,54 @@ async function resolveAll(input: SyncPlanInput,decision: "take-source" | "keep-c
   return resolveSyncCandidate({candidate,decisions:decide(candidate,decision),planInput:input});
 }
 describe("complete fixed candidate decisions", () => {
+  it("previews changed quantity boundaries and only appends 51 on explicit selection", async () => {
+    const f = await threeWayFixture();
+    for (const project of [f.baseProject, f.localProject, f.remoteProject]) {
+      const request = project.collections[0]!.apis[0]!.contract.request;
+      if (request.protocol !== "http") throw Error("HTTP required");
+      request.method = "POST";
+      request.body = { kind: "json", content: "", schema: { kind: "object", additionalProperties: true, required: ["quantity"], properties: {
+        quantity: { kind: "scalar", type: "integer", minimum: 1, maximum: project === f.remoteProject ? 50 : 100 },
+      } } };
+    }
+    const api = f.localProject.collections[0]!.apis[0]!;
+    api.cases = [50,100,101].map(quantity => ApiTestCaseSchema.parse({ id: randomUUID(), name: "manual " + quantity,
+      requestOverride: { ...api.contract.request, body: { kind: "json", content: JSON.stringify({ quantity }) } },
+      preOperations: [{ id: randomUUID(), type: "script", content: "console.log(1)" }] }));
+    api.cases.push(ApiTestCaseSchema.parse({ id: randomUUID(), name: "large order ID",
+      requestOverride: { ...api.contract.request, body: { kind: "json", content: '{"quantity":101,"orderId":9007199254740993}' } } }));
+    const planInput = f.planInput();
+    const candidate = await buildSyncCandidate(planInput);
+    expect(candidate.testImpacts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "manual 50", field: "body.quantity", current: "valid", next: "upper" }),
+      expect.objectContaining({ name: "manual 100", current: "upper", next: "invalid" }),
+      expect.objectContaining({ name: "manual 101", current: "above", next: "invalid", suggestion: 51 }),
+    ]));
+    const unsafe = candidate.testImpacts!.find(i => i.name === "large order ID");
+    expect(unsafe).toMatchObject({ field: "body.quantity", current: "above", next: "invalid" });
+    expect(unsafe?.suggestion).toBeUndefined();
+    expect(unsafe?.changeId).toBeUndefined();
+    const decisions = decide(candidate, "take-source");
+    expect((await applyResolved(planInput, await resolveSyncCandidate({ candidate, decisions, planInput }))).collections[0]!.apis[0]!.cases).toEqual(api.cases);
+    const changeId = candidate.testImpacts!.find(i => i.suggestion === 51)!.changeId!;
+    decisions.entries.push({ changeId, decision: "take-source" });
+    const plan = await resolveSyncCandidate({ candidate, decisions, planInput });
+    const saved = (await applyResolved(planInput, plan)).collections[0]!.apis[0]!.cases;
+    expect(saved).toHaveLength(api.cases.length + 1);
+    expect(saved.slice(0, api.cases.length)).toEqual(api.cases);
+    expect(saved.at(-1)).toMatchObject({ requestOverride: { body: { content: '{"quantity":51}' } }, preOperations: [], assertions: [] });
+    await expect(resolveSyncCandidate({ candidate, decisions: { ...decisions, entries: [...decide(candidate, "keep-current").entries, { changeId, decision: "take-source" }] }, planInput })).rejects.toThrow(/SYNC/);
+  });
+  it("locates response assertions through referenced model changes", async () => {
+    const f = await threeWayFixture();
+    const api = f.localProject.collections[0]!.apis[0]!;
+    api.cases[0]!.assertions.push({ id: randomUUID(), target: "bodyJson", op: "schema", options: { useContractResponse: true } });
+    const model = f.remoteProject.models[0]!.schema;
+    if (model.kind !== "object") throw Error("model");
+    model.properties.id!.minLength = 1;
+    const candidate = await buildSyncCandidate(f.planInput());
+    expect(candidate.testImpacts).toEqual([expect.objectContaining({ name: "returns a Pet", field: "200 application/json.id", next: "assertion" })]);
+  });
   it("uses a genuine unresolved conflict fixture", async () => {
     const f = await candidateFixture(); expect(f.candidate.conflicts).toHaveLength(1); expect(f.keepCurrentDecisions.entries).toHaveLength(1);
   });

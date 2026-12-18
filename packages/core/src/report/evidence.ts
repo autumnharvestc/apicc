@@ -1,5 +1,5 @@
 import { workflowMarkers } from "../workflow/privateFacts.js";
-import { observeCredentialHeader } from "../credentials/headerMarkers.js";
+import { observeCredentialHeader, observeCredentialQuery } from "../credentials/headerMarkers.js";
 import type { ConsoleRecord } from "./consoleModel.js";
 import { projectConsole } from "./console.js";
 import { projectStressConsole } from "../stress/console.js";
@@ -100,6 +100,7 @@ function executionMarkers(execution: CaseExecutionResult): string[] {
   if (auth.kind === "basic") { add(auth.password); add(`Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString("base64")}`); }
   if (auth.kind === "apikey") add(auth.value);
   for (const marker of execution.headerMarkers ?? []) add(marker);
+  observeCredentialQuery(execution.request.query, add);
   for (const [key, value] of Object.entries(execution.request.headers)) observeCredentialHeader(key, value, add);
   for (const [key, value] of execution.response?.rawHeaders ?? Object.entries(execution.response?.headers ?? {})) {
     observeCredentialHeader(key, value, add);

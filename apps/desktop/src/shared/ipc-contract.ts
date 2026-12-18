@@ -1,3 +1,5 @@
+import { DirectoryChangeSchema } from "./directoryChange.js";
+import { ContainerSettingsSaveSchema } from "./containerSettings.js";
 import { PrivateInputSchema } from "./privateVariables.js";
 import { SynchronizationInputSchema } from './synchronization.js';
 import { z } from "zod";
@@ -245,6 +247,9 @@ export const IpcArgsSchemas = {
   [IpcChannel.WsValidate]: z.tuple([]),
   [IpcChannel.TreeGet]: z.tuple([]),
   [IpcChannel.NodeCreate]: z.tuple([NodeCreateInputSchema]),
+  [IpcChannel.DirectoryInspect]: z.tuple([z.object({root:z.string().min(1),locator:ProjectLocatorSchema}).strict()]),
+  [IpcChannel.ContainerSettingsSave]: z.tuple([ContainerSettingsSaveSchema]),
+  [IpcChannel.DirectoryApply]: z.tuple([z.object({ locator: ProjectLocatorSchema, source: ProjectLocatorSchema.optional(), root: z.string(), revision:z.string().min(1), change: DirectoryChangeSchema }).strict()]),
   [IpcChannel.NodeRename]: z.tuple([NodeLocatorSchema, z.string()]),
   [IpcChannel.NodeDelete]: z.tuple([NodeLocatorSchema]),
   [IpcChannel.EnvCreate]: z.tuple([EnvCreateInputSchema]),
@@ -259,13 +264,19 @@ export const IpcArgsSchemas = {
   [IpcChannel.ApiCreateFromRequestDraft]: z.tuple([z.object({
     project: ProjectLocatorSchema,
     targetParent: RequestSaveTargetSchema,
+    copy: ApiAssetSchema.optional(),copySourceId:z.string().uuid().optional(),
     name: z.string(),
     request: ApiRequestSchema,
     sourceProjectRevision: z.string().min(1),
     fields: z.array(DebugFieldStateSchema),
   }).strict()]),
   [IpcChannel.DebugProjectContext]: z.tuple([ProjectLocatorSchema]),
-  [IpcChannel.ApiSave]: z.tuple([ApiLocatorSchema, ApiAssetSchema, z.string().min(1)]),
+  [IpcChannel.ApiSave]: z.union([
+    z.tuple([ApiLocatorSchema, ApiAssetSchema, z.string().min(1)]),
+    z.tuple([ApiLocatorSchema, ApiAssetSchema, z.string().min(1), z.object({
+      kind: z.literal("append-contract-cases"), models: z.array(ModelAssetSchema), components: z.array(ComponentAssetSchema),
+    }).strict()]),
+  ]),
   [IpcChannel.ApiRequestDraftSave]: z.tuple([ApiLocatorSchema, ApiRequestSchema, z.string().min(1), z.array(DebugFieldStateSchema)]),
   [IpcChannel.CaseSave]: z.tuple([CaseLocatorSchema, ApiTestCaseSchema, z.string().min(1), z.array(DebugFieldStateSchema)]),
   [IpcChannel.CaseDraftSave]: z.tuple([CaseLocatorSchema, ApiTestCaseSchema, z.string().min(1), z.array(z.object({ caseId: z.string().min(1), scope: z.string().min(1) }).strict()), z.array(DebugFieldStateSchema)]),
@@ -439,6 +450,9 @@ const resultMethodByChannel = {
   [IpcChannel.WsValidate]: "wsValidate",
   [IpcChannel.TreeGet]: "treeGet",
   [IpcChannel.NodeCreate]: "nodeCreate",
+  [IpcChannel.DirectoryInspect]: "directoryInspect",
+  [IpcChannel.ContainerSettingsSave]: "containerSettingsSave",
+  [IpcChannel.DirectoryApply]: "directoryApply",
   [IpcChannel.NodeRename]: "nodeRename",
   [IpcChannel.NodeDelete]: "nodeDelete",
   [IpcChannel.EnvCreate]: "envCreate",

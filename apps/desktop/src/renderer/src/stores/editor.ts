@@ -1,4 +1,5 @@
 import { sameDiskValue } from "./diskDrafts.js";
+import { contractPreview, type ContractPreview } from "../../../shared/contractPreview.js";
 import { formatRequestAddress as requestUrl, validateRequestAddress } from "@apicc/core/request/address";
 import { createPinia, defineStore } from "pinia";
 import type { ApiAsset, ApiRequest, ParameterBinding } from "@apicc/core";
@@ -27,6 +28,9 @@ export interface EditorSession {
 }
 
 export interface FreeRequestSession {
+  copy?:ApiAsset;
+  copySourceId?:string;
+  includeCopiedCases?:boolean;
   tabId: string;
   root: string;
   project: ProjectLocator;
@@ -66,7 +70,7 @@ function activeSession(state: { sessions: Record<string, EditorSession>; activeK
 export function hasLocalEditorDrafts(session: EditorSession | FreeRequestSession) {
   if (hasInactiveProtocolEdits(session.protocolDrafts)) return true;
   return "api" in session ? JSON.stringify(session.api) !== session.snapshot
-    : session.urlDraftInvalid || JSON.stringify(session.request) !== session.snapshot;
+    : !!session.copy || session.urlDraftInvalid || JSON.stringify(session.request) !== session.snapshot;
 }
 
 /** Asset editor sessions are keyed by directory plus the full immutable API location. */
@@ -340,6 +344,43 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         const key = apiSessionKey(tab.root, tab.source.locator);
         if (key) delete this.sessions[key];
         if (this.activeKey === key) this.activeKey = null;
+      },
+
+      async contractResources() {
+        const session = activeSession(this);
+        if (!session || session.root !== getContext().root) throw Error("contract-stale");
+        const locator = projectLocator(session.locator);
+        const [models, components] = await Promise.all([api.modelList(locator), api.componentList(locator)]);
+        if (activeSession(this) !== session || session.root !== getContext().root) throw Error("contract-stale");
+        return contractPreview(locator.projectId, JSON.parse(session.snapshot) as ApiAsset, { models, components });
+      },
+
+      // Submit a single compare-and-swap based on the persisted definition. Never include
+      // editor drafts, pending deletions or a debug request in this write.
+      async appendContractCases(revision: string, additions: ApiAsset["cases"], preview: ContractPreview): Promise<void> {
+        const session = activeSession(this);
+        const key = this.activeKey;
+        const context = getContext();
+        if (!session || !key || context.readOnly || context.root !== session.root || revision !== session.sourceApiRevision
+          || Object.values(session.diskConflicts ?? {}).some(Boolean) || !additions.length) throw Error("contract-stale");
+        const asset = JSON.parse(session.snapshot) as ApiAsset;
+        const ids = new Set([...session.api.cases, ...asset.cases].map(c => c.id));
+        for (const item of additions) {
+          if (ids.has(item.id)) throw Error("contract-duplicate");
+          ids.add(item.id);
+          asset.cases.push(copy(item));
+        }
+        const epoch = session.diskEpoch;
+        const saved = await api.apiSave(locatorCopy(session.locator), asset, revision, preview);
+        const original = this.sessions[key];
+        if (original?.generation !== session.generation || original.diskEpoch !== epoch) return;
+        for (const item of additions) {
+          const persisted = saved.api.cases.find(c => c.id === item.id && c.scope === item.scope);
+          if (persisted && !original.api.cases.some(c => c.id === item.id)) original.api.cases.push(copy(persisted));
+        }
+        original.snapshot = JSON.stringify(saved.api);
+        original.sourceApiRevision = saved.sourceApiRevision;
+        original.sourceProjectRevision = saved.sourceProjectRevision;
       },
 
       async save(): Promise<ApiAsset | null> {

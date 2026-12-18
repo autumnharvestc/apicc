@@ -14,7 +14,7 @@ const stamp = z.string().regex(/^[a-f0-9]{64}$/);
 export const PhysicalCaseSchema = z.object({ caseId: z.string().min(1), scope: z.string().min(1) }).strict();
 const CaseDeletion = PhysicalCaseSchema.extend({ baseline: ApiTestCaseSchema }).strict();
 export const ProjectSaveOperationSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("api"), target: ProjectApiTargetSchema, baseline: ApiAssetSchema, submitted: ApiAssetSchema, dependencies: stamp }).strict(),
+  z.object({ kind: z.literal("api"), appendContractCases: z.literal(true).optional(), target: ProjectApiTargetSchema, baseline: ApiAssetSchema, submitted: ApiAssetSchema, dependencies: stamp }).strict(),
   z.object({ kind: z.literal("case"), target: ProjectApiTargetSchema, baselineRequest: ApiRequestSchema, baseline: ApiTestCaseSchema.nullable(),
     submitted: ApiTestCaseSchema, deletes: z.array(CaseDeletion), dependencies: stamp }).strict(),
   z.object({ kind: z.literal("workflow-create"), workflow: WorkflowSchema }).strict(),
@@ -77,6 +77,16 @@ function assetReferences(project: ContractProject, asset: ApiAsset): unknown {
   return [byId(closure.models), byId(closure.components), byId(closure.datasets ?? [])];
 }
 
+/** Include only the actual ancestry. Unrelated sibling edits cannot change this request. */
+export function containerDependencies(project: ContractProject, chain: (ContractCollection | ContractFolder)[]) {
+  return chain.flatMap(item => {
+    if (!item.settings) return [];
+    const auth = item.settings.auth;
+    const component = auth?.kind === "componentRef" ? project.components.find(candidate => candidate.id === auth.componentId) : undefined;
+    return [{ id: item.id, settings: item.settings, component }];
+  });
+}
+
 const referenceFreeRequest = ApiRequestSchema.parse({
   protocol: "http", method: "GET", path: "/", baseUrl: "", pathParams: [], query: [], headers: [], cookies: [],
   auth: { kind: "none" }, body: { kind: "none" },
@@ -87,10 +97,12 @@ export function projectSaveDependencies(project: ContractProject, operation: Pro
   if (operation.kind === "workflow-create") return fingerprint([]);
   const current = findTarget(project, operation.target);
   if (!current) return fingerprint(null);
+  const containers = containerDependencies(project, [current.collection, ...current.folders]);
   if (operation.kind === "api") {
     const { baseline, submitted } = operation;
+    if (operation.appendContractCases) return fingerprint([assetReferences(project, submitted), ...containers]);
     if (baseline.contract.metadata.status !== submitted.contract.metadata.status && submitted.contract.metadata.status === "published") {
-      return fingerprint(assetReferences(project, submitted));
+      return fingerprint([assetReferences(project, submitted), ...containers]);
     }
     const relevantRequest = !sameProjectSaveValue(baseline.contract.request, submitted.contract.request);
     const relevantResponses = !sameProjectSaveValue(baseline.contract.responses, submitted.contract.responses);
@@ -99,7 +111,7 @@ export function projectSaveDependencies(project: ContractProject, operation: Pro
       ...asset.contract, request: relevantRequest ? asset.contract.request : referenceFreeRequest,
       responses: relevantResponses ? asset.contract.responses : [],
     } });
-    return fingerprint([assetReferences(project, narrow(baseline)), assetReferences(project, narrow(submitted))]);
+    return fingerprint([assetReferences(project, narrow(baseline)), assetReferences(project, narrow(submitted)), ...(relevantRequest ? containers : [])]);
   }
   const cases = [operation.baseline, operation.submitted, ...operation.deletes.map(item => item.baseline)].filter(item => item !== null);
   // Compare affected scopes using the captured variants. An unrelated variant in
@@ -116,6 +128,7 @@ export function projectSaveDependencies(project: ContractProject, operation: Pro
     environments,
     project.variables, project.globals, current.collection.variables,
     [current.collection, ...current.folders].map(item => [item.preOperations, item.postOperations]),
+    ...containers,
   ]);
 }
 
@@ -187,6 +200,21 @@ export function applyProjectSave(project: ContractProject, operation: ProjectSav
     if (operation.kind === "api") {
       const { baseline, submitted } = operation;
       if (baseline.contract.id !== operation.target.apiId || submitted.contract.id !== operation.target.apiId) return refuse("identity-changed", "api");
+      if (operation.appendContractCases) {
+        // A preview approves new cases for one fixed API. It never grants an API edit,
+        // a deletion, or permission to merge onto another contract revision.
+        const appended = submitted.cases.slice(baseline.cases.length);
+        const prior = { ...submitted, cases: submitted.cases.slice(0, baseline.cases.length) };
+        const ids = new Set(baseline.cases.map(c => c.id));
+        if (!appended.length || appended.length > 128 || !sameProjectSaveValue(baseline, prior)
+          || appended.some(c => ids.has(c.id) || c.scope !== "base" || c.requestOverride?.protocol !== "http"
+            || c.dataDriver || c.preOperations.length || c.postOperations.length)
+          || new Set(appended.map(c => c.id)).size !== appended.length) return refuse("unsupported-change", "case");
+        if (sameProjectSaveValue(latest, submitted)) return { status: "ready", project, changed: false };
+        if (!sameProjectSaveValue(latest, baseline)) return refuse("dependency-changed", "case");
+        latest.cases.push(...clone(appended));
+        return { status: "ready", project: ContractProjectSchema.parse(next), changed: true };
+      }
       if (!sameProjectSaveValue(baseline.cases, submitted.cases)) return refuse("unsupported-change", "case");
       const { metadata: baseMetadata, request: baseRequest, responses: baseResponses, ...baseRest } = baseline.contract;
       const { metadata, request, responses, ...rest } = submitted.contract;

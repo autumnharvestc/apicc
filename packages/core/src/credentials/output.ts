@@ -5,6 +5,7 @@ import type { ContractProject } from "../contract/workspace.js";
 import type { CredentialBindings } from "./types.js";
 import type { TestCase } from "../domain/common.js";
 import { getEffectiveCaseRequest } from "../request/effective.js";
+import { effectiveAuth, settingsChainForApi } from "../request/containerSettings.js";
 
 export interface EffectiveCredentialRequest {
   readonly asset: DeepReadonly<ApiAsset>;
@@ -47,7 +48,16 @@ export function collectCredentialRefsForRequests(
   project: DeepReadonly<ContractProject>,
   requests: readonly EffectiveCredentialRequest[],
 ): SecretRef[] {
-  return collectCredentialRefsFromRequestDrafts(project, requests.map((selected) => selected.request));
+  const refs = new Map<string, SecretRef>();
+  for (const selected of requests) {
+    const auth = selectedAuth(project, selected);
+    if (auth) collectAuthRefs(auth, refs);
+  }
+  return [...refs.values()];
+}
+
+function selectedAuth(project: DeepReadonly<ContractProject>, selected: EffectiveCredentialRequest) {
+  return inlineAuth(project, effectiveAuth(settingsChainForApi(project, selected.asset.contract.id), selected.request));
 }
 
 /** Collect only selected effective Bearer refs for pre-binding OAuth coordination. */
@@ -57,7 +67,7 @@ export function collectBearerCredentialRefsForRequests(
 ): SecretRef[] {
   const refs = new Map<string, SecretRef>();
   for (const selected of requests) {
-    const auth = inlineAuth(project, selected.request.auth);
+    const auth = selectedAuth(project, selected);
     if (auth?.kind === "bearer") refs.set(auth.token.id, { ...auth.token });
   }
   return [...refs.values()];
@@ -66,7 +76,7 @@ export function collectBearerCredentialRefsForRequests(
 /** Collect refs from unsaved requests without requiring a fabricated owning ApiAsset. */
 export function collectCredentialRefsFromRequestDrafts(
   project: DeepReadonly<ContractProject>,
-  requests: readonly DeepReadonly<ApiRequest>[],
+  requests: readonly Pick<DeepReadonly<ApiRequest>, "auth">[],
 ): SecretRef[] {
   const refs = new Map<string, SecretRef>();
   for (const request of requests) {
@@ -103,7 +113,7 @@ export function collectCredentialMarkersForRequests(
   }
 
   for (const selected of requests) {
-    const auth = inlineAuth(project, selected.request.auth);
+    const auth = selectedAuth(project, selected);
     if (!auth) continue;
     switch (auth.kind) {
       case "none":

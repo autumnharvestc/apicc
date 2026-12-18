@@ -137,7 +137,14 @@ const referenceImpact = z.object({
   changeId: SyncHashSchema, ownerId: z.string().uuid(), targetId: z.string().uuid(), path: z.string(),
   reasonCode: z.enum(["protected-reference", "missing-target", "source-deletion"]), protected: z.boolean(),
 }).strict();
+const testImpact = z.object({
+  apiId: z.string().uuid(), apiName: z.string(), caseId: z.string(), name: z.string(), field: z.string(),
+  current: z.string(), next: z.string(), keys: z.array(z.string()),
+  suggestion: z.number().optional(), changeId: SyncHashSchema.optional(),
+}).strict();
+export type SyncTestImpact = z.output<typeof testImpact>;
 export const SyncCandidateSchema = z.object({
+  testImpacts: z.array(testImpact).optional(),
   formatVersion: z.literal(1), id: z.string().uuid(), sourceId: z.string().uuid(), stamp: SyncStampSchema, upstream: SyncUpstreamSchema,
   candidateDigest: SyncHashSchema, summary: SyncSummarySchema, diagnostics, changes: z.array(SyncChangeSchema), conflicts: z.array(conflict), referenceImpacts: z.array(referenceImpact),
 }).strict();

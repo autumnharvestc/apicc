@@ -1,3 +1,5 @@
+import { displayCollections } from "../../../shared/directoryOrder.js";
+import { assertContractPreview, contractPreview } from "../../../shared/contractPreview.js";
 import { workflowUsages } from "../../../shared/workflowUsages.js";
 import { guardWorkflowRemoval } from "@apicc/core/workflow/references";
 import { testingWorkflows, testingEnvironments, stressLinks, suiteCaseChoices } from "../../../shared/testing.js";
@@ -56,10 +58,10 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   }
   function apiEntries() {
     const entries: Array<{ locator: ApiLocator; asset: ApiAsset }> = [];
-    for (const collection of project().collections) {
+    for (const collection of displayCollections(project())) {
       const visit = (container: ContractCollection | ContractFolder, folders: string[]) => {
-        for (const asset of container.apis) entries.push({ locator: { ...locator(), collectionId: collection.id, folderIds: folders, apiId: asset.contract.id }, asset });
         for (const folder of container.folders) visit(folder, [...folders, folder.id]);
+        for (const asset of container.apis) entries.push({ locator: { ...locator(), collectionId: collection.id, folderIds: folders, apiId: asset.contract.id }, asset });
       }; visit(collection, []);
     }
     return entries;
@@ -109,7 +111,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       datasets: clone((applied.datasets ?? []).filter(asset => !datasetIds || datasetIds.has(asset.id))),
       suites: clone((applied.suites ?? []).filter(asset => !suiteIds || suiteIds.has(asset.id))),
       environments: testingEnvironments(applied),
-      collections: applied.collections.map(({ id, name }) => ({ id, name })),
+      collections: displayCollections(applied).map(({ id, name }) => ({ id, name })),
       workflows: testingWorkflows(applied),
       cases: suiteCaseChoices(applied, locator()), stressLinks:stressLinks(applied),
     };
@@ -282,17 +284,31 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       return { api: clone(asset), locator: where, envs: project().environments.map(env => ({ id: env.id, name: env.name, locator: { ...locator(), environmentId: env.id } })),
         sourceApiRevision: view.assets.manifestHash, sourceProjectRevision: view.assets.manifestHash } satisfies ApiDetail;
     },
-    apiSave: async (where, asset, expected) => {
+    apiSave: async (where, asset, expected, preview) => {
       const fixed = captureApi(where, expected);
       const submitted = clone(asset);
-      const saved = await execution.saveAssetEdit({ kind: "api", target: fixed.target, baseline: fixed.baseline, submitted },
-        fixed.project, JSON.stringify(["api", fixed.target]), fixed.baseline.contract.metadata.name, receipt => {
+      const append = preview?.kind === "append-contract-cases";
+      let dependencies = fixed.project;
+      if (preview) {
+        assertContractPreview(preview, contractPreview(where.projectId, fixed.baseline, confirmed()));
+        // A refreshed preview can be newer than an open draft. Rebase only its
+        // referenced definitions for this append, leaving the draft baseline intact.
+        const replace = <T extends { id: string }>(existing: T[], reviewed: T[]) => {
+          const byId = new Map(reviewed.map(item => [item.id, item]));
+          return existing.map(item => byId.get(item.id) ?? item);
+        };
+        dependencies = { ...fixed.project, models: replace(fixed.project.models, preview.models),
+          components: replace(fixed.project.components, preview.components) };
+      }
+      const saved = await execution.saveAssetEdit({ kind: "api", target: fixed.target, baseline: fixed.baseline, submitted,
+        ...(append ? { appendContractCases: true as const } : {}) },
+        dependencies, JSON.stringify(["api", fixed.target]), fixed.baseline.contract.metadata.name, receipt => {
           const actual=receipt.project&&findProjectSaveApi(receipt.project,fixed.target);
           if(!actual||!receipt.project)throw new Error('online-project-unavailable');
           apiBaselines.set(fixed.key, { project: acceptOnlineApiBaseline(fixed.project,fixed.target,actual), version: receipt.assets.version });
           const original = editor.sessions[fixed.key];
           if (original && original === fixed.session) {
-            original.api=rebaseOnlineApiDraft(receipt.project,fixed.target,submitted,original.api);
+            original.api=rebaseOnlineApiDraft(receipt.project,fixed.target,append ? fixed.baseline : submitted,original.api);
             original.snapshot = JSON.stringify(actual);
             original.sourceApiRevision = receipt.assets.manifestHash;
             original.sourceProjectRevision = receipt.assets.manifestHash;
@@ -415,7 +431,13 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     const reportCurrentError = (error: Error) => { if (root === editorRoot()) execution.error = error.message; };
     void envs.load(locator()).catch(reportCurrentError);
     void testing.activate(root, locator(), readOnly(), true).then(async () => {
-      if (root === editorRoot() && testing.view && testing.view.context.revision !== execution.view?.assets.version) await testing.refresh();
+      if (root !== editorRoot() || !testing.view) return;
+      if (!testing.dirty && testing.view.context.revision !== execution.view?.assets.version) await testing.refresh();
+      else if (previous && previous[4] !== next[4]) {
+        // A recovered directory change may leave the server version pending. Keep dirty suite edits.
+        testing.view.collections = displayCollections(project()).map(({id,name}) => ({id,name}));
+        await testing.refreshCases();
+      }
     }).catch(reportCurrentError);
     void wfList.load(root, locator()).catch(reportCurrentError);
   }, { immediate: true });

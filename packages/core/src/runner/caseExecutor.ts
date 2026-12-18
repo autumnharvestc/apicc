@@ -1,4 +1,4 @@
-import { observeCredentialHeader } from "../credentials/headerMarkers.js";
+import { observeCredentialHeader, observeCredentialQuery } from "../credentials/headerMarkers.js";
 import { createExecutionConsole, scriptDiagnostic, type ExecutionConsole } from "../report/console.js";
 import type { ConsoleRecord } from "../report/consoleModel.js";
 import { compileCaseAssertions, evaluateCaseAssertions, type AssertionOutcome, type CompiledCaseAssertions } from "../assert/evaluate.js";
@@ -22,7 +22,8 @@ import type { VariableResolver } from "../variables/resolver.js";
 import type { StressSafetyTarget } from "../stress/model.js";
 import { materializeRequest, type MaterializedRequest, type RuntimeAuth } from "../request/materialize.js";
 import { getEffectiveCaseRequest } from "../request/effective.js";
-import { assertRequestSettingsApplicable, resolveRequestSettings, type RequestSettingsOverride } from "../request/settings.js";
+import { assertRequestSettingsApplicable, type RequestSettingsOverride } from "../request/settings.js";
+import { scopedRequestSettings } from "../request/containerSettings.js";
 import { captureRequestFiles, type CapturedRequestFiles } from "../http/files.js";
 import type { PreparedRequestFiles } from "../http/preparedRequestFiles.js";
 import type { HttpSession } from "../http/session.js";
@@ -380,8 +381,9 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     }
     const contract = input.assetContext.getContract(contractId);
     if (!contract) throw invalidRequest(`接口资产 ${contractId} 不在所选项目快照中`);
-    assertRequestSettingsApplicable(effectiveRequest.protocol, testCase.requestSettingsOverride ?? {}, deps.requestSettings ?? {});
-    const resolvedSettings = resolveRequestSettings(testCase.requestSettingsOverride, deps.requestSettings, {
+    assertRequestSettingsApplicable(effectiveRequest.protocol, effectiveRequest.requestSettings ?? {}, testCase.requestSettingsOverride ?? {}, deps.requestSettings ?? {});
+    const resolvedSettings = scopedRequestSettings(input.assetContext.getContainerSettings?.(contractId) ?? [],
+      effectiveRequest, testCase, deps.requestSettings, {
       connectTimeoutMs: deps.timeouts?.connectTimeoutMs ?? 10_000,
       totalTimeoutMs: deps.timeouts?.totalTimeoutMs ?? 30_000,
     });
@@ -399,6 +401,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
       credentials: input.credentialBindings,
     }, effectiveRequest));
     request = materialize(); materialized = structuredClone(request);
+    observeCredentialQuery(request.query, remember);
     // Rebind untouched fields on pre-script variable writes; direct edits retain precedence.
     refreshRequest = () => {
       const next = materialize();
@@ -423,6 +426,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
           const headers = event.type === "request" ? Object.entries(event.request.headers)
             : event.type === "response" ? event.rawHeaders : event.response?.rawHeaders ?? [];
           for (const [key, value] of headers) observeCredentialHeader(key, value, remember);
+          if (event.type === "request") observeCredentialQuery(event.request.query, remember);
           if (capture) {
             if (event.type === "request" && event.hopIndex > 0) capture.write("network", "info", String(event.hopIndex), "redirect");
             if (event.type === "response") capture.write("request", event.status >= 400 ? "warn" : "info", "HTTP " + event.status, "response");
@@ -616,7 +620,11 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     failureKind = "config";
     error = "声明式断言配置无效";
   }
-  if (error === undefined && response && (input.readonlyInput ? response.status < 200 || response.status >= 300 : response.status >= 400 && request.protocol !== "soap")) {
+  // A matching, explicitly selected error branch is a valid functional test.
+  // Load samples keep their independent HTTP success criterion.
+  const acceptedBranch = prepared.assertions.assertions.some((entry, i) =>
+    entry.choices?.length && assertionOutcomes[i]?.pass);
+  if (error === undefined && response && (input.readonlyInput ? response.status < 200 || response.status >= 300 : response.status >= 400 && request.protocol !== "soap" && !acceptedBranch)) {
     error = `HTTP 响应失败: ${response.status}`;
     failureKind = "http";
   }

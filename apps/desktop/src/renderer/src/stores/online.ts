@@ -14,6 +14,7 @@ import type { OnlineGroup } from "../../../shared/online/contract.js";
 import type { TreeNodeDTO } from "../../../shared/tree-dto.js";
 import type { MigrationResult, OnlineServerProfile } from "../../../shared/online/types.js";
 import type { ApiccApi } from "../../../shared/types.js";
+import type { DirectoryChange } from "../../../shared/directoryChange.js";
 import { createOnlineExecutionStore } from "./onlineExecution.js";
 import { createOnlineSchedulesStore } from './onlineSchedules.js';
 import { OnlineDirectoryResultSchema, OnlineExecutionContextSchema, type OnlineDirectoryWrite, type OnlineExecutionContext } from "../../../shared/online/execution.js";
@@ -170,6 +171,25 @@ export function locateOnlineApi(project: ContractProject, path: string) {
   if (!container || segments[index] !== "apis" || segments[index + 2] !== "api.yaml" || segments.length !== index + 3) return null;
   const assetIndex = container.apis.findIndex(row => row.contract.id === segments[index + 1]);
   return assetIndex < 0 ? null : { target: { collectionId: segments[1]!, folderIds, apiId: segments[index + 1]! }, asset: container.apis[assetIndex]! };
+}
+
+type DirectoryMove = Extract<DirectoryChange, { kind: "move" }>;
+
+function movedApiPath(path: string, move: DirectoryMove): string | undefined {
+  const container = (ids: string) => "collections/" + ids.split("/").join("/folders/");
+  if (move.parents) {
+    for (const [i,parent] of move.parents.entries()) {
+      const next = movedApiPath(path,{...move,parent,parents:undefined,ids:[move.ids[i]!]});
+      if (next) return next;
+    }
+    return;
+  }
+  const source = container(move.parent);
+  if (!path.startsWith(source + "/")) return;
+  const suffix = path.slice(source.length + 1);
+  const [kind, id] = suffix.split("/", 2);
+  if (kind !== (move.type === "api" ? "apis" : "folders") || !id || !move.ids.includes(id)) return;
+  return container(move.target) + "/" + suffix;
 }
 
 /**
@@ -349,15 +369,42 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         const files = execution.directoryFiles.map(file => ({ ...file, path: `${row.id}/${file.path}`, version: Number(file.version) }));
         return onlineProjectTree(onlineTreeToDto({ workspaceId: context.scope.workspaceId, rootVersion: 0, projects: [row], files }), row.id);
       },
-      refreshAppliedProjectTree(): void {
+      refreshAppliedProjectTree(move?: DirectoryMove): void {
         const session = activeSessionOf(this), context = execution.context, view = execution.view;
         const project = execution.confirmedProject();
         if (!session || !context || !project || !view || !this.executionContext(context.scope.projectId)) return;
         const prefix = `${context.scope.projectId}/`;
         for (const [path, buffer] of Object.entries(session.buffers)) {
-          if (!path.startsWith(prefix) || buffer.loading || buffer.kind === "api" && hasOnlineEditorDrafts(buffer)) continue;
+          if (!path.startsWith(prefix) || buffer.loading) continue;
           const relative = path.slice(prefix.length), file = view.assets.files.find(row => row.path === relative);
           const destination = locateOnlineApi(project, relative);
+          const dirty = buffer.kind === "api" && hasOnlineEditorDrafts(buffer);
+          // Only a confirmed move may take a tab's private inputs to a different path.
+          if (move && !file && !destination && buffer.kind === "api" && buffer.api) {
+            const next = movedApiPath(relative, move);
+            const baseline = formalBaselines.get(buffer);
+            if (next && !session.buffers[prefix + next] && baseline?.project.id === project.id && sameProjectSaveValue(baseline.context, context)) {
+              const previous = locateOnlineApi(baseline.project, relative);
+              const moved = locateOnlineApi(project, next);
+              const saved = view.assets.files.find(row => row.path === next);
+              if (saved && moved && previous?.target.apiId === buffer.api.contract.id && moved.target.apiId === previous.target.apiId
+                && (!dirty || sameProjectSaveValue(previous.asset, moved.asset))) {
+                buffer.path = prefix + next;
+                buffer.version = Number(saved.version);
+                buffer.raw = saved.content;
+                if (!dirty) {
+                  buffer.snapshot = JSON.stringify(moved.asset);
+                  buffer.api = JSON.parse(buffer.snapshot) as ApiAsset;
+                }
+                formalBaselines.set(buffer, { project, context, version: view.assets.version });
+                session.buffers[buffer.path] = buffer;
+                if (session.activeEditorPath === path) session.activeEditorPath = buffer.path;
+                delete session.buffers[path];
+                continue;
+              }
+            }
+          }
+          if (dirty) continue;
           if (!file || buffer.kind === "api" && !destination) {
             delete session.buffers[path];
             if (session.activeEditorPath === path) session.activeEditorPath = null;

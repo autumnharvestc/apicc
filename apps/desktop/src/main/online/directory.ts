@@ -1,3 +1,4 @@
+import { rankDuplicate } from "../../shared/directoryChange.js";
 import { ApiAssetSchema, ContractProjectSchema, createDefaultCollectionId, isDefaultCollectionId, sanitizeNodeName,
   type ContractCollection, type ContractFolder, type ContractProject } from "@apicc/core";
 import { makeDefaultApi } from "../session.js";
@@ -110,6 +111,10 @@ function savedPath(project: ContractProject, change: OnlineDirectoryChange): str
   if (!asset || asset.contract.metadata.name !== sanitizeNodeName(change.name) || asset.cases[0]?.id !== change.caseId
     || !isDeepStrictEqual(asset.contract.request, change.request)
     || change.responses && !isDeepStrictEqual(asset.contract.responses, change.responses)) return undefined;
+  if (change.copy && !isDeepStrictEqual(asset,ApiAssetSchema.parse({ ...change.copy,contract:{
+    ...change.copy.contract,request:change.request,metadata:{...change.copy.contract.metadata,name:sanitizeNodeName(change.name)},
+    ...(change.responses?{responses:change.responses}:{})
+  }})))return undefined;
   return `${targetPath(target.collectionId, target.folderIds)}/apis/${change.apiId}/api.yaml`;
 }
 
@@ -187,6 +192,11 @@ export function prepareOnlineDirectoryWrite(view: OnlineProjectView, input: Onli
   const api = makeDefaultApi({ name, protocol: request.protocol, baseUrl: request.baseUrl, path: request.path,
     ...(request.protocol === "websocket" ? {} : { method: request.method }) },
     kind => kind === "contract" ? change.apiId : change.caseId, project.id);
-  container.apis.push(ApiAssetSchema.parse({ ...api, contract: { ...api.contract, request: change.request, ...(change.responses ? { responses: change.responses } : {}) } }));
+  const template=change.copy ?? api;
+  if (change.copy && (template.contract.id!==change.apiId || template.cases[0]?.id!==change.caseId
+      || template.cases.some(c=>occupied.has(c.id.toLowerCase())) || container.apis.some(item=>item.contract.metadata.name===name)))
+    return { status:"identity-conflict",view };
+  container.apis.push(ApiAssetSchema.parse({ ...template, contract: { ...template.contract, metadata:{...template.contract.metadata,name}, request: change.request, ...(change.responses ? { responses: change.responses } : {}) } }));
+  if (change.copy)rankDuplicate(project,[target.id,...target.folderIds].join("/"),change.copySourceId,change.apiId);
   return { project, path: `${targetPath(target.id, target.folderIds)}/apis/${change.apiId}/api.yaml` };
 }

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { constraintKeys } from "../contract/schemaNode.js";
+import { BodyContractShape } from "../contract/request.js";
 
 import type { DeepReadonly, ProjectSnapshot } from "../assets/snapshot.js";
 import { HttpMethodSchema } from "../domain/primitives.js";
@@ -101,11 +103,11 @@ const DocumentAuthSchema = z.discriminatedUnion("kind", [
 
 const DocumentRequestBodySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("none") }).strict(),
-  z.object({ kind: z.enum(["json", "xml", "text"]), content: z.string(), schema: SchemaNodeSchema.optional() }).strict(),
+  z.object({ kind: z.enum(["json", "xml", "text"]), content: z.string(), ...BodyContractShape }).strict(),
   z.object({ kind: z.literal("graphql"), query: z.string(), variables: z.string().optional(), operationName: z.string().optional() }).strict(),
-  z.object({ kind: z.literal("urlencoded"), fields: z.array(z.object({ id: z.string(), name: z.string(), value: z.string(), enabled: z.boolean() }).strict()) }).strict(),
+  z.object({ kind: z.literal("urlencoded"), ...BodyContractShape, fields: z.array(z.object({ id: z.string(), name: z.string(), value: z.string(), enabled: z.boolean() }).strict()) }).strict(),
   z.object({
-    kind: z.literal("multipart"),
+    kind: z.literal("multipart"), ...BodyContractShape,
     entries: z.array(z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("text"), id: z.string(), name: z.string(), value: z.string(), enabled: z.boolean() }).strict(),
       z.object({ kind: z.literal("file"), id: z.string(), name: z.string(), bound: z.boolean(), filename: z.string().optional(), contentType: z.string().optional(), enabled: z.boolean() }).strict(),
@@ -542,6 +544,12 @@ function projectAuth(
 }
 
 function projectRequestBody(body: DeepReadonly<RequestBody>, secretRefIds: Set<string>): z.infer<typeof DocumentRequestBodySchema> {
+  const metadata = {
+    ...("required" in body && body.required !== undefined ? { required: body.required } : {}),
+    ...("mediaType" in body && body.mediaType ? { mediaType: sanitizeText(body.mediaType, secretRefIds) } : {}),
+    ...("mediaExamples" in body && body.mediaExamples ? { mediaExamples: body.mediaExamples.map(e => ({ name: sanitizeText(e.name, secretRefIds), value: sanitizeJson(e.value, secretRefIds) })) } : {}),
+    ...("schema" in body && body.schema ? { schema: projectSchema(body.schema, secretRefIds) } : {}),
+  };
   switch (body.kind) {
     case "none": return { kind: "none" };
     case "json":
@@ -550,7 +558,7 @@ function projectRequestBody(body: DeepReadonly<RequestBody>, secretRefIds: Set<s
       return {
         kind: body.kind,
         content: body.kind === "json" ? sanitizeJsonText(body.content, secretRefIds) : sanitizeText(body.content, secretRefIds),
-        ...(body.schema === undefined ? {} : { schema: projectSchema(body.schema, secretRefIds) }),
+        ...metadata,
       };
     case "graphql":
       return {
@@ -560,14 +568,14 @@ function projectRequestBody(body: DeepReadonly<RequestBody>, secretRefIds: Set<s
         ...(body.operationName === undefined ? {} : { operationName: sanitizeText(body.operationName, secretRefIds) }),
       };
     case "urlencoded":
-      return { kind: "urlencoded", fields: body.fields.map((field) => ({
+      return { kind: "urlencoded", ...metadata, fields: body.fields.map((field) => ({
         id: field.id,
         name: sanitizeText(field.name, secretRefIds),
         value: safeFieldValue(field.value, field.name, secretRefIds),
         enabled: field.enabled,
       })) };
     case "multipart":
-      return { kind: "multipart", entries: body.entries.map((entry) => entry.kind === "text"
+      return { kind: "multipart", ...metadata, entries: body.entries.map((entry) => entry.kind === "text"
         ? {
           kind: "text",
           id: entry.id,
@@ -604,7 +612,7 @@ function projectResponse(
       id: binding.id,
       componentId: component.id,
       expectedKind: "response",
-      ...projectResponseDefinition(component.definition, components, secretRefIds, `components.${component.id}.definition`),
+      ...projectResponseDefinition({ ...component.definition, status: binding.status ?? component.definition.status }, components, secretRefIds, `components.${component.id}.definition`),
     };
   }
   return { kind: "inline", id: binding.id, ...projectResponseDefinition(binding, components, secretRefIds, path) };
@@ -646,7 +654,7 @@ function projectExample(
       id: example.id,
       componentId: component.id,
       expectedKind: "example",
-      name: sanitizeText(component.definition.name, secretRefIds),
+      name: sanitizeText(example.name ?? component.definition.name, secretRefIds),
       value: sanitizeJson(component.definition.value, secretRefIds),
     };
   }
@@ -696,6 +704,10 @@ function projectComponent(
 
 function projectSchema(schema: DeepReadonly<SchemaNode>, secretRefIds: Set<string>, fieldName?: string): SchemaNode {
   const annotations = {
+    ...Object.fromEntries(constraintKeys.filter(k => schema[k] !== undefined).map(k => [k, k === "pattern" ? sanitizeText(schema.pattern!, secretRefIds) : schema[k]])),
+    ...(schema.nullable !== undefined ? { nullable: schema.nullable } : {}),
+    ...(schema.unsupported ? { unsupported: schema.unsupported.map(k => sanitizeText(k, secretRefIds)) } : {}),
+    ...(schema.parameterExamples ? { parameterExamples: schema.parameterExamples.map(e => ({ name: sanitizeText(e.name, secretRefIds), value: sanitizeJson(e.value, secretRefIds, fieldName) })) } : {}),
     ...(schema.description === undefined ? {} : { description: sanitizeProseText(schema.description, secretRefIds) }),
     ...(schema.default === undefined ? {} : { default: sanitizeJson(schema.default, secretRefIds, fieldName) }),
     ...(schema.examples === undefined ? {} : { examples: schema.examples.map((value) => sanitizeJson(value, secretRefIds, fieldName)) }),

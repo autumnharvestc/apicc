@@ -7,6 +7,7 @@ import type { ApiRequest, ComponentAsset, ModelAsset, MultipartEntry, ParameterB
 import type { SchemaNode } from "@apicc/core/schema";
 import type { ParameterListKey, useEditorStore } from "../stores/editor.js";
 import type { DesignControlDraft } from "../stores/design.js";
+import { commonOverrides } from "../stores/containerSettings.js";
 import SchemaEditor from "./SchemaEditor.vue";
 import ResponseEditor from "./ResponseEditor.vue";
 
@@ -23,7 +24,7 @@ const emit = defineEmits<{
   "clear:control-drafts": [prefix: string];
   "move:control-drafts": [fromPrefix: string, toPrefix: string];
 }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const asset = computed(() => props.editor.api);
 const request = computed(() => asset.value?.contract.request ?? null);
 const parameterGroups = [
@@ -83,6 +84,7 @@ function setProtocol(protocol: string) {
   const prior = request.value;
   clearControlDrafts(`${props.draftScope}.request.body`);
   const common = {
+    ...commonOverrides(prior),
     baseUrl: prior.baseUrl, path: prior.path,
     pathParams: prior.pathParams, query: prior.query, headers: prior.headers, cookies: prior.cookies, auth: prior.auth,
   };
@@ -208,7 +210,9 @@ function removeBodyEntry(index: number): void {
 
 function setAuthKind(kind: string) {
   if (props.readOnly || !request.value) return;
-  if (kind === "none") request.value.auth = { kind: "none" };
+  if (kind === "none") request.value.disableInheritedAuth = true;
+  else delete request.value.disableInheritedAuth;
+  if (kind === "none" || kind === "inherit") request.value.auth = { kind: "none" };
   else if (kind === "bearer") request.value.auth = { kind, token: { id: "", policy: "" } };
   else if (kind === "basic") request.value.auth = { kind, username: "", password: { id: "", policy: "" } };
   else if (kind === "apikey") request.value.auth = { kind, name: "", placement: "header", value: { id: "", policy: "" } };
@@ -285,7 +289,13 @@ function authComponents() {
         <section class="sub-group auth">
           <header class="sub-head"><h4 class="sub-title">{{ t('editor.auth') }}</h4></header>
           <div class="field-grid">
-            <label><span>{{ t('design.authKind') }}</span><select :value="request.auth.kind" data-testid="design-auth-kind" @change="setAuthKind(($event.target as HTMLSelectElement).value)"><option value="none">{{ t('desktopPresentation.auth.none') }}</option><option value="bearer">{{ t('desktopPresentation.auth.bearer') }}</option><option value="basic">{{ t('desktopPresentation.auth.basic') }}</option><option value="apikey">{{ t('desktopPresentation.auth.apikey') }}</option><option value="componentRef">{{ t('desktopPresentation.auth.componentRef') }}</option></select></label>
+            <label><span>{{ t('design.authKind') }}</span>
+              <select :value="request.auth.kind === 'none' && !request.disableInheritedAuth ? 'inherit' : request.auth.kind"
+                data-testid="design-auth-kind" @change="setAuthKind(($event.target as HTMLSelectElement).value)">
+                <option value="inherit">{{ locale === 'zh-CN' ? '继承上级' : 'Inherit' }}</option>
+                <option v-for="kind in ['none','bearer','basic','apikey','componentRef']" :key="kind" :value="kind">{{ t('desktopPresentation.auth.' + kind) }}</option>
+              </select>
+            </label>
             <template v-if="request.auth.kind === 'bearer'">
               <label><span>{{ t('design.secretReference') }}</span><input v-model="request.auth.token.id" data-testid="design-auth-secret-ref" /></label>
               <label><span>{{ t('design.secretPolicy') }}</span><input v-model="request.auth.token.policy" /></label>
@@ -316,6 +326,10 @@ function authComponents() {
           <div class="field-grid">
             <label><span>{{ t('editor.bodyKind') }}</span><select :value="request.body.kind" data-testid="design-body-kind" @change="setBodyKind(($event.target as HTMLSelectElement).value)"><option v-for="kind in bodyKinds" :key="kind" :value="kind">{{ t(`contract.body.${kind}`) }}</option></select></label>
           </div>
+          <label v-if="request.body.kind === 'json' || request.body.kind === 'xml' || request.body.kind === 'text' || request.body.kind === 'urlencoded' || request.body.kind === 'multipart'">
+            <input v-model="request.body.required" type="checkbox" :disabled="readOnly" data-testid="design-body-required" />
+            {{ locale === 'zh-CN' ? '请求体必填' : 'Request body required' }}
+          </label>
           <template v-if="request.body.kind === 'json' || request.body.kind === 'xml' || request.body.kind === 'text'">
             <label class="stack"><span>{{ t('design.bodyContent') }}</span><textarea v-model="request.body.content" class="code-area" data-testid="design-body-content" /></label>
             <SchemaEditor :model-value="request.body.schema" :models="assets.models" :read-only="readOnly" :view-model="viewModel" :draft-scope="`${draftScope}.request.body.schema`" :drafts="drafts" @update:model-value="setBodySchema" @update:control-draft="forwardControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="forwardMoveControlDrafts" />

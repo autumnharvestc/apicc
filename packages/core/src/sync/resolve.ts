@@ -1,3 +1,4 @@
+import { reviewContractTests } from "./testImpact.js";
 import { createProjectSnapshot } from "../assets/snapshot.js";
 import { ContractProjectSchema, type ContractProject } from "../contract/workspace.js";
 import { compareSyncInput, projectApis, syncEntityNodes, transitionReferences } from "./compare.js";
@@ -14,7 +15,7 @@ export async function resolveSyncCandidate(value: SyncResolveInput): Promise<Syn
   const decisions = new Map<string,typeof input.decisions.entries[number]>();
   for (const decision of input.decisions.entries) {
     if (decisions.has(decision.changeId)) throw new Error("SYNC_DECISION_DUPLICATE");
-    if (!candidate.changes.some(c=>c.changeId === decision.changeId)) throw new Error("SYNC_DECISION_UNKNOWN");
+    if (!candidate.changes.some(c=>c.changeId === decision.changeId) && !(decision.decision !== "map-existing" && candidate.testImpacts?.some(i => i.changeId === decision.changeId))) throw new Error("SYNC_DECISION_UNKNOWN");
     decisions.set(decision.changeId,decision);
   }
   for (const change of candidate.changes) if (!decisions.has(change.changeId)) throw new Error("SYNC_DECISION_REQUIRED");
@@ -74,6 +75,15 @@ export async function resolveSyncCandidate(value: SyncResolveInput): Promise<Syn
     childChoices.set(source.id,{parentId,value:current?.value});
   }
   applySyncCorrespondence(composed,comparison.local,transfers,childChoices);
+  const selected = candidate.testImpacts?.filter(i => i.changeId && decisions.get(i.changeId)?.decision === "take-source") ?? [];
+  if (selected.length) {
+    const { additions } = reviewContractTests(comparison.local, composed, projectApis(comparison.local), projectApis(composed));
+    for (const row of selected) {
+      const addition = additions.get(row.changeId!);
+      if (!addition || transfers.size || addition.owner.cases.some(c => c.id === addition.test.id)) throw Error("SYNC_CANDIDATE_MISMATCH");
+      addition.owner.cases.push(addition.test);
+    }
+  }
   const project = ContractProjectSchema.parse(composed);
   if (transitionReferences(comparison.local,project,comparison.edits).length || createProjectSnapshot(project).context.diagnostics.length) throw new Error("SYNC_PROTECTED_REFERENCE");
   const canonicalLocal = new Map(encodeSyncProject(comparison.local).map(f=>[f.path,f.content]));

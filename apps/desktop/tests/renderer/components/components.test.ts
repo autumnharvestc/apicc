@@ -388,7 +388,7 @@ describe("SideTree", () => {
       expect(row.find('[data-testid="tree-group-toggle"]').text()).toBe(expandedBefore);
       expect(bodyHas("new-api")).toBe(true);
       expect(bodyHas("new-folder")).toBe(true);
-      expect(bodyHas("container-manage")).toBe(true);
+      expect(expectBody("container-manage").text()).toBe(kind === "module" ? "模块设置" : "文件夹设置");
       expect(wrapper.emitted("select")).toBeUndefined();
       const menu = new DOMWrapper(document.body).get('[role="menu"][data-menu-owner="tree-more"]');
       expect(menu.get('[data-testid="node-delete"]').classes()).toContain("menu-danger");
@@ -402,7 +402,10 @@ describe("SideTree", () => {
     await expandAllCollapsedTreeContainers(readonly.wrapper);
     expect(readonly.wrapper.find('[data-testid="node-rename"]').exists()).toBe(false);
     expect(readonly.wrapper.find('[data-testid="node-delete"]').exists()).toBe(false);
-    expect(readonly.wrapper.find('[data-testid="tree-more"]').exists()).toBe(false);
+    await readonly.wrapper.get('[data-testid="tree-container-row"] [data-testid="tree-more"]').trigger("click");
+    expect(new DOMWrapper(document.body).get('[role="menu"]').findAll('[role="menuitem"]').map(item => item.text())).toEqual(["模块设置"]);
+    await expectBody("container-manage").trigger("click");
+    expect(readonly.wrapper.emitted("container-settings")?.[0]?.[0]).toMatchObject({ kind: "collection" });
   });
 
   it("渲染工作区树并支持选中接口", async () => {

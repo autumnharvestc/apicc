@@ -94,3 +94,20 @@ describe("atomic online directory operations", () => {
     } finally { execution.setVisible(false); }
   });
 });
+
+import { duplicateAsset, duplicateCase } from "../../../src/shared/directoryChange.js";
+it("recovers exactly the submitted case set after an ambiguous copy",()=>{
+  const project=definition(),collection=project.collections[0]!,source=collection.apis[0]!;
+  const copy=duplicateAsset(source,true);
+  copy.contract.metadata.name="Duplicate";
+  copy.cases.push({...duplicateCase(copy.cases[0]!),name:"extra"});
+  const {command,result}=apply(project,{kind:"create-api",apiId:copy.contract.id,caseId:copy.cases[0]!.id,defaultNonce:randomUUID(),
+    name:"Duplicate",copy,request:copy.contract.request,target:{kind:"container",collectionId:collection.id,folderIds:[]}});
+  const receipt=recoverOnlineDirectoryWrite(view(result.project,"2"),command)!;
+  expect(receipt.status).toBe("saved");
+  if(receipt.status!=="saved")throw Error("not saved");
+  const projected=projectDirectoryReceipt(project,command,receipt);
+  expect(projected?.project.collections[0]!.apis.find(item=>item.contract.id===copy.contract.id)?.cases).toEqual(copy.cases);
+  result.project.collections[0]!.apis.find(item=>item.contract.id===copy.contract.id)!.cases.pop();
+  expect(recoverOnlineDirectoryWrite(view(result.project,"3"),command)).toBeUndefined();
+});

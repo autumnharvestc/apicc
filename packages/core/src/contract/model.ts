@@ -73,6 +73,7 @@ export interface InlineExampleBinding extends ExampleDefinition {
 }
 
 export interface ExampleReference {
+  name?: string;
   kind: "componentRef";
   id: string;
   componentId: string;
@@ -99,6 +100,7 @@ export interface InlineResponse extends ResponseDefinition {
 }
 
 export interface ResponseReference {
+  status?: ResponseStatus;
   kind: "componentRef";
   id: string;
   componentId: string;
@@ -119,6 +121,7 @@ const inlineExampleBindingSchema = z.object({
   ...exampleDefinitionShape,
 }).strict();
 const exampleReferenceSchema = z.object({
+  name: z.string().optional(),
   kind: z.literal("componentRef"),
   id: AssetIdSchema,
   componentId: AssetIdSchema,
@@ -148,6 +151,7 @@ const inlineResponseSchema = z.object({
   ...responseDefinitionShape,
 }).strict();
 const responseReferenceSchema = z.object({
+  status: responseStatusSchema.optional(),
   kind: z.literal("componentRef"),
   id: AssetIdSchema,
   componentId: AssetIdSchema,

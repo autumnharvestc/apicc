@@ -38,7 +38,13 @@ describe("online directory action menus", () => {
     await new DOMWrapper(document.body).get('[role="menu"] [data-testid="new-folder"]').trigger("click");
     expect(wrapper.emitted("online-directory-action")?.at(-1)).toEqual(["folder", folder]);
     await wrapper.setProps({ onlineWritable: false });
-    expect(wrapper.find('[data-testid="tree-more"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-testid="tree-more"]')).toHaveLength(2);
+    const child = wrapper.findAll(".node").find(item => item.get(".row-title").attributes("data-node-id") === folder.id)!;
+    await child.get('[data-testid="tree-more"]').trigger("click");
+    const readonly = new DOMWrapper(document.body).get('[role="menu"]');
+    expect(readonly.findAll('[role="menuitem"]').map(item => item.text())).toEqual(["文件夹设置"]);
+    await readonly.get('[data-testid="container-manage"]').trigger("click");
+    expect(wrapper.emitted("container-settings")?.[0]).toEqual([folder]);
     expect(wrapper.find('[data-testid="directory-create"]').exists()).toBe(false);
   });
 });

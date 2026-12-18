@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayCollections } from "../../../../shared/directoryOrder.js";
 import RunElapsed from "../RunElapsed.vue";
 import { debugVerdict } from "../../execution/debugVerdict.js";
 import PlanScope from "../PlanScope.vue";
@@ -43,12 +44,12 @@ const assets = computed(() => {
   const context = props.execution.context;
   if (!project.value || !context) return [];
   const entries: Array<{ locator: ApiLocator; asset: ApiAsset; modulePath: string }> = [];
-  for (const collection of project.value.collections) {
+  for (const collection of displayCollections(project.value)) {
     const visit = (container: ContractCollection | ContractFolder, folderIds: string[], names: string[]) => {
+      for (const folder of container.folders) visit(folder, [...folderIds, folder.id], [...names, folder.name]);
       for (const asset of container.apis) entries.push({ asset, modulePath: names.join(" / "), locator: {
         workspaceId: context.scope.workspaceId, groupId: context.scope.groupId, projectId: project.value!.id, collectionId: collection.id, folderIds, apiId: asset.contract.id,
       } });
-      for (const folder of container.folders) visit(folder, [...folderIds, folder.id], [...names, folder.name]);
     };
     visit(collection, [], [collection.name]);
   }

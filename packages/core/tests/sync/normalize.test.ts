@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { normalizeSyncSource } from "../../src/sync/index.js";
 import { parseContractOpenapi } from "../../src/import/contractOpenapi.js";
@@ -34,6 +35,15 @@ function entry(result: ReturnType<typeof normalizeSyncSource>, kind: string) {
 }
 
 describe("T2 review regressions", () => {
+  it("retains order constraints without creating cases in the sync normalizer", async () => {
+    const baseline = JSON.parse(readFileSync(new URL("../../../../docs/archives/2026-12-workbench/openapi-testing/baseline.openapi.json", import.meta.url), "utf8"));
+    const normalized = normalizeSyncSource(fixture(baseline));
+    const api = (await project(normalized)).collections[0]!.apis[0]!;
+    expect(api.cases).toHaveLength(0);
+    expect(api.contract.request.query[0]).toMatchObject({ required: true, schema: { minimum: 1, maximum: 100, default: 10,
+      parameterExamples: [{ name: "small", value: 1 }, { name: "big", value: 100 }] } });
+    expect(api.contract.request.query[2]).toMatchObject({ schema: { minLength: 2, maxLength: 12, pattern: "^[a-z]+$" } });
+  });
   it.each([
     ["https://spec.invalid/child.json", "SYNC_EXTERNAL_REFERENCE_UNSUPPORTED"],
     ["#/x-definitions/Missing", "SYNC_INTERNAL_REFERENCE_UNRESOLVED"],
@@ -389,11 +399,14 @@ describe("normalization budgets and supported source boundary", () => {
     const input = fixture(); input.rawText = "openapi: 3.0.3\ninfo: { title: Cycle, version: '1' }\npaths: {}\nx-cycle: &a [*a]\n";
     const result = normalizeSyncSource(input); expect(result.files.length).toBe(0); expect(result.diagnostics.map(d=>d.code)).toContain("SYNC_YAML_ALIAS_CYCLE");
   });
-  it("reports external, missing internal and importer fidelity diagnostics without fetching", () => {
+  it("reports external, missing internal and importer fidelity diagnostics without fetching", async () => {
     const doc = document(); const modified = { ...doc, components: { ...doc.components, schemas: { ...doc.components.schemas, Recursive: { type: "object", properties: { child: { $ref: "#/components/schemas/Recursive" } } }, Missing: { $ref: "#/components/schemas/Absent" }, Remote: { $ref: "https://private.invalid/schema.json" } } } };
     const result = normalizeSyncSource(fixture(modified));
     expect(result.files.length).toBeGreaterThan(0);
-    expect(result.diagnostics.map(d=>d.code)).toEqual(expect.arrayContaining(["SYNC_EXTERNAL_REFERENCE_UNSUPPORTED", "SYNC_INTERNAL_REFERENCE_UNRESOLVED", "REQUEST_BODY_SCHEMA_NOT_REPRESENTED"]));
+    expect(result.diagnostics.map(d=>d.code)).toEqual(expect.arrayContaining(["SYNC_EXTERNAL_REFERENCE_UNSUPPORTED", "SYNC_INTERNAL_REFERENCE_UNRESOLVED", "REQUEST_FILE_NOT_BOUND"]));
+    expect((await project(result)).collections[0]!.apis[0]!.contract.request).toMatchObject({ body: {
+      kind: "multipart", schema: { kind: "object", properties: { label: { type: "string" } } },
+    } });
   });
   it("returns a bounded source parse diagnostic for invalid YAML", () => {
     const input = fixture(); input.rawText = "openapi: [broken";

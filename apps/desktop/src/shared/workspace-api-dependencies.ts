@@ -1,4 +1,4 @@
-import { projectSaveDependencies } from "@apicc/core/collaboration/project-save";
+import { containerDependencies, projectSaveDependencies } from "@apicc/core/collaboration/project-save";
 import type { ApiRequest, ApiTestCase, ContractCollection, ContractFolder, ContractWorkspace } from "@apicc/core";
 import type { ApiLocator, ProjectLocator } from "./locations.js";
 
@@ -40,6 +40,7 @@ export function workspaceRequestDependencies(workspace: ContractWorkspace, locat
   }
   return { workspace: workspace.variables, project: project.variables, globals: project.globals, module: collection.variables,
     operations: chain.map(item => [item.preOperations, item.postOperations]),
+    settings: containerDependencies(project, chain),
     environments: project.environments.map(({ id, name, extends: parent, variables, baseUrls }) => ({
       id, name, parent, variables, baseUrl: baseUrls[locator.collectionId],
     })).sort((left, right) => left.id.localeCompare(right.id)) };

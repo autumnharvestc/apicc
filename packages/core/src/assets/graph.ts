@@ -14,7 +14,7 @@ import type {
 import type { SchemaNode } from "../contract/schemaNode.js";
 import { SchemaNodeSchema } from "../contract/schemaNode.js";
 import type { DatasetAsset, SuiteAsset } from "../testing/model.js";
-import type { ContractProject } from "../contract/workspace.js";
+import type { ContractCollection, ContractFolder, ContractProject } from "../contract/workspace.js";
 
 type DeepReadonlyValue<T> = T extends readonly (infer Item)[]
   ? readonly DeepReadonlyValue<Item>[]
@@ -73,9 +73,7 @@ export function referencesFromApiRequest(
   collectAuthReference(request.auth, `${path}.auth`, ownerId, references);
   if (request.protocol === "http") {
     const body = request.body;
-    if (body.kind === "json" || body.kind === "xml" || body.kind === "text") {
-      if (body.schema) collectSchemaReferences(body.schema, `${path}.body.schema`, ownerId, references);
-    }
+    if ("schema" in body && body.schema) collectSchemaReferences(body.schema, `${path}.body.schema`, ownerId, references);
   }
   return references;
 }
@@ -97,7 +95,14 @@ export function referencesFromComponentAsset(asset: ComponentAsset, index?: numb
 }
 
 export function collectProjectAssetReferences(input: ProjectAssetGraphInput): AssetReference[] {
+  const containers: AssetReference[] = [];
+  const visit = (owner: ContractCollection | ContractFolder) => {
+    if (owner.settings?.auth) collectAuthReference(owner.settings.auth, "settings.auth", owner.id, containers);
+    owner.folders.forEach(visit);
+  };
+  input.project?.collections.forEach(visit);
   return [
+    ...containers,
     ...input.assets.flatMap(referencesFromApiAsset),
     ...input.models.flatMap((asset, index) => referencesFromModelAsset(asset, index)),
     ...input.components.flatMap((asset, index) => referencesFromComponentAsset(asset, index)),

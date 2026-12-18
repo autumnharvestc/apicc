@@ -32,7 +32,7 @@ const props = defineProps<{
   reviewMissingProject?: boolean;
   activeEnvironment?:import("../debugEnvironment.js").DebugEnvironmentSelection;
 }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const position = useWorkbenchPosition();
 const pane = ref("gvars");
@@ -65,7 +65,33 @@ const environmentList = computed(() => {
   return [...current, ...retained];
 });
 const currentEnvironment = computed(() => environmentList.value.find((env) => env.id === pane.value));
+function moduleUrlSource(id: string) {
+  const zh = locale.value === "zh-CN";
+  if (environmentDraft.value?.baseUrls[id]?.trim()) return zh ? "本层设置" : "Explicit";
+  let name = props.envs.envs.find(env => env.id === pane.value)?.extends;
+  const seen = new Set<string>();
+  while (name && !seen.has(name)) {
+    seen.add(name);
+    const parents = props.envs.envs.filter(env => env.name === name);
+    if (parents.length !== 1) break;
+    const parent = parents[0]!;
+    if (parent.baseUrls[id] !== undefined) return (zh ? "继承自 " : "Inherited from ") + parent.name;
+    name = parent.extends;
+  }
+  return zh ? "未设置" : "Not set";
+}
 const environmentDraft = computed(() => currentEnvironment.value ? scope.value?.environments.get(currentEnvironment.value.id) : undefined);
+const moduleUrlConflict = computed(() => {
+  const issue = environmentDraft.value?.feedback.conflict;
+  return issue?.moduleUrlName ? issue : undefined;
+});
+const moduleUrlReview = ref<SaveFeedback["conflict"]>();
+watch(moduleUrlConflict, () => { moduleUrlReview.value = undefined; });
+function reloadModuleUrl() {
+  const review = moduleUrlReview.value;
+  moduleUrlReview.value = undefined;
+  if (review && review === moduleUrlConflict.value && !environmentDraft.value?.feedback.pending) review.restore?.();
+}
 const variableRows = computed(() => environmentDraft.value?.rows ?? scope.value?.variableRows ?? []);
 const duplicates = computed(() => pane.value === "gparams" ? new Map<number,number>() : duplicateVariables(variableRows.value));
 function focusDuplicate(index: number) {
@@ -314,7 +340,7 @@ watch([contextReady, () => props.envs.loadedRevision], syncDrafts, { immediate: 
 watch([contextReady, () => props.envs.selectedEnvId, () => props.envs.loadedRevision, () => scope.value?.pane], ([ready, id]) => {
   if (!ready || props.reviewMissingProject) return;
   const saved = scope.value?.pane;
-  const requested = saved ?? id;
+  const requested = saved ?? (position.value.environmentPane || id);
   if (requested === "gparams" || requested === "gvars" || environmentList.value.some(env => env.id === requested)) pane.value = requested!;
   else {
     pane.value = "gvars";
@@ -660,7 +686,15 @@ function rowActions(env: EnvItem) {
             <p v-if="failureText" class="failure" role="alert" data-testid="env-save-error">{{ failureText }}</p>
             <a-button v-if="activeDraft?.feedback.failure && refreshDisk && isRefreshableFailure(activeDraft.feedback.failure)"
               size="small" :disabled="diskPending" data-testid="env-refresh-disk" @click="refreshDisk">{{ t("diskRefresh.action") }}</a-button>
-            <div v-if="activeDraft?.feedback.conflict" class="failure" role="alert" data-testid="env-disk-conflict">
+            <div v-if="moduleUrlConflict && activeDraft?.feedback.conflict === moduleUrlConflict" class="failure" role="alert" data-testid="env-disk-conflict">
+              <span>{{ locale === 'zh-CN'
+                ? '模块「' + moduleUrlConflict.moduleUrlName + '」已保存新地址，当前输入已保留。'
+                : 'A new URL was saved for ' + moduleUrlConflict.moduleUrlName + '. Your input is retained.' }}</span>
+              <a-button size="small" data-testid="env-reload-module-url" :disabled="activeDraft.feedback.pending" @click="moduleUrlReview = moduleUrlConflict">
+                {{ locale === 'zh-CN' ? '载入已保存地址' : 'Load saved URL' }}
+              </a-button>
+            </div>
+            <div v-else-if="activeDraft?.feedback.conflict" class="failure" role="alert" data-testid="env-disk-conflict">
               <span>{{ t(`diskRefresh.draft.${activeDraft.feedback.conflict.reason}`, { name: activeDraft.feedback.conflict.name }) }}</span>
               <a-button v-if="activeDraft.feedback.conflict.restore && resolveDiskConflict" size="small"
                 @click="resolveEnvironmentConflict(activeDraft.feedback.conflict, $event)">{{ t(activeDraft.feedback.conflict.reason === "deleted" ? "diskRefresh.discardRemoved" : "diskRefresh.restore") }}</a-button>
@@ -771,6 +805,7 @@ function rowActions(env: EnvItem) {
                         <a-input v-model:value="environmentDraft.baseUrls[item.id]" data-testid="env-baseurl-input"
                           :data-collection-id="item.id" :aria-label="t('env.moduleBaseUrl', { name: item.name })"
                           :placeholder="t('env.baseUrlPlaceholder')" :disabled="environmentReadOnly" />
+                        <small>{{ moduleUrlSource(item.id) }}</small>
                       </td>
                     </tr>
                   </tbody>
@@ -866,6 +901,12 @@ function rowActions(env: EnvItem) {
         :options="environmentList.map((env) => ({ label: env.name, value: env.id }))"
         :placeholder="t('env.parent')" data-testid="env-parent-select" :disabled="environmentReadOnly" />
     </a-modal>
+    <ConfirmDialog :open="!!moduleUrlReview" danger :title="locale === 'zh-CN' ? '载入已保存地址' : 'Load saved URL'"
+      :confirm-text="t('common.reloadDiscard')" @confirm="reloadModuleUrl" @cancel="moduleUrlReview = undefined">
+      {{ locale === 'zh-CN'
+        ? '放弃当前环境下模块「' + moduleUrlReview?.moduleUrlName + '」的地址草稿？其他修改会保留。'
+        : 'Discard the draft URL for ' + moduleUrlReview?.moduleUrlName + ' in this environment? Other edits will be kept.' }}
+    </ConfirmDialog>
     <ConfirmDialog :open="deleteTarget !== null"
       danger :confirm-text="t('common.delete')" :title="t('env.deleteConfirm', { name: deleteTarget?.name ?? '' })"
       @confirm="onDeleteConfirm" @cancel="cancelDelete" />

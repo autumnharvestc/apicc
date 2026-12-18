@@ -8,6 +8,8 @@ vi.mock('@apicc/core', async original => {
   } };
 });
 import { createOnlineExecutionHost } from "../../../src/main/online/execution.js";
+import { applyDirectoryChange } from "../../../src/shared/directoryChange.js";
+import { createDesktopDebugHistoryStore } from "../../../src/main/debugHistory.js";
 import { createOnlineSession } from "../../../src/main/online/session.js";
 import { createOnlineClient } from "../../../src/main/online/client.js";
 import type { OnlineDirectoryWrite, OnlineExecutionContext, OnlineExecutionInput } from "../../../src/shared/online/execution.js";
@@ -81,6 +83,89 @@ async function fixture(extra?: (url: string, init?: RequestInit) => Response | P
   return { session, requests, fetcher, host: createOnlineExecutionHost({ session, fetch: fetcher }) };
 }
 describe("online execution main boundary", () => {
+  it("directory saves preserve untouched YAML bytes while ordinary project saves keep their previous behavior", async () => {
+    const { project, assets } = assetsFixture();
+    const untouched = assets.files.find(file => file.path.endsWith("/api.yaml"))!;
+    untouched.content = "# keep this comment\n" + untouched.content;
+    untouched.hash = createHash("sha256").update(untouched.content).digest("hex");
+    untouched.size = Buffer.byteLength(untouched.content);
+    assets.manifestHash = projectAssetsManifestHash(assets.files);
+    const original = untouched.content;
+    const puts: string[][] = [];
+    const f = await fixture((url, init) => {
+      if (!url.endsWith("/assets")) return;
+      if (init?.method === "PUT") {
+        const delta = JSON.parse(String(init.body)) as { changes: { path: string; content: string }[]; deletes: string[] };
+        expect(delta.deletes).toEqual([]);
+        puts.push(delta.changes.map(file => file.path));
+        for (const file of delta.changes) {
+          const prior = assets.files.findIndex(row => row.path === file.path);
+          const entry = { ...file, hash: createHash("sha256").update(file.content).digest("hex"), size: Buffer.byteLength(file.content), version: "2" };
+          if (prior < 0) assets.files.push(entry);
+          else assets.files[prior] = entry;
+        }
+        assets.manifestHash = projectAssetsManifestHash(assets.files);
+        assets.version = String(Number(assets.version) + 1);
+      }
+      return Response.json(assets);
+    });
+    const api = { onlineExecution: (input: OnlineExecutionInput) => f.host.handle(input) } as ApiccApi;
+    const store = createOnlineExecutionStore(api);
+    store.activate(context);
+    store.visible = true;
+    expect(store.acceptDirectoryView(context, { assets: structuredClone(assets), project, problems: [] })).toBe(true);
+    try {
+      const candidate = structuredClone(project);
+      const parent = candidate.collections[0]!;
+      const copied = applyDirectoryChange(candidate, { kind: "copy", parent: parent.id, target: parent.id, type: "api",
+        ids: [parent.apis[0]!.contract.id], includeCases: false });
+      await store.saveProject(candidate, "directory");
+      expect(puts).toHaveLength(1);
+      expect(puts[0]).not.toContain(untouched.path);
+      expect(puts[0]).toContain("collections/" + parent.id + "/apis/" + copied.ids[0] + "/api.yaml");
+      expect(store.view?.assets.files.find(file => file.path === untouched.path)?.content).toBe(original);
+      expect(store.view?.project?.collections[0]?.apis.map(asset => asset.contract.id)).toContain(copied.ids[0]);
+      await store.saveProject(candidate, "directory");
+      expect(puts).toHaveLength(1);
+      await store.saveProject(candidate, "api-buffer");
+      expect(puts[1]).toEqual([untouched.path]);
+    } finally { await f.host.close(); }
+  });
+
+  it("directory saves validate the original project and version without initializing an empty or damaged project", async () => {
+    const { project, assets } = assetsFixture();
+    const empty = { ...context.scope, format: null, contractProjectId: null, version: "0", manifestHash: projectAssetsManifestHash([]), files: [] };
+    let remote: unknown = empty;
+    const f = await fixture(url => url.endsWith("/assets") ? Response.json(remote) : undefined);
+    try {
+      const save = (expectedVersion: string) => f.host.handle({ context, operation: "saveProject", directoryOnly: true, expectedVersion, project });
+      await expect(save("0")).rejects.toThrow("legacy-format-read-only");
+      remote = assets;
+      await expect(save("0")).rejects.toThrow("version_conflict");
+      const incomplete = assets.files.filter(file => file.path !== "project.yaml");
+      remote = { ...assets, files: incomplete, manifestHash: projectAssetsManifestHash(incomplete) };
+      await expect(save("1")).rejects.toThrow("legacy-format-read-only");
+      expect(f.requests.filter(req => req.method === "PUT")).toHaveLength(0);
+    } finally { await f.host.close(); }
+  });
+
+  it("directory saves keep the move history binding when the API path changes", async () => {
+    const { project, assets } = assetsFixture();
+    const parent = project.collections[0]!;
+    const apiId = parent.apis[0]!.contract.id;
+    applyDirectoryChange(project, { kind: "move", type: "api", parent: parent.id,
+      ids: [apiId], target: parent.id + "/" + parent.folders[0]!.id });
+    const f = await fixture(url => url.endsWith("/assets") ? Response.json(assets) : undefined);
+    const history = { listOwned: vi.fn().mockResolvedValue({ items: [{}] }), rememberOriginalLocation: vi.fn() };
+    const host = createOnlineExecutionHost({ session: f.session, fetch: f.fetcher,
+      debugHistory: () => history as unknown as ReturnType<typeof createDesktopDebugHistoryStore> });
+    try {
+      await host.handle({ context, operation: "saveProject", directoryOnly: true, expectedVersion: "1", project });
+      expect(history.rememberOriginalLocation).toHaveBeenCalledWith(expect.any(String),
+        expect.objectContaining({ projectId: project.id, collectionId: parent.id, folderIds: [], apiId }));
+      expect(f.requests.filter(req => req.method === "PUT")).toHaveLength(1);
+    } finally { await host.close(); await f.host.close(); }
+  });
   it("checks the original agent submission by intent with a read-only request", async () => {
     const intentId = randomUUID();
     const minimal = {jobId:"99",executionId:"100",agentId:"5",state:"running",cancelState:"none",executionReleased:false,canCancel:true,view:"active-status",scope:context.scope};

@@ -25,7 +25,7 @@ import type {
   SecretRef,
 } from "../contract/model.js";
 import { ContractProjectSchema, type ContractCollection, type ContractProject } from "../contract/workspace.js";
-import type { JsonValue } from "../contract/schemaNode.js";
+import { constraintKeys, type JsonValue } from "../contract/schemaNode.js";
 import { sanitizeNodeName } from "../storage/sanitize.js";
 import { isCredentialFieldName, mapContractSchema, stripCredentialValues, type SchemaMappingContext } from "./schemaMapping.js";
 
@@ -112,7 +112,7 @@ export function parseContractOpenapi(input: unknown, identity?: ContractImportId
     exampleRefs: indexReferences(exampleSources, ["#/components/examples/"], identity, "example"),
     parameterById: new Map(),
     responseSources: new Map(),
-    exampleSources: new Map(),
+    exampleSources: new Map(Object.entries(exampleSources)),
     authSources: new Map(),
     sourceRoot: root,
     openApi2,
@@ -177,12 +177,7 @@ function importModels(sources: Record<string, unknown>, state: ImportState): voi
   for (const [name, source] of Object.entries(sources)) {
     const modelId = state.modelIds.get(`${schemaPrefix}${escapePointer(name)}`);
     if (!modelId) continue;
-    const schema = mapContractSchema(source, {
-      ownerId: modelId,
-      sourcePath: `models.${name}.schema`,
-      modelIds: state.modelIds,
-      diagnostics: state.diagnostics,
-    });
+    const schema = mapContractSchema(source, schemaContext(state, modelId, `models.${name}.schema`));
     const record = asRecord(source) ?? {};
     state.models.push({
       formatVersion: 1,
@@ -226,7 +221,7 @@ function importComponents(
     };
     state.components.push(component);
     state.parameterById.set(id, component);
-    diagnoseUnsupportedFields(asRecord(source), new Set(["name", "in", "required", "schema", "description", "example", "examples", "default", "enum", "$ref", "type", "items"]), id, `components.parameters.${name}`, "PARAMETER_FIELD_UNSUPPORTED", state);
+    diagnoseUnsupportedFields(asRecord(source), new Set(["name", "in", "required", "schema", "description", "example", "examples", "default", "enum", "$ref", "type", "items", ...constraintKeys, "x-nullable"]), id, `components.parameters.${name}`, "PARAMETER_FIELD_UNSUPPORTED", state);
   }
 
   for (const [name, source] of Object.entries(responseSources)) state.responseSources.set(name, source);
@@ -381,25 +376,48 @@ function resolveParameterSource(source: unknown, sourcePath: string, ownerId: st
   return { raw: {}, sourcePath };
 }
 
+function namedExamples(raw: Record<string, unknown>, ownerId: string, path: string, state: ImportState, sensitive = false) {
+  const result: { name: string; value: JsonValue; component?: string }[] = [];
+  const add = (name: string, input: unknown, component?: string) => {
+    const value = toJsonValue(input);
+    if (value === undefined) {
+      addDiagnostic(state, "EXAMPLE_VALUE_MISSING", ownerId, path + "/" + name, "The example has no usable inline value.");
+      return;
+    }
+    const stripped = stripCredentialValues(value);
+    if (sensitive || stripped.removedPaths.length) addDiagnostic(state, "AUTH_VALUE_REMOVED", ownerId, path + "/" + name, "Example credentials removed.");
+    result.push({ name, value: sensitive ? "****" : stripped.value, ...(component ? { component } : {}) });
+  };
+  for (const [name, item] of Object.entries(asRecord(raw.examples) ?? {})) {
+    const entry = asRecord(item);
+    if (typeof entry?.$ref !== "string") {
+      add(name, entry?.value);
+      continue;
+    }
+    const id = state.exampleRefs.byPointer.get(entry.$ref);
+    const component = id && componentNameById(state.exampleRefs, id);
+    if (component) add(name, resolveExampleComponentValue(component, state, new Set()), component);
+    else addDiagnostic(state, entry.$ref.startsWith("#/") ? "EXAMPLE_REFERENCE_UNRESOLVED" : "OPENAPI_EXTERNAL_REFERENCE_UNSUPPORTED", ownerId, path + "/examples/" + name + "/$ref", "Example reference not resolved. External sources are not fetched.");
+  }
+  if (raw.example !== undefined) {
+    if (raw.examples !== undefined) addDiagnostic(state, "EXAMPLE_CONFLICT", ownerId, path, "Both example and examples supplied. Kept as separate samples.");
+    add(result.some(e => e.name === "example") ? "example (inline)" : "example", raw.example);
+  }
+  return result;
+}
+
 function mapParameterSchema(raw: Record<string, unknown>, name: string, sourcePath: string, ownerId: string, state: ImportState) {
   const schema = asRecord(raw.schema) ?? Object.fromEntries(
-    ["type", "items", "default", "enum", "example", "examples", "description"]
+    ["type", "items", "default", "enum", "description", "x-nullable", ...constraintKeys]
       .filter((key) => Object.hasOwn(raw, key))
       .map((key) => [key, raw[key]]),
   );
-  const combined: Record<string, unknown> = { ...schema };
-  if (raw.example !== undefined && combined.example === undefined) combined.example = raw.example;
-  if (raw.examples !== undefined && combined.examples === undefined) {
-    const examples = asRecord(raw.examples);
-    if (examples) combined.examples = Object.values(examples).map((value) => asRecord(value)?.value ?? value);
-  }
-  const schemaNamePath = isCredentialFieldName(name) ? `${sourcePath}/schema/properties/${name}` : `${sourcePath}/schema`;
-  return mapContractSchema(combined, {
-    ownerId,
-    sourcePath: schemaNamePath,
-    modelIds: state.modelIds,
-    diagnostics: state.diagnostics,
-  });
+  const sensitive = isCredentialFieldName(name);
+  const schemaNamePath = sensitive ? `${sourcePath}/schema/properties/${name}` : `${sourcePath}/schema`;
+  const node = mapContractSchema(schema, schemaContext(state, ownerId, schemaNamePath));
+  const examples = namedExamples(raw, ownerId, sourcePath, state, sensitive);
+  if (examples.length) node.parameterExamples = examples;
+  return node;
 }
 
 function importPaths(paths: Record<string, unknown>, state: ImportState): void {
@@ -503,7 +521,6 @@ function importOperationParameters(values: unknown[], sourcePath: string, ownerI
     if (!name || !parameterIn) continue;
     if (parameterIn === "body") {
       if (output.bodyParameter) addDiagnostic(state, "REQUEST_BODY_PARAMETER_DUPLICATE", ownerId, parameter.sourcePath, "Only one OpenAPI 2.0 body parameter can be represented.");
-      if (raw.required === true) addDiagnostic(state, "REQUEST_BODY_REQUIRED_UNREPRESENTED", ownerId, `${parameter.sourcePath}/required`, "Required body metadata is not represented by the request body model.");
       diagnoseUnsupportedFields(raw, new Set(["name", "in", "required", "schema"]), ownerId, parameter.sourcePath, "PARAMETER_FIELD_UNSUPPORTED", state);
       output.bodyParameter = raw;
       continue;
@@ -538,7 +555,7 @@ function importOperationParameters(values: unknown[], sourcePath: string, ownerI
       };
       output.bindings[location].push(binding);
     }
-    diagnoseUnsupportedFields(raw, new Set(["name", "in", "required", "schema", "description", "example", "examples", "default", "enum", "$ref", "type", "items"]), ownerId, parameter.sourcePath, "PARAMETER_FIELD_UNSUPPORTED", state);
+    diagnoseUnsupportedFields(raw, new Set(["name", "in", "required", "schema", "description", "example", "examples", "default", "enum", "$ref", "type", "items", ...constraintKeys, "x-nullable"]), ownerId, parameter.sourcePath, "PARAMETER_FIELD_UNSUPPORTED", state);
   }
   return output;
 }
@@ -556,7 +573,7 @@ function buildRequest(
   if (parameters.bodyParameter) {
     const bodyParameter = parameters.bodyParameter;
     const bodySchema = bodyParameter.schema;
-    body = { kind: "json", content: "", ...(bodySchema === undefined ? {} : { schema: mapContractSchema(bodySchema, schemaContext(state, ownerId, `request.body.schema`)) }) };
+    body = { kind: "json", content: "", ...(typeof bodyParameter.required === "boolean" ? { required: bodyParameter.required } : {}), ...(bodySchema === undefined ? {} : { schema: mapContractSchema(bodySchema, schemaContext(state, ownerId, `request.body.schema`)) }) };
   } else if (parameters.formParameters.length > 0) {
     body = makeFormBody(parameters.formParameters, stringArray(operation.consumes ?? state.sourceRoot.consumes), ownerId, "request.formData", state);
   } else if (operation.requestBody !== undefined) {
@@ -591,15 +608,21 @@ function mapRequestBody(value: unknown, ownerId: string, sourcePath: string, sta
   const content = asRecord(requestBody.content) ?? {};
   const mediaType = chooseMediaType(content);
   const media = mediaType ? asRecord(content[mediaType]) ?? {} : {};
-  if (requestBody.required === true) addDiagnostic(state, "REQUEST_BODY_REQUIRED_UNREPRESENTED", ownerId, `${sourcePath}/required`, "Required body metadata is not represented by the request body model.");
   for (const extraMediaType of Object.keys(content).filter((key) => key !== mediaType)) {
     addDiagnostic(state, "REQUEST_BODY_MEDIA_TYPE_UNREPRESENTED", ownerId, `${sourcePath}/content/${extraMediaType}`, "Only one request media type is represented by the request model.");
   }
   if (!mediaType) {
     return { kind: "none" };
   }
-  diagnoseUnsupportedFieldsAndReferences(media, new Set(["schema"]), ownerId, `${sourcePath}/content/${mediaType}`, "REQUEST_BODY_MEDIA_FIELD_UNSUPPORTED", state);
+  diagnoseUnsupportedFieldsAndReferences(media, new Set(["schema", "example", "examples"]), ownerId, `${sourcePath}/content/${mediaType}`, "REQUEST_BODY_MEDIA_FIELD_UNSUPPORTED", state);
   const schemaInput = media.schema;
+  const examples = namedExamples(media, ownerId, sourcePath + "/content/" + mediaType, state);
+  const metadata = {
+    ...(typeof requestBody.required === "boolean" ? { required: requestBody.required } : {}),
+    ...(examples.length ? { mediaExamples: examples } : {}),
+    ...(!["application/json", "text/plain", "application/xml", "application/x-www-form-urlencoded", "multipart/form-data"].includes(mediaType) ? { mediaType } : {}),
+    ...(schemaInput === undefined ? {} : { schema: mapContractSchema(schemaInput, schemaContext(state, ownerId, `${sourcePath}/content/${mediaType}/schema`)) }),
+  };
   if (mediaType === "application/x-www-form-urlencoded" || mediaType === "multipart/form-data") {
     const schema = asRecord(schemaInput) ?? {};
     const properties = asRecord(schema.properties) ?? {};
@@ -610,21 +633,17 @@ function mapRequestBody(value: unknown, ownerId: string, sourcePath: string, sta
       required: requiredFields.has(name),
       description: stringOr(asRecord(property)?.description, ""),
     }));
-    if (schemaInput !== undefined) addDiagnostic(state, "REQUEST_BODY_SCHEMA_NOT_REPRESENTED", ownerId, `${sourcePath}/content/${mediaType}/schema`, "The form body schema was converted to fields; schema-level constraints not represented by fields may be lost.");
     const body = makeFormBody(formParameters, [mediaType], ownerId, `${sourcePath}/content/${mediaType}`, state);
-    if (asRecord(schema.additionalProperties) || schema.allOf || schema.anyOf || schema.oneOf) {
-      addDiagnostic(state, "REQUEST_BODY_SCHEMA_CONSTRAINTS_UNREPRESENTED", ownerId, `${sourcePath}/content/${mediaType}/schema`, "Form schema composition or additional properties are not represented by multipart fields.");
-    }
-    return body;
+    return { ...body, ...metadata };
   }
   if (mediaType === "application/json" || mediaType.endsWith("+json")) {
-    return { kind: "json", content: "", ...(schemaInput === undefined ? {} : { schema: mapContractSchema(schemaInput, schemaContext(state, ownerId, `${sourcePath}/content/${mediaType}/schema`)) }) };
+    return { kind: "json", content: "", ...metadata };
   }
   if (mediaType === "application/xml" || mediaType.endsWith("+xml")) {
-    return { kind: "xml", content: "", ...(schemaInput === undefined ? {} : { schema: mapContractSchema(schemaInput, schemaContext(state, ownerId, `${sourcePath}/content/${mediaType}/schema`)) }) };
+    return { kind: "xml", content: "", ...metadata };
   }
   if (mediaType.startsWith("text/")) {
-    return { kind: "text", content: "", ...(schemaInput === undefined ? {} : { schema: mapContractSchema(schemaInput, schemaContext(state, ownerId, `${sourcePath}/content/${mediaType}/schema`)) }) };
+    return { kind: "text", content: "", ...metadata };
   }
   if (schemaInput !== undefined) addDiagnostic(state, "REQUEST_BODY_SCHEMA_UNREPRESENTED", ownerId, `${sourcePath}/content/${mediaType}/schema`, "This media type cannot retain its request schema in the contract body model.");
   addDiagnostic(state, "REQUEST_BODY_MEDIA_TYPE_UNSUPPORTED", ownerId, `${sourcePath}/content/${mediaType}`, "The request media type is represented as an unbound binary body.");
@@ -673,8 +692,7 @@ function importOperationResponses(responses: Record<string, unknown>, ownerId: s
     if (typeof response.$ref === "string") {
       const componentId = state.responseRefs.byPointer.get(response.$ref);
       if (componentId) {
-        addDiagnostic(state, "RESPONSE_REFERENCE_STATUS_UNREPRESENTED", ownerId, `${sourcePath}/${statusValue}`, "Response references do not carry an operation status; the source status key is not represented on this binding.");
-        output.push({ kind: "componentRef", id: responseId, componentId, expectedKind: "response" });
+        output.push({ kind: "componentRef", id: responseId, componentId, expectedKind: "response", status });
       } else {
         addDiagnostic(state, response.$ref.startsWith("#/") ? "RESPONSE_REFERENCE_UNRESOLVED" : "RESPONSE_EXTERNAL_REFERENCE_UNSUPPORTED", ownerId, `${sourcePath}/${statusValue}/$ref`, "The response reference was not resolved or fetched.");
         output.push({ kind: "inline", id: responseId, ...emptyResponseDefinition(status, "") });
@@ -752,11 +770,11 @@ function mapExamples(value: unknown, sourcePath: string, ownerId: string, state:
     const exampleRecord = asRecord(exampleValue) ?? {};
     if (typeof exampleRecord.$ref === "string") {
       const componentId = state.exampleRefs.byPointer.get(exampleRecord.$ref);
-      if (componentId) output.push({ kind: "componentRef", id: childId(state, "example", identityOwnerId, `${identityPrefix}/${escapePointer(name)}`), componentId, expectedKind: "example" });
+      if (componentId) output.push({ kind: "componentRef", id: childId(state, "example", identityOwnerId, `${identityPrefix}/${escapePointer(name)}`), componentId, expectedKind: "example", name });
       else addDiagnostic(state, exampleRecord.$ref.startsWith("#/") ? "EXAMPLE_REFERENCE_UNRESOLVED" : "EXAMPLE_EXTERNAL_REFERENCE_UNSUPPORTED", ownerId, `${sourcePath}/${name}/$ref`, "The example reference was not resolved or fetched.");
       continue;
     }
-    const inline = makeInlineExample(name, exampleRecord.value ?? exampleValue, ownerId, `${sourcePath}/${name}`, state, stringOr(exampleRecord.summary, name), identityOwnerId, `${identityPrefix}/${escapePointer(name)}`);
+    const inline = makeInlineExample(name, Object.hasOwn(exampleRecord, "value") ? exampleRecord.value : exampleValue, ownerId, `${sourcePath}/${name}`, state, name, identityOwnerId, `${identityPrefix}/${escapePointer(name)}`);
     if (inline) output.push(inline);
   }
   return output;
@@ -889,7 +907,7 @@ function emptyResponseDefinition(status: string, description: string): ResponseD
 }
 
 function schemaContext(state: ImportState, ownerId: string, sourcePath: string): SchemaMappingContext {
-  return { ownerId, sourcePath, modelIds: state.modelIds, diagnostics: state.diagnostics };
+  return { ownerId, sourcePath, legacy: state.openApi2 || String(state.sourceRoot.openapi).startsWith("3.0"), modelIds: state.modelIds, diagnostics: state.diagnostics };
 }
 
 function mergeParameters(pathParameters: unknown, operationParameters: unknown): unknown[] {

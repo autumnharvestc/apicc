@@ -195,8 +195,7 @@ export function useDebugStore(
         delete this.consoleByProject[projectSessionKey(root, project)];
       },
       hasUnresolvedRestoreInput(sessionKey: string, generation: number): boolean {
-        if (!editor || editor.activeKey !== sessionKey) return false;
-        const session = editor.sessions[sessionKey];
+        const session = editor?.sessions[sessionKey];
         if (!session || session.generation !== generation || apiSessionKey(session.root, session.locator) !== sessionKey) return false;
         const tab = assetTabFor(requestTabs, session.root, session.locator);
         if (tab) {
@@ -366,6 +365,18 @@ export function useDebugStore(
         const converted = { ...source, generation: tab.generation, restoreEditorGeneration: editorGeneration, selectedCase: null };
         converted.draftSnapshot = requestTabDraftSnapshot(converted);
         this.requestTabs[tab.tabId] = converted;
+      },
+      relocateRequestTab(tab: RequestTab, destination: ApiLocator): boolean {
+        if (!requestTabs || requestTabs.tabs[tab.tabId] !== tab || !requestTabs.isCurrent(tab.tabId, tab.generation, tab.root)
+          || tab.root !== getContext().root || tab.source.kind !== "asset" || !sameProject(tab.source.locator, destination)
+          || tab.source.locator.apiId !== destination.apiId) return false;
+        const previous = this.requestTabState(tab);
+        tab.source = { kind: "asset", locator: copyLocator(destination) };
+        tab.generation = ++requestTabs.generation;
+        // Keep the original draft baseline and execution evidence even if a synchronous watcher initialized the new generation.
+        previous.generation = tab.generation;
+        this.requestTabs[tab.tabId] = previous;
+        return true;
       },
       isRequestTabDirty(tabId: string): boolean {
         const value = this.requestTabs[tabId];

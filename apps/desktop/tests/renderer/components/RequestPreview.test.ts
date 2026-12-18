@@ -66,6 +66,19 @@ const globals = {
 };
 const keys = (preview:ReturnType<typeof previewRequest>) => preview.rows.map(row=>row.key).sort();
 
+it("scans only active templates across the nested container path and the current request", () => {
+  const project = ContractProjectSchema.parse({id:crypto.randomUUID(),name:"demo",globals:{ headers:[field("X-old","{{unused}}")] }});
+  const input = request();
+  input.query = [parameter("q", "{{last}}")];
+  input.appendQueryKeys = ["q"];
+  const preview = previewRequest(input, project, { id: "orders", variables: {} }, undefined, {}, [
+    { headers: [field("x-old","",false)], pathPrefix: "{{prefix}}", query: [field("q","{{first}}")],
+      auth: { kind: "basic", username: "{{user}}", password: { id: "private", policy: "test-auto" } } },
+    { headers: [field("X-nested","{{role}}")] },
+  ]);
+  expect(keys(preview)).toEqual(["first", "last", "prefix", "role", "user"]);
+});
+
 it("previews only active request fields and effective project globals, including disabled overrides", () => {
   const project = ContractProjectSchema.parse({id:crypto.randomUUID(),name:"demo",globals,variables:{cookieKey:"session"}});
   const input = request();
@@ -107,6 +120,24 @@ it("limits nested template expansion without claiming a cycle for unrelated vari
   expect(preview.rows.length).toBeLessThan(50);
   expect(preview.rows.some(row=>row.scope==="cycle")).toBe(false);
   expect(preview.rows).toContainEqual({key:"missing",scope:"missing"});
+});
+
+it("keeps loaded request previews on the selected folder and discards the previous template list", async () => {
+  const {i18n} = createI18nInstance();
+  const moduleId = crypto.randomUUID(), folderId = crypto.randomUUID();
+  const project = ContractProjectSchema.parse({id:crypto.randomUUID(),name:"demo",globals:{},collections:[{
+    id: moduleId, name: "Orders", settings: { pathPrefix: "{{version}}" },
+    folders: [{ id: folderId, name: "Orders", settings: { headers: [field("X-Role", "{{nestedRole}}")] } }],
+  }]});
+  const wrapper = mount(RequestPreview, {props:{request:request(),project,collectionId:moduleId,folderIds:[folderId]},
+    global:{plugins:[i18n]}});
+  await flushPromises();
+  const content = () => document.body.querySelector('[data-testid="request-preview"]')!.textContent;
+  expect(content()).toContain("nestedRole");
+  await wrapper.setProps({ folderIds: [] });
+  await flushPromises();
+  expect(content()).toContain("version");
+  expect(content()).not.toContain("nestedRole");
 });
 
 it("uses local project defaults and referenced parameter and auth names without fetching credentials", async () => {

@@ -140,6 +140,47 @@ function waitForNextRequest(): Promise<ObservedRequest> {
 }
 
 describe("desktop execution credential wiring", () => {
+  it("rejects read-only container saves before a secret-store lookup", async () => {
+    const { temp, secretStore, networkPrivateRoot } = await setup();
+    try {
+      const session = createSession({ storage: {
+        async load(root) { return { ...await fileStorage.load(root), readOnly: true }; },
+        async save() { throw Error("unexpected-write"); },
+      } });
+      await session.open(temp.path);
+      const ipc = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "",
+        credentials: { secretStore: secretStore.store, networkPrivateRoot } });
+      const count = secretStore.calls.length;
+      const locator = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
+      await expect(ipc.handle(IpcChannel.ContainerSettingsSave, null, {
+        root: temp.path, locator, path: IDS.collectionOne, revision: session.revision!,
+        value: { name: "Order", description: "", preOperations: [], postOperations: [], variables: {}, baseUrls: {},
+          settings: { auth: { kind: "bearer", token: SECRET_REF } } },
+      })).rejects.toThrow(/只读/);
+      expect(secretStore.calls).toHaveLength(count);
+    } finally { await temp.dispose(); }
+  });
+
+  it("rejects a credential literal in a container setting without writing the project or changing its revision", async () => {
+    const { session, secretStore, temp, networkPrivateRoot } = await setup(workspace => {
+      findApi(projectOne(workspace), IDS.deepApi)!.contract.request.auth = { kind: "none" };
+    });
+    try {
+      const locator = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
+      const ipc = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "",
+        credentials: { secretStore: secretStore.store, networkPrivateRoot } });
+      const change = { root: temp.path, locator, path: [IDS.collectionOne, IDS.folderOne, IDS.folderTwo].join("/"),
+        revision: session.revision!, value: { name: "Order", description: "", preOperations: [], postOperations: [],
+          settings: { auth: { kind: "bearer" as const, token: SECRET_REF }, headers: [{ key: "X-Order", value: SECRET, enabled: true }] } } };
+      await expect(ipc.handle(IpcChannel.ContainerSettingsSave, null, change)).rejects.toThrow("container-credential");
+      expect(session.revision).toBe(change.revision);
+      expect(JSON.stringify((await createSession().open(temp.path)).workspace)).not.toContain(SECRET);
+      change.value.settings.headers[0]!.value = "normal";
+      await ipc.handle(IpcChannel.ContainerSettingsSave, null, change);
+      const saved = projectOne((await createSession().open(temp.path)).workspace);
+      expect(saved.collections[0]!.folders[0]!.folders[0]!.settings).toEqual(change.value.settings);
+    } finally { await temp.dispose(); }
+  });
   it("prepares nested workflow credentials once for ordinary IPC and evidence reruns", async () => {
     const { session, credentials, secretStore, temp, networkPrivateRoot } = await setup();
     try {

@@ -1,3 +1,4 @@
+import { rankDuplicate } from "../../../shared/directoryChange.js";
 import { ContractProjectSchema } from "@apicc/core/schema";
 import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
 import type { ContractCollection, ContractFolder, ContractProject } from "@apicc/core";
@@ -81,7 +82,10 @@ export function projectDirectoryReceipt(prior: ContractProject | null, input: On
     }
     if (!container) return null;
     if (!container.apis.some(item => item.contract.id === change.apiId)) {
-      container.apis.push({ ...asset, cases: asset.cases.filter(item => item.id === change.caseId && item.scope === "base") });
+      if (change.copy) {
+        container.apis.push(JSON.parse(JSON.stringify(asset)));
+        rankDuplicate(project,[id,...folderIds].join("/"),change.copySourceId,change.apiId);
+      } else container.apis.push({ ...asset, cases: asset.cases.filter(item => item.id === change.caseId && item.scope === "base") });
     }
     paths.add(receipt.path);
   }

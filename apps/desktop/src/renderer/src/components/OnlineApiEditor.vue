@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { addressError, protocolBaseUrl, splitPath } from "../lib/requestAddress.js";
 import RequestAddressIssue from "./RequestAddressIssue.vue";
+import { inject } from "vue";
+import CopyTargetImpact from "./CopyTargetImpact.vue";
+import EffectiveSettings from "./EffectiveSettings.vue";
+import { authSelection, commonOverrides, settingsKey } from "../stores/containerSettings.js";
 import ParameterBatchEditor from "./ParameterBatchEditor.vue";
 import { applyParameterBatch, type ParameterBatch } from "../lib/parameterBatch.js";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
@@ -32,12 +36,16 @@ const props = defineProps<{
   online: ReturnType<typeof createOnlineStore>;
   api?: Pick<ApiccApi, "debugPickFile"> & Partial<Pick<ApiccApi, "debugSaveProjected">>;
   titlePath?: string;
-  draft?: ProtocolDraftOwner & { name: string; request: ApiRequest; responses?: ResponseBinding[]; controlDrafts?: Record<string, AssetControlDraft>; target: OnlineDirectoryTarget | null; busy: boolean; error: string; pending: unknown; needsTarget: boolean };
+  draft?: ProtocolDraftOwner & { copy?:import("@apicc/core").ApiAsset;copySourceId?:string;includeCopiedCases?:boolean;name: string; request: ApiRequest; responses?: ResponseBinding[]; controlDrafts?: Record<string, AssetControlDraft>; target: OnlineDirectoryTarget | null; busy: boolean; error: string; pending: unknown; needsTarget: boolean };
   draftWritable?: boolean;
   targets?: Array<{ target: OnlineDirectoryTarget; label: string }>;
 }>();
 const emit = defineEmits<{ "save-draft": []; "verify-draft": []; "cancel-draft": [] }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const containerSettings = inject(settingsKey, undefined);
+const inherits = computed(() => !!containerSettings && !props.draft && !!props.online.editorApi);
+// A directory draft has no committed owner yet. Its authentication choice must survive the first save.
+const canInheritAuth = computed(() => !!props.draft || inherits.value);
 
 const METHODS: HttpMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 const METHOD_OPTIONS = METHODS.map((m) => ({ label: m, value: m }));
@@ -46,16 +54,17 @@ const BODY_OPTIONS = computed(() => BODY_KIND_OPTIONS.map(value => ({ label: t(`
 const parameterLocations = ["path", "query", "header", "cookie"] as const;
 type ParameterLocation = (typeof parameterLocations)[number];
 const parameterKeys = { path: "pathParams", query: "query", header: "headers", cookie: "cookies" } as const;
-type Tab = ParameterLocation | "auth" | "body";
+type Tab = ParameterLocation | "auth" | "body" | "effective";
 const position = useWorkbenchPosition();
 const extraTab = ref<ParameterLocation | null>(null);
 const activeTab = computed<Tab>({
-  get: () => extraTab.value ?? (position.value.requestSection === "params" ? "query" : position.value.requestSection === "headers" ? "header" : position.value.requestSection),
+  get: () => extraTab.value ?? (position.value.requestSection === "params" || (!inherits.value && position.value.requestSection === "effective")
+    ? "query" : position.value.requestSection === "headers" ? "header" : position.value.requestSection),
   set: value => {
     extraTab.value = value === "path" || value === "cookie" ? value : null;
     if (value === "query") position.value.requestSection = "params";
     else if (value === "header") position.value.requestSection = "headers";
-    else if (value === "auth" || value === "body") position.value.requestSection = value;
+    else if (value === "auth" || value === "body" || value === "effective") position.value.requestSection = value;
   },
 });
 
@@ -84,6 +93,9 @@ const fileError = ref("");
 const authKinds = ["none", "bearer", "basic", "apikey"];
 const authOptions = computed(() => {
   const options = [
+    ...(canInheritAuth.value ? [{ label: props.draft
+      ? (locale.value === "zh-CN" ? "保存后继承上级" : "Inherit after saving")
+      : (locale.value === "zh-CN" ? "继承上级" : "Inherit"), value: "inherit" }] : []),
     ...authKinds.map(value => ({ label: t(`contract.auth.${value}`), value })),
     ...assets.value.components.filter(item => item.kind === "auth").map(item => ({ label: item.name, value: `component:${item.id}` })),
   ];
@@ -268,9 +280,11 @@ function toggleParameterDetails(id: string) {
 function setAuthKind(kind: string) {
   const current = request.value;
   if (!writable.value || !current) return;
-  if ((current.auth.kind === "componentRef" ? `component:${current.auth.componentId}` : current.auth.kind) === kind) return;
+  if (authSelection(current, canInheritAuth.value) === kind) return;
+  if (kind === "none" && canInheritAuth.value) current.disableInheritedAuth = true;
+  else delete current.disableInheritedAuth;
   const secretRef = () => ({ id: crypto.randomUUID(), policy: "test-auto" });
-  if (kind === "none") current.auth = { kind };
+  if (kind === "none" || kind === "inherit") current.auth = { kind: "none" };
   else if (kind === "bearer") current.auth = { kind, token: secretRef() };
   else if (kind === "basic") current.auth = { kind, username: "", password: secretRef() };
   else if (kind === "apikey") current.auth = { kind, name: "", placement: "header", value: secretRef() };
@@ -287,7 +301,7 @@ function switchProtocol(protocol: string) {
   const next = protocol as ApiRequest["protocol"];
   // Reordered parameter lists can contain nested Vue proxies.
   const { path, pathParams, query, headers, cookies, auth } = JSON.parse(JSON.stringify(current)) as ApiRequest;
-  const common = { baseUrl: protocolBaseUrl(current.baseUrl, next), path, pathParams, query, headers, cookies, auth };
+  const common = { ...commonOverrides(current), baseUrl: protocolBaseUrl(current.baseUrl, next), path, pathParams, query, headers, cookies, auth };
   const value = switchProtocolDraft(owner, current, persisted, next === "http" ? { ...common, protocol: "http", method: "GET", body: { kind: "none" } }
     : next === "soap" ? { ...common, protocol: "soap", method: "POST", envelope: "" } : { ...common, protocol: "websocket", message: "" });
   if (props.draft) props.draft.request = value;
@@ -415,6 +429,8 @@ async function chooseFile(target: { file: { path: string } }) {
         <a-select :value="activeTarget ? targetKey : undefined" :disabled="!writable" data-testid="online-draft-target"
           :aria-label="t('debugLoop.freeSaveTarget')" :placeholder="t('debugLoop.freeSaveTarget')"
           :options="targets?.map(row => ({ value: JSON.stringify(row.target), label: row.label }))" @update:value="selectTarget" />
+        <CopyTargetImpact v-if="draft.copy" :source="draft.copySourceId" :target="activeTarget?.target" />
+        <a-checkbox v-if="draft.copy" v-model:checked="draft.includeCopiedCases" :disabled="!writable" data-testid="copy-with-cases">{{ locale==='zh-CN'?'包含测试用例':'Include test cases' }} ({{ draft.copy.cases.length }})</a-checkbox>
         <a-button v-if="draft.pending" data-testid="online-draft-verify" :loading="draft.busy" :disabled="!draftWritable" @click="emit('verify-draft')">{{ t('onlineDirectory.verify') }}</a-button>
         <a-button data-testid="online-draft-cancel" :disabled="draft.busy || !!draft.pending" @click="emit('cancel-draft')">{{ t('common.cancel') }}</a-button>
         <p v-if="draft.error" role="alert">{{ t(`onlineDirectory.errors.${draft.error}`) }}</p>
@@ -461,7 +477,7 @@ async function chooseFile(target: { file: { path: string } }) {
         <a-tab-pane key="auth">
           <template #tab><span data-testid="online-tab-auth">{{ t('editor.auth') }}</span></template>
           <div class="panel">
-              <label class="field-row"><span>{{ t('design.authKind') }}</span><a-select :value="request.auth.kind === 'componentRef' ? `component:${request.auth.componentId}` : request.auth.kind" class="field-input" data-testid="auth-type" :aria-label="t('design.authKind')" :options="authOptions" :disabled="!writable" @update:value="value => setAuthKind(value as string)" /></label>
+              <label class="field-row"><span>{{ t('design.authKind') }}</span><a-select :value="authSelection(request,canInheritAuth)" class="field-input" data-testid="auth-type" :aria-label="t('design.authKind')" :options="authOptions" :disabled="!writable" @update:value="value => setAuthKind(value as string)" /></label>
               <label v-if="request.auth.kind === 'basic'" class="field-row"><span>{{ t('contract.username') }}</span><a-input v-model:value="request.auth.username" data-testid="auth-basic-username" :aria-label="t('contract.username')" :disabled="!writable" /></label>
               <template v-if="request.auth.kind === 'apikey'">
                 <label class="field-row"><span>{{ t('contract.apiKeyName') }}</span><a-input v-model:value="request.auth.name" data-testid="auth-apikey-name" :aria-label="t('contract.apiKeyName')" :disabled="!writable" /></label>
@@ -540,6 +556,12 @@ async function chooseFile(target: { file: { path: string } }) {
               <a-textarea v-model:value="request.envelope" class="body-text" data-testid="body-content" :aria-label="t('protocol.envelope')" :placeholder="t('protocol.envelopePlaceholder')" :rows="8" :disabled="!writable" />
               <label class="field-row"><span>{{ t('protocol.soapAction') }}</span><a-input v-model:value="request.soapAction" data-testid="editor-soap-action" :aria-label="t('protocol.soapAction')" :disabled="!writable" /></label>
             </template>
+          </div>
+        </a-tab-pane>
+        <a-tab-pane v-if="inherits && api" key="effective">
+          <template #tab><span data-testid="online-tab-effective">{{ locale==='zh-CN' ? '生效预览' : 'Effective settings' }}</span></template>
+          <div class="panel">
+            <EffectiveSettings :request="request" :api-id="api.contract.id" :invocation="buffer?.debugSettings" :disabled="!writable" />
           </div>
         </a-tab-pane>
       </a-tabs>

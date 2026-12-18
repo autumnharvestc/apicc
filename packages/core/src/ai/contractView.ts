@@ -10,7 +10,7 @@ import type {
   ResponseBinding,
   SchemaNode,
 } from "../contract/model.js";
-import type { JsonValue } from "../contract/schemaNode.js";
+import { constraintKeys, type JsonValue } from "../contract/schemaNode.js";
 import { isCredentialFieldName, MASKED_SECRET_PLACEHOLDER, redactCommonCredentialText } from "../import/schemaMapping.js";
 import { jsonPathFieldNames, normalizeSavedAssertionPath } from "../assert/selection.js";
 import type { Assertion } from "../testing/model.js";
@@ -209,7 +209,7 @@ function responseView(response: DeepReadonly<ResponseBinding>, state: ViewState)
       id: response.id,
       componentId: component.id,
       expectedKind: "response",
-      definition: responseDefinitionView(component.definition, state),
+      definition: responseDefinitionView({ ...component.definition, status: response.status ?? component.definition.status }, state),
     };
   }
   return { kind: "inline", id: response.id, ...responseDefinitionView(response, state) };
@@ -287,6 +287,7 @@ export function componentAiView(component: DeepReadonly<import("../contract/mode
 
 function schemaView(schema: DeepReadonly<SchemaNode>, state: ViewState, fieldName?: string): Record<string, unknown> {
   const annotations: Record<string, unknown> = {};
+  for (const key of [...constraintKeys, "nullable"] as const) if (schema[key] !== undefined) annotations[key] = schema[key];
   if (schema.description !== undefined) annotations.description = schema.description;
   if (schema.default !== undefined) annotations.default = redactReadonlyJson(schema.default, fieldName);
   if (schema.examples !== undefined) annotations.examples = schema.examples.map((value) => redactReadonlyJson(value, fieldName));

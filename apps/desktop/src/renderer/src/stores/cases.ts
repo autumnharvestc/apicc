@@ -1,5 +1,5 @@
 import { createPinia, defineStore } from "pinia";
-import type { ApiTestCase, DebugFieldState } from "@apicc/core";
+import type { ApiRequest, ApiTestCase, DebugFieldState } from "@apicc/core";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { CaseDraftDeletion } from "../../../shared/types.js";
 import type { useEditorStore } from "./editor.js";
@@ -7,9 +7,18 @@ import { readSessionRestoreField } from "./debug.js";
 import { caseUnit, type EditorUnit } from "./editorDiskRefresh.js";
 
 type Editor = ReturnType<typeof useEditorStore>;
+import { duplicateCase } from "../../../shared/directoryChange.js";
+
 export interface CaseIdentity { caseId: string; scope: string }
 type PendingCaseDelete = CaseDraftDeletion & { kind: "explicit" | "scope-migration"; replacementScope?: string; generation: number };
 type PendingCaseFields = CaseIdentity & { generation: number; fields: DebugFieldState[]; originalValues: Record<string, string> };
+
+function unresolvedFields(record: PendingCaseFields, row: ApiTestCase, request: ApiRequest): DebugFieldState[] {
+  return record.fields.filter(field => {
+    if (!field.needsInput || ((field.path === "request" || field.path.startsWith("request.")) && !row.requestOverride)) return false;
+    return readSessionRestoreField(row.requestOverride ?? request, row.parameters, field.path) === record.originalValues[field.path];
+  });
+}
 
 function removePendingCaseFields(pendingBySession: Record<string, PendingCaseFields[]>, sessionKey: string | null, identity: CaseIdentity, generation?: number): void {
   if (!sessionKey) return;
@@ -69,18 +78,39 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
         });
       },
       hasUnresolvedRestoreInput(sessionKey: string, generation: number): boolean {
-        if (sessionKey !== editor.activeKey || editor.sessions[sessionKey]?.generation !== generation || !editor.api) return false;
+        const session = editor.sessions[sessionKey];
+        if (!session || session.generation !== generation) return false;
         return (this.pendingRestoreFields[sessionKey] ?? []).some((item) => {
           if (item.generation !== generation) return false;
-          const selected = editor.api!.cases.find((testCase) => testCase.id === item.caseId && testCase.scope === item.scope);
-          if (!selected) return false;
-          return item.fields.some((field) => {
-            if (!field.needsInput) return false;
-            if ((field.path === "request" || field.path.startsWith("request.")) && !selected.requestOverride) return false;
-            return readSessionRestoreField(selected.requestOverride ?? editor.api!.contract.request, selected.parameters, field.path)
-              === item.originalValues[field.path];
-          });
+          const selected = session.api.cases.find((testCase) => testCase.id === item.caseId && testCase.scope === item.scope);
+          return !!selected && unresolvedFields(item, selected, session.api.contract.request).length > 0;
         });
+      },
+      copyCase(identity: CaseIdentity, version:"saved"|"draft", suffix:string): ApiTestCase {
+        if (!editor.api || editor.readOnly) throw Error("case-copy-unavailable");
+        const match=(item:ApiTestCase)=>item.id===identity.caseId&&item.scope===identity.scope;
+        const draft=editor.api.cases.find(match);
+        const source=version==="draft" ? draft : (JSON.parse(editor.snapshot) as {cases:ApiTestCase[]}).cases.find(match);
+        if(!draft||!source)throw Error("case-copy-source-changed");
+        const result=duplicateCase(source);
+        const names=new Set(editor.api.cases.map(c=>c.name));
+        const base=result.name+suffix;
+        result.name=base;
+        for(let n=2;names.has(result.name);n++)result.name=base+" "+n;
+        editor.api.cases.push(result);
+        this.selectedCase={caseId:result.id,scope:result.scope};
+        const key = editor.activeKey;
+        const pending = version === "draft" && key && this.pendingRestoreFields[key]?.find(item =>
+          item.generation === editor.sessions[key]?.generation && item.caseId === identity.caseId && item.scope === identity.scope);
+        if (pending) {
+          const request = editor.api.contract.request;
+          const fields = unresolvedFields(pending, source, request);
+          // Renewed parameter IDs change the request snapshot even while its redacted inputs are unchanged.
+          const values = Object.fromEntries(fields.map(({ path }) =>
+            [path, readSessionRestoreField(result.requestOverride ?? request, result.parameters, path)]));
+          this.setPendingRestoreFields(this.selectedCase, fields, values);
+        }
+        return result;
       },
       addCase(input: { name: string; scope: string }): ApiTestCase {
         if (!editor.api) throw new Error("未加载接口");
@@ -244,15 +274,7 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
         const pendingFields = sessionKey && session && selected
           ? submittedRestoreFields
             .flatMap((item) => {
-              const current = item.fields.filter((field) => {
-                if (field.path === "request" || field.path.startsWith("request.")) {
-                  if (!selected.requestOverride) return false;
-                  return readSessionRestoreField(selected.requestOverride, selected.parameters, field.path)
-                    === item.originalValues[field.path];
-                }
-                return readSessionRestoreField(selected.requestOverride ?? editor.api!.contract.request, selected.parameters, field.path)
-                  === item.originalValues[field.path];
-              });
+              const current = unresolvedFields(item, selected, session.api.contract.request);
               item.fields = current;
               return current.map((field) => ({ ...field }));
             })

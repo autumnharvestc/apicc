@@ -533,10 +533,33 @@ export function createIpcDeps(options: IpcDepsOptions) {
       case IpcChannel.TreeGet: {
         const ws = session.workspace;
         if (!ws) throw new Error("尚未打开工作区");
-        return toTreeNode(ws) satisfies IpcResultMap[typeof IpcChannel.TreeGet];
+        return { ...toTreeNode(ws),revision:session.revision??undefined } satisfies IpcResultMap[typeof IpcChannel.TreeGet];
       }
       case IpcChannel.NodeCreate: {
         return await createNode(a[0] as NodeCreateInput) satisfies IpcResultMap[typeof IpcChannel.NodeCreate];
+      }
+      case IpcChannel.DirectoryInspect:
+        return session.directoryInspect(a[0] as Parameters<Session["directoryInspect"]>[0]);
+      case IpcChannel.ContainerSettingsSave: {
+        if (session.readOnly) throw new Error("工作区处于只读模式，不能写入");
+        const input = a[0] as Parameters<Session["containerSettingsSave"]>[0];
+        const context = session.captureDraftWriteContext();
+        if (input.revision !== context.revision || input.root !== context.root) throw Error("container-conflict");
+        const auth = input.value.settings.auth;
+        const secrets = await credentials.getKnownCredentialLiteralsForProject(input.locator, auth ? [{ auth }] : [], context);
+        session.assertDraftWriteContext(context);
+        return session.containerSettingsSave(input, secrets);
+      }
+      case IpcChannel.DirectoryApply: {
+        const input=a[0] as Parameters<Session["directoryApply"]>[0];
+        const context=session.captureDraftWriteContext();
+        const asset=input.change.kind==="copy"?input.change.draft:undefined;
+        const secrets=asset?(await Promise.all((input.source?[input.source,input.locator]:[input.locator]).map(scope=>
+          credentials.getKnownCredentialLiteralsForProject(scope,[asset.contract.request,...asset.cases.flatMap(c=>c.requestOverride?[c.requestOverride]:[])],context)))).flat():[];
+        session.assertDraftWriteContext(context);
+        const result=await session.directoryApply(input,secrets);
+        if(input.change.kind!=="order")await refreshSavedMock(input.locator,context);
+        return result satisfies IpcResultMap[typeof IpcChannel.DirectoryApply];
       }
       case IpcChannel.NodeRename: {
         const [node, name] = a as [Parameters<Session["renameNode"]>[0], string];
@@ -639,7 +662,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
         const input = a[0] as CreateApiFromRequestDraftInput;
         if (input.fields.some((field) => field.needsInput)) throw new Error("请先补齐调试恢复字段，再保存请求草稿。");
         const draftWriteContext = session.captureDraftWriteContext();
-        const knownCredentialLiterals = await credentials.getKnownCredentialLiteralsForProject(input.project, input.request, draftWriteContext);
+        const knownCredentialLiterals = await credentials.getKnownCredentialLiteralsForProject(input.project, [input.request,...(input.copy?.cases.flatMap(c=>c.requestOverride?[c.requestOverride]:[])??[])], draftWriteContext);
         const result = await session.createApiFromRequestDraft(input, knownCredentialLiterals, draftWriteContext);
         await refreshSavedMock(input.project, draftWriteContext);
         return result satisfies IpcResultMap[typeof IpcChannel.ApiCreateFromRequestDraft];
@@ -660,11 +683,11 @@ export function createIpcDeps(options: IpcDepsOptions) {
         } satisfies IpcResultMap[typeof IpcChannel.DebugProjectContext];
       }
       case IpcChannel.ApiSave: {
-        const [locator, api, expectedRevision] = a as [ApiLocator, ApiAsset, string];
+        const [locator, api, expectedRevision, preview] = a as IpcArgsMap[typeof IpcChannel.ApiSave];
         const draftWriteContext = session.captureDraftWriteContext();
         const candidateRequests = [api.contract.request, ...api.cases.map((testCase) => testCase.requestOverride ?? api.contract.request)];
         const knownCredentialLiterals = await credentials.getKnownCredentialLiterals(locator, candidateRequests, draftWriteContext);
-        const result = await session.saveApi(locator, api, knownCredentialLiterals, draftWriteContext, expectedRevision);
+        const result = await session.saveApi(locator, api, knownCredentialLiterals, draftWriteContext, expectedRevision, preview);
         await refreshSavedMock({ workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId }, draftWriteContext);
         return result satisfies IpcResultMap[typeof IpcChannel.ApiSave];
       }

@@ -7,6 +7,15 @@ import { readableReason, shortIdentity } from './presentation.js';
 const props = defineProps<{ view: SyncCandidateView; decisions: SyncDecisions['entries']; search?: string; details?: Record<string, SyncFixedDetail>; detailChangeId?: string; detailBusy?: string[]; detailErrors?: Record<string, string> }>();
 const emit = defineEmits<{ decide: [entry: SyncDecisions['entries'][number]]; reader: [changeId: string]; detail: [changeId: string, side: SyncFixedDetailRequest['side']] }>();
 const { t, te, locale } = useI18n();
+const testState = (state: string) => {
+  const labels: Record<string, [string,string]> = {
+    lower: ["下界", "Lower bound"], upper: ["上界","Upper bound"], above: ["紧邻上界外","Just above the upper bound"],
+    below: ["紧邻下界外","Just below the lower bound"], optional: ["可省略","Optional"], removed: ["声明缺失","Removed"],
+    valid: ["合法","Valid"], invalid: ["违反约束","Invalid"], missing: ["缺少必填项","Missing required value"],
+    assertion: ["复核响应断言","Review assertion"], review: ["请人工核对","Manual review"],
+  };
+  return labels[state]?.[locale.value === "en" ? 1 : 0] ?? state;
+};
 type Change = SyncCandidateView['candidate']['changes'][number];
 const presentation = computed(() => presentSyncCandidate(props.view, locale.value === 'en' ? 'en' : 'zh-CN'));
 const matches = computed(() => props.view.candidate.changes.map((change, index) => ({ change, display: presentation.value.changes[index]! })).filter(row => !props.search || [row.display.name, row.display.field, row.display.baseline, row.display.current, row.display.source, row.change.path].join(' ').toLowerCase().includes(props.search.toLowerCase())));
@@ -33,6 +42,21 @@ const conflictLabel = (reason: string) => t('sync.' + ({ 'both-modified': 'bothM
     </div>
     <dl class="sync-summary"><div v-for="item in presentation.summary" :key="item.label"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div></dl>
     <p class="sync-note">{{ t('sync.fixedSummary') }}</p>
+    <section v-if="view.candidate.testImpacts?.length" class="sync-test-impacts">
+      <h4>{{ locale === "en" ? "Test impact if all source changes are applied" : "采用全部来源变更后的测试影响" }}</h4>
+      <p class="sync-note">{{ locale === "en" ? "Existing tests are retained. Selected boundary cases are added without scripts or assertions." : "保留原用例。勾选后将另建边界用例，不继承脚本与断言。" }}</p>
+      <ul>
+        <li v-for="(row,index) in view.candidate.testImpacts" :key="index">
+          <strong>{{ row.apiName }} / {{ row.name }}</strong> · {{ row.field }} · {{ row.keys.join(", ") }}
+          <span class="sync-pill">{{ testState(row.current) }} → {{ testState(row.next) }}</span>
+          <label v-if="row.changeId">
+            <input type="checkbox" data-testid="sync-suggest-case" :checked="selected(row.changeId) === 'take-source'"
+              :disabled="!view.applicable" @change="decide(row.changeId, ($event.target as HTMLInputElement).checked ? 'take-source' : 'keep-current')" />
+            {{ locale === "en" ? "Add a case with" : "新增用例，取值" }} {{ row.suggestion }}
+          </label>
+        </li>
+      </ul>
+    </section>
     <ul v-if="diagnostics.length" aria-label="diagnostics" class="sync-diagnostics">
       <li v-for="diagnostic in diagnostics" :key="diagnostic.code + diagnostic.path">
         <span class="sync-pill" :class="diagnostic.tone">{{ diagnostic.severity }}</span>

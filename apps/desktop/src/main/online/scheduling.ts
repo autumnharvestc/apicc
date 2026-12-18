@@ -77,7 +77,11 @@ function scheduleTargetFingerprint(execution:ScheduleExecution,prepared:Prepared
   return fingerprint({
     target:execution.target,runConfig:execution.runConfig,
     executionDefinition:selectedScheduleExecutionDefinition(prepared),
-    requests:selectCredentialRequests(prepared.prepared.snapshot,prepared.prepared.selections).map(selected=>selected.request),
+    requests:selectCredentialRequests(prepared.prepared.snapshot,prepared.prepared.selections).map((selected,index)=>({
+      request:selected.request,
+      inherited:prepared.prepared.snapshot.context.getContainerSettings?.(selected.asset.contract.id),
+      caseSettings:prepared.prepared.selections[index]?.testCase?.requestSettingsOverride,
+    })),
   });
 }
 /** Produces declarations from saved bytes only. No SecretStore, file staging, or invocation exists here. */

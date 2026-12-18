@@ -1,5 +1,6 @@
 import type { ApiRequest, ContractProject, ParameterBinding, ParameterLocation } from "@apicc/core";
 import { resolveExecutionEnvironment } from "@apicc/core/domain/execution-selection";
+import { effectiveAuth, parameterLayers, pathPrefixes, type ContainerSettings } from "@apicc/core/schema";
 import { isCredentialFieldName } from "@apicc/core/import/schema-mapping";
 import { normalizeResolvedBaseUrl, renderQueryValue, validateRequestAddress } from "@apicc/core/request/address";
 
@@ -24,7 +25,7 @@ function effectiveParameters(project: ContractProject, location: ParameterLocati
 }
 
 export function previewRequest(request: ApiRequest, project: ContractProject, collection?: { id:string; variables:Record<string,string> },
-  environmentId?:string, parameters:Record<string,string> = {}) {
+  environmentId?:string, parameters:Record<string,string> = {}, settings: readonly ContainerSettings[] = []) {
   const environment = resolveExecutionEnvironment(project, collection?.id ?? "", environmentId);
   const layers: Layer[] = [{scope:"parameter",values:parameters}];
   if (environment.environment) {
@@ -76,24 +77,19 @@ export function previewRequest(request: ApiRequest, project: ContractProject, co
   // Follow request/materialize.ts, parameters.ts and body.ts. Descriptions, schemas,
   // attachment paths, credential references and literal query fragments are not templates.
   const globals = project.globals;
+  for (const prefix of pathPrefixes(settings, request)) resolve(prefix.value);
   resolve(request.path);
   for (const item of request.pathParams) if (item.enabled !== false) resolve(item.value ?? "");
   function scanQuery(value: string) {
     renderQueryValue(value, token => { resolve(token); return ""; }, () => "");
   }
-  const query = effectiveParameters(project, "query", request.query);
-  const names = new Set(query.map(item => item.name));
-  for (const item of query) if (item.enabled) scanQuery(item.value);
-  for (const item of globals.query) if (item.enabled && item.key && !names.has(item.key)) scanQuery(item.value);
-
-  const headers = new Map<string,string>();
-  for (const item of globals.headers) if (item.enabled && item.key) headers.set(item.key.toLowerCase(), item.value);
-  for (const item of effectiveParameters(project, "header", request.headers)) {
-    if (item.enabled) headers.set(item.name.toLowerCase(), item.value);
-    else headers.delete(item.name.toLowerCase());
-  }
-  for (const value of headers.values()) resolve(value);
-  if (!headers.has("cookie")) {
+  const active = (kind: "headers" | "query") => parameterLayers(kind, globals[kind], settings,
+    effectiveParameters(project, kind === "headers" ? "header" : "query", request[kind]).map(({name,value,enabled}) => ({ key:name,value,enabled })),
+    request, id => project.components.find(item => item.id === id)).filter(item => item.enabled);
+  for (const item of active("query")) scanQuery(item.value);
+  const headers = active("headers");
+  for (const item of headers) resolve(item.value);
+  if (!headers.some(item => item.key.toLowerCase() === "cookie")) {
     const cookies = new Map<string,string>();
     for (const item of globals.cookies) {
       if (!item.enabled || !item.key) continue;
@@ -106,7 +102,7 @@ export function previewRequest(request: ApiRequest, project: ContractProject, co
     }
     for (const value of cookies.values()) resolve(value);
   }
-  let auth = request.auth;
+  let auth = effectiveAuth(settings, request);
   if (auth.kind === "componentRef") {
     const id = auth.componentId;
     const component = project.components.find(item => item.id === id);

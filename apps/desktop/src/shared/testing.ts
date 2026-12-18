@@ -1,3 +1,4 @@
+import { displayCollections } from "./directoryOrder.js";
 import { z } from "zod";
 import { DatasetAssetSchema, SuiteAssetSchema } from "@apicc/core/schema";
 import type { ContractProject, ContractCollection, ContractFolder, AssertOperatorDescriptor, DatasetAsset, SuiteAsset, SuitePreview, SuiteRunOverrides, RunResult } from "@apicc/core";
@@ -70,8 +71,9 @@ export function caseDataRows(project: ContractProject, item: ContractCollection[
 }
 export function suiteCaseChoices(project: ContractProject, owner: TestingContext["project"]): TestingAssets["cases"] {
   const cases: TestingAssets["cases"] = [];
-  for (const collection of project.collections) {
+  for (const collection of displayCollections(project)) {
     function visit(container: ContractCollection | ContractFolder, folderIds: string[], names: string[]) {
+      for (const folder of container.folders) visit(folder, [...folderIds, folder.id], [...names, folder.name]);
       for (const asset of container.apis) {
         const byId = new Map<string, TestingAssets["cases"][number] & { variants: TestingCaseVariant[] }>();
         for (const item of asset.cases) {
@@ -91,7 +93,6 @@ export function suiteCaseChoices(project: ContractProject, owner: TestingContext
           byId.set(item.id, choice); cases.push(choice);
         }
       }
-      for (const folder of container.folders) visit(folder, [...folderIds, folder.id], [...names, folder.name]);
     }
     visit(collection, [], [collection.name]);
   }

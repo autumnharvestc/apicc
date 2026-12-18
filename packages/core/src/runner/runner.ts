@@ -9,7 +9,9 @@ const nextRunFileId = monotonicFactory();
 import type { ApiAsset } from "../contract/model.js";
 import type { ContractCollection, ContractFolder } from "../contract/workspace.js";
 import type { Operation, ProjectGlobals, TestCase } from "../domain/common.js";
-import { resolveRequestSettings, type RequestSettings, type RequestSettingsOverride } from "../request/settings.js";
+import type { RequestSettings, RequestSettingsOverride } from "../request/settings.js";
+import { scopedRequestSettings } from "../request/containerSettings.js";
+import { getEffectiveCaseRequest } from "../request/effective.js";
 import type { ProjectSnapshot } from "../assets/snapshot.js";
 import type { CredentialBindings } from "../credentials/types.js";
 import type { PreparedNetworkRun } from "../network/prepare.js";
@@ -248,7 +250,8 @@ export class CollectionRunner {
         }
         const caseResolver = createResolver(envVars, collection.variables, privateLayer(project.variables,selectedRun.credentialBindings));
         const prepared = prepareCaseExecution(tc, selectedRun.snapshot.context, api.id, (op) => this.deps.registry.getAssert(op));
-        const observationSettings = resolveRequestSettings(tc.requestSettingsOverride, this.deps.requestSettings, {
+        const observationSettings = scopedRequestSettings(selectedRun.snapshot.context.getContainerSettings?.(api.id) ?? [],
+          getEffectiveCaseRequest(asset, tc), tc, this.deps.requestSettings, {
           connectTimeoutMs: this.deps.timeouts.connectTimeoutMs,
           totalTimeoutMs: this.deps.timeouts.totalTimeoutMs,
         });

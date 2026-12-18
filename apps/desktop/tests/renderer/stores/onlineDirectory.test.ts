@@ -334,3 +334,12 @@ describe("online project directory", () => {
     } finally { online.execution.setVisible(false); }
   });
 });
+
+it("pins the confirmed default after recovery even while an older view remains active",async()=>{
+ const {online,createDirectory}=setup(), directory=createDirectory();
+ const {createDefaultCollectionId}=await import("@apicc/core");
+ const id=crypto.randomUUID(), def=createDefaultCollectionId(id);
+ online.execution.saved=JSON.stringify({id,collections:[{id:def}]});
+ directory.start("api",root);
+ expect(directory.draft.value?.target).toEqual({kind:"project-default",expectedCollectionId:def});
+});
