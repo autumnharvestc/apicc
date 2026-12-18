@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
-import { computed, shallowRef } from "vue";
+import { computed, defineComponent, nextTick, shallowRef } from "vue";
+import { mount } from "@vue/test-utils";
+import { useDirectoryTools, type DirectoryBridge } from "../../../src/renderer/src/directoryTools.js";
+import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
+import { projectSessionKey } from "../../../src/renderer/src/stores/localIdentity.js";
 import { describe, expect, it, vi } from "vitest";
 import { labelOnlineProjectTree } from "../../../src/renderer/src/onlineDirectory.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
@@ -342,4 +346,61 @@ it("pins the confirmed default after recovery even while an older view remains a
  online.execution.saved=JSON.stringify({id,collections:[{id:def}]});
  directory.start("api",root);
  expect(directory.draft.value?.target).toEqual({kind:"project-default",expectedCollectionId:def});
+});
+
+it("keeps personal directory sorting separate across accounts, hosts, roots and projects in one profile", async () => {
+  const { active, createDirectory } = setup();
+  const { i18n } = createI18nInstance();
+  const localRoot = shallowRef("");
+  const localProject = shallowRef(context.scope);
+  const wrapper = mount(defineComponent({
+    setup() {
+      const directory = createDirectory();
+      const tools: DirectoryBridge = {
+        id: root.id, revision: "1",
+        get scope() {
+          return localRoot.value ? projectSessionKey(localRoot.value, localProject.value) : directory.key.value;
+        },
+        inspect: vi.fn(), apply: vi.fn(), seed: vi.fn(), draft: vi.fn(),
+      };
+      const { sort, changeSort } = useDirectoryTools({ tools }, () => root, () => false);
+      return { sort, changeSort };
+    },
+    template: "<span>{{ sort }}</span>",
+  }), { global: { plugins: [i18n] } });
+  const check = async (expected: string) => {
+    await nextTick();
+    expect(wrapper.text()).toBe(expected);
+  };
+  try {
+    await check("manual");
+    wrapper.vm.changeSort("desc");
+    active.value = { ...context, ownerId: "8" };
+    await check("manual");
+    wrapper.vm.changeSort("asc");
+    active.value = { ...context, serverId: "https://other.test/api/v1" };
+    await check("manual");
+    active.value = context;
+    await check("desc");
+    localRoot.value = "/work-a";
+    await check("manual");
+    wrapper.vm.changeSort("asc");
+    localRoot.value = "/work-b";
+    await check("manual");
+    localRoot.value = "/work-a";
+    localProject.value = { ...context.scope, projectId: "34" };
+    await check("manual");
+    localProject.value = context.scope;
+    await check("asc");
+    localRoot.value = "";
+    await check("desc");
+    wrapper.vm.changeSort("manual");
+    active.value = { ...context, ownerId: "8" };
+    await check("asc");
+    active.value = context;
+    await check("manual");
+  } finally {
+    wrapper.unmount();
+    localStorage.clear();
+  }
 });
