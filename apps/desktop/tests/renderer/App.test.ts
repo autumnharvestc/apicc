@@ -2300,6 +2300,8 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await failingApi.nodeRename({ kind: "collection", locator: item.locator }, "外部重命名");
       await workspace.refresh();
       await vi.waitFor(() => expect(wrapper.find('[data-testid="container-error"]').text()).toContain("保留草稿"));
+      expect(wrapper.get('[data-testid="container-error"]').text()).toContain("从磁盘刷新");
+      expect(wrapper.get('[data-testid="container-error"]').text()).not.toContain("应用更新");
       expect(wrapper.get('[data-testid="container-save"]').attributes("disabled")).toBeDefined();
       expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("保留修改");
     } finally {
@@ -2493,6 +2495,8 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await flushPromises();
       expect(wrapper.find('[data-testid="container-saved"]').exists()).toBe(false);
       expect(wrapper.find('[data-testid="container-error"]').exists()).toBe(true);
+      expect(wrapper.get('[data-testid="container-error"]').text()).toContain("应用更新");
+      expect(wrapper.get('[data-testid="container-error"]').text()).not.toContain("从磁盘刷新");
       expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("旧收据不可清空草稿");
     } finally { dispose(); }
   });

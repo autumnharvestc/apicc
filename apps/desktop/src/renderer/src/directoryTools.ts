@@ -1,5 +1,6 @@
 import { directoryPreview, places, type DirectoryView } from "./directoryPreview.js";
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { useProjectRefreshHelp } from "./projectRefreshHelp.js";
 import { useI18n } from "vue-i18n";
 import type { ApiAsset } from "@apicc/core";
 import type { TreeNodeDTO } from "../../shared/tree-dto.js";
@@ -68,6 +69,7 @@ export function useDirectoryTools(
   root: () => TreeNodeDTO | null | undefined,
   writable: () => boolean,
 ) {
+  const refreshHelp = useProjectRefreshHelp();
   const { locale } = useI18n(),
     say = (zh: string, en: string) => (locale.value === "zh-CN" ? zh : en);
   const sort = ref<Sort>("manual"),
@@ -336,6 +338,8 @@ export function useDirectoryTools(
   }
   function describe(reason: unknown) {
     const code = String(reason);
+    if (/version_conflict|workspace revision conflict|revision_conflict/i.test(code))
+      return say("项目已变化。", "Project changed. ") + refreshHelp(root()?.source === "online");
     if (code.includes("directory-name-conflict"))
       return say("目标已有同名项，请更名或更换位置", "A name already exists at the destination");
     if (code.includes("directory-sync-bound"))

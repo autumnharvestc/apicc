@@ -3918,7 +3918,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             <a-button data-testid="return-to-project-list" @click="returnToProjectList">{{ t("workbenchPosition.projectList") }}</a-button>
           </div>
           <ContainerSettingsPanel v-else-if="view === 'api' && settings.active.value" :key="settings.active.value.path"
-            :tab="settings.active.value" class="panel-view" />
+            :tab="settings.active.value" :online="onlineMode" class="panel-view" />
           <OnlineProjectAssets ref="onlineAssetsView" v-else-if="onlineMode && onlineProjectContextAvailable && online.execution.context" class="panel-view" :ai="ai" :online="online" :adapter="onlineProjectAdapter" :local-projects="onlinePublishProjects"
             :view="view" :api-activating="onlineRequestActivating" :materials-open="onlineMaterialsOpen" :assets-open="onlineAssetsOpen" :open-project="openRelatedOnlineProject"
             @close-materials="onlineMaterialsOpen = false" @close-assets="onlineAssetsOpen = false" @update:view="view = $event"

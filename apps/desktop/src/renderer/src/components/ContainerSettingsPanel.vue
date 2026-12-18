@@ -2,6 +2,7 @@
 import { computed, inject, watch } from "vue";
 import { Button as AButton } from "ant-design-vue";
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined, SettingOutlined } from "@ant-design/icons-vue";
+import { useProjectRefreshHelp } from "../projectRefreshHelp.js";
 import { useI18n } from "vue-i18n";
 import { previewContainerSettings, type ContainerSettings, type ContractCollection, type ContractFolder, type Operation } from "@apicc/core/schema";
 import { dirty, sections, settingsKey, settingsValue, type SettingsTab } from "../stores/containerSettings.js";
@@ -9,9 +10,11 @@ import { duplicateVariables } from "../stores/environmentDrafts.js";
 import RequestSettingFields from "./RequestSettingFields.vue";
 import EffectiveSettings from "./EffectiveSettings.vue";
 
-const props = defineProps<{ tab: SettingsTab }>();
+const props = defineProps<{ tab: SettingsTab; online: boolean }>();
 const { t, locale } = useI18n();
 const say = (cn: string, en: string) => locale.value === "zh-CN" ? cn : en;
+const refreshHelp = useProjectRefreshHelp();
+const conflictHelp = computed(() => refreshHelp(props.online));
 const sensitive = (key: string) => /token|secret|password|passwd|api[-_]?key|credential|authorization|cookie|private[-_]?key/i.test(key);
 const controls = inject(settingsKey)!;
 const { writable, project, loading, failed } = controls;
@@ -113,8 +116,13 @@ watch(() => [props.tab.value, props.tab.rows], () => {
     </nav>
     <div class="settings-content">
       <div v-if="tab.error || tab.conflict || failed" class="alert" role="alert" data-testid="container-error">
-        {{ failed ? say('读取失败，已暂停保存。','Loading failed. Saving is suspended.') :
-          tab.conflict ? say('设置已变更或目标已移除。已保留草稿，放弃修改后可重新打开。','Settings changed or the target was removed. Your draft is retained. Discard your edits to reopen.') : tab.error }}
+        <template v-if="failed">{{ say('读取失败，已暂停保存。','Loading failed. Saving is suspended.') }}</template>
+        <template v-else-if="tab.conflict">
+          {{ say('设置已变更或目标已移除。已保留草稿。','Settings changed or the target was removed. Your draft is retained.') }}
+          {{ conflictHelp }}
+          {{ say('如需载入最新设置，请先记下要保留的修改，再放弃草稿并重新打开仍存在的目标。','To load the latest settings, note any edits you want to keep, then discard the draft and reopen the item if it still exists.') }}
+        </template>
+        <template v-else>{{ tab.error }}</template>
         <a-button v-if="failed" size="small" @click="controls.reload()">{{ say('重试','Retry') }}</a-button>
         <a-button v-if="tab.conflict" size="small" danger @click="controls.close(tab)">{{ t('common.discardClose') }}</a-button>
       </div>
