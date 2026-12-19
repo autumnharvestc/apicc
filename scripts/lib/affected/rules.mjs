@@ -6,10 +6,20 @@ const store = name => desktop('renderer/stores/' + name);
 const core = test('packages/core/tests/');
 const execution = test('packages/execution/tests/');
 const admin = test('apps/admin-web/tests/');
+const agent = test('apps/runner-agent/tests/');
 const runtime = test('apps/collaboration-runtime/tests/');
 const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 'Test.java';
+const startup = /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:core\/PingController|auth\/AdminBootstrap|workspace\/DefaultWorkspaceSeeder)\.java$/;
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  { ...rule('压测控制消息回执与代理账本', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/execution\/jobs\/(?:RunnerControlService|StressResourceReservations)\.java$/,
+    java('execution/RunnerControl'), agent('e2e-server'), agent('ledger-compaction'), agent('recovery')), quickPriority: true },
+  { ...rule('服务就绪与首次登录', startup,
+    java('core/PingReadiness'), agent('e2e-server')), quickPriority: true },
+  rule('启动探测的 HTTP 消费方', startup,
+    agent('f7f-acceptance'), desktop('main/online/e2e-server'), admin('e2e/admin-server-smoke'),
+    java('auth/AdminBootstrap'), java('auth/AuthApiContract'), java('console/ConsoleStaticHosting'),
+    java('collaboration/PublicOriginBoundary'), 'server/src/test/java/com/autumnharvestc/server/ApiccServerApplicationTests.java'),
   rule('桌面选择框指示图与同步、用例编辑', /^apps\/desktop\/src\/renderer\/src\/styles\/(?:select-arrow\.svg|(?:editor-controls|sync-presentation)\.css)$/,
     panel('sync/SyncPanel'), panel('CasePanel')),
   rule('Core 浏览器入口与在线契约导出', /^packages\/core\/package\.json$/,

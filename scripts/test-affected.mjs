@@ -11,6 +11,7 @@ const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
 const { values: options } = parseArgs({options:{
   base: {type:'string'}, explain: {type:'boolean'}, fresh: {type:'boolean'}, quick: {type:'boolean'},
+  'all-affected': {type:'boolean'},
   extra: {type:'string', multiple:true}, json: {type:'boolean'},
   feedback: {type:'string'}, 'report-id': {type:'string'}, 'link-source': {type:'string', multiple:true},
 }});
@@ -21,12 +22,12 @@ function save(path, data) {
   writeFileSync(tmp, JSON.stringify(data, null, 2));
   renameSync(tmp, path);
 }
-function run(tool, args, capture = false) {
+function run(tool, args, capture = false, env = {}) {
   const shell = process.platform === 'win32' && ['pnpm', 'mvn'].includes(tool);
   if (shell && args.some(a => !/^[a-z0-9_.,/=:.-]+$/i.test(a))) throw Error('命令参数不安全');
   return spawnSync(shell ? 'cmd.exe' : tool === 'node' ? process.execPath : tool, shell ? ['/d','/s','/c', [tool,...args].join(' ')] : args, {
     cwd: root, encoding:'utf8', windowsHide:true, stdio: capture ? 'pipe' : ['ignore', options.json ? 2 : 1, 2],
-    env: { ...process.env, APICC_TEST_NODE: process.execPath, npm_config_verify_deps_before_run:'false' },
+    env: { ...process.env, ...env, APICC_TEST_NODE: process.execPath, npm_config_verify_deps_before_run:'false' },
   });
 }
 function tools() {
@@ -82,6 +83,8 @@ function clean() {
   return result.status === 0 && !result.stdout.trim();
 }
 function main() {
+  const allAffected = !!options['all-affected'];
+  if (allAffected && options.feedback) throw Error('-AllAffected 不能与 -Feedback 同用');
   if (!options.feedback && (options['report-id'] || options['link-source'])) throw Error('反馈参数需要 -Feedback');
   const history = mergeHistory(load(historyPath), {}, {});
   const environment = tools();
@@ -90,11 +93,11 @@ function main() {
   process.env.APICC_AFFECTED_HEAD = current.head;
   const baseline = join(home, hash(current.branch + current.base) + '.json');
   const ciFailures = loadCiRetests(home, current, load);
-  const prev = !options.fresh && load(baseline);
+  const prev = !options.fresh && !allAffected && load(baseline);
   const reusable = prev?.passed && prev.history === historyKey(history, ciFailures) && /^[a-f0-9]{40}$/.test(prev.head)
     && run('git', ['merge-base', '--is-ancestor', prev.head, current.head], true).status === 0;
   const changes = delta(current, prev, reusable);
-  const p = plan({...current, changes, ciFailures, extra: options.extra, quick:options.quick, history:indexHistory(history)});
+  const p = plan({...current, changes, ciFailures, extra: options.extra, quick:options.quick, allAffected, history:indexHistory(history)});
   const checks = jobs(p);
   const id = randomUUID();
   process.env.APICC_AFFECTED_RUN = id;
@@ -140,7 +143,7 @@ function main() {
   for (const step of checks) {
     log('[执行]', step.tool, ...step.args);
     const start = Date.now();
-    const result = run(step.tool, step.args);
+    const result = run(step.tool, step.args, false, step.env);
     report.results.push({...step, code:result.status, ms:Date.now()-start, error:result.error?.message, signal:result.signal});
     save(output, report);
     if (result.status !== 0) {

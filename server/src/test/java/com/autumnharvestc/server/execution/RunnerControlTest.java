@@ -8,6 +8,39 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class RunnerControlTest extends StressJobsFixture {
+    @Test void acknowledgesLateStressProgressWithoutReopeningOrRewritingTerminalFacts() throws Exception {
+        var f = configured();
+        String job = claimStress(f, "late-progress");
+        send(f, message(job, "accepted", "accept-late")).andExpect(status().isOk());
+        send(f, stressStart(job)).andExpect(status().isOk());
+        send(f, stressProgress(job, 1, 2)).andExpect(status().isOk());
+        var end = message(job, "completed", "end-late");
+        end.putAll(Map.of("verdict", "cancelled", "finishedAt", "2030-01-01T00:00:00Z",
+                "executionReleased", true, "evidenceComplete", false,
+                "processObservation", Map.of("completeness", "complete", "started", 3, "exited", 3, "peak", 3)));
+        send(f, end).andExpect(status().isOk());
+        var before = body(member(f, get("/api/v1/jobs/" + job), Map.of()).andExpect(status().isOk()));
+        assertThat(before.path("state").asText()).isEqualTo("ended");
+
+        var late = stressProgress(job, 2, 4);
+        late.put("state", "finished");
+        late.put("processObservation", Map.of("completeness", "complete", "started", 3, "exited", 2, "peak", 3));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            send(f, late).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.acknowledged[0]").value(late.get("messageId")));
+        }
+        late.put("atMs", 2.0);
+        send(f, late).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("message_conflict"));
+        var wrongRun = stressProgress(job, 3, 4);
+        wrongRun.put("runId", "different-run");
+        send(f, wrongRun).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("progress_conflict"));
+        var overBudget = stressProgress(job, 4, 4);
+        overBudget.put("processObservation", Map.of("completeness", "complete", "started", 4, "exited", 2, "peak", 3));
+        send(f, overBudget).andExpect(status().isBadRequest());
+        var after = body(member(f, get("/api/v1/jobs/" + job), Map.of()).andExpect(status().isOk()));
+        assertThat(after).isEqualTo(before);
+    }
+
     @Test void grantsAStressPermitOnlyForTheSameFixedCompiledBinding()throws Exception {
         var f=configured();String job=claimStress(f,"permit-binding");send(f,message(job,"accepted","accept-stress")).andExpect(status().isOk());
         var fixed=jobRepo.inputs(Long.valueOf(job));assertThat(fixed.get("stressBinding")).isEqualTo(jobRepo.require(Long.valueOf(job),false).submission().path("preparation").path("stressBinding"));

@@ -1,19 +1,29 @@
 package com.autumnharvestc.server.core;
 
+import org.springframework.boot.availability.ApplicationAvailability;
+import org.springframework.boot.availability.ReadinessState;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 
 /**
- * 健康探测端点（规格 m3 §3.5）：GET /api/v1/ping → 200 {"status":"ok"}。
- * 无认证（认证过滤器在任务 3 引入时须对本路径放行），供联调与 CI 就绪探测。
+ * 无认证就绪探测。监听端口早于管理员、默认工作区等 ApplicationRunner 就绪。
  */
 @RestController
 public class PingController {
+    private final ApplicationAvailability availability;
+
+    public PingController(ApplicationAvailability availability) {
+        this.availability = availability;
+    }
 
     @GetMapping("/api/v1/ping")
     public Map<String, String> ping() {
+        if (availability.getReadinessState() != ReadinessState.ACCEPTING_TRAFFIC) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "server_not_ready", "服务尚未就绪");
+        }
         return Map.of("status", "ok");
     }
 }

@@ -165,8 +165,18 @@ public class RunnerControlService {
             case "started"->{if(!Objects.equals(j.permitId(),m.get("permitId").asText()))throw error(CONFLICT,"permit_mismatch","开始确认未绑定当前许可");if(!j.state().equals("running"))repo.started(j);}
             case "progress"->{if(j.task().path("target").path("kind").asText().equals("stress"))throw error(CONFLICT,"progress_conflict","压测任务仅接受累计压测进度");if(j.state().equals("ended"))throw error(CONFLICT,"state_conflict","已结束任务不能推进进度");repo.progress(j,m.get("sequence").longValue(),m);}
             case "stress-progress"->{
-                if(j.state().equals("ended")||!j.task().path("target").path("kind").asText().equals("stress"))throw error(CONFLICT,"state_conflict","当前任务不接受压测进度");
+                if(!j.task().path("target").path("kind").asText().equals("stress"))throw error(CONFLICT,"state_conflict","当前任务不接受压测进度");
                 if(m.path("activeVus").longValue()>j.task().path("target").path("plan").path("maxVus").asLong(1))bad("活跃 VU 超出固定预留");
+                if (j.state().equals("ended")) {
+                    // Completion can overtake an in-flight progress upload. Record only the
+                    // receipt so the agent can retire its outbox without changing final facts.
+                    if (j.permitId() == null) throw error(CONFLICT, "state_conflict", "任务未获执行许可");
+                    if (j.progress() != null && !m.path("runId").equals(j.progress().path("runId")))
+                        throw error(CONFLICT, "progress_conflict", "压测进度不属于当前运行");
+                    if (m.has("processObservation")) stressResources.validateObservationBudget(j, m.get("processObservation"));
+                    repo.receipt(j, message, hash);
+                    return;
+                }
                 if(j.progress()!=null){
                     var previous=j.progress();
                     boolean invalid=m.path("sequence").longValue()<=j.sequence()||!m.path("runId").equals(previous.path("runId"))||m.path("atMs").doubleValue()<previous.path("atMs").doubleValue();

@@ -1,11 +1,13 @@
 import { graph, owner } from './graph.mjs';
+import { hash } from './git.mjs';
 import { posix } from 'node:path';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { rules } from './rules.mjs';
 export { rules };
 export const pendingGap = count => '快速核查未执行 ' + count + ' 个文件，详见 pending';
-export const exceedsLimit = files => files.length > 40 || files.filter(f => f.endsWith('.java')).length > 12;
+const fileLimit = 40, javaLimit = 12;
+export const exceedsLimit = files => files.length > fileLimit || files.filter(f => f.endsWith('.java')).length > javaLimit;
 
 // Use the same cutoffs when scheduling and when checking an old Quick receipt.
 export function deferredTests(ordered) {
@@ -58,13 +60,14 @@ function interactionPriorities(root, hosts, reserved) {
   return scores.sort((a,b) => b.count - a.count || a.test.localeCompare(b.test, 'en')).slice(0,2);
 }
 
-export function plan({root, files, changes, extra = [], history = {}, ciFailures = [], partial = [], quick = false}) {
+export function plan({root, files, changes, extra = [], history = {}, ciFailures = [], partial = [], quick = false, allAffected = false}) {
   const present = new Set(files);
   const tests = {};
   const quickPriority = new Set();
   const hosts = new Map();
   const modules = new Set();
   const gaps = [], blocked = partial.map(f => '暂存内容与工作区不一致 ' + f);
+  if (allAffected && quick) blocked.push('-AllAffected 不能与 -Quick 同用');
   const skipped = [];
   const trace = graph(root, files, changes.filter(f => !isTest(f)));
   const add = (file, reason) => {
@@ -129,7 +132,7 @@ export function plan({root, files, changes, extra = [], history = {}, ciFailures
   const selected = Object.keys(tests).sort();
   const pending = {};
   const deferredPriorities = [];
-  if (exceedsLimit(selected)) {
+  if (!allAffected && exceedsLimit(selected)) {
     if (!quick) blocked.push('超过定向上限（40 个文件或 12 个 Java 类），可用 -Quick 检查优先项');
     else {
       // Keep the full selection in the report. Do not turn a partial check into a reusable baseline.
@@ -160,12 +163,16 @@ export function plan({root, files, changes, extra = [], history = {}, ciFailures
   }
   const java = Object.keys(tests).filter(f => f.endsWith('.java'));
   if (java.length && java.length === files.filter(f => isTest(f) && f.endsWith('.java')).length) blocked.push('禁止自动运行 Java 全套');
+  if (allAffected && selected.length) {
+    const workspace = files.filter(f => isTest(f) && f.endsWith('.test.ts'));
+    if (workspace.length && workspace.every(f => Object.hasOwn(tests, f))) blocked.push('禁止自动运行全工作区测试');
+  }
   for (const file of changes) {
     if (/^(?:pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|Dockerfile.*|server\/pom\.xml|deploy\/)/.test(file)) {
       blocked.push('基础设施变更需单独评估 ' + file);
     }
   }
-  return { changes, modules: [...modules].sort(), tests, skipped, pending, deferredPriorities, gaps, blocked };
+  return { changes, modules: [...modules].sort(), tests, skipped, pending, deferredPriorities, gaps, blocked, allAffected };
 }
 
 export function jobs(p) {
@@ -202,14 +209,31 @@ export function jobs(p) {
   if (selected.some(f => /(?:gitSsh|f7g-acceptance|SyncCheckFixtureTransportTest)\./.test(f) && !f.startsWith('scripts/'))) {
     step('node', 'scripts/prepare-git-fixture.mjs');
   }
-  for (const pkg of dependencies.keys()) {
-    const tests = selected.filter(f => owner(f) === pkg);
-    if (!tests.length) continue;
+  function testBatch(pkg, tests) {
     if (pkg === 'scripts') step('node', '--test', ...tests);
     else if (pkg === 'server') {
       const classes = tests.map(t => t.slice('server/src/test/java/'.length, -5).replaceAll('/', '.'));
       step('mvn', ...mvn, '-Dtest=' + classes.join(','), '-Dsurefire.failIfNoSpecifiedTests=true', 'test');
-    } else step('node', 'scripts/lib/affected/vitest.mjs', pkg, ...tests);
+    } else {
+      const env = {};
+      if (tests.includes('apps/runner-agent/tests/e2e-server.test.ts')) {
+        // Keep each worktree's candidate separate from CI and manual acceptance images.
+        const image = 'apicc-runner-agent:affected-' + hash(import.meta.dirname).slice(0, 12);
+        step('docker', 'build', '-f', 'Dockerfile.agent', '-t', image, '.');
+        env.APICC_RUNNER_E2E_IMAGE = image;
+        env.APICC_RUNNER_E2E_JAR = '';
+        env.APICC_RUNNER_E2E_HOLD_FOR_UI = '0';
+      }
+      if (tests.includes('apps/runner-agent/tests/f7f-acceptance.test.ts')) env.APICC_F7F_JAR = '';
+      const args = ['scripts/lib/affected/vitest.mjs', pkg, ...tests];
+      if (Object.keys(env).length) result.push({ tool: 'node', args, env });
+      else step('node', ...args);
+    }
+  }
+  for (const pkg of dependencies.keys()) {
+    const tests = selected.filter(f => owner(f) === pkg);
+    const limit = pkg === 'server' ? javaLimit : fileLimit;
+    for (let i = 0; i < tests.length; i += limit) testBatch(pkg, tests.slice(i, i + limit));
   }
   return result;
 }

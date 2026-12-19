@@ -80,9 +80,10 @@ function completedQuick(report) {
   // A partial, skipped or interrupted command list is not execution evidence.
   const expected = jobs(report);
   return expected.length > 0 && isDeepStrictEqual(report.checks, expected) &&
-    report.results?.length === expected.length && expected.every(({tool,args},i) => {
+    report.results?.length === expected.length && expected.every(({tool,args,env},i) => {
       const result = report.results[i];
-      return result?.code === 0 && !result.signal && !result.error && result.tool === tool && isDeepStrictEqual(result.args,args);
+      return result?.code === 0 && !result.signal && !result.error && result.tool === tool && isDeepStrictEqual(result.args,args)
+        && isDeepStrictEqual(result.env,env);
     });
 }
 

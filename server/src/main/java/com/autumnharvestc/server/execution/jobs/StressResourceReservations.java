@@ -128,12 +128,18 @@ public class StressResourceReservations {
     }
     /** The same fixed authority validates control facts and archive bytes without rewriting accepted metadata. */
     public void validateObservation(JobRepo.Job job,JsonNode observation){checkedObservation(job,observation);}
-    private com.fasterxml.jackson.databind.node.ObjectNode checkedObservation(JobRepo.Job job,JsonNode observation){
+    // A late observation must still fit the original reservation. Only observations
+    // that will be applied need to advance the last accepted counters.
+    com.fasterxml.jackson.databind.node.ObjectNode validateObservationBudget(JobRepo.Job job,JsonNode observation){
         validateObservationShape(observation);
         if(!job.task().path("target").path("kind").asText().equals("stress"))bad("普通任务不接受压测进程观测");
         var raw=jdbc.queryForObject("SELECT stress_metadata_json FROM execution_jobs WHERE id=?",String.class,job.id());if(raw==null)bad("压测固定执行身份缺失");
         var value=(com.fasterxml.jackson.databind.node.ObjectNode)repo.parse(raw);long started=observation.path("started").longValue(),exited=observation.path("exited").longValue(),peak=observation.path("peak").longValue(),budget=value.path("processes").longValue();
         if(started>budget||exited>started||peak>started||observation.path("completeness").asText().equals("complete")&&started!=budget)bad("进程观测超出固定预算或冒充完整拓扑");
+        return value;
+    }
+    private com.fasterxml.jackson.databind.node.ObjectNode checkedObservation(JobRepo.Job job,JsonNode observation){
+        var value=validateObservationBudget(job,observation);
         var previous=value.get("processObservation");if(previous!=null){for(String key:List.of("started","exited","peak"))if(observation.path(key).longValue()<previous.path(key).longValue())bad("进程观测累计值倒退");if(previous.path("completeness").asText().equals("complete")&&!observation.path("completeness").asText().equals("complete"))bad("完整进程观测不可倒退");}
         return value;
     }

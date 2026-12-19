@@ -60,6 +60,62 @@ test('CI133: quick verification runs the desktop consumers of preflight, report 
   }
 });
 
+test('CI158: the readiness probe and both seeders reach first-login consumers across HTTP', () => {
+  const agentTest = 'apps/runner-agent/tests/e2e-server.test.ts';
+  const startupTest = 'server/src/test/java/com/autumnharvestc/server/core/PingReadinessTest.java';
+  for (const source of ['core/PingController', 'auth/AdminBootstrap', 'workspace/DefaultWorkspaceSeeder']) {
+    const p = analyze(['server/src/main/java/com/autumnharvestc/server/' + source + '.java']);
+    assert.deepEqual(p.gaps, [], source);
+    for (const path of [startupTest, agentTest, 'apps/runner-agent/tests/f7f-acceptance.test.ts',
+      'apps/admin-web/tests/e2e/admin-server-smoke.test.ts', desktop + '/tests/main/online/e2e-server.test.ts']) {
+      assert.ok(p.tests[path], source + ' → ' + path);
+    }
+    const steps = commands(p);
+    const build = steps.findIndex(s => s.startsWith('docker build -f Dockerfile.agent '));
+    assert.ok(build >= 0 && build < steps.findIndex(s => s.includes(agentTest)));
+    const checks = jobs(p);
+    const env = checks.find(s => s.args.includes(agentTest)).env;
+    assert.equal(env.APICC_RUNNER_E2E_IMAGE, checks[build].args.at(-2));
+    assert.equal(env.APICC_RUNNER_E2E_JAR, '');
+    assert.equal(env.APICC_F7F_JAR, '');
+    assert.equal(env.APICC_RUNNER_E2E_HOLD_FOR_UI, '0');
+  }
+  assert.ok(commands(analyze([agentTest])).some(s => s.startsWith('docker build -f Dockerfile.agent ')));
+  assert.ok(!commands(analyze([startupTest])).some(s => s.startsWith('docker ')));
+});
+
+test('CI158: terminal progress changes select real delivery, receipt and ledger maintenance', () => {
+  for (const entry of ['RunnerControlService', 'StressResourceReservations']) {
+    const p = analyze(['server/src/main/java/com/autumnharvestc/server/execution/jobs/' + entry + '.java']);
+    for (const file of ['e2e-server', 'ledger-compaction', 'recovery']) {
+      assert.ok(p.tests['apps/runner-agent/tests/' + file + '.test.ts'], entry + ' → ' + file);
+    }
+    assert.ok(p.tests['server/src/test/java/com/autumnharvestc/server/execution/RunnerControlTest.java']);
+  }
+});
+
+test('AllAffected covers every selected path once, with bounded commands and no full-suite fallback', () => {
+  const ui = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 43);
+  const java = files.filter(f => f.endsWith('.java') && isTest(f)).slice(0, 13);
+  const paths = [...ui, ...java];
+  assert.ok(analyze(paths).blocked.length);
+  assert.ok(analyze(paths, {quick:true, allAffected:true}).blocked.length);
+  const p = analyze(paths, {allAffected:true});
+  assert.deepEqual([p.blocked, p.gaps, p.pending], [[], [], {}]);
+  assert.deepEqual(Object.keys(p.tests).sort(), paths.sort());
+  const checks = jobs(p);
+  const vitest = checks.filter(s => s.args[0] === 'scripts/lib/affected/vitest.mjs');
+  assert.deepEqual(vitest.flatMap(s => s.args.slice(2)).sort(), ui.sort());
+  assert.ok(vitest.every(s => s.args.length > 2 && s.args.length <= 42));
+  const suites = checks.flatMap(s => s.args.filter(a => a.startsWith('-Dtest=')).map(a => a.slice(7).split(',')));
+  assert.ok(suites.every(s => s.length && s.length <= 12));
+  assert.deepEqual(suites.flat().sort(), java.map(f => f.slice('server/src/test/java/'.length, -5).replaceAll('/', '.')).sort());
+  const allJava = files.filter(f => f.endsWith('.java') && isTest(f));
+  assert.ok(analyze(allJava, {allAffected:true}).blocked.some(b => b.includes('Java 全套')));
+  assert.ok(plan({root, files: ui, changes: ui, allAffected:true}).blocked.some(b => b.includes('全工作区')));
+  assert.ok(analyze(['server/pom.xml'], {allAffected:true}).blocked.length);
+});
+
 test('CI157: Windows packaged source host lifecycle crosses the native and Electron script boundary', () => {
   for (const source of [
     'packages/execution/src/source-host/owned-process.cs', 'packages/execution/src/source-host/process.ts', 'packages/execution/src/source-host/tools.ts',

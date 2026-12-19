@@ -4,6 +4,7 @@ param(
   [switch]$Explain,
   [switch]$Fresh,
   [switch]$Quick,
+  [switch]$AllAffected,
   [string[]]$ExtraTest = @(),
   [string]$Feedback,
   [string]$ReportId,
@@ -16,6 +17,7 @@ if ($Base) { $arguments += @('--base', $Base) }
 if ($Explain) { $arguments += '--explain' }
 if ($Fresh) { $arguments += '--fresh' }
 if ($Quick) { $arguments += '--quick' }
+if ($AllAffected) { $arguments += '--all-affected' }
 if ($Json) { $arguments += '--json' }
 if ($Feedback) { $arguments += @('--feedback', (Resolve-Path -LiteralPath $Feedback).Path) }
 if ($ReportId) { $arguments += @('--report-id', $ReportId) }
