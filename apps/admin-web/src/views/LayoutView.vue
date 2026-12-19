@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ProjectContext from "../components/ProjectContext.vue";
+import type { OrgStore } from "../stores/org.js";
 import { provideAccessGuard } from "../composables/accessGuard.js";
 /**
  * 布局壳（front-rebuild 重做表现层）：左侧导航（工作区 / 工作区设置 / 平台三组）+ 顶栏
@@ -9,7 +11,7 @@ import { provideAccessGuard } from "../composables/accessGuard.js";
  * 工作区上下文：路由参数驱动的选中（watch :id → workspaces.select）+ 列表行点选（不换页）。
  * 组件内零工厂调用：session/workspaces 经路由 props 注入。
  */
-import { computed, h, watch } from "vue";
+import { computed, h, watch, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { Button as AButton, Layout as ALayout, Menu as AMenu, MenuItem as AMenuItem, MenuItemGroup as AMenuItemGroup } from "ant-design-vue";
@@ -36,10 +38,17 @@ const ALayoutSider = ALayout.Sider;
 const ALayoutHeader = ALayout.Header;
 const ALayoutContent = ALayout.Content;
 
-const props = defineProps<{ session: SessionStore; workspaces: WorkspacesStore }>();
+const props = defineProps<{ session: SessionStore; org: OrgStore; workspaces: WorkspacesStore }>();
 const { t, te, locale } = useI18n({ useScope: "global" });
 const route = useRoute();
 const router = useRouter();
+watch(()=>props.workspaces.current?.id,ws=>{
+  if(ws&&props.session.user)localStorage.setItem('apicc.admin.workspace.'+props.session.user.id,ws);
+});
+const menuOpen=ref(false);
+const toggle=ref<HTMLButtonElement>();
+watch(()=>route.fullPath,()=>{menuOpen.value=false});
+function closeMenu(){menuOpen.value=false;toggle.value?.focus()}
 const selectedKeys = computed(() => {
   const page = String(route.name ?? "");
   const menu: Record<string, string> = {
@@ -50,8 +59,12 @@ const selectedKeys = computed(() => {
     "workspace-schedule-policy": "schedule-policy",
     "project-schedule-policy": "schedule-policy",
     "project-schedule-grants": "org",
-    "workspace-sync-policy": "sync-policy",
-    "project-sync-policy": "sync-policy",
+    "workspace-operations":"operations",
+    "project-operations":"operations",
+    "workspace-ai-policy":"ai-policy",
+    "project-ai-policy":"ai-policy",
+    "workspace-sync-policy": "sync-access",
+    "project-sync-policy": "sync-access",
     "workspace-sync-access": "sync-access",
     "project-sync-access": "sync-access",
     "workspace-notification-channels": "notification-channels",
@@ -139,8 +152,11 @@ function onLocaleChange(event: Event): void {
 </script>
 
 <template>
-  <a-layout class="layout" data-testid="layout-view">
-    <a-layout-sider theme="light" class="sider" :width="232">
+  <a-layout class="layout" data-testid="layout-view" @keydown.esc="menuOpen && closeMenu()">
+    <button class="mobile-nav" ref="toggle" :aria-expanded="menuOpen" aria-controls="admin-sidebar" @click="menuOpen=!menuOpen">
+      <span aria-hidden="true">{{ menuOpen ? '×' : '☰' }}</span> {{ t("app.title") }}
+    </button>
+    <a-layout-sider theme="light" id="admin-sidebar" class="sider" :class="{'mobile-open':menuOpen}" :width="232">
       <div class="brand" data-testid="layout-brand">
         <span class="brand-mark" aria-hidden="true"><ApiOutlined /></span>
         <span class="brand-name">{{ t("app.title") }}</span>
@@ -167,9 +183,8 @@ function onLocaleChange(event: Event): void {
           <a-menu-item key="schedule-policy" data-testid="menu-schedule-policy" :icon="iconSchedule" @click="router.push(`/workspaces/${encodeURIComponent(workspaces.current!.id)}/schedule-policy`)">
             {{ t("scheduling.policyTitle") }}
           </a-menu-item>
-          <a-menu-item key="sync-policy" data-testid="menu-sync-policy" :icon="iconSync" @click="router.push({ name: 'workspace-sync-policy', params: { id: workspaces.current!.id } })">
-            {{ t("sync.policyTitle") }}
-          </a-menu-item>
+          <a-menu-item key="operations" data-testid="menu-operations" :icon="iconAgents" @click="router.push({name:'workspace-operations',params:{id:workspaces.current!.id}})">{{t('team.operations')}}</a-menu-item>
+          <a-menu-item key="ai-policy" data-testid="menu-ai-policy" :icon="iconSync" @click="router.push({name:'workspace-ai-policy',params:{id:workspaces.current!.id}})">{{t('scope.ai')}}</a-menu-item>
           <a-menu-item key="sync-access" data-testid="menu-sync-access" :icon="iconSyncAccess" @click="router.push({ name: 'workspace-sync-access', params: { id: workspaces.current!.id } })">
             {{ t("sync.accessTitle") }}
           </a-menu-item>
@@ -223,11 +238,9 @@ function onLocaleChange(event: Event): void {
         </div>
       </a-layout-header>
       <a-layout-content class="content">
-        <router-link v-if="route.params.projectId && route.params.id" data-testid="project-organization"
-          :to="{ name: 'workspace-org', params: { id: route.params.id }, query: { projectId: route.params.projectId } }">
-          {{ t("nav.org") }}
-        </router-link>
-        <router-view />
+        <ProjectContext :org="org" :workspace="workspaces.current?.id===route.params.id?workspaces.current?.name:undefined" :user="session.user?.id">
+          <router-view/>
+        </ProjectContext>
       </a-layout-content>
     </a-layout>
   </a-layout>
@@ -477,14 +490,28 @@ function onLocaleChange(event: Event): void {
   }
 }
 
-@media (max-width: 600px) {
+.mobile-nav{display:none}
+@media (max-width: 780px) {
+  .layout { flex-direction:column; width:100% }
+  .layout > :deep(.ant-layout) {width:100%}
+  .mobile-nav{display:flex;align-items:center;gap:10px;padding:10px 16px;width:100%;background:var(--bg);color:inherit;border:0;border-bottom:1px solid var(--border);font-weight:600}
   .sider {
-    width: 164px !important;
-    min-width: 164px !important;
-    max-width: 164px !important;
-    flex-basis: 164px !important;
+    display:none;
+    position:static;
+    width:100% !important;
+    max-width:100% !important;
+    min-width:0 !important;
+    height:auto;
+    max-height:55dvh;
+    overflow-y:auto;
+    flex:none !important;
   }
-
+  .sider.mobile-open {display:block}
+  .sider .brand {display:none}
+  .header-tools,.context{flex:1 1 100%;min-width:0;flex-wrap:wrap;gap:8px}
+  .context:empty{display:none}
+  .content :deep(.page-head),.content :deep(.page-actions){flex-wrap:wrap}
+  .content :deep(.admin-page){min-width:0;overflow-x:auto}
   .brand {
     font-size: var(--font-size-md);
     padding: 12px;

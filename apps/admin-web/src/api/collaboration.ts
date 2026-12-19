@@ -42,6 +42,7 @@ export function createCollaborationApi(client:AdminClient){
   const project=(s:AccessScope)=>`${accessPath(s)}/collaboration`;
   return {
     deployment:()=>request('GET','/admin/collaboration/deployment',DeploymentSchema),
+    members:(workspaceId:string)=>client.listMembers(workspaceId),
     directory:(workspaceId:string)=>request('GET',`/workspaces/${e(workspaceId)}/access-projects`,ManagementProjectsSchema),
     member:(s:AccessScope,userId:string)=>request('GET',`${accessPath(s)}/access-members/${e(userId)}`,AccessMemberSchema),
     putMember:(s:AccessScope,userId:string,input:unknown)=>request('PUT',`${accessPath(s)}/access-members/${e(userId)}`,AccessMemberSchema,input),

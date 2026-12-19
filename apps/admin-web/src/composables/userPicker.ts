@@ -1,6 +1,6 @@
 /**
  * 用户选择器（规格 2026-09-09 成员搜索）：内部 id 不许手输（先例级教训）——成员管理/项目 ACL
- * 两处添加行共用。选项 = 工作区现有成员（store.members，进页已载）+ 非成员候选（searchCandidates
+ * 两处添加行共用。选项 = 工作区当前成员页（store.members）+ 远搜的其他成员和非成员（searchCandidates
  * 远程搜索，debounce 300ms）按 username 去重合并；users.username 全局唯一（uk_users_username）
  * 作选项 value 与解析键，提交时解析为 id——id 全程不进输入框。
  */
@@ -36,13 +36,17 @@ export function createUserPicker(workspaces: WorkspacesStore, workspaceId: Ref<s
 
   const options = computed<UserPickerOption[]>(() => {
     const byName = new Map<string, UserPickerOption>();
+    const term = username.value.trim().toLowerCase();
     for (const m of workspaces.members) {
+      if (term && !m.username.toLowerCase().includes(term) && !m.displayName.toLowerCase().includes(term)) continue;
       byName.set(m.username, { value: m.username, label: optionLabel(m) });
     }
     for (const c of workspaces.candidates) {
       if (!byName.has(c.username)) byName.set(c.username, { value: c.username, label: optionLabel(c) });
     }
-    return [...byName.values()];
+    const matches = [...byName.values()];
+    const exact = byName.get(username.value.trim());
+    return exact ? [exact, ...matches.filter(option => option !== exact)] : matches;
   });
 
   function onSearch(keyword: string): void {

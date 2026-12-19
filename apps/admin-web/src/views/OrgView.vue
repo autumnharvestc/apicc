@@ -8,6 +8,7 @@ import { useOrgLocations } from "../stores/orgLocations.js";
  * 页面所有成员可读、新建/改名/移动/删除按 myRole ∈ {OWNER, ADMIN} 显隐。组件内零工厂调用：org/workspaces
  * 经路由 props 注入。
  */
+import {projectRights, type Access} from "../composables/projectRights.js";
 import { computed, ref, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
@@ -54,10 +55,13 @@ const locations = useOrgLocations(router);
 const entry = () => JSON.stringify([history.state?.position, route.fullPath]);
 let position = entry();
 let remembered = locations.get(position);
+const expandedSettings=ref<string|undefined>(remembered?.expanded);
+const projectAccess = ref<Record<string, Access>>({});
+const restoringFocus=ref<string>();
 const selectedGroupId = ref<string | null>(remembered?.group ?? null);
 function remember() {
   const focus = document.activeElement;
-  locations.set(position, { group: selectedGroupId.value, search: keyword.value, y: window.scrollY,
+  locations.set(position, { group: selectedGroupId.value, search: keyword.value, expanded:expandedSettings.value, y: window.scrollY,
     focus: focus instanceof HTMLElement && page.value?.contains(focus) ? focus.dataset.testid : undefined });
   if (locations.size > 40) locations.delete(locations.keys().next().value!);
 }
@@ -82,6 +86,8 @@ const keyword = ref(remembered?.search ?? "");
 watch(() => route.fullPath, () => {
   position = entry();
   remembered = locations.get(position);
+  expandedSettings.value=remembered?.expanded;
+  restoringFocus.value=undefined;
   if (remembered) {
     selectedGroupId.value = remembered.group;
     keyword.value = remembered.search;
@@ -97,9 +103,14 @@ watch([() => props.org.loading, () => props.org.projects, () => route.fullPath, 
   if (!page.value || origin !== position) return;
   if (saved) {
     remembered = undefined;
+    const active=props.org.projects.find(row=>saved.focus?.includes('-'+row.id+'-')||saved.focus?.endsWith('-'+row.id));
+    if(active){
+      expandedSettings.value=active.id;
+      await nextTick();
+      if(!page.value||origin!==position)return;
+    }
     if (saved.y !== window.scrollY) window.scrollTo?.(0, saved.y);
-    Array.from(page.value.querySelectorAll<HTMLElement>("[data-testid]"))
-      .find(el => el.dataset.testid === saved.focus)?.focus({ preventScroll: true });
+    restoringFocus.value=saved.focus;
   } else if (executionProject.value) {
     page.value.querySelector<HTMLElement>('[data-testid="project-agents-view"]')?.scrollIntoView?.({ block: "start" });
   } else if (target) {
@@ -113,6 +124,30 @@ const filteredProjects = computed(() => {
   if (q === "") return groupProjects.value;
   return groupProjects.value.filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q));
 });
+// The button can appear only after the per-project access check finishes.
+watch([restoringFocus,()=>Object.keys(projectAccess.value).length],()=>{
+  if(!restoringFocus.value || !page.value)return;
+  const element=Array.from(page.value.querySelectorAll<HTMLElement>("[data-testid]"))
+    .find(el=>el.dataset.testid===restoringFocus.value);
+  if(element){
+    if(!document.activeElement||document.activeElement===document.body)element.focus({preventScroll:true});
+    restoringFocus.value=undefined;
+  }
+},{flush:'post'});
+const rights = (id:string) => projectRights(projectAccess.value[id]);
+watch([workspaceId,()=>props.org.projects],async ([ws,projects],_,onCleanup)=>{
+  projectAccess.value={};
+  let active=true, next=0;
+  onCleanup(()=>{active=false});
+  // Bound concurrency, even in workspaces containing hundreds of projects.
+  await Promise.all(Array.from({length:Math.min(4,projects.length)},async()=>{
+    while(active && next<projects.length){
+      const id=projects[next++]!.id;
+      try{const access=await props.org.access(ws,id);if(active)projectAccess.value[id]=access}
+      catch { /* Unknown rights never expose privileged links. */ }
+    }
+  }));
+},{immediate:true,flush:'sync'});
 function clearFilters(): void {
   keyword.value = "";
 }
@@ -420,13 +455,18 @@ async function onProjectDelete(): Promise<void> {
               <span class="avatar" :class="`tone-${avatarTone(p.id)}`" aria-hidden="true">{{ (p.name || "?").slice(0, 1) }}</span>
               <span class="card-name" :title="p.name">{{ p.name }}</span>
             </div>
+            <details class="project-settings" :open="expandedSettings===p.id" @toggle="($event.target as HTMLDetailsElement).open ? expandedSettings=p.id : expandedSettings===p.id && (expandedSettings=undefined)">
+              <summary :data-testid="`project-settings-${p.id}`">{{t('scope.context')}}</summary>
             <div class="card-actions">
-              <a-button size="small" :data-testid="`org-project-sync-${p.id}`" @click="router.push({name:'project-sync-access',params:{id:workspaceId,projectId:p.id}})">{{t('sync.accessTitle')}}</a-button>
-              <a-button v-for="section in ['policy','sharing','mock','audit']" :key="section" size="small" :data-testid="`org-project-collaboration-${p.id}-${section}`" @click="router.push({name:'project-collaboration',params:{id:workspaceId,projectId:p.id},hash:'#'+section})">{{t('collaboration.sections.'+section)}}</a-button>
-              <a-button v-if="agents" size="small" :data-testid="`org-project-execution-${p.id}`" @click="openExecution(p.id)">{{ t('agents.projectTitle') }}</a-button>
-              <a-button v-if="scheduling" size="small" :data-testid="`org-project-schedule-policy-${p.id}`" @click="router.push({name:'project-schedule-policy',params:{id:workspaceId,projectId:p.id}})">{{t('scheduling.projectPolicyTitle')}}</a-button>
-              <a-button v-if="scheduling" size="small" :data-testid="`org-project-schedule-grants-${p.id}`" @click="router.push({name:'project-schedule-grants',params:{id:workspaceId,projectId:p.id}})">{{t('scheduling.grantsTitle')}}</a-button>
+              <a-button v-if="rights(p.id).manage && rights(p.id).content" size="small" :data-testid="`org-operations-${p.id}`" @click="router.push({name:'project-operations',params:{id:workspaceId,projectId:p.id}})">{{t('team.operations')}}</a-button>
+              <a-button v-if="rights(p.id).manage" size="small" :data-testid="`org-project-ai-${p.id}`" @click="router.push({name:'project-ai-policy',params:{id:workspaceId,projectId:p.id}})">{{t('scope.ai')}}</a-button>
+              <a-button v-if="rights(p.id).sync" size="small" :data-testid="`org-project-sync-${p.id}`" @click="router.push({name:'project-sync-access',params:{id:workspaceId,projectId:p.id}})">{{t('sync.accessTitle')}}</a-button>
+              <a-button v-for="section in rights(p.id).sections" :key="section" size="small" :data-testid="`org-project-collaboration-${p.id}-${section}`" @click="router.push({name:'project-collaboration',params:{id:workspaceId,projectId:p.id},hash:'#'+section})">{{t('collaboration.sections.'+section)}}</a-button>
+              <a-button v-if="agents && rights(p.id).content" size="small" :data-testid="`org-project-execution-${p.id}`" @click="openExecution(p.id)">{{ t('agents.projectTitle') }}</a-button>
+              <a-button v-if="scheduling && rights(p.id).projectAdmin" size="small" :data-testid="`org-project-schedule-policy-${p.id}`" @click="router.push({name:'project-schedule-policy',params:{id:workspaceId,projectId:p.id}})">{{t('scheduling.projectPolicyTitle')}}</a-button>
+              <a-button v-if="scheduling && rights(p.id).projectAdmin" size="small" :data-testid="`org-project-schedule-grants-${p.id}`" @click="router.push({name:'project-schedule-grants',params:{id:workspaceId,projectId:p.id}})">{{t('scheduling.grantsTitle')}}</a-button>
             </div>
+            </details>
             <div v-if="canManage" class="card-actions card-actions--manage">
               <a-button size="small" :data-testid="`org-project-rename-${p.id}`" @click="openProjectRename(p)">
                 <template #icon><EditOutlined /></template>
@@ -973,4 +1013,6 @@ button.group-name:not(:disabled):hover {
     overflow: auto;
   }
 }
+.project-settings summary{font-size:13px;color:var(--accent);cursor:pointer;padding:6px 0}
+.project-settings[open] .card-actions{display:flex;gap:8px;flex-wrap:wrap;padding:8px 0}
 </style>

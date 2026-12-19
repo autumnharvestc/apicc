@@ -62,13 +62,13 @@ public class ProjectMappingService {
         boolean canCreate = permissions.isAdmin(access.role());
         List<MappingView.Row> rows = new ArrayList<>(entries.size());
         for (MappingRequest.Item item : entries) {
-            rows.add(mapOne(wsId, canCreate, item));
+            rows.add(mapOne(wsId, canCreate, item,caller));
         }
         return new MappingView(rows);
     }
 
     /** 逐条映射：组解析/按需建 → 项目按名解析/按需建（行级 missing/forbidden，不抛业务异常）。 */
-    private MappingView.Row mapOne(long workspaceId, boolean canCreate, MappingRequest.Item item) {
+    private MappingView.Row mapOne(long workspaceId, boolean canCreate, MappingRequest.Item item,UserAccount caller) {
         String groupName = item.group() == null ? null : item.group().trim();
         String projectName = item.project() == null ? null : item.project().trim();
         boolean createIfMissing = Boolean.TRUE.equals(item.createIfMissing());
@@ -85,8 +85,10 @@ public class ProjectMappingService {
         }
         GroupRecord groupRecord = group.get();
         // 组内按名取首个（listByGroup ORDER BY created_at, id 决定性稳定；同名并存映射创建序首个）
-        Optional<ProjectRecord> project = projects.listByGroup(groupRecord.id()).stream()
-                .filter(candidate -> candidate.name().equals(projectName))
+        var matching = projects.listByGroup(groupRecord.id()).stream()
+                .filter(candidate -> candidate.name().equals(projectName)).toList();
+        Optional<ProjectRecord> project = matching.stream()
+                .filter(candidate -> guard.discoverable(workspaceId,caller,candidate.id()))
                 .findFirst();
         if (project.isEmpty()) {
             if (!createIfMissing) {
@@ -95,6 +97,7 @@ public class ProjectMappingService {
             if (!canCreate) {
                 return forbidden(groupName, projectName);
             }
+            if(!matching.isEmpty())return missing(groupName,projectName);
             ProjectRecord created = projects.insert(new ProjectRecord(
                     null, workspaceId, groupRecord.id(), projectName, Instant.now()));
             return new MappingView.Row(groupName, projectName,

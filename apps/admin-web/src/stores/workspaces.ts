@@ -1,3 +1,16 @@
+import {z} from "zod";
+import {AdminRoleSchema,AdminAclRoleSchema} from "../api/contract.js";
+const OverridePage=z.object({total:z.number().int().nonnegative(),items:z.array(z.object({
+  userId:z.string(), username:z.string(), displayName:z.string(), role:AdminAclRoleSchema,
+  overrideState:z.string(), revision:z.number().int().nonnegative()
+}))});
+const TeamPreview=z.array(z.object({id:z.string(),username:z.string(),displayName:z.string(),role:AdminRoleSchema.nullable(),
+  overrides:z.number().int().nonnegative(),restrictions:z.array(z.string())}));
+const TeamPage=z.object({
+  total:z.number().int().nonnegative(),ownerId:z.string().nullable(),ownerRevision:z.number(),
+  items:z.array(z.object({userId:z.string(),username:z.string(),displayName:z.string(),role:AdminRoleSchema,
+    effectiveRole:AdminRoleSchema.nullable(),disabled:z.boolean(),managed:z.boolean(),revision:z.number()}))
+});
 /**
  * 工作区 store 工厂（M4-A 任务 3/4，裁定 B/D）：清单/创建/删除 + 选中工作区上下文 + 成员管理
  * actions。错误通道按呈现面拆分（任务 3 审查次要 2 顺修）：`error`=工作区清单/选中失败（列表页
@@ -59,6 +72,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
       // —— 成员（任务 4，裁定 D）——
       /** 成员清单（GET /workspaces/{id}/members）。 */
       members: [] as AdminMember[],
+      teamPage:null as (z.infer<typeof TeamPage>&{offset:number;search:string;project?:string})|null,
       /** 成员清单拉取在途。 */
       membersLoading: false,
       /** 成员面失败文案（成员页顶部 alert 呈现）。 */
@@ -67,7 +81,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
       memberBusyId: null as string | null,
       /** 添加成员提交在途。 */
       memberSubmitting: false,
-      /** 非成员候选（GET member-candidates；规格 2026-09-09 成员搜索）——搜索下拉数据源。 */
+      /** 成员和非成员远搜结果，独立于清单当前页。 */
       candidates: [] as AdminUserCandidate[],
       /** 候选搜索在途。 */
       candidatesLoading: false,
@@ -83,6 +97,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
       aclProjectId: null as string | null,
       /** 当前项目 ACL 行。 */
       aclEntries: [] as AdminAclEntry[],
+      overridePage:null as (z.infer<typeof OverridePage>&{search:string;offset:number})|null,
       /** ACL 清单拉取在途。 */
       aclLoading: false,
       /** ACL 面失败文案（ACL 页顶部 alert 呈现）。 */
@@ -98,16 +113,36 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
       aclDrafts: {} as Record<string,AdminAclRole>,
     }),
     actions: {
+      async canCreate():Promise<boolean>{
+        try{return await client.request({method:'GET',path:'/workspace-creation',schema:z.boolean()})===true}
+        catch(e){return e instanceof AdminApiError && e.status===404}
+      },
       async changeCapabilities(scope:AccessScope,userId:string,capabilities:Record<string,CapabilityMode>):Promise<boolean>{
         const generation=accessGeneration,activation=scope.projectId?aclActivation:memberActivation;
         const current=()=>scope.projectId?aclCurrent(scope.workspaceId,scope.projectId,generation,activation):memberCurrent(scope.workspaceId,generation,activation);
-        try{const subject=await this.readAccessMember(scope,userId);if(!current())return false;const value=await collaboration.putMember(scope,userId,{expectedRevision:subject.revision,capabilities});if(!current())return false;this.accessMembers[`${scope.workspaceId}/${scope.projectId??''}/${userId}`]=value;return true;}
+        try{const subject=await this.readAccessMember(scope,userId);if(!current())return false;const value=await collaboration.putMember(scope,userId,{expectedRevision:subject.revision,capabilities});if(!current())return false;this.accessMembers[`${scope.workspaceId}/${scope.projectId??''}/${userId}`]=value;
+          const override=scope.projectId && this.overridePage?.items.find(row=>row.userId===userId);
+          if(override)override.revision=value.revision;
+          const person=!scope.projectId && this.teamPage?.items.find(row=>row.userId===userId);
+          if(person)person.revision=value.revision;
+          if(!scope.projectId&&this.teamPage?.ownerId===userId)this.teamPage.ownerRevision=value.revision;
+          return true;}
         catch(e){if(current()){if(scope.projectId)this.aclError=errorMessage(e);else this.membersError=errorMessage(e);}return false;}
       },
       async refreshAccessMember(scope:AccessScope,userId:string):Promise<void>{
         const generation=accessGeneration,activation=scope.projectId?aclActivation:memberActivation;
         const current=()=>scope.projectId?aclCurrent(scope.workspaceId,scope.projectId,generation,activation):memberCurrent(scope.workspaceId,generation,activation);
-        try{await this.readAccessMember(scope,userId,true);}catch(e){if(current()){if(scope.projectId)this.aclError=errorMessage(e);else this.membersError=errorMessage(e);}}
+        try{
+          const item=await this.readAccessMember(scope,userId,true);
+          if(!current())return;
+          if(scope.projectId){
+            const shown=this.overridePage?.items.find(row=>row.userId===userId);
+            if(shown&&shown.revision!==item.revision)await this.loadAcl(scope.workspaceId,scope.projectId);
+          }else{
+            const shown=this.teamPage?.items.find(row=>row.userId===userId);
+            if(shown&&shown.revision!==item.revision)await this.refreshMembersAndCurrent(scope.workspaceId);
+          }
+        }catch(e){if(current()){if(scope.projectId)this.aclError=errorMessage(e);else this.membersError=errorMessage(e);}}
       },
       async confirmAccess(workspaceId:string,projectId:string,userId:string,action:'confirm-inheritance'|'confirm-override',role?:AdminAclRole):Promise<boolean>{
         const generation=accessGeneration,activation=aclActivation;
@@ -115,7 +150,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
         if(!current()||this.aclBusyUserId!==null)return false;
         this.aclBusyUserId=userId;this.aclError=null;
         try{
-          const subject=await this.readAccessMember({workspaceId,projectId},userId);
+          const subject=this.overridePage?.items.find(entry=>entry.userId===userId)??await this.readAccessMember({workspaceId,projectId},userId);
           if(!current())return false;
           const value=await collaboration.putMember({workspaceId,projectId},userId,{expectedRevision:subject.revision,action,...(role===undefined?{}:{role})});
           if(!current())return false;this.accessMembers[`${workspaceId}/${projectId}/${userId}`]=value;
@@ -227,20 +262,59 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
        * 供视图弹回列表；原因入 membersError（成员面唯一错误通道——不外溢工作区列表页通道，
        * 避免与列表刷新清空 error 的时序耦合）。
        */
-      async loadMembers(workspaceId: string): Promise<{ ok: boolean; forbidden: boolean }> {
+      async previewTeam(workspaceId:string,template:string,people:{id:string;revision:number}[]){
+        const generation=accessGeneration,activation=memberActivation;
+        this.membersError=null;
+        try{
+          const response=await client.request({method:"POST",path:"/workspaces/"+encodeURIComponent(workspaceId)+"/team-preview",body:{template,people},schema:TeamPreview});
+          return memberCurrent(workspaceId,generation,activation)?TeamPreview.parse(response):null;
+        }catch(e){
+          if(memberCurrent(workspaceId,generation,activation))this.membersError=errorMessage(e);
+          return null;
+        }
+      },
+      async assignTeam(workspaceId:string,template:string,people:{id:string;revision:number}[]){
+        if(this.memberSubmitting||memberScope!==workspaceId)return false;
+        const generation=accessGeneration,activation=memberActivation;
+        this.memberSubmitting=true;
+        try{
+          await client.request({method:"POST",path:"/workspaces/"+encodeURIComponent(workspaceId)+"/team-batch",body:{template,people}});
+          if(!memberCurrent(workspaceId,generation,activation))return false;
+          for(const row of people)delete this.accessMembers[workspaceId+'//'+row.id];
+          await this.refreshMembersAndCurrent(workspaceId);
+          return true;
+        }catch(e){
+          if(memberCurrent(workspaceId,generation,activation))this.membersError=errorMessage(e);
+          return false;
+        }finally{if(memberCurrent(workspaceId,generation,activation))this.memberSubmitting=false}
+      },
+      async loadMembers(workspaceId: string, page?:{offset:number;search:string;project?:string}): Promise<{ ok: boolean; forbidden: boolean }> {
         if(memberScope!==null&&memberScope!==workspaceId)memberActivation++;
         const activation=memberActivation;
         const generation = accessGeneration, sequence=++memberSequence;
-        if(memberScope!==workspaceId){this.members=[];this.memberBusyId=null;this.memberSubmitting=false;this.clearCandidates();}
+        if(memberScope!==workspaceId){this.teamPage=null;this.members=[];this.memberBusyId=null;this.memberSubmitting=false;this.clearCandidates();}
         memberScope=workspaceId;
         const current=()=>memberCurrent(workspaceId,generation,activation)&&sequence===memberSequence;
         this.membersLoading = true;
         this.membersError = null;
         try {
+          if(page){
+            try{
+              const result=TeamPage.parse(await client.request({method:"GET",path:"/workspaces/"+encodeURIComponent(workspaceId)+"/team",
+                query:{offset:String(page.offset),search:page.search,...(page.project?{project:page.project}:{})},schema:TeamPage}));
+              if(!current())return {ok:false,forbidden:false};
+              this.members=result.items;
+              this.teamPage={...result,...page};
+              return {ok:true,forbidden:false};
+            }catch(e){
+              if(!(e instanceof AdminApiError && e.status===404))throw e;
+            }
+          }
           const entries=await client.listMembers(workspaceId);
           if (!current()) return { ok: false, forbidden: false };
           await Promise.all(entries.map(entry=>this.readAccessMember({workspaceId},entry.userId,true)));
           if (!current()) return { ok: false, forbidden: false };
+          this.teamPage=null;
           this.members = entries;
           return { ok: true, forbidden: false };
         } catch (e) {
@@ -257,7 +331,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
       async refreshMembersAndCurrent(workspaceId: string): Promise<void> {
         const generation = accessGeneration,activation=memberActivation;
         if(!memberCurrent(workspaceId,generation,activation))return;
-        await this.loadMembers(workspaceId);
+        await this.loadMembers(workspaceId,this.teamPage?{offset:this.teamPage.offset,search:this.teamPage.search,project:this.teamPage.project}:undefined);
         if (!memberCurrent(workspaceId,generation,activation)) return;
         if (this.current?.id === workspaceId) await this.select(workspaceId);
       },
@@ -271,9 +345,9 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
         this.membersError = null;
         this.memberDrafts[`${workspaceId}//${userId}`]=role;
         try {
-          const subject=await this.readAccessMember({workspaceId},userId);
+          const subject=this.teamPage?.items.find(row=>row.userId===userId)??await this.readAccessMember({workspaceId},userId);
           if (!memberCurrent(workspaceId,generation,activation)) return false;
-          const actor=role==='OWNER'?await this.readAccessMember({workspaceId},this.members.find(m=>m.role==='OWNER')!.userId):undefined;
+          const actor=role==='OWNER'?(this.teamPage?{revision:this.teamPage.ownerRevision}:await this.readAccessMember({workspaceId},this.members.find(m=>m.role==='OWNER')!.userId)):undefined;
           if (!memberCurrent(workspaceId,generation,activation)) return false;
           await client.setMemberRole(workspaceId, userId, role,subject.revision,actor?.revision);
           if (!memberCurrent(workspaceId,generation,activation)) return false;
@@ -312,7 +386,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
         }
       },
 
-      /** 候选搜索（规格 2026-09-09）：空关键字不发请求直接清空；limit 固定 10（服务端上限 50）。 */
+      /** member-candidates 只返回非成员。目录分页或有筛选时还要搜索成员，不改变当前清单。 */
       async searchCandidates(workspaceId: string, q: string): Promise<void> {
         const keyword = q.trim();
         const generation=accessGeneration;
@@ -325,9 +399,25 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
         }
         this.candidatesLoading = true;
         try {
-          const rows = await client.searchUserCandidates(workspaceId, keyword, 10);
+          const page = this.teamPage;
+          const needDirectory = memberScope === workspaceId &&
+            (page ? page.total > page.items.length || !!page.search.trim() : this.membersLoading);
+          const [outsiders, directory] = await Promise.all([
+            client.searchUserCandidates(workspaceId, keyword, 10),
+            needDirectory ? client.request({
+              method: "GET", path: "/workspaces/" + encodeURIComponent(workspaceId) + "/team",
+              query: { search: keyword, offset: "0" }, schema: TeamPage,
+            }).then(result => TeamPage.parse(result).items).catch(error => {
+              // 兼容旧服务端首次清单仍在转入 /members 的情形。
+              if (!page && error instanceof AdminApiError && error.status === 404) return [];
+              throw error;
+            }) : [],
+          ]);
           if (generation===accessGeneration && seq === candidateSeq) {
-            this.candidates = rows;
+            this.candidates = [
+              ...directory.filter(row => !row.disabled).map(({userId, username, displayName}) => ({id: userId, username, displayName})),
+              ...outsiders,
+            ];
             this.candidatesError = null;
           }
         } catch (e) {
@@ -356,7 +446,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
         this.memberBusyId = userId;
         this.membersError = null;
         try {
-          const subject=await this.readAccessMember({workspaceId},userId);
+          const subject=this.teamPage?.items.find(row=>row.userId===userId)??await this.readAccessMember({workspaceId},userId);
           if (!memberCurrent(workspaceId,generation,activation)) return false;
           await client.removeMember(workspaceId, userId,subject.revision);
           if (!memberCurrent(workspaceId,generation,activation)) return false;
@@ -396,18 +486,31 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
        * 拉取项目 ACL 行（任务 5，裁定 A）。竞态防护：项目切换乱序完成时以最新请求为准
        * （select 同款序号口径，任务 4 审查备案 4）。
        */
-      async loadAcl(workspaceId: string, projectId: string): Promise<void> {
+      async loadAcl(workspaceId: string, projectId: string, page?:{search:string;offset:number}): Promise<void> {
         if(aclScope!==null&&aclScope!==`${workspaceId}/${projectId}`)aclActivation++;
         const generation = accessGeneration,activation=aclActivation;
-        if(aclScope!==`${workspaceId}/${projectId}`){this.aclEntries=[];this.aclBusyUserId=null;this.aclSubmitting=false;}
+        if(aclScope!==`${workspaceId}/${projectId}`){this.aclEntries=[];this.overridePage=null;this.aclBusyUserId=null;this.aclSubmitting=false;}
         aclScope=`${workspaceId}/${projectId}`;
         const seq = ++aclSeq;
         this.aclLoading = true;
         try {
+          const query=page??{search:this.overridePage?.search??'',offset:this.overridePage?.offset??0};
+          if(page||this.overridePage)try {
+            const result=OverridePage.parse(await client.request({method:"GET",path:"/workspaces/"+encodeURIComponent(workspaceId)+"/project-team",
+              schema:OverridePage,query:{project:projectId,search:query.search,offset:String(query.offset)}}));
+            if(generation!==accessGeneration||seq!==aclSeq)return;
+            this.overridePage={...result,...query};
+            this.aclEntries=result.items;
+            this.aclProjectId=projectId;
+            return;
+          }catch(e){
+            if(!(e instanceof AdminApiError&&e.status===404))throw e;
+          }
           const entries = await client.listAcl(workspaceId, projectId);
           if (generation !== accessGeneration || seq !== aclSeq) return;
           await Promise.all(entries.map(entry=>this.readAccessMember({workspaceId,projectId},entry.userId)));
           if (generation !== accessGeneration || seq !== aclSeq) return;
+          this.overridePage=null;
           this.aclEntries = entries;
           this.aclProjectId = projectId;
         } catch (e) {
@@ -441,7 +544,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
         this.aclError = null;
         this.aclDrafts[`${workspaceId}/${projectId}/${input.userId}`]=input.role;
         try {
-          const subject=await this.readAccessMember({workspaceId,projectId},input.userId);
+          const subject=this.overridePage?.items.find(entry=>entry.userId===input.userId)??await this.readAccessMember({workspaceId,projectId},input.userId);
           if (!aclCurrent(workspaceId,projectId,generation,activation)) return false;
           await client.setAclEntry(workspaceId, projectId, {...input,expectedRevision:subject.revision});
           if (!aclCurrent(workspaceId,projectId,generation,activation)) return false;
@@ -493,7 +596,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
         this.aclBusyUserId = userId;
         this.aclError = null;
         try {
-          const subject=await this.readAccessMember({workspaceId,projectId},userId);
+          const subject=this.overridePage?.items.find(entry=>entry.userId===userId)??await this.readAccessMember({workspaceId,projectId},userId);
           if (!aclCurrent(workspaceId,projectId,generation,activation)) return false;
           await client.deleteAclEntry(workspaceId, projectId, userId,subject.revision);
           if (!aclCurrent(workspaceId,projectId,generation,activation)) return false;

@@ -33,6 +33,106 @@ async function sharingHarness(override?:(call:Call)=>Response|undefined|Promise<
   return h;
 }
 describe('publication and grant management',()=>{
+  it('M11-2 clears the authorized audit page and member choices on a later access refusal',async()=>{
+    let denied=false;
+    const {wrapper,calls}=await sharingHarness(call=>{
+      if(call.path.endsWith('/members'))return Response.json([{userId:'7',username:'lin',displayName:'林青',role:'ADMIN'}]);
+      if(call.path.includes('/audit?')&&denied)return Response.json({code:'forbidden',message:'access refused'},{status:403});
+    });
+    await wrapper.get('[data-testid=audit-load]').trigger('click');await flushPromises();
+    expect(wrapper.get('[data-testid=audit-visible]').text()).toContain('林青');
+    denied=true;
+    await wrapper.get('[data-testid=audit-next]').trigger('click');await flushPromises();
+    expect(wrapper.find('[data-testid=audit-visible]').exists()).toBe(false);
+    expect(wrapper.get('#audit').text()).not.toContain('林青');
+    expect(wrapper.get('#audit [role=alert]').text()).toContain('审计');
+    expect(calls.filter(c=>c.path.endsWith('/members'))).toHaveLength(1);
+  });
+  it('M11-2 offers name search for a large directory and keeps the chosen actor when narrowing options',async()=>{
+    const directory=Array.from({length:30},(_,n)=>({userId:String(n+1),username:'user'+n,displayName:n===6?'林青':'成员'+n,role:'EDITOR'}));
+    const {wrapper}=await sharingHarness(c=>c.path.endsWith('/members')?Response.json(directory):undefined);
+    await wrapper.get('[data-testid=audit-load]').trigger('click');await flushPromises();
+    const search=wrapper.find('[data-testid=audit-member-search]');
+    expect(search.exists()).toBe(true);
+    await search.setValue('林青');
+    const select=wrapper.get('[data-testid=audit-actor]');
+    expect(select.text()).toContain('林青');expect(select.text()).not.toContain('user23');
+    await select.setValue('7');
+    await search.setValue('user23');
+    expect(select.text()).toContain('user23');
+    expect((select.element as HTMLSelectElement).value).toBe('7');
+    expect(wrapper.get('[data-testid=audit-object]').text()).not.toContain('user6');
+  });
+  it('M05-1 previews explicit collaboration changes with timing and units, clears them on cancel or scope change',async()=>{
+    const {wrapper,calls}=await harness();
+    await wrapper.get('[data-testid=collaboration-input-defaultShareDurationMs]').setValue('150000');
+    const diff=wrapper.find('[data-testid=collaboration-changes]');
+    expect(diff.exists()).toBe(true);
+    expect(diff.text()).toContain('120000 毫秒');
+    expect(diff.text()).toContain('150000 毫秒');
+    expect(diff.text()).toContain('创建时固定期限');
+    expect(diff.text()).toContain('项目 2');
+    await diff.get('button').trigger('click');
+    expect(wrapper.find('[data-testid=collaboration-changes]').exists()).toBe(false);
+    await wrapper.get('[data-testid="capability-input-history.publish"]').setValue('allow');
+    expect(wrapper.get('[data-testid=access-changes]').text()).toContain('拒绝 → 允许');
+    await wrapper.setProps({scope:{workspaceId:'1',projectId:'3'}});await flushPromises();
+    expect(wrapper.find('[data-testid=access-changes]').exists()).toBe(false);
+    expect(calls.every(c=>c.method==='GET')).toBe(true);
+  });
+  it('M12-4 keeps sync controls on their own governance page and links there without hiding other defaults',async()=>{
+    const client=createAdminClient({token:'member',fetch:async url=>Response.json(String(url).endsWith('/access-policy')?
+      {revision:8,defaults:{},capabilities:[...capabilities,...['sync.check','sync.manage','sync.apply'].map(code=>({...capabilities[0],code}))]}:policy)});
+    const wrapper=mount(CollaborationView,{props:{api:createCollaborationApi(client),scope:{workspaceId:'1',projectId:'2'}},global:{plugins:[createAdminI18n().i18n]}});
+    await flushPromises();
+    expect(wrapper.findAll('[data-testid^="capability-input-sync."]')).toHaveLength(0);
+    expect(wrapper.find('[data-testid="capability-input-history.publish"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="sync-defaults-link"]').attributes('href')).toContain('/workspaces/1/projects/2/sync-access');
+  });
+  it.each(['zh-CN','en'])('M11-2 selects visible actors and exact objects and narrows the current audit page in %s',async language=>{
+    const {wrapper,calls}=await sharingHarness(c=>c.path.endsWith('/members')?Response.json([
+      {userId:'7',username:'lin',displayName:'林青',role:'ADMIN'},
+      {userId:'8',username:'yao',displayName:'姚',role:'EDITOR'}
+    ]):undefined,language);
+    await wrapper.get('[data-testid=audit-load]').trigger('click');await flushPromises();
+    const auditView=wrapper.get('#audit');
+    expect(auditView.text()).not.toContain('KIND');
+    expect(auditView.get('select[data-testid=audit-actor]').text()).toContain('林青');
+    expect(auditView.get('select[data-testid=audit-object]').text()).toContain('姚');
+    expect(auditView.get('[data-testid=audit-event]').text()).toContain(language==='en'?'Grant revoked':'授权已撤销');
+    await auditView.get('[data-testid=audit-event]').setValue('grant-revoked');
+    const page=auditView.get('[data-testid=audit-visible]');
+    expect(page.findAll('tbody tr')).toHaveLength(1);
+    expect(page.text()).toContain('林青');
+    expect(page.text()).not.toContain('PROJECT:');
+    expect(page.get('time').attributes('datetime')).toBe(audit.collaboration[0]!.time);
+    expect(page.get('time').text()).toMatch(/123.*UTC/);
+    expect(page.find('[data-testid=audit-next]').exists()).toBe(true);
+    await auditView.get('[data-testid=audit-object]').setValue('MEMBER:8');
+    await auditView.get('[data-testid=audit-actor]').setValue('7');
+    await auditView.get('[data-testid=audit-load]').trigger('click');await flushPromises();
+    const query=new URL(calls.filter(c=>c.path.includes('/audit?')).at(-1)!.path,'http://admin.test').searchParams;
+    expect(query.get('object')).toBe('MEMBER:8');expect(query.get('actor')).toBe('7');
+    expect(query.has('event')).toBe(false);
+    await wrapper.setProps({scope:{workspaceId:'1',projectId:'9'}});await flushPromises();
+    expect(wrapper.get('#audit').text()).not.toContain('林青');
+    expect(wrapper.find('[data-testid=audit-visible]').exists()).toBe(false);
+  });
+  it('M11-2 uses observed actors alone for delegated audit and rejects incomplete or reversed local ranges before sending',async()=>{
+    const {wrapper,calls}=await sharingHarness(c=>c.path.endsWith('/access')?Response.json({...currentAccess,workspaceRole:'VIEWER',effectiveRole:'VIEWER',capabilities:['audit.read']}):undefined);
+    const from=wrapper.get('[data-testid=audit-from]');
+    expect(from.attributes('type')).toBe('datetime-local');
+    await from.setValue('2026-11-03T12:00');
+    await wrapper.get('[data-testid=audit-load]').trigger('click');await flushPromises();
+    expect(wrapper.get('#audit [role=alert]').text()).toContain('结束');
+    await wrapper.get('[data-testid=audit-to]').setValue('2026-11-01T12:00');
+    await wrapper.get('[data-testid=audit-load]').trigger('click');await flushPromises();
+    expect(calls.some(c=>c.path.includes('/audit?'))).toBe(false);
+    await wrapper.get('[data-testid=audit-to]').setValue('2026-11-04T12:00');
+    await wrapper.get('[data-testid=audit-load]').trigger('click');await flushPromises();
+    expect(calls.some(c=>c.path.endsWith('/members'))).toBe(false);
+    expect(wrapper.get('[data-testid=audit-actor] option[value="7"]').text()).toContain('7');
+  });
   it('I3 a discarded reconciliation reply keeps the original intent available on return',async()=>{
     let release!:(response:Response)=>void;const gate=new Promise<Response>(resolve=>{release=resolve;});
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/publications?')?Response.json({items:[{...publication,enabled:true},{...publication,id:'43',version:3,enabled:true}],nextCursor:null}):call.path.includes('/publications/43/grants?')?Response.json({...grants,items:[]}):call.path.includes('/grant-operations/')?gate:call.method==='POST'?Promise.reject(new TypeError('lost original reply')):undefined);
@@ -212,15 +312,18 @@ describe('publication and grant management',()=>{
     const empty=kind==='audit'?{...audit,access:[],execution:[],collaboration:[],scannedCount:5,nextCursor:'continue'}:{...logs,items:[],scannedCount:5,nextCursor:'continue'};
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes(kind==='audit'?'/audit':'/mock-logs')?Response.json(empty):undefined);
     const actor=kind==='audit'?'7':'a'.repeat(22),object=kind==='audit'?'PROJECT:2':'rule-1';
-    await wrapper.get(`[data-testid=${kind}-object]`).setValue(object);await wrapper.get(`[data-testid=${kind}-actor]`).setValue(actor);
-    await wrapper.get(`[data-testid=${kind}-from]`).setValue('2026-11-03T00:00:00.000Z');await wrapper.get(`[data-testid=${kind}-to]`).setValue('2026-11-04T00:00:00.000Z');await wrapper.get(`[data-testid=${kind}-limit]`).setValue('5');
+    await wrapper.get(`[data-testid=${kind}-object]`).setValue(object);
+    if(kind==='audit')await wrapper.get('[data-testid=audit-actor]').setValue('other');
+    await wrapper.get(kind==='audit'?'[data-testid=audit-other-actor]':'[data-testid=logs-actor]').setValue(actor);
+    const from='2026-11-03T00:00',to='2026-11-04T00:00';
+    await wrapper.get(`[data-testid=${kind}-from]`).setValue(from);await wrapper.get(`[data-testid=${kind}-to]`).setValue(to);await wrapper.get(`[data-testid=${kind}-limit]`).setValue('5');
     await wrapper.get(`[data-testid=${kind==='audit'?'audit-load':'mock-logs-load'}]`).trigger('click');await flushPromises();
     expect(wrapper.find(`[data-testid=${kind}-next]`).exists()).toBe(true);
-    const before=calls.length;await wrapper.get(`[data-testid=${kind}-actor]`).setValue('changed-draft');
+    const before=calls.length;await wrapper.get(`[data-testid=${kind}-actor]`).setValue('');
     await wrapper.get(`[data-testid=${kind}-next]`).trigger('click');await flushPromises();
     const next=calls.slice(before).at(-1);expect.soft(next?.method).toBe('GET');
     const url=new URL(next?.path??'http://missing','http://admin.test');
-    expect.soft(url.searchParams.get('cursor')).toBe('continue');expect.soft(url.searchParams.get('actor')).toBe(actor);expect.soft(url.searchParams.get('object')).toBe(object);expect.soft(url.searchParams.get('limit')).toBe('5');expect(url.searchParams.get('time')).toBe('2026-11-03T00:00:00.000Z/2026-11-04T00:00:00.000Z');
+    expect.soft(url.searchParams.get('cursor')).toBe('continue');expect.soft(url.searchParams.get('actor')).toBe(actor);expect.soft(url.searchParams.get('object')).toBe(object);expect.soft(url.searchParams.get('limit')).toBe('5');expect(url.searchParams.get('time')).toBe(new Date(from).toISOString()+'/'+new Date(to).toISOString());
   });
   it('Mock state and three audit provenances are readable with nullable facts and observation limits in English',async()=>{
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/publications?')?Response.json({items:[publication],nextCursor:null}):undefined,'en');

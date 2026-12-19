@@ -41,7 +41,8 @@ public class AdminController {
 
     @GetMapping
     public List<AdminUserView> list(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller) {
-        return admin.list(caller).stream().map(u->AdminUserView.of(u,admin.accountRevision(u.id()))).toList();
+        return admin.list(caller).stream().map(u->new AdminUserView(String.valueOf(u.id()),u.username(),
+                u.displayName(),u.role().name(),u.disabled(),u.createdAt().toString(),u.revision())).toList();
     }
 
     @PostMapping

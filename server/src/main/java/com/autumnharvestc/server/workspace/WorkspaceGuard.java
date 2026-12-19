@@ -22,6 +22,17 @@ public class WorkspaceGuard {
     public record Access(WorkspaceRecord workspace, Role role) {
     }
 
+    @org.springframework.beans.factory.annotation.Value("${apicc.governance.confidential-workspaces:}")
+    private java.util.Set<String> confidentialWorkspaces=java.util.Set.of();
+
+    public boolean confidential(long ws){
+        return confidentialWorkspaces.contains("*")||confidentialWorkspaces.contains(Long.toString(ws));
+    }
+
+    public boolean discoverable(long ws,UserAccount caller,long project){
+        return !confidential(ws) || permissions.effectiveRole(ws,caller.id(),project).isPresent();
+    }
+
     private final WorkspaceRepo workspaces;
     private final PermissionService permissions;
 

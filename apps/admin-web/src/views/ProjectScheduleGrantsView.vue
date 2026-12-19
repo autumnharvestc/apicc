@@ -11,16 +11,20 @@ import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ExclamationCircleOutlined, LoadingOutlined, ReloadOutlined, SaveOutlined, SearchOutlined, TeamOutlined } from '@ant-design/icons-vue';
 import type { SchedulingStore } from '../stores/scheduling.js';
+import PolicyChanges from '../components/PolicyChanges.vue';
 import { useAdminFormNavigation } from '../composables/adminFormNavigation.js';
 const props = defineProps<{ scheduling: SchedulingStore; workspaceId: string; projectId: string }>();
-const { t } = useI18n();
+const { t,te } = useI18n();
 const dirty = () => JSON.stringify([...props.scheduling.grantDraft].sort()) !== JSON.stringify([...(props.scheduling.grants?.userIds ?? [])].sort());
 const { blocked } = useAdminFormNavigation({ dirty, busy: () => props.scheduling.busy, uncertain: () => ['network_error', 'protocol_error'].includes(props.scheduling.error), message: key => t(key) });
-watch(() => [props.workspaceId, props.projectId], () => void props.scheduling.loadGrantOptions(props.workspaceId, props.projectId), { immediate: true });
 onBeforeUnmount(() => props.scheduling.reset());
 
 /** 成员筛选（纯展示）：只过滤已加载目录行，不影响草稿与保存。 */
 const filter = ref('');
+watch(() => [props.workspaceId, props.projectId], () => {
+  filter.value='';
+  void props.scheduling.loadGrantOptions(props.workspaceId, props.projectId);
+}, { immediate: true,flush:'sync' });
 const visibleRows = computed(() => {
   const items = props.scheduling.grantOptions?.items ?? [];
   const query = filter.value.trim().toLowerCase();
@@ -30,6 +34,22 @@ const visibleRows = computed(() => {
 /** 统计（纯展示）：可显式授予人数与当前草稿选中的授权数。 */
 const eligibleCount = computed(() => (props.scheduling.grantOptions?.items ?? []).filter(row => row.eligible).length);
 const selectedCount = computed(() => props.scheduling.grantDraft.length);
+const changes=computed(()=>{
+  const {grants,grantDraft,grantOptions}=props.scheduling;
+  const names=(ids:string[])=>ids.map(id=>{
+    const member=grantOptions?.items.find(item=>item.userId===id);
+    return member?member.displayName+' · '+member.username+' #'+id:'#'+id;
+  }).join(', ');
+  return [
+    {field:t('scope.grantAdd'),after:names(grantDraft.filter(id=>!grants?.userIds.includes(id)))},
+    {field:t('scope.grantRemove'),after:names(grants?.userIds.filter(id=>!grantDraft.includes(id))??[])}
+  ].filter(item=>item.after);
+});
+function reason(code:string|null|undefined,role:string|null){
+  if(code==='editor-required'&&(role==='OWNER'||role==='ADMIN'))return t('scheduling.implicitAdmin');
+  const key='scheduling.grantReasons.'+(code||'qualified');
+  return te(key)?t(key):t('collaboration.unknown')+' ('+code+')';
+}
 function roleClass(role: string | null) { return role === 'OWNER' || role === 'ADMIN' ? 'pill-info' : role === 'EDITOR' ? 'pill-accent' : ''; }
 </script>
 
@@ -55,8 +75,7 @@ function roleClass(role: string | null) { return role === 'OWNER' || role === 'A
       </span>
     </div>
 
-    <div v-if="dirty() || scheduling.conflict || scheduling.error === 'schedule-grant-ineligible'" class="recovery">
-      <button v-if="dirty()" type="button" :disabled="scheduling.busy" @click="scheduling.grantDraft = [...(scheduling.grants?.userIds ?? [])]">{{ t('common.cancel') }}</button>
+    <div v-if="scheduling.conflict || scheduling.error === 'schedule-grant-ineligible'" class="recovery">
       <button v-if="scheduling.conflict || scheduling.error === 'schedule-grant-ineligible'" type="button" data-testid="grant-reload" :title="t('scheduling.draftRetained')" @click="scheduling.loadGrantOptions(workspaceId, projectId, true)">
         <ReloadOutlined /> {{ t('scheduling.reload') }}
       </button>
@@ -101,8 +120,7 @@ function roleClass(role: string | null) { return role === 'OWNER' || role === 'A
               <td><span class="pill" :class="roleClass(row.effectiveRole)">{{ t(`scheduling.roles.${row.effectiveRole ?? 'none'}`) }}</span></td>
               <td><span class="pill" :class="row.eligible ? 'pill-pass' : 'pill-fail'">{{ t(row.eligible ? 'scheduling.eligible' : 'scheduling.ineligible') }}</span></td>
               <td class="reason">
-                {{ row.reasonCode === 'editor-required' && (row.effectiveRole === 'OWNER' || row.effectiveRole === 'ADMIN') ? t('scheduling.implicitAdmin') : row.reasonCode ? t(`scheduling.grantReasons.${row.reasonCode}`) : t('scheduling.grantReasons.qualified') }}
-                <small v-if="row.reasonCode">{{ row.reasonCode }}</small>
+                {{reason(row.reasonCode,row.effectiveRole)}}
               </td>
               <td class="grant-col">
                 <input
@@ -136,6 +154,8 @@ function roleClass(role: string | null) { return role === 'OWNER' || role === 'A
       </div>
     </div>
 
+    <PolicyChanges v-if="scheduling.grants && scheduling.grantOptions" :scope="{workspaceId,projectId}" :changes="changes" kind="grant" :busy="scheduling.busy"
+      @cancel="scheduling.grantDraft=[...(scheduling.grants?.userIds??[])]"/>
     <div v-if="scheduling.grants && scheduling.grantOptions" class="action-bar">
       <button
         type="button"

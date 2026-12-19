@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import {ref,computed,watch,onBeforeUnmount} from 'vue';
+import {ref,computed,watch,onBeforeUnmount,inject} from 'vue';
+import {routeLocationKey,routerKey} from 'vue-router';
+import {accessPath} from '../api/collaboration.js';
+import {usePolicyTarget} from '../composables/policyTarget.js';
+import AccessGuard from '../components/AccessGuard.vue';
+import PolicyLink from '../components/PolicyLink.vue';
+import { projectAccess, projectRights } from '../composables/projectRights.js';
 import {useI18n} from 'vue-i18n';
 import type {SyncSource,SyncCheckLookup} from '@apicc/execution/contract';
 import type {AdminClient} from '../api/client.js';
@@ -10,12 +16,31 @@ import CollaborationAccessTable from '../components/CollaborationAccessTable.vue
 const props=defineProps<{client:AdminClient;workspaceId:string;projectId?:string}>();
 const {t,te}=useI18n();const sync=createSynchronizationApi(props.client),api=createCollaborationApi(props.client);
 const finiteCodes=['sync.manage','sync.check','sync.apply'] as const;
+const context = inject(projectAccess, null);
+const rights = computed(() => projectRights(access.value));
 const access=ref<Awaited<ReturnType<typeof api.access>>|null>(null),policy=ref<AccessPolicy|null>(null),directory=ref<ManagementProject[]>([]);
 const sources=ref<SyncSource[]>([]),materials=ref<Awaited<ReturnType<typeof sync.materials>>>([]),checks=ref<Record<string,SyncCheckLookup>>({});
 const audit=ref<Awaited<ReturnType<typeof api.audit>>|null>(null),draft=ref<Record<string,CapabilityMode>>({});
 const errors=ref<Record<string,string>>({}),busy=ref(false),conflict=ref(false),uncertain=ref(false);let generation=0,auditGeneration=0;
 const policyLoading=ref(false),policyNeedsReload=ref(false);let policyReadSequence=0;
 const scope=():AccessScope=>({workspaceId:props.workspaceId,...(props.projectId?{projectId:props.projectId}:{})});
+const target=usePolicyTarget(scope);
+const route=inject(routeLocationKey,null), router=inject(routerKey,null);
+const localSource=ref(''), sourcesReady=ref(false), checking=ref(new Set<string>());
+const requestedSource=computed(()=>route?(typeof route.query.sourceId==='string'?route.query.sourceId:''):localSource.value);
+const selectedSource=computed(()=>sources.value.find(source=>source.id===requestedSource.value));
+const attempt=computed(()=>selectedSource.value?checks.value[selectedSource.value.id]?.latestAttempt:null);
+const recovery=ref<HTMLElement>();
+watch([requestedSource,selectedSource,sourcesReady],()=>{
+  if(!requestedSource.value||!sourcesReady.value)return;
+  recovery.value?.focus({preventScroll:true});
+  recovery.value?.scrollIntoView?.({block:'nearest'});
+},{flush:'post'});
+function chooseSource(sourceId:string){
+  if(route&&router)void router.replace({path:route.path,query:{...route.query,sourceId:sourceId||undefined}});
+  else localSource.value=sourceId;
+}
+function discardChanges(){draft.value={};}
 const readable=computed(()=>access.value?.accountEnabled===true&&access.value.member&&access.value.effectiveRole!==null);
 const rows=computed(()=>policy.value?.capabilities.filter(row=>finiteCodes.some(code=>code===row.code))??[]);
 const auditRows=computed(()=>audit.value?.execution.filter(row=>row.action.startsWith('sync.'))??[]);
@@ -44,15 +69,49 @@ async function loadContent(g:number,s:AccessScope){
   const safe=async<T>(key:string,read:()=>Promise<T>,assign:(value:T)=>void|Promise<void>)=>{try{const value=await read();if(g===generation)await assign(value);}catch(e){if(g===generation)errors.value[key]=errorCode(e);}};
   await Promise.all([
     safe('materials',()=>sync.materials(s),value=>{materials.value=value;}),
-    safe('sources',()=>sync.sources(s),async(value:SyncSource[])=>{sources.value=value;await Promise.all(value.map(source=>safe(`check-${source.id}`,()=>sync.checks(s,source.id),value=>{checks.value[source.id]=value;})));}),
+    safe('sources',()=>sync.sources(s),async(value:SyncSource[])=>{
+      sources.value=value;sourcesReady.value=true;
+      await Promise.all(value.map(source=>readChecks(source.id)));
+    }),
     readAudit(),
   ]);
 }
+async function readChecks(id:string){
+  if(!readable.value||checking.value.has(id)||!sources.value.some(source=>source.id===id))return;
+  const g=generation,key='check-'+id;
+  checking.value.add(id);
+  try{
+    const result=await sync.checks(scope(),id);
+    if(g!==generation)return;
+    if(result.sourceId!==id||[result.current,result.latestAttempt,result.latestSuccess].some(row=>row&&row.sourceId!==id))throw Error('source mismatch');
+    checks.value[id]=result;
+    delete errors.value[key];
+  }catch(e){
+    if(g!==generation)return;
+    delete checks.value[id];
+    errors.value[key]=errorCode(e);
+  }finally{if(g===generation)checking.value.delete(id);}
+}
 async function load(){
-  const g=generation,s=scope();void loadPolicy();
-  void (async()=>{try{const value=await api.directory(s.workspaceId);if(g===generation)directory.value=value;}catch(e){if(g===generation)errors.value.directory=errorCode(e);}})();
+  checking.value.clear();sourcesReady.value=false;localSource.value='';
+  const g=generation,s=scope();
+  if (s.projectId) {
+    try {
+      const value=context?.value ?? await api.access(s);
+      if(g!==generation)return;
+      access.value=value;
+    } catch(e) {
+      if(g===generation)errors.value.content=errorCode(e);
+      return;
+    }
+  }
+  if(!s.projectId || rights.value.manage)void loadPolicy();
+  if(!s.projectId || rights.value.workspaceAdmin) {
+    void (async()=>{try{const value=await api.directory(s.workspaceId);if(g===generation)directory.value=value;}catch(e){if(g===generation)errors.value.directory=errorCode(e);}})();
+  }
   if(!s.projectId)return;
-  try{const value=await api.access(s);if(g!==generation)return;access.value=value;if(!readable.value){errors.value.content='contentUnreadable';return;}await loadContent(g,s);}catch(e){if(g===generation)errors.value.content=errorCode(e);}
+  if(!readable.value){errors.value.content='contentUnreadable';return;}
+  await loadContent(g,s);
 }
 watch(()=>[props.workspaceId,props.projectId],()=>{generation++;auditGeneration++;access.value=null;policy.value=null;directory.value=[];sources.value=[];materials.value=[];checks.value={};audit.value=null;draft.value={};errors.value={};busy.value=false;conflict.value=false;uncertain.value=false;policyLoading.value=false;policyNeedsReload.value=false;void load();},{immediate:true,flush:'sync'});
 onBeforeUnmount(()=>{generation++;auditGeneration++;});
@@ -60,6 +119,7 @@ onBeforeUnmount(()=>{generation++;auditGeneration++;});
 function checkStateClass(state:string){return state==='succeeded'?'pill-pass':state==='failed'||state==='lost'||state==='cancelled'?'pill-fail':state==='queued'||state==='running'||state==='waiting'||state==='cancelling'?'pill-warn':'';}
 </script>
 <template>
+  <AccessGuard :subject="target" :dirty="!!Object.keys(draft).length" :busy="busy||policyLoading" :save="savePolicy" :discard="discardChanges"/>
   <section class="admin-page sync-access" data-testid="project-sync-access-view">
     <header class="page-head">
       <div class="head-text">
@@ -76,14 +136,36 @@ function checkStateClass(state:string){return state==='succeeded'?'pill-pass':st
     <p v-for="(code,section) in errors" :key="section" class="alert" role="alert">{{t('syncStatus.sections.'+(String(section).startsWith('check-')?'checks':section))}}: {{errorLabel(code)}} ({{code}})</p>
 
     <nav class="section-nav">
-      <a v-if="readable" data-testid="sync-policy-link" :href="`${base}/projects/${encodeURIComponent(projectId!)}/sync-policy`">{{t('sync.policyTitle')}}</a>
+      <PolicyLink v-if="projectId ? readable && access?.capabilities.includes('sync.manage') : !!policy" data-testid="sync-policy-link" :to="accessPath(scope())+'/sync-policy'">{{t('sync.policyTitle')}}</PolicyLink>
       <template v-if="policy">
-        <a :href="`${base}/${projectId?'acl':'members'}`">{{t('syncStatus.memberAccess')}}</a>
+        <PolicyLink v-if="!projectId || rights.workspaceAdmin" :to="`${base}/${projectId?'acl?projectId='+encodeURIComponent(projectId):'members'}`">{{t('syncStatus.memberAccess')}}</PolicyLink>
         <span class="nav-role">{{t('syncStatus.currentRole')}}: {{access?.effectiveRole?t('scheduling.roles.'+access.effectiveRole):t('syncStatus.notApplicable')}}</span>
       </template>
     </nav>
 
-    <section v-if="directory.length" class="section">
+    <section v-if="readable && requestedSource && sourcesReady" ref="recovery" tabindex="-1" class="recovery" data-testid="sync-source-recovery">
+      <template v-if="selectedSource">
+        <h3 class="section-title">{{t('paths.desktop')}}</h3>
+        <p>{{target}} · {{t('syncStatus.sourceTypes.'+selectedSource.kind)}} · {{t('sync.version')}} {{selectedSource.revision}}</p>
+        <p>{{t('syncStatus.sourceIdentity')}} · <code>{{selectedSource.id}}</code></p>
+        <p v-if="errors['check-'+selectedSource.id]" role="alert">{{errorLabel(errors['check-'+selectedSource.id])}}</p>
+        <p v-else-if="attempt">
+          {{t('syncStatus.checkKinds.latestAttempt')}} · {{t('syncStatus.states.'+attempt.state)}} · {{time(attempt.createdAtMs)}}
+          <span v-if="attempt.reasonCode"> · {{reason(attempt.reasonCode)}}</span>
+          <span v-if="attempt.detailCode"> · {{reason(attempt.detailCode)}}</span>
+        </p>
+        <p v-else-if="!checking.has(selectedSource.id)">{{t('syncStatus.noCheck.latestAttempt')}}</p>
+        <ol>
+          <li>{{t('paths.locate')}}</li>
+          <li>{{t(access?.capabilities.includes('sync.check')?'paths.retry':'paths.noCheck')}}</li>
+          <li>{{t(access?.capabilities.includes('sync.apply')?'paths.apply':'paths.noApply')}}</li>
+        </ol>
+        <button type="button" data-testid="sync-refresh-source" :disabled="checking.has(selectedSource.id)" @click="readChecks(selectedSource.id)">{{t('paths.refreshSource')}}</button>
+      </template>
+      <p v-else role="status">{{t('paths.missingSource')}}</p>
+      <button type="button" data-testid="sync-leave-source" @click="chooseSource('')">{{t('paths.leaveSource')}}</button>
+    </section>
+    <section v-if="directory.length && !projectId" class="section">
       <h3 class="section-title">{{t('syncStatus.directory')}}</h3>
       <p class="hint">{{t('syncStatus.directoryHint')}}</p>
       <div class="table-scroll">
@@ -99,7 +181,7 @@ function checkStateClass(state:string){return state==='succeeded'?'pill-pass':st
             <tr v-for="project in directory" :key="project.id">
               <th scope="row" class="long-name" :title="project.name">{{project.name}}</th>
               <td><span class="pill" :class="project.contentReadable?'pill-pass':'pill-warn'">{{t(project.contentReadable?'syncStatus.readable':'syncStatus.unreadable')}}</span></td>
-              <td><a :href="`${base}/projects/${encodeURIComponent(project.id)}/sync-access`">{{t('sync.accessTitle')}}</a></td>
+              <td><PolicyLink :to="`${base}/projects/${encodeURIComponent(project.id)}/sync-access`">{{t('sync.accessTitle')}}</PolicyLink></td>
             </tr>
           </tbody>
         </table>
@@ -109,7 +191,7 @@ function checkStateClass(state:string){return state==='succeeded'?'pill-pass':st
     <section v-if="policy" class="section">
       <h3 class="section-title">{{t('syncStatus.defaults')}}</h3>
       <p class="hint">{{t('sync.version')}} {{policy.revision}} · {{t('syncStatus.defaultsHint')}}</p>
-      <CollaborationAccessTable :rows="rows" :saving="busy" :draft="draft" :defaults="policy.defaults" :disabled="busy||policyLoading||conflict||uncertain" @save="savePolicy" />
+      <CollaborationAccessTable :rows="rows" :scope="scope()" :saving="busy" :draft="draft" :defaults="policy.defaults" :disabled="busy||policyLoading||conflict||uncertain" @save="savePolicy" @cancel="discardChanges" />
       <p v-if="uncertain" class="notice" role="status">{{t('syncStatus.unknownAccess')}}</p>
     </section>
     <div v-if="conflict||uncertain||policyNeedsReload" class="action-bar">
@@ -157,6 +239,7 @@ function checkStateClass(state:string){return state==='succeeded'?'pill-pass':st
                 <th scope="col">{{t('syncStatus.sourceType')}}</th>
                 <th scope="col">{{t('sync.version')}}</th>
                 <th scope="col">{{t('syncStatus.references')}}</th>
+                <th scope="col">{{t('syncStatus.open')}}</th>
               </tr>
             </thead>
             <tbody>
@@ -168,6 +251,7 @@ function checkStateClass(state:string){return state==='succeeded'?'pill-pass':st
                   <ul v-if="references(source).length" class="ref-list"><li v-for="ref in references(source)" :key="ref">{{ref}}</li></ul>
                   <span v-else class="muted">{{t('syncStatus.noReferences')}}</span>
                 </td>
+                <td><button type="button" :data-testid="'sync-source-'+source.id" @click="chooseSource(source.id)">{{t('paths.viewSource')}}</button></td>
               </tr>
             </tbody>
           </table>
@@ -193,7 +277,7 @@ function checkStateClass(state:string){return state==='succeeded'?'pill-pass':st
             <tbody>
               <template v-for="source in sources" :key="source.id">
                 <tr v-for="kind in (['current','latestAttempt','latestSuccess'] as const)" :key="kind">
-                  <th scope="row"><code :title="source.id">{{source.id.slice(0,8)}}…</code></th>
+                  <th scope="row"><button type="button" :title="source.id" :aria-label="t('paths.viewSource')+' '+source.id" @click="chooseSource(source.id)">{{source.id.slice(0,8)}}…</button></th>
                   <td>{{t(`syncStatus.checkKinds.${kind}`)}}</td>
                   <template v-if="checks[source.id]?.[kind]">
                     <td><span class="pill" :class="checkStateClass(checks[source.id]![kind]!.state)">{{t(`syncStatus.states.${checks[source.id]![kind]!.state}`)}}</span></td>
@@ -248,6 +332,10 @@ function checkStateClass(state:string){return state==='succeeded'?'pill-pass':st
 
 <style scoped>
 .sync-access { min-width: 0; max-width: 100%; }
+.recovery{margin-top:16px;padding:16px;background:var(--accent-weak);border:1px solid var(--accent-border);border-radius:var(--radius-md);overflow-wrap:anywhere}
+.recovery ol{padding-inline-start:24px}
+.recovery code{user-select:all}
+.recovery button{margin:4px 8px 0 0;max-width:100%;height:auto;white-space:normal}
 .head-text { min-width: 0; }
 .project-name { margin: 4px 0 0; max-width: 100%; font-size: var(--font-size-md); font-weight: 600; overflow-wrap: anywhere; }
 .section-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 0 0 12px; border-bottom: 1px solid var(--divider); }

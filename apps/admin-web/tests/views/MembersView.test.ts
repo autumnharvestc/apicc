@@ -62,6 +62,45 @@ beforeAll(() => {
   });
 });
 
+it('cancelling a role change leaves the open capability draft visible and does not submit',async()=>{
+  const {wrapper,calls}=await mountMembers(memberHandler());
+
+  await wrapper.get('[data-testid=members-capabilities-u-2]').trigger('click');await flushPromises();
+  const input='[data-testid="capability-input-task.execute"]';
+  await wrapper.get(input).setValue('deny');
+  antdSelect(wrapper,'members-role-u-2').vm.$emit('change','ADMIN');await flushPromises();
+  const cancel=document.querySelector<HTMLButtonElement>('[data-testid="leave-cancel"]');
+  expect(cancel).toBeTruthy();
+  cancel!.click();await flushPromises();
+  expect(calls.filter(c=>c.method!=='GET')).toHaveLength(0);
+  expect((wrapper.get(input).element as HTMLSelectElement).value).toBe('deny');
+});
+
+it('loads bounded roles, previews independent project overrides, and resets confirmation when the template changes',async()=>{
+ const base=memberHandler();
+ const {wrapper,calls}=await mountMembers(req=>{
+   if(req.url.includes('/team?'))return json(200,{total:3,ownerId:'u-1',ownerRevision:3,
+     items:MEMBERS.map(row=>({...row,revision:3,managed:false,disabled:false,effectiveRole:req.url.includes('project=42')?null:row.role}))});
+   if(req.url.endsWith('/access-projects'))return json(200,[{id:'42',name:'Orders',contentReadable:true}]);
+   if(req.url.endsWith('/team-preview'))return json(200,[{id:'u-2',username:'bob',displayName:'Bob',role:'EDITOR',overrides:2,restrictions:['task.execute']}]);
+   if(req.url.endsWith('/team-batch'))return noContent();
+   return base(req);
+ });
+ expect(calls.filter(r=>r.url.includes('/access-members/'))).toHaveLength(0);
+ await wrapper.get('[data-testid=team-project]').setValue('42');await flushPromises();
+ expect(wrapper.get('[data-testid=members-table]').text()).toContain('已拒绝');
+ await wrapper.get('[data-testid=queue-u-2]').trigger('click');
+ await wrapper.get('[data-testid=preview-team]').trigger('click');await flushPromises();
+ expect(wrapper.get('[data-testid=assignment-review]').text()).toContain('保留 2 项独立项目配置');
+ await wrapper.get('[data-testid=team-preview] select').setValue('runner');
+ expect(wrapper.find('[data-testid=assign-team]').exists()).toBe(false);
+ expect(calls.filter(r=>r.url.endsWith('/team-batch'))).toHaveLength(0);
+ await wrapper.get('[data-testid=preview-team]').trigger('click');await flushPromises();
+ await wrapper.get('[data-testid=assign-team]').trigger('click');await flushPromises();
+ expect(calls.filter(r=>r.url.endsWith('/team-batch')).map(r=>r.body)).toEqual([{template:'runner',people:[{id:'u-2',revision:3}]}]);
+ expect(wrapper.find('[data-testid=team-preview]').exists()).toBe(false);
+});
+
 enableAutoUnmount(afterEach);
 
 function bodyFind(testid: string): DOMWrapper<Element> | null {

@@ -12,12 +12,13 @@ import { useAdminFormNavigation } from '../composables/adminFormNavigation.js';
 import { useI18n } from 'vue-i18n';
 import { ExclamationCircleOutlined, LoadingOutlined, ReloadOutlined, RollbackOutlined, SaveOutlined } from '@ant-design/icons-vue';
 import type { SchedulingStore } from '../stores/scheduling.js';
+import PolicyChanges from '../components/PolicyChanges.vue';
 const props = withDefaults(defineProps<{ scheduling: SchedulingStore; workspaceId?: string; projectId?: string; platform?: boolean }>(), { workspaceId: '', platform: false });
 const { t } = useI18n();
 const dirty = computed(() => props.platform ? !!props.scheduling.control && props.scheduling.controlModeDraft !== props.scheduling.control.mode : Object.values(props.scheduling.policyDraft).some(value => value.trim()) || props.scheduling.resetKeys.length > 0);
 const { blocked } = useAdminFormNavigation({ dirty: () => dirty.value, busy: () => props.scheduling.busy, uncertain: () => ['network_error', 'protocol_error'].includes(props.scheduling.error), message: key => t(key) });
 function discard() { if (props.scheduling.busy) return; if (props.platform && props.scheduling.control) props.scheduling.controlModeDraft = props.scheduling.control.mode; else { props.scheduling.policyDraft = {}; props.scheduling.resetKeys = []; } }
-watch(() => [props.workspaceId, props.projectId, props.platform], () => void (props.platform ? props.scheduling.loadControl() : props.scheduling.loadPolicy(props.workspaceId, props.projectId)), { immediate: true });
+watch(() => [props.workspaceId, props.projectId, props.platform], () => void (props.platform ? props.scheduling.loadControl() : props.scheduling.loadPolicy(props.workspaceId, props.projectId)), { immediate: true, flush:'sync' });
 onBeforeUnmount(() => props.scheduling.reset());
 const groups = [{ name: 'durations', keys: ['minIntervalMs', 'lateToleranceMs', 'catchupWindowMs', 'queueTimeoutMs', 'maxQueueTimeoutMs'] }, { name: 'counts', keys: ['maxSchedules', 'maxPendingDeliveries'] }, { name: 'retention', keys: ['historyRetentionDays', 'notificationRetentionDays'] }, { name: 'behavior', keys: ['misfire', 'overlap'] }] as const;
 type PolicyKey = (typeof groups)[number]['keys'][number];
@@ -29,13 +30,25 @@ function sourceClass(source: string) { return source === 'project' ? 'pill-accen
 /** 行状态（纯展示）：待恢复继承 / 有未保存草稿 → 行内动作常显 + 左侧强调条。 */
 function rowState(key: PolicyKey) { if (props.scheduling.resetKeys.includes(key)) return 'is-reset'; return props.scheduling.policyDraft[key]?.trim() ? 'is-dirty' : ''; }
 function edit(key: string, event: Event) { props.scheduling.policyDraft[key] = (event.target as HTMLInputElement).value; props.scheduling.resetKeys = props.scheduling.resetKeys.filter(item => item !== key); }
+const changes=computed(()=>{
+  const {policy,policyDraft,resetKeys}=props.scheduling;
+  if(!policy)return [];
+  const explicit=policy.explicitByScope[props.projectId?'project':'workspace'];
+  return groups.flatMap(group=>group.keys.flatMap(key=>{
+    const draft=policyDraft[key]?.trim(), inherit=resetKeys.includes(key);
+    if(!draft&&!inherit)return [];
+    const after=inherit?t('scheduling.inherited'):key==='misfire'||key==='overlap'
+      ?value(key,draft):draft+' '+unitOf(key);
+    return [{field:t('scheduling.fields.'+key),before:value(key,explicit[key]),after,timing:t('scheduling.appliesByField.'+key)}];
+  }));
+});
 </script>
 
 <template>
   <section class="admin-page schedule-policy" data-testid="schedule-policy-view">
     <header class="page-head">
       <div class="head-text">
-        <h2 class="page-title">{{ t(platform ? 'scheduling.controlTitle' : 'scheduling.policyTitle') }}</h2>
+        <h2 class="page-title">{{ t(platform ? 'scheduling.controlTitle' : projectId?'scheduling.projectPolicyTitle':'paths.workspacePolicy') }}</h2>
         <p class="page-sub">{{ t(platform ? 'scheduling.controlHelp' : 'scheduling.applies') }}</p>
       </div>
       <div v-if="platform && scheduling.control" class="page-actions meta-strip">
@@ -59,8 +72,8 @@ function edit(key: string, event: Event) { props.scheduling.policyDraft[key] = (
       </span>
     </div>
 
-    <div v-if="dirty || scheduling.conflict" class="recovery">
-      <button v-if="dirty" type="button" data-testid="policy-discard" :disabled="scheduling.busy" @click="discard">{{ t('common.cancel') }}</button>
+    <div v-if="(dirty && (platform || !scheduling.policy)) || scheduling.conflict" class="recovery">
+      <button v-if="dirty && (platform || !scheduling.policy)" type="button" data-testid="policy-discard" :disabled="scheduling.busy" @click="discard">{{ t('common.cancel') }}</button>
       <button v-if="scheduling.conflict && !platform" type="button" data-testid="policy-reload" :title="t('scheduling.draftRetained')" @click="scheduling.loadPolicy(workspaceId, projectId, true)">
         <ReloadOutlined /> {{ t('scheduling.reload') }}
       </button>
@@ -152,6 +165,7 @@ function edit(key: string, event: Event) { props.scheduling.policyDraft[key] = (
         </table>
       </div>
 
+      <PolicyChanges :scope="{workspaceId,projectId}" :changes="changes" kind="schedule" :busy="scheduling.busy" @cancel="discard"/>
       <div class="action-bar">
         <button type="button" class="primary-action" data-testid="policy-save" :disabled="scheduling.busy || scheduling.conflict" @click="scheduling.savePolicy(workspaceId, projectId)">
           <SaveOutlined /> {{ t('scheduling.save') }}

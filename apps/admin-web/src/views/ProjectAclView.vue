@@ -57,8 +57,24 @@ const savingCapabilities = computed(() => pendingCapabilitySaves.value.has(capab
 const {outdated,rebase}=useDraftRevision(capabilityDraft,()=>capabilityTarget.value?accessMember(capabilityTarget.value)?.revision:undefined);
 const accessGuard = ref<InstanceType<typeof AccessGuard>>();
 function resetChanges(){ capabilityDraft.value={}; }
+const filter=ref('');
+let request=0;
+const person=(id:string)=>props.workspaces.overridePage?.items.find(row=>row.userId===id);
+async function filterOverrides(offset:number){
+  if(!selectedProjectId.value||!await accessGuard.value?.check())return;
+  request++;capabilityTarget.value=null;
+  await props.workspaces.loadAcl(workspaceId.value,selectedProjectId.value,{offset,search:filter.value});
+}
 async function chooseSubject(id:string|null){
   if (id===capabilityTarget.value || !await accessGuard.value?.check())return;
+  const ticket=++request, edits=capabilityEditGeneration;
+  const workspace=workspaceId.value, project=selectedProjectId.value;
+  if(id && project && props.workspaces.overridePage){
+    const current=()=>ticket===request&&edits===capabilityEditGeneration&&workspace===workspaceId.value&&project===selectedProjectId.value;
+    try{await props.workspaces.readAccessMember({workspaceId:workspace,projectId:project},id,true)}
+    catch(e){if(current())props.workspaces.aclError=e instanceof Error?e.message:t('governance.loadError');return}
+    if(!current())return;
+  }
   capabilityTarget.value=id;
   resetChanges();
 }
@@ -92,7 +108,8 @@ watch(
     addError.value = "";
     void props.workspaces.loadTree(id);
     void props.workspaces.loadManagementProjects(id);
-    void props.workspaces.loadMembers(id);
+    // Seed the account picker with the first page. Search retrieves subsequent candidates.
+    void props.workspaces.loadMembers(id,{offset:0,search:''});
   },
   { immediate: true },
 );
@@ -108,12 +125,13 @@ watch(
 );
 
 watch(selectedProjectId, (projectId) => {
+  request++;filter.value='';removeRowUserId.value=null;
   confirmationRoles.value={};capabilityTarget.value=null;capabilityDraft.value={};
   resetPicker();
   props.workspaces.clearCandidates();
   addRole.value = "VIEWER";
   addError.value = ""; // 添加行输入随项目切换复位（终审顺手⑦）
-  if (projectId && workspaceId.value) void props.workspaces.loadAcl(workspaceId.value, projectId);
+  if (projectId && workspaceId.value) void props.workspaces.loadAcl(workspaceId.value, projectId,{search:'',offset:0});
 });
 
 const projectOptions = computed(() =>
@@ -146,10 +164,22 @@ const columns = computed(() => [
   { title: t("acl.colActions"), key: "actions",width:900 },
 ]);
 
+async function beforeMembershipWrite(userId:string){
+  const key=capabilityKey.value;
+  if(capabilityTarget.value===userId){
+    if(!await accessGuard.value?.check()||key!==capabilityKey.value)return false;
+    capabilityTarget.value=null;
+    resetChanges();
+  }
+  request++;
+  return true;
+}
+
 async function onRoleChange(userId: string, role: AdminAclRole): Promise<void> {
   if (!workspaceId.value || !selectedProjectId.value) return;
   const current = props.workspaces.aclEntries.find((e) => e.userId === userId);
   if (current?.role === role) return; // 未变化不发请求
+  if(!await beforeMembershipWrite(userId))return;
   await props.workspaces.setAclEntry(workspaceId.value, selectedProjectId.value, { userId, role });
 }
 
@@ -161,6 +191,7 @@ const deleteOkButtonProps: Record<string, any> = { "data-testid": "acl-delete-co
 
 async function onRemoveRow(userId: string): Promise<void> {
   if (!workspaceId.value || !selectedProjectId.value) return;
+  if(!await beforeMembershipWrite(userId)){removeRowUserId.value=null;return;}
   await props.workspaces.removeAclEntry(workspaceId.value, selectedProjectId.value, userId);
   removeRowUserId.value = null;
 }
@@ -174,6 +205,7 @@ async function onAdd(): Promise<void> {
   }
   if (!workspaceId.value || !selectedProjectId.value) return;
   if(addReading.value||addSubject.value?.userId!==userId)return;
+  if(!await beforeMembershipWrite(userId)||resolveId()!==userId||addSubject.value?.userId!==userId)return;
   const ok = await props.workspaces.addAclEntry(workspaceId.value, selectedProjectId.value, { userId, role: addRole.value,expectedRevision:addSubject.value.revision });
   if (ok) {
     resetPicker();
@@ -185,7 +217,7 @@ async function onAdd(): Promise<void> {
 </script>
 
 <template>
-  <AccessGuard ref="accessGuard" :subject="[workspaces.current?.name, selectedProject?.name, workspaces.members.find(m=>m.userId===capabilityTarget)?.displayName,capabilityTarget].filter(Boolean).join(' / ')" :dirty="Object.keys(capabilityDraft).length>0" :busy="savingCapabilities" :save="saveCapabilities" :discard="resetChanges"/>
+  <AccessGuard ref="accessGuard" :subject="[workspaces.current?.name, selectedProject?.name, capabilityTarget?person(capabilityTarget)?.displayName:null,capabilityTarget].filter(Boolean).join(' / ')" :dirty="Object.keys(capabilityDraft).length>0" :busy="savingCapabilities" :save="saveCapabilities" :discard="resetChanges"/>
   <div class="admin-page acl-view" data-testid="acl-view">
     <header class="page-head">
       <div class="head-text">
@@ -224,6 +256,13 @@ async function onAdd(): Promise<void> {
       />
     </div>
 
+    <form v-if="workspaces.overridePage" class="acl-filter" @submit.prevent="filterOverrides(0)">
+      <input type="search" v-model="filter" maxlength="128" :aria-label="t('members.colUsername')" :placeholder="t('members.colDisplayName')+' / '+t('members.colUsername')">
+      <a-button html-type="submit">{{t('governance.query')}}</a-button>
+      <button type="button" :disabled="!workspaces.overridePage.offset" @click="filterOverrides(workspaces.overridePage.offset-50)">{{t('team.previous')}}</button>
+      {{workspaces.overridePage.items.length?workspaces.overridePage.offset+1:0}}–{{workspaces.overridePage.offset+workspaces.aclEntries.length}} / {{workspaces.overridePage.total}}
+      <button type="button" :disabled="workspaces.overridePage.offset+50>=workspaces.overridePage.total" @click="filterOverrides(workspaces.overridePage.offset+50)">{{t('team.next')}}</button>
+    </form>
     <a-table
       :scroll="{x:1300}"
       :columns="columns"
@@ -235,16 +274,20 @@ async function onAdd(): Promise<void> {
       data-testid="acl-table"
     >
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'role'">
+        <template v-if="column.key === 'userId'">
+          <strong v-if="record.displayName">{{record.displayName}}</strong>
+          <div>{{record.username}} #{{record.userId}}</div>
+        </template>
+        <template v-else-if="column.key === 'role'">
           <div class="role-cell">
             <a-tag :color="ROLE_COLORS[record.role as AdminAclRole]">{{ roleLabel(record.role as AdminAclRole) }}</a-tag>
-            <span v-if="accessMember(record.userId)?.overrideState==='pending-confirmation'" class="pill pill-warn">{{t('collaboration.pending')}}</span>
+            <span v-if="(record.overrideState??accessMember(record.userId)?.overrideState)==='pending-confirmation'" class="pill pill-warn">{{t('collaboration.pending')}}</span>
           </div>
         </template>
         <template v-else-if="column.key === 'actions'">
           <div class="row-actions">
             <div class="role-controls">
-              <template v-if="accessMember(record.userId)?.overrideState==='pending-confirmation'">
+              <template v-if="(record.overrideState??accessMember(record.userId)?.overrideState)==='pending-confirmation'">
                 <select v-model="confirmationRoles[record.userId]" :data-testid="`acl-new-role-${record.userId}`" :aria-label="t('collaboration.confirmOverride')"><option disabled value="">—</option><option v-for="role in ACL_ROLE_OPTIONS" :key="role.value" :value="role.value">{{role.label}}</option></select>
                 <button :disabled="!confirmationRoles[record.userId]" :data-testid="`acl-confirm-override-${record.userId}`" @click="workspaces.confirmAccess(workspaceId,selectedProjectId!,record.userId,'confirm-override',confirmationRoles[record.userId])">{{t('collaboration.confirmOverride')}}</button>
                 <button :data-testid="`acl-confirm-inheritance-${record.userId}`" @click="workspaces.confirmAccess(workspaceId,selectedProjectId!,record.userId,'confirm-inheritance')">{{t('collaboration.confirmInheritance')}}</button>
@@ -277,19 +320,21 @@ async function onAdd(): Promise<void> {
             <div class="access-controls">
               <button class="row-action" :data-testid="`acl-capabilities-${record.userId}`" @click="chooseSubject(record.userId)"><SafetyCertificateOutlined /> {{t('collaboration.capability')}}</button>
               <button class="row-action" :data-testid="`acl-reload-${record.userId}`" :disabled="savingCapabilities" @click="workspaces.refreshAccessMember({workspaceId,projectId:selectedProjectId!},record.userId)"><ReloadOutlined /> {{t('collaboration.reload')}}</button>
-              <span v-if="accessMember(record.userId)" class="access-meta">{{t('collaboration.currentRevision')}}: {{accessMember(record.userId)?.revision}} · {{t('collaboration.currentRole')}}: {{roleLabel(accessMember(record.userId)?.projectOverride??t('collaboration.inherit'))}}</span>
+              <span v-if="record.revision" class="access-meta">{{t('collaboration.currentRevision')}}: {{record.revision}}</span>
+              <span v-else-if="accessMember(record.userId)" class="access-meta">{{t('collaboration.currentRevision')}}: {{accessMember(record.userId)?.revision}} · {{t('collaboration.currentRole')}}: {{roleLabel(accessMember(record.userId)?.projectOverride??t('collaboration.inherit'))}}</span>
             </div>
           </div>
         </template>
       </template>
     </a-table>
 
-    <section v-if="capabilityTarget&&accessMember(capabilityTarget)" class="capability-editor" data-testid="acl-capability-editor">
+    <section v-if="capabilityTarget&&accessMember(capabilityTarget)" class="capability-editor team-side" data-testid="acl-capability-editor">
       <div class="section-head">
-        <h3 class="section-title">{{t('collaboration.capability')}} · <span class="mono">{{capabilityTarget}}</span></h3>
+        <h3 class="section-title">{{t('collaboration.capability')}} · {{person(capabilityTarget)?.displayName}} · {{person(capabilityTarget)?.username}} <span class="mono">#{{capabilityTarget}}</span></h3>
         <span class="pill">{{t('collaboration.currentRevision')}}: {{accessMember(capabilityTarget)?.revision}}</span>
       </div>
       <button type="button" class="row-action" data-testid="close-capabilities" @click="chooseSubject(null)">{{ t('common.cancel') }}</button>
+      <button type="button" :disabled="!Object.keys(capabilityDraft).length" @click="capabilityDraft={}">{{t('team.revert')}}</button>
       <RevisionNotice v-if="outdated" kind="member" @rebase="rebase" @discard="resetChanges"/>
       <CollaborationAccessTable :rows="accessMember(capabilityTarget)!.capabilities" :draft="capabilityDraft" :saving="savingCapabilities" @save="saveCapabilities"/>
       <div class="action-bar">
@@ -376,4 +421,9 @@ async function onAdd(): Promise<void> {
 .add-scope { margin: 8px 0 0; font-size: var(--font-size-sm); color: var(--text-secondary); }
 .form-error { margin-top: 8px; }
 .mono { font-family: var(--font-mono); font-size: var(--font-size-sm); }
+.team-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 0;border:0}
+.acl-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+.team-side.capability-editor{position:fixed;z-index:850;top:0;right:0;width:min(90vw,880px);height:100dvh;margin:0;overflow:auto;background:var(--bg);padding:20px;box-shadow:-6px 0 24px #14213425}
+.team-side .section-head{position:sticky;top:-20px;z-index:2;background:var(--bg);padding:12px 0;flex-wrap:wrap}
+.team-side :deep(.access-table){overflow-x:auto}
 </style>

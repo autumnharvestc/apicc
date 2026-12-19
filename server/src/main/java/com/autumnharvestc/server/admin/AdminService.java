@@ -60,9 +60,9 @@ public class AdminService {
     /** Collaboration platform policy reuses the current platform-account decision, not content authority. */
     public void requireCollaborationPolicyManagement(UserAccount caller) { requireSuperadmin(caller); }
 
-    public List<UserAccount> list(UserAccount caller) {
+    public List<UserRepo.AccountSummary> list(UserAccount caller) {
         requireSuperadmin(caller);
-        return users.findAll();
+        return users.summaries();
     }
 
     /** 创建账号（校验同注册）：重名 → 409 username_taken（含唯一约束竞态兜底，与 AuthService.register 对齐）。

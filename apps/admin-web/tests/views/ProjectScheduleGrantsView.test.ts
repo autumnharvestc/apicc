@@ -4,6 +4,20 @@ import {enableAutoUnmount,flushPromises} from '@vue/test-utils';
 import {actualGrantOptions,actualGrants,jsonResponse,mountSchedulingRoute} from '../helpers/scheduling.js';
 enableAutoUnmount(afterEach);
 describe('project schedule authorization',()=>{
+  it('M05-1 ties membership changes to the current project and explains the impact without exposing reason codes',async()=>{
+    const metadata=actualGrantOptions(),eligible=metadata.items.find((row:any)=>row.eligible);
+    const h=await mountSchedulingRoute('/workspaces/1/projects/2/schedule-grants',c=>jsonResponse(c.path.endsWith('/options')?metadata:actualGrants()));
+    expect(h.wrapper.text()).not.toContain('editor-required');
+    await h.wrapper.get(`[data-testid="grant-select-${eligible.userId}"]`).setValue(true);
+    const diff=h.wrapper.get('[data-testid=grant-changes]');
+    expect(diff.text()).toContain('项目管理很长的名称');
+    expect(diff.text()).toContain('默认分组');
+    expect(diff.text()).toContain(eligible.username);
+    expect(diff.text()).toContain('保存后');
+    expect(h.calls.every(c=>c.method==='GET')).toBe(true);
+    await diff.get('button').trigger('click');
+    expect(h.wrapper.find('[data-testid=grant-changes]').exists()).toBe(false);
+  });
   it('locks member selection until a slow empty-grants save completes',async()=>{
     let release!:(reply:Response)=>void;const reply=new Promise<Response>(resolve=>release=resolve),metadata=actualGrantOptions(),eligible=metadata.items.find((row:any)=>row.eligible);
     const h=await mountSchedulingRoute('/workspaces/1/projects/2/schedule-grants',c=>c.method==='PUT'?reply:jsonResponse(c.path.endsWith('/options')?metadata:actualGrants()));

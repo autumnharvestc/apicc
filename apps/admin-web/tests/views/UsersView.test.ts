@@ -4,7 +4,7 @@
 // 行内动作（停用/启用 POST disable|enable、重置密码受控 modal POST { newPassword }）、错误上屏
 // 不抛出；LayoutView 菜单显隐（session.role=USER 无「用户管理」入口）与非超管直达 /users 守卫弹回。
 // fetch 桩模式与 MembersView 测试同款；antd Modal 恒经传送门渲染于 body → 模态内元素 body 作用域查询。
-import { describe, expect, it, beforeAll, afterEach } from "vitest";
+import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { createAdminI18n } from "../../src/i18n/index.js";
 import { createAdminClient } from "../../src/api/client.js";
@@ -55,6 +55,96 @@ beforeAll(() => {
       removeListener() {},
     }),
   });
+});
+
+it('looks up one assignment and submits its displayed revision with a selected role',async()=>{
+ const fallback=usersHandler();
+ const {wrapper,calls}=await mountUsers(req=>{
+  if(req.url.includes('/assignments'))return json(200,[{workspaceId:'3',name:'售后',role:'VIEWER'}]);
+  if(req.url.includes('/workspace-role'))return req.method==='GET'?json(200,{workspaceId:'3',userId:'u1',role:'VIEWER',revision:41}):noContent();
+  return fallback(req);
+ });
+ await wrapper.get('[data-testid="user-assign-u1"]').trigger('click');await flushPromises();
+ await expectBody('assign-workspace-3').trigger('click');await flushPromises();
+ const field=expectBody('assignment-role');await field.setValue('EDITOR');
+ await expectBody('assignment-save').trigger('click');await flushPromises();
+ expect(calls.find(req=>req.method==='PUT'&&req.url.includes('/workspace-role'))?.body).toEqual({workspaceId:'3',role:'EDITOR',expectedRevision:41});
+});
+
+it("平台任职和审计可续页，切换栏目或修改筛选后清除旧结果和导出", async () => {
+  const fallback=usersHandler();
+  const {wrapper,calls,i18n}=await mountUsers(req => {
+    const offset=Number(new URL(req.url).searchParams.get("offset"));
+    if (req.url.includes("/assignments")) return json(200,Array.from({length:101-offset},(_,i) => ({
+      workspaceId:String(offset+i+1),name:"工作区 "+(offset+i+1),role:"EDITOR",
+    })));
+    if (req.url.includes("/governance-events")) return json(200,Array.from({length:201-offset},(_,i) => ({
+      time:"2026-12-19T11:00:00Z",actor:"1",person:"2",workspace:null,project:null,agent:null,
+      action:offset+i===200?"provider-logout":"session-revoke",method:offset?"oidc":"emergency",result:"success",
+    })));
+    return fallback(req);
+  });
+  await wrapper.get('[data-testid="user-assign-u1"]').trigger("click");
+  await flushPromises();
+  expect(bodyFind("assign-workspace-100")).toBeTruthy();
+  expect(bodyFind("assign-workspace-101")).toBeNull();
+  await expectBody("directory-next").trigger("click");
+  await flushPromises();
+  expect(bodyFind("assign-workspace-101")).toBeTruthy();
+  expect(bodyFind("assign-workspace-1")).toBeNull();
+  await expectBody("directory-previous").trigger("click");
+  await flushPromises();
+  expect(bodyFind("assign-workspace-1")).toBeTruthy();
+  await expectBody("directory-audit").trigger("click");
+  await flushPromises();
+  expect(expectBody("directory-events").findAll("article")).toHaveLength(200);
+  expect(expectBody("directory-events").get("strong").text()).toBe("撤销会话");
+  expect(expectBody("directory-events").get("article").text()).toContain("应急管理员");
+  i18n.global.locale.value="en";
+  await flushPromises();
+  expect(expectBody("directory-events").get("strong").text()).toBe("Revoke session");
+  expect(expectBody("directory-events").get("article").text()).toContain("Emergency administrator");
+  expect(expectBody("directory-export").text()).toBe("Export current page");
+  // Inspect the generated CSV before the browser saves it. The lookahead event belongs on page two.
+  const createObjectURL=vi.fn((_file:Blob) => "blob:governance");
+  const revokeObjectURL=vi.fn();
+  const click=vi.spyOn(HTMLAnchorElement.prototype,"click").mockImplementation(()=>{});
+  vi.stubGlobal("URL",Object.assign(class extends URL {},{createObjectURL,revokeObjectURL}));
+  try {
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+    await expectBody("directory-export").trigger("click");
+    vi.advanceTimersByTime(1000);
+    vi.useRealTimers();
+    expect(click).toHaveBeenCalledOnce();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:governance");
+    const file=createObjectURL.mock.calls[0]![0];
+    const csv=await new Promise<string>((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(String(reader.result));
+      reader.onerror=()=>reject(reader.error);
+      reader.readAsText(file);
+    });
+    expect(csv.split("\r\n")).toHaveLength(201);
+    expect(csv).toContain("session-revoke");
+    expect(csv).not.toContain("provider-logout");
+  } finally {
+    vi.useRealTimers();
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  }
+  i18n.global.locale.value="zh-CN";
+  await expectBody("directory-next").trigger("click");
+  await flushPromises();
+  expect(expectBody("directory-events").findAll("article")).toHaveLength(1);
+  expect(expectBody("directory-events").get("strong").text()).toBe("退出身份源");
+  expect(calls.filter(req=>req.url.includes("/governance-events")).map(req=>{
+    const query=new URL(req.url).searchParams;
+    return [query.get("person"),query.get("offset")];
+  })).toEqual([["u1","0"],["u1","200"]]);
+  await expectBody("directory-person").setValue("7");
+  expect(expectBody("directory-events").findAll("article")).toHaveLength(0);
+  expect(expectBody("directory-export").attributes("disabled")).toBeDefined();
+  expect(bodyFind("directory-previous")).toBeNull();
 });
 
 enableAutoUnmount(afterEach);
@@ -137,7 +227,7 @@ async function mountUsers(
   await router.isReady();
   await flushPromises();
   await flushPromises();
-  return { wrapper, router, session, users, calls: stub.calls };
+  return { wrapper, router, session, users, calls: stub.calls, i18n };
 }
 
 describe("UsersView 清单与行内动作（任务 5）", () => {

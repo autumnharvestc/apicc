@@ -51,8 +51,17 @@ public class GroupService {
     /** 分组清单（成员可读），按创建时间稳定排序（repo 保证）。 */
     public List<GroupView> list(UserAccount caller, String workspaceId) {
         long wsId = EntityIds.parse(workspaceId);
-        guard.requireMember(wsId, caller);
+        var role=guard.requireMember(wsId, caller).role();
+        boolean creator=role==com.autumnharvestc.server.core.Role.OWNER || role==com.autumnharvestc.server.core.Role.ADMIN;
+        var visible=new java.util.HashSet<Long>();
+        var occupied=new java.util.HashSet<Long>();
+        boolean confidential=guard.confidential(wsId);
+        if(confidential)for(var project:projects.listByWorkspace(wsId)){
+            occupied.add(project.groupId());
+            if(guard.discoverable(wsId,caller,project.id()))visible.add(project.groupId());
+        }
         return groups.listByWorkspace(wsId).stream()
+                .filter(g->!confidential||visible.contains(g.id())||g.isDefault()||(creator&&!occupied.contains(g.id())))
                 .map(GroupView::of)
                 .toList();
     }

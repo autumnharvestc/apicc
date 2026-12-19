@@ -3,22 +3,46 @@ import {useDraftRevision} from '../composables/draftRevision.js';
 import RevisionNotice from '../components/RevisionNotice.vue';
 import AccessGuard from '../components/AccessGuard.vue';
 import ConfirmChange from "../components/ConfirmChange.vue";
-import {ref,shallowRef,watch,computed,reactive,onBeforeUnmount} from 'vue';
+import {projectAccess, projectRights} from '../composables/projectRights.js';
+import {routeLocationKey,routerKey} from 'vue-router';
+import {inject,nextTick,ref,shallowRef,watch,computed,reactive,onBeforeUnmount} from 'vue';
 import {useI18n} from 'vue-i18n';
 import {ExclamationCircleOutlined} from '@ant-design/icons-vue';
 import type {CollaborationApi,PolicyScope,AccessScope,AccessPolicy,CapabilityMode,DeploymentView} from '../api/collaboration.js';
 import type {CollaborationPolicy,CollaborationPublicationMetadata,CollaborationGrant} from '@apicc/execution/client/collaboration';
 import CollaborationPolicyTable from '../components/CollaborationPolicyTable.vue';
 import CollaborationAccessTable from '../components/CollaborationAccessTable.vue';
+import MetadataRange from '../components/MetadataRange.vue';
+import {localTime, objectKinds, useAuditLabels, useMetadataFilters} from '../composables/metadataFilters.js';
+import type {AdminMember} from '../api/contract.js';
+import {AdminApiError} from '../api/client.js';
+import {accessPath} from '../api/collaboration.js';
+import PolicyChanges from '../components/PolicyChanges.vue';
+import PolicyLink from '../components/PolicyLink.vue';
+import {usePolicyTarget} from '../composables/policyTarget.js';
 const incoming=defineProps<{api:CollaborationApi;scope:PolicyScope}>();
 let scopeGeneration=0;const staleScope=Symbol('stale collaboration scope');
 const props={get scope(){return incoming.scope;},api:new Proxy(incoming.api,{get(target,key){const method=Reflect.get(target,key);return async(...args:unknown[])=>{const generation=scopeGeneration;try{const value=await method(...args);if(generation!==scopeGeneration)throw staleScope;return value;}catch(e){if(generation!==scopeGeneration)throw staleScope;throw e;}};}})};
 onBeforeUnmount(()=>{scopeGeneration++;selectionGeneration++;oneTime.value=null;});
-const {t,te}=useI18n();
+const {t,te,locale}=useI18n();
 const policy=ref<CollaborationPolicy|null>(null);const draft=ref<Record<string,unknown>>({});const error=ref('');
 const pageSize=computed(()=>{const row=policy.value?.settings.find(setting=>setting.code==='defaultPageSize');return row?.valueType==='integer'?row.effective:50;});
 const errorCode=ref('');
 const accessPolicy=ref<AccessPolicy|null>(null);const accessDraft=ref<Record<string,CapabilityMode>>({});
+const target=usePolicyTarget(()=>props.scope);
+const regularDefaults=computed(()=>accessPolicy.value?.capabilities.filter(row=>!row.code.startsWith('sync.'))??[]);
+const syncPath=computed(()=>accessPath(props.scope as AccessScope)+'/sync-access');
+const changes=computed(()=>policy.value?.settings.flatMap(row=>{
+  const pending=draft.value[row.code];
+  if(pending===undefined)return [];
+  const formatted=(value:unknown)=>{
+    if(value===null)return t('collaboration.inherit');
+    if(typeof value==='number')return Number.isFinite(value)?value+' '+t('collaboration.units.'+row.unit):t('collaboration.errors.integer_required');
+    if(Array.isArray(value))return value.join(' · ')||t('collaboration.empty');
+    return display(value);
+  };
+  return [{field:t('collaboration.fields.'+row.code),before:formatted(row.local),after:formatted(pending),timing:t('collaboration.effects.'+row.effect)}];
+})??[]);
 const deployment=ref<DeploymentView|null>(null);
 const access=ref<Awaited<ReturnType<CollaborationApi['access']>>|null>(null);
 const publications=ref<Awaited<ReturnType<CollaborationApi['publications']>>|null>(null);
@@ -30,37 +54,99 @@ const oneTime=ref<CollaborationGrant|null>(null);
 let selectionGeneration=0;
 const pendingIntents=reactive<Record<string,string>>({});const reconciled=ref(false);
 function selectionKey(){return `${props.scope.workspaceId}/${props.scope.projectId}/${selected.value?.id}`;}
-async function loadPublications(cursor?:string){try{access.value=await props.api.access(props.scope as AccessScope);if(access.value.effectiveRole===null){publications.value=null;errorCode.value='content_unreadable';return;}publications.value=await props.api.publications(props.scope as AccessScope,{limit:pageSize.value,...(cursor?{cursor}:{})});}catch(e){failure(e);}}
-async function choosePublication(row:CollaborationPublicationMetadata){const generation=++selectionGeneration;if(selected.value?.id!==row.id)durationEdited.value=false;selected.value=row;oneTime.value=null;grantPage.value=null;currentConstraints.value=null;logsPage.value=null;publicationDetails.value=null;reconciled.value=false;refreshNeeded.value=false;try{const page=await props.api.grants(props.scope as AccessScope,row.id,{limit:pageSize.value});if(generation!==selectionGeneration)return;grantPage.value=page;currentConstraints.value=page.constraints;if(!durationEdited.value)duration.value=page.constraints.defaultShareDurationMs.value;}catch(e){if(generation===selectionGeneration)failure(e);}}
+async function loadPublications(cursor?:string){try{access.value=context?.value??await props.api.access(props.scope as AccessScope);if(access.value.effectiveRole===null){publications.value=null;errorCode.value='content_unreadable';return;}publications.value=await props.api.publications(props.scope as AccessScope,{limit:pageSize.value,...(cursor?{cursor}:{})});}catch(e){failure(e);}}
+async function choosePublication(row:CollaborationPublicationMetadata){const generation=++selectionGeneration;if(selected.value?.id!==row.id)durationEdited.value=false;selected.value=row;oneTime.value=null;grantPage.value=null;currentConstraints.value=null;logsPage.value=null;publicationDetails.value=null;reconciled.value=false;refreshNeeded.value=false;if(!mayGrantSelected.value)return;try{const page=await props.api.grants(props.scope as AccessScope,row.id,{limit:pageSize.value});if(generation!==selectionGeneration)return;grantPage.value=page;currentConstraints.value=page.constraints;if(!durationEdited.value)duration.value=page.constraints.defaultShareDurationMs.value;}catch(e){if(generation===selectionGeneration)failure(e);}}
 async function nextGrants(cursor:string){const generation=selectionGeneration;try{const page=await props.api.grants(props.scope as AccessScope,selected.value!.id,{limit:pageSize.value,cursor});if(generation!==selectionGeneration)return;grantPage.value=page;currentConstraints.value=page.constraints;}catch(e){if(generation===selectionGeneration)failure(e);}}
 async function refreshGrants(){const generation=selectionGeneration,row=selected.value!;try{const value=await props.api.publication(props.scope as AccessScope,row.id);if(generation!==selectionGeneration)return;await choosePublication({...row,revision:value.revision,enabled:value.enabled});}catch(e){if(generation===selectionGeneration)failure(e);}}
 const refreshNeeded=ref(false);
 const logsPage=ref<Awaited<ReturnType<CollaborationApi['mockLogs']>>|null>(null);
 const auditPage=ref<Awaited<ReturnType<CollaborationApi['audit']>>|null>(null);
 const publicationDetails=shallowRef<Awaited<ReturnType<CollaborationApi['publication']>>|null>(null);
-const auditFilters=reactive({object:'',actor:'',from:'',to:'',limit:null as number|null});const logFilters=reactive({object:'',actor:'',from:'',to:'',limit:null as number|null});
-function metadataQuery(filters:typeof auditFilters,cursor?:string){return {limit:filters.limit??pageSize.value,...(filters.object?{object:filters.object}:{}),...(filters.actor?{actor:filters.actor}:{}),...(filters.from||filters.to?{time:`${filters.from}/${filters.to}`} :{}),...(cursor?{cursor}:{})};}
-let appliedAuditQuery:ReturnType<typeof metadataQuery>={limit:50},appliedLogQuery:ReturnType<typeof metadataQuery>={limit:50};
+const auditSearch=useMetadataFilters(()=>pageSize.value), logSearch=useMetadataFilters(()=>pageSize.value,true);
+const {filters:auditFilters,problem:auditProblem}=auditSearch;
+const {filters:logFilters,problem:logProblem}=logSearch;
+const {classification,objectLabel}=useAuditLabels();
+const auditEvent=ref(''), members=ref<AdminMember[]|null>(null), directoryFailed=ref(false);
+const memberSearch=ref(''),auditDenied=ref(false);
+const auditRows=computed(()=>auditPage.value?[...auditPage.value.access,...auditPage.value.execution,...auditPage.value.collaboration]:[]);
+const events=computed(()=>new Set([...auditRows.value.map(r=>r.action),auditEvent.value].filter(Boolean)));
+const visibleEvent=(row:{action:string})=>!auditEvent.value||row.action===auditEvent.value;
+const names=computed(()=>new Map(members.value?.map(m=>[m.userId,m.displayName+' · '+m.username+' #'+m.userId])));
+const memberMatches=(id:string)=>actorLabel(id).toLowerCase().includes(memberSearch.value.trim().toLowerCase());
+function actorLabel(id:string|null){
+  return id===null?t('collaboration.notCollected'):names.value.get(id)??t('paths.memberId',{id});
+}
+const actors=computed(()=>{
+  const ids=new Set([...names.value.keys()].filter(memberMatches));
+  for(const row of auditRows.value)if(row.actorId&&memberMatches(row.actorId))ids.add(row.actorId);
+  if(auditFilters.actor&&auditFilters.actor!=='other')ids.add(auditFilters.actor);
+  return ids;
+});
+function describeObject(kind:string|null,id:string|null){
+  if(!kind||!id)return t('collaboration.notCollected');
+  return kind==='MEMBER'?actorLabel(id):objectLabel(kind)+' #'+id;
+}
+const auditObjects=computed(()=>{
+  const objects=new Map<string,string>();
+  const add=(kind:string,id:string)=>objects.set(kind+':'+id,describeObject(kind,id));
+  if(props.scope.projectId)add('PROJECT',props.scope.projectId);
+  for(const row of auditRows.value){
+    if(!row.objectId||!row.objectKind||!objectKinds.includes(row.objectKind))continue;
+    if(row.objectKind!=='MEMBER'||memberMatches(row.objectId))add(row.objectKind,row.objectId);
+  }
+  for(const id of names.value.keys())if(memberMatches(id))add('MEMBER',id);
+  if(auditFilters.object&&auditFilters.object!=='other'){
+    const [kind,id]=auditFilters.object.split(':');
+    if(kind&&id)add(kind,id);
+  }
+  return objects;
+});
+function resetAudit(){auditSearch.reset();auditEvent.value='';memberSearch.value='';}
+function clearAudit(denied:boolean){
+  auditDenied.value=denied;auditPage.value=null;members.value=null;directoryFailed.value=false;resetAudit();
+}
+let auditRead=0,logRead=0;
+const auditBusy=ref(false);
 function hasCapability(capability:string){return access.value?.capabilities.some(code=>code===capability)===true;}
 async function readLogs(cursor?:string){
   const generation=selectionGeneration;
   if(!hasCapability('mock.logs.read')){errorCode.value='logs_not_allowed';return;}
-  const query=cursor?{...appliedLogQuery,cursor}:metadataQuery(logFilters);if(!cursor)appliedLogQuery={...query};
-  try{const page=await props.api.mockLogs(props.scope as AccessScope,selected.value!.id,query);if(generation===selectionGeneration)logsPage.value=page;}catch(e){if(generation===selectionGeneration)failure(e);}
+  const query=logSearch.query(cursor);if(!query)return;
+  const ticket=++logRead;
+  try{
+    const page=await props.api.mockLogs(props.scope as AccessScope,selected.value!.id,query);
+    if(generation===selectionGeneration&&ticket===logRead){logSearch.accept(query);logsPage.value=page;}
+  }catch(e){if(generation===selectionGeneration&&ticket===logRead)failure(e);}
 }
-async function readAudit(cursor?:string){try{
-  if(!access.value)access.value=await props.api.access(props.scope as AccessScope);
-  if(!hasCapability('audit.read')){errorCode.value='audit_not_allowed';return;}
-  const query=cursor?{...appliedAuditQuery,cursor}:metadataQuery(auditFilters);if(!cursor)appliedAuditQuery={...query};
-  auditPage.value=await props.api.audit(props.scope as AccessScope,query);
-}catch(e){failure(e);}}
+async function readAudit(cursor?:string){
+  if(auditBusy.value)return;
+  const query=auditSearch.query(cursor);if(!query)return;
+  const ticket=++auditRead;
+  auditBusy.value=true;
+  try{
+    if(!access.value||auditDenied.value)access.value=await props.api.access(props.scope as AccessScope);
+    if(!hasCapability('audit.read')){clearAudit(true);return;}
+    const page=await props.api.audit(props.scope as AccessScope,query);
+    if(ticket!==auditRead)return;
+    auditSearch.accept(query);auditPage.value=page;auditDenied.value=false;
+    // A delegated auditor can select observed identifiers without loading the workspace directory.
+    if(!cursor&&!members.value&&projectRights(access.value).workspaceAdmin){
+      try{members.value=await props.api.members(props.scope.workspaceId!);directoryFailed.value=false;}
+      catch(e){if(e!==staleScope)directoryFailed.value=true;}
+    }
+  }catch(e){
+    if(ticket!==auditRead)return;
+    if(e instanceof AdminApiError && [401,403,404].includes(e.status))clearAudit(true);
+    else failure(e);
+  }
+  finally{if(ticket===auditRead)auditBusy.value=false;}
+}
 async function setMock(){if(!hasCapability('mock.manage'))return;const generation=selectionGeneration,row=selected.value!;try{const value=await props.api.setMockEnabled(props.scope as AccessScope,row.id,!row.enabled,row.revision);if(generation!==selectionGeneration)return;publicationDetails.value=value;selected.value={...row,enabled:value.enabled,revision:value.revision};}catch(e){if(generation===selectionGeneration)failure(e);}}
 function escapedLocation(value:string){return value.replaceAll('\\','\\\\').replaceAll('\r','\\r').replaceAll('\n','\\n');}
-function classification(value:string|null){if(value===null)return t('collaboration.notCollected');const key=`collaboration.classifications.${value}`;return te(key)?t(key):`${t('collaboration.unknown')} (${value})`;}
 function codeLabel(code:string|null){if(code===null)return t('collaboration.notCollected');const key=`collaboration.states.${code}`;return te(key)?t(key):`${t('collaboration.unknown')} (${code})`;}
 /** 动态码标签：键缺失时回退「未知代码 (code)」，不把点分键路径渲染到页面（与本视图其它回退同口径）。 */
 function coded(prefix:string,code:string){const key=`${prefix}${code}`;return te(key)?t(key):`${t('collaboration.unknown')} (${code})`;}
-function time(value:string|number){return new Date(value).toISOString().replace('T',' ').replace('Z',' UTC');}
+function time(value:string|number){return localTime(value,locale.value);}
 async function createGrant(){
   if(pendingIntents[selectionKey()]||!currentConstraints.value)return;
   if(!Number.isSafeInteger(duration.value)||duration.value<60000||duration.value>currentConstraints.value!.maxShareDurationMs.value){errorCode.value='invalid_duration';return;}
@@ -104,15 +190,27 @@ async function confirmGrantChange() {
 }
 const savingPolicy = ref(false), savingAccess = ref(false);
 let policyRead = 0, accessRead = 0;
-const sections = computed(() => [
+const route=inject(routeLocationKey,null), router=inject(routerKey,null);
+const context=inject(projectAccess,null);
+const managed=computed(()=>!context?.value || projectRights(context.value).manage);
+const mayShare=computed(()=>!context?.value || projectRights(context.value).sections.includes('sharing'));
+// The server uses mock.manage for call grants and publication.manage for view grants.
+const mayGrantSelected = computed(() => !context?.value || (selected.value?.kind === 'mock'
+  ? context.value.capabilities.includes('mock.manage') : mayShare.value));
+const scopeKey=()=>JSON.stringify(props.scope);
+watch(scopeKey,()=>{
+  auditRead++;logRead++;auditBusy.value=false;
+  clearAudit(false);logSearch.reset();
+},{flush:'sync'});
+const sections = computed(() => context?.value?projectRights(context.value).sections:[
   ...(policy.value ? ['policy'] : []), 'sharing',
   ...(selected.value?.kind === 'mock' ? ['mock'] : []), 'audit',
 ]);
-watch(()=>props.scope,()=>{scopeGeneration++;selectionGeneration++;savingPolicy.value=false;savingAccess.value=false;policy.value=null;draft.value={};accessPolicy.value=null;accessDraft.value={};deployment.value=null;access.value=null;publications.value=null;selected.value=null;grantPage.value=null;currentConstraints.value=null;oneTime.value=null;logsPage.value=null;auditPage.value=null;publicationDetails.value=null;error.value='';errorCode.value='';durationEdited.value=false;},{deep:true,flush:'sync'});
-watch(()=>props.scope,async()=>{if(!props.scope.workspaceId){try{deployment.value=await props.api.deployment();}catch(e){failure(e);}}},{immediate:true,deep:true});
+watch(scopeKey,()=>{scopeGeneration++;selectionGeneration++;savingPolicy.value=false;savingAccess.value=false;policy.value=null;draft.value={};accessPolicy.value=null;accessDraft.value={};deployment.value=null;access.value=null;publications.value=null;selected.value=null;grantPage.value=null;currentConstraints.value=null;oneTime.value=null;logsPage.value=null;auditPage.value=null;publicationDetails.value=null;error.value='';errorCode.value='';durationEdited.value=false;},{flush:'sync'});
+watch(scopeKey,async()=>{if(!props.scope.workspaceId){try{deployment.value=await props.api.deployment();}catch(e){failure(e);}}},{immediate:true});
 function display(value:unknown){return value===null||value===''?t('collaboration.unconfigured'):typeof value==='boolean'?t(value?'collaboration.on':'collaboration.off'):String(value);}
 function deploymentValue(code:string){const d=deployment.value!;const values:Record<string,unknown>={'runtime.enabled':d.runtime.enabled,'runtime.endpoint':d.runtime.endpointConfigured,'runtime.authentication':d.runtime.secretConfigured,'runtime.expectedProtocolVersion':d.runtime.expectedProtocolVersion,'runtime.privateNetwork':t('collaboration.notCollected'),'public.enabled':d.publicAccess.enabled,'public.bindAddress':d.publicAccess.bindAddress,'public.port':d.publicAccess.port,'public.baseUrl':d.publicAccess.baseUrl,'public.managementBaseUrl':d.publicAccess.managementBaseUrl};return code in values?display(values[code]):t('collaboration.notCollected');}
-watch(()=>props.scope,()=>{if(props.scope.workspaceId)void reloadAccessPolicy();},{immediate:true,deep:true});
+watch(scopeKey,()=>{if(props.scope.workspaceId && managed.value)void reloadAccessPolicy();},{immediate:true});
 function failure(e:unknown){if(e===staleScope)return;errorCode.value=typeof e==='object'&&e!==null&&'code'in e?String(e.code):'';error.value=e instanceof Error?e.message:String(e);}
 const errorText=computed(()=>te(`collaboration.grantErrors.${errorCode.value}`)?t(`collaboration.grantErrors.${errorCode.value}`):te(`collaboration.errors.${errorCode.value}`)?t(`collaboration.errors.${errorCode.value}`):te(`collaboration.denials.${errorCode.value}`)?t(`collaboration.denials.${errorCode.value}`):error.value);
 // Changes to lists replace the array. Clear only fields which still hold their submitted values.
@@ -125,8 +223,9 @@ const {outdated:staleDefaults,rebase:confirmDefaults}=useDraftRevision(accessDra
 const {outdated:stalePolicy,rebase:confirmPolicy}=useDraftRevision(draft,()=>policy.value?.revision);
 function discardChanges(){draft.value={};accessDraft.value={};}
 async function saveAll(){
+ const generation=scopeGeneration;
  if(Object.keys(accessDraft.value).length)await saveAccessPolicy();
- if(!Object.keys(accessDraft.value).length && Object.keys(draft.value).length)await savePolicy();
+ if(generation===scopeGeneration&&!Object.keys(accessDraft.value).length && Object.keys(draft.value).length)await savePolicy();
 }
 async function savePolicy() {
   if (stalePolicy.value || !policy.value || savingPolicy.value) return;
@@ -174,26 +273,52 @@ async function reloadAccessPolicy() {
     if (id === accessRead) accessPolicy.value = result;
   } catch (e) { if (id === accessRead) failure(e); }
 }
-watch(() => props.scope, reloadPolicy, { immediate: true, deep: true });
+watch(scopeKey,()=>{if(managed.value)void reloadPolicy()},{immediate:true});
+const mockOnly = computed(()=>route?.hash==='#mock' || !mayShare.value);
+let navigationGeneration=0;
+async function reveal(section:string) {
+  if(!section || !context?.value || !sections.value.includes(section))return;
+  const ticket=++navigationGeneration;
+  access.value=context.value;
+  if(section==='mock'||section==='sharing'){
+    if(!publications.value)await loadPublications();
+    if(ticket!==navigationGeneration)return;
+    if(section==='mock' && selected.value?.kind!=='mock'){
+      const target=publications.value?.items.find(item=>item.kind==='mock');
+      if(target)await choosePublication(target);
+    }
+  }
+  if(section==='audit'&&!auditPage.value)await readAudit();
+  await nextTick();
+  if(ticket!==navigationGeneration||route?.hash!=='#'+section)return;
+  const node=document.getElementById(section);
+  node?.focus({preventScroll:true});
+  node?.scrollIntoView?.({block:'start'});
+}
+watch([scopeKey,()=>route?.hash,()=>!!policy.value],()=>{void reveal(route?.hash?.slice(1)??'')},{immediate:true,flush:'post'});
+function navigate(event:MouseEvent,section:string) {
+  if(!router||!route||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+  event.preventDefault();
+  if(route.hash==='#'+section)void reveal(section);
+  else void router.push({path:route.path,query:route.query,hash:'#'+section});
+}
 /** 授权状态与日志命中原因胶囊色（纯展示）：有效 / 命中用通过色，失活 / 撤销 / 到期用失败色，其余用警示或中性。 */
 function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'pill-pass':code==='inactive'||code==='revoked'||code==='expired'?'pill-fail':code==='draining'||code==='CANCELLED'||code==='NO_ROUTE'||code==='NO_RULE_MATCH'||code==='CAPACITY_LIMIT'||code==='DEADLINE_EXCEEDED'?'pill-warn':'';}
 </script>
 
 <template>
-  <AccessGuard :subject="[t('collaboration.title'),scope.workspaceId,scope.projectId].filter(Boolean).join(' / ')" :dirty="!!(Object.keys(accessDraft).length||Object.keys(draft).length)" :busy="savingAccess||savingPolicy" :save="saveAll" :discard="discardChanges"/>
+  <AccessGuard :subject="target" :dirty="!!(Object.keys(accessDraft).length||changes.length)" :busy="savingAccess||savingPolicy" :save="saveAll" :discard="discardChanges"/>
   <section class="admin-page collaboration-view" data-testid="collaboration-view">
     <header class="page-head">
       <div class="head-text">
         <h2 class="page-title">{{t('collaboration.title')}}</h2>
         <p class="page-sub">{{scope.projectId?t('collaboration.clientEditing'):t('collaboration.uncheckedHint')}}</p>
       </div>
-      <div class="page-actions">
-        <span class="pill pill-accent">{{scope.projectId?t('collaboration.sections.sharing'):t('collaboration.deploymentTitle')}}</span>
-      </div>
+      <span class="target">{{target}}</span>
     </header>
 
     <nav v-if="scope.projectId" class="section-nav" :aria-label="t('collaboration.title')">
-      <a v-for="section in sections" :key="section" :href="'#'+section">{{t('collaboration.sections.'+section)}}</a>
+      <a v-for="section in sections" :key="section" :href="'#'+section" :aria-current="route?.hash==='#'+section?'location':undefined" @click="navigate($event,section)">{{t('collaboration.sections.'+section)}}</a>
     </nav>
 
     <p v-if="error||errorCode" class="alert" role="alert"><ExclamationCircleOutlined class="alert-icon" /><span>{{errorText}} <span v-if="errorCode">({{errorCode}})</span></span></p>
@@ -204,13 +329,14 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
         <span class="pill">{{t('collaboration.currentRevision')}}: {{accessPolicy.revision}}</span>
       </div>
       <RevisionNotice v-if="staleDefaults" kind="defaults" @rebase="confirmDefaults" @discard="accessDraft={}"/>
-      <CollaborationAccessTable :rows="accessPolicy.capabilities" :defaults="accessPolicy.defaults" :saving="savingAccess" :draft="accessDraft" @save="saveAccessPolicy"/>
+      <PolicyLink v-if="accessPolicy.capabilities.some(row=>row.code.startsWith('sync.'))" data-testid="sync-defaults-link" :to="syncPath">{{t('paths.syncDefaults')}}</PolicyLink>
+      <CollaborationAccessTable :rows="regularDefaults" :scope="scope" :defaults="accessPolicy.defaults" :saving="savingAccess" :draft="accessDraft" @save="saveAccessPolicy" @cancel="accessDraft={}"/>
       <div class="action-bar">
         <button data-testid="capability-reload" :disabled="savingAccess" @click="reloadAccessPolicy">{{t('collaboration.reload')}}</button>
       </div>
     </section>
 
-    <section v-if="policy" id="policy" class="section" data-testid="collaboration-policy">
+    <section v-if="policy" id="policy" tabindex="-1" class="section" data-testid="collaboration-policy">
       <div class="section-head">
         <h3 class="section-title">{{t('collaboration.policyTitle')}}</h3>
         <span class="pill">{{t('collaboration.currentRevision')}}: {{policy.revision}}</span>
@@ -218,6 +344,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
       </div>
       <RevisionNotice v-if="stalePolicy" kind="policy" @rebase="confirmPolicy" @discard="draft={}"/>
       <CollaborationPolicyTable :policy="policy" :draft="draft" />
+      <PolicyChanges :scope="scope" :changes="changes" kind="collaboration" :busy="savingPolicy" @cancel="draft={}"/>
       <div class="action-bar">
         <button class="primary-action" data-testid="collaboration-policy-save" :aria-busy="savingPolicy" :aria-label="t('collaboration.savePolicyLabel')" :disabled="savingPolicy" @click="savePolicy">{{ t(savingPolicy ? 'common.saving' : 'collaboration.save') }}</button>
         <button data-testid="collaboration-policy-reload" :disabled="savingPolicy" @click="reloadPolicy">{{t('collaboration.reload')}}</button>
@@ -273,14 +400,15 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
       </details>
     </section>
 
-    <section v-if="scope.projectId" id="sharing" class="section" data-testid="collaboration-sharing">
+    <section v-if="scope.projectId && (sections.includes('sharing')||sections.includes('mock'))" id="sharing" tabindex="-1" class="section" data-testid="collaboration-sharing">
       <div class="section-head">
         <h3 class="section-title">{{t('collaboration.sharingTitle')}}</h3>
         <button data-testid="publications-load" @click="loadPublications()">{{t('collaboration.loadPublications')}}</button>
       </div>
       <p class="hint">{{t('collaboration.clientEditing')}}</p>
+      <p v-if="mockOnly && publications && selected?.kind!=='mock' && !publications.items.some(r=>r.kind==='mock')" id="mock" tabindex="-1" role="status">{{ t(publications.nextCursor?'scope.moreMock':'scope.mockEmpty') }}</p>
       <ul class="publication-list">
-        <li v-for="row in publications?.items" :key="row.id" :class="{ 'is-selected': selected?.id === row.id }">
+        <li v-for="row in publications?.items.filter(r=>!mockOnly||r.kind==='mock')" :key="row.id" :class="{ 'is-selected': selected?.id === row.id }">
           <button class="publication-pick" :data-testid="`publication-select-${row.id}`" @click="choosePublication(row)">v{{row.version}} · {{codeLabel(row.kind)}} · {{codeLabel(row.trust)}}</button>
           <span class="publication-time num">{{time(row.createdAt)}}</span>
           <details class="publication-details">
@@ -299,6 +427,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
       <button v-if="publications?.nextCursor" data-testid="publications-next" @click="loadPublications(publications.nextCursor)">{{t('collaboration.nextPage')}}</button>
 
       <div v-if="selected" class="selected-panel">
+        <template v-if="mayGrantSelected">
         <ConfirmChange v-if="grantTarget" :test-id="'grant-' + grantTarget.action"
           :action="t(grantTarget.action === 'rotate' ? 'collaboration.confirmRotate' : 'collaboration.confirmRevoke')"
           :prompt="t(grantTarget.action === 'rotate' ? 'collaboration.rotatePrompt' : 'collaboration.revokePrompt',
@@ -374,7 +503,8 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
           <p class="num">{{t('collaboration.expiry')}}: {{time(oneTime.expiresAt)}}</p>
         </div>
 
-        <section v-if="selected.kind==='mock'" id="mock" class="section mock-section" data-testid="shared-mock">
+        </template>
+        <section v-if="selected.kind==='mock'" id="mock" tabindex="-1" class="section mock-section" data-testid="shared-mock">
           <h4 class="sub-title">{{t('collaboration.mockTitle')}}</h4>
           <p data-testid="mock-object-state">{{t(selected.enabled?'collaboration.mockObjectEnabled':'collaboration.mockObjectDisabled')}} · {{t(publicationDetails?'collaboration.mockReplySource':'collaboration.mockDirectorySource')}}</p>
           <p class="hint">{{t('collaboration.mockReadinessHint')}}</p>
@@ -385,10 +515,10 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
             <legend>{{t('collaboration.logFilters')}}</legend>
             <label class="field"><span class="field-label">{{t('collaboration.ruleId')}}</span><input v-model="logFilters.object" data-testid="logs-object"/></label>
             <label class="field"><span class="field-label">{{t('collaboration.grantPublicId')}}</span><input v-model="logFilters.actor" data-testid="logs-actor"/></label>
-            <label class="field"><span class="field-label">{{t('collaboration.from')}}</span><input v-model="logFilters.from" data-testid="logs-from"/></label>
-            <label class="field"><span class="field-label">{{t('collaboration.to')}}</span><input v-model="logFilters.to" data-testid="logs-to"/></label>
-            <label class="field"><span class="field-label">{{t('collaboration.pageLimit')}}</span><input type="number" min="1" max="200" :value="logFilters.limit??pageSize" @input="logFilters.limit=($event.target as HTMLInputElement).valueAsNumber" data-testid="logs-limit"/></label>
+            <MetadataRange prefix="logs" :filters="logFilters" :page-size="pageSize"/>
           </fieldset>
+          <p v-if="logProblem" class="alert" role="alert">{{t('paths.'+logProblem)}}</p>
+          <button type="button" @click="logSearch.reset()">{{t('paths.reset')}}</button>
           <button data-testid="mock-logs-load" :disabled="!hasCapability('mock.logs.read')" @click="readLogs()">{{t('collaboration.readLogs')}}</button>
           <div v-if="logsPage" data-testid="logs-visible">
             <p class="meta-line"><span data-testid="logs-loaded">{{logsPage.items.length}}</span> {{t('collaboration.units.items')}} · {{t('collaboration.scanned')}} {{logsPage.scannedCount}} / {{logsPage.pageLimit}}</p>
@@ -398,7 +528,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
               <table>
                 <thead>
                   <tr>
-                    <th scope="col">{{t('collaboration.time')}}</th>
+                    <th scope="col">{{t('paths.time')}}</th>
                     <th scope="col">{{t('collaboration.route')}}</th>
                     <th scope="col">{{t('collaboration.ruleId')}}</th>
                     <th scope="col">{{t('collaboration.httpStatus')}}</th>
@@ -410,7 +540,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
                 </thead>
                 <tbody>
                   <tr v-for="row in logsPage.items" :key="row.id">
-                    <td class="num">{{time(row.time)}}</td>
+                    <td class="num"><time :datetime="row.time" :title="row.time">{{time(row.time)}}</time></td>
                     <td class="mono">{{row.method}} {{row.routeTemplate??t('collaboration.notCollected')}}</td>
                     <td class="mono">{{row.ruleId??t('collaboration.notCollected')}}</td>
                     <td class="num">{{row.status===0?t('collaboration.noHttpResponse'):row.status}}</td>
@@ -429,42 +559,81 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
       </div>
     </section>
 
-    <section v-if="scope.projectId" id="audit" class="section">
+    <section v-if="scope.projectId && sections.includes('audit')" id="audit" tabindex="-1" class="section">
       <div class="section-head">
         <h3 class="section-title">{{t('collaboration.auditTitle')}}</h3>
       </div>
       <p class="hint">{{t('collaboration.auditHint')}}</p>
       <fieldset class="filters">
         <legend>{{t('collaboration.auditFilters')}}</legend>
-        <label class="field"><span class="field-label">{{t('collaboration.auditObject')}}</span><input v-model="auditFilters.object" data-testid="audit-object" placeholder="PROJECT:2"/></label>
-        <label class="field"><span class="field-label">{{t('collaboration.memberActor')}}</span><input v-model="auditFilters.actor" data-testid="audit-actor"/></label>
-        <label class="field"><span class="field-label">{{t('collaboration.from')}}</span><input v-model="auditFilters.from" data-testid="audit-from"/></label>
-        <label class="field"><span class="field-label">{{t('collaboration.to')}}</span><input v-model="auditFilters.to" data-testid="audit-to"/></label>
-        <label class="field"><span class="field-label">{{t('collaboration.pageLimit')}}</span><input type="number" min="1" max="200" :value="auditFilters.limit??pageSize" @input="auditFilters.limit=($event.target as HTMLInputElement).valueAsNumber" data-testid="audit-limit"/></label>
+        <label v-if="names.size>15" class="field"><span class="field-label">{{t('scheduling.memberFilter')}}</span>
+          <input type="search" v-model="memberSearch" data-testid="audit-member-search"/>
+        </label>
+        <label class="field"><span class="field-label">{{t('paths.actor')}}</span>
+          <select v-model="auditFilters.actor" data-testid="audit-actor">
+            <option value="">{{t('paths.all')}}</option>
+            <option v-for="id in actors" :key="id" :value="id">{{actorLabel(id)}}</option>
+            <option value="other">{{t('paths.otherActor')}}</option>
+          </select>
+        </label>
+        <label v-if="auditFilters.actor==='other'" class="field"><span class="field-label">{{t('paths.actorId')}}</span>
+          <input v-model="auditFilters.otherActor" inputmode="numeric" data-testid="audit-other-actor"/>
+        </label>
+        <label class="field"><span class="field-label">{{t('paths.object')}}</span>
+          <select v-model="auditFilters.object" data-testid="audit-object">
+            <option value="">{{t('paths.all')}}</option>
+            <option v-for="[id,label] in auditObjects" :key="id" :value="id">{{label}}</option>
+            <option value="other">{{t('paths.otherObject')}}</option>
+          </select>
+        </label>
+        <template v-if="auditFilters.object==='other'">
+          <label class="field"><span class="field-label">{{t('paths.objectKind')}}</span>
+            <select v-model="auditFilters.kind" data-testid="audit-kind">
+              <option v-for="kind in objectKinds.filter(k=>k!=='PROJECT')" :key="kind" :value="kind">{{objectLabel(kind)}}</option>
+            </select>
+          </label>
+          <label class="field"><span class="field-label">{{t('paths.objectId')}}</span>
+            <input v-model="auditFilters.otherObject" inputmode="numeric" data-testid="audit-other-object"/>
+          </label>
+        </template>
+        <MetadataRange prefix="audit" :filters="auditFilters" :page-size="pageSize"/>
+        <label v-if="auditPage" class="field"><span class="field-label">{{t('paths.event')}}</span>
+          <select v-model="auditEvent" data-testid="audit-event">
+            <option value="">{{t('paths.all')}}</option>
+            <option v-for="event in events" :key="event" :value="event">{{classification(event)}}</option>
+          </select>
+        </label>
       </fieldset>
-      <button data-testid="audit-load" :disabled="access!==null&&!hasCapability('audit.read')" @click="readAudit()">{{t('collaboration.readAudit')}}</button>
+      <p v-if="directoryFailed" class="hint">{{t('paths.unavailableMembers')}}</p>
+      <p v-if="auditDenied" class="alert" role="alert">{{t('collaboration.denials.audit_not_allowed')}}</p>
+      <p v-if="auditProblem" class="alert" role="alert">{{t('paths.'+auditProblem)}}</p>
+      <div class="action-bar">
+        <button data-testid="audit-load" :disabled="auditBusy||!auditDenied&&access!==null&&!hasCapability('audit.read')" @click="readAudit()">{{t('collaboration.readAudit')}}</button>
+        <button type="button" @click="resetAudit">{{t('paths.reset')}}</button>
+      </div>
       <div v-if="auditPage" data-testid="audit-visible">
         <p v-if="auditPage.accessDetails">{{t('collaboration.accessObservations')}}: {{t('collaboration.accessObservationStates.'+auditPage.accessDetails.state)}} · {{t('collaboration.retention')}} {{auditPage.accessDetails.retentionMs}} ms</p>
         <p>{{t('collaboration.scanned')}} <span data-testid="audit-loaded">{{auditPage.scannedCount}}</span> / {{auditPage.pageLimit}}</p>
-        <section v-for="domain in ['access','execution','collaboration'] as const" :key="domain" class="audit-domain">
+        <p v-if="!auditRows.some(visibleEvent)" role="status">{{t('paths.emptyEvents')}}</p>
+        <section v-for="domain in ['access','execution','collaboration'] as const" :key="domain" v-show="auditPage[domain].some(visibleEvent)" class="audit-domain">
           <h4 class="sub-title">{{t('collaboration.auditDomains.'+domain)}}</h4>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th scope="col">{{t('collaboration.time')}}</th>
-                  <th scope="col">{{t('collaboration.memberActor')}}</th>
-                  <th scope="col">{{t('collaboration.auditObject')}}</th>
+                  <th scope="col">{{t('paths.time')}}</th>
+                  <th scope="col">{{t('paths.actor')}}</th>
+                  <th scope="col">{{t('paths.object')}}</th>
                   <th scope="col">{{t('collaboration.action')}}</th>
                   <th scope="col">{{t('collaboration.currentRevision')}}</th>
                   <th scope="col">{{t('collaboration.details')}}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in auditPage[domain]" :key="row.id">
-                  <td class="num">{{time(row.time)}}</td>
-                  <td class="mono">{{row.actorId??t('collaboration.notCollected')}}</td>
-                  <td class="mono">{{row.objectKind??t('collaboration.notCollected')}}:{{row.objectId??t('collaboration.notCollected')}}</td>
+                <tr v-for="row in auditPage[domain].filter(visibleEvent)" :key="row.id">
+                  <td class="num"><time :datetime="row.time" :title="row.time">{{time(row.time)}}</time></td>
+                  <td>{{actorLabel(row.actorId)}}</td>
+                  <td>{{describeObject(row.objectKind,row.objectId)}}</td>
                   <td>{{classification(row.action)}}</td>
                   <td class="num">{{row.revision??t('collaboration.notCollected')}}</td>
                   <td class="detail-cell">
@@ -492,8 +661,8 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
             </table>
           </div>
         </section>
-        <span v-if="auditPage.nextCursor && !auditPage.access.length && !auditPage.execution.length && !auditPage.collaboration.length" role="status">{{ t('collaboration.moreAvailable') }}</span>
-        <button v-if="auditPage.nextCursor" data-testid="audit-next" @click="readAudit(auditPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
+        <span v-if="auditPage.nextCursor && !auditRows.some(visibleEvent)" role="status">{{ t('collaboration.moreAvailable') }}</span>
+        <button v-if="auditPage.nextCursor" :disabled="auditBusy" data-testid="audit-next" @click="readAudit(auditPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
       </div>
       <details v-if="auditPage" class="raw-security-records" data-testid="audit-raw">
         <summary>{{t('collaboration.rawRecords')}}</summary>
@@ -583,9 +752,10 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
 <style scoped>
 .collaboration-view { min-width: 0; max-width: 100%; }
 .head-text { min-width: 0; }
+.target{color:var(--text-secondary);font-size:var(--font-size-sm);overflow-wrap:anywhere}
 .section-nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 0 12px; border-bottom: 1px solid var(--divider); }
 .section-nav a { padding: 4px 10px; border-radius: var(--radius-full); font-size: var(--font-size-sm); color: var(--text-muted); }
-.section-nav a:hover { color: var(--accent); background: var(--accent-weak); }
+.section-nav a[aria-current],.section-nav a:hover { color: var(--accent); background: var(--accent-weak); }
 .section { margin-top: 20px; scroll-margin-top: 16px; }
 .section-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .section-title { margin: 0; font-size: var(--font-size-lg); font-weight: 600; }
@@ -625,7 +795,8 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
 .field.check { flex-direction: row; align-items: center; gap: 6px; }
 .field input,
 .field select { min-width: 160px; }
-.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 12px 0; padding: 12px; background: var(--subtle); }
+.filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); min-width:0; align-items:end; gap:12px; margin:12px 0; padding:12px; background:var(--subtle); }
+.filters .field :is(input,select){min-width:0;width:100%;box-sizing:border-box;}
 .one-time { margin: 12px 0; padding: 12px; border: 1px solid var(--warn-border); border-radius: var(--radius-md); background: var(--warn-weak); }
 .one-time p { margin: 0 0 4px; }
 .one-time-note { font-weight: 600; color: var(--warn); }

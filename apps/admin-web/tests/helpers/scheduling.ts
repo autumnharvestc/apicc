@@ -1,3 +1,4 @@
+import { currentAccess } from "./collaboration.js";
 import { readFileSync } from 'node:fs';
 import { createAdminClient } from '../../src/api/client.js';
 import { createSchedulingStore } from '../../src/stores/scheduling.js';
@@ -24,6 +25,7 @@ export async function mountSchedulingRoute(path:string,handler:(call:Call)=>Resp
     if(call.path.endsWith('/me'))return jsonResponse({id:'1',username:'user',displayName:'User',role:opts.platform?'SUPERADMIN':'USER'});
     if(call.path.endsWith('/workspaces/1'))return jsonResponse({id:'1',name:'团队',myRole:opts.workspaceRole??'OWNER',memberCount:1});
     if(call.path.endsWith('/groups'))return jsonResponse([{id:'1',name:'默认分组',isDefault:true,createdAt:'2026-10-29T00:00:00Z'}]);
+    if(call.path.endsWith('/projects/2/access'))return jsonResponse({...currentAccess,workspaceRole:opts.workspaceRole??'OWNER',projectOverride:'ADMIN',overrideState:'explicit'});
     if(call.path.endsWith('/projects'))return jsonResponse([{id:'2',groupId:'1',name:'项目管理很长的名称用于悬停查看',createdAt:'2026-10-29T00:00:00Z'}]);
     if(call.path.endsWith('/workspaces'))return jsonResponse([]);
     return handler(call);

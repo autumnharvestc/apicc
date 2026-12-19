@@ -5,14 +5,55 @@
  * 版本等宽数字、行内编辑/删除悬停或聚焦才出现）→ 编辑表单 → 删除确认。业务行为与请求契约不变：草稿、
  * 保存/删除时序、错误码映射、离开保护与写时锁定全部沿用既有 store。原始数据不落主视图（本页无 JSON 直出）。
  */
-import {watch,onBeforeUnmount,computed,ref} from 'vue';
+import {watch,onBeforeUnmount,computed,ref,nextTick} from 'vue';
 import {useI18n} from 'vue-i18n';
 import type {SchedulingStore} from '../stores/scheduling.js';
+import type {ChannelTestResult,NotificationChannel} from '../api/scheduling.js';
 import {useAdminFormNavigation} from '../composables/adminFormNavigation.js';
 import { CloseCircleOutlined, DeleteOutlined, EditOutlined, InboxOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
 const durationFields=['requestTimeoutMs','retryMinMs','retryMaxMs','deliveryTtlMs'] as const;
 const budgetFields=['maxAttempts','jitterRatio','maxPayloadBytes','maxResponseBytes'] as const;
-const props=defineProps<{scheduling:SchedulingStore;workspaceId:string}>();const {t}=useI18n();
+const props=defineProps<{scheduling:SchedulingStore;workspaceId:string}>();const {t,locale}=useI18n();
+const tr=(zh:string,en:string)=>locale.value==='zh-CN'?zh:en;
+const probe=ref<NotificationChannel>();
+const outcome=ref<ChannelTestResult>();
+const probeImpact=ref<HTMLElement>();
+let trigger:HTMLElement|undefined;
+function previewProbe(row:NotificationChannel,event:MouseEvent){
+  if(testLocked.value||!row.enabled||row.status!=='available')return;
+  trigger=event.currentTarget as HTMLElement;
+  probe.value={...row};
+  outcome.value=undefined;
+  void nextTick(()=>probeImpact.value?.focus());
+}
+function closeProbe(){
+  if(props.scheduling.busy)return;
+  probe.value=undefined;
+  if(trigger?.isConnected)trigger.focus();
+  trigger=undefined;
+}
+const testLocked=computed(()=>props.scheduling.busy||props.scheduling.conflict||!!props.scheduling.channelDraft||!!props.scheduling.deleteChannelTarget);
+const nextStep=computed(()=>({
+  acknowledged:tr('接收方已确认。请在接收端核对消息内容。','Receiver acknowledged the test. Verify its content at the destination.'),
+  blocked:tr('外发受限。请检查目标地址和服务端出站策略。','Delivery blocked. Check the destination and outbound policy.'),
+  changed:tr('渠道已变更。请刷新并核对版本与目标。','The channel changed. Refresh and check the version and destination.'),
+  rejected:tr('未获有效确认。请核对接收端日志、签名、响应状态与大小，修复后再试。','No valid acknowledgement. Check receiver logs, signature, response status and size before testing again.'),
+  unknown:tr('结果不确定，可能已送达。请先检查接收端记录，再决定是否重新试发。','Delivery is uncertain. Check receiver logs for a possible delivery before trying again.')
+}));
+watch(()=>[props.workspaceId,props.scheduling.channels,props.scheduling.channelDraft,props.scheduling.deleteChannelTarget],()=>{
+  probe.value=undefined;
+  outcome.value=undefined;
+});
+async function confirmTest(){
+  const row=probe.value;
+  if(!row || testLocked.value || outcome.value)return;
+  const result=await props.scheduling.testChannel(props.workspaceId,row);
+  if(probe.value!==row)return;
+  if(result)outcome.value=result;
+  else if(['network_error','protocol_error'].includes(props.scheduling.error)){
+    outcome.value={channelId:row.id,version:row.version,acknowledged:false,reason:'unknown'};
+  }else probe.value=undefined;
+}
 const {blocked,mayLeave}=useAdminFormNavigation({dirty:()=>!!props.scheduling.channelDraft,busy:()=>props.scheduling.busy,uncertain:()=>['network_error','protocol_error'].includes(props.scheduling.error),message:key=>t(key)});
 function editChannel(row?:Parameters<SchedulingStore['editChannel']>[0]){if(mayLeave())props.scheduling.editChannel(row);}
 watch(()=>props.workspaceId,()=>void props.scheduling.loadChannels(props.workspaceId),{immediate:true});
@@ -79,7 +120,7 @@ function keyTone(state:string){return state==='available'?'pill-pass':state==='u
           <td><span class="pill" :class="keyTone(row.keyState)">{{t(`scheduling.keyStates.${row.keyState}`)}}</span></td>
           <td class="reasons"><ul v-if="row.reasonCodes.length"><li v-for="reason in row.reasonCodes" :key="reason">{{t(`scheduling.channelReasons.${reason}`)}} ({{reason}})</li></ul><span v-else class="muted">{{t('scheduling.noSafeReasons')}}</span></td>
           <td class="num">{{row.version}}</td>
-          <td class="col-actions"><div class="row-actions row-actions--reveal"><button type="button" :disabled="scheduling.busy" :data-testid="`channel-edit-${row.id}`" @click="editChannel(row)"><EditOutlined /><span>{{t('scheduling.edit')}}</span></button><button type="button" class="danger-action" :disabled="scheduling.busy" :data-testid="`channel-delete-${row.id}`" @click="scheduling.deleteChannelTarget=row"><DeleteOutlined /><span>{{t('scheduling.delete')}}</span></button></div></td>
+          <td class="col-actions"><div class="row-actions row-actions--reveal"><button type="button" :data-testid="`channel-test-${row.id}`" :disabled="testLocked||!row.enabled||row.status!=='available'" @click="previewProbe(row,$event)">{{tr('试发','Test')}}</button><button type="button" :disabled="scheduling.busy" :data-testid="`channel-edit-${row.id}`" @click="editChannel(row)"><EditOutlined /><span>{{t('scheduling.edit')}}</span></button><button type="button" class="danger-action" :disabled="scheduling.busy" :data-testid="`channel-delete-${row.id}`" @click="scheduling.deleteChannelTarget=row"><DeleteOutlined /><span>{{t('scheduling.delete')}}</span></button></div></td>
         </tr></tbody>
       </table>
       <div v-if="!visibleChannels.length" class="empty-state table-empty">
@@ -91,6 +132,21 @@ function keyTone(state:string){return state==='available'?'pill-pass':state==='u
       </div>
     </div>
 
+    <section v-if="probe" class="probe-panel" :aria-label="tr('试发通知','Test notification')" @keydown.esc="closeProbe">
+      <div ref="probeImpact" tabindex="-1" data-testid="channel-test-impact">
+        <strong>{{probe.name}} · #{{probe.id}} · {{t('scheduling.version')}} {{probe.version}}</strong>
+        <p>{{probe.origin}}</p>
+        <p>{{tr('向已保存的地址发送一条固定测试消息。消息不含项目内容，此操作不会自动重试。','Send one fixed test message to this saved destination. It contains no project data. Delivery is never retried automatically.')}}</p>
+      </div>
+      <p v-if="outcome" role="status" data-testid="channel-test-result">
+        <strong v-if="outcome.status">HTTP {{outcome.status}} · </strong>{{nextStep[outcome.reason]}}
+      </p>
+      <p v-else-if="scheduling.busy" role="status">{{tr('等待接收方确认…','Waiting for acknowledgement…')}}</p>
+      <div class="form-actions">
+        <button v-if="!outcome" class="primary-action" type="button" data-testid="channel-test-confirm" :disabled="testLocked" @click="confirmTest">{{tr('确认试发一次','Send one test')}}</button>
+        <button type="button" data-testid="channel-test-cancel" :disabled="scheduling.busy" @click="closeProbe">{{outcome?tr('关闭','Close'):t('scheduling.cancel')}}</button>
+      </div>
+    </section>
     <form v-if="scheduling.channelDraft" class="channel-form" @submit.prevent="scheduling.saveChannel(workspaceId)">
       <h3 class="form-title">{{t(scheduling.channelDraft.id?'scheduling.edit':'scheduling.createChannel')}}</h3>
       <div class="form-stack">
@@ -277,11 +333,12 @@ tbody th {
 }
 
 .col-actions {
-  width: 200px;
+  width: 260px;
 }
 
 .row-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -366,6 +423,13 @@ tbody tr:focus-within .row-actions--reveal {
   margin-top: 12px;
 }
 
+.probe-panel {
+  margin-top:16px;
+  padding:16px;
+  overflow-wrap:anywhere;
+  border:1px solid var(--divider);
+  border-radius:var(--radius-md);
+}
 .delete-dialog {
   margin-top: 16px;
   padding: 16px;

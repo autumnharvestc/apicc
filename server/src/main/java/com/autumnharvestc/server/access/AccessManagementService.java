@@ -49,7 +49,7 @@ public class AccessManagementService {
 
     public List<Map<String,Object>> directory(UserAccount caller, Long ws) {
         guard.requireAdmin(ws, caller);
-        return projects.listByWorkspace(ws).stream().map(p -> Map.<String,Object>of("id",String.valueOf(p.id()),
+        return projects.listByWorkspace(ws).stream().filter(p->guard.discoverable(ws,caller,p.id())).map(p -> Map.<String,Object>of("id",String.valueOf(p.id()),
                 "name",p.name(),"contentReadable",access.resolve(caller.id(),ws,p.id()).effectiveRole().isPresent())).toList();
     }
 

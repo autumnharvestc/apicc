@@ -27,6 +27,20 @@ function setup(platform = true, initialConfig:AgentPatch={}) {
   return { agents, i18n,patches, wrapper: mount(AgentsView, { attachTo:document.body, props: { agents, platform }, global: { plugins: [i18n] } }) };
 }
 describe("平台节点管理", () => {
+  it("M12 requires reviewing the selected agent and grant impact before rotating enrollment", async () => {
+    const { agents, wrapper } = setup();
+    await flushPromises();
+    agents.workspaceIds = ["33","41"];
+    await flushPromises();
+    const issue = wrapper.get('[data-testid="agent-issue"]');
+    expect(issue.attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[data-testid="agent-impact"]').text()).toMatch(/2.*工作区/);
+    await wrapper.get('[data-testid="agent-rotation-confirm"]').setValue(true);
+    expect(issue.attributes("disabled")).toBeUndefined();
+    agents.node = { ...agents.node!, id: "4", name: "另一台" };
+    await flushPromises();
+    expect(wrapper.get('[data-testid="agent-issue"]').attributes("disabled")).toBeDefined();
+  });
   it('final I3 shows occupied resource quantities and explicit over-limit draining without JSON',async()=>{
     const {agents,wrapper,i18n}=setup();await flushPromises();
     agents.node={...agents.node!,stressCapacity:{used:{jobs:1,processes:3,vus:2,requestConcurrency:2,maxRps:1.5,metricMemoryBytes:3145728},limits:{jobs:1,processes:2,vus:100,requestConcurrency:100,maxRps:2,metricMemoryBytes:67108864},drainingDimensions:['processes']}};await flushPromises();

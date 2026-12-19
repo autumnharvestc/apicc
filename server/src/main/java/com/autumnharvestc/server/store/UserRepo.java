@@ -94,6 +94,18 @@ public class UserRepo {
                 """, MAPPER);
     }
 
+    /** Read display fields and their CAS revision together. No password material in the list. */
+    public record AccountSummary(Long id,String username,String displayName,PlatformRole role,boolean disabled,
+                                 java.time.Instant createdAt,long revision) {}
+    public List<AccountSummary> summaries() {
+        return jdbc.query("""
+                SELECT id,username,display_name,role,disabled,created_at,state_revision
+                FROM users ORDER BY created_at,id
+                """,(rs,i)->new AccountSummary(rs.getLong(1),rs.getString(2),rs.getString(3),
+                PlatformRole.of(rs.getString(4)),rs.getBoolean(5),rs.getObject(6,OffsetDateTime.class).toInstant(),
+                rs.getLong(7)));
+    }
+
     public void setDisabled(Long id, boolean disabled) {
         jdbc.update("UPDATE users SET disabled = ? WHERE id = ?", disabled, id);
     }

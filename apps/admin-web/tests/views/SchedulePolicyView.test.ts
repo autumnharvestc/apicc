@@ -17,6 +17,25 @@ beforeAll(()=>{Object.defineProperty(window,'matchMedia',{writable:true,value:(q
 enableAutoUnmount(afterEach);
 const response=(data:unknown)=>new Response(JSON.stringify(data),{status:200,headers:{'content-type':'application/json'}});
 describe('workspace scheduling navigation',()=>{
+  it('M05-1 distinguishes workspace overrides from project changes, including inheritance and timing',async()=>{
+    const h=await mountSchedulingRoute('/workspaces/1/schedule-policy',()=>jsonResponse(actualPolicy()));
+    await h.wrapper.get('[data-testid="policy-input-minIntervalMs"]').setValue('180');
+    const diff=h.wrapper.find('[data-testid=schedule-changes]');
+    expect(diff.exists()).toBe(true);
+    expect(diff.text()).toContain('团队');
+    expect(diff.text()).toContain('120 秒 → 180 秒');
+    expect(diff.text()).toContain('新增、更新、启用');
+    expect(diff.text()).toContain('继承');
+    await h.wrapper.get('[data-testid=policy-discard]').trigger('click');
+    await h.router.push('/workspaces/1/projects/2/schedule-policy');await flushPromises();
+    expect(h.wrapper.get('.schedule-policy h2').text()).toContain('项目调度策略');
+    expect(h.wrapper.find('[data-testid=schedule-changes]').exists()).toBe(false);
+    await h.wrapper.get('[data-testid=policy-input-minIntervalMs]').setValue('190');
+    const changed=h.wrapper.get('[data-testid=schedule-changes]').text();
+    expect(changed).toContain('项目管理很长的名称');
+    expect(changed).toContain('继承上级 → 190 秒');
+    expect(h.calls.every(c=>c.method==='GET')).toBe(true);
+  });
   it('offers the selected workspace administrator a scheduling policy entry',async()=>{
     const client=createAdminClient({token:'t7-session',fetch:async(input)=>{
       const url=String(input);

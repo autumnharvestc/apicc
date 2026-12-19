@@ -22,6 +22,57 @@ function read(c:Call){
   return json({code:'forbidden',message:'opaque'},403);
 }
 describe('finite sync access and safe status',()=>{
+  it('M12-4 offers a single workspace sync entry with access to its policy, and shows the workspace defaults diff',async()=>{
+    const h=await mountSchedulingRoute('/workspaces/1/sync-access',read);
+    expect(h.wrapper.find('[data-testid=menu-sync-policy]').exists()).toBe(false);
+    expect(h.wrapper.get('[data-testid=sync-policy-link]').attributes('href')).toContain('/workspaces/1/sync-policy');
+    await h.wrapper.get('[data-testid="capability-input-sync.check"]').setValue('deny');
+    const diff=h.wrapper.get('[data-testid=access-changes]');
+    expect(diff.text()).toContain('团队');
+    expect(diff.text()).toContain('继承 → 拒绝');
+    await diff.get('button').trigger('click');
+    expect(h.wrapper.find('[data-testid=access-changes]').exists()).toBe(false);
+    expect(h.calls.every(c=>c.method==='GET')).toBe(true);
+  });
+  it('M12-4 selects a known source by deep link and shows the desktop recovery path with a safe refresh and exit',async()=>{
+    const h=await mountSchedulingRoute('/workspaces/1/projects/2/sync-access?sourceId='+sourceId,read);
+    const detail=h.wrapper.find('[data-testid=sync-source-recovery]');
+    expect(detail.exists()).toBe(true);
+    expect(detail.text()).toContain(sourceId);
+    expect(detail.text()).toContain('主机密钥不匹配');
+    expect(detail.text()).toContain('外部规范同步');
+    expect(detail.text()).toContain('请联系有检查权限');
+    expect(detail.text()).not.toContain('选择「检查来源」');
+    expect(detail.text()).not.toContain('ssh://');
+    const checks=()=>h.calls.filter(c=>c.path.includes('/sync/checks?'));
+    expect(checks()).toHaveLength(1);
+    await detail.get('[data-testid=sync-refresh-source]').trigger('click');await flushPromises();
+    expect(checks()).toHaveLength(2);
+    await detail.get('[data-testid=sync-leave-source]').trigger('click');await flushPromises();
+    expect(h.wrapper.find('[data-testid=sync-source-recovery]').exists()).toBe(false);
+    expect(h.router.currentRoute.value.query.sourceId).toBeUndefined();
+    await h.router.push({query:{sourceId:'untrusted'}});await flushPromises();
+    expect(h.wrapper.text()).toContain('来源已移除或不可见');
+    expect(h.calls.some(c=>c.path.includes('untrusted'))).toBe(false);
+    expect(h.calls.every(c=>c.method==='GET')).toBe(true);
+  });
+  it('M12-4 shows the permitted desktop steps without authorizing a check or apply from the web',async()=>{
+    const h=await mountSyncAccessView(read,'en');
+    await h.wrapper.get(`[data-testid="sync-source-${sourceId}"]`).trigger('click');
+    const detail=h.wrapper.get('[data-testid=sync-source-recovery]');
+    expect(detail.text()).toContain('Check source');
+    expect(detail.text()).toContain('History and rollback');
+    expect(detail.text()).not.toContain('ssh://');
+    expect(h.calls.every(c=>c.method==='GET')).toBe(true);
+  });
+  it('M12-4 refuses a different source check response and cannot carry the recovery selection to another project',async()=>{
+    const h=await mountSyncAccessView(c=>c.path.includes('/sync/checks?')?json({...lookup,sourceId:source.moduleId}):read(c));
+    await h.wrapper.get(`[data-testid="sync-source-${sourceId}"]`).trigger('click');
+    expect(h.wrapper.get('[data-testid=sync-source-recovery]').text()).not.toContain('主机密钥不匹配');
+    expect(h.wrapper.get('[data-testid=sync-source-recovery] [role=alert]').text()).toContain('读取失败');
+    await h.wrapper.setProps({projectId:'9'});await flushPromises();
+    expect(h.wrapper.find('[data-testid=sync-source-recovery]').exists()).toBe(false);
+  });
   it('shows safe material, uncollected trust, actual check reason and read-only timestamped audit',async()=>{
     const h=await mountSyncAccessView(read);expect(h.wrapper.text()).toContain('材料与主机信任');expect(h.wrapper.text()).toContain('ssh-key');expect(h.wrapper.text()).toContain('可解密');expect(h.wrapper.text()).toContain('不可用');expect(h.wrapper.text()).toContain('未采集');expect(h.wrapper.text()).toContain('不代表');
     expect(h.wrapper.text()).toContain('主机密钥不匹配');expect(h.wrapper.text()).toContain('来源保存');expect(h.wrapper.text()).toContain('2026-11-06 00:00:00.123 UTC');

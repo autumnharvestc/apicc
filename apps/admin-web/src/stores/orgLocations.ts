@@ -1,4 +1,4 @@
-type OrgPosition = { group: string | null; search: string; y: number; focus?: string };
+type OrgPosition = { group: string | null; search: string; y: number; expanded?: string; focus?: string };
 let orgLocations = new WeakMap<object, Map<string, OrgPosition>>();
 export function useOrgLocations(owner: object) {
   const cache = orgLocations.get(owner) ?? new Map<string, OrgPosition>();

@@ -4,6 +4,23 @@ import {enableAutoUnmount,flushPromises} from '@vue/test-utils';
 import {actualChannels,actualChannelMetadata,jsonResponse,mountSchedulingRoute} from '../helpers/scheduling.js';
 enableAutoUnmount(afterEach);
 describe('notification channel administration',()=>{
+  it("M12 tests the saved destination once with explicit confirmation, reports rejection without replay",async()=>{
+    const row=actualChannelMetadata(true,true,true);
+    const h=await mountSchedulingRoute('/workspaces/1/notification-channels',c=>c.method==="POST"
+      ?jsonResponse({channelId:row.id,version:row.version,acknowledged:false,reason:"rejected",status:503}):jsonResponse({items:[row]}));
+    const trigger=()=>h.wrapper.get('[data-testid="channel-test-'+row.id+'"]').trigger("click");
+    await trigger();await flushPromises();
+    expect(document.activeElement).toBe(h.wrapper.get('[data-testid="channel-test-impact"]').element);
+    await h.wrapper.get('[data-testid="channel-test-cancel"]').trigger("click");await flushPromises();
+    expect(document.activeElement).toBe(h.wrapper.get('[data-testid="channel-test-'+row.id+'"]').element);
+    expect(h.calls.filter(c=>c.method==="POST")).toHaveLength(0);
+    await trigger(); expect(h.wrapper.get('[data-testid="channel-test-impact"]').text()).toContain(row.origin);
+    await h.wrapper.get('[data-testid="channel-test-confirm"]').trigger("click");await flushPromises();
+    const writes=h.calls.filter(c=>c.method==="POST");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.body).toEqual({confirmed:true,expectedVersion:row.version});
+    expect(h.wrapper.get('[data-testid="channel-test-result"]').text()).toContain("503");
+  });
   it('locks material edits and channel switching until a slow channel save completes',async()=>{
     let release!:(reply:Response)=>void;const reply=new Promise<Response>(resolve=>release=resolve),row=actualChannels().created['host-case'];
     const h=await mountSchedulingRoute('/workspaces/1/notification-channels',c=>c.method==='PUT'?reply:jsonResponse({items:[row]}));

@@ -5,6 +5,20 @@ import {AccessPolicySchema} from '../../src/api/collaboration.js';
 enableAutoUnmount(afterEach);
 const savedPolicy=()=>({...policyFixture(),saved:{formatVersion:1,scope:'project',revision:'8',gitDeadlineMs:30000},effective:{...policyFixture().effective!,savedRevision:'8',policy:{...policyFixture().effective!.policy,gitDeadlineMs:30000},sources:{...policyFixture().effective!.sources,gitDeadlineMs:'project',maxAttempts:'default'}}});
 describe('sync policy semantics and authority',()=>{
+  it('M05-1 previews explicit overrides and inheritance for the selected synchronization scope',async()=>{
+    const h=await mountSyncPolicyView();
+    await h.wrapper.get('[data-testid=sync-input-gitDeadlineMs]').setValue('30');
+    await h.wrapper.get('[data-testid=sync-inherit-maxAttempts]').trigger('click');
+    const diff=h.wrapper.find('[data-testid=sync-changes]');
+    expect(diff.exists()).toBe(true);
+    expect(diff.text()).toContain('项目 2');
+    expect(diff.text()).toContain('30 秒');
+    expect(diff.text()).toContain('1 项 → 继承');
+    expect(diff.text()).toContain('下一轮检查');
+    await h.wrapper.setProps({projectId:'3'});await flushPromises();
+    expect(h.wrapper.find('[data-testid=sync-changes]').exists()).toBe(false);
+    expect(h.calls.every(c=>c.method==='GET')).toBe(true);
+  });
   it('uses workspace management authority and the actual workspace scope without project content requests',async()=>{
     const project=policyFixture();const workspace={...project,saved:project.inherited,inherited:null,effective:{...project.effective!,savedRevision:'4',sources:{...project.effective!.sources,maxAttempts:'default'}}};
     const authority=AccessPolicySchema.parse({revision:1,defaults:{},capabilities:[{code:'sync.manage',mode:'inherit',effective:true,source:'builtin-role',roleFloor:'EDITOR',reason:'builtin-role'}]});

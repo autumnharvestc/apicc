@@ -1,3 +1,4 @@
+import {createCollaborationApi} from "../api/collaboration.js";
 /**
  * 组织管理 store 工厂（任务 6，规格 2026-09-08 §4 分组/项目端点消费面）：分组/项目清单并行
  * 拉取 + 建分组/改名/删除 + 建项目/改名/移动/删除 actions。错误通道按呈现面拆分（users/workspaces
@@ -41,6 +42,9 @@ export function createOrgStore(deps: OrgStoreDeps) {
       actionError: null as string | null,
     }),
     actions: {
+      access(workspaceId: string, projectId: string) {
+        return createCollaborationApi(client).access({workspaceId,projectId});
+      },
       activateScope(workspaceId: string): void {
         if (currentScope === workspaceId) return;
         this.reset();

@@ -38,7 +38,8 @@ public class ProjectAccessService {
         Set<Capability> granted = role.map(r -> {
             var allowed = java.util.EnumSet.noneOf(Capability.class);
             var scope=memberships.managed(userId).get(workspaceId);
-            for (Capability capability : Capability.values()) if (evaluate(userId, workspaceId, projectId, r, capability, scope).effective()) allowed.add(capability);
+            var input=inputs(userId,workspaceId,projectId);
+            for (Capability capability : Capability.values()) if (evaluate(input, projectId, r, capability, scope).effective()) allowed.add(capability);
             return Set.copyOf(allowed);
         }).orElse(Set.of());
         return new ProjectAccessView(enabled,
@@ -54,17 +55,24 @@ public class ProjectAccessService {
 
     public java.util.List<CapabilityRow> capabilityRows(Long userId, Long workspaceId, Long projectId) {
         var decision = resolve(userId, workspaceId, projectId);
-        var local = records.capabilities(workspaceId, projectId == null ? 0 : projectId, userId);
+        var input=inputs(userId,workspaceId,projectId);
+        var local=projectId==null?input.workspace():input.project();
         var scope=memberships.managed(userId).get(workspaceId);
         return java.util.Arrays.stream(Capability.values()).map(capability -> decision.effectiveRole()
-                .map(role -> evaluate(userId, workspaceId, projectId, role, capability, scope))
+                .map(role -> evaluate(input, projectId, role, capability, scope))
                 .orElse(new CapabilityRow(capability.code(), local.getOrDefault(capability.code(), "inherit"), false, "unavailable", floor(capability), "unavailable"))).toList();
     }
 
-    private CapabilityRow evaluate(Long userId, Long workspaceId, Long projectId, Role role, Capability capability, MembershipRepo.DirectoryScope scope) {
-        String code = capability.code();
-        var workspaceMember = records.capabilities(workspaceId, 0, userId);
-        var projectMember = projectId == null ? java.util.Map.<String,String>of() : records.capabilities(workspaceId, projectId, userId);
+    private record Inputs(java.util.Map<String,String> workspace,java.util.Map<String,String> project,
+                          java.util.Map<String,String> wsDefaults,java.util.Map<String,String> projectDefaults) {}
+    private Inputs inputs(Long user,Long ws,Long project){
+        return new Inputs(records.capabilities(ws,0,user),project==null?java.util.Map.of():records.capabilities(ws,project,user),
+            records.defaults(ws,0),project==null?java.util.Map.of():records.defaults(ws,project));
+    }
+    private CapabilityRow evaluate(Inputs input,Long projectId,Role role,Capability capability,MembershipRepo.DirectoryScope scope) {
+        String code=capability.code();
+        var workspaceMember=input.workspace();
+        var projectMember=input.project();
         String local = (projectId == null ? workspaceMember : projectMember).getOrDefault(code, "inherit");
         if (scope!=null && !scope.capabilities().contains(code))
             return new CapabilityRow(code, local, false, "directory-policy", floor(capability), "directory-policy");
@@ -74,9 +82,9 @@ public class ProjectAccessService {
             return new CapabilityRow(code, local, false, "explicit-deny", floor(capability), "explicit-deny");
         if ("allow".equals(projectMember.get(code))) return new CapabilityRow(code, local, true, "project-member", floor(capability), "allowed");
         if ("allow".equals(workspaceMember.get(code))) return new CapabilityRow(code, local, true, "workspace-member", floor(capability), "allowed");
-        String projectDefault = projectId == null ? "inherit" : records.defaults(workspaceId, projectId).getOrDefault(code, "inherit");
+        String projectDefault = projectId == null ? "inherit" : input.projectDefaults().getOrDefault(code, "inherit");
         if (!projectDefault.equals("inherit")) return new CapabilityRow(code, local, projectDefault.equals("allow"), "project-default", floor(capability), projectDefault);
-        String workspaceDefault = records.defaults(workspaceId, 0).getOrDefault(code, "inherit");
+        String workspaceDefault = input.wsDefaults().getOrDefault(code, "inherit");
         if (!workspaceDefault.equals("inherit")) return new CapabilityRow(code, local, workspaceDefault.equals("allow"), "workspace-default", floor(capability), workspaceDefault);
         return new CapabilityRow(code, local, defaults(role).contains(capability), "builtin-role", floor(capability), "builtin-role");
     }

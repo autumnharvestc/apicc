@@ -29,6 +29,11 @@ public class WorkspaceController {
     }
 
     /** 200 我参与的工作区列表 [{id, name, myRole, createdAt}]（登录即可）。 */
+    @GetMapping("/api/v1/workspace-creation")
+    public boolean creationAllowed(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller){
+        return workspaces.canCreate(caller);
+    }
+
     @GetMapping("/api/v1/workspaces")
     public List<WorkspaceView> list(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller) {
         return workspaces.list(caller);

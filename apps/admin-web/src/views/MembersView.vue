@@ -34,9 +34,58 @@ const capabilityKey = computed(() => JSON.stringify([workspaceId.value, capabili
 const savingCapabilities = computed(() => pendingCapabilitySaves.value.has(capabilityKey.value));
 const {outdated,rebase}=useDraftRevision(capabilityDraft,()=>capabilityTarget.value?props.workspaces.accessMembers[`${workspaceId.value}//${capabilityTarget.value}`]?.revision:undefined);
 const accessGuard = ref<InstanceType<typeof AccessGuard>>();
+let subjectRead=0;
+const subject=computed(()=>props.workspaces.members.find(row=>row.userId===capabilityTarget.value));
+const pending=ref<{id:string;name:string;revision:number}[]>([]);
+const template=ref('viewer');
+const projectFilter=ref('');
+const preview=ref<Awaited<ReturnType<WorkspacesStore['previewTeam']>>>(null);
+const preparing=ref(false);
+let proposal=0;
+watch([template,pending],()=>{proposal++;preview.value=null;preparing.value=false},{deep:true,flush:'sync'});
+const recipients=()=>pending.value.map(({id,revision})=>({id,revision}));
+const capabilityLabel=(code:string)=>t('collaboration.accessCodes.'+code.replaceAll('.','_'));
+async function prepareAssignment(){
+ const ws=workspaceId.value, sequence=++proposal;
+ if(!await accessGuard.value?.check() || sequence!==proposal || ws!==workspaceId.value)return;
+ subjectRead++;capabilityTarget.value=null;
+ preparing.value=true;
+ try{
+   const rows=await props.workspaces.previewTeam(ws,template.value,recipients());
+   if(sequence===proposal && ws===workspaceId.value)preview.value=rows;
+ }finally{if(sequence===proposal)preparing.value=false}
+}
+function queue(id:string,name:string,revision:number) {
+  if(props.workspaces.memberSubmitting)return;
+  if(!pending.value.some(item=>item.id===id)&&pending.value.length<50)pending.value.push({id,name,revision});
+  preview.value=null;
+}
+async function assign(){
+ const ws=workspaceId.value;
+ const checked=preview.value;
+ if(!checked || !await accessGuard.value?.check() || preview.value!==checked || ws!==workspaceId.value)return;
+ subjectRead++;capabilityTarget.value=null;
+ const ok=await props.workspaces.assignTeam(ws,template.value,recipients());
+ if(ws!==workspaceId.value)return;
+ preview.value=null;
+ if(ok){pending.value=[];resetPicker()}
+}
+async function changePage(offset:number, project=projectFilter.value){
+  if(!await accessGuard.value?.check())return;
+  capabilityTarget.value=null;subjectRead++;
+  const result=await props.workspaces.loadMembers(workspaceId.value,{offset,search:keyword.value,project});
+  if(result.ok)projectFilter.value=project;
+}
 function resetChanges(){ capabilityDraft.value={}; }
 async function chooseSubject(id:string|null){
   if (id===capabilityTarget.value || !await accessGuard.value?.check())return;
+  const ticket=++subjectRead, edits=capabilityEditGeneration;
+  if(id && props.workspaces.teamPage){
+    const ws=workspaceId.value;
+    try{await props.workspaces.readAccessMember({workspaceId:ws},id,true)}
+    catch(e){if(ticket===subjectRead&&workspaceId.value===ws)props.workspaces.membersError=e instanceof Error?e.message:t('governance.loadError');return}
+    if(ticket!==subjectRead||workspaceId.value!==ws||edits!==capabilityEditGeneration)return;
+  }
   capabilityTarget.value=id;
   resetChanges();
 }
@@ -70,12 +119,17 @@ const { username: addUserName, options: candidateOptions, onSearch: onSearchUser
  */
 watch(
   workspaceId,
-  async (id) => {
+  async (id,previous) => {
+    if(previous){cancelTransfer();removeTargetUserId.value=null;keyword.value="";addRole.value="VIEWER";}
+    projectFilter.value='';
     if (!id) return;
     capabilityTarget.value=null;capabilityDraft.value={};
     resetPicker();
     props.workspaces.clearCandidates();
-    const res = await props.workspaces.loadMembers(id);
+    pending.value=[];preview.value=null;subjectRead++;
+    const res = await props.workspaces.loadMembers(id,{offset:0,search:''});
+    if(workspaceId.value!==id)return;
+    if(res.ok&&props.workspaces.teamPage)void props.workspaces.loadManagementProjects(id);
     if (!res.ok && res.forbidden) {
       // 403 直达（非 ADMIN）：原因入 membersError（仅成员面通道呈现，不外溢列表页），弹回 /workspaces（裁定 C）
       await router.push({ name: "workspaces" });
@@ -85,11 +139,10 @@ watch(
 );
 
 const columns = computed(() => [
-  { title: t("members.colDisplayName"), dataIndex: "displayName", key: "displayName" },
-  { title: t("members.colUsername"), dataIndex: "username", key: "username" },
-  { title: t("members.colRole"), dataIndex: "role", key: "role", width: 150 },
-  { title: t("members.colAccess"), key: "access", width: 280 },
-  { title: t("members.colActions"), key: "actions", width: 420 },
+  { title: t("members.colDisplayName") + ' / ' + t('members.colUsername'), dataIndex: "displayName", key: "displayName" },
+  { title: t("members.colRole"), dataIndex: "role", key: "role", width: 184 },
+  { title: projectFilter.value?t("team.effective"):t("members.colAccess"), key: "access", width: 185 },
+  { title: t("members.colActions"), key: "actions", width: 330 },
 ]);
 
 // —— 筛选（纯展示层：不发请求、不改 store；空值时清除按钮禁用）——
@@ -97,15 +150,15 @@ const keyword = ref("");
 const filtering = computed(() => keyword.value.trim() !== "");
 const filteredMembers = computed(() => {
   const q = keyword.value.trim().toLowerCase();
-  if (q === "") return props.workspaces.members;
+  if (q === "" || props.workspaces.teamPage) return props.workspaces.members;
   return props.workspaces.members.filter((m) => m.displayName.toLowerCase().includes(q) || m.username.toLowerCase().includes(q));
 });
 function clearFilter(): void {
   keyword.value = "";
+  if(props.workspaces.teamPage)void changePage(0);
 }
 
 /** 角色胶囊配色（纯展示；提交值与判定仍用原枚举）。 */
-const ROLE_PILL: Record<string, string> = { OWNER: "pill-accent", ADMIN: "pill-info", EDITOR: "pill-pass", VIEWER: "" };
 
 const ROLE_OPTIONS: AdminRole[] = ["OWNER", "ADMIN", "EDITOR", "VIEWER"];
 /** 添加成员角色下拉排除 OWNER（任务 5 审查顺修·重要）：非成员直接授 OWNER 走不到转让确认；
@@ -113,11 +166,23 @@ const ROLE_OPTIONS: AdminRole[] = ["OWNER", "ADMIN", "EDITOR", "VIEWER"];
 const ADD_ROLE_OPTIONS: AdminRole[] = ["ADMIN", "EDITOR", "VIEWER"];
 
 function isOwnerRow(member: AdminMember): boolean {
-  return member.role === "OWNER";
+  return member.role === "OWNER" || Boolean("managed" in member && member.managed) || Boolean("disabled" in member && member.disabled);
+}
+
+async function beforeMembershipWrite(userId:string){
+  const key=capabilityKey.value;
+  if(capabilityTarget.value===userId){
+    if(!await accessGuard.value?.check()||key!==capabilityKey.value)return false;
+    capabilityTarget.value=null;
+    resetChanges();
+  }
+  subjectRead++;
+  return true;
 }
 
 async function onRoleChange(member: AdminMember, role: AdminRole): Promise<void> {
   if (role === member.role) return; // 未变化不发请求
+  if(!await beforeMembershipWrite(member.userId))return;
   if (role === "OWNER") {
     // OWNER 转让：受控确认（裁定 B），确认后才 PUT
     transferTarget.value = member;
@@ -140,11 +205,14 @@ const transferConfirmed = computed(() => transferTarget.value !== null && transf
 
 async function onTransferConfirm(): Promise<void> {
   if (!transferConfirmed.value || transferTarget.value === null) return;
-  const ok = await props.workspaces.changeRole(workspaceId.value, transferTarget.value.userId, "OWNER");
+  const target=transferTarget.value;
+  if(!await beforeMembershipWrite(target.userId)||transferTarget.value!==target||!transferConfirmed.value)return;
+  const ok = await props.workspaces.changeRole(workspaceId.value, target.userId, "OWNER");
   if (ok) cancelTransfer(); // 成功后 current 已重选（自身降为 ADMIN），Layout 显隐随响应式联动
 }
 
 async function onRemove(userId: string): Promise<void> {
+  if(!await beforeMembershipWrite(userId)){removeTargetUserId.value=null;return;}
   await props.workspaces.removeMember(workspaceId.value, userId);
   removeTargetUserId.value = null; // 确认后收起气泡（受控 open）
 }
@@ -168,6 +236,7 @@ async function onAdd(): Promise<void> {
     return;
   }
   if(addReading.value||addSubject.value?.userId!==userId)return;
+  if(!await beforeMembershipWrite(userId)||resolveId()!==userId||addSubject.value?.userId!==userId)return;
   const ok = await props.workspaces.addMember(workspaceId.value, userId, addRole.value,addSubject.value.revision);
   if (ok) {
     resetPicker();
@@ -223,6 +292,7 @@ async function onAdd(): Promise<void> {
           data-testid="members-add-role"
           :options="ADD_ROLE_OPTIONS.map((r) => ({ value: r, label: roleLabel(r) }))"
         />
+        <a-button v-if="workspaces.teamPage" data-testid="invite-queue" :disabled="!addSubject || addReading || workspaces.memberSubmitting" @click="addSubject && queue(addSubject.userId,addUserName,addSubject.revision)">{{t("team.queue")}}</a-button>
         <a-button type="primary" :disabled="!!resolveId()&&!addSubject||addReading" :loading="workspaces.memberSubmitting" data-testid="members-add-submit" @click="onAdd">
           {{ t("members.addSubmit") }}
         </a-button>
@@ -254,8 +324,42 @@ async function onAdd(): Promise<void> {
       <span class="filter-count num">{{ t("members.resultCount", { shown: filteredMembers.length, total: workspaces.members.length }) }}</span>
     </div>
 
+    <div v-if="workspaces.teamPage" class="team-tools">
+      <select v-if="workspaces.managementWorkspaceId===workspaceId&&workspaces.managementProjects.length" :aria-label="t('team.effective')" data-testid="team-project" :value="projectFilter"
+        @change="changePage(0,($event.target as HTMLSelectElement).value);($event.target as HTMLSelectElement).value=projectFilter">
+        <option value="">{{t('team.all')}}</option>
+        <option v-for="project in workspaces.managementProjects" :key="project.id" :value="project.id">{{project.name}}</option>
+      </select>
+      <a-button @click="changePage(0)" :loading="workspaces.membersLoading">{{ t('governance.query') }}</a-button>
+      <button :disabled="!workspaces.teamPage.offset" @click="changePage(workspaces.teamPage.offset-50)">‹ {{t('team.previous')}}</button>
+      {{workspaces.members.length?workspaces.teamPage.offset+1:0}}–{{workspaces.teamPage.offset+workspaces.members.length}} / {{workspaces.teamPage.total}}
+      <button :disabled="workspaces.teamPage.offset+50>=workspaces.teamPage.total" @click="changePage(workspaces.teamPage.offset+50)">{{t('team.next')}} ›</button>
+    </div>
+    <section v-if="pending.length" class="section" data-testid="team-preview">
+      <fieldset :disabled="workspaces.memberSubmitting" class="team-tools">
+        <select v-model="template" :aria-label="t('team.template')">
+          <option v-for="key in ['viewer','editor','runner']" :key="key" :value="key">{{t('team.'+key)}}</option>
+        </select>
+        <button v-for="person in pending" :key="person.id" @click="pending=pending.filter(x=>x!==person)">{{person.name}} ×</button>
+        <button @click="pending=[]">{{t('common.cancel')}}</button>
+        <a-button v-if="!preview" :loading="preparing" data-testid="preview-team" @click="prepareAssignment">{{t('team.preview')}}</a-button>
+        <template v-else>
+          <strong>{{ workspaces.current?.name }} · {{ pending.length }} · {{ t('team.'+template) }}</strong>
+          <span>{{t('team.effects')}}</span>
+          <ul class="team-review" data-testid="assignment-review">
+            <li v-for="entry in preview" :key="entry.id">
+              <b>{{entry.displayName}} · {{entry.username}}</b>
+              {{entry.role?roleLabel(entry.role):t('collaboration.noMembership')}} → {{roleLabel(template==='viewer'?'VIEWER':'EDITOR')}}
+              · {{t('team.exceptions',{count:entry.overrides})}}
+              <strong v-if="entry.restrictions.length">{{t('team.retained')}} · {{ entry.restrictions.map(capabilityLabel).join(' · ') }}</strong>
+            </li>
+          </ul>
+          <a-button type="primary" :loading="workspaces.memberSubmitting" data-testid="assign-team" @click="assign">{{t('governance.save')}}</a-button>
+        </template>
+      </fieldset>
+    </section>
     <a-table
-      :scroll="{x:1000}"
+      :scroll="{x:920}"
       :columns="columns"
       :data-source="filteredMembers"
       row-key="userId"
@@ -274,19 +378,9 @@ async function onAdd(): Promise<void> {
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'displayName'">
           <span class="cell-text" :title="record.displayName">{{ record.displayName }}</span>
-        </template>
-        <template v-else-if="column.key === 'username'">
-          <span class="mono" :title="record.username">{{ record.username }}</span>
+          <span v-if="record.username!==record.displayName" class="mono cell-text access-line" :title="record.username">{{ record.username }}</span>
         </template>
         <template v-else-if="column.key === 'role'">
-          <span class="pill" :class="ROLE_PILL[record.role as AdminRole]">{{ roleLabel(record.role) }}</span>
-        </template>
-        <template v-else-if="column.key === 'access'">
-          <span v-if="workspaces.accessMembers[`${workspaceId}//${record.userId}`]" class="access-line num">{{t('collaboration.currentRevision')}}: {{workspaces.accessMembers[`${workspaceId}//${record.userId}`]?.revision}} · {{t('collaboration.currentRole')}}: {{roleLabel(workspaces.accessMembers[`${workspaceId}//${record.userId}`]?.workspaceRole??t('collaboration.noMembership'))}}</span>
-          <span v-else class="muted">—</span>
-        </template>
-        <template v-else-if="column.key === 'actions'">
-          <div class="row-actions">
             <a-select
               :value="workspaces.memberDrafts[`${workspaceId}//${record.userId}`]??record.role"
               :disabled="isOwnerRow(record as AdminMember)"
@@ -297,14 +391,24 @@ async function onAdd(): Promise<void> {
               :options="ROLE_OPTIONS.map((r) => ({ value: r, label: roleLabel(r) }))"
               @change="(value) => onRoleChange(record as AdminMember, value as AdminRole)"
             />
+        </template>
+        <template v-else-if="column.key === 'access'">
+          <span v-if="projectFilter">{{record.effectiveRole?roleLabel(record.effectiveRole):t('team.denied')}}</span>
+          <span v-else-if="workspaces.accessMembers[`${workspaceId}//${record.userId}`]" class="access-line num">{{t('collaboration.currentRevision')}}: {{workspaces.accessMembers[`${workspaceId}//${record.userId}`]?.revision}} · {{t('collaboration.currentRole')}}: {{roleLabel(workspaces.accessMembers[`${workspaceId}//${record.userId}`]?.workspaceRole??t('collaboration.noMembership'))}}</span>
+          <span v-else-if="workspaces.teamPage">{{ t('collaboration.currentRevision') }} {{record.revision}} {{record.disabled?t('team.disabled'):''}} {{record.managed?t('team.managed'):''}}</span>
+          <span v-else class="muted">—</span>
+        </template>
+        <template v-else-if="column.key === 'actions'">
+          <div class="row-actions">
+
             <div class="row-actions--reveal">
+              <a-button v-if="workspaces.teamPage && !record.managed && !record.disabled && record.role!=='OWNER'" size="small" :data-testid="`queue-${record.userId}`" :disabled="workspaces.memberSubmitting" @click="queue(record.userId,record.username,record.revision)">{{t('team.queue')}}</a-button>
               <a-button size="small" :data-testid="`members-capabilities-${record.userId}`" @click="chooseSubject(record.userId)">
                 <template #icon><SafetyCertificateOutlined /></template>
                 {{t('collaboration.capability')}}
               </a-button>
-              <a-button size="small" :data-testid="`members-reload-${record.userId}`" :disabled="savingCapabilities" @click="workspaces.refreshAccessMember({workspaceId},record.userId)">
+              <a-button :title="t('collaboration.reload')" :aria-label="t('collaboration.reload')" size="small" :data-testid="`members-reload-${record.userId}`" :disabled="savingCapabilities" @click="workspaces.refreshAccessMember({workspaceId},record.userId)">
                 <template #icon><ReloadOutlined /></template>
-                {{t('collaboration.reload')}}
               </a-button>
               <a-popconfirm
                 :title="t('members.removeTitle')"
@@ -333,10 +437,10 @@ async function onAdd(): Promise<void> {
       </template>
     </a-table>
 
-    <section v-if="capabilityTarget&&workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]" class="section capability-editor" data-testid="member-capability-editor">
+    <section v-if="capabilityTarget&&workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]" class="section capability-editor team-side" data-testid="member-capability-editor">
       <div class="section-head">
         <SafetyCertificateOutlined class="section-icon" aria-hidden="true" />
-        <h3 class="section-title">{{t('collaboration.capability')}} · {{capabilityTarget}}</h3>
+        <h3 class="section-title">{{subject?.displayName}} · {{subject?.username}} · {{capabilityTarget}} · {{subject?roleLabel(subject.role):''}}</h3>
         <span class="pane-count num">{{t('collaboration.currentRevision')}}: {{workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]?.revision}}</span>
         <button type="button" class="add-reload" @click="workspaces.refreshAccessMember({workspaceId},capabilityTarget)">
           <ReloadOutlined />
@@ -344,7 +448,14 @@ async function onAdd(): Promise<void> {
         </button>
       </div>
       <button type="button" class="row-action" data-testid="close-capabilities" @click="chooseSubject(null)">{{ t('common.cancel') }}</button>
+      <button type="button" data-testid="member-revert" :disabled="!Object.keys(capabilityDraft).length" @click="resetChanges">{{ t('team.revert') }}</button>
       <RevisionNotice v-if="outdated" kind="member" @rebase="rebase" @discard="resetChanges"/>
+      <details class="access-help">
+        <summary>{{t('team.execution')}}</summary>
+        <ul><li v-for="item in workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]!.capabilities.filter(row=>!row.effective)" :key="item.code">{{capabilityLabel(item.code)}} · {{t('team.blocked')}}</li></ul>
+        <p>{{ t('team.scopeHelp') }}</p>
+        <button type="button" @click="router.push({name:'workspace-org',params:{id:workspaceId},query:projectFilter?{projectId:projectFilter}:{}})">{{t('team.scopeLink')}}</button>
+      </details>
       <CollaborationAccessTable :rows="workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]!.capabilities" :draft="capabilityDraft" :saving="savingCapabilities" @save="saveCapabilities"/>
     </section>
 
@@ -471,12 +582,12 @@ async function onAdd(): Promise<void> {
 }
 
 .members-view :deep(.ant-table-tbody > tr > td) {
-  padding: 5px 14px;
+  padding: 9px 10px;
 }
 
 .cell-text {
   display: block;
-  max-width: 220px;
+  max-width: 182px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -495,7 +606,7 @@ async function onAdd(): Promise<void> {
 }
 
 .role-select {
-  width: 150px;
+  width: 152px;
   flex: none;
 }
 
@@ -503,19 +614,8 @@ async function onAdd(): Promise<void> {
   display: flex;
   align-items: center;
   gap: 6px;
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-std);
-}
-
-:deep(.ant-table-tbody > tr:hover) .row-actions--reveal,
-:deep(.ant-table-tbody > tr:focus-within) .row-actions--reveal {
+  flex-wrap: wrap;
   opacity: 1;
-}
-
-@media (hover: none) {
-  .row-actions--reveal {
-    opacity: 1;
-  }
 }
 
 .capability-editor {
@@ -549,4 +649,10 @@ async function onAdd(): Promise<void> {
   font-size: var(--font-size-md);
   color: var(--text-secondary);
 }
+.team-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 0;border:0}
+.team-review{flex-basis:100%;padding-left:20px;line-height:1.9;margin:0}
+.access-help{padding:10px 0;line-height:1.6}.access-help summary{cursor:pointer}
+.team-side.capability-editor{position:fixed;z-index:850;top:0;right:0;width:min(90vw,880px);height:100dvh;margin:0;overflow:auto;background:var(--bg);padding:20px;box-shadow:-6px 0 24px #14213425}
+.team-side .section-head{position:sticky;top:-20px;z-index:2;background:var(--bg);padding:12px 0;flex-wrap:wrap}
+.team-side :deep(.access-table){overflow-x:auto}
 </style>

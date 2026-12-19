@@ -13,11 +13,26 @@ import { useAdminFormNavigation } from "../composables/adminFormNavigation.js";
 import StressCapacityView from '../components/StressCapacityView.vue';
 import { CloseCircleOutlined, InboxOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons-vue";
 const props = defineProps<{ agents: AgentsStore; platform: boolean; workspaceId?: string }>();
-const { t } = useI18n();
+const { t,locale } = useI18n();
+const tr=(zh:string,en:string)=>locale.value==='zh-CN'?zh:en;
 const draft = ref<Record<string,string|number>>({}), policyDraft = ref<Record<string,string|number>>({});
 const nodeName = ref(""), accepting = ref(true), queue = ref(100), createName = ref("");
 const grantIds = ref<string[]>([]), allocationAgent = ref(""), allocationIds = ref<string[]>([]);
 const revokeConfirmed = ref(false);
+const rotationConfirmed = ref(false);
+const affectedWorkspaces = computed(()=>props.agents.workspaceIds.map(id=>{
+  const name=props.agents.directory.find(row=>row.id===id)?.name;
+  return name ? name+' · '+id : '#'+id;
+}));
+async function changeIdentity(action:'issue'|'revoke'){
+  const node=props.agents.node;
+  if (!node || node.revoked || locked.value || !(action==='issue'?rotationConfirmed.value:revokeConfirmed.value) || !mayLeave()) return;
+  rotationConfirmed.value=false;
+  revokeConfirmed.value=false;
+  props.agents.enrollment=null;
+  if(action==='issue') await props.agents.issueEnrollment(node.id);
+  else await props.agents.revoke(node.id);
+}
 const queueNever=ref(false);
 const agentFields = Object.keys(defaultAgentConfig) as (keyof typeof defaultAgentConfig)[];
 const policyFields = Object.keys(defaultPolicyConfig) as (keyof typeof defaultPolicyConfig)[];
@@ -55,6 +70,10 @@ watch(()=>props.agents.node, node=>{
   nodeName.value=node?.name??""; accepting.value=node?.acceptingJobs??true;queue.value=node?.agentPolicy.maxQueuedJobs??100;revokeConfirmed.value=false;
 },{immediate:true});
 watch(()=>props.agents.workspaceIds,ids=>{grantIds.value=[...ids];},{immediate:true});
+watch(()=>[props.agents.node,props.agents.workspaceIds],()=>{
+  rotationConfirmed.value=false;
+  revokeConfirmed.value=false;
+});
 watch(()=>props.agents.allocation,ids=>{allocationIds.value=[...ids];},{immediate:true});
 watch(()=>props.agents.workspace,()=>{policyDraft.value={};queueNever.value=false;});
 watch(()=>[props.platform,props.workspaceId] as const,([platform,ws])=>{
@@ -223,10 +242,17 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
             </section>
             <section class="section">
               <div class="section-head"><h3 class="section-title">{{ t("agents.registration") }}</h3></div>
-              <div class="form-actions"><button :disabled="agents.busy||agents.node.revoked" @click="agents.issueEnrollment(agents.node.id)">{{ t("agents.issueEnrollment") }}</button></div>
+              <div data-testid="agent-impact" class="identity-impact">
+                <strong>{{ agents.node.name }} · #{{ agents.node.id }} · {{ affectedWorkspaces.length }} {{ tr('个已授权工作区','authorized workspaces') }}</strong>
+                <p v-if="affectedWorkspaces.length">{{ affectedWorkspaces.join(' · ') }}</p>
+                <p>{{ tr('先暂停接单，核对在途任务、计划和默认代理。请联系受影响的项目负责人确认迁移，工作区授权数不代表在途任务数。','Pause new jobs. Check running jobs, schedules and project defaults with each project owner before migration. Workspace grants do not count active jobs.') }}</p>
+                <p>{{ tr('用新码登记后，旧身份将失效。请核对新心跳和脚本授权后再接单。退役将撤销节点身份，依赖它的计划可能无法执行。','Enrolling with the new code replaces the old identity. Verify heartbeat and script grants before resuming. Retirement revokes this identity and can interrupt dependent schedules.') }}</p>
+              </div>
+              <label class="switch"><input type="checkbox" data-testid="agent-rotation-confirm" v-model="rotationConfirmed" :disabled="locked||agents.node.revoked" /><span>{{ tr('我已核对影响，确认签发新登记码','I have reviewed the impact and want to issue a new enrollment code') }}</span></label>
+              <div class="form-actions"><button data-testid="agent-issue" :disabled="!rotationConfirmed||locked||agents.node.revoked" @click="changeIdentity('issue')">{{ t("agents.issueEnrollment") }}</button></div>
               <div v-if="agents.enrollment" class="enrollment"><p class="hint">{{ t("agents.enrollmentHint") }} · {{ t("agents.expires") }} {{ readableTime(agents.enrollment.expiresAt) }}</p><output class="token mono">{{ agents.enrollment.enrollmentToken }}</output><button type="button" @click="agents.enrollment=null">{{ t('agents.hideEnrollment') }}</button></div>
-              <label class="switch"><input type="checkbox" v-model="revokeConfirmed" /><span>{{ t("agents.revokeConfirm") }}</span></label>
-              <div class="form-actions"><button class="danger-action" :disabled="!revokeConfirmed||agents.busy||agents.node.revoked" @click="mayLeave() && agents.revoke(agents.node.id)">{{ t("agents.revoke") }}</button></div>
+              <label class="switch"><input type="checkbox" v-model="revokeConfirmed" :disabled="locked||agents.node.revoked" /><span>{{ t("agents.revokeConfirm") }}</span></label>
+              <div class="form-actions"><button class="danger-action" :disabled="!revokeConfirmed||locked||agents.node.revoked" @click="changeIdentity('revoke')">{{ t("agents.revoke") }}</button></div>
             </section>
           </template>
         </div>
@@ -243,6 +269,8 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
   max-width: 1500px;
   min-width: 0;
 }
+.identity-impact { overflow-wrap:anywhere; line-height:1.6; margin-bottom:12px; }
+.identity-impact p { margin:4px 0; }
 
 .page-head-text {
   min-width: 0;

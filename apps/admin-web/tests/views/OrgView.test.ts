@@ -4,6 +4,7 @@
 // UsersView 同款传送门 body 作用域查询）、新建项目（groupId 预选当前分组）/项目改名/移动
 // （move 载荷 { groupId } 断言）/删除确认、409 弹窗内就近上屏不关窗、myRole 非 ADMIN+ 操作
 // 按钮显隐、菜单「组织管理」所有成员可见（LayoutView）。fetch 桩模式与 UsersView 测试同款。
+import { currentAccess, publication, audit, grants } from "../helpers/collaboration.js";
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { createAdminI18n } from "../../src/i18n/index.js";
@@ -95,6 +96,7 @@ type ProjectFixture = { id: string; groupId: string; name: string; createdAt: st
 
 /** 默认组织链路：详情（myRole 可覆写）+ 分组/项目清单 + 写动作注入点（清单可变模拟刷新结果）。 */
 function orgHandler(opts: {
+  access?: unknown;
   detail?: typeof DETAIL_OWNER | typeof DETAIL_EDITOR | typeof DETAIL_VIEWER;
   groups?: GroupFixture[];
   projects?: ProjectFixture[];
@@ -111,6 +113,7 @@ function orgHandler(opts: {
   const projects = (opts.projects ?? PROJECTS).map((p) => ({ ...p }));
   return (req) => {
     const { method, url } = req;
+    if(url.endsWith('/access'))return json(200,opts.access??{...currentAccess,workspaceRole:opts.detail?.myRole??'OWNER',projectOverride:'ADMIN',overrideState:'explicit'});
     if (url === `${BASE}/workspaces/ws-1` && method === "GET") return json(200, opts.detail ?? DETAIL_OWNER);
     if (url === `${BASE}/workspaces` && method === "GET") return json(200, opts.workspaceList ?? []);
     if (url === `${BASE}/workspaces/ws-1/groups` && method === "GET") return json(200, groups);
@@ -454,4 +457,58 @@ it("keeps the filtered project when returning from execution and collaboration",
   await flushPromises();
   expect(wrapper.find('[data-testid=org-project-card-p2]').exists()).toBe(true);
   expect(wrapper.get<HTMLInputElement>('[data-testid=org-project-search]').element.value).toBe("库存");
+});
+
+it.each([
+  { capabilities: ['mock.manage'], allowed: true },
+  { capabilities: ['publication.manage'], allowed: false },
+  { capabilities: ['mock.logs.read', 'publication.manage'], allowed: false },
+])('M04 authorizes mock grants only with mock.manage for $capabilities',async ({capabilities, allowed})=>{
+  const handler = orgHandler({detail:DETAIL_EDITOR,access:{...currentAccess,workspaceRole:'EDITOR',effectiveRole:'EDITOR',capabilities}});
+  const {wrapper,calls} = await mountOrg(req=>req.url.includes('/publications?') ? json(200,{items:[publication],nextCursor:null})
+    : req.url.includes('/grants?') ? json(200,grants) : handler(req), {path:'/workspaces/ws-1/projects/p1/collaboration#mock'});
+  await flushPromises();
+  expect(wrapper.find('[data-testid="shared-mock"]').exists()).toBe(true);
+  expect(wrapper.find('[data-testid="grant-create"]').exists()).toBe(allowed);
+  expect(calls.some(c=>c.url.includes('/grants?'))).toBe(allowed);
+  expect(wrapper.get('[data-testid="mock-logs-load"]').attributes('disabled') === undefined).toBe(capabilities.includes('mock.logs.read'));
+});
+
+it.each([
+  { role:'VIEWER', capabilities:['audit.read'], policy:false, directory:false, edit:false },
+  { role:'EDITOR', capabilities:['sync.manage'], policy:false, directory:false, edit:true },
+  { role:'ADMIN', capabilities:['sync.check'], policy:true, directory:false, edit:false },
+])('M04 sync management is independent of project directory and read access for $role', async({role, capabilities, policy, directory, edit})=>{
+  const handler=orgHandler({detail:DETAIL_VIEWER,access:{...currentAccess,workspaceRole:'VIEWER',effectiveRole:role,capabilities}});
+  const {wrapper,calls}=await mountOrg(req=>req.url.includes('/audit?')?json(200,audit):handler(req),
+    {path:'/workspaces/ws-1/projects/p1/sync-access'});
+  await flushPromises();
+  expect(wrapper.find('[data-testid="project-sync-access-view"]').exists()).toBe(true);
+  expect(calls.some(c=>c.url.endsWith('/access-projects'))).toBe(directory);
+  expect(calls.some(c=>c.url.endsWith('/access-policy'))).toBe(policy);
+  expect(calls.some(c=>c.url.includes('/audit?'))).toBe(capabilities.includes('audit.read'));
+  expect(wrapper.find('[data-testid="sync-policy-link"]').exists()).toBe(edit);
+});
+
+it('shows only independent audit and log routes, including the non-admin project override',async()=>{
+ const {wrapper}=await mountOrg(orgHandler({detail:DETAIL_VIEWER,access:{...currentAccess,effectiveRole:'VIEWER',workspaceRole:'VIEWER',capabilities:['audit.read','mock.logs.read']}}));
+ expect(wrapper.findAll('[data-testid^="org-project-collaboration-"]').map(b=>b.attributes('data-testid')?.split('-').pop())).toEqual(['mock','audit']);
+ expect(wrapper.find('[data-testid^="org-project-schedule-grants-"]').exists()).toBe(false);
+});
+
+it('opens a Mock for a logs-only reader without asking for grants or policies, then handles audit and a denied direct link',async()=>{
+ const handler=orgHandler({detail:DETAIL_VIEWER,access:{...currentAccess,workspaceRole:'VIEWER',effectiveRole:'VIEWER',capabilities:['mock.logs.read','audit.read']}});
+ const path='/workspaces/ws-1/projects/p1/collaboration';
+ const {wrapper,router,calls}=await mountOrg(req=>req.url.includes('/publications?')?json(200,{items:[publication],nextCursor:null}):req.url.includes('/audit?')?json(200,audit):handler(req),{path:path+'#mock'});
+ await flushPromises();
+ expect(wrapper.get('[data-testid="shared-mock"]').text()).toContain('Mock');
+ expect(wrapper.get('[data-testid="mock-logs-load"]').attributes('disabled')).toBeUndefined();
+ expect(wrapper.find('[data-testid="grant-create"]').exists()).toBe(false);
+ expect(calls.some(c=>/\/grants|\/policy/.test(c.url))).toBe(false);
+ await router.push(path+'#audit');await flushPromises();
+ expect(wrapper.find('[data-testid="audit-visible"]').exists()).toBe(true);
+ await router.push(path+'#policy');await flushPromises();
+ expect(wrapper.get('[data-testid="project-denied"]').text()).toContain('管理员');
+ expect(wrapper.find('[data-testid="collaboration-view"]').exists()).toBe(false);
+ expect(wrapper.find('[data-testid="project-organization"]').exists()).toBe(true);
 });

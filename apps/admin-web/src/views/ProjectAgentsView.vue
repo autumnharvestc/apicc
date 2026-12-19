@@ -6,6 +6,7 @@ import { ExclamationCircleOutlined, LoadingOutlined } from "@ant-design/icons-vu
 import { defaultProjectPolicy, displayValue, wireValue, fieldUnit, readableTime, validationMessage, type PolicyPatch, type ScriptGrant } from "../api/agents.js";
 import type { AgentsStore } from "../stores/agents.js";
 import StressCapacityView from '../components/StressCapacityView.vue';
+import AgentRecovery from '../components/AgentRecovery.vue';
 const props=defineProps<{ agents: AgentsStore; workspaceId: string; projectId: string; agentId?: string }>();
 const {t}=useI18n();
 const associated = ref<string[]>([]), defaultAgent = ref(""), choice = ref(""), scriptAgent = ref("");
@@ -229,7 +230,8 @@ function agentName(id:string){return props.agents.candidates.find(n=>n.id===id)?
       </section>
 
       <section v-for="node in agents.project.agents" :key="node.id" class="section capacity-section">
-        <h4 v-if="node.stressCapacity" class="sub-title">{{node.name}}</h4>
+        <h4 class="sub-title">{{node.name}} · {{ t('agents.availability.'+node.availability) }}</h4>
+        <AgentRecovery :node="node" />
         <StressCapacityView v-if="node.stressCapacity" :capacity="node.stressCapacity" />
       </section>
 

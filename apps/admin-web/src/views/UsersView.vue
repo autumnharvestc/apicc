@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import PlatformDirectory from "../components/PlatformDirectory.vue";
 import AccountTransition from "../components/AccountTransition.vue";
 import {transitionMessages} from "../i18n/transition.js";
+const directoryAccount=ref<{id:string;username:string}>();
 import ConfirmChange from "../components/ConfirmChange.vue";
 import {activationSchema,identityTime,type Activation} from "../api/identity.js";
 import type { SessionStore } from "../stores/session.js";
@@ -165,6 +167,7 @@ async function onReset(): Promise<void> {
 </script>
 
 <template>
+  <PlatformDirectory v-if="client && directoryAccount" :client="client" :user="directoryAccount" @close="directoryAccount=undefined"/>
   <AccountTransition v-if="client && transitionTarget && session?.user" :client="client" :user="transitionTarget" :users="users.items"
     :actor="session.user.id" @close="transitionTarget=undefined" @changed="users.refresh()" />
   <div class="admin-page users-view" data-testid="users-view">
@@ -264,6 +267,7 @@ async function onReset(): Promise<void> {
           <div class="row-actions row-actions--reveal">
             <a-button v-if="client && session?.user" size="small" :data-testid="'user-handoff-'+record.id"
               @click="transitionTarget={...record} as AdminAccount">{{ handoff("title") }}</a-button>
+            <a-button v-if="client" size="small" :data-testid="'user-assign-'+record.id" @click="directoryAccount={id:record.id,username:record.username}">{{ t("governance.assign") }}</a-button>
             <a-button v-if="client && !record.disabled" size="small" :disabled="issuing" :data-testid="'user-activate-'+record.id"
               @click="activationTarget={...record} as AdminAccount">{{t("identity.issue")}}</a-button>
             <a-button

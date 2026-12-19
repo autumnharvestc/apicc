@@ -77,6 +77,7 @@ public class ProjectService {
         long wsId = EntityIds.parse(workspaceId);
         guard.requireMember(wsId, caller);
         return projects.listByWorkspace(wsId).stream()
+                .filter(p->guard.discoverable(wsId,caller,p.id()))
                 .map(ProjectView::of)
                 .toList();
     }

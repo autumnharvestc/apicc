@@ -1,3 +1,5 @@
+import {pathsZh,pathsEn} from './paths.js';
+import {governanceEn,governanceZh,teamEn,teamZh} from './governance.js';
 /**
  * i18n 工厂（M4 规格 §2 D8）：zh/en 成对，扁平命名空间沿用桌面端模式；组件内零内联文案。
  * 语言偏好持久化 localStorage（键 `apicc.admin.locale`，与裁定③的 token 键同一命名空间），
@@ -31,8 +33,13 @@ export function createAdminI18n() {
     legacy: false,
     locale: initialLocale(),
     fallbackLocale: "zh-CN",
-    messages: { "zh-CN": zhCN, en },
+    messages: {
+      "zh-CN": { ...zhCN, team:teamZh, governance:governanceZh, scope: { context:"项目设置", checking:"正在核对权限", denied:"暂无此项权限，请联系工作区或项目管理员。", unavailable:"无法核对权限，请检查连接。", retry:"重试", mockEmpty:"尚无共享 Mock。请在客户端打开项目，进入「协作与分享」发布 Mock。", moreMock:"继续查找 Mock", impact:"保存后对后续操作生效，未单独设置的下级范围会继承本次变更。", changes:"变更", grantImpact:"保存将替换此项目的显式调度授权。", grantAdd:"新增", grantRemove:"移除", ai:"AI 外发" } },
+      en: { ...en, team:teamEn, governance:governanceEn, scope: { context:"Project settings", checking:"Checking access", denied:"Request access from the workspace or project administrator.", unavailable:"Could not verify access. Check the connection.", retry:"Retry", mockEmpty:"No shared Mock. Publish one from Collaboration & sharing in the desktop project.", moreMock:"Find more Mocks", impact:"Applies to future actions and is inherited by scopes without an override.", changes:"Changes", grantImpact:"Saving replaces explicit scheduling grants in this project.", grantAdd:"Add", grantRemove:"Remove", ai:"AI outbound" } }
+    },
   });
+  i18n.global.mergeLocaleMessage('zh-CN',{paths:pathsZh});
+  i18n.global.mergeLocaleMessage('en',{paths:pathsEn});
   return {
     i18n,
     setLocale(locale: Locale) {

@@ -30,6 +30,8 @@ import NotificationChannelsView from '../views/NotificationChannelsView.vue';
 import ProjectScheduleGrantsView from '../views/ProjectScheduleGrantsView.vue';
 import CollaborationView from '../views/CollaborationView.vue';
 import {createCollaborationApi} from '../api/collaboration.js';
+import OperationsView from '../views/OperationsView.vue';
+import AiPolicyView from '../views/AiPolicyView.vue';
 import SyncPolicyView from '../views/SyncPolicyView.vue';
 import ProjectSyncAccessView from '../views/ProjectSyncAccessView.vue';
 import {bindAdminPolicyOwner} from '../stores/syncPolicy.js';
@@ -65,16 +67,20 @@ export function createAppRoutes(deps: AppRouterDeps): RouteRecordRaw[] {
       // 命名告警；子路由经具名（workspaces/workspace-members/workspace-acl）导航。
       path: "/",
       component: LayoutView,
-      props: { session: deps.session, workspaces: deps.workspaces },
+      props: { session: deps.session, workspaces: deps.workspaces, org: deps.org },
       meta: { requiresAuth: true },
       children: [
         { path: "", redirect: { name: "workspaces" } },
-        { path: "workspaces", name: "workspaces", component: WorkspacesView, props: { workspaces: deps.workspaces } },
+        { path: "workspaces", name: "workspaces", component: WorkspacesView, props: () => ({ workspaces: deps.workspaces,userId:deps.session.user?.id }) },
         {path:'collaboration',name:'platform-collaboration',component:CollaborationView,props:{api:collaboration,scope:{}},meta:{requiresSuperadmin:true}},
         {path:'workspaces/:id/collaboration',name:'workspace-collaboration',component:CollaborationView,props:route=>({api:collaboration,scope:{workspaceId:String(route.params.id)}})},
         {path:'workspaces/:id/projects/:projectId/collaboration',name:'project-collaboration',component:CollaborationView,props:route=>({api:collaboration,scope:{workspaceId:String(route.params.id),projectId:String(route.params.projectId)}})},
         {path:'workspaces/:id/sync-policy',name:'workspace-sync-policy',component:SyncPolicyView,props:route=>({client:deps.client,workspaceId:String(route.params.id)})},
+        {path:'workspaces/:id/ai-policy',name:'workspace-ai-policy',component:AiPolicyView,props:route=>({client:deps.client,workspaceId:String(route.params.id)})},
+        {path:'workspaces/:id/operations',name:'workspace-operations',component:OperationsView,props:route=>({client:deps.client,workspaceId:String(route.params.id)})},
         {path:'workspaces/:id/projects/:projectId/sync-policy',name:'project-sync-policy',component:SyncPolicyView,props:route=>({client:deps.client,workspaceId:String(route.params.id),projectId:String(route.params.projectId)})},
+        {path:'workspaces/:id/projects/:projectId/ai-policy',name:'project-ai-policy',component:AiPolicyView,props:route=>({client:deps.client,workspaceId:String(route.params.id),projectId:String(route.params.projectId)})},
+        {path:'workspaces/:id/projects/:projectId/operations',name:'project-operations',component:OperationsView,props:route=>({client:deps.client,workspaceId:String(route.params.id),projectId:String(route.params.projectId)})},
         {path:'workspaces/:id/sync-access',name:'workspace-sync-access',component:ProjectSyncAccessView,props:route=>({client:deps.client,workspaceId:String(route.params.id)})},
         {path:'workspaces/:id/projects/:projectId/sync-access',name:'project-sync-access',component:ProjectSyncAccessView,props:route=>({client:deps.client,workspaceId:String(route.params.id),projectId:String(route.params.projectId)})},
         // 成员/项目 ACL（任务 4/5 渐次填充）：真实视图均注入 workspaces 实例

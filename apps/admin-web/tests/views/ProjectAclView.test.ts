@@ -67,6 +67,20 @@ beforeAll(() => {
   });
 });
 
+it('cancelling a role change leaves the open capability draft visible and does not submit',async()=>{
+  const {wrapper,calls}=await mountAcl(aclHandler());
+  antdSelect(wrapper,'acl-project-select').vm.$emit('update:value','p-2');await flushPromises();
+  await wrapper.get('[data-testid=acl-capabilities-u-2]').trigger('click');await flushPromises();
+  const input='[data-testid="capability-input-task.execute"]';
+  await wrapper.get(input).setValue('deny');
+  antdSelect(wrapper,'acl-role-u-2').vm.$emit('change','ADMIN');await flushPromises();
+  const cancel=document.querySelector<HTMLButtonElement>('[data-testid="leave-cancel"]');
+  expect(cancel).toBeTruthy();
+  cancel!.click();await flushPromises();
+  expect(calls.filter(c=>c.method!=='GET')).toHaveLength(0);
+  expect((wrapper.get(input).element as HTMLSelectElement).value).toBe('deny');
+});
+
 enableAutoUnmount(afterEach);
 
 function bodyFind(testid: string): DOMWrapper<Element> | null {
@@ -388,6 +402,38 @@ describe("ProjectAclView 添加行（任务 6：userPicker 搜索下拉，id 不
     const rows = wrapper.findAll("tbody tr[data-row-key]");
     expect(rows).toHaveLength(1);
     expect(rows[0]!.text()).toContain("u-2");
+  });
+
+  it("ACL 可搜索首屏以外第 51 名现有成员，读取项目版本后提交，保留原成员页", async () => {
+    const base = aclHandler();
+    const people = Array.from({ length: 51 }, (_, i) => ({
+      userId: "u-" + (i + 1), username: "staff-" + (i + 1), displayName: "职员 " + (i + 1),
+      role: "EDITOR", effectiveRole: "EDITOR", managed: false, disabled: false, revision: 7,
+    }));
+    const { wrapper, calls, workspaces } = await mountAcl(req => {
+      if (req.url.includes("/team?")) {
+        const query = new URL(req.url).searchParams;
+        const results = people.filter(row => row.username.includes(query.get("search") ?? ""));
+        return json(200, {total: results.length, items: results.slice(0, 50), ownerId: "u-1", ownerRevision: 1});
+      }
+      if (req.url.endsWith("/projects/p-1/access-members/u-51")) return json(200, member("u-51", { revision: 12 }));
+      return base(req);
+    });
+    expect(workspaces.members).toHaveLength(50);
+    await wrapper.get("[data-testid=acl-add-userid] input").setValue("staff-51");
+    await until(() => calls.some(c => c.url.includes("member-candidates")));
+    await flushPromises();
+    expect(workspaces.candidates).toContainEqual({id:"u-51", username:"staff-51", displayName:"职员 51"});
+    expect(workspaces.teamPage).toMatchObject({ offset: 0, total: 51, search: "" });
+    expect(workspaces.members).toHaveLength(50);
+    expect(calls.filter(c => c.url.includes("/access-members/")).map(c => c.url)).toEqual([
+      BASE + "/workspaces/ws-1/projects/p-1/access-members/u-51",
+    ]);
+    await wrapper.get("[data-testid=acl-add-submit]").trigger("click");
+    await flushPromises();
+    expect(calls.filter(c => c.method === "PUT").map(c => c.body)).toEqual([
+      {userId: "u-51", role: "VIEWER", expectedRevision: 12},
+    ]);
   });
 
   it("ACL 添加行：候选搜索选中非成员 → PUT acl 携解析后的 id", async () => {

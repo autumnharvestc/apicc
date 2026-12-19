@@ -15,6 +15,9 @@ import type { AdminClient } from '../api/client.js';
 import type { SyncPolicyField } from '../api/synchronization.js';
 import { getSyncPolicyEditor, type SyncPolicyEditor } from '../stores/syncPolicy.js';
 import SyncPolicyFields from '../components/SyncPolicyFields.vue';
+import PolicyChanges from '../components/PolicyChanges.vue';
+import PolicyLink from '../components/PolicyLink.vue';
+import {accessPath} from '../api/collaboration.js';
 import { useAdminFormNavigation } from '../composables/adminFormNavigation.js';
 const props = defineProps<{ client: AdminClient; workspaceId: string; projectId?: string }>();
 const { t, te } = useI18n();
@@ -27,6 +30,20 @@ const edit = (field: SyncPolicyField, value: string) => editor.value.edit(field,
 const load = (keepDraft = false) => editor.value.load(keepDraft), save = () => editor.value.save(), send = (input: SyncPolicySaveInput) => editor.value.send(input);
 /** 待恢复继承 / 未保存草稿的展示状态（纯展示，不参与任何保存判定）。 */
 const draftState = computed(() => (reset.value.length ? t('sync.pendingReset') : draft.value && Object.values(draft.value).some(text => text?.trim()) ? t('sync.draft') : ''));
+const changes=computed(()=>{
+  const policy=view.value;
+  if(!policy)return [];
+  const keys=new Set([...reset.value,...Object.keys(draft.value) as SyncPolicyField[]]);
+  return Array.from(keys).flatMap(key=>{
+    const text=draft.value[key]?.trim(), inherit=reset.value.includes(key);
+    if(!text&&!inherit)return [];
+    const unit=policy.units[key],suffix=' '+t('sync.units.'+unit);
+    const scale=unit==='milliseconds'?1000:unit==='bytes'?1048576:1;
+    const saved=policy.saved[key];
+    return [{field:t('sync.fields.'+key),before:saved===undefined?t('sync.inherit'):saved/scale+suffix,
+      after:inherit?t('sync.inherit'):text+suffix}];
+  });
+});
 watch(() => [props.client, props.workspaceId, props.projectId], () => { editor.value.leave(); editor.value = getSyncPolicyEditor(props.client, props.workspaceId, props.projectId); void editor.value.activate(); }, { immediate: true, flush: 'sync' });
 onBeforeUnmount(() => editor.value.leave());
 </script>
@@ -36,6 +53,7 @@ onBeforeUnmount(() => editor.value.leave());
     <header class="page-head">
       <div class="head-text">
         <h2 class="page-title">{{ t('sync.policyTitle') }}</h2>
+        <PolicyLink :to="accessPath({workspaceId,projectId})+'/sync-access'">{{t('paths.syncPolicyBack')}}</PolicyLink>
         <p class="page-sub">{{ t('sync.clientEditor') }}</p>
       </div>
       <div v-if="view" class="page-actions meta-strip">
@@ -69,7 +87,7 @@ onBeforeUnmount(() => editor.value.leave());
         <span class="limit-item">{{ t('sync.wire') }}: <b class="num">{{ view.deploymentLimits.maxWireBytes / 1048576 }} MiB</b></span>
         <span class="limit-item">{{ t('sync.reserve') }}: <b class="num">{{ view.deploymentLimits.envelopeReserveBytes / 1048576 }} MiB</b></span>
       </div>
-      <p class="hint">{{ t('sync.nextCheck') }}</p>
+      <p v-if="!changes.length" class="hint">{{ t('sync.nextCheck') }}</p>
       <div v-if="view.status === 'invalid'" class="alert" role="alert">
         <ExclamationCircleOutlined class="alert-icon" />
         <span>{{ t('sync.errors.SYNC_POLICY_INVALID') }} ({{ view.reasonCode }})</span>
@@ -82,11 +100,11 @@ onBeforeUnmount(() => editor.value.leave());
         <p class="hint">{{ t('sync.draftHint') }}</p>
       </div>
 
+      <PolicyChanges :scope="{workspaceId,projectId}" :changes="changes" kind="sync" :busy="!!pending || busy" @cancel="editor.discard()"/>
       <div class="action-bar">
         <button v-if="editable" type="button" class="primary-action" data-testid="sync-policy-save" :aria-busy="busy" :aria-label="t('sync.savePolicyLabel')" :disabled="locked" @click="save">
           <SaveOutlined /> {{ t(busy ? 'common.saving' : 'sync.save') }}
         </button>
-        <button v-if="editor.dirty" type="button" :disabled="!!pending || busy" @click="editor.discard()">{{ t('common.cancel') }}</button>
         <span v-if="locked" class="pill pill-warn"><LockOutlined /> {{ t('sync.locked') }}</span>
         <span v-if="busy" class="pill"><LoadingOutlined /> {{ t('common.saving') }}</span>
         <span v-if="draftState" class="pill pill-info">{{ draftState }}</span>

@@ -7,10 +7,12 @@
  * 草稿值与已保存值分列显示，有草稿的行带左侧强调条。
  * props 名与类型、emit 事件名与载荷、data-testid / aria-label、v-model 与禁用条件一律不变。
  */
-import type {CapabilityRow,CapabilityMode} from '../api/collaboration.js';
+import {computed} from 'vue';
+import type {CapabilityRow,CapabilityMode,PolicyScope} from '../api/collaboration.js';
+import PolicyChanges from './PolicyChanges.vue';
 import {useI18n} from 'vue-i18n';
-const props=defineProps<{rows:CapabilityRow[];draft:Record<string,CapabilityMode>;defaults?:Partial<Record<string,CapabilityMode>>;disabled?:boolean;saving?:boolean}>();
-defineEmits<{save:[]}>();
+const props=defineProps<{rows:CapabilityRow[];draft:Record<string,CapabilityMode>;defaults?:Partial<Record<string,CapabilityMode>>;disabled?:boolean;saving?:boolean;scope?:PolicyScope}>();
+defineEmits<{save:[];cancel:[]}>();
 const {t,te}=useI18n();
 function label(code:string){const key=`collaboration.accessCodes.${code.replaceAll('.','_')}`;return te(key)?t(key):`${t('collaboration.unknown')} (${code})`;}
 function local(row:CapabilityRow){return props.defaults!==undefined?props.defaults[row.code]??'inherit':row.mode;}
@@ -21,6 +23,9 @@ function modeClass(mode:string){return mode==='allow'?'pill-pass':mode==='deny'?
 function reasonClass(row:CapabilityRow){return row.effective?'':'pill-fail';}
 /** 行状态（纯展示）：有未保存草稿 → 左侧强调条。 */
 function isDirty(row:CapabilityRow){return props.draft[row.code]!==undefined;}
+const changes=computed(()=>props.rows.filter(isDirty).map(row=>({
+  field:label(row.code),before:label(local(row)),after:label(props.draft[row.code])
+})));
 </script>
 
 <template>
@@ -48,9 +53,9 @@ function isDirty(row:CapabilityRow){return props.draft[row.code]!==undefined;}
             <td><span class="pill" :class="reasonClass(row)">{{label(row.reason)}}</span></td>
             <td>
               <div class="draft-cell">
-                <select v-model="draft[row.code]" :disabled="disabled" :aria-label="label(row.code)" :data-testid="`capability-input-${row.code}`">
+                <select :value="draft[row.code]??''" @change="draft[row.code]=($event.target as HTMLSelectElement).value as CapabilityMode" :disabled="disabled" :aria-label="label(row.code)" :data-testid="`capability-input-${row.code}`">
                   <option disabled value="">{{t('collaboration.keep')}}</option>
-                  <option v-for="mode in ['inherit','allow','deny']" :key="mode" :value="mode">{{label(mode)}}</option>
+                  <option v-for="mode in ['inherit','allow','deny']" :key="mode" :value="mode" :disabled="mode==='allow' && !defaults && ['role-floor','directory-policy'].includes(row.reason)">{{label(mode)}}</option>
                 </select>
                 <span v-if="draft[row.code]" class="pill pill-info">{{label(draft[row.code]!)}}</span>
               </div>
@@ -59,6 +64,7 @@ function isDirty(row:CapabilityRow){return props.draft[row.code]!==undefined;}
         </tbody>
       </table>
     </div>
+    <PolicyChanges v-if="scope && defaults" :scope="scope" :changes="changes" kind="access" :busy="saving" @cancel="$emit('cancel')"/>
     <div class="access-foot">
       <p class="hint">{{t('collaboration.permissionHint')}}</p>
       <button :disabled="disabled || saving" class="primary-action" data-testid="capability-save" :aria-busy="!!saving" :aria-label="t('collaboration.saveAccessLabel')" @click="$emit('save')">{{ t(saving ? 'common.saving' : 'collaboration.save') }}</button>
@@ -71,7 +77,7 @@ function isDirty(row:CapabilityRow){return props.draft[row.code]!==undefined;}
 <style scoped>
 .access-table { min-width: 0; }
 .table-scroll { max-width: 100%; max-height: min(60vh, 560px); overflow: auto; }
-table { width: 100%; min-width: 960px; border-collapse: separate; border-spacing: 0; }
+table { width: 100%; min-width: 715px; border-collapse: separate; border-spacing: 0; }
 thead th {
   position: sticky;
   top: 0;
@@ -89,7 +95,7 @@ thead th {
 tbody th,
 tbody td {
   height: 30px;
-  padding: 3px 10px;
+  padding: 3px 6px;
   border-bottom: 1px solid var(--divider);
   text-align: left;
   vertical-align: middle;
@@ -109,9 +115,9 @@ tbody tr.is-dirty > th { box-shadow: inset 3px 0 0 var(--accent); }
 tbody tr.is-denied > th,
 tbody tr.is-denied > td { color: var(--text-muted); }
 .muted { color: var(--text-muted); }
-.draft-cell { display: flex; align-items: center; gap: 6px; }
+.draft-cell { display: flex;flex-wrap:wrap; align-items: center; gap: 6px; }
 .draft-cell select {
-  width: 132px;
+  width: 110px;
   height: 26px;
   min-height: 26px;
   padding: 2px 8px;

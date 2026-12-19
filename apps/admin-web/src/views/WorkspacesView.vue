@@ -6,6 +6,8 @@
  * 挂载拉清单；行点选 = 选中工作区；创建 a-modal（本地校验 1-64）；删除走既有受控二次输入名确认。
  * 组件内零工厂调用：workspaces 经路由 props 注入。
  */
+import {identityTime} from "../api/identity.js";
+import { useRouter } from "vue-router";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, Modal as AModal, Table as ATable } from "ant-design-vue";
@@ -13,19 +15,29 @@ import { CloseCircleOutlined, InboxOutlined, PlusOutlined, SearchOutlined } from
 import type { AdminRole, AdminWorkspaceSummary } from "../api/contract.js";
 import type { WorkspacesStore } from "../stores/workspaces.js";
 
-const props = defineProps<{ workspaces: WorkspacesStore }>();
-const { t, te } = useI18n();
+const props = defineProps<{ workspaces: WorkspacesStore; userId?:string }>();
+const { t, te, locale } = useI18n();
 const roleLabel = (role: string) => te(`adminRoles.${role}`) ? t(`adminRoles.${role}`) : role;
 
-onMounted(() => {
-  void props.workspaces.refresh(); // 挂载即拉清单（裁定 B：列表）
+const router=useRouter();
+const allowCreate=ref(false);
+onMounted(async()=>{
+  void props.workspaces.canCreate().then(value=>allowCreate.value=value);
+  await props.workspaces.refresh();
+  if(!props.userId||props.workspaces.current||props.workspaces.currentLoading||props.workspaces.error)return;
+  const key='apicc.admin.workspace.'+props.userId;
+  const list=props.workspaces.list;
+  const last=localStorage.getItem(key);
+  const choice=list.find(w=>w.id===last)??(list.length===1?list[0]:undefined);
+  if(choice && router.currentRoute.value.name==='workspaces')await props.workspaces.select(choice.id);
+  else if(last&&!choice)localStorage.removeItem(key);
 });
 
 const columns = computed(() => [
   { title: t("ws.colName"), dataIndex: "name", key: "name" },
   { title: t("ws.colMyRole"), dataIndex: "myRole", key: "myRole", width: 180 },
   { title: t("ws.colCreatedAt"), dataIndex: "createdAt", key: "createdAt", width: 220 },
-  { title: t("ws.colActions"), key: "actions", width: 110, align: "right" as const },
+  { title: t("ws.colActions"), key: "actions", width: 200, align: "right" as const },
 ]);
 
 // —— 筛选（纯展示层：不发请求、不改 store；空值时清除按钮禁用）——
@@ -115,7 +127,7 @@ async function onDelete(): Promise<void> {
         <p class="page-sub">{{ t("ws.subtitle") }}</p>
       </div>
       <div class="page-actions">
-        <a-button type="primary" data-testid="ws-create-open" @click="openCreate">
+        <a-button type="primary" v-if="allowCreate" data-testid="ws-create-open" @click="openCreate">
           <template #icon><PlusOutlined /></template>
           {{ t("ws.create") }}
         </a-button>
@@ -173,7 +185,7 @@ async function onDelete(): Promise<void> {
           <div class="empty-title">{{ filtering ? t("ws.noResults") : t("ws.empty") }}</div>
           <div class="empty-desc">{{ filtering ? t("ws.noResultsHint") : t("ws.emptyHint") }}</div>
           <a-button v-if="filtering" @click="clearFilters">{{ t("ws.clearSearch") }}</a-button>
-          <a-button v-else @click="openCreate">{{ t("ws.create") }}</a-button>
+          <a-button v-else-if="allowCreate" @click="openCreate">{{ t("ws.create") }}</a-button>
         </div>
       </template>
       <template #bodyCell="{ column, record }">
@@ -186,10 +198,11 @@ async function onDelete(): Promise<void> {
           <span class="pill" :class="ROLE_PILL[record.myRole]">{{ roleLabel(record.myRole) }}</span>
         </template>
         <template v-else-if="column.key === 'createdAt'">
-          <span class="mono num" :title="record.createdAt">{{ record.createdAt }}</span>
+          <span class="mono num" :title="record.createdAt">{{ identityTime(record.createdAt,locale) }}</span>
         </template>
         <template v-else-if="column.key === 'actions'">
           <div class="row-actions row-actions--reveal">
+            <a-button size="small" :data-testid="'ws-enter-'+record.id" @click="router.push({name:'workspace-org',params:{id:record.id}})">{{t('nav.org')}}</a-button>
             <a-button
               v-if="record.myRole === 'OWNER'"
               danger

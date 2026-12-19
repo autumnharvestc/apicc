@@ -684,6 +684,28 @@ describe("acl（任务 5，裁定 A/B：tree/acl/setAclEntry/removeAclEntry）",
 });
 
 describe("searchCandidates（规格 2026-09-09 成员搜索）", () => {
+  it("已筛选的成员页仍远搜其他成员，切换工作区丢弃迟到的目录和非成员候选", async () => {
+    let release!: (response: Response) => void;
+    const gate = new Promise<Response>(resolve => {release = resolve;});
+    const page = {items: [], total: 0, ownerId: "u-1", ownerRevision: 1};
+    const { store, calls } = setup(req => {
+      if (req.url.includes("member-candidates")) return json(200, [{id:"u-9",username:"tom",displayName:"Tom"}]);
+      if (req.url.includes("/team?") && new URL(req.url).searchParams.get("search") === "to") return gate;
+      return json(200, page);
+    });
+    await store.loadMembers("ws-1", {offset: 0, search: "alice"});
+    const pending = store.searchCandidates("ws-1", "to");
+    await store.loadMembers("ws-2", {offset: 0, search: ""});
+    release(json(200, {...page, total: 1, items: [
+      {userId:"u-10", username:"tony", displayName:"Tony", role:"EDITOR", effectiveRole:"EDITOR", disabled:false, managed:false, revision:1},
+    ]}));
+    await pending;
+    expect(calls.filter(c => c.url.includes("/ws-1/team?") && new URL(c.url).searchParams.get("search") === "to")).toHaveLength(1);
+    expect(store.candidates).toEqual([]);
+    expect(store.candidatesLoading).toBe(false);
+    expect(store.candidatesError).toBeNull();
+  });
+
   it("关键字搜索落 candidates；空关键字不发请求并清空", async () => {
     const { calls, store } = setup((req) => (req.url === `${BASE}/workspaces/ws-1/member-candidates?q=da&limit=10` && req.method === "GET" ? json(200, [{ id: "u-9", username: "dave", displayName: "Dave" }]) : json(404, { code: "not_found", message: "x" })));
     await store.searchCandidates("ws-1", "da");

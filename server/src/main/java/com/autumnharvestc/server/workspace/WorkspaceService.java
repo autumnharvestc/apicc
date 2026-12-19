@@ -10,6 +10,7 @@ import com.autumnharvestc.server.store.GroupRepo;
 import com.autumnharvestc.server.store.MembershipRepo;
 import com.autumnharvestc.server.store.ProjectRepo;
 import com.autumnharvestc.server.store.UserAccount;
+import com.autumnharvestc.server.store.UserRepo;
 import com.autumnharvestc.server.store.WorkspaceRecord;
 import com.autumnharvestc.server.store.WorkspaceRepo;
 import org.springframework.dao.DuplicateKeyException;
@@ -38,6 +39,7 @@ public class WorkspaceService {
     public static final String DEFAULT_GROUP_NAME = "默认分组";
 
     private final WorkspaceRepo workspaces;
+    private final UserRepo users;
     private final MembershipRepo memberships;
     private final AclRepo acl;
     private final FileVersionRepo fileVersions;
@@ -49,6 +51,7 @@ public class WorkspaceService {
     private final com.autumnharvestc.server.sync.SyncRepo synchronization;
 
     public WorkspaceService(WorkspaceRepo workspaces,
+                            UserRepo users,
                             MembershipRepo memberships,
                             AclRepo acl,
                             FileVersionRepo fileVersions,
@@ -56,6 +59,7 @@ public class WorkspaceService {
                             ProjectRepo projects,
                             WorkspaceGuard guard,com.autumnharvestc.server.access.AccessRepo accessRecords,com.autumnharvestc.server.collaboration.artifacts.CollaborationStorage collaborationStorage,com.autumnharvestc.server.sync.SyncRepo synchronization) {
         this.workspaces = workspaces;
+        this.users = users;
         this.memberships = memberships;
         this.acl = acl;
         this.fileVersions = fileVersions;
@@ -72,8 +76,18 @@ public class WorkspaceService {
      * 三次 DB 写同事务（见类头）：任一失败全回滚。id 由数据库 IDENTITY 生成（BIGINT 化：
      * insert 返回补全 id 的记录，联动行直接用返回值 id）。
      */
+    @org.springframework.beans.factory.annotation.Value("${apicc.governance.allow-workspace-creation:true}")
+    private boolean selfService=true;
+
+    public boolean canCreate(UserAccount caller){
+        return selfService || caller.role()==com.autumnharvestc.server.store.PlatformRole.SUPERADMIN;
+    }
+
     @Transactional
     public WorkspaceView create(UserAccount caller, CreateWorkspaceRequest request) {
+        // A handoff or suspension can commit between authentication and entry into this transaction.
+        if(!canCreate(caller) || users.lockById(caller.id()).filter(current->!current.disabled() && canCreate(current)).isEmpty())
+            throw new ApiException(HttpStatus.FORBIDDEN,"workspace_creation_disabled","请联系平台管理员创建工作区");
         WorkspaceRecord workspace;
         try {
             workspace = workspaces.insert(new WorkspaceRecord(

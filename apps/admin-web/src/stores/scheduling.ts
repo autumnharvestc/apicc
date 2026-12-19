@@ -42,6 +42,24 @@ export function createSchedulingStore({client}:{client:AdminClient}){
       try{const rows=(await api.channels(ws)).items;if(current()){state.channels=rows;state.channelsReady=true;if(state.channelDraft?.id){const latest=rows.find(row=>row.id===state.channelDraft!.id);if(latest){state.channelDraft.version=latest.version;state.channelDraft.rotationConfirmed=false;}else{state.error='channel_not_found';state.conflict=true;}}}}catch(error){if(current())fail(error);}
     },
     editChannel(row?:NotificationChannel){if(state.busy)return;state.channelDraft=channelDraft(row);state.error='';state.errorFields=[];},
+    async testChannel(ws:string,target:NotificationChannel){
+      if(!state.channelsReady || state.busy || state.conflict || state.scope!==`channels/${ws}` || state.channelDraft || state.deleteChannelTarget)return;
+      const row=state.channels.find(r=>r.id===target.id && r.version===target.version && r.origin===target.origin);
+      if(!row || row.status!=='available' || !row.enabled)return;
+      const session=epoch,ticket=++actionId;
+      const current=()=>epoch===session && ticket===actionId && state.scope===`channels/${ws}`;
+      state.busy=true;
+      state.error='';
+      state.errorFields=[];
+      try{
+        const result=await api.testChannel(ws,row);
+        if(current())return result;
+      }catch(error){
+        if(current())fail(error);
+      }finally{
+        if(current())state.busy=false;
+      }
+    },
     async saveChannel(ws:string){
       const draft=state.channelDraft;if(!draft||!state.channelsReady||state.busy||state.conflict||state.scope!==`channels/${ws}`)return false;
       if(draft.id&&(draft.url||draft.hmacSecret)&&!draft.rotationConfirmed){state.error='rotation_confirmation_required';return false;}
