@@ -60,6 +60,31 @@ test('CI133: quick verification runs the desktop consumers of preflight, report 
   }
 });
 
+test('CI155: keep root snapshot consistency and notification polling in crowded Quick plans', () => {
+  const refresh = desktop + '/tests/main/workspace-refresh.test.ts';
+  const memory = desktop + '/tests/renderer/api/memory.test.ts';
+  const execution = 'server/src/test/java/com/autumnharvestc/server/execution/';
+  const notices = execution + 'ScheduleNotificationsTest.java';
+  const polling = execution + 'ScheduleNotificationPollingTest.java';
+  const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f) && f !== refresh).slice(0, 42);
+  for (const [source, targets] of [
+    [desktop + '/src/main/ipc.ts', [refresh]],
+    [desktop + '/src/main/tree.ts', [refresh, memory]],
+    [desktop + '/src/shared/tree-dto.ts', [refresh, memory]],
+    [desktop + '/src/renderer/src/api/memory.ts', [memory]],
+    ['server/src/main/java/com/autumnharvestc/server/execution/notifications/NotificationTimer.java', [notices, polling]],
+    [execution + 'ScheduleOccurrencesTest.java', [notices, polling]],
+  ]) {
+    const p = analyze([source, ...crowd], { quick:true });
+    for (const target of targets) {
+      assert.ok(p.tests[target], source + ' should prioritize ' + target);
+      const expected = target.endsWith('.java') ? target.slice(execution.length, -5) : target;
+      assert.ok(commands(p).some(cmd => cmd.includes(expected)), expected);
+    }
+    if (source.startsWith(desktop)) assert.ok(!p.tests[polling]);
+  }
+});
+
 test('CI144: prioritize workflow IPC, live report publication and worker interruption boundaries in Quick', () => {
   const contract = desktop + '/tests/main/contract-ipc.test.ts';
   const publish = desktop + '/tests/main/online/ipc-online.test.ts';
