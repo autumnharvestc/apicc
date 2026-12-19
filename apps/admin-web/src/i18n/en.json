@@ -764,6 +764,8 @@
     "statusAll": "All statuses",
     "clearSearch": "Clear filters",
     "resultCount": "Showing {shown} of {total} accounts",
+    "pageRange": "{first}–{last} of {matched} matches · {total} accounts",
+    "quick": {"handoff":"Handoff","roles":"Roles","issue":"Code","reset":"Reset"},
     "noResults": "No matching accounts",
     "noResultsHint": "Adjust the keyword or clear the filters.",
     "empty": "No accounts yet",

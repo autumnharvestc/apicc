@@ -18,6 +18,8 @@ export const rules = [
     java('auth/EnterpriseIdentity'), java('auth/IdentityUpgrade'), java('auth/IdentitySession'), java('access/ManagedMembership'), admin('views/LoginView')),
   rule('账号交接、所有者和审批约束', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/admin\/AccountTransition(?:Controller|Service)\.java$/,
     java('admin/AccountTransition'), java('access/AccessAtomicity'), admin('views/UsersView')),
+  rule('平台账号分页与跨页交接', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:admin\/(?:AdminController|AdminService)|store\/UserRepo)\.java$/,
+    java('admin/AdminUsersApi'), java('admin/AccountTransition'), java('access/AdminFollowup'), admin('views/UsersView'), admin('views/AccountTransition'), admin('stores/session-isolation'), admin('api/collaboration')),
   rule('管理目录与审计续页', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/admin\/(?:GovernanceDirectory|PlatformDirectory)\.java$/,
     java('access/PlatformDirectory'), admin('views/UsersView')),
   rule('项目可见性与批量任职', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:workspace\/(?:ProjectMappingService|WorkspaceController|GroupService)|access\/TeamDirectory)\.java$/,

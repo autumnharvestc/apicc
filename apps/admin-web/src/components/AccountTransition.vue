@@ -8,7 +8,8 @@ import type { AdminAccount } from "../api/contract.js";
 import {transitionMessages} from "../i18n/transition.js";
 import ConfirmChange from "./ConfirmChange.vue";
 
-const props=defineProps<{client:AdminClient;user:AdminAccount;users:AdminAccount[];actor:string}>();
+const props=defineProps<{client:AdminClient;user:AdminAccount;actor:string}>();
+const recipients=ref<AdminAccount[]>([]);
 const emit=defineEmits<{close:[];changed:[]}>();
 const {t}=useI18n({messages:transitionMessages});
 const item=z.object({kind:z.enum(["owner","member","credential","schedule","script","share","delegate"]),
@@ -31,8 +32,8 @@ const actions=computed(()=>{
 });
 const transfer=computed(()=>action.value==="owner" || action.value==="platform");
 const scoped=computed(()=>action.value==="owner" || action.value==="workspace-role");
-const peers=computed(()=>props.users.filter(row=>row.role==="SUPERADMIN" && !row.disabled && row.id!==props.actor));
-const candidates=computed(()=>props.users.filter(row=>{
+const peers=computed(()=>recipients.value.filter(row=>row.role==="SUPERADMIN" && !row.disabled && row.id!==props.actor));
+const candidates=computed(()=>recipients.value.filter(row=>{
   if(row.disabled || row.id===props.user.id)return false;
   if(action.value==="platform")return row.role==="USER";
   return (!props.user.disabled || row.id!==props.actor) && spaces.value.find(ws=>ws.id===workspace.value)?.candidates.includes(row.id);
@@ -48,8 +49,10 @@ async function load(){
   try {
     preview.value=schema.parse(await props.client.request({method:"GET",path:endpoint+"/transition",schema}));
     if(preview.value.revision!==props.user.revision){preview.value=undefined;error.value=t("failed");return;}
+    // Eligibility spans the whole platform and must not depend on the table's filters or page.
+    if(actions.value.length) recipients.value=await props.client.adminListUsers();
     action.value=actions.value[0]??"";
-  }catch{error.value=t("failed");}
+  }catch{preview.value=undefined;error.value=t("failed");}
   finally{busy.value=false;}
 }
 onMounted(load);
@@ -97,8 +100,9 @@ async function depart(){
         </section>
         <Button v-if="user.role!=='SUPERADMIN' && actor!==user.id && !preview.departed" :disabled="busy" danger @click="departing=true">{{t("depart")}}</Button>
         <p>{{t(preview.approvalRequired?"second":"single")}}</p>
-        <template v-if="actions.length">
-          <label>{{t("operation")}}<select v-model="action" :disabled="busy"><option v-for="key in actions" :key="key" :value="key">{{t(key)}}</option></select></label>
+        <p v-if="busy && !action" role="status">{{t("loading")}}</p>
+        <template v-else-if="actions.length">
+          <label>{{t("operation")}}<select v-model="action" :disabled="busy" data-testid="transition-action"><option v-for="key in actions" :key="key" :value="key">{{t(key)}}</option></select></label>
           <label v-if="scoped">{{t("workspace")}}<select v-model="workspace" :disabled="busy">
             <option v-for="ws in spaces" :key="ws.id" :value="ws.id">{{ws.name}} · {{ws.id}}</option></select></label>
           <label v-if="action==='workspace-role'">{{t("role")}}<select v-model="role" :disabled="busy">
@@ -111,7 +115,7 @@ async function depart(){
             </select></label>
             <p v-if="!candidates.length">{{t("noRecipient")}}</p>
           </template>
-          <label v-else>{{t("approver")}}<select v-model="approver" :disabled="busy">
+          <label v-else>{{t("approver")}}<select v-model="approver" :disabled="busy" data-testid="transition-approver">
             <option value="" disabled>{{t("choose")}}</option>
             <option v-for="peer in peers" :key="peer.id" :value="peer.id">{{peer.displayName}} · {{peer.username}}</option>
           </select></label>

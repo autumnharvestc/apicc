@@ -12,7 +12,6 @@
 // desktop 代码）；win32 批处理经 cmd /d /s /c 中转的引号机制为行为契约（desktop run-command 先例）。
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
-import * as net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,24 +146,12 @@ function ensureJar(javaHome: string | undefined): string {
   return jar;
 }
 
-/** 随机空闲端口（listen(0) 由内核分配后释放——启动窗口极短，竞态可忽略）。 */
-function freePort(): Promise<number> {
-  return new Promise((resolvePort, rejectPort) => {
-    const srv = net.createServer();
-    srv.once("error", rejectPort);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      const port = typeof addr === "object" && addr ? addr.port : 0;
-      srv.close(() => (port > 0 ? resolvePort(port) : rejectPort(new Error("内核未分配端口"))));
-    });
-  });
-}
-
 async function startServer(jar: string, javaExe: string): Promise<void> {
   if (!existsSync(join(DIST_DIR, "index.html"))) {
     throw new Error("控制台构建产物缺失（apps/admin-web/dist/index.html）。请先执行：pnpm -C apps/admin-web build");
   }
-  serverPort = await freePort();
+  // 让服务端原子分配并持有端口，避免预选端口在 Java 启动期间被其他进程占用。
+  serverPort = 0;
   dataRoot = mkdtempSync(join(tmpdir(), "apicc-admin-e2e-"));
   const tail: string[] = [];
   serverProcess = spawn(
@@ -172,7 +159,9 @@ async function startServer(jar: string, javaExe: string): Promise<void> {
     [
       "-jar",
       jar,
-      `--server.port=${serverPort}`,
+      "--server.address=127.0.0.1",
+      "--server.port=0",
+      "--logging.level.org.springframework.boot.web.embedded.tomcat.TomcatWebServer=INFO",
       `--apicc.server.data-dir=${join(dataRoot, "server-data")}`,
       `--apicc.server.console-dir=${DIST_DIR}`, // 静态托管指向控制台构建产物（裁定 D③）
       // 本冒烟走「注册 → 建区 → …」管理链路；部署线 D5 起注册默认关，此处显式开启
@@ -193,6 +182,15 @@ async function startServer(jar: string, javaExe: string): Promise<void> {
   const ready = (async () => {
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
+      if (serverProcess?.exitCode !== null || serverProcess.signalCode !== null) return exited;
+      if (!serverPort) {
+        const bound = /Tomcat started on port (\d+) \(http\)/.exec(tail.join(""));
+        if (!bound) {
+          await new Promise((r) => setTimeout(r, 300));
+          continue;
+        }
+        serverPort = Number(bound[1]);
+      }
       try {
         const res = await fetch(`http://127.0.0.1:${serverPort}/api/v1/ping`, { signal: AbortSignal.timeout(1500) });
         if (res.ok) {

@@ -18,6 +18,9 @@
 import { z } from "zod";
 import {
   AdminAccountSchema,
+  AdminAccountPageSchema,
+  type AdminAccountPage,
+  type AdminAccountQuery,
   AdminAclEntrySchema,
   AdminErrorSchema,
   AdminGroupSchema,
@@ -119,6 +122,7 @@ export interface AdminClient {
   // —— 平台账号管理（规格 2026-09-08 §2，超管专属；403/401 由服务端裁决）——
   /** GET /admin/users：账号清单（不含 password）。 */
   adminListUsers(): Promise<AdminAccount[]>;
+  adminPageUsers(query: AdminAccountQuery): Promise<AdminAccountPage>;
   /** POST /admin/users：创建账号（校验口径同注册；409 username_taken / 400 validation_failed）。 */
   adminCreateUser(input: { username: string; password: string; displayName: string }): Promise<AdminAccount>;
   /** POST /admin/users/{id}/password-reset { newPassword }：重置并踢下线（204）。 */
@@ -403,6 +407,10 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     // —— 平台账号管理（规格 2026-09-08 §2）——
     async adminListUsers() {
       return (await request({ method: "GET", path: "/admin/users", schema: z.array(AdminAccountSchema) })) as AdminAccount[];
+    },
+    async adminPageUsers({offset, search, role, status}) {
+      return await request({ method: "GET", path: "/admin/users/page", schema: AdminAccountPageSchema,
+        query: {offset:String(offset), ...(search && {search}), ...(role && {role}), ...(status && {status})} }) as AdminAccountPage;
     },
 
     async adminCreateUser(input) {

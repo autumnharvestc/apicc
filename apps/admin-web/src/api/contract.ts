@@ -80,6 +80,19 @@ export const AdminAccountSchema = AdminUserSchema.extend({
   revision: z.number().int().nonnegative().safe(),
 });
 
+export interface AdminAccountQuery {
+  offset: number;
+  search: string;
+  role: "" | "USER" | "SUPERADMIN";
+  status: "" | "active" | "disabled";
+}
+const count = z.number().int().nonnegative().safe();
+export const AdminAccountPageSchema = z.object({
+  total: count, matched: count, offset: count, pageSize: z.literal(50),
+  items: z.array(AdminAccountSchema).max(50),
+}).strict().refine(page => page.matched <= page.total && page.offset + page.items.length <= page.matched);
+export type AdminAccountPage = z.infer<typeof AdminAccountPageSchema>;
+
 // —— 组织管理（规格 2026-09-08 §4，计划 B 任务 2 端点/任务 6 消费面）——
 /**
  * 分组视图：GET/POST /workspaces/{id}/groups、POST .../groups/{gid}/rename 成功载荷。

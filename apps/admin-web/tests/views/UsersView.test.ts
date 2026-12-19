@@ -160,6 +160,11 @@ function expectBody(testid: string): DOMWrapper<Element> {
   return w;
 }
 
+const isPage = (url: string) => new URL(url).pathname === "/api/v1/admin/users/page";
+function page(items: typeof USERS, matched = items.length, offset = 0, total = matched) {
+  return json(200, {items, total, matched, offset, pageSize: 50});
+}
+
 /** 默认账号管理链路：清单 + 行内动作（可变 list 模拟 disable/enable 后的刷新结果）。 */
 function usersHandler(opts?: {
   onCreate?: (req: CapturedRequest) => Response;
@@ -170,6 +175,7 @@ function usersHandler(opts?: {
   const list = USERS.map((u) => ({ ...u }));
   return (req) => {
     const { method, url } = req;
+    if (isPage(url) && method === "GET") return page(list);
     if (url === `${BASE}/admin/users` && method === "GET") return json(200, list);
     if (url === `${BASE}/admin/users` && method === "POST") {
       if (opts?.onCreate) return opts.onCreate(req);
@@ -230,10 +236,63 @@ async function mountUsers(
   return { wrapper, router, session, users, calls: stub.calls, i18n };
 }
 
+it("combines server filters, navigates both ways and retains the selection when disabling the last match",async()=>{
+  const remote={...USERS[0]!,username:"cross-page",displayName:"跨页",revision:37};
+  let changed=false;
+  const {wrapper,calls,i18n}=await mountUsers(req=>{
+    if(req.url.endsWith("/u1/disable") && req.method==="POST"){changed=true;return noContent();}
+    if(!isPage(req.url))return notFound();
+    const params=new URL(req.url).searchParams;
+    if(params.get("search")==="跨页" && params.get("role")==="USER" && params.get("status")==="active")
+      return changed?page([],0,0,1000):page([remote],1,0,1000);
+    return params.get("offset")==="50"?page([remote],51,50):page([USERS[1]!],51);
+  });
+  await wrapper.get("[data-testid=users-next]").trigger("click");await flushPromises();
+  expect(wrapper.get("[data-testid=users-table]").text()).toContain("cross-page");
+  expect(wrapper.get("[data-testid=users-next]").attributes("disabled")).toBeDefined();
+  await wrapper.get("[data-testid=users-previous]").trigger("click");await flushPromises();
+  await wrapper.get("[data-testid=users-search]").setValue("  跨页 ");
+  await wrapper.get("[data-testid=users-role-filter]").setValue("USER");
+  await wrapper.get("[data-testid=users-status-filter]").setValue("active");await flushPromises();
+  const latest=()=>new URL(calls.filter(c=>isPage(c.url)).at(-1)!.url).searchParams;
+  expect(Object.fromEntries(latest())).toMatchObject({search:"跨页",role:"USER",status:"active",offset:"0"});
+  expect(wrapper.text()).toContain("1000");
+  await wrapper.get("[data-testid=user-disable-u1]").trigger("click");await flushPromises();
+  await expectBody("user-disable-confirm").trigger("click");await flushPromises();
+  expect(calls.find(c=>c.url.endsWith("/u1/disable"))?.body).toEqual({expectedRevision:37});
+  expect(latest().get("search")).toBe("跨页");
+  expect(wrapper.find("[data-testid=user-disable-u1]").exists()).toBe(false);
+  await wrapper.get("[data-testid=users-filter-clear]").trigger("click");await flushPromises();
+  i18n.global.locale.value="en";await flushPromises();
+  expect(wrapper.get("[data-testid=users-next]").text()).toContain("Next");
+  expect(wrapper.get("[data-testid=users-table]").text()).toContain("admin");
+});
+
+it("loads eligible successors and approvers independently of the visible account page",async()=>{
+  const outside={...USERS[0]!,id:"21",username:"outside"};
+  const peer={...USERS[1]!,id:"22",username:"reviewer"};
+  const {wrapper,calls}=await mountUsers(req=>{
+    if(isPage(req.url))return page([USERS[0]!],101);
+    if(req.url===BASE+"/admin/users")return json(200,[...USERS,outside,peer]);
+    if(req.url.endsWith("/u1/transition"))return json(200,{revision:1,departed:false,approvalRequired:true,
+      items:[{kind:"owner",workspaceId:"8",projectId:"0",objectId:"0",amount:1}],pending:[],
+      workspaces:[{id:"8",name:"QA",candidates:["21"]}]});
+    return notFound();
+  });
+  expect(calls.some(req=>req.url===BASE+"/admin/users")).toBe(false);
+  await wrapper.get("[data-testid=user-handoff-u1]").trigger("click");await flushPromises();
+  expect(expectBody("successor").text()).toContain("outside");
+  await expectBody("transition-action").setValue("activation");await flushPromises();
+  expect(expectBody("transition-approver").text()).toContain("reviewer");
+  expect(expectBody("transition-approver").text()).not.toContain("admin");
+  expect(wrapper.get("[data-testid=users-table]").text()).not.toContain("outside");
+});
+
 describe("UsersView 清单与行内动作（任务 5）", () => {
   it("清单渲染：username/displayName/平台角色 tag/状态/创建时间", async () => {
     const { wrapper, calls } = await mountUsers(usersHandler());
-    expect(calls.some((c) => c.method === "GET" && c.url === `${BASE}/admin/users`)).toBe(true);
+    expect(calls.some((c) => c.method === "GET" && isPage(c.url))).toBe(true);
+    expect(calls.some((c) => c.method === "GET" && c.url === `${BASE}/admin/users`)).toBe(false);
     expect(wrapper.find("[data-testid=users-view]").exists()).toBe(true);
     const rows = wrapper.findAll("tbody tr[data-row-key]");
     expect(rows).toHaveLength(2);
@@ -252,7 +311,7 @@ describe("UsersView 清单与行内动作（任务 5）", () => {
     let posted: unknown;
     const list = USERS.map((u) => ({ ...u }));
     const { wrapper, calls } = await mountUsers((req) => {
-      if (req.url === `${BASE}/admin/users` && req.method === "GET") return json(200, list);
+      if (isPage(req.url) && req.method === "GET") return page(list);
       if (req.url === `${BASE}/admin/users` && req.method === "POST") {
         posted = req.body;
         const created = { id: "u2", username: "bob", displayName: "Bob", role: "USER", disabled: false, createdAt: "2026-09-06T00:00:00Z",revision:1 };
@@ -310,7 +369,7 @@ describe("UsersView 清单与行内动作（任务 5）", () => {
   it("重置密码：空新密码本地校验零请求；填新密码 → POST password-reset { newPassword } + 关闭", async () => {
     let resetBody: unknown;
     const { wrapper, calls } = await mountUsers((req) => {
-      if (req.url === `${BASE}/admin/users` && req.method === "GET") return json(200, USERS);
+      if (isPage(req.url) && req.method === "GET") return page(USERS);
       if (req.url === `${BASE}/admin/users/u1/password-reset` && req.method === "POST") {
         resetBody = req.body;
         return noContent();
@@ -426,6 +485,24 @@ it.each(['zh-CN','en'])('P4a platform role labels change language without accoun
  expect(wrapper.get('[data-testid=users-table]').text()).toContain(locale==='zh-CN'?'平台管理员 (SUPERADMIN)':'Platform administrator (SUPERADMIN)');
  expect(wrapper.get('[data-testid=users-table]').text()).toContain(locale==='zh-CN'?'普通用户 (USER)':'User (USER)');
  expect(calls.filter(c=>c.method!=='GET')).toHaveLength(0);
+});
+
+it("keeps platform account actions keyboard reachable with full, localized names", async () => {
+  const {wrapper,i18n,calls}=await mountUsers(usersHandler());
+  const controls=["handoff","assign","activate","reset","disable"].map(action=>wrapper.get(`[data-testid="user-${action}-u1"]`));
+  const names=()=>controls.map(button=>button.attributes("aria-label")).join(" ");
+  expect(names()).toMatch(/交接与审批.*工作区任职.*激活码.*重置密码.*停用/);
+  i18n.global.locale.value="en";await flushPromises();
+  expect(names()).toMatch(/Handoff and approval.*Memberships.*activation code.*Reset password.*Disable/i);
+  for (const control of controls) {
+    const button=control.element as HTMLButtonElement;
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.disabled).toBe(false);
+    expect(button.tabIndex).toBe(0);
+    expect(button.getAttribute("aria-label")).toContain("alice");
+    expect(button.getAttribute("aria-label")).toContain(control.text());
+  }
+  expect(calls.every(req=>req.method==="GET")).toBe(true);
 });
 
 it("explains why the current account cannot be disabled and issues a single activation code after confirmation",async()=>{

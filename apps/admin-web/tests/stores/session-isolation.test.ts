@@ -31,11 +31,11 @@ describe('admin scope/session isolation regressions',()=>{
   await store.refresh('A');const action=store.createGroup('A','new');await store.refresh('B');groups.mockClear();write.resolve();expect(await action).toBe(false);expect(groups).not.toHaveBeenCalled();
  });
  it('users: reset invalidates delayed reads and delayed creation refresh',async()=>{
-  const list=gate<unknown[]>(),create=gate<void>();const load=vi.fn(()=>list.promise);const store=createUsersStore({client:asClient({adminListUsers:load,adminCreateUser:()=>create.promise})});
+  const list=gate<unknown[]>(),create=gate<void>();const load=vi.fn(()=>list.promise);const store=createUsersStore({client:asClient({adminPageUsers:load,adminCreateUser:()=>create.promise})});
   const reading=store.refresh();const writing=store.create({username:'synthetic',password:'synthetic-password',displayName:'S'});store.reset();list.resolve([{id:'old'}]);await reading;create.resolve();expect(await writing).toBe(false);expect(store.items).toEqual([]);expect(load).toHaveBeenCalledTimes(1);
  });
  it('users: only the latest refresh owns its error and list',async()=>{
-  const a=gate<unknown[]>();let count=0;const store=createUsersStore({client:asClient({adminListUsers:()=>++count===1?a.promise:Promise.resolve([{id:'new'}])})});const old=store.refresh();await store.refresh();a.reject(Error('old'));await old;expect(store.error).toBeNull();expect(store.items[0]!.id).toBe('new');
+  const a=gate<unknown>();let count=0;const store=createUsersStore({client:asClient({adminPageUsers:()=>++count===1?a.promise:Promise.resolve({items:[{id:'new'}],offset:50,total:51,matched:51,pageSize:50})})});const old=store.refresh();await store.refresh();a.reject(Error('old'));await old;expect(store.error).toBeNull();expect(store.items[0]!.id).toBe('new');expect(store.offset).toBe(50);
  });
  it('workspaces: reset invalidates legacy list and mutation actions',async()=>{
   const list=gate<unknown[]>(),create=gate<void>();const load=vi.fn(()=>list.promise);const store=createWorkspacesStore({client:asClient({listWorkspaces:load,createWorkspace:()=>create.promise})});const reading=store.refresh(),writing=store.create({name:'old'});store.reset();list.resolve([{id:'old'}]);await reading;create.resolve();expect(await writing).toBe(false);expect(store.list).toEqual([]);expect(load).toHaveBeenCalledTimes(1);

@@ -10,14 +10,14 @@ import type { AdminClient } from "../api/client.js";
 /**
  * 用户管理视图（front-rebuild 表现层重做，超管专属）：页面骨架 = 标题 + 描述 + 主动作（新建账号）
  * → 筛选条（用户名/显示名称搜索 + 平台角色 + 状态筛选，无筛选时清除按钮禁用）→ 清单表格（用户名等宽、
- * 角色与状态胶囊、创建时间完整值、行内动作悬停/聚焦才出现）→ 计数。业务行为与请求契约不变：挂载拉清单；
+ * 角色与状态胶囊、创建时间完整值、常显行内操作）→ 计数。业务行为与请求契约不变：挂载拉清单；
  * 创建 a-modal（本地校验同注册口径）；重置密码受控 a-modal；停用需确认，启用为行内动作。错误通道按呈现面
  * 拆分：error=清单/行内动作、actionError=弹窗内。组件内零工厂调用：users 经路由 props 注入。
  */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, InputPassword as AInputPassword, Modal as AModal, Table as ATable } from "ant-design-vue";
-import { CheckCircleOutlined, CloseCircleOutlined, InboxOutlined, KeyOutlined, PlusOutlined, SearchOutlined, StopOutlined } from "@ant-design/icons-vue";
+import { CloseCircleOutlined, InboxOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons-vue";
 import type { AdminAccount } from "../api/contract.js";
 import type { UsersStore } from "../stores/users.js";
 import { validNewPassword } from '../api/password.js';
@@ -45,35 +45,36 @@ async function issue() {
   finally{issuing.value=false;}
 }
 const roleLabel = (role: string) => te(`adminRoles.${role}`) ? t(`adminRoles.${role}`) : role;
-
-onMounted(() => {
-  void props.users.refresh(); // 挂载即拉清单（workspaces 列表同口径）
-});
+function actionLabel(username: string, full: string, short?: string) {
+  return [short && !full.includes(short) ? short : "", full, username].filter(Boolean).join(" · ");
+}
 
 const columns = computed(() => [
-  { title: t("users.colUsername"), dataIndex: "username", key: "username" },
-  { title: t("users.colDisplayName"), dataIndex: "displayName", key: "displayName" },
-  { title: t("users.colRole"), dataIndex: "role", key: "role", width: 200 },
-  { title: t("users.colStatus"), key: "status", width: 110 },
-  { title: t("users.colCreatedAt"), dataIndex: "createdAt", key: "createdAt", width: 220 },
-  { title: t("users.colActions"), key: "actions", width: 460, align: "right" as const },
+  { title: t("users.colUsername"), dataIndex: "username", key: "username", width: 108 },
+  { title: t("users.colDisplayName"), dataIndex: "displayName", key: "displayName", width: 114 },
+  { title: t("users.colRole"), dataIndex: "role", key: "role", width: 188 },
+  { title: t("users.colStatus"), key: "status", width: 86 },
+  { title: t("users.colCreatedAt"), dataIndex: "createdAt", key: "createdAt", width: 160 },
+  { title: t("users.colActions"), key: "actions", align: "right" as const },
 ]);
 
-// —— 筛选（纯展示层：不发请求、不改 store；空值时清除按钮禁用）——
+// Filter the complete directory, not the current page. Only typing needs a delay.
 const keyword = ref("");
 const roleFilter = ref<"" | "SUPERADMIN" | "USER">("");
 const statusFilter = ref<"" | "active" | "disabled">("");
 const ROLE_FILTERS: Array<"SUPERADMIN" | "USER"> = ["SUPERADMIN", "USER"];
 const filtering = computed(() => keyword.value.trim() !== "" || roleFilter.value !== "" || statusFilter.value !== "");
-const filteredItems = computed(() => {
-  const q = keyword.value.trim().toLowerCase();
-  return props.users.items.filter((row) => {
-    if (roleFilter.value !== "" && row.role !== roleFilter.value) return false;
-    if (statusFilter.value === "active" && row.disabled) return false;
-    if (statusFilter.value === "disabled" && !row.disabled) return false;
-    if (q !== "" && !row.username.toLowerCase().includes(q) && !row.displayName.toLowerCase().includes(q)) return false;
-    return true;
-  });
+const pendingSearch = ref(false);
+function selectPage(offset: number) {
+  pendingSearch.value = false;
+  void props.users.refresh({offset, search:keyword.value.trim(), role:roleFilter.value, status:statusFilter.value});
+}
+onMounted(() => selectPage(0));
+watch([keyword,roleFilter,statusFilter], ([text], [previous], cleanup) => {
+  if (text === previous || !text.trim()) { selectPage(0); return; }
+  pendingSearch.value = true;
+  const timer = window.setTimeout(() => selectPage(0), 200);
+  cleanup(() => window.clearTimeout(timer));
 });
 function clearFilters(): void {
   keyword.value = "";
@@ -168,7 +169,7 @@ async function onReset(): Promise<void> {
 
 <template>
   <PlatformDirectory v-if="client && directoryAccount" :client="client" :user="directoryAccount" @close="directoryAccount=undefined"/>
-  <AccountTransition v-if="client && transitionTarget && session?.user" :client="client" :user="transitionTarget" :users="users.items"
+  <AccountTransition v-if="client && transitionTarget && session?.user" :client="client" :user="transitionTarget"
     :actor="session.user.id" @close="transitionTarget=undefined" @changed="users.refresh()" />
   <div class="admin-page users-view" data-testid="users-view">
     <div class="page-head">
@@ -198,6 +199,7 @@ async function onReset(): Promise<void> {
     <div class="filter-bar">
       <a-input
         v-model:value="keyword"
+        :maxlength="128"
         class="filter-search"
         :placeholder="t('users.searchPlaceholder')"
         :aria-label="t('users.searchPlaceholder')"
@@ -224,16 +226,25 @@ async function onReset(): Promise<void> {
         <CloseCircleOutlined />
         <span>{{ t("users.clearSearch") }}</span>
       </button>
-      <span class="filter-count num">{{ t("users.resultCount", { shown: filteredItems.length, total: users.items.length }) }}</span>
+      <nav class="filter-count num" :aria-label="t('users.title')">
+        <button type="button" data-testid="users-previous" :disabled="pendingSearch || users.loading || !users.offset"
+          @click="selectPage(users.offset-users.pageSize)">‹ {{t("team.previous")}}</button>
+        <span role="status" data-testid="users-range">{{t("users.pageRange", {
+          first: users.items.length ? users.offset+1 : 0, last: users.offset+users.items.length,
+          matched:users.matched, total:users.total
+        })}}</span>
+        <button type="button" data-testid="users-next" :disabled="pendingSearch || users.loading || users.offset+users.pageSize>=users.matched"
+          @click="selectPage(users.offset+users.pageSize)">{{t("team.next")}} ›</button>
+      </nav>
     </div>
 
     <a-table
       :columns="columns"
-      :data-source="filteredItems"
+      :data-source="users.items"
       row-key="id"
       :pagination="false"
-      :scroll="{ x: 900 }"
-      :loading="users.loading"
+      :scroll="{ x: 940 }"
+      :loading="users.loading || pendingSearch"
       data-testid="users-table"
     >
       <template #emptyText>
@@ -261,23 +272,28 @@ async function onReset(): Promise<void> {
           </span>
         </template>
         <template v-else-if="column.key === 'createdAt'">
+          <span class="mobile-created">{{t("users.colCreatedAt")}}</span>
           <time class="mono num" :title="record.createdAt">{{ identityTime(record.createdAt,locale) }}</time>
         </template>
         <template v-else-if="column.key === 'actions'">
-          <div class="row-actions row-actions--reveal">
+          <div class="row-actions account-actions">
             <a-button v-if="client && session?.user" size="small" :data-testid="'user-handoff-'+record.id"
-              @click="transitionTarget={...record} as AdminAccount">{{ handoff("title") }}</a-button>
-            <a-button v-if="client" size="small" :data-testid="'user-assign-'+record.id" @click="directoryAccount={id:record.id,username:record.username}">{{ t("governance.assign") }}</a-button>
+              :title="handoff('title')" :aria-label="actionLabel(record.username,handoff('title'),t('users.quick.handoff'))"
+              @click="transitionTarget={...record} as AdminAccount">{{ t("users.quick.handoff") }}</a-button>
+            <a-button v-if="client" size="small" :data-testid="'user-assign-'+record.id"
+              :title="t('governance.assign')" :aria-label="actionLabel(record.username,t('governance.assign'),t('users.quick.roles'))"
+              @click="directoryAccount={id:record.id,username:record.username}">{{ t("users.quick.roles") }}</a-button>
             <a-button v-if="client && !record.disabled" size="small" :disabled="issuing" :data-testid="'user-activate-'+record.id"
-              @click="activationTarget={...record} as AdminAccount">{{t("identity.issue")}}</a-button>
+              :title="handoff('activation')" :aria-label="actionLabel(record.username,handoff('activation'),t('users.quick.issue'))"
+              @click="activationTarget={...record} as AdminAccount">{{t("users.quick.issue")}}</a-button>
             <a-button
               size="small"
+              :title="t('users.resetPassword')" :aria-label="actionLabel(record.username,t('users.resetPassword'),t('users.quick.reset'))"
               :loading="users.busyId === record.id"
               :data-testid="`user-reset-${record.id}`"
               @click="openReset(record as AdminAccount)"
             >
-              <template #icon><KeyOutlined /></template>
-              {{ t("users.resetPassword") }}
+              {{ t("users.quick.reset") }}
             </a-button>
             <a-button
               v-if="!record.disabled"
@@ -286,9 +302,9 @@ async function onReset(): Promise<void> {
               :loading="users.busyId === record.id"
               :data-testid="`user-disable-${record.id}`"
               :title="record.id===session?.user?.id?t('identity.self'):undefined"
+              :aria-label="actionLabel(record.username,t('users.disable'))"
               :disabled="users.busyId !== null || record.id===session?.user?.id" @click="disableTarget = { ...record } as AdminAccount"
             >
-              <template #icon><StopOutlined /></template>
               {{ t("users.disable") }}
             </a-button>
             <a-button
@@ -296,9 +312,9 @@ async function onReset(): Promise<void> {
               size="small"
               :loading="users.busyId === record.id"
               :data-testid="`user-enable-${record.id}`"
+              :aria-label="actionLabel(record.username,t('users.enable'))"
               @click="props.users.setDisabled(record.id, false)"
             >
-              <template #icon><CheckCircleOutlined /></template>
               {{ t("users.enable") }}
             </a-button>
           </div>
@@ -456,6 +472,10 @@ async function onReset(): Promise<void> {
 }
 
 .filter-count {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-left: auto;
   font-size: var(--font-size-sm);
   color: var(--text-muted);
@@ -473,6 +493,17 @@ async function onReset(): Promise<void> {
   padding: 5px 14px;
 }
 
+/* The full English role and code fit in two lines without forcing actions onto another row. */
+.users-view .pill-accent {
+  white-space: normal;
+  max-width: 100%;
+  height: auto;
+  min-height: 20px;
+  line-height: 1.4;
+  text-align: center;
+  border-radius: 8px;
+}
+
 .cell-text {
   display: block;
   max-width: 260px;
@@ -481,22 +512,60 @@ async function onReset(): Promise<void> {
   white-space: nowrap;
 }
 
-.row-actions--reveal {
+.account-actions {
   justify-content: flex-end;
-  flex-wrap: nowrap;
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-std);
+  gap: 4px;
+}
+.users-view :deep(.account-actions button) {
+  min-height: 30px;
+  padding-inline: 5px;
+  font-size: 12px;
+}
+.users-view :deep(.account-actions button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
-:deep(.ant-table-tbody > tr:hover) .row-actions--reveal,
-:deep(.ant-table-tbody > tr:focus-within) .row-actions--reveal {
-  opacity: 1;
+.users-view time {
+  display: block;
+  line-height: 1.5;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
-@media (hover: none) {
-  .row-actions--reveal {
-    opacity: 1;
+.mobile-created { display: none; }
+@media (max-width: 760px) {
+  .filter-count {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
   }
+  .filter-count [role="status"] { grid-area: 1 / 1 / 2 / 3; margin: 0; }
+  .users-view :deep(.ant-table-content > table) { width: 100% !important; min-width: 0 !important; }
+  .users-view :deep(colgroup) { display: none; }
+  .users-view :deep(.ant-table-thead) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .users-view :deep(.ant-table-tbody) { display: block; }
+  .users-view :deep(tr[data-row-key]) {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(88px,36%);
+    align-items: center;
+    gap: 6px;
+    padding-block: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .users-view :deep(.ant-table-tbody > tr[data-row-key] > td) { padding: 0; border: 0; min-width: 0; }
+  .users-view :deep(tr[data-row-key] > td:nth-child(even)) { text-align: right; }
+  .users-view :deep(tr[data-row-key] > td:nth-child(n+5)) { grid-column: 1 / -1; }
+  .mobile-created { display: inline; margin-inline-end: 6px; color: var(--text-muted); }
+  .users-view time { display: inline; }
+  .account-actions { justify-content: flex-start; margin-top: 3px; }
+  .users-view :deep(.account-actions button) { min-height: 34px; flex: 1 0 auto; }
 }
 
 .empty-icon {

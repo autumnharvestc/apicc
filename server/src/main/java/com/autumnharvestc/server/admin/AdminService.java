@@ -65,6 +65,16 @@ public class AdminService {
         return users.summaries();
     }
 
+    @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public UserRepo.AccountPage page(UserAccount caller, String search, String role, String status, int offset) {
+        requireSuperadmin(caller);
+        if (offset < 0 || search.length() > 128 || !List.of("", "USER", "SUPERADMIN").contains(role)
+                || !List.of("", "active", "disabled").contains(status)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "validation_failed", "请核对账号检索范围");
+        }
+        return users.summaryPage(search.strip().toLowerCase(java.util.Locale.ROOT), role, status, offset);
+    }
+
     /** 创建账号（校验同注册）：重名 → 409 username_taken（含唯一约束竞态兜底，与 AuthService.register 对齐）。
      * id 待生成（null = insert 后由仓储回填，规格 2026-09-09 BIGINT 化全局不变量 6），返回带生成 id 的记录。 */
     public UserAccount create(UserAccount caller, AdminRequests.CreateUserRequest request) {

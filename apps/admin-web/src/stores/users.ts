@@ -9,7 +9,7 @@
  */
 import { createPinia, defineStore } from "pinia";
 import type { AdminClient } from "../api/client.js";
-import type { AdminAccount } from "../api/contract.js";
+import type { AdminAccount, AdminAccountQuery } from "../api/contract.js";
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -24,8 +24,13 @@ export function createUsersStore(deps: UsersStoreDeps) {
   let generation = 0, readSequence = 0;
   return defineStore("admin-users", {
     state: () => ({
-      /** 账号清单（GET /admin/users）。 */
+      /** One server page only. Approval and handoff recipients are loaded separately. */
       items: [] as AdminAccount[],
+      filters: { search:"", role:"", status:"" } as Omit<AdminAccountQuery,"offset">,
+      total: 0,
+      matched: 0,
+      offset: 0,
+      pageSize: 50,
       /** 清单拉取在途。 */
       loading: false,
       /** 创建在途（提交按钮 loading 与防重复提交）。 */
@@ -44,15 +49,27 @@ export function createUsersStore(deps: UsersStoreDeps) {
         generation++; readSequence++;
         this.$reset();
       },
-      /** 清单拉取：失败 → error 上屏且不清旧清单（desktop 错误语义）。 */
-      async refresh(): Promise<void> {
+      /** Mutations refresh the exact current query. The server clamps pages that became empty. */
+      async refresh(query?: AdminAccountQuery): Promise<void> {
         const owner = generation, request = ++readSequence;
         const current = () => owner === generation && request === readSequence;
+        if (query) {
+          const {search,role,status} = query;
+          if (search !== this.filters.search || role !== this.filters.role || status !== this.filters.status) {
+            this.items = [];
+            this.matched = this.offset = 0;
+          }
+          this.filters = {search,role,status};
+        }
         this.loading = true;
         try {
-          const items = await client.adminListUsers();
+          const page = await client.adminPageUsers(query ?? {...this.filters,offset:this.offset});
           if (!current()) return;
-          this.items = items;
+          this.items = page.items;
+          this.matched = page.matched;
+          this.total = page.total;
+          this.offset = page.offset;
+          this.pageSize = page.pageSize;
           this.error = null;
         } catch (e) {
           if (current()) this.error = errorMessage(e);

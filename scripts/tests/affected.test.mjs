@@ -54,6 +54,8 @@ test('CI160: governance HTTP, SQL, identity lifecycle and AI cross-process consu
     ['ai-policy.sql', 'ai/AiPolicyApi', 'packages/execution/tests/client/ai-policy.test.ts'],
     ['auth/EnterpriseAccounts', 'auth/EnterpriseIdentity', serverTests + 'auth/IdentityUpgradeTest.java'],
     ['admin/AccountTransitionService', 'admin/AccountTransition', serverTests + 'access/AccessAtomicityTest.java'],
+    ['admin/AdminController', 'admin/AdminUsersApi', 'apps/admin-web/tests/views/UsersView.test.ts'],
+    ['store/UserRepo', 'admin/AccountTransition', 'apps/admin-web/tests/views/AccountTransition.test.ts'],
     ['admin/GovernanceDirectory', 'access/PlatformDirectory', 'apps/admin-web/tests/views/UsersView.test.ts'],
     ['workspace/ProjectMappingService', 'access/ConfidentialDirectory', 'apps/admin-web/tests/views/ProjectAclView.test.ts'],
     ['access/MemberExecutionAccess', 'access/MemberExecutionAccess', 'apps/admin-web/tests/views/MemberExecutionAccess.test.ts'],

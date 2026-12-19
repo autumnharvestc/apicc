@@ -23,7 +23,7 @@ const preview={revision:3,departed:true,approvalRequired:false,workspaces:[{id:"
 
 it("shows pending rotation, restricts successors and requests a handoff without exposing credentials",async()=>{
   const request=vi.fn().mockResolvedValueOnce(preview).mockResolvedValueOnce({id:"37"});
-  const view=mount(AccountTransition,{props:{client:{request} as unknown as AdminClient,user:outgoing,users:members,actor:"1"},global:globalOptions()});
+  const view=mount(AccountTransition,{props:{client:{request,adminListUsers:async()=>members} as unknown as AdminClient,user:outgoing,actor:"1"},global:globalOptions()});
   await flushPromises();
   expect(view.text()).toContain("团队");
   expect(view.text()).toContain("轮换");

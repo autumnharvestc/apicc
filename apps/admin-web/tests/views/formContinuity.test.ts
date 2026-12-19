@@ -53,7 +53,10 @@ it('earlier policy save preserves edits made while it is in flight', async () =>
 
 it('password entry is masked on creation and reset', async () => {
   const user = { id: '7', username: 'synthetic', displayName: 'Synthetic', role: 'USER', disabled: false, createdAt: '2026-01-01T00:00:00Z', revision: 1 };
-  const client = createAdminClient({ token: 'synthetic', fetch: async () => Response.json([user]) });
+  const client = createAdminClient({ token: 'synthetic', fetch: async url => {
+    expect(String(url)).toBe('/api/v1/admin/users/page?offset=0');
+    return Response.json({ items: [user], matched: 1, total: 1, pageSize: 50, offset: 0 });
+  } });
   const users = createUsersStore({ client });
   const wrapper = mount(UsersView, { attachTo: document.body, props: { users }, global: { plugins: [i18n()] } });
   await flushPromises();

@@ -45,6 +45,46 @@ class AdminUsersApiTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Test
+    @Order(0)
+    @org.springframework.transaction.annotation.Transactional
+    void pagesSafeFieldsInStableOrderAndSearchesTheWholeDirectory(@Autowired org.springframework.jdbc.core.JdbcTemplate db) throws Exception {
+        var route = "/api/v1/admin/users/page";
+        String auth = "Bearer " + superadminToken();
+        int before = db.queryForObject("SELECT COUNT(*) FROM users", Integer.class);
+        db.update("""
+                INSERT INTO users(username,password_hash,display_name,role,disabled,created_at,state_revision)
+                SELECT 'pg_' || X, 'internal-only', CASE WHEN X=997 THEN 'Support % QA' ELSE 'Example' END,
+                       'USER', X=997, CURRENT_TIMESTAMP, X+2 FROM SYSTEM_RANGE(1,1000)
+                """);
+        mockMvc.perform(get(route).header("Authorization",auth).param("search","  PG_  ").param("offset","50"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1000+before))
+                .andExpect(jsonPath("$.matched").value(1000)).andExpect(jsonPath("$.offset").value(50))
+                .andExpect(jsonPath("$.items.length()").value(50)).andExpect(jsonPath("$.items[0].username").value("pg_51"))
+                .andExpect(jsonPath("$.items[49].username").value("pg_100"))
+                .andExpect(jsonPath("$.items[0].id").isString()).andExpect(jsonPath("$.items[0].revision").value(53))
+                .andExpect(jsonPath("$.items[0].passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.items[0].activationHash").doesNotExist());
+        mockMvc.perform(get(route).header("Authorization",auth).param("search","support %").param("role","USER")
+                        .param("status","disabled").param("offset","50"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.offset").value(0))
+                .andExpect(jsonPath("$.matched").value(1)).andExpect(jsonPath("$.items[0].username").value("pg_997"))
+                .andExpect(jsonPath("$.items[0].revision").value(999));
+        mockMvc.perform(get(route).header("Authorization",auth).param("search","%").param("status","active"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.matched").value(0)).andExpect(jsonPath("$.items").isEmpty());
+        mockMvc.perform(get(route).header("Authorization",auth).param("search","PG_").param("role","SUPERADMIN"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.matched").value(0));
+        for (String name:List.of("offset","role","status","search")) {
+            String invalid = switch(name) {case "offset" -> "-1"; case "search" -> "x".repeat(129); default -> "invalid";};
+            mockMvc.perform(get(route).header("Authorization",auth).param(name,invalid)).andExpect(status().isBadRequest());
+        }
+        registerAlice();
+        mockMvc.perform(get(route).header("Authorization","Bearer "+loginToken("alice","password123")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/admin/users").header("Authorization",auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray()).andExpect(jsonPath("$.length()").value(before+1001));
+    }
+
     @Autowired
     private com.autumnharvestc.server.access.AccessFixtureRevisions versions;
 

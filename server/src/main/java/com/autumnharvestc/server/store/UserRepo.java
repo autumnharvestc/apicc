@@ -97,13 +97,34 @@ public class UserRepo {
     /** Read display fields and their CAS revision together. No password material in the list. */
     public record AccountSummary(Long id,String username,String displayName,PlatformRole role,boolean disabled,
                                  java.time.Instant createdAt,long revision) {}
+    private static final String SUMMARY_SQL =
+            "SELECT id,username,display_name,role,disabled,created_at,state_revision FROM users ";
+    private static final RowMapper<AccountSummary> SUMMARY_MAPPER = (rs,i)->new AccountSummary(
+            rs.getLong(1),rs.getString(2),rs.getString(3),PlatformRole.of(rs.getString(4)),
+            rs.getBoolean(5),rs.getObject(6,OffsetDateTime.class).toInstant(),rs.getLong(7));
+
     public List<AccountSummary> summaries() {
-        return jdbc.query("""
-                SELECT id,username,display_name,role,disabled,created_at,state_revision
-                FROM users ORDER BY created_at,id
-                """,(rs,i)->new AccountSummary(rs.getLong(1),rs.getString(2),rs.getString(3),
-                PlatformRole.of(rs.getString(4)),rs.getBoolean(5),rs.getObject(6,OffsetDateTime.class).toInstant(),
-                rs.getLong(7)));
+        return jdbc.query(SUMMARY_SQL + "ORDER BY created_at,id", SUMMARY_MAPPER);
+    }
+
+    public record AccountPage(int total, int matched, int offset, int pageSize, List<AccountSummary> items) {}
+
+    /** LOCATE treats percent and underscore as literal characters, matching the account search box. */
+    public AccountPage summaryPage(String term, String role, String status, int offset) {
+        final int size = 50;
+        String filter = """
+                (?='' OR LOCATE(?,LOWER(username))>0 OR LOCATE(?,LOWER(display_name))>0)
+                AND (?='' OR role=?) AND (?='' OR disabled=?)
+                """;
+        Object[] args = {term, term, term, role, role, status, status.equals("disabled")};
+        var counts = jdbc.queryForObject("SELECT COUNT(*), COUNT(CASE WHEN "+filter+" THEN 1 END) FROM users",
+                (rs,i)->new int[]{rs.getInt(1),rs.getInt(2)},args);
+        int start = Math.min(offset, Math.max(0, counts[1]-1)/size*size);
+        var query = java.util.Arrays.copyOf(args,args.length+2);
+        query[args.length] = size;
+        query[args.length+1] = start;
+        var rows = jdbc.query(SUMMARY_SQL + "WHERE " + filter + "ORDER BY created_at,id LIMIT ? OFFSET ?", SUMMARY_MAPPER, query);
+        return new AccountPage(counts[0], counts[1], start, size, rows);
     }
 
     public void setDisabled(Long id, boolean disabled) {

@@ -19,10 +19,20 @@ describe('legacy collaboration CAS migration',()=>{
     const value=await createCollaborationApi(client).deployment();expect(value).toMatchObject({publicAccess:{enabled:false,originConfigured:true,originStatus:'valid',baseUrl:'https://public.example.test'},resourceConstraint:'heap-cache-inflight-headroom-within-total'});expect(value.resources[0]).toMatchObject({code:'externalLimits.cpuVcpu',minimum:0.25,maximum:8});
   });
   it('account store forwards the listed account-state identity',async()=>{
-    const {client,calls}=transport([account]); const store=createUsersStore({client});
+    const {client,calls}=transport({items:[account],matched:1,total:1000,pageSize:50,offset:0});
+    const store=createUsersStore({client});
     await store.refresh();expect(store.items[0]?.revision).toBe(4);
+    expect(calls[0]?.url).toBe("/api/v1/admin/users/page?offset=0");
     expect(await store.setDisabled('7',true)).toBe(true);
     expect(calls.find(c=>c.method==='POST')?.body).toEqual({expectedRevision:4});
+  });
+  it("rejects an unpaged response or missing revision from the account page endpoint",async()=>{
+    const query={offset:0,search:"",role:"",status:""} as const;
+    const page={items:[account],matched:1,total:1000,pageSize:50,offset:0};
+    expect((await transport(page).client.adminPageUsers(query)).matched).toBe(1);
+    for(const data of [[account],{...page,items:[{...account,revision:undefined}]},{...page,matched:0}]) {
+      await expect(transport(data).client.adminPageUsers(query)).rejects.toMatchObject({code:"protocol_error"});
+    }
   });
   // Breakage caught: dropping the separate account-state revision on disable or enable.
   it.each([true,false])('sends account-state revision for disabled=%s',async(disabled)=>{

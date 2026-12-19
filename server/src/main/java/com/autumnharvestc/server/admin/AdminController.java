@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -34,6 +35,10 @@ public class AdminController {
     /** 账号安全视图：只投影 id/username/displayName/role/disabled/createdAt，password_hash 不出服务层。
      * id 保持 String：对外 JSON 字符串化数字（规格 2026-09-09 BIGINT 化，全局不变量 1）。 */
     public record AdminUserView(String id, String username, String displayName, String role, boolean disabled, String createdAt,long revision) {
+        static AdminUserView of(com.autumnharvestc.server.store.UserRepo.AccountSummary row) {
+            return new AdminUserView(row.id().toString(),row.username(),row.displayName(),row.role().name(),
+                    row.disabled(),row.createdAt().toString(),row.revision());
+        }
         public static AdminUserView of(UserAccount u,long revision) {
             return new AdminUserView(String.valueOf(u.id()), u.username(), u.displayName(), u.role().name(), u.disabled(), u.createdAt().toString(),revision);
         }
@@ -41,8 +46,18 @@ public class AdminController {
 
     @GetMapping
     public List<AdminUserView> list(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller) {
-        return admin.list(caller).stream().map(u->new AdminUserView(String.valueOf(u.id()),u.username(),
-                u.displayName(),u.role().name(),u.disabled(),u.createdAt().toString(),u.revision())).toList();
+        return admin.list(caller).stream().map(AdminUserView::of).toList();
+    }
+
+    public record UserPage(int total, int matched, int offset, int pageSize, List<AdminUserView> items) {}
+
+    @GetMapping("/page")
+    public UserPage page(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,
+                         @RequestParam(defaultValue="") String search, @RequestParam(defaultValue="") String role,
+                         @RequestParam(defaultValue="") String status, @RequestParam(defaultValue="0") int offset) {
+        var result = admin.page(caller, search, role, status, offset);
+        return new UserPage(result.total(), result.matched(), result.offset(), result.pageSize(),
+                result.items().stream().map(AdminUserView::of).toList());
     }
 
     @PostMapping
