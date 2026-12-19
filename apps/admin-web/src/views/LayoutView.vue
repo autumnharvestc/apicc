@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { provideAccessGuard } from "../composables/accessGuard.js";
 /**
  * 布局壳（front-rebuild 重做表现层）：左侧导航（工作区 / 工作区设置 / 平台三组）+ 顶栏
  * （当前工作区上下文、语言、当前用户、登出）+ 内容区。
@@ -124,7 +125,9 @@ function goUsers(): void {
   void router.push({ name: "users" });
 }
 
+const allowLogout = provideAccessGuard();
 async function onLogout(): Promise<void> {
+  if (!await allowLogout()) return;
   await props.session.logout();
   await router.push({ name: "login" });
 }

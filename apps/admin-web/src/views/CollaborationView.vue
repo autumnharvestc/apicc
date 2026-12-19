@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import {useDraftRevision} from '../composables/draftRevision.js';
+import RevisionNotice from '../components/RevisionNotice.vue';
+import AccessGuard from '../components/AccessGuard.vue';
 import ConfirmChange from "../components/ConfirmChange.vue";
 import {ref,shallowRef,watch,computed,reactive,onBeforeUnmount} from 'vue';
 import {useI18n} from 'vue-i18n';
@@ -118,8 +121,15 @@ function clearSubmitted<T>(current: Record<string, T>, submitted: Record<string,
     if (Object.is(current[key], submitted[key])) delete current[key];
   }
 }
+const {outdated:staleDefaults,rebase:confirmDefaults}=useDraftRevision(accessDraft,()=>accessPolicy.value?.revision);
+const {outdated:stalePolicy,rebase:confirmPolicy}=useDraftRevision(draft,()=>policy.value?.revision);
+function discardChanges(){draft.value={};accessDraft.value={};}
+async function saveAll(){
+ if(Object.keys(accessDraft.value).length)await saveAccessPolicy();
+ if(!Object.keys(accessDraft.value).length && Object.keys(draft.value).length)await savePolicy();
+}
 async function savePolicy() {
-  if (!policy.value || savingPolicy.value) return;
+  if (stalePolicy.value || !policy.value || savingPolicy.value) return;
   if (Object.values(draft.value).some(value => typeof value === 'number' && !Number.isSafeInteger(value))) {
     errorCode.value = 'integer_required';
     return;
@@ -130,6 +140,7 @@ async function savePolicy() {
   try {
     policy.value = await props.api.savePolicy(props.scope, { expectedRevision: policy.value.revision, settings });
     clearSubmitted(draft.value, settings);
+    if (Object.keys(draft.value).length) confirmPolicy();
     error.value = errorCode.value = '';
   } catch (e) { failure(e); }
   finally { if (generation === scopeGeneration) savingPolicy.value = false; }
@@ -143,13 +154,14 @@ async function reloadPolicy() {
   } catch (e) { if (id === policyRead) failure(e); }
 }
 async function saveAccessPolicy() {
-  if (!accessPolicy.value || savingAccess.value) return;
+  if (staleDefaults.value || !accessPolicy.value || savingAccess.value) return;
   const generation = scopeGeneration, defaults = { ...accessDraft.value };
   savingAccess.value = true;
   accessRead++;
   try {
     accessPolicy.value = await props.api.putAccessPolicy(props.scope as AccessScope, { expectedRevision: accessPolicy.value.revision, defaults });
     clearSubmitted(accessDraft.value, defaults);
+    if (Object.keys(accessDraft.value).length) confirmDefaults();
     error.value = errorCode.value = '';
   } catch (e) { failure(e); }
   finally { if (generation === scopeGeneration) savingAccess.value = false; }
@@ -168,6 +180,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
 </script>
 
 <template>
+  <AccessGuard :subject="[t('collaboration.title'),scope.workspaceId,scope.projectId].filter(Boolean).join(' / ')" :dirty="!!(Object.keys(accessDraft).length||Object.keys(draft).length)" :busy="savingAccess||savingPolicy" :save="saveAll" :discard="discardChanges"/>
   <section class="admin-page collaboration-view" data-testid="collaboration-view">
     <header class="page-head">
       <div class="head-text">
@@ -190,6 +203,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
         <h3 class="section-title">{{t('collaboration.capability')}}</h3>
         <span class="pill">{{t('collaboration.currentRevision')}}: {{accessPolicy.revision}}</span>
       </div>
+      <RevisionNotice v-if="staleDefaults" kind="defaults" @rebase="confirmDefaults" @discard="accessDraft={}"/>
       <CollaborationAccessTable :rows="accessPolicy.capabilities" :defaults="accessPolicy.defaults" :saving="savingAccess" :draft="accessDraft" @save="saveAccessPolicy"/>
       <div class="action-bar">
         <button data-testid="capability-reload" :disabled="savingAccess" @click="reloadAccessPolicy">{{t('collaboration.reload')}}</button>
@@ -202,6 +216,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
         <span class="pill">{{t('collaboration.currentRevision')}}: {{policy.revision}}</span>
         <span class="pill">{{t('collaboration.projectionRevision')}}: {{policy.projectionRevision}}</span>
       </div>
+      <RevisionNotice v-if="stalePolicy" kind="policy" @rebase="confirmPolicy" @discard="draft={}"/>
       <CollaborationPolicyTable :policy="policy" :draft="draft" />
       <div class="action-bar">
         <button class="primary-action" data-testid="collaboration-policy-save" :aria-busy="savingPolicy" :aria-label="t('collaboration.savePolicyLabel')" :disabled="savingPolicy" @click="savePolicy">{{ t(savingPolicy ? 'common.saving' : 'collaboration.save') }}</button>

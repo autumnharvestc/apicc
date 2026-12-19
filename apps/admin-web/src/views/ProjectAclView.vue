@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import {useDraftRevision} from '../composables/draftRevision.js';
+import RevisionNotice from '../components/RevisionNotice.vue';
+import AccessGuard from '../components/AccessGuard.vue';
 /**
  * 项目 ACL 管理视图（M4-A 任务 5，裁定 A/B/C/D6）：顶部项目选择（来自 tree.projects 清单，
  * 选项显式展示 name+path+myRole——契约修订 2026-09-03 path 必显；无读权限项目天然不在清单，
@@ -51,9 +54,20 @@ let capabilityEditGeneration=0;watch(capabilityDraft,()=>{capabilityEditGenerati
 const pendingCapabilitySaves = ref(new Set<string>());
 const capabilityKey = computed(() => JSON.stringify([workspaceId.value, selectedProjectId.value, capabilityTarget.value]));
 const savingCapabilities = computed(() => pendingCapabilitySaves.value.has(capabilityKey.value));
+const {outdated,rebase}=useDraftRevision(capabilityDraft,()=>capabilityTarget.value?accessMember(capabilityTarget.value)?.revision:undefined);
+const accessGuard = ref<InstanceType<typeof AccessGuard>>();
+function resetChanges(){ capabilityDraft.value={}; }
+async function chooseSubject(id:string|null){
+  if (id===capabilityTarget.value || !await accessGuard.value?.check())return;
+  capabilityTarget.value=id;
+  resetChanges();
+}
+async function chooseProject(id:string) {
+  if (id!==selectedProjectId.value && await accessGuard.value?.check()) selectedProjectId.value=id;
+}
 async function saveCapabilities() {
   const user = capabilityTarget.value;
-  if (!user || savingCapabilities.value) return;
+  if (outdated.value || !user || savingCapabilities.value) return;
   const key = capabilityKey.value, generation = capabilityEditGeneration;
   pendingCapabilitySaves.value.add(key);
   try {
@@ -171,6 +185,7 @@ async function onAdd(): Promise<void> {
 </script>
 
 <template>
+  <AccessGuard ref="accessGuard" :subject="[workspaces.current?.name, selectedProject?.name, workspaces.members.find(m=>m.userId===capabilityTarget)?.displayName,capabilityTarget].filter(Boolean).join(' / ')" :dirty="Object.keys(capabilityDraft).length>0" :busy="savingCapabilities" :save="saveCapabilities" :discard="resetChanges"/>
   <div class="admin-page acl-view" data-testid="acl-view">
     <header class="page-head">
       <div class="head-text">
@@ -205,7 +220,7 @@ async function onAdd(): Promise<void> {
         :value="selectedProjectId ?? undefined"
         :options="projectOptions"
         data-testid="acl-project-select"
-        @update:value="(v) => (selectedProjectId = v as string)"
+        @update:value="(v) => chooseProject(v as string)"
       />
     </div>
 
@@ -260,7 +275,7 @@ async function onAdd(): Promise<void> {
               </a-popconfirm>
             </div>
             <div class="access-controls">
-              <button class="row-action" :data-testid="`acl-capabilities-${record.userId}`" @click="capabilityTarget=record.userId;capabilityDraft={}"><SafetyCertificateOutlined /> {{t('collaboration.capability')}}</button>
+              <button class="row-action" :data-testid="`acl-capabilities-${record.userId}`" @click="chooseSubject(record.userId)"><SafetyCertificateOutlined /> {{t('collaboration.capability')}}</button>
               <button class="row-action" :data-testid="`acl-reload-${record.userId}`" :disabled="savingCapabilities" @click="workspaces.refreshAccessMember({workspaceId,projectId:selectedProjectId!},record.userId)"><ReloadOutlined /> {{t('collaboration.reload')}}</button>
               <span v-if="accessMember(record.userId)" class="access-meta">{{t('collaboration.currentRevision')}}: {{accessMember(record.userId)?.revision}} · {{t('collaboration.currentRole')}}: {{roleLabel(accessMember(record.userId)?.projectOverride??t('collaboration.inherit'))}}</span>
             </div>
@@ -274,6 +289,8 @@ async function onAdd(): Promise<void> {
         <h3 class="section-title">{{t('collaboration.capability')}} · <span class="mono">{{capabilityTarget}}</span></h3>
         <span class="pill">{{t('collaboration.currentRevision')}}: {{accessMember(capabilityTarget)?.revision}}</span>
       </div>
+      <button type="button" class="row-action" data-testid="close-capabilities" @click="chooseSubject(null)">{{ t('common.cancel') }}</button>
+      <RevisionNotice v-if="outdated" kind="member" @rebase="rebase" @discard="resetChanges"/>
       <CollaborationAccessTable :rows="accessMember(capabilityTarget)!.capabilities" :draft="capabilityDraft" :saving="savingCapabilities" @save="saveCapabilities"/>
       <div class="action-bar">
         <button @click="workspaces.refreshAccessMember({workspaceId,projectId:selectedProjectId!},capabilityTarget)">{{t('collaboration.reload')}}</button>

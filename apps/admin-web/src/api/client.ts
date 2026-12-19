@@ -79,6 +79,8 @@ export interface AdminClientDeps {
   timeoutMs?: number;
   /** 初始 token（恢复登录态用）；后续经 setToken/clearToken 管理。 */
   token?: string;
+  /** Browser builds use an HttpOnly session. token is then only the public session ID. */
+  webSession?: boolean;
   /** 会话失效事件：带 token 的请求 401 时触发（登录/注册 401 不触发）。 */
   onUnauthorized?: () => void;
 }
@@ -86,8 +88,9 @@ export interface AdminClientDeps {
 /** 管理面端点（裁定⑤子集）：auth 四端点 + §3.2 工作区/成员 + §3.3 ACL（含 DELETE 修订）+ tree + 规格 2026-09-08 §2 账号管理（任务 5）。 */
 export interface AdminClient {
   /** Shared authenticated transport for feature clients, including standard error/401 handling. */
-  request(opts: { method: string; path: string; query?: Record<string, string>; body?: unknown; schema?: z.ZodTypeAny }): Promise<unknown>;
+  request(opts: { method: string; path: string; query?: Record<string, string>; body?: unknown; anonymous?: boolean; schema?: z.ZodTypeAny }): Promise<unknown>;
   readonly baseUrl: string;
+  resumeWebSession?(): Promise<AdminLoginResult>;
   readonly token: string | undefined;
   setToken(token: string): void;
   clearToken(): void;
@@ -155,6 +158,27 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
   let token: string | undefined = deps.token;
   let authenticationEpoch = 0;
   let loginSequence = 0;
+  let csrfToken: string | undefined;
+  const webSchema = z.object({
+    sessionId: z.string().min(1), csrfToken: z.string().min(1),
+    expiresAt: z.string().min(1), user: AdminUserSchema,
+  });
+
+  async function webSession(credentials?: {username:string;password:string}): Promise<AdminLoginResult> {
+    const epoch = authenticationEpoch, sequence = ++loginSequence;
+    const result = await request({
+      method: credentials ? 'POST' : 'GET',
+      path: credentials ? '/auth/web/login' : '/auth/web/session',
+      body: credentials, anonymous: true, schema: webSchema
+    }) as z.infer<typeof webSchema>;
+    if (epoch !== authenticationEpoch || sequence !== loginSequence) {
+      throw new AdminApiError(409, 'session_changed', 'Session changed');
+    }
+    authenticationEpoch++;
+    token = result.sessionId;
+    csrfToken = result.csrfToken;
+    return { token, user: result.user, expiresAt: result.expiresAt };
+  }
   /** 会话失效钩子：deps.onUnauthorized 为初值，可经 setOnUnauthorized 运行期覆盖（组合根接线）。 */
   let onUnauthorized: (() => void) | undefined = deps.onUnauthorized;
 
@@ -182,12 +206,19 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     const epoch = authenticationEpoch;
     const requestToken = token;
     const tokenAttached = !opts.anonymous && requestToken !== undefined;
-    if (tokenAttached) headers["Authorization"] = `Bearer ${requestToken}`;
+    if (deps.webSession) {
+      headers['X-APICC-Web'] = '1';
+      if (tokenAttached) {
+        headers['X-APICC-Session'] = requestToken;
+        if (opts.method !== 'GET' && csrfToken) headers['X-APICC-CSRF'] = csrfToken;
+      }
+    } else if (tokenAttached) headers["Authorization"] = `Bearer ${requestToken}`;
 
     let response: Response;
     try {
       response = await doFetch(url, {
         method: opts.method,
+        credentials: "same-origin",
         headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         signal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
@@ -211,8 +242,11 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
       throw new AdminApiError(response.status, parsed.data.code, parsed.data.message);
     }
 
-    if (opts.schema === undefined) return undefined; // 204 等无内容端点
-    const text = await response.text();
+    const text = opts.schema === undefined ? "" : await response.text();
+    if (tokenAttached && opts.path !== "/auth/logout" && (epoch !== authenticationEpoch || token !== requestToken)) {
+      throw new AdminApiError(409, "session_changed", "Session changed");
+    }
+    if (opts.schema === undefined) return undefined;
     let body: unknown;
     try {
       body = JSON.parse(text);
@@ -259,6 +293,7 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
 
   return {
     request,
+    ...(deps.webSession ? { resumeWebSession: () => webSession() } : {}),
     baseUrl,
     get token() {
       return token;
@@ -270,6 +305,7 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     clearToken() {
       authenticationEpoch++;
       loginSequence++;
+      csrfToken = undefined;
       token = undefined;
     },
     setOnUnauthorized(fn: () => void) {
@@ -286,6 +322,7 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     },
 
     async login(credentials) {
+      if (deps.webSession) return webSession(credentials);
       const epoch = authenticationEpoch, sequence = ++loginSequence;
       const result = (await request({ method: "POST", path: "/auth/login", anonymous: true, body: credentials, schema: AdminLoginResultSchema })) as AdminLoginResult;
       if (epoch === authenticationEpoch && sequence === loginSequence) {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SessionNotice from '../components/SessionNotice.vue';
 import { validNewPassword } from '../api/password.js';
 /**
  * 登录/注册视图（front-rebuild 重做表现层）：品牌头 + 登录/注册 a-tabs。
@@ -104,6 +105,7 @@ async function onRegister() {
           <span class="login-title">{{ t("app.title") }}</span>
         </div>
       </template>
+      <SessionNotice :session="session" />
       <p class="login-sub">{{ t("login.subtitle") }}</p>
       <a-tabs v-model:active-key="mode">
         <a-tab-pane key="login">

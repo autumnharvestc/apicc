@@ -338,7 +338,11 @@ describe('collaboration readable policy table',()=>{
     expect.soft(calls.filter(c=>c.method==='GET'&&c.path.endsWith('/collaboration/policy'))).toHaveLength(2);
     expect.soft(wrapper.get('[data-testid=collaboration-setting-defaultShareDurationMs]').text()).toContain('90000');
     expect.soft((wrapper.get('[data-testid=collaboration-input-defaultShareDurationMs]').element as HTMLInputElement).value).toBe('150000');
+    await wrapper.get('[data-testid=collaboration-policy-save]').trigger('click');await flushPromises();
     expect(calls.filter(c=>c.method==='PUT')).toHaveLength(1);
+    await wrapper.get('[data-testid=rebase-policy]').trigger('click');
+    await wrapper.get('[data-testid=collaboration-policy-save]').trigger('click');await flushPromises();
+    expect(calls.filter(c=>c.method==='PUT').at(-1)?.body).toMatchObject({expectedRevision:4});
   });
   it('saves only edited typed values with the displayed scope revision',async()=>{
     const {wrapper,calls}=await harness();expect(wrapper.findAll('[data-testid^=collaboration-setting-]')).toHaveLength(5);

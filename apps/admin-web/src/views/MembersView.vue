@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import {useDraftRevision} from '../composables/draftRevision.js';
+import RevisionNotice from '../components/RevisionNotice.vue';
+import AccessGuard from '../components/AccessGuard.vue';
 /**
  * 成员管理视图（front-rebuild 表现层重做）：页面骨架 = 标题 + 描述 → 添加成员区（用户名搜索下拉 + 角色 +
  * 主按钮，候选权限范围就地可读）→ 筛选条（显示名称/用户名搜索，无筛选时清除按钮禁用）→ 成员表格
@@ -29,9 +32,18 @@ let capabilityEditGeneration=0;watch(capabilityDraft,()=>{capabilityEditGenerati
 const pendingCapabilitySaves = ref(new Set<string>());
 const capabilityKey = computed(() => JSON.stringify([workspaceId.value, capabilityTarget.value]));
 const savingCapabilities = computed(() => pendingCapabilitySaves.value.has(capabilityKey.value));
+const {outdated,rebase}=useDraftRevision(capabilityDraft,()=>capabilityTarget.value?props.workspaces.accessMembers[`${workspaceId.value}//${capabilityTarget.value}`]?.revision:undefined);
+const accessGuard = ref<InstanceType<typeof AccessGuard>>();
+function resetChanges(){ capabilityDraft.value={}; }
+async function chooseSubject(id:string|null){
+  if (id===capabilityTarget.value || !await accessGuard.value?.check())return;
+  capabilityTarget.value=id;
+  resetChanges();
+}
+
 async function saveCapabilities() {
   const user = capabilityTarget.value;
-  if (!user || savingCapabilities.value) return;
+  if (outdated.value || !user || savingCapabilities.value) return;
   const key = capabilityKey.value, generation = capabilityEditGeneration;
   pendingCapabilitySaves.value.add(key);
   try {
@@ -167,6 +179,7 @@ async function onAdd(): Promise<void> {
 </script>
 
 <template>
+  <AccessGuard ref="accessGuard" :subject="[workspaces.current?.name, workspaces.members.find(m=>m.userId===capabilityTarget)?.displayName,capabilityTarget].filter(Boolean).join(' / ')" :dirty="Object.keys(capabilityDraft).length>0" :busy="savingCapabilities" :save="saveCapabilities" :discard="resetChanges"/>
   <div class="admin-page members-view" data-testid="members-view">
     <div class="page-head">
       <div class="page-head-text">
@@ -285,7 +298,7 @@ async function onAdd(): Promise<void> {
               @change="(value) => onRoleChange(record as AdminMember, value as AdminRole)"
             />
             <div class="row-actions--reveal">
-              <a-button size="small" :data-testid="`members-capabilities-${record.userId}`" @click="capabilityTarget=record.userId;capabilityDraft={}">
+              <a-button size="small" :data-testid="`members-capabilities-${record.userId}`" @click="chooseSubject(record.userId)">
                 <template #icon><SafetyCertificateOutlined /></template>
                 {{t('collaboration.capability')}}
               </a-button>
@@ -330,6 +343,8 @@ async function onAdd(): Promise<void> {
           <span>{{t('collaboration.reload')}}</span>
         </button>
       </div>
+      <button type="button" class="row-action" data-testid="close-capabilities" @click="chooseSubject(null)">{{ t('common.cancel') }}</button>
+      <RevisionNotice v-if="outdated" kind="member" @rebase="rebase" @discard="resetChanges"/>
       <CollaborationAccessTable :rows="workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]!.capabilities" :draft="capabilityDraft" :saving="savingCapabilities" @save="saveCapabilities"/>
     </section>
 

@@ -226,7 +226,7 @@ describe("initialize（启动验活：desktop resume 语义对齐）", () => {
     expect(onSessionExpired).toHaveBeenCalledTimes(1);
   });
 
-  it("有存档 + /me 网络错误：清档登出态 + 会话失效回调恰一次（任务 2 审查重要 1 顺修：守卫非响应式，须送回登录页）", async () => {
+  it("有存档 + /me 网络错误：限制访问并可重试", async () => {
     const { calls, store, storage, onSessionExpired } = setup(() => {
       throw new TypeError("fetch failed");
     });
@@ -234,7 +234,7 @@ describe("initialize（启动验活：desktop resume 语义对齐）", () => {
     await store.initialize();
     expect(calls[0]!.url).toBe(`${BASE}/me`);
     expect(store.status).toBe("idle");
-    expect(storage.getItem(TOKEN_KEY)).toBeNull();
+    expect(storage.getItem(TOKEN_KEY)).toBe("tok-saved");
     expect(onSessionExpired).toHaveBeenCalledTimes(1);
   });
 });

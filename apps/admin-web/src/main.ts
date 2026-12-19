@@ -52,4 +52,5 @@ const router = createAppRouter({ session, workspaces, users, org, agents, schedu
 // 组件内零工厂调用：store 实例经路由 props 下传视图（desktop App.vue 装配先例）。
 const app=createApp(App).use(i18n).use(router);
 app.onUnmount(installAdminPolicyUnloadGuard(client));
+app.onUnmount(session.observeBrowser());
 app.mount("#app");

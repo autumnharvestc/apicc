@@ -1,21 +1,12 @@
 import { resetOrgLocations } from "./orgLocations.js";
-/**
- * 会话 store 工厂（M4-A 任务 2，裁定 B）：登录态核心——state `{ token, user, status, error }`
- * （status ∈ idle | authenticating | authenticated）+ login/register/logout/initialize actions。
- * token 持久化 localStorage 键 `apicc.admin.token`（裁定 B/进度账本裁定③）；initialize 于
- * app 启动读档并 GET /me 验活（成功 → authenticated；401/网络错误 → 清档登出态，desktop
- * resume 同语义、全程不抛）。401 拦截钩子由工厂装到 client（setOnUnauthorized）→ 清会话 +
- * onSessionExpired 回调（路由跳转经回调注入，store 不依赖 router，裁定 B）。
- * 语义沿用 desktop 先例：登录失败 → error 上屏且不清旧态；注册不建立登录态（契约语义，
- * 成功返回 true 由视图引导登录）；工厂隔离——每次调用绑定独立 Pinia 实例、storage 可注入
- * （测试传内存替身）。组件内零工厂调用：实例由装配层创建后经路由 props 下传。
- */
 import { createPinia, defineStore } from "pinia";
 import { AdminApiError, type AdminClient } from "../api/client.js";
 import type { AdminRegisterInput, AdminUser } from "../api/contract.js";
 
 /** token 持久化键（裁定 B；与语言偏好 `apicc.admin.locale` 同命名空间）。 */
 export const TOKEN_KEY = "apicc.admin.token";
+const SESSION_ID = 'apicc.admin.browser';
+const LOCAL_EXIT = 'apicc.admin.signout';
 
 /** 会话状态：idle=未登录；authenticating=登录/验活在途；authenticated=已登录。 */
 export type SessionStatus = "idle" | "authenticating" | "authenticated";
@@ -38,7 +29,10 @@ function errorMessage(e: unknown): string {
 export function createSessionStore(deps: SessionStoreDeps) {
   const client = deps.client;
   const storage = deps.storage ?? localStorage;
+  const marker = client.resumeWebSession ? SESSION_ID : TOKEN_KEY;
+  if (client.resumeWebSession) storage.removeItem(TOKEN_KEY);
   let generation = 0;
+  let known = storage.getItem(marker);
   const store = defineStore("admin-session", {
     state: () => ({
       /** 当前会话 token（内存态；持久化在 storage）。 */
@@ -53,6 +47,7 @@ export function createSessionStore(deps: SessionStoreDeps) {
       status: "idle" as SessionStatus,
       /** api 失败文案（登录/注册共享一条错误通道；组件上屏）。 */
       error: null as string | null,
+      notice: null as null | 'retry' | 'localOnly' | 'switched' | 'signedOut',
       /** 提交在途（登录/注册按钮 loading 与防重复提交，desktop 先例）。 */
       submitting: false,
     }),
@@ -64,11 +59,33 @@ export function createSessionStore(deps: SessionStoreDeps) {
     },
     actions: {
       /** 本地会话清空：client 内存 token、storage 存档、state 三处同步（role 复位非超管）。 */
-      clearSession(): void {
+      observeBrowser() {
+        const check = () => {
+          if (storage.getItem(marker) === known) return;
+          this.clearSession(false);
+          this.notice = 'switched';
+          deps.onSessionExpired?.();
+        };
+        const changed = (event: StorageEvent) => {
+          if (event.key === null || event.key === marker) check();
+        };
+        window.addEventListener('storage', changed);
+        window.addEventListener('pageshow', check);
+        window.addEventListener('focus', check);
+        return () => {
+          window.removeEventListener('storage', changed);
+          window.removeEventListener('pageshow', check);
+          window.removeEventListener('focus', check);
+        };
+      },
+      clearSession(remove = true): void {
         generation++;
         resetOrgLocations();
         client.clearToken();
-        storage.removeItem(TOKEN_KEY);
+        if (remove && known !== null && storage.getItem(marker) === known) storage.removeItem(marker);
+        known = storage.getItem(marker);
+        this.error = null;
+        this.notice = null;
         this.token = undefined;
         this.user = null;
         this.role = "USER";
@@ -82,30 +99,43 @@ export function createSessionStore(deps: SessionStoreDeps) {
         deps.onSessionExpired?.();
       },
 
-      /**
-       * 启动验活（resume）：读档 → seed client → GET /me。成功恢复 authenticated；
-       * 无存档直接登出态；失败（401/网络/协议）清档保持登出态、不抛（desktop resume 同）。
-       * 401 已由 client 钩子触发会话失效回调（恰好一次）；网络/协议失败不经钩子，此处补调
-       * （任务 2 审查重要 1 顺修：守卫非响应式，验活失败须把用户送回登录页，否则滞留受保护页）。
-       */
       async initialize(): Promise<void> {
-        const saved = storage.getItem(TOKEN_KEY);
-        if (saved === null) return;
+        const saved = known = storage.getItem(marker);
+        const interactive = new URLSearchParams(location.search).get("identity") === "success" && sessionStorage.getItem("apicc.oidc.pending")==="1";
+        if (interactive) sessionStorage.removeItem("apicc.oidc.pending");
+        if (client.resumeWebSession && storage.getItem(LOCAL_EXIT) && !interactive) {
+          this.notice = storage.getItem(LOCAL_EXIT) === 'pending' ? 'localOnly' : null;
+          return;
+        }
+        if (!client.resumeWebSession && !saved) return;
         const owner = ++generation;
-        this.token = saved;
-        client.setToken(saved);
         this.status = "authenticating";
         try {
-          const user = await client.me();
+          const resume = client.resumeWebSession
+            ? await client.resumeWebSession()
+            : await (async () => { client.setToken(saved!); return {token:saved!,user:await client.me()}; })();
           if (owner !== generation) return;
-          this.user = user;
-          this.role = this.user.role ?? "USER"; // 任务 5：/me role 落 state（缺省非超管）
+          if (storage.getItem(marker) !== saved) {
+            this.clearSession(false);
+            this.notice = "switched";
+            deps.onSessionExpired?.();
+            return;
+          }
+          this.token = resume.token;
+          known = resume.token;
+          storage.setItem(marker, known);
+          storage.removeItem(LOCAL_EXIT);
+          this.user = resume.user;
+          this.role = resume.user.role ?? "USER";
           this.status = "authenticated";
           this.error = null;
+          this.notice = null;
         } catch (e) {
           if (owner !== generation) return;
-          this.clearSession();
-          if (!(e instanceof AdminApiError && e.status === 401)) deps.onSessionExpired?.();
+          const retry = e instanceof AdminApiError && (e.status === 0 || e.status >= 500);
+          this.clearSession(!retry);
+          if (retry) this.notice = 'retry';
+          if (saved || retry) deps.onSessionExpired?.();
         }
       },
 
@@ -120,8 +150,17 @@ export function createSessionStore(deps: SessionStoreDeps) {
         try {
           const result = await client.login(input); // client 内部已持 token，后续请求自动带头
           if (owner !== generation) return;
+          if (storage.getItem(marker)!==known) {
+            this.clearSession(false);
+            this.notice='switched';
+            deps.onSessionExpired?.();
+            return;
+          }
           this.token = result.token;
-          storage.setItem(TOKEN_KEY, result.token);
+          known = result.token;
+          storage.removeItem(LOCAL_EXIT);
+          storage.setItem(marker, known);
+          this.notice = null;
           this.user = result.user;
           this.role = result.user.role ?? "USER"; // 任务 5：login 载荷 role 落 state（与 /me 同口径）
           this.status = "authenticated";
@@ -162,15 +201,19 @@ export function createSessionStore(deps: SessionStoreDeps) {
       async logout(): Promise<void> {
         // Start revocation with the old token, then immediately retire this local
         // session. Its eventual response cannot clear a later login.
-        const revocation = this.token !== undefined ? client.logout() : Promise.resolve();
+        const current = known === storage.getItem(marker);
+        const revocation = current && this.token !== undefined ? client.logout() : Promise.resolve();
+        if (client.resumeWebSession && current) storage.setItem(LOCAL_EXIT, "pending");
         this.clearSession();
+        const owner = generation;
         deps.onSignedOut?.();
-        {
-          try {
-            await revocation;
-          } catch (e) {
-            console.warn(`管理端登出请求失败（本地登录态仍将清除）: ${errorMessage(e)}`);
-          }
+        try {
+          await revocation;
+          if (generation !== owner || storage.getItem(marker) !== null) return;
+          if (client.resumeWebSession) storage.setItem(LOCAL_EXIT, "revoked");
+          this.notice = 'signedOut';
+        } catch {
+          if (generation === owner && storage.getItem(marker) === null) this.notice = 'localOnly';
         }
       },
     },

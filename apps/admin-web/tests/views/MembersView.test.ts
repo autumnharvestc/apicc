@@ -175,11 +175,40 @@ describe('T10 member recovery editing',()=>{
     revision=18;const before=calls.length;await wrapper.get('[data-testid=members-add-submit]').trigger('click');await flushPromises();
     expect.soft(calls.slice(before).filter(c=>c.method==='GET')).toHaveLength(0);expect(calls.find(c=>c.method==='PUT')?.body).toEqual({role:'VIEWER',expectedRevision:17});
   });
+  it('keeps the selected member on cancel and saves the old revision before changing targets',async()=>{
+    const {wrapper,calls}=await mountMembers(req=>req.method==='PUT'&&req.url.includes('/access-members/')?json(200,member('u-2',{revision:2})):memberHandler()(req));
+    const select=async(id:string)=>{await wrapper.get('[data-testid=members-capabilities-'+id+']').trigger('click');await flushPromises()};
+    await select('u-2');
+    await wrapper.get('[data-testid="capability-input-script.edit"]').setValue('deny');
+    await select('u-3');
+    expect(wrapper.get('[data-testid=member-capability-editor]').text()).toContain('u-2');
+    const choose=async(action:string)=>{document.querySelector<HTMLButtonElement>('[data-testid=leave-'+action+']')!.click();await flushPromises()};
+    await choose('cancel');
+    expect((wrapper.get('[data-testid="capability-input-script.edit"]').element as HTMLSelectElement).value).toBe('deny');
+    await select('u-3');await choose('save');
+    expect(calls.filter(c=>c.method==='PUT').map(c=>c.body)).toEqual([{expectedRevision:1,capabilities:{'script.edit':'deny'}}]);
+    expect(wrapper.get('[data-testid=member-capability-editor]').text()).toContain('u-3');
+  });
+  it('requires explicit review after a newer member revision arrives',async()=>{
+    const {wrapper,calls,workspaces}=await mountMembers(memberHandler());
+    await wrapper.get('[data-testid=members-capabilities-u-2]').trigger('click');await flushPromises();
+    await wrapper.get('[data-testid="capability-input-script.edit"]').setValue('deny');
+    workspaces.accessMembers['ws-1//u-2']!.revision=3;await flushPromises();
+    await wrapper.get('[data-testid=capability-save]').trigger('click');
+    await flushPromises();
+    expect(calls.filter(c=>c.method==='PUT')).toHaveLength(0);
+    await wrapper.get('[data-testid=rebase-member]').trigger('click');
+    await wrapper.get('[data-testid=capability-save]').trigger('click');await flushPromises();
+    expect(calls.find(c=>c.method==='PUT')?.body).toMatchObject({expectedRevision:3});
+  });
   it('workspace selection clears the previous capability editor and preserves a local table scroll structure',async()=>{
     const {wrapper,router}=await mountMembers(req=>req.url===`${BASE}/workspaces/ws-2/members`?json(200,MEMBERS):req.url===`${BASE}/workspaces/ws-2`?json(200,{...DETAIL_OWNER,id:'ws-2'}):memberHandler()(req));
     expect(wrapper.text()).toContain('Bob');await wrapper.get('[data-testid=members-capabilities-u-2]').trigger('click');await flushPromises();
     await wrapper.get('[data-testid="capability-input-script.edit"]').setValue('deny');
-    await router.push('/workspaces/ws-2/members');await flushPromises();expect(wrapper.text()).toContain('Bob');
+    const navigation=router.push('/workspaces/ws-2/members');await flushPromises();
+    expect(router.currentRoute.value.params.id).toBe('ws-1');
+    document.querySelector<HTMLButtonElement>('[data-testid=leave-discard]')!.click();
+    await navigation;await flushPromises();expect(wrapper.text()).toContain('Bob');
     expect.soft(wrapper.find('[data-testid=member-capability-editor]').exists()).toBe(false);
     expect.soft(wrapper.get('[data-testid=members-table] .ant-table-content').attributes('style')).toContain('overflow-x: auto');
   });
