@@ -42,6 +42,21 @@
     "oidc": "Organization",
     "password": "Password"
   },
+  "aiMaintenance": {
+    "busy": "An AI operation is active. Wait for it to finish or cancel it before editing.",
+    "unbound": "Disable and unbind",
+    "model": "Delete model",
+    "credential": "Remove device credential",
+    "connection": "Delete connection",
+    "revoke": "Clears saved and session credentials on this device. Linked models may stop working. Revoke the key separately at the provider.",
+    "detach": "Migrate or delete linked models and remove the device credential first.",
+    "warning": "The purposes and project overrides below will be unbound. Bind them again to resume use.",
+    "migrate": "Move purposes and project settings to",
+    "keep": "Keeps existing budgets. Future requests will go to the selected model’s connection.",
+    "confirm": "Confirm · {action}",
+    "impact": "Impact",
+    "noLinks": "No affected purposes or project overrides"
+  },
   "aiReview": {
     "request": "Inherits the API request · {count} parameters",
     "draft": "Adopting creates drafts only. Save to write the cases and update the index.",
@@ -1713,6 +1728,7 @@
   },
   "aiUi": { "settingsSections": "AI settings sections" },
   "aiSettings": {
+    "maintenance": "Maintenance",
     "migration": {
       "migrated": "Legacy settings migrated; review connections and models",
       "already-migrated": "Legacy settings were already migrated",
@@ -1721,6 +1737,9 @@
     },
     "headerValue": "Header value",
     "errorCodes": {
+      "credential-attached": "Remove the device credential first.",
+      "connection-in-use": "Migrate or remove linked models first.",
+      "credential-cleanup-failed": "Credential detached. Encrypted device data could not be cleared. Revoke the key at the provider and reload settings.",
       "revision-conflict": "Settings changed; reload and retry",
       "secure-backend-unavailable": "Secure storage unavailable; explicitly choose session-only use",
       "invalid-configuration": "Invalid configuration; check fields",
@@ -1946,6 +1965,11 @@
     "omitted": "Omitted content and reasons",
     "redaction": "Redaction and limitations",
     "heuristicRedaction": "Heuristic redaction cannot identify all sensitive content. Review before sending.",
+    "dispatch": {
+      "gateway":"Enterprise gateway","approved":"Approved model","personal":"Personal connection","body":"Bodies","noBody":"No bodies",
+      "exclude":"Exclude fields and refresh preview","content":"Outgoing user content after redaction","advanced":"Details, budgets and identifiers",
+      "fields":{"path":"Address and path","query":"Query parameters","headers":"Request headers","cookies":"Cookies","examples":"Examples","documentation":"API documentation","cases":"Existing cases","instruction":"Extra instructions"}
+    },
     "confirmSend": "Confirm outbound request",
     "contentSelection": "Outbound content selection", "evidenceSelection": "Select evidence", "bodySelection": "Select bodies (off by default)", "repreview": "Prepare a new preview", "firstPage": "First page", "nextPage": "Next page",
     "contentBodyLocation": "Body location",
@@ -2002,6 +2026,12 @@
     "identityFields": {"projectId":"Project ID","definitionRevision":"Definition revision","suiteRunId":"Suite run ID","entryId":"Suite entry ID","suiteRow":"Suite data row (zero-based)","rowIndex":"Data row index (zero-based)","dataDigest":"Data fingerprint","locator":"Case locator"},
     "factFields": {"total":"Total","passed":"Passed","failed":"Failed","skipped":"Skipped","started":"Started","completed":"Completed","eligibleCompleted":"Eligible requests completed","failureKind":"Failure Kind","errorName":"Error Name","error":"Error","requestStarted":"Request Started","requestCompleted":"Request Completed","httpExchanges":"HTTP exchanges","warning":"Warning","execution":"Execution","metrics":"Metrics","load":"Load","complete":"Complete","reasons":"Reasons","rps":"Requests per second","latency":"Request latency","scriptLatency":"Script Latency","iterationLatency":"Iteration Latency","availability":"Availability","reason":"Reason","value":"Value","status":"Status","verdict":"Verdict","durationMs":"Duration","startedAt":"Started at","finishedAt":"Finished at","aborted":"Aborted","dropped":"Dropped","planned":"Planned","state":"State","truncated":"Truncated","bodyUnavailable":"Body Unavailable","totalEvents":"Total Events","type":"Type","message":"Message","apiName":"Api Name","caseName":"Case Name","method":"Request method","url":"Url","transportState":"Transport State","failureStage":"Failure Stage","failureCode":"Failure Code","name":"Name","phase":"Phase","stageId":"Stage Id","min":"Min","max":"Max","mean":"Mean","p50":"P50","p90":"P90","p95":"P95","p99":"P99","iterationsStarted":"Iterations started","iterationsCompleted":"Iterations completed","requestsStarted":"Requests started","requestsCompleted":"Requests completed","exchangesStarted":"HTTP exchanges started","exchangesCompleted":"HTTP exchanges completed","exact":"Exact statistics","relativeError":"Relative error","minValueMs":"Minimum recordable duration","gamma":"Bucket growth factor","bucketCount":"Histogram buckets","exactLimit":"Exact sample limit","underflow":"Underflow samples","overflow":"Overflow samples","startDelay":"Start delay","startOffsetMs":"Start offset","endOffsetMs":"End offset","bucketWidthMs":"Time bucket width","aligned":"Timeline aligned","uncertaintyMs":"Clock uncertainty","timeBucket":"Time bucket","source":"Observation source","plannedDurationMs":"Planned duration","measurementDurationMs":"Measurement duration","drainDurationMs":"Drain duration","policyLimitedMs":"Policy-limited duration","saturated":"Resource saturated","maxVus":"Maximum VUs","maxRequestConcurrency":"Maximum request concurrency","requestedMaxRequestConcurrency":"Requested request concurrency","requestedMaxRps":"Requested rate limit","effectiveMaxRps":"Effective rate limit","targetArrivalRate":"Target arrival rate","actualStartRate":"Actual start rate","role":"Lifecycle role","vuId":"VU ID","workflowId":"Workflow ID","nodeId":"Node ID","other":"Other nodes aggregate","visits":"Node visits","nodeLatency":"Node duration","thresholdViolation":"Threshold violation","actual":"Actual","expected":"Expected","target":"Execution target","kind":"Execution kind","executor":"Executor","termination":"Termination","maxIterations":"Maximum iterations","maxDurationMs":"Maximum duration","warmupMs":"Warmup duration","thinkTimeMs":"Think time","pacingMs":"Pacing","gracefulStopMs":"Graceful stop window","connectionMode":"Connection mode","preAllocatedVus":"Preallocated VUs","vus":"VUs","rate":"Arrival rate","totalRequests":"Case-row total (legacy population)","ok":"Passed","incomplete":"Incomplete","directlyComparable":"Directly comparable","base":"Baseline","candidate":"Candidate","absolute":"Absolute difference","relative":"Relative difference"},
     "errors": {
+      "ai-policy-unavailable":"Could not verify the outbound policy. Check your session and server version.",
+      "ai-policy-changed":"The policy, session or permissions changed. Prepare a new preview.",
+      "ai-policy-denied":"The source, purpose, body or model lacks approval. Contact an administrator.",
+      "ai-policy-quota":"The monthly AI request or cost limit has been reached.",
+      "ai-policy-upstream":"The managed model is unavailable. Contact an administrator.",
+      "ai-policy-invalid":"The destination or content is not permitted. Prepare a new preview.",
       "evidence-unavailable": "No collected response evidence is available in this report. Select collected, attributable evidence from an existing report; the system will not fetch missing evidence automatically.",
       "evidence-locator-unavailable": "The report lacks a provable case locator, so this observation cannot be attributed. Select collected, attributable evidence from an existing report; the system will not fetch missing evidence automatically.",
       "ai-current-report-unavailable":"The current report is unavailable. Select an existing report.","ai-current-report-changed":"The report is stale or has changed. Prepare a new preview.","ai-report-unattributable":"The report has no provable source ownership and cannot be analysed.","ai-debug-report-unowned":"Debug report unowned. Check the source and prepare a new preview.","ai-debug-report-unavailable":"Debug report unavailable. Check the source and prepare a new preview.","ai-report-path-unavailable":"Report path unavailable. Check the source and prepare a new preview.","ai-online-report-unavailable":"Online report unavailable. Check the source and prepare a new preview.","ai-report-source-mismatch":"The report source does not match the current project.","ai-report-changed":"The report has changed. Prepare a new preview.","online-ai-source-unavailable":"Source unavailable. Check the source and prepare a new preview.","online-ai-project-unreadable":"This account cannot read the online project.","ai-source-changed":"Source changed. Check the source and prepare a new preview.","ai-project-unavailable":"Project unavailable. Check the source and prepare a new preview.","ai-comparison-unavailable":"Comparison unavailable. Check the source and prepare a new preview.","ai-observation-unavailable":"Observation unavailable. Check the source and prepare a new preview.","ai-target-unavailable":"Target unavailable. Check the source and prepare a new preview.","ai-draft-source-changed":"Draft source changed. Check the source and prepare a new preview.","ai-report-does-not-overlay-draft":"The report cannot be overlaid on the current draft.","ai-source-unavailable":"Source unavailable. Check the source and prepare a new preview.","ai-result-binding-changed":"The AI result does not match this source or purpose and was rejected."},

@@ -6,14 +6,14 @@ import { recordedAssertions } from "../contractAssertionText.js";
 
 const props = defineProps<{ outcomes: DebugResult["outcomes"]; failuresOnly?: boolean }>();
 const { t, locale } = useI18n();
-const rows = computed(() => props.outcomes.flatMap(outcome => {
+const rows = computed(() => props.outcomes.flatMap((outcome, outcomeIndex) => {
   // Keep each stored verdict with its own evidence. Current assertions may have changed since the run.
   const assertions = recordedAssertions(outcome, locale.value);
   return assertions.flatMap(a => {
     if (props.failuresOnly && (a.pass || !/^(SCHEMA|RESPONSE)_/.test(a.code))) return [];
     const unknown = a.unknown;
     return [{
-      name: outcome.caseName, row: outcome.row, pass: a.pass, unknown,
+      name: outcome.caseName, row: outcome.row, pass: a.pass, unknown, outcomeIndex,
       verdict: unknown ? (locale.value === "zh-CN" ? "无法判断" : "Inconclusive") : t(a.pass ? "response.passed" : "response.failed"),
       reason: a.pass ? "" : a.message,
     }];
@@ -25,7 +25,7 @@ const rows = computed(() => props.outcomes.flatMap(outcome => {
   <section v-if="rows.length" class="history-assertions" data-testid="history-assertions">
     <h4>{{ t("response.assertions") }}</h4>
     <ul>
-      <li v-for="(item,i) in rows" :key="i">
+      <li v-for="(item,i) in rows" :key="i" :data-outcome="item.outcomeIndex">
         <strong :class="item.pass ? 'pass' : item.unknown ? 'unknown' : 'failed'">{{ item.verdict }}</strong>
         <span v-if="outcomes.length > 1">
           {{ item.name }}<template v-if="item.row !== undefined"> · {{ t("quality.oneRow", { n: item.row + 1 }) }}</template>

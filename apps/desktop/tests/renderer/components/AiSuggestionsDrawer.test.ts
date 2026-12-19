@@ -252,8 +252,8 @@ describe("AiSuggestionsDrawer", () => {
     expect(visible).toContain('确认外发');
     expect(visible).toContain('1234');
     expect(visible).toContain('manual-model-A');
-    expect(visible).toContain('contract');
-    expect(visible).toContain('scripts');
+    expect(visible).toContain('接口契约');
+    expect(visible).toContain('操作脚本');
     expect(visible).toMatch(/脱敏/);
     expect(ai.suggestions).toBeNull();
   });

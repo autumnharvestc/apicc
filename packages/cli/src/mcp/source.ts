@@ -14,6 +14,8 @@ export interface McpRunFailure { reasonCode: string; executionFact: "not-started
 export type McpReport = { reportId: string; revision: string; project: McpProjectRead } &
   ({ report: AiReadableReport; failure?: never } | { failure: McpRunFailure; report?: never });
 export interface McpSource {
+  /** Trusted host use only. Never registered as an MCP operation. */
+  aiPolicy?(projectId: string): import("@apicc/execution/client").AiPolicyResolver;
   readonly identity: Readonly<{ kind: "local" | "online"; bindingId: string; rootIdentity?: string; serverIdentity?: string; memberIdentity?: string }>;
   projects(signal: AbortSignal): Promise<McpProjectRef[]>;
   readProject(projectId: string, signal: AbortSignal): Promise<McpProjectRead>;

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { privateRevision } from "../../execution/privateRevision.js";
 import { debugVerdict } from "../../execution/debugVerdict.js";
+import { debugEvidence } from "../../ai/evidenceNavigation.js";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import { computed, nextTick, onBeforeUnmount, provide, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -530,8 +531,22 @@ function analyzeHistory(row: typeof debugHistory.value[number]) {
   const context = execution.value.context, report = analysisRef(row), path = debugPathKey.value;
   if (!props.ai || !context || !report) return;
   const selection = JSON.stringify(report);
+  const selected = () => debugSelection.value === row.runId && !!debugOutput.value;
+  let readingEvidence = false;
   void props.ai.prepareReportAnalysis({ source: { kind: 'online', context }, report, displayed: row,
-    isCurrent: () => historyMounted && debugHistoryOpen.value && moduleView.value === "api" && path === debugPathKey.value
+    canLocateEvidence: evidence => selected() && !!debugEvidence(evidence, debugOutput.value!),
+    locateEvidence: async evidence => {
+      if (!selected()) return;
+      const displayed = debugOutput.value, target = displayed && debugEvidence(evidence, displayed);
+      if (!target || !props.ai) return;
+      readingEvidence = true;
+      responseOpen.value = true;
+      debugHistoryOpen.value = false;
+      props.ai.drawerOpen = false;
+      await nextTick();
+      if (selected() && path === debugPathKey.value && displayed === debugOutput.value) responseViewer.value?.revealEvidence(target);
+    },
+    isCurrent: () => historyMounted && (debugHistoryOpen.value || readingEvidence && selected()) && moduleView.value === "api" && path === debugPathKey.value
       && debugHistory.value.some(item => item.runId === row.runId && JSON.stringify(analysisRef(item)) === selection) });
 }
 async function selectDebugHistory(runId: string, restore = false) {

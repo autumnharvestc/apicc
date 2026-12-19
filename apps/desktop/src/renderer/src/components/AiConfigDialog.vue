@@ -8,6 +8,7 @@ import AiConnections from "./ai/AiConnections.vue";
 import AiModels from "./ai/AiModels.vue";
 import AiBudgets from "./ai/AiBudgets.vue";
 import AiBindings from "./ai/AiBindings.vue";
+import AiMaintenance from "./ai/AiMaintenance.vue";
 import '../styles/ai-presentation.css';
 const props = defineProps<{ ai: AiStore; forSuggestion?: boolean }>();
 const { t, te } = useI18n();
@@ -16,7 +17,8 @@ type ConfigForm = { hasDraft: () => boolean; discard: () => void };
 const connectionsForm = ref<ConfigForm | null>(null), modelsForm = ref<ConfigForm | null>(null), budgetsForm = ref<ConfigForm | null>(null);
 const bindingsForm = ref<ConfigForm | null>(null);
 const forms = () => [connectionsForm.value, modelsForm.value, bindingsForm.value, budgetsForm.value];
-const sections = ["connections", "credential", "models", "probe", "bindings", "budgets"] as const;
+const sections = ["connections", "credential", "models", "probe", "bindings", "budgets", "maintenance"] as const;
+const busy = computed(() => Boolean(props.ai.activeOperationId || props.ai.businessOperationId));
 function canLeave() { return !props.ai.savingConfig && !props.ai.configLoading && (!forms().some(form => form?.hasDraft()) || window.confirm(t('aiDraft.confirmDiscard'))); }
 function close() { if (!canLeave()) return; props.ai.configDialogOpen = false; }
 const settingsBody = ref<HTMLElement | null>(null);
@@ -69,11 +71,13 @@ watch(() => [props.ai.configDialogOpen, props.forSuggestion, !!props.ai.settings
         <p v-if="ai.discovery?.status === 'unsupported'" class="ai-note is-warn"><WarningOutlined />{{ t('aiSettings.discoveryUnsupported') }}</p>
         <div v-if="ai.discovery?.status === 'available'" class="ai-card"><h4>{{ t('aiSettings.discovered') }}</h4><ul class="ai-chip-list"><li v-for="model in ai.discovery.models" :key="model.id"><span class="ai-chip">{{ model.id }}</span></li></ul></div>
       </div>
-      <fieldset v-if="ai.settings" :key="formEpoch" :disabled="ai.configLoading" class="ai-config-sections">
+      <p v-if="busy" role="status" class="ai-note">{{ t('aiMaintenance.busy') }}</p>
+      <fieldset v-if="ai.settings" :key="formEpoch" :disabled="ai.configLoading || busy" class="ai-config-sections">
         <AiConnections ref="connectionsForm" :ai="ai" />
         <AiModels ref="modelsForm" :ai="ai" />
         <AiBindings ref="bindingsForm" :ai="ai" />
         <AiBudgets ref="budgetsForm" :ai="ai" :case-binding="forSuggestion && !!ai.settings.models.length" />
+        <AiMaintenance :ai="ai" :can-leave="canLeave" @changed="formEpoch++" />
       </fieldset>
     </div>
     <template #footer><a-button data-testid="ai-config-close" :disabled="ai.savingConfig || ai.configLoading" @click="close">{{ t('common.close') }}</a-button></template>

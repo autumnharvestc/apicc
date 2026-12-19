@@ -67,6 +67,8 @@ export function createSafeAiSettingsFixture(options: {
         }
         document = AiConfigDocumentSchema.parse({ ...document, revision: document.revision + 1,
           connections: [...document.connections.filter((value) => value.id !== input.connection.id), { ...input.connection, revision: (previous?.revision ?? 0) + 1 }] });
+      } else if (input.operation === "remove-credential" || input.operation === "remove-connection") {
+        throw new Error("Native credential operations require the desktop host fixture");
       } else if (input.operation === "credential") {
         if (!document.connections.some((value) => value.id === input.connectionId)) throw new Error("连接不存在");
         if (input.mode === "persistent" && options.backend === "unavailable") throw new Error("AI personal configuration: secure-backend-unavailable");

@@ -30,6 +30,8 @@ export interface AiPersonalConfigHost {
   snapshot(): Promise<{ document: AiConfigDocument; credentials: { connectionId: string; state: AiSecretState }[] }>;
   saveConnection(connection: AiConnection, expectedRevision: number): Promise<AiConfigDocument>;
   setCredential(connectionId: string, value: string, mode: AiSecretMode, expectedRevision: number): Promise<AiConfigDocument>;
+  removeCredential(connectionId: string, expectedRevision: number): Promise<AiConfigDocument>;
+  removeConnection(connectionId: string, expectedRevision: number): Promise<AiConfigDocument>;
   credentialResolver: AiCredentialResolver;
   reloadCatalog(): Promise<AiCatalogLoadResult>;
   previewCatalogImport(file: AiProviderFile): Promise<AiCatalogLoadResult & { conflicts: string[] }>;
@@ -141,6 +143,37 @@ export function createAiPersonalConfigHost(options: { repository: AiConfigReposi
       catch (error) { await secretBackend.remove(ref, audience).catch(() => undefined); throw error; }
       if (sessions.get(connectionId) === session) sessions.delete(connectionId);
       if (previousRef) await secretBackend.remove(previousRef, audience).catch(() => undefined);
+      return saved;
+    },
+    async removeCredential(connectionId, expectedRevision) {
+      const document = await repository.read();
+      if (document.revision !== expectedRevision) throw new AiConfigHostError("revision-conflict");
+      const connection = document.connections.find(c => c.id === connectionId);
+      if (!connection) throw new AiConfigHostError("connection-missing");
+      const previous = connection.credentialRef, audience = aiCredentialAudience(connection);
+      const session = sessions.get(connectionId);
+      if (previous && secretBackend.availability !== "available") throw new AiConfigHostError("secure-backend-unavailable");
+      // Commit the revocation first. A losing writer must never remove another writer's credential.
+      delete connection.credentialRef;
+      connection.revision++;
+      const saved = await repository.write(document, expectedRevision);
+      if (sessions.get(connectionId) === session) sessions.delete(connectionId);
+      if (previous) {
+        try { await secretBackend.remove(previous, audience); }
+        catch { throw new AiConfigHostError("credential-cleanup-failed"); }
+      }
+      return saved;
+    },
+    async removeConnection(connectionId, expectedRevision) {
+      const document = await repository.read();
+      if (document.revision !== expectedRevision) throw new AiConfigHostError("revision-conflict");
+      const connection = document.connections.find(c => c.id === connectionId);
+      if (!connection) throw new AiConfigHostError("connection-missing");
+      if (document.models.some(model => model.connectionId === connectionId)) throw new AiConfigHostError("connection-in-use");
+      if (connection.credentialRef || sessions.get(connectionId)?.revision === connection.revision) throw new AiConfigHostError("credential-attached");
+      document.connections = document.connections.filter(c => c.id !== connectionId);
+      const saved = await repository.write(document, expectedRevision);
+      if (sessions.get(connectionId)?.revision === connection.revision) sessions.delete(connectionId);
       return saved;
     },
     credentialResolver: { async resolve(connection): Promise<AiResolvedCredentials> {

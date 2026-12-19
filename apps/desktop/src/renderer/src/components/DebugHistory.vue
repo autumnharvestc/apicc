@@ -12,6 +12,7 @@ import type { useDebugHistoryStore } from "../stores/debugHistory.js";
 import type { useEditorStore } from "../stores/editor.js";
 import ExecutionConsole from "./ExecutionConsole.vue";
 import HistoryAssertions from "./HistoryAssertions.vue";
+import { debugEvidence, focusReportTarget } from "../ai/evidenceNavigation.js";
 import { debugHeaderFailure } from "../contractAssertionText.js";
 
 const props = defineProps<{
@@ -121,18 +122,28 @@ function analyzeReport() {
     report: { kind: 'debug', historyId: selected.historyId, owner: owner.data },
     isCurrent: () => record.value === selected && props.open && JSON.stringify(currentProject.value) === key,
     canLocateEvidence: evidence => {
-      const match = /^exchanges\[(\d+)\](?:\.|$)/.exec(evidence.location);
-      return !!match && !!selected.result.exchanges[Number(match[1])];
+      const target = debugEvidence(evidence, selected.result);
+      return target?.panel === "exchanges" || !!(target && selected.result.outcomes[target.index]?.assertions.length);
     },
     locateEvidence: evidence => {
-      const match = /^exchanges\[(\d+)\](?:\.|$)/.exec(evidence.location);
-      const exchange = match ? selected.result.exchanges[Number(match[1])] : undefined;
-      if (exchange) {
-        selectedExchangeOrder.value = exchange.order;
+      const target = debugEvidence(evidence, selected.result);
+      if (target?.panel === "assertions") {
+        const row = detailPane.value?.querySelector<HTMLElement>('[data-outcome="' + target.index + '"]');
+        if (row && props.ai) { props.ai.drawerOpen = false; focusAfterAnalysis(row); }
+      } else if (target) {
+        selectedExchangeOrder.value = target.order;
         if (props.ai) props.ai.drawerOpen=false;
-        void nextTick(()=>detailPane.value?.scrollTo?.({top:0}));
+        focusAfterAnalysis();
       }
     } });
+  // The history pane is inert until Vue has finished closing the analysis overlay.
+  function focusAfterAnalysis(assertion?: HTMLElement) {
+    void nextTick(() => {
+      if (!props.open || props.ai?.drawerOpen || record.value !== selected) return;
+      const target = assertion ?? detailPane.value?.querySelector<HTMLElement>('.exchange-card');
+      if (target?.isConnected) focusReportTarget(target);
+    });
+  }
 }
 const exchanges = computed(() => record.value?.result.exchanges ?? []);
 const selectedExchange = computed(() => exchanges.value.find((exchange) => exchange.order === selectedExchangeOrder.value) ?? exchanges.value[0] ?? null);
@@ -511,7 +522,8 @@ async function savePreferences() {
               <label>{{ t("debugLoop.exchange") }}</label>
               <a-select :value="selectedExchange?.order" :options="exchanges.map((item) => ({ label: `#${item.order} · ${t('debugLoop.transport.' + item.transportState)}${item.response ? ` · HTTP ${item.response.status}` : ''}`, value: item.order }))" data-testid="debug-history-exchange" @update:value="(value) => selectedExchangeOrder = value as number" />
             </div>
-            <section v-if="selectedExchangeDisplay" :key="record.historyId + '/' + selectedExchangeDisplay.order" class="exchange-card">
+            <section v-if="selectedExchangeDisplay" :key="record.historyId + '/' + selectedExchangeDisplay.order" class="exchange-card"
+              :aria-label="t('debugLoop.exchange')+' #'+selectedExchangeDisplay.order">
               <dl data-testid="debug-history-exchange-facts">
                 <dt>{{ t('debugLoop.request') }}</dt><dd v-if="selectedExchangeDisplay.request" class="fact-request"><span class="method-badge" :class="methodTone(selectedExchangeDisplay.request.method)">{{ selectedExchangeDisplay.request.method }}</span> <code class="fact-url">{{ selectedExchangeDisplay.request.url }}</code></dd><dd v-else class="fact-muted">{{ t('onlineExecution.notCollected') }}</dd>
                 <dt>{{ t('debugLoop.transportLabel') }}</dt><dd>{{ t('debugLoop.transport.' + selectedExchangeDisplay.transportState) }}</dd>

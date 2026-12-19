@@ -1,4 +1,6 @@
 import type { DesktopAiPersonal } from "./personal.js";
+import { aiCredentialAudience } from "@apicc/core/ai/config";
+import type { AiPolicyPlan } from "@apicc/execution/client";
 import type { DesktopAiSources } from "./sources.js";
 import type { AiPrepareInput, AiStartInput, AiBusinessResultDto, AiContextPreviewDto, AiChoicesInput, AiChoicesDto, AiChoicesPageInput, AiChoicesPageDto } from "../../shared/ai/contract.js";
 import { AiPrepareSchema, AiStartSchema } from "../../shared/ai/contract.js";
@@ -10,10 +12,10 @@ import { AiApplicationProtectionSchema } from "@apicc/core/schema";
 import { AiConfigurationError } from "@apicc/core/ai/config";
 import type { CapturedAiSource } from "./sources.js";
 
-type PreviewRecord = { id: string; selection: AiPrepareInput["selection"]; context: CapturedAiSource; preview: AiContextPreview; resolved: AiResolvedInvocation; revision: number };
+type PreviewRecord = { id: string; selection: AiPrepareInput["selection"]; context: CapturedAiSource; preview: AiContextPreview; resolved: AiResolvedInvocation; revision: number; policy?: AiPolicyPlan };
 type ChoicesRecord = { id: string; input: AiPrepareInput; context: CapturedAiSource; resolved: AiResolvedInvocation; revision: number; metadata: AiContextChoices; totals: { evidence: number; bodies: number }; cursors: Partial<Record<'evidence' | 'bodies', { token: string; offset: number; limit: number }>> };
 type OwnerState = { closed: boolean; preparing?: AbortController; preview?: PreviewRecord; choices?: ChoicesRecord; operations: Map<string, AbortController> };
-type Credentials = { value: AiResolvedCredentials };
+type Credentials = { value: AiResolvedCredentials; record?: PreviewRecord };
 /** Observe late readonly completion/failure, but never hold a cancelled caller open. */
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -27,6 +29,9 @@ type AuxiliaryDeadline = "connectionTestTimeoutMs" | "modelDiscoveryTimeoutMs";
 function publicPreview(record: PreviewRecord): AiContextPreviewDto {
   const p = record.preview, r = record.resolved;
   return structuredClone({ purpose: p.purpose, bytes: p.bytes, source: p.source, evidence: p.evidence, included: p.included, omitted: p.omitted, redaction: p.redaction,
+    outbound: { resource: p.resource, excludeFields: p.excludeFields ?? [], content: p.messages.find(m=>m.role==="user")!.content,
+      mode: record.policy?.mode ?? "personal", target: record.policy?.target,
+      bodies: p.included.filter(item=>item==="contract:request-body" || p.evidence.some(e=>e.kind==="body"&&e.location===item)) },
     ...(p.limit !== undefined ? { limit: p.limit } : {}), ...(p.evidenceSelection ? { evidenceSelection: p.evidenceSelection } : {}),
     destination: { baseUrl: r.connection.baseUrl, modelProfileId: r.model.id, modelId: r.model.modelId, protocol: r.model.protocol },
     budgets: r.budgets, budgetSources: r.sources, capabilityStatus: r.capabilityStatus, warnings: r.warnings });
@@ -61,7 +66,15 @@ function choicesPage<S extends 'evidence' | 'bodies'>(record: ChoicesRecord, sec
 export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; sources: DesktopAiSources; fetch?: typeof fetch; onProgress?: (event: import("@apicc/core").AiProgress & { operationId: string }, owner: object) => void }) {
   const owners = new WeakMap<object, OwnerState>();
   const credentials = new AsyncLocalStorage<Credentials>();
-  const host = createAiInvocationHost({ fetch: options.fetch, credentials: { async resolve() {
+  const host = createAiInvocationHost({ async fetch(input,init={}) {
+    const record=credentials.getStore()?.record;
+    const direct=()=>(options.fetch??globalThis.fetch)(input,init);
+    if (!record) return direct();
+    const signal=init.signal??new AbortController().signal;
+    await record.context.assertCurrent(signal);
+    signal.throwIfAborted();
+    return record.policy ? record.policy.send(init,direct) : direct();
+  }, credentials: { async resolve() {
     const current = credentials.getStore(); if (!current) throw new Error("ai-operation-unavailable"); return structuredClone(current.value);
   } } });
   const stateFor = (owner: object) => { let state = owners.get(owner); if (!state) { state = { closed: false, operations: new Map() }; owners.set(owner, state); } if (state.closed) throw new Error("ai-owner-closed"); return state; };
@@ -190,7 +203,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         if (input.choicesId && choice?.id !== input.choicesId) throw new Error('ai-choices-unavailable');
         if (choice) {
           await assertChoicesCurrent(choice, abort.signal);
-          const { choicesId: _choices, evidenceSelection: _evidence, ...fixed } = input;
+          const { choicesId: _choices, evidenceSelection: _evidence, excludeFields: _fields, ...fixed } = input;
           if (!isDeepStrictEqual(fixed, choice.input)) throw new Error('ai-choices-input-changed');
           if (input.evidenceSelection?.some(id => !choice.metadata.evidence.slice(0, 1000).some(item => item.id === id))) throw new Error('evidence-selection-unavailable');
         }
@@ -198,14 +211,19 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         const { document } = await options.personal.host.snapshot();
         const resolved = choice?.resolved ?? resolveAiInvocation({ document, purpose: input.selection.business.purpose, projectKey: context.projectKey, modelProfileId: input.modelProfileId });
         const preview = prepareAiContext({ ...context.business, snapshot: context.snapshot, context: context.snapshot.context, source: context.source,
-          bodySelection: input.bodySelection, maxContextBytes: resolved.budgets.maxInputBytes, candidateCount: resolved.budgets.candidateCount, currentDraft: context.currentDraft,
+          bodySelection: input.bodySelection, excludeFields: input.excludeFields, maxContextBytes: resolved.budgets.maxInputBytes, candidateCount: resolved.budgets.candidateCount, currentDraft: context.currentDraft,
           ...(context.business.purpose === "report-analysis" ? { evidenceSelection: input.evidenceSelection } : {}),
         });
         await context.assertCurrent(abort.signal); abort.signal.throwIfAborted();
         if (state.closed || state.preparing !== abort) throw new Error("ai-preview-replaced");
         if (choice) await assertChoicesCurrent(choice, abort.signal);
         if (choice && state.choices !== choice) throw new Error("ai-preview-replaced");
-        const record: PreviewRecord = { id: randomUUID(), selection: structuredClone(input.selection), context, preview, resolved, revision: document.revision };
+        if (context.source.kind==="online" && !context.policy) throw new Error("ai-policy-unavailable");
+        const policy=await context.policy?.(preview,resolved,abort.signal);
+        abort.signal.throwIfAborted();
+        if (state.closed || state.preparing!==abort || (choice && state.choices!==choice)) throw new Error("ai-preview-replaced");
+        const record: PreviewRecord = { id: randomUUID(), selection: structuredClone(input.selection), context, preview,
+          resolved:policy?.resolved??resolved, policy, revision: document.revision };
         state.preview = record;
         return { previewId: record.id, preview: publicPreview(record) };
       } finally { if (state.preparing === abort) state.preparing = undefined; }
@@ -222,16 +240,20 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
       try {
         await record.context.assertCurrent(abort.signal);
         if ((await options.personal.repository.read()).revision !== record.revision) throw new Error("ai-configuration-changed");
-        const value = await options.personal.host.credentialResolver.resolve(record.resolved.connection);
+        await record.policy?.assertCurrent(abort.signal);
+        const value = record.policy?.managed ? { audience: aiCredentialAudience(record.resolved.connection), headers: {} }
+          : await options.personal.host.credentialResolver.resolve(record.resolved.connection);
         markers = Object.values(value.headers).flatMap(v => /^Bearer /i.test(v) ? [v, v.slice(7)] : [v]);
         abort.signal.throwIfAborted();
-        const result = await credentials.run({ value }, () => runAiAssistance(record.preview, record.resolved, host, { signal: abort.signal,
+        const result = await credentials.run({ value, record }, () => runAiAssistance(record.preview, record.resolved, host, { signal: abort.signal,
           onProgress: event => { if (!state.closed && !abort.signal.aborted) options.onProgress?.({ operationId: input.operationId, phase: event.phase, attempt: event.attempt, ...(event.receivedBytes !== undefined ? { receivedBytes: event.receivedBytes } : {}) }, owner); },
         }));
         await record.context.assertCurrent(abort.signal);
+        await record.policy?.assertCurrent(abort.signal);
         if (state.closed) throw new Error("ai-owner-closed");
         return createCredentialOutputSanitizer(markers).redactValue(publicResult(result));
       } catch (error) {
+        error=record.policy?.failure()??error;
         const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : error instanceof Error ? error.message : "ai-operation-failed";
         throw new Error(createCredentialOutputSanitizer(markers).redactText(/^[a-z][a-z0-9-]{0,100}$/.test(code) ? `AI 辅助失败（${code}）` : "AI 辅助失败，请检查个人设置和来源后重试"));
       } finally { clearTimeout(timer); state.operations.delete(input.operationId); operationCount--; markers = []; }

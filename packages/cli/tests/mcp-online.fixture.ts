@@ -22,6 +22,7 @@ export async function onlineFixture() {
     const address = String(url); requests.push({ url: address, method: init?.method ?? "GET", authorization: new Headers(init?.headers).get("authorization") });
     if (address.endsWith("/auth/login")) return Response.json({ token: "ONLINE_SYNTHETIC_MEMBER", expiresAt: "2099-01-01T00:00:00Z", user: { id: "7", username: "member", displayName: "member", role: "USER" } });
     if (address.endsWith("/me")) return Response.json(meStatus === 200 ? { id: "7", username: "member", displayName: "member", role: "USER" } : { code: "unauthorized" }, { status: meStatus });
+    if (address.endsWith("/ai/preview")) return Response.json({mode:"personal",revision:"d".repeat(64),target:""});
     if (address.endsWith("/assets")) return Response.json(assets);
     if (address.includes("/projects/3/jobs?")) return Response.json([job]);
     if (address.endsWith("/jobs/99")) return Response.json(statusViews.length?statusViews.length>1?statusViews.shift():statusViews[0]:job);

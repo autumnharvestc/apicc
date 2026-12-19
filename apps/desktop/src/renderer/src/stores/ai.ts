@@ -11,8 +11,11 @@ import { initI18n } from '../i18n/bridge.js';
 import { AiPurposeSchema, requestInputKey, type ApiTestCase, type ContractRow } from "@apicc/core/schema";
 import { adoptionRow, adoptionRows, onlineScriptAccess, reviewedCase, type Adoption } from "../ai/adoption.js";
 import { mergeAssertions, reviewAssertion } from "../ai/assertionReview.js";
+import { withoutAuthentication } from "../ai/contractDifferences.js";
 
 type Editor = ReturnType<typeof useEditorStore>;
+type ContractReview = { savedContractRows: ContractRow[]; labels?: string[]; validate?: () => Promise<boolean> };
+type RuleSelection = { index: number; keepAssertions: boolean; disableAuth?: boolean };
 export interface AiDisplayConnection { id: string; name: string; revision: number; providerId?: string }
 function displayConnection(settings: AiSettingsView | null, preview: AiContextPreviewDto): AiDisplayConnection | null {
   const model = settings?.models.find(item => item.id === preview.destination.modelProfileId);
@@ -84,6 +87,17 @@ export function createAiStore(deps: {
   const currentEditor = () => deps.getEditor?.() ?? editor;
   // Rule previews are compared locally. Never include their requests in the host DTO.
   let ruleRows: ContractRow[] = [];
+  let validatedPlan: ContractReview | undefined;
+  function mergedCase(candidate: AiSuggestedCase, pick: RuleSelection | undefined, scripts: string[]) {
+    const draft = reviewedCase(candidate, scripts);
+    const row = pick && ruleRows[pick.index];
+    if (row && !row.duplicate) {
+      draft.requestOverride = JSON.parse(JSON.stringify(pick?.disableAuth ? withoutAuthentication(row.request) : row.request));
+      draft.tags = [...(draft.tags ?? []), "OpenAPI", row.rule.slice(0, 64)];
+      if (!pick?.keepAssertions) draft.assertions = [];
+    }
+    return draft;
+  }
   const overlap = (candidate: ApiTestCase, previous: ApiTestCase[] = []) => {
     const asset = currentEditor().api;
     if (!asset) return "";
@@ -201,11 +215,13 @@ export function createAiStore(deps: {
       outboundConnection: null as AiDisplayConnection | null,
       businessOperationId: null as string | null,
       businessPurpose: 'case-suggestion' as AiPurpose,
+      reportLocation: undefined as "local" | "agent" | undefined,
       businessError: null as string | null,
       businessProgress: null as AiProgressDto | null,
       businessResult: null as AiBusinessResultDto | null,
       businessElapsedMs: 0,
       suggestions: null as AiSuggestedCase[] | null,
+      ruleSelections: {} as Record<string, RuleSelection>,
       suggestLoading: false,
       selectedIds: [] as string[],
       reviewedScripts: [] as string[],
@@ -242,8 +258,16 @@ export function createAiStore(deps: {
         }));
       },
       canSelectContentEvidence(state): boolean { return state.contentChoices !== null && choiceInput?.selection.business.purpose === 'report-analysis'; },
+      contractOptions(state) {
+        if (!state.suggestions || !validatedPlan?.labels) return [];
+        return ruleRows.map((row, index) => ({
+          index, label: validatedPlan!.labels![index], duplicate: row.duplicate, valid: row.valid,
+          matches: state.suggestions!.filter(c => row.input !== undefined &&
+            c.parameters[row.field.split(".").at(-1)!] === String(row.input)).map(c => c.id),
+        }));
+      },
       caseOverlap(state): Record<string, string> {
-        const list = state.suggestions ?? [];
+        const list = (state.suggestions ?? []).map(row => mergedCase(row, state.ruleSelections[row.id], state.includedScripts));
         return Object.fromEntries(list.map((c, index) => [c.id, overlap(c, list.slice(0,index))]));
       },
       canAdopt(state): boolean {
@@ -252,6 +276,7 @@ export function createAiStore(deps: {
           && currentEditor().api !== null
           && (state.suggestions !== null || state.businessResult?.purpose === 'assertion-suggestion')
           && state.selectedIds.length > 0
+          && !state.suggestions?.some(row => state.selectedIds.includes(row.id) && !row.name.trim())
           && suggestionTarget !== null && !!assistanceIsCurrent?.()
           && targetIsCurrent(suggestionTarget, state.settings?.revision ?? null);
       },
@@ -302,7 +327,7 @@ export function createAiStore(deps: {
         this.error = aiErrorCode(error); this.businessError = this.error;
       },
       async writeSettings(input: AiSettingsWriteInput): Promise<boolean> {
-        if (this.savingConfig || this.configLoading) return false;
+        if (this.savingConfig || this.configLoading || this.activeOperationId || this.businessOperationId) return false;
         this.savingConfig = true; this.error = null; this.settingsIssue = null; this.savedNotice = false;
         try {
           const validated = AiSettingsWriteSchema.safeParse(input);
@@ -381,8 +406,10 @@ export function createAiStore(deps: {
       },
 
       /** Prepare the current API through the trusted host; sending requires a separate confirmation. */
-      async fetchSuggestions(caseIdentity?: { caseId: string; scope: string }, basis: Extract<AiPrepareInput['selection']['business'], { purpose: 'assertion-suggestion' }>['basis'] = { kind: 'contract' }, entryIsCurrent: () => boolean = () => true, plan?: { savedContractRows: ContractRow[] }, draft?: NonNullable<AiPrepareInput["currentDraft"]>): Promise<void> {
-        ruleRows = plan?.savedContractRows ?? [];
+      async fetchSuggestions(caseIdentity?: { caseId: string; scope: string }, basis: Extract<AiPrepareInput['selection']['business'], { purpose: 'assertion-suggestion' }>['basis'] = { kind: 'contract' }, entryIsCurrent: () => boolean = () => true, plan?: ContractReview, draft?: NonNullable<AiPrepareInput["currentDraft"]>): Promise<void> {
+        validatedPlan = plan;
+        ruleRows = plan ? JSON.parse(JSON.stringify(plan.savedContractRows)) : [];
+        this.ruleSelections = {};
         const target = activeTarget(this.settings?.revision ?? null);
         if (!target || getContext().readOnly) {
           this.error = this.businessError = "ai-source-unavailable";
@@ -458,7 +485,7 @@ export function createAiStore(deps: {
         const source: AiSourceRef = JSON.parse(JSON.stringify(input.source));
         const sourceVersion = deps.getSourceVersion?.() ?? null;
         const content = JSON.stringify(input.displayed);
-        const current = () => !!capturedRoot && getContext().root === capturedRoot && !getContext().readOnly
+        const current = () => !!capturedRoot && getContext().root === capturedRoot && (source.kind === 'online' || !getContext().readOnly)
           && (source.kind !== 'online' || !deps.getSource || samePublicValue(deps.getSource(), source))
           && (deps.getSourceVersion?.() ?? null) === sourceVersion
           && (this.settings?.revision ?? null) === revision && JSON.stringify(input.displayed) === content && (input.isCurrent?.() ?? true);
@@ -471,6 +498,7 @@ export function createAiStore(deps: {
         try {
           const report = input.report ?? { kind: 'current' as const, expectedReportDigest: await aiReportDigest(input.displayed) };
           if (requestGeneration !== suggestionGeneration) return;
+          this.reportLocation = report.kind === "online" ? report.location.kind : "local";
           if (!current()) { this.staleReport(); return; }
           const prepared: AiPrepareInput = { selection: { source, editGeneration: 0,
             business: { purpose: 'report-analysis', report, ...(input.baseline ? { baseline: input.baseline } : {}) } }, bodySelection: [], ...(input.evidenceSelection ? { evidenceSelection: [...input.evidenceSelection] } : {}) };
@@ -540,6 +568,11 @@ export function createAiStore(deps: {
           this.contentChoices = changed; choiceInput = { ...choiceInput!, bodySelection: [...changed.bodySelection], choicesId: changed.choicesId };
         } catch (error) { if (generation === suggestionGeneration) this.businessFailure(error); }
       },
+      async excludeFields(fields: string[]): Promise<void> {
+        if (this.businessOperationId || !this.outboundPreview || !choiceInput || !this.contentChoices) return;
+        choiceInput = { ...choiceInput, excludeFields: [...fields] };
+        await this.repreviewContent();
+      },
       async repreviewContent(): Promise<void> {
         const choices = this.contentChoices!, generation = ++suggestionGeneration;
         this.outboundPreview = null; preparedInput = null; this.error = null; this.businessError = null; this.suggestLoading = true;
@@ -589,7 +622,13 @@ export function createAiStore(deps: {
           this.businessResult = result;
           this.suggestions = result.purpose === 'case-suggestion' ? result.cases.map(candidate => structuredClone(candidate)) : null;
           this.selectedIds = []; this.outboundPreview = null; preparedInput = null;
-        } catch (error) { if (requestGeneration === suggestionGeneration) this.businessFailure(error); }
+        } catch (error) {
+          if (requestGeneration === suggestionGeneration) {
+            this.businessFailure(error);
+            // Main consumes the preview on start. A denied or failed send requires a fresh review.
+            this.outboundPreview = null; preparedInput = null;
+          }
+        }
         finally {
           cleanup();
           if (releaseBusinessProgress === cleanup) releaseBusinessProgress = null;
@@ -616,6 +655,11 @@ export function createAiStore(deps: {
         if (this.businessResult?.purpose !== 'report-analysis' || !assistanceIsCurrent?.() || !locateReportEvidence) return false;
         const evidence = authorisedEvidence.find(item => item.id === id);
         return !!evidence && !!canLocateReportEvidence?.(evidence, authorisedEvidence);
+      },
+      returnToAnalysis() {
+        if (this.businessResult?.purpose !== "report-analysis") return;
+        if (!assistanceIsCurrent?.()) { this.staleReport(); return; }
+        this.drawerOpen = true;
       },
 
       locateEvidence(id: string): void {
@@ -651,6 +695,17 @@ export function createAiStore(deps: {
       async adoptReviewed(): Promise<number> {
         const target = suggestionTarget;
         if (!target || !this.canAdopt) return 0;
+        const plan = validatedPlan;
+        if (plan?.validate) {
+          if (!await plan.validate()) {
+            if (target === suggestionTarget) {
+              this.businessError = "ai-source-changed";
+              this.suggestions = null; this.selectedIds = [];
+            }
+            return 0;
+          }
+          if (target !== suggestionTarget || plan !== validatedPlan || !this.canAdopt) return 0;
+        }
         if (target.source.kind !== "online" || !this.includedScripts.length) return this.adopt();
         this.checkingScripts = true;
         try {
@@ -732,7 +787,7 @@ export function createAiStore(deps: {
           ? this.includedScripts.filter(key => this.reviewedScripts.includes(key)) : [];
         for (const row of this.suggestions ?? []) {
           if (!selected.has(row.id) || target.cases.some(c => c.id === row.id)) continue;
-          const draft = reviewedCase(row, scripts);
+          const draft = mergedCase(row, this.ruleSelections[row.id], scripts);
           if (overlap(draft) === "duplicate") continue;
           target.cases.push(draft);
           receipt.rows.push(adoptionRow(draft, undefined));

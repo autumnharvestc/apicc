@@ -13,6 +13,10 @@ import type { AiPrepareInput } from "../../../src/shared/ai/contract.js";
 import type { RunResult } from "@apicc/core";
 import { createProjectSnapshot } from "@apicc/core";
 
+import { createOnlineSession } from "../../../src/main/online/session.js";
+import { createOnlineClient } from "../../../src/main/online/client.js";
+import { createOnlineExecutionHost } from "../../../src/main/online/execution.js";
+import { encodeContractProjectFiles } from "@apicc/core";
 const directories: string[] = [];
 function directory() { const dir = mkdtempSync(join(tmpdir(), "apicc-t9-runtime-")); directories.push(dir); return dir; }
 afterEach(() => { for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -36,6 +40,54 @@ export async function setup(transport?: typeof fetch, onProgress?: (event: impor
   const runtime = createDesktopAiRuntime({ personal, sources, onProgress, fetch: transport ?? (async (url, init = {}) => { calls.push({ url: String(url), init }); return response(); }) });
   return { runtime, sources, personal, session, root, privateRoot, calls };
 }
+it('A07 binds policy to each outbound preview, rejects a changed policy and rechecks before delivering results',async()=>{
+  const f=await setup(),owner={};
+  const project=makeWorkspace().groups[0]!.projects[0]!;
+  const context={serverId:'https://control.test/api/v1',ownerId:'7',scope:{workspaceId:'11',groupId:'22',projectId:'33'}};
+  const files=[...encodeContractProjectFiles(project).files].map(([path,content])=>({path,content,version:'1',hash:require('node:crypto').createHash('sha256').update(content).digest('hex'),size:Buffer.byteLength(content)}));
+  let revision='a'.repeat(64);
+  const received:string[]=[];
+  const transport:typeof fetch=async (url,init)=>{
+    const path=String(url);
+    if(path.endsWith('/auth/login'))return Response.json({token:'member',expiresAt:'2099-01-01T00:00:00Z',user:{id:'7',username:'member',displayName:'Test',role:'USER',disabled:false}});
+    if(path.endsWith('/assets'))return Response.json({...context.scope,format:'contract-files-v1',contractProjectId:project.id,version:'1',manifestHash:'a'.repeat(64),files});
+    if(path.endsWith('/ai/preview'))return Response.json({mode:'gateway',target:'approved',revision});
+    if(path.endsWith('/ai/invoke')){received.push(JSON.stringify([init?.headers,init?.body]));revision='c'.repeat(64);return response();}
+    throw Error('unexpected transport');
+  };
+  vi.stubGlobal('fetch',transport);
+  try {
+    const online=createOnlineSession({createClient:(baseUrl,hooks)=>createOnlineClient({baseUrl,fetch:transport,onUnauthorized:hooks.onUnauthorized}),tokenStore:{save(){},load(){return null;},clear(){}}});
+    await online.login({baseUrl:'https://control.test',username:'member',password:'test-identity'});
+    online.openWorkspace({workspaceId:'11',name:'Workspace',myRole:'EDITOR'});
+    const sources=createDesktopAiSources({session:f.session,online,onlineExecution:createOnlineExecutionHost({session:online,fetch:transport})});
+    const direct:string[]=[];
+    const runtime=createDesktopAiRuntime({personal:f.personal,sources,fetch:async url=>{direct.push(String(url));return response();}});
+    const choice={...selection,source:{kind:'online' as const,context}};
+    const input={selection:choice,bodySelection:[]};
+    const prepare=()=>runtime.prepare(input,owner);
+    const start=(previewId:string)=>runtime.start({selection:choice,operationId:randomUUID(),previewId},owner);
+    const old=await prepare();
+    revision='b'.repeat(64);
+    await expect(start(old.previewId)).rejects.toThrow(/ai-policy-changed/);
+    expect(direct).toHaveLength(0);expect(received).toHaveLength(0);
+    const current=await prepare();
+    await expect(start(current.previewId)).rejects.toThrow(/ai-policy-changed/);
+    expect(received).toHaveLength(1);expect(received[0]).not.toContain('sk-runtime-synthetic');expect(direct).toHaveLength(0);
+  }finally{vi.unstubAllGlobals();}
+});
+it('A09 returns selected redacted material and reprojects choice-bound previews after excluding fields',async()=>{
+  const f=await setup(),owner={};
+  const choices=await f.runtime.inspectChoices({operation:'capture',input:{selection}},owner);
+  const input={selection,bodySelection:[],choicesId:choices.choicesId};
+  const a=await f.runtime.prepare(input,owner);
+  const b=await f.runtime.prepare({...input,excludeFields:['path']},owner);
+  expect(a.preview.outbound!.content).toContain('"path":');
+  expect(b.preview.outbound!.content).not.toContain('"baseUrl":');
+  await expect(f.runtime.start({selection,previewId:a.previewId,operationId:randomUUID()},owner)).rejects.toThrow('ai-preview-unavailable');
+  await f.runtime.start({selection,previewId:b.previewId,operationId:randomUUID()},owner);
+  expect(JSON.parse(String(f.calls[0]!.init.body)).messages[1].content).toEqual(b.preview.outbound!.content);
+});
 it("R7 gives a stable missing-model message when the case-suggestion purpose has no binding", async () => {
   const fixture = await setup();
   const document = await fixture.personal.repository.read();

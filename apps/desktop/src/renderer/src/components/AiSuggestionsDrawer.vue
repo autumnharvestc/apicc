@@ -8,6 +8,7 @@ import AiAssertionSuggestions from './ai/AiAssertionSuggestions.vue';
 import AiReportAnalysis from './ai/AiReportAnalysis.vue';
 import AiAssertionDetails from './ai/AiAssertionDetails.vue';
 import AiCaseImpact from './ai/AiCaseImpact.vue';
+import AiContractChoices from './ai/AiContractChoices.vue';
 import { computed } from 'vue';
 import { aiFactTitle } from '../ai/presentation.js';
 import { scriptKey } from '../ai/adoption.js';
@@ -43,6 +44,8 @@ function downloadAnalysis() {
 </script>
 
 <template>
+  <button v-if="!ai.drawerOpen && ai.businessResult?.purpose === 'report-analysis'" data-testid="ai-return-analysis"
+    class="ai-btn-ghost ai-return-analysis" @click="ai.returnToAnalysis()">{{ locale === 'en' ? 'Return to analysis' : '返回 AI 分析' }}</button>
   <a-drawer
     :open="ai.drawerOpen"
     :z-index="1200"
@@ -61,8 +64,8 @@ function downloadAnalysis() {
       <a-button data-testid="ai-open-case-settings" @click="openCaseSettings?.()"><SettingOutlined />{{ t("requestAi.openSettings") }}</a-button>
     </div>
     <div v-else-if="errorMessage" class="ai-alert is-fail"><ExclamationCircleOutlined /><p role="alert">{{ errorMessage }}</p></div>
-    <section v-if="ai.contentChoices && !ai.businessOperationId && !ai.businessResult" class="ai-choices" data-testid="ai-content-choices">
-      <h3>{{ t('ai.contentSelection') }}</h3>
+    <details v-if="ai.contentChoices && !ai.businessOperationId && !ai.businessResult" class="ai-choices" data-testid="ai-content-choices" :open="!ai.outboundPreview">
+      <summary>{{ t('ai.contentSelection') }}</summary>
       <p class="ai-hint">{{ t('ai.selectionNotice') }}</p>
       <button v-if="ai.canSelectContentEvidence" type="button" class="ai-btn-ghost" :disabled="ai.suggestLoading" @click="ai.clearContentEvidence()" data-testid="ai-clear-evidence">{{ t('ai.clearEvidence') }}</button>
       <section v-for="section in (ai.canSelectContentEvidence ? ['evidence', 'bodies'] as const : ['bodies'] as const)" :key="section" class="ai-choice-section">
@@ -86,7 +89,7 @@ function downloadAnalysis() {
         </div>
       </section>
       <button type="button" class="ai-btn-primary" data-testid="ai-repreview-content" :disabled="ai.suggestLoading" @click="ai.repreviewContent()">{{ t('ai.repreview') }}</button>
-    </section>
+    </details>
     <section v-if="ai.businessOperationId" role="status" class="ai-progress">
       <p class="ai-progress-title"><LoadingOutlined /> {{ ai.businessProgress ? t(`ai.phases.${ai.businessProgress.phase}`) : t('ai.waitingForProgress') }}</p>
       <div class="ai-progress-meta">
@@ -98,9 +101,10 @@ function downloadAnalysis() {
         <button type="button" data-testid="ai-cancel-operation" @click="ai.cancelAssistance()">{{ t('ai.cancelOperation') }}</button>
       </div>
     </section>
-    <AiOutboundPreview v-else-if="ai.outboundPreview" :preview="ai.outboundPreview.preview" :connection="ai.outboundConnection" @confirm="ai.confirmAssistance()" />
+    <AiOutboundPreview v-else-if="ai.outboundPreview" :preview="ai.outboundPreview.preview" :connection="ai.outboundConnection"
+      @exclude="ai.excludeFields($event)" @confirm="ai.confirmAssistance()" />
     <AiAssertionSuggestions v-else-if="ai.businessResult?.purpose === 'assertion-suggestion'" :ai="ai" />
-    <AiReportAnalysis v-else-if="ai.businessResult?.purpose === 'report-analysis'" :result="ai.businessResult" :can-locate="ai.canLocateEvidence" @locate="id=>{emit('evidence',id);ai.locateEvidence(id)}" @export="downloadAnalysis" />
+    <AiReportAnalysis v-else-if="ai.businessResult?.purpose === 'report-analysis'" :result="ai.businessResult" :location="ai.reportLocation" :can-locate="ai.canLocateEvidence" @locate="id=>{emit('evidence',id);ai.locateEvidence(id)}" @export="downloadAnalysis" />
     <div v-else-if="!missingCaseModel && !errorMessage && (!ai.suggestions || ai.suggestions.length === 0)" class="ai-empty" data-testid="ai-suggestions-empty">
       <InboxOutlined class="ai-empty-icon" />
       <p>{{ t("ai.empty") }}</p>
@@ -134,8 +138,9 @@ function downloadAnalysis() {
             <span data-testid="ai-suggest-assertions">{{ t("ai.colAssertions") }}: {{ row.assertions.length }}</span>
             <span>{{ t("ai.preOperations") }}: {{ row.preOperations.length }}</span>
             <span data-testid="ai-suggest-postoperations">{{ t("ai.colPostOperations") }}: {{ row.postOperations.length }}</span>
-            <span>{{ t("aiReview.request", { count: Object.keys(row.parameters).length }) }}</span>
+            <span v-if="!ai.ruleSelections?.[row.id]">{{ t("aiReview.request", { count: Object.keys(row.parameters).length }) }}</span>
           </span>
+          <AiContractChoices v-if="ai.contractOptions?.length" :ai="ai" :row="row" />
           <AiCaseImpact :parameters="row.parameters" :scripts="[...row.preOperations, ...row.postOperations].map(op => op.content)" />
           <p class="ai-hint">{{ t("aiReview.draft") }}</p>
           <p v-if="row.preOperations.length || row.postOperations.length" class="ai-note is-warn ai-script-warning">
@@ -191,3 +196,6 @@ function downloadAnalysis() {
     </template>
   </a-drawer>
 </template>
+<style scoped>
+.ai-return-analysis { position: fixed; inset: auto 1.5rem 2rem auto; z-index: 1180; background: var(--bg); border: 1px solid var(--border); }
+</style>

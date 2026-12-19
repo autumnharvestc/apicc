@@ -79,6 +79,9 @@ describe.sequential("R56 execution startup", () => {
       }
       expect(f.preparations).toHaveLength(0); expect(f.requests).toHaveLength(0);
       const prepared = await call("prepare-run", { ...f.input }); expect(prepared.isError).toBeFalsy();
+      if (f.input.target.kind !== "debug") throw Error("saved case fixture expected");
+      expect.soft(JSON.stringify(prepared.content)).toContain(f.input.target.invocation.case.caseId);
+      expect.soft(JSON.stringify(prepared.content)).toContain(f.input.projectId);
       const ticketId = String(data(prepared).ticketId); expect(ticketId).not.toBe("undefined");
       expect(f.preparations).toHaveLength(1); expect(f.requests).toHaveLength(0);
       const full = await call("prepare-run", { ...f.input }); expect(full.isError).toBe(true);
@@ -88,8 +91,12 @@ describe.sequential("R56 execution startup", () => {
       expect(data(await call("start-run", { ticketId, intentId: "sdk-owned-one" })).runId).toBe(runId);
       expect(envelope(await call("get-run", { runId })).source).toEqual(f.source.identity);
       const readable = JSON.stringify(started.content); expect(readable).not.toContain("执行成功");
+      expect.soft(readable).toContain(ticketId);
+      expect.soft(readable).toContain("业务请求");
       expect(readable).toMatch(/接纳|运行|开始/);
-      await call("cancel-run", { runId });
+      const cancellation = await call("cancel-run", { runId });
+      expect.soft(JSON.stringify(cancellation.content)).toContain(runId);
+      expect.soft(JSON.stringify(cancellation.content)).toContain("无法撤回");
       expect(f.invocations[0]!.settled).toBe(true);
       const report = await call("get-report", { runId });
       const native = await f.source.getReport(runId, {}, new AbortController().signal);

@@ -32,6 +32,7 @@ interface AiContextBase {
   context: ProjectAssetContextReadView;
   source: AiSourceBinding;
   bodySelection: readonly string[];
+  excludeFields?: readonly string[];
   maxContextBytes?: number;
   currentDraft?: { locator: AiApiLocator; contract: ApiContract; documentation?: string; editRevision: number };
 }
@@ -70,6 +71,8 @@ export function inspectAiContextChoices(input: AiContextInput): AiContextChoices
 }
 
 export interface AiContextPreview {
+  resource?: { project: string; api?: string };
+  excludeFields?: readonly string[];
   purpose: AiContextInput["purpose"];
   messages: readonly AiChatMessage[];
   outputSchema: unknown;
@@ -127,7 +130,38 @@ export function boundedAiText(value: string, bytes = 4096): { text: string; trun
   return { text: new TextDecoder().decode(encoded.subarray(0, end)), truncated: true };
 }
 
+export const aiOutboundFields = ["path", "query", "headers", "cookies", "examples", "documentation", "cases", "instruction"] as const;
+
+function excludeExamples(value: unknown) {
+  if (!value || typeof value !== "object") return;
+  if ("examples" in value && Array.isArray(value.examples)) delete (value as { examples?: unknown }).examples;
+  for (const child of Object.values(value)) excludeExamples(child);
+}
+
+/** Operates only on fresh, projected data. Contract evidence shares the same safe view. */
+function filterRequest(request: Record<string, unknown>, excluded: Set<string>) {
+  if (excluded.has("path")) {
+    delete request.baseUrl; delete request.path; delete request.pathParams; delete request.url;
+  }
+  if (excluded.has("query")) {
+    delete request.query;
+    for (const key of ["path", "baseUrl", "url"]) {
+      const text = request[key];
+      if (typeof text === "string") request[key] = text.split("?")[0];
+    }
+  }
+  if (excluded.has("headers")) delete request.headers;
+  if (excluded.has("cookies")) {
+    delete request.cookies;
+    if (Array.isArray(request.headers)) request.headers = request.headers.filter(header =>
+      !/^(?:set-)?cookie$/i.test(String(Array.isArray(header) ? header[0] : header?.name)));
+  }
+}
+
 function projectAiContext(input: AiContextInput) {
+  const excluded = new Set(input.excludeFields);
+  for (const field of excluded) if (!aiOutboundFields.some(name => name === field)) throw new Error("field-selection-unavailable");
+  const resource: NonNullable<AiContextPreview["resource"]> = { project: redactAiText(input.snapshot.project.name) };
   if (input.source.projectId !== input.snapshot.project.id || input.source.definitionRevision !== input.snapshot.definitionRevision) throw new Error("source-binding-mismatch");
   if (input.context !== input.snapshot.context) throw new Error("snapshot-context-mismatch");
   if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 50)) throw new Error("limit 须为 1–50 的整数");
@@ -161,7 +195,11 @@ function projectAiContext(input: AiContextInput) {
       source = { ...source, unsaved: true };
     }
     source.target = structuredClone(input.target);
+    resource.api = redactAiText(asset.contract.metadata.name);
     const contract = contractAiView(asset, context, { includeBodies: false });
+    filterRequest(contract.request, excluded);
+    if (excluded.has("examples")) excludeExamples(contract);
+    if (excluded.has("documentation")) delete contract.description;
     assertionContext = projectAssertionContext(contract, input.purpose === "assertion-suggestion" ? input.basis.kind : "contract");
     if (input.purpose === "case-suggestion" || input.basis.kind === "contract") evidence.push({ purpose: input.purpose, id: `contract:${asset.contract.id}`, kind: "contract", location: "contract", state: "collected", value: contract });
     if (input.purpose === "assertion-suggestion" && input.basis.kind === "observation") {
@@ -191,16 +229,19 @@ function projectAiContext(input: AiContextInput) {
         || (asset.contract.request.protocol === "websocket" && asset.contract.request.message === undefined)) throw new Error("body-selection-unavailable");
       const request = contractAiView(asset, context).request;
       const content = request.body ?? request.envelope ?? request.message;
+      if (excluded.has("examples")) excludeExamples(content);
       const bounded = boundedAiText(JSON.stringify(content));
       bodies[selection] = bounded;
       included.push(selection);
       if (bounded.truncated) omitted.push({ item: selection, reason: "truncated" });
     }
     if (!input.bodySelection.includes("contract:request-body")) omitted.push({ item: "contract:request-body", reason: "default-omitted" });
-    included.push("contract", "related-models-and-components", "existing-case-names");
+    included.push("contract", "related-models-and-components");
+    if (!excluded.has("cases")) included.push("existing-case-names");
     const current = asset.cases.find(item => item.id === input.target.caseId && item.scope === input.target.scope);
-    view = { contract, documentation: safeAiValue(asset.documentation), existingCases: safeAiValue(asset.cases.map(({ name, scope }) => ({ name, scope }))),
-      ...(current ? { currentCase: safeAiValue({ name: current.name, scope: current.scope, parameters: current.parameters, assertions: current.assertions.map(assertionAiView) }) } : {}), bodies };
+    view = { contract, ...(excluded.has("documentation") ? {} : { documentation: safeAiValue(asset.documentation) }),
+      ...(excluded.has("cases") ? {} : { existingCases: safeAiValue(asset.cases.map(({ name, scope }) => ({ name, scope }))) }),
+      ...(current && !excluded.has("cases") ? { currentCase: safeAiValue({ name: current.name, scope: current.scope, parameters: current.parameters, assertions: current.assertions.map(assertionAiView) }) } : {}), bodies };
   }
   if (input.purpose === "report-analysis") {
     const projected = projectAiReport(input);
@@ -219,19 +260,26 @@ function projectAiContext(input: AiContextInput) {
     evidenceSelection = { selected: evidence.length, total, omitted: total - evidence.length };
     for (let index = included.length - 1; index >= 0; index--) if (projected.availableBodies.includes(included[index]!) && !evidence.some(item => item.kind === 'body' && item.location === included[index])) included.splice(index, 1);
   }
-  return { evidence, included, omitted, source, view, assertionContext, limit, evidenceSelection, bodyChoices };
+  for (const item of evidence) {
+    if (item.kind === "request" && item.value && typeof item.value === "object")
+      filterRequest(item.value as Record<string, unknown>, excluded);
+    if (item.kind === "response-headers" && (excluded.has("headers") || excluded.has("cookies"))) {
+      item.value = []; item.state = "omitted";
+    }
+  }
+  return { evidence, included, omitted, source, view, assertionContext, limit, evidenceSelection, bodyChoices, resource };
 }
 
 export function prepareAiContext(input: AiContextInput): AiContextPreview {
   const maxBytes = input.maxContextBytes ?? 131072;
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error("context-budget-invalid");
-  const { evidence, included, omitted, source, view, assertionContext, limit, evidenceSelection } = projectAiContext(input);
+  const { evidence, included, omitted, source, view, assertionContext, limit, evidenceSelection, resource } = projectAiContext(input);
   const outputSchema = z.toJSONSchema(input.purpose === "case-suggestion" ? AiCaseWireOutputSchema.extend({ cases: AiCaseWireOutputSchema.shape.cases.max(limit!) }) : input.purpose === "assertion-suggestion" ? AiAssertionWireOutputSchema.extend({ assertions: AiAssertionWireOutputSchema.shape.assertions.max(limit!) }) : AiAnalysisOutputSchema);
-  const messages = buildAiBusinessMessages(input.purpose, { purpose: input.purpose, view, evidence, evidenceSelection, operators: assertionContext?.operators, instruction: safeAiValue(input.instruction), limit });
+  const messages = buildAiBusinessMessages(input.purpose, { purpose: input.purpose, view, evidence, evidenceSelection, operators: assertionContext?.operators, instruction: input.excludeFields?.includes("instruction") ? undefined : safeAiValue(input.instruction), limit });
   const system = messages.filter(message => message.role === "system").map(message => message.content).join("\n");
   const bytes = new TextEncoder().encode(JSON.stringify({ messages, outputSchema, instruction: system })).byteLength;
   if (bytes > maxBytes) throw new Error("context-budget");
-  const preview = { purpose: input.purpose, messages, outputSchema, bytes, evidence, source, included, omitted, ...(limit === undefined ? {} : { limit }), ...(evidenceSelection ? { evidenceSelection } : {}), ...(assertionContext ? { assertionContext } : {}), redaction: { strategy: "heuristic" as const, limitations: ["启发式脱敏不能保证发现所有用户自定义秘密。"] } };
+  const preview = { purpose: input.purpose, resource, excludeFields: [...(input.excludeFields ?? [])], messages, outputSchema, bytes, evidence, source, included, omitted, ...(limit === undefined ? {} : { limit }), ...(evidenceSelection ? { evidenceSelection } : {}), ...(assertionContext ? { assertionContext } : {}), redaction: { strategy: "heuristic" as const, limitations: ["启发式脱敏不能保证发现所有用户自定义秘密。"] } };
   const freeze = (value: unknown): void => { if (value && typeof value === "object") { Object.values(value).forEach(freeze); Object.freeze(value); } };
   freeze(preview);
   return preview;

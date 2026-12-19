@@ -165,3 +165,41 @@ it("A05 binds the first newly-added model without reopening settings or editing 
   expect(read().bindings.map(item => item.modelProfileId)).toEqual(["model-a", "model-a", "model-a"]);
   expect(networkActions).toEqual([]);
 });
+
+it.each(["activeOperationId", "businessOperationId"] as const)("A10 does not mutate settings during %s", async field => {
+  const { ai, read } = await seedAiBusinessFixture();
+  const before = read();
+  ai[field] = crypto.randomUUID();
+  expect(await ai.writeSettings({ operation: "preferences", expectedRevision: before.revision, bindings: [] })).toBe(false);
+  expect(read()).toEqual(before);
+});
+
+it("A10 previews all affected bindings, cancellation writes nothing and migration preserves project budgets", async () => {
+  const { ai, read, networkActions } = await seedAiBusinessFixture();
+  await ai.writeSettings({ operation: "preferences", expectedRevision: read().revision,
+    projectOverrides: [{ projectKey: "project-demo", purpose: "report-analysis", modelProfileId: "model-a", budgets: { deadlineMs: 120000 } }] });
+  const before = read();
+  ai.configDialogOpen = true;
+  mount(AiConfigDialog, { props: { ai }, global: global() });
+  await flushPromises();
+  expect(find("ai-manage-model-a")).not.toBeNull();
+  await control("ai-manage-model-a").trigger("click");
+  const details = control("ai-maintenance").text();
+  expect(details).toContain("project-demo");
+  expect(details).toMatch(/建议用例|用例建议/);
+  await control("ai-maintenance-cancel").trigger("click");
+  expect(read()).toEqual(before);
+  await control("ai-manage-model-a").trigger("click");
+  await control("ai-migrate-to").setValue("model-b");
+  await control("ai-confirm-delete-model").trigger("click");
+  await flushPromises();
+  expect(read().models.map(model => model.id)).toEqual(["model-b"]);
+  expect(read().bindings[0]?.modelProfileId).toBe("model-b");
+  expect(read().projectOverrides).toEqual([{ ...before.projectOverrides[0], modelProfileId: "model-b" }]);
+  await control("ai-unbind-case-suggestion").trigger("click");
+  await control("ai-confirm-unbind").trigger("click");
+  await flushPromises();
+  expect(read().bindings).toEqual([]);
+  expect(read().projectOverrides).toHaveLength(1);
+  expect(networkActions).toEqual([]);
+});

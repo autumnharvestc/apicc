@@ -6,3 +6,4 @@ export * from './member.js';
 export * from './memberTypes.js';
 export { createMemberExecutionRequest } from './memberHttp.js';
 export * from './collaboration.js';
+export * from './aiPolicy.js';

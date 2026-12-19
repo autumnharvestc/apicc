@@ -7,6 +7,7 @@ import { createAiConfigRepository, type AiConfigRepository } from "../../../src/
 import { aiPersonalProjectKey, createAiPersonalConfigHost, type AiPersonalProjectLocation } from "../../../src/ai/host/personal.js";
 import type { AiSecretBackend } from "../../../src/ai/host/secrets.js";
 import { builtinAiProviderCatalog, loadAiProviderCatalog } from "../../../src/ai/catalog.js";
+import { aiCredentialAudience } from "../../../src/ai/config.js";
 const roots: string[] = [];
 // IO fault tests replace only a single read/readdir; all setup and publication still use real disk.
 vi.mock("node:fs/promises", async importOriginal => {
@@ -32,6 +33,32 @@ async function fixture(availability: "available" | "unavailable" = "available") 
   const secretBackend = backend(availability);
   return { privateRoot, repository, secretBackend, host: createAiPersonalConfigHost({ repository, secretBackend, catalog: [] }) };
 }
+it("A10 retires both RAM and encrypted credentials without reviving them after restart", async () => {
+  const { host, repository, secretBackend } = await fixture();
+  const first = await host.setCredential("personal-a", "synthetic-first", "persistent", 2);
+  const rotated = await host.setCredential("personal-a", "synthetic-second", "persistent", first.revision);
+  const audience = aiCredentialAudience(connection());
+  expect(await secretBackend.get(first.connections[0]!.credentialRef!, audience)).toBeUndefined();
+  await host.setCredential("personal-a", "synthetic-ram", "session-only", rotated.revision);
+  expect((await host.snapshot()).credentials[0]?.state).toBe("session-only");
+  expect(typeof host.removeCredential).toBe("function");
+  await expect(host.removeCredential("personal-a", first.revision)).rejects.toMatchObject({ code: "revision-conflict" });
+  expect((await host.snapshot()).credentials[0]?.state).toBe("session-only");
+  await host.removeCredential("personal-a", rotated.revision);
+  expect((await host.snapshot()).credentials[0]?.state).toBe("missing");
+  expect(await secretBackend.get(rotated.connections[0]!.credentialRef!, audience)).toBeUndefined();
+  const restarted = createAiPersonalConfigHost({ repository, secretBackend, catalog: [] });
+  await expect(restarted.credentialResolver.resolve(connection())).rejects.toMatchObject({ code: "credential-missing" });
+});
+it("A10 can remove session credentials without an OS backend and refuses deleting a referenced connection", async () => {
+  const { host } = await fixture("unavailable");
+  await host.setCredential("personal-a", "synthetic-ram", "session-only", 2);
+  expect(typeof host.removeConnection).toBe("function");
+  await expect(host.removeConnection("personal-a", 2)).rejects.toMatchObject({ code: "credential-attached" });
+  const cleared = await host.removeCredential("personal-a", 2);
+  const removed = await host.removeConnection("personal-a", cleared.revision);
+  expect(removed.connections).toEqual([]);
+});
 // Gate only the return after the real repository has already atomically published the document.
 function publicationGate(repository: AiConfigRepository) {
   let published!: (document: AiConfigDocument) => void;

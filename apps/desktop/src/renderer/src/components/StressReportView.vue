@@ -16,6 +16,8 @@ import { stressScenarioMessages } from "./stressScenarioMessages.js";
 import StressEndpointView from "./StressEndpointView.vue";
 import StressExecutionSummaryView from './StressExecutionSummaryView.vue';
 import { stressSafetyCodeText } from '@apicc/core/stress/html';
+import { focusReportTarget, stressSection } from "../ai/evidenceNavigation.js";
+import type { AiEvidence } from "@apicc/core";
 
 /**
  * 压测报告纯展示组件（front-rebuild 表现层重做）：先给「结论摘要」——是否达标（胶囊徽标）、
@@ -28,11 +30,27 @@ const props = defineProps<{ report: DesktopStressReport | StressReportV2 | null;
   ai?: import('../stores/ai.js').AiStore; source?: import('../../../shared/ai/contract.js').AiSourceRef;
   reportRef?: import('../../../shared/ai/contract.js').AiReportRef; baselineRef?: import('../../../shared/ai/contract.js').AiReportRef;
   running?: boolean }>();
+const reportRoot = ref<HTMLElement>();
+function evidenceTarget(evidence: AiEvidence) {
+  const section = stressSection(evidence);
+  const selector = section === "stress-scenario-results" ? '[data-testid="stress-scene-results"],[data-testid="stress-scenario-results"]'
+    : '[data-testid="' + section + '"]';
+  return section ? reportRoot.value?.querySelector<HTMLElement>(selector) : undefined;
+}
+function revealEvidence(evidence: AiEvidence) {
+  const target = evidenceTarget(evidence);
+  if (!target) return false;
+  focusReportTarget(target);
+  return true;
+}
+defineExpose({ evidenceTarget, revealEvidence });
 function analyzeReport() {
   const displayed = props.report, source = props.source, report = props.reportRef, baseline = props.baselineRef;
   if (!displayed || !source || !report || !props.ai) return;
   const key = JSON.stringify([source, report, baseline]);
   void props.ai.prepareReportAnalysis({ source, report, baseline, displayed,
+    canLocateEvidence: evidence => !!evidenceTarget(evidence),
+    locateEvidence: evidence => { if (revealEvidence(evidence) && props.ai) props.ai.drawerOpen = false; },
     isCurrent: () => props.report === displayed && JSON.stringify([props.source, props.reportRef, props.baselineRef]) === key });
 }
 const { t, te, locale } = useI18n();
@@ -285,7 +303,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 </script>
 
 <template>
-  <section v-if="v2 || report" class="stress-report" data-testid="stress-report">
+  <section v-if="v2 || report" ref="reportRoot" class="stress-report" data-testid="stress-report">
     <StressScenarioReport v-if="v2?.plan.scenarios?.[0]?.schedule && v2.scenarios" :report="v2" />
     <section class="conclusion" data-testid="stress-conclusion">
       <header class="conclusion-head">

@@ -76,7 +76,11 @@ export function createDesktopAiSecretBackend(options: Pick<DesktopAiPersonalOpti
       store(ref).save(JSON.stringify({ formatVersion: 1, audience, value }));
       return ref;
     },
-    async remove(ref, audience) { if (await this.get(ref, audience) !== undefined) store(ref).clear(); },
+    async remove(ref, audience) {
+      if (await this.get(ref, audience) === undefined) return;
+      store(ref).clear();
+      if (await this.get(ref, audience) !== undefined) throw new Error("credential-cleanup-failed");
+    },
   };
 }
 export function createDesktopAiPersonal(options: DesktopAiPersonalOptions): DesktopAiPersonal {
@@ -95,6 +99,8 @@ export function createDesktopAiPersonal(options: DesktopAiPersonalOptions): Desk
   return { repository, host, backend, read,
     async write(input, owner) {
       if (input.operation === "connection") await host.saveConnection(input.connection, input.expectedRevision);
+      else if (input.operation === "remove-credential") await host.removeCredential(input.connectionId, input.expectedRevision);
+      else if (input.operation === "remove-connection") await host.removeConnection(input.connectionId, input.expectedRevision);
       else if (input.operation === "credential") await host.setCredential(input.connectionId, input.value, input.mode, input.expectedRevision);
       else if (input.operation === "preferences") {
         const document = await repository.read();

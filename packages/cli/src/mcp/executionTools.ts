@@ -72,6 +72,7 @@ function safeError(error: unknown, stage: ExecutionStage): string {
 }
 
 export function registerExecutionTools(server: McpServer, getSource: () => Promise<McpSource>, getHost: () => Promise<McpExecutionHost>, maxBytes: number): void {
+  const publicId = (id: string) => /^[A-Za-z0-9_.-]{1,128}$/.test(id) ? id : "见已选对象";
   const result = (source: McpSource | undefined, data: object, message: string, isError = false) => {
     const value = { content: [{ type: "text" as const, text: message }], structuredContent: { source: source?.identity ?? null, data }, ...(isError ? { isError: true } : {}) };
     boundedJson(value, maxBytes); return value;
@@ -89,15 +90,18 @@ export function registerExecutionTools(server: McpServer, getSource: () => Promi
     const summary = await host.prepare(input, extra.signal);
     const targets = { debug: "保存用例调试", suite: "测试套件", workflow: "工作流" };
     const profiles = { "no-script": "无脚本", "trusted-core-script": "受信脚本" };
-    return { data: summary, text: `执行准备完成；目标 ${targets[summary.targetKind]}，档位 ${summary.executionProfile ? profiles[summary.executionProfile] : "服务端固定"}，票据 ${summary.ticketId}，到期 ${summary.expiresAt}。${summary.deadlineAt ? `总期限 ${summary.deadlineAt}（含准备与票据等待）。` : ""}尚未发送业务请求；请用 start-run 接纳运行。` };
+    const targetId = input.target.kind === "debug" ? input.target.invocation.case.caseId
+      : input.target.kind === "suite" ? input.target.suiteId : input.target.workflowId;
+    const location = summary.location.kind === "local" ? "本机" : "代理 " + publicId(summary.location.agentId);
+    return { data: summary, text: `执行准备完成。项目 ${publicId(input.projectId)}，目标 ${targets[summary.targetKind]} ${publicId(targetId)}，位置 ${location}，环境 ${summary.environmentId ? publicId(summary.environmentId) : "默认"}，档位 ${summary.executionProfile ? profiles[summary.executionProfile] : "服务端固定"}。票据 ${summary.ticketId}，运行 ${summary.runId}，到期 ${summary.expiresAt}。${summary.deadlineAt ? `总期限 ${summary.deadlineAt}（含准备与票据等待）。` : ""}尚未发送业务请求。确认目标和位置后使用 start-run，启动可能改变业务数据。` };
   }));
   server.registerTool("start-run", { title: "启动已准备的保存目标", description: "消费原票据与稳定 intentId；重复同一调用查询原运行，不重发业务。返回接纳句柄而非成功结论。", inputSchema: startSchema, annotations: { readOnlyHint: false, destructiveHint: true } }, async (input, extra) => invoke("start", async host => {
     const handle = await host.start(input, extra.signal);
     const locations = { local: "本地", agent: "代理" }, states = { preparing: "准备中", running: "运行中", queued: "排队中", ended: "已结束" };
-    return { data: handle, text: `已接纳运行 ${handle.runId}；位置 ${locations[handle.location.kind]}，状态 ${states[handle.state]}。接纳不保证业务完成或成功；用 get-run/get-report 读取原运行，勿换 intentId 重发。` };
+    return { data: handle, text: `票据 ${input.ticketId} 已接纳运行 ${handle.runId}。位置 ${locations[handle.location.kind]}，状态 ${states[handle.state]}。业务请求可能已发出并改变数据。接纳不保证业务完成或成功。用 get-run/get-report 读取原运行，勿换 intentId 重发。` };
   }));
   server.registerTool("cancel-run", { title: "取消精确拥有的运行", description: "只取消本宿主已知的精确运行；本地等待实际收束，在线按当前成员权限提出取消。", inputSchema: cancelSchema, annotations: { readOnlyHint: false, destructiveHint: true } }, async (input, extra) => invoke("cancel", async host => {
     await host.cancel(input.runId, extra.signal);
-    return { data: { runId: input.runId }, text: `运行 ${input.runId} 的取消请求已处理；远端请求被接纳不代表已终止，请查询原运行状态。` };
+    return { data: { runId: input.runId }, text: `运行 ${input.runId} 的取消请求已处理。已发送的业务请求无法撤回。远端请求被接纳不代表已终止，请查询原运行状态。` };
   }));
 }

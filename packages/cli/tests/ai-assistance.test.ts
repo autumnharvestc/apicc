@@ -74,6 +74,36 @@ function savedReport(f: Awaited<ReturnType<typeof fixture>>, patch: Record<strin
 }
 
 describe("personal model selection and native assistance", () => {
+  it("A07 online managed models never send a personal credential or contact a personal provider", async()=>{
+    const f=await fixture(), online=await onlineFixture();
+    const path="groups/2/projects/3/collections/00000000-0000-4000-8000-000000000004/apis/00000000-0000-4000-8000-000000000005";
+    const calls:string[]=[];
+    const args=["suggest-cases",path,"--online-profile","online-member","--confirm-send"];
+    const mcpFetch:typeof fetch=async(url,init)=>{
+      if(String(url).endsWith("/ai/preview"))return Response.json({mode:"gateway",target:"office",revision:"a".repeat(64)});
+      if(String(url).endsWith("/ai/invoke")){
+        calls.push(JSON.stringify([String(url),init?.headers,init?.body]));
+        return Response.json({choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:JSON.stringify({cases:[wireCase]})}}]});
+      }
+      return online.deps.mcpFetch!(url,init);
+    };
+    await f.run(args,{...online.deps,mcpFetch});
+    expect(calls).toHaveLength(1);expect(calls[0]).toContain("online-api");expect(calls[0]).not.toContain("SYNTHETIC_PRIVATE_KEY");
+    expect(f.requests).toHaveLength(0);
+    await expect(f.run(args,{...online.deps,mcpFetch:async(url,init)=>String(url).endsWith("/ai/preview")
+      ?Response.json({code:'ai_denied'},{status:403}):mcpFetch(url,init)})).rejects.toThrow(/未经批准|不允许/);
+    expect(calls).toHaveLength(1);expect(f.requests).toHaveLength(0);
+  });
+  it("A09 shows redacted user content for review and excludes path in every sent projection",async()=>{
+    const f=await fixture();
+    const args=["suggest-cases",apiPath,"--show-content","--exclude-field","path"];
+    await expect(f.run(args)).rejects.toThrow(/confirm-send/);
+    expect(f.logs.join(" ")).toContain("实际待发送");expect(f.logs.join(" ")).toContain("contract description");
+    expect(f.logs.join(" ")).not.toMatch(/\/orders|DEFAULT_BODY_SENTINEL/);
+    expect(f.requests).toHaveLength(0);
+    await f.run([...args,"--confirm-send"]);
+    expect(JSON.stringify(f.requests[0]!.body)).not.toMatch(/\/orders|DEFAULT_BODY_SENTINEL/);
+  });
   // Posterior checks for the three disclosed CLI branches; not historical RED
   // and not accepted until the user's pending ruling.
   it.each([

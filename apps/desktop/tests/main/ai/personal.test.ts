@@ -11,6 +11,21 @@ export const storage = { isEncryptionAvailable: () => true, encryptString: (valu
 export const connection = { id: "c", revision: 1, name: "Personal", owner: { kind: "personal" as const }, baseUrl: "https://ai.example/v1", auth: { kind: "bearer" as const }, protocols: ["openai-chat-completions" as const], headers: {} };
 
 describe("desktop personal AI host", () => {
+  it("A10 refuses deleting a linked connection and removes a local secret separately, with revision checks", async () => {
+    const privateRoot = root();
+    const host = createDesktopAiPersonal({ privateRoot, storage, platform: "win32" });
+    await host.write({ operation: "connection", connection, expectedRevision: 1 }, {});
+    await host.write({ operation: "credential", connectionId: "c", value: "synthetic-key", mode: "persistent", expectedRevision: 2 }, {});
+    await expect(host.write({ operation: "remove-connection", connectionId: "c", expectedRevision: 3 }, {}))
+      .rejects.toMatchObject({ code: "credential-attached" });
+    const disabled = createDesktopAiPersonal({ privateRoot, storage: { ...storage, isEncryptionAvailable: () => false }, platform: "win32" });
+    await expect(disabled.write({ operation: "remove-credential", connectionId: "c", expectedRevision: 3 }, {}))
+      .rejects.toMatchObject({ code: "secure-backend-unavailable" });
+    await host.write({ operation: "remove-credential", connectionId: "c", expectedRevision: 3 }, {});
+    expect(readdirSync(join(privateRoot, "secrets"))).toEqual([]);
+    await host.write({ operation: "remove-connection", connectionId: "c", expectedRevision: 4 }, {});
+    expect((await createDesktopAiPersonal({ privateRoot, storage, platform: "win32" }).read()).connections).toEqual([]);
+  });
   it("uses Windows sync encryption without invoking the Linux-only backend selector", async () => {
     let selections = 0;
     const win = createDesktopAiSecretBackend({ privateRoot: root(), platform: "win32", storage: { ...storage, getSelectedStorageBackend() { selections++; throw new Error("Linux-only API"); } } });

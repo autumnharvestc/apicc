@@ -6,6 +6,7 @@ import { adoptContractRows, contractAssertion, planContractTests, type ApiAsset,
 import type { useEditorStore } from "../stores/editor.js";
 import type { AiStore } from "../stores/ai.js";
 import { assertContractPreview, type ContractPreview } from "../../../shared/contractPreview.js";
+import { contractDeltas } from "../ai/contractDifferences.js";
 
 const props = defineProps<{
   editor: ReturnType<typeof useEditorStore>;
@@ -78,6 +79,28 @@ const visible = computed(() => (plan.value?.rows ?? []).map((row, index) => ({ro
   [field(row.field), row.field, label(row.rule), value(row.input)].join(" ").toLowerCase().includes(filter.value.trim().toLowerCase())));
 const selectedResponses = (indexes: number[]) => plan.value?.responses.filter((r, index) => r.supported && indexes.includes(index)) ?? [];
 const previewName = (row: ContractRow) => field(row.field) + " · " + label(row.rule) + " " + value(row.input).slice(0, 48);
+const coverage = computed(() => {
+  const rows = plan.value?.rows ?? [];
+  return { covered: rows.filter(row => row.duplicate).length, gaps: rows.filter(row => !row.duplicate).length,
+    errors: plan.value?.responses.filter(r => /^[45]|^default$/i.test(r.status)).map(r => r.status) ?? [] };
+});
+async function suggest() {
+  const selected = plan.value, source = resources.value;
+  if (!selected || !source || !props.ai || stale.value || props.readOnly) return;
+  const current = () => plan.value === selected && !stale.value && !props.readOnly && props.canOperate?.() !== false;
+  const request = (JSON.parse(session.value!.snapshot) as ApiAsset).contract.request;
+  await props.ai.fetchSuggestions(undefined, undefined, current, {
+    savedContractRows: selected.rows,
+    labels: selected.rows.map(row => [previewName(row), row.valid ? tr("符合约束","Valid input") : label(row.reason ?? "unsupported"),
+      tr("依据","Based on") + " " + field(row.source),
+      tr("变化","Changed") + " " + (request.protocol === "http" && contractDeltas(request, row.request).map(field).join(", ") || tr("无","None"))].join(" · ")),
+    validate: async () => {
+      if (!current()) return false;
+      try { assertContractPreview(source, await props.editor.contractResources()); return current(); }
+      catch (e) { if (current()) markStale(e); return false; }
+    },
+  });
+}
 const selectedId = ref("");
 const currentId = computed(() => JSON.stringify([props.selected?.id,props.selected?.scope]));
 function close() {
@@ -155,7 +178,7 @@ async function save() {
       </a-button>
       <template v-if="plan">
         <span>{{ tr("已保存的定义","Saved definition") }} · {{ picked.length }} / {{ plan.rows.length }}</span>
-        <a-button v-if="ai" size="small" :disabled="busy || readOnly || ai.suggestLoading" data-testid="contract-ai" @click="ai.fetchSuggestions(undefined, undefined, () => !!plan && !stale, { savedContractRows: plan.rows }).catch(reportError)">
+        <a-button v-if="ai" size="small" :disabled="busy || stale || readOnly || ai.suggestLoading" data-testid="contract-ai" @click="suggest().catch(reportError)">
           {{ tr("AI 补充场景…","Suggest with AI…") }}
         </a-button>
         <a-button size="small" :disabled="busy" data-testid="contract-cancel" @click="close">{{ tr("取消","Cancel") }}</a-button>
@@ -166,6 +189,9 @@ async function save() {
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="plan">
+      <p data-testid="contract-coverage"><strong>{{ tr("已有相同请求", "Matching requests") }} {{ coverage.covered }} · {{ tr("待补输入", "Input gaps") }} {{ coverage.gaps }}</strong>
+        · {{ tr("契约错误响应", "Error responses") }} {{ coverage.errors.join(" / ") || tr("未声明", "Unspecified") }}
+        · {{ tr("鉴权、组合关系和业务预期待确认，输入覆盖不代表断言有效。","Check authentication, input combinations and business expectations. Input coverage does not validate assertions.") }}</p>
       <p v-if="stale" role="alert">{{ tr("接口、用例或引用的模型和组件已变更，请重新生成。","The API, cases or referenced definitions changed. Refresh the preview.") }}</p>
       <p v-if="readOnly">{{ tr("当前为只读模式","Read-only access") }}</p>
       <p>{{ tr("规则只判断输入是否符合契约。未选响应时不添加断言。","Rules check inputs only. Select a response to add an assertion.") }}</p>

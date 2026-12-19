@@ -3,6 +3,7 @@ import { openMcpProfile, type McpProfileDeps } from "./profiles.js";
 import { createMemberExecutionClient, createMemberExecutionRequest, FullOnlineJobSchema, isFullOnlineJob, type OnlineJob } from "@apicc/execution/client";
 import { aiPersonalProjectKey, createProjectSnapshot, assertAiReportOwnership, type AiReadableReport } from "@apicc/core";
 import { createHash, randomUUID } from "node:crypto";
+import { captureAiPolicy } from "@apicc/execution/client";
 import { z } from "zod";
 import { boundedJson, pageLimit, createPager } from "./pagination.js";
 import { ownedReport } from "./reports.js";
@@ -46,6 +47,10 @@ export async function createOnlineSource(profileId: string, deps: McpProfileDeps
     return { reference, context, job };
   };
   const source: McpSource = {
+    aiPolicy(projectId) {
+      const context=contextFor(projectId);
+      return captureAiPolicy(opened.session.captureExecution(context),context.scope,opened.fetch);
+    },
     identity: Object.freeze({ kind: "online", bindingId, serverIdentity, memberIdentity: opened.profile.memberId }),
     async projects(signal) {
       await authenticate(signal);

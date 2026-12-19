@@ -22,6 +22,9 @@ import { useWorkbenchPosition } from "../../stores/workbenchPosition.js";
 import WfResultDrawer from "../WfResultDrawer.vue";
 import CaseEvidencePanel from "../CaseEvidencePanel.vue";
 import StressReportView from '../StressReportView.vue';
+import { caseEvidenceIdentity, debugEvidence } from "../../ai/evidenceNavigation.js";
+import { workflowCaseRows } from "@apicc/core/workflow/adapter";
+import type { AiEvidence } from "@apicc/core";
 import { summarizeStressExecution,compareStressExecutions } from '@apicc/execution/client/stressComparison';
 import {renderStressHtml,stressProcessObservationText} from '@apicc/core/stress/html';
 import type {StressReportV2,StressExecutionSummary} from '@apicc/core';
@@ -102,6 +105,26 @@ const selectionKey = computed(() => {
   return JSON.stringify(item && "job" in item ? [item.job.agentId,item.job.jobId,item.job.executionId] :
     item && "runId" in item ? [item.kind,item.runId] : [props.execution.selectedJobId,local.value?.runId,report.value?.executionId]);
 });
+const stressView = ref<InstanceType<typeof StressReportView>>();
+const workflowView = ref<InstanceType<typeof WfResultDrawer>>();
+const debugView = ref<InstanceType<typeof ResponseViewer>>();
+function evidenceAction(evidence: AiEvidence, allowed: readonly AiEvidence[]) {
+  const value = output.value;
+  if (!value || value.kind === "stress-failure") return;
+  if (value.kind === "stress") {
+    if (stressView.value?.evidenceTarget(evidence)) return () => stressView.value?.revealEvidence(evidence);
+    return;
+  }
+  if (value.kind === "debug") {
+    const target = debugEvidence(evidence, value.result);
+    if (target && debugView.value) return () => debugView.value?.revealEvidence(target);
+    return;
+  }
+  if (value.kind === "workflow" && workflowView.value?.evidenceStep(evidence)) return () => workflowView.value?.revealEvidence(evidence);
+  const rows = value.kind === "workflow" ? workflowCaseRows(value.result) : value.result.cases;
+  const identity = caseEvidenceIdentity(evidence, allowed, rows);
+  if (identity) return () => { emit("locate", identity); return false; };
+}
 function analyzeReport() {
   const context = props.execution.context, displayed = local.value ?? report.value, key = selectionKey.value;
   const selection = props.execution.resultSelection;
@@ -111,6 +134,10 @@ function analyzeReport() {
   if (!context || !displayed || !runId || !location || !props.ai) return;
   const sourceKey = JSON.stringify(context);
   void props.ai.prepareReportAnalysis({ source: { kind: 'online', context }, report: { kind: 'online', runId, location }, displayed,
+    canLocateEvidence: (evidence, allowed) => !!evidenceAction(evidence, allowed),
+    locateEvidence: (evidence, allowed) => {
+      if (evidenceAction(evidence, allowed)?.() && props.ai) props.ai.drawerOpen = false;
+    },
     isCurrent: () => selectionKey.value === key && (local.value ?? report.value) === displayed && JSON.stringify(props.execution.context) === sourceKey });
 }
 const position = useWorkbenchPosition();
@@ -337,10 +364,10 @@ const recordedEnvironment = computed(() => {
           <section class="report-block">
             <template v-if="output.kind === 'debug'">
               <HistoryAssertions v-if="output.result.outcomes?.length" :outcomes="output.result.outcomes" failures-only />
-              <ResponseViewer :result="output.result" contract-failures-shown />
+              <ResponseViewer ref="debugView" :result="output.result" contract-failures-shown />
             </template>
-            <WfResultDrawer :view-scope="position" v-else-if="output.kind === 'workflow'" :project-locator="projectLocator" @locate="emit('locate',$event)" :open="true" :result="output.result" :location="local || receipt?.location.kind === 'local' ? t('onlineExecution.local') : jobFacts?.agentName || receipt?.locationName || t('onlineExecution.agent')" embedded />
-            <StressReportView v-else-if="output.kind === 'stress'" :report="output.result" :execution="stressSummary" />
+            <WfResultDrawer ref="workflowView" :view-scope="position" v-else-if="output.kind === 'workflow'" :project-locator="projectLocator" @locate="emit('locate',$event)" :open="true" :result="output.result" :location="local || receipt?.location.kind === 'local' ? t('onlineExecution.local') : jobFacts?.agentName || receipt?.locationName || t('onlineExecution.agent')" embedded />
+            <StressReportView v-else-if="output.kind === 'stress'" ref="stressView" :report="output.result" :execution="stressSummary" />
             <template v-else>
               <CaseEvidencePanel v-for="(attachment, i) in output.result?.containerEvidence" :key="'container-' + i" :evidence="attachment" />
               <h5 class="section-title">{{ t('runRecords.caseResults') }}</h5>

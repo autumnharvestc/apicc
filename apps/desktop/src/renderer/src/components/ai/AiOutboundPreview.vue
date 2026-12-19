@@ -4,14 +4,19 @@ import { InfoCircleOutlined, SendOutlined, WarningOutlined } from '@ant-design/i
 import type { AiContextPreviewDto } from '../../../../shared/ai/contract.js';
 import AiSourceSummary from './AiSourceSummary.vue';
 import type { AiDisplayConnection } from '../../stores/ai.js';
-defineProps<{ preview: AiContextPreviewDto; connection?: AiDisplayConnection | null }>();
-defineEmits<{ confirm: [] }>();
+const props = defineProps<{ preview: AiContextPreviewDto; connection?: AiDisplayConnection | null }>();
+const emit = defineEmits<{ confirm: []; exclude: [fields:string[]] }>();
+const fields=['path','query','headers','cookies','examples','documentation','cases','instruction'];
+function exclude(field:string) {
+  const current=props.preview.outbound?.excludeFields??[];
+  emit('exclude',current.includes(field)?current.filter(key=>key!==field):[...current,field]);
+}
 const { t } = useI18n();
 const itemKeys: Record<string, string> = {
   contract: 'contract', scripts: 'scripts', 'dataset-rows': 'datasetRows', 'secrets-attachments-absolute-paths': 'restricted',
   'contract:request-body': 'requestBody', 'related-models-and-components': 'relatedAssets', 'existing-case-names': 'caseNames',
 };
-const itemLabel = (item: string) => itemKeys[item] ? `${t(`ai.outboundItems.${itemKeys[item]}`)} (${item})` : item;
+const itemLabel = (item: string) => itemKeys[item] ? t('ai.outboundItems.'+itemKeys[item]) : item;
 const reasonKeys: Record<string, string> = { 'default-omitted': 'defaultOmitted', 'not-authorized': 'notAuthorized',
   'not-selected': 'notSelected', truncated: 'truncated', 'not-collected': 'notCollected', 'legacy-not-collected': 'notCollected', 'candidate-count-budget': 'candidateBudget' };
 const reasonLabel = (reason: string) => reasonKeys[reason] ? t(`ai.outboundReasons.${reasonKeys[reason]}`) : reason;
@@ -24,15 +29,42 @@ const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field
 <template>
   <section data-testid="ai-outbound-preview" class="outbound-preview ai-preview">
     <p class="ai-note is-info"><InfoCircleOutlined />{{ t('ai.previewPrepared') }}</p>
-    <dl class="ai-kv">
+    <dl class="ai-kv" data-testid="ai-outbound-scope">
       <dt>{{ t('ai.baseUrl') }}</dt><dd class="ai-mono ai-long">{{ preview.destination.baseUrl }}</dd>
-      <dt>{{ t('ai.connectionIdentity') }}</dt><dd>{{ connection ? `${connection.name} (${connection.id}, ${t('ai.revision')} ${connection.revision})` : t('ai.notCollected') }}<span v-if="connection?.providerId"> · {{ connection.providerId }}</span></dd>
-      <dt>{{ t('ai.model') }}</dt><dd class="ai-mono">{{ preview.destination.modelId }}</dd>
-      <dt>{{ t('ai.project') }}</dt><dd class="ai-mono">{{ preview.source.projectId }}</dd>
-      <dt>{{ t('ai.purpose') }}</dt><dd><span class="ai-capsule is-accent">{{ t(`ai.purposes.${preview.purpose}`) }}</span></dd>
+      <dt>{{ t('ai.model') }}</dt><dd>{{ preview.destination.modelId }} · {{ t('ai.dispatch.'+(preview.outbound?.mode??'personal')) }} {{ preview.outbound?.target }}</dd>
+      <dt>{{ t('ai.selectedSource') }}</dt>
+      <dd>{{ preview.outbound?.resource?.project??preview.source.projectId }}
+        <template v-if="preview.outbound?.resource?.api"> / {{ preview.outbound.resource.api }}</template>
+        · {{ t(preview.source.unsaved?'ai.unsavedDraft':'ai.savedSource') }}
+      </dd>
+      <dt>{{ t('ai.purpose') }}</dt><dd><span class="ai-capsule is-accent">{{ t('ai.purposes.'+preview.purpose) }}</span></dd>
+      <dt>{{ t('ai.dispatch.body') }}</dt>
+      <dd>{{ preview.outbound?.bodies.length?preview.outbound.bodies.map(itemLabel).join(' · '):t('ai.dispatch.noBody') }}</dd>
       <dt>{{ t('ai.estimatedBytes') }}</dt><dd class="ai-num">{{ preview.bytes }} {{ t('ai.bytes') }}</dd>
-      <dt>{{ t('ai.tokens') }}</dt><dd><span class="ai-capsule is-warn">{{ t('ai.tokensUnconfirmed') }}</span></dd>
     </dl>
+    <p class="ai-hint">{{ t('ai.heuristicRedaction') }}</p>
+    <template v-if="preview.outbound">
+      <fieldset class="ai-exclusions">
+        <legend>{{ t('ai.dispatch.exclude') }}</legend>
+        <template v-for="field in fields" :key="field">
+          <label v-if="preview.purpose!=='report-analysis'||!['cases','examples','documentation'].includes(field)">
+            <input type="checkbox" :data-testid="'ai-exclude-'+field" :checked="preview.outbound.excludeFields.includes(field)" @change="exclude(field)">
+            {{ t('ai.dispatch.fields.'+field) }}
+          </label>
+        </template>
+      </fieldset>
+      <details data-testid="ai-content">
+        <summary>{{ t('ai.dispatch.content') }}</summary>
+        <code class="ai-content" tabindex="0">{{ preview.outbound.content }}</code>
+      </details>
+    </template>
+    <details data-testid="ai-advanced">
+      <summary>{{ t('ai.dispatch.advanced') }}</summary>
+      <dl class="ai-kv">
+        <dt>{{ t('ai.connectionIdentity') }}</dt><dd>{{ connection ? `${connection.name} (${connection.id}, ${t('ai.revision')} ${connection.revision})` : t('ai.notCollected') }}<span v-if="connection?.providerId"> · {{ connection.providerId }}</span></dd>
+        <dt>{{ t('ai.project') }}</dt><dd class="ai-mono">{{ preview.source.projectId }}</dd>
+        <dt>{{ t('ai.tokens') }}</dt><dd><span class="ai-capsule is-warn">{{ t('ai.tokensUnconfirmed') }}</span></dd>
+      </dl>
     <AiSourceSummary :source="preview.source" />
     <div class="ai-card">
       <h4>{{ t('aiSettings.effective') }} · {{ t('aiSettings.budgets') }}</h4>
@@ -54,13 +86,17 @@ const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field
         <ul class="ai-list"><li v-for="item in preview.omitted" :key="item.item">{{ itemLabel(item.item) }} — <span class="ai-capsule is-muted">{{ reasonLabel(item.reason) }}</span></li></ul>
       </div>
     </div>
-    <div class="ai-card">
-      <h4>{{ t('ai.redaction') }}</h4>
-      <p class="ai-hint">{{ t('ai.heuristicRedaction') }}</p>
-      <ul class="ai-list"><li v-for="limitation in preview.redaction.limitations" :key="limitation">{{ limitation === '启发式脱敏不能保证发现所有用户自定义秘密。' ? t('ai.heuristicRedaction') : limitation }}</li></ul>
-    </div>
+    </details>
     <div class="ai-btn-row">
       <button type="button" class="ai-btn-primary" data-testid="ai-confirm-send" @click="$emit('confirm')"><SendOutlined />{{ t('ai.confirmSend') }}</button>
     </div>
   </section>
 </template>
+
+<style scoped>
+.ai-exclusions { display:flex; flex-wrap:wrap; gap:6px 14px; margin:0; padding:0; border:0; }
+.ai-exclusions legend { font-weight:600; margin-bottom:6px; font-size:inherit; }
+.ai-exclusions label, summary { cursor:pointer; }
+summary { color:var(--text); font-weight:600; }
+.ai-content { display:block; max-height:240px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:10px; border:1px solid var(--border); border-radius:var(--radius-md); }
+</style>

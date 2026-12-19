@@ -174,14 +174,17 @@ export function renderAiPreview(preview: AiContextPreview, resolved: AiResolvedI
   const bodies = preview.included.filter(item => item === "contract:request-body" || preview.evidence.some(e => e.kind === "body" && e.location === item));
   return ["AI 外发范围预览（尚未发送）", `目标地址：${resolved.connection.baseUrl}`,
     `模型配置：${resolved.model.id}；模型：${resolved.model.modelId}；协议：${resolved.model.protocol}`,
-    `项目：${preview.source.projectId}；定义版本：${preview.source.definitionRevision}`,
+    "项目 "+(preview.resource?.project??preview.source.projectId)+" · "+(preview.resource?.api??"报告")+" · "+(preview.source.unsaved?"当前草稿":"已保存"),
+    "实际正文外发："+(bodies.join("、") || "无"),
+    "已排除字段 "+(preview.excludeFields?.join("、") || "无")+"。使用 --show-content 检查实际内容，--exclude-field 排除字段。",
+    "定义版本 "+preview.source.definitionRevision,
     `输入：${preview.bytes} 字节；候选上限：${preview.limit ?? "不适用"}；最大输出：${resolved.budgets.maxOutputTokens} tokens`,
     `请求上限：${resolved.budgets.maxRequests}；传输重试：${resolved.budgets.transportRetries}；结构修复：${resolved.budgets.repairAttempts}；总输出预算：${resolved.budgets.totalOutputTokens} tokens`,
     `总时限：${resolved.budgets.deadlineMs} ms；单请求超时：${resolved.budgets.requestTimeoutMs} ms；证据上限：${resolved.budgets.evidenceCount} 项`,
     `能力：${resolved.capabilityStatus === "confirmed" ? "已确认" : "未确认"}；输入 token 计数/上下文窗口：未确认`,
     `证据：${preview.evidence.length} 项${preview.evidenceSelection ? `（共 ${preview.evidenceSelection.total} 项，未选 ${preview.evidenceSelection.omitted} 项）` : ""}`,
     ...preview.evidence.map(e => `- ${e.id}：${aiLabel(e.kind)} / ${e.location}（${aiLabel(e.state)}）`),
-    `实际正文外发：${bodies.join("、") || "无"}`,
+
     ...preview.omitted.map(e => `未发送：${aiLabel(e.item)}（${aiLabel(e.reason)}）`),
     ...preview.redaction.limitations.map(s => `限制：${s}`), ...resolved.warnings.map(s => `注意：${s}`),
   ].join("\n");

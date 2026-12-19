@@ -465,7 +465,19 @@ function prettyXml(source: string): string | null {
 const actualResponse = computed(() => props.exampleTarget && debugResult.value && selectedExchange.value
   && !props.error && !busyLabel.value && !props.cancelled
   ? { target:props.exampleTarget, result:debugResult.value, exchange:selectedExchange.value, stale:props.stale } : undefined);
-defineExpose({actualResponse});
+function revealEvidence(target: { panel: "exchanges"; order: number } | { panel: "assertions"; index: number }) {
+  if (target.panel === "exchanges") {
+    if (!exchanges.value.some(item => item.order === target.order)) return false;
+    selectExchange(target.order);
+  } else {
+    if (!outcomes.value[target.index]) return false;
+    evidenceIndex.value = target.index;
+  }
+  tab.value = target.panel;
+  viewerRoot.value?.scrollIntoView?.({ block: "center" });
+  return true;
+}
+defineExpose({actualResponse, revealEvidence});
 </script>
 
 <template>

@@ -42,6 +42,21 @@
     "oidc": "企业统一登录",
     "password": "密码登录"
   },
+  "aiMaintenance": {
+    "busy": "有 AI 操作正在进行。完成或取消后再修改配置。",
+    "unbound": "停用并解除绑定",
+    "model": "删除模型",
+    "credential": "移除本机凭据",
+    "connection": "删除连接",
+    "revoke": "清除本机保存和本次会话的凭据。关联的模型可能无法调用。要吊销密钥，请前往供应商控制台。",
+    "detach": "请先迁移或删除关联模型，并移除本机凭据。",
+    "warning": "下列用途及项目覆盖将一同解除，后续需要重新绑定。",
+    "migrate": "将用途与项目设置迁移到",
+    "keep": "保留现有预算。后续请求会发到所选模型的连接。",
+    "confirm": "确认{action}",
+    "impact": "影响范围",
+    "noLinks": "无关联用途或项目覆盖"
+  },
   "aiReview": {
     "request": "沿用接口请求，参数 {count} 项",
     "draft": "采用只新增用例草稿。保存后才会写入用例和索引。",
@@ -1713,6 +1728,7 @@
   },
   "aiUi": { "settingsSections": "AI 配置区块导航" },
   "aiSettings": {
+    "maintenance": "配置维护",
     "migration": {
       "migrated": "旧配置已迁移，请核对连接与模型设置",
       "already-migrated": "旧配置已经迁移",
@@ -1721,6 +1737,9 @@
     },
     "headerValue": "请求头值",
     "errorCodes": {
+      "credential-attached": "请先移除本机凭据。",
+      "connection-in-use": "请先迁移或删除关联模型。",
+      "credential-cleanup-failed": "凭据已解绑，但未能清理本机加密副本。请在供应商处吊销密钥并重新加载设置。",
       "revision-conflict": "配置已变化，请重新加载后重试",
       "secure-backend-unavailable": "安全存储不可用，请显式选择仅本次会话",
       "invalid-configuration": "配置无效，请核对字段",
@@ -1946,6 +1965,11 @@
     "omitted": "省略内容与原因",
     "redaction": "脱敏与限制",
     "heuristicRedaction": "已使用启发式脱敏；不能保证识别所有敏感内容，请在外发前审阅。",
+    "dispatch": {
+      "gateway":"企业网关","approved":"组织批准的模型","personal":"个人连接","body":"正文范围","noBody":"不含正文",
+      "exclude":"排除字段并重新预览","content":"实际待发送的用户内容（已脱敏）","advanced":"高级详情、预算与标识",
+      "fields":{"path":"地址和路径","query":"查询参数","headers":"请求头","cookies":"Cookie","examples":"示例","documentation":"接口文档","cases":"已有用例","instruction":"补充指令"}
+    },
     "confirmSend": "确认外发",
     "contentSelection": "外发内容选择", "evidenceSelection": "证据选择", "bodySelection": "正文选择（默认关闭）", "repreview": "重新预览", "firstPage": "首页", "nextPage": "下一页",
     "contentBodyLocation": "正文位置",
@@ -2002,6 +2026,12 @@
     "identityFields": {"projectId":"项目标识","definitionRevision":"定义版本","suiteRunId":"套件运行标识","entryId":"套件入口标识","suiteRow":"套件数据行位置（从 0 开始）","rowIndex":"数据行位置（从 0 开始）","dataDigest":"数据指纹","locator":"用例定位"},
     "factFields": {"total":"总计","passed":"通过","failed":"失败","skipped":"跳过","started":"已启动","completed":"已完成","eligibleCompleted":"有效已完成请求","failureKind":"失败类型","errorName":"错误名称","error":"失败原因","requestStarted":"已开始请求","requestCompleted":"已完成请求","httpExchanges":"HTTP 交换数","warning":"警告","execution":"执行","metrics":"指标","load":"负载","complete":"完整","reasons":"原因","rps":"每秒请求数","latency":"请求延迟","scriptLatency":"脚本耗时","iterationLatency":"迭代耗时","availability":"可用性","reason":"原因","value":"值","status":"状态","verdict":"判定","durationMs":"耗时","startedAt":"开始时间","finishedAt":"完成时间","aborted":"中止","dropped":"丢弃","planned":"计划","state":"采集状态","truncated":"已截断","bodyUnavailable":"正文不可用","totalEvents":"事件数","type":"类型","message":"消息","apiName":"接口名称","caseName":"用例名称","method":"请求方法","url":"地址","transportState":"传输状态","failureStage":"失败阶段","failureCode":"失败代码","name":"名称","phase":"阶段","stageId":"阶段标识","min":"最小值","max":"最大值","mean":"平均值","p50":"P50","p90":"P90","p95":"P95","p99":"P99","iterationsStarted":"已启动迭代","iterationsCompleted":"已完成迭代","requestsStarted":"已开始请求","requestsCompleted":"已完成请求","exchangesStarted":"已开始 HTTP 交换","exchangesCompleted":"已完成 HTTP 交换","exact":"精确统计","relativeError":"相对误差","minValueMs":"最小可记录耗时","gamma":"桶增长系数","bucketCount":"直方图桶数","exactLimit":"精确样本上限","underflow":"下溢样本","overflow":"溢出样本","startDelay":"启动延迟","startOffsetMs":"开始偏移","endOffsetMs":"结束偏移","bucketWidthMs":"时间桶宽度","aligned":"时间轴对齐","uncertaintyMs":"时钟不确定度","timeBucket":"时间桶","source":"观测来源","plannedDurationMs":"计划时长","measurementDurationMs":"正式测量时长","drainDurationMs":"排空时长","policyLimitedMs":"策略等待时长","saturated":"资源饱和","maxVus":"VU 上限","maxRequestConcurrency":"请求并发上限","requestedMaxRequestConcurrency":"声明请求并发","requestedMaxRps":"声明速率上限","effectiveMaxRps":"生效速率上限","targetArrivalRate":"目标到达率","actualStartRate":"实际启动率","role":"生命周期角色","vuId":"VU 标识","workflowId":"工作流标识","nodeId":"节点标识","other":"其他节点汇总","visits":"节点访问数","nodeLatency":"节点耗时","thresholdViolation":"阈值违反","actual":"实际值","expected":"期望值","target":"执行目标","kind":"执行类型","executor":"执行器","termination":"终止条件","maxIterations":"迭代上限","maxDurationMs":"时长上限","warmupMs":"预热时长","thinkTimeMs":"思考时长","pacingMs":"迭代间隔","gracefulStopMs":"优雅停止窗口","connectionMode":"连接模式","preAllocatedVus":"预分配 VU","vus":"VU 数量","rate":"到达率","totalRequests":"用例行总计（旧版口径）","ok":"通过","incomplete":"不完整","directlyComparable":"可直接比较","base":"基线值","candidate":"候选值","absolute":"绝对差值","relative":"相对差值"},
     "errors": {
+      "ai-policy-unavailable":"无法确认组织外发策略，请检查服务端版本和会话。",
+      "ai-policy-changed":"策略、会话或权限已变化，请重新预览。",
+      "ai-policy-denied":"当前来源、用途、正文或模型未经批准，请联系管理员。",
+      "ai-policy-quota":"本月 AI 请求次数或费用已达上限。",
+      "ai-policy-upstream":"受管模型服务不可用，请联系管理员。",
+      "ai-policy-invalid":"目标或外发内容不符合组织要求，请重新预览。",
       "evidence-unavailable": "报告未采集可用的响应证据。请选择已有报告中已采集且可归属的证据；系统不会自动补取。",
       "evidence-locator-unavailable": "报告缺少可证明的用例定位，无法确认观测归属。请选择已有报告中已采集且可归属的证据；系统不会自动补取。",
       "ai-current-report-unavailable":"当前报告不可用，请选择已有报告。","ai-current-report-changed":"报告已过期或已切换，请重新预览。","ai-report-unattributable":"报告缺少可证明的来源归属，不能分析。","ai-debug-report-unowned":"调试报告归属证明不匹配。","ai-debug-report-unavailable":"调试报告不可用。","ai-report-path-unavailable":"所选报告已不可用。","ai-online-report-unavailable":"在线报告已不可用。","ai-report-source-mismatch":"报告来源与当前项目不一致。","ai-report-changed":"报告已变化，请重新预览。","online-ai-source-unavailable":"在线来源已失效，请重新选择项目。","online-ai-project-unreadable":"当前账号无权读取此在线项目。","ai-source-changed":"来源已变化，请重新预览。","ai-project-unavailable":"来源项目不可用。","ai-comparison-unavailable":"报告对比依据不可用。","ai-observation-unavailable":"所选观测不可用。","ai-target-unavailable":"目标接口或用例已不可用。","ai-draft-source-changed":"草稿来源已变化，请重新预览。","ai-report-does-not-overlay-draft":"报告不能套用当前草稿。","ai-source-unavailable":"来源不可用。","ai-result-binding-changed":"AI 结果与本次来源或用途不符，已拒绝采用。"},

@@ -2,7 +2,7 @@ import type { Command } from "commander";
 import {
   AiModelProfileSchema, AiModelCapabilitiesSchema, AiBudgetOverridesSchema, AiPurposeSchema, createAiConnectionFromTemplate, AiConnectionSchema, createInitialAiModelBudgets,
   createProjectSnapshot, prepareAiContext, inspectAiContextChoices, aiPersonalProjectKey, sameAiSourceBinding,
-  createAiInvocationHost, runAiAssistance,
+  createAiInvocationHost, runAiAssistance, aiCredentialAudience, aiOutboundFields,
   migrateLegacyAiConfig,
   type PluginRegistry, type RunResult, type AiBusinessRequest, type ReadableStressReport, type Workspace,
 } from "@apicc/core";
@@ -42,6 +42,15 @@ async function selectSourceReport(source: McpSource, project: McpProjectRead, re
     cursor = page.nextCursor; if (!cursor) break;
   }
   throw new Error("AI 报告选择不可用；请先运行 ai reports，或缩小受控归档集合");
+}
+function policyFailure(error: unknown): Error {
+  switch (error instanceof Error && error.message) {
+    case "ai-policy-denied": return Error("当前用途、正文或模型未经批准，请联系管理员");
+    case "ai-policy-quota": return Error("本月 AI 次数或费用已达上限");
+    case "ai-policy-changed": return Error("策略或登录会话已变化，请重新预览");
+    case "ai-policy-upstream": return Error("受管模型服务不可用，请联系管理员");
+    default: return Error("无法确认组织 AI 外发策略，请检查服务端版本和会话");
+  }
 }
 const collect = (value: string, previous: string[] = []) => [...previous, value];
 function fields(values: string[], boolean = false): Record<string, number | boolean> {
@@ -212,6 +221,8 @@ export function registerAiCommands(program: Command, deps: AiCommandDeps): void 
     .option("--secret-stdin", "本次会话从受控 stdin 读取秘密（须 --session-only）", false)
     .option("--session-only", "明确仅在本次进程内使用秘密", false)
     .option("--include-body <id>", "显式选取已投影的正文位置，可重复", collect, [])
+    .option("--show-content", "显示脱敏后的实际待发送用户内容", false)
+    .option("--exclude-field <field>", "排除字段，可重复。支持 "+aiOutboundFields.join("、"), collect, [])
     .option("--evidence <id>", "报告证据 ID，可重复以缩小选择并重新预览", collect, [])
     .option("--confirm-send", "确认此命令预览的固定来源与目标外发", false)
     .option("--insecure-local-test", "本次显式允许回环 HTTP 测试", false);
@@ -264,9 +275,14 @@ export function registerAiCommands(program: Command, deps: AiCommandDeps): void 
       if (metadata.evidence.length > 1000 || metadata.bodies.length > 200) deps.log('目录有省略：证据最多1000项，正文位置最多200项；原报告保留。');
       const preview = prepareAiContext({ ...request, snapshot, context: snapshot.context,
         source: captured.read.binding,
-        bodySelection: opts.includeBody, maxContextBytes: resolved.budgets.maxInputBytes, candidateCount: resolved.budgets.candidateCount, limit: opts.limit, instruction: opts.instruction,
+        bodySelection: opts.includeBody, excludeFields: opts.excludeField, maxContextBytes: resolved.budgets.maxInputBytes, candidateCount: resolved.budgets.candidateCount, limit: opts.limit, instruction: opts.instruction,
       });
+      if (captured.read.binding.kind==="online"&&!source.aiPolicy) throw policyFailure(null);
+      const policy=await source.aiPolicy?.(captured.read.projectId)(preview,resolved,deps.aiSignal??new AbortController().signal)
+        .catch(error=>{ throw policyFailure(error); });
+      if (policy?.managed) deps.log((policy.mode==="gateway"?"企业网关 ":"组织批准的模型 ")+policy.target+"，由服务器转发，不使用个人凭据。");
       deps.log(renderAiPreview(preview, resolved));
+      if (opts.showContent) deps.log("实际待发送的用户内容（脱敏后）\n"+preview.messages.find(m=>m.role==="user")!.content);
       if (!opts.confirmSend) throw new Error("需明确 --confirm-send 确认外发范围");
       const controller = new AbortController();
       const cancel = () => controller.abort();
@@ -284,13 +300,16 @@ export function registerAiCommands(program: Command, deps: AiCommandDeps): void 
       };
       const host = createAiInvocationHost({ fetch: async (input, init) => {
         await recheckSource(init?.signal ?? controller.signal);
-        return (deps.aiFetch ?? fetch)(input, init);
+        const direct=()=>(deps.aiFetch ?? fetch)(input, init);
+        return policy ? policy.send(init??{},direct) : direct();
       }, credentials: { async resolve(connection) {
+        if (policy?.managed) return {audience:aiCredentialAudience(connection),headers:{}};
         const result = await credentials.resolve(connection);
         for (const value of Object.values(result.headers)) { secretMarkers.push(value); if (/^Bearer /i.test(value)) secretMarkers.push(value.slice(7)); }
         return result;
       } } });
       try {
+        if (policy?.managed && (opts.secretEnv || opts.secretStdin)) throw Error("受管连接由服务端提供凭据，请移除个人秘密参数");
         if (opts.secretEnv || opts.secretStdin) {
           if (!opts.sessionOnly) throw new Error("瞬时秘密必须明确 --session-only；持久保存请使用 ai config credential");
           const personal = selectedConfiguration.personal;
@@ -299,13 +318,15 @@ export function registerAiCommands(program: Command, deps: AiCommandDeps): void 
           const current = await personal.host.snapshot();
           await personal.host.setCredential(resolved.connection.id, value, "session-only", current.document.revision);
         }
-        const result = await runAiAssistance(preview, resolved, host, { signal: controller.signal });
+        const result = await runAiAssistance(preview, policy?.resolved??resolved, host, { signal: controller.signal });
         await recheckSource(controller.signal);
+        await policy?.assertCurrent(controller.signal);
         const text = renderAiResult(createOutputSanitizer(secretMarkers).redactValue(result));
         if (opts.out) { writeAiOutput(opts.out, text, opts.overwrite, root ?? undefined); deps.log(`AI 候选已独立写出 → ${opts.out}`); }
         else deps.log(text);
       } catch (error) {
         if (controller.signal.aborted) { deps.log("AI 操作已取消；未交付部分结果"); process.exitCode = 130; return; }
+        if (policy?.failure() || error instanceof Error && error.message.startsWith("ai-policy-")) throw policyFailure(policy?.failure()??error);
         if ((error as { code?: string }).code === "evidence-selection-too-large") throw new Error(`报告已选 ${preview.evidence.length} 项，配置上限 ${resolved.budgets.evidenceCount} 项；请缩小 --evidence <ID> 选择并重新预览/确认`);
         throw error;
       } finally { process.off("SIGINT", cancel); process.off("SIGTERM", cancel); deps.aiSignal?.removeEventListener("abort", cancel); }

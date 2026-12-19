@@ -86,7 +86,11 @@ function requestView(contract: DeepReadonly<ApiContract>, state: ViewState): Rec
     pathParams: request.pathParams.map((parameter) => parameterView(parameter, state)),
     query: request.query.map((parameter) => parameterView(parameter, state)),
     headers: request.headers.map((parameter) => parameterView(parameter, state)),
-    cookies: request.cookies.map((parameter) => parameterView(parameter, state)),
+    cookies: request.cookies.map((parameter) => {
+      const cookie = parameterView(parameter, state);
+      if ("value" in cookie) cookie.value = "[REDACTED]";
+      return cookie;
+    }),
     auth: authView(request.auth, state),
   };
   if (request.protocol === "http") return { ...common, method: request.method, body: bodyView(request.body, state) };

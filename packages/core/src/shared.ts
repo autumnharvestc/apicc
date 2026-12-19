@@ -357,7 +357,7 @@ export {
   createAiProvider, AiProviderError, type AiProviderDeps, type AiProviderErrorKind,
 } from "./ai/provider.js";
 export { suggestCases, AiSuggestError } from "./ai/suggest.js";
-export { prepareAiContext, sameAiSourceBinding, inspectAiContextChoices } from "./ai/context.js";
+export { prepareAiContext, sameAiSourceBinding, inspectAiContextChoices, aiOutboundFields } from "./ai/context.js";
 export { projectAiAsset } from "./ai/assetView.js";
 export type { AiAssetSelection, AiAssetProjection } from "./ai/assetView.js";
 export { runAiAssistance, AiAssistanceError } from "./ai/assistance.js";

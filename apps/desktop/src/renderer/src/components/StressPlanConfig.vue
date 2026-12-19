@@ -8,6 +8,7 @@ import StressPhaseSetup from "./StressPhaseSetup.vue";
 import StressOverlay from "./StressOverlay.vue";
 import StressLoadEditor from "./StressLoadEditor.vue";
 import StressScenarioEditor from "./StressScenarioEditor.vue";
+import AiDraftPlans from "./ai/AiDraftPlans.vue";
 import StressDataAllocation from "./StressDataAllocation.vue";
 import { stressLoadMessages } from "./stressLoadMessages.js";
 
@@ -146,6 +147,8 @@ watch(() => props.plan.load.kind, kind => { if (kind === "stages") expanded.valu
       <p v-if="plan.dataPolicy">{{local('changePolicy')}}</p>
       <template #actions><button data-testid="stress-mode-cancel" @click="switching=undefined">{{local('cancel')}}</button><button class="primary" data-testid="stress-mode-apply" :disabled="disabled" @click="confirmMode">{{local('apply')}}</button></template>
     </StressOverlay>
+    <AiDraftPlans v-if="targets && !settings && mode === 'weighted' && !mapped && !plan.dataPolicy"
+      :plan="plan" :targets="targets" :disabled="disabled || editingInvalid || !!targetMissing" @stress="applyMode" />
     <StressScenarioEditor v-if="targets" v-show="!settings" :plan="plan" :targets="targets" :disabled="disabled || !!pendingTarget" :locked="unfinished"
       @create="emit('create',$event)" @invalid="scenarioInvalid = $event">
       <template #primary>

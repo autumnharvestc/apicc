@@ -44,6 +44,8 @@ export const AiPublicConnectionSchema = z.object(publicConnectionFields).strict(
 });
 export const AiSettingsWriteSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("connection"), expectedRevision: revision, connection: AiPublicConnectionSchema }).strict(),
+  z.object({ operation: z.literal("remove-credential"), expectedRevision: revision, connectionId: identifier }).strict(),
+  z.object({ operation: z.literal("remove-connection"), expectedRevision: revision, connectionId: identifier }).strict(),
   z.object({ operation: z.literal("credential"), expectedRevision: revision, connectionId: identifier, value: z.string().min(1).max(16384), mode: z.enum(["persistent", "session-only"]) }).strict(),
   z.object({ operation: z.literal("preferences"), expectedRevision: revision,
     application: AiConfigDocumentSchema.shape.application.optional(), models: AiConfigDocumentSchema.shape.models.optional(),
@@ -100,6 +102,7 @@ export type AiSourceRef = z.infer<typeof AiSourceRefSchema>;
 export type AiReportRef = z.infer<typeof AiReportRefSchema>;
 export const AiPrepareSchema = z.object({ selection: AiSelectionSchema, bodySelection: z.array(identifier).max(200), instruction: z.string().max(65536).optional(), limit: z.number().int().min(1).max(50).optional(),
   choicesId: z.string().uuid().optional(),
+  excludeFields: z.array(z.string().min(1).max(32)).max(8).optional(),
   evidenceSelection: z.array(identifier).max(200).optional(), modelProfileId: identifier.optional(),
   currentDraft: z.object({ sourceApiRevision: identifier, contract: ApiContractSchema, documentation: z.string().max(4 * 1024 * 1024).optional() }).strict().optional(),
 }).strict();
@@ -129,6 +132,8 @@ export const AiCancelSchema = z.object({ operationId: z.string().uuid() }).stric
 export const AiProbeSchema = z.object({ operationId: z.string().uuid(), modelProfileId: identifier }).strict();
 export const AiDiscoverSchema = z.object({ operationId: z.string().uuid(), connectionId: identifier }).strict();
 export interface AiContextPreviewDto {
+  outbound?: { resource: AiContextPreview["resource"]; content: string; excludeFields: readonly string[];
+    mode: "personal" | "approved" | "gateway"; target?: string; bodies: readonly string[] };
   purpose: AiContextPreview["purpose"]; bytes: number; source: AiContextPreview["source"];
   evidence: AiContextPreview["evidence"]; included: readonly string[]; omitted: AiContextPreview["omitted"]; redaction: AiContextPreview["redaction"];
   limit?: number; evidenceSelection?: AiContextPreview["evidenceSelection"];

@@ -9,6 +9,8 @@ import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Drawer as ADrawer } from "ant-design-vue";
 import { CheckOutlined, ClockCircleOutlined, CloseOutlined, DesktopOutlined, DownOutlined, GlobalOutlined, RightOutlined, UpOutlined, MinusOutlined } from "@ant-design/icons-vue";
 import type { CaseOutcome, EvidenceIdentity, WorkflowTraceEvent } from "@apicc/core";
+import type { AiEvidence } from "@apicc/core";
+import { focusReportTarget } from "../ai/evidenceNavigation.js";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import type { EvidenceTarget } from "../../../shared/testing.js";
 import { workflowCaseRows } from "@apicc/core/workflow/adapter";
@@ -39,8 +41,9 @@ function analyzeReport() {
   const key = JSON.stringify(project);
   void props.ai.prepareReportAnalysis({ source: { kind: 'local', project }, displayed,
     isCurrent: () => props.result === displayed && props.open && JSON.stringify(props.projectLocator) === key,
-    canLocateEvidence: (evidence, authorised) => !!caseEvidenceIdentity(evidence, authorised, workflowCaseRows(displayed)),
+    canLocateEvidence: (evidence, authorised) => !!evidenceStep(evidence) || !!caseEvidenceIdentity(evidence, authorised, workflowCaseRows(displayed)),
     locateEvidence: (evidence, authorised) => {
+      if (revealEvidence(evidence) && props.ai) { props.ai.drawerOpen = false; return; }
       const identity = caseEvidenceIdentity(evidence, authorised, workflowCaseRows(displayed));
       if (identity) emit('locate', identity);
     } });
@@ -157,6 +160,26 @@ function eventStep(event:WorkflowTraceEvent) {
   return event.nodeVisitId && report.value?.visits.get(event.nodeVisitId) ||
     report.value?.all.find(s=>s.node.nodeId===event.nodeId && s.flow.invocationId===event.invocationId);
 }
+function evidenceStep(evidence: AiEvidence) {
+  if (evidence.state !== "collected" || evidence.kind !== "trace-event" || !evidence.value || typeof evidence.value !== "object") return;
+  const match = /^trace\.events\[(\d+)\]$/.exec(evidence.location);
+  const row = match && trace.value?.events[Number(match[1])];
+  if (!row || !row.nodeVisitId || !("nodeVisitId" in evidence.value) || row.nodeVisitId !== evidence.value.nodeVisitId) return;
+  return report.value?.visits.get(row.nodeVisitId);
+}
+function revealEvidence(evidence: AiEvidence) {
+  const step = evidenceStep(evidence);
+  if (!step) return false;
+  const source = props.result;
+  expandable.value.forEach(parent => expanded.value.add(parent.key));
+  void nextTick(() => {
+    if (!props.open || source !== props.result) return;
+    const target = Array.from(root.value?.querySelectorAll<HTMLElement>("[data-step]") ?? []).find(item => item.dataset.step === step.key);
+    if (target) focusReportTarget(target);
+  });
+  return true;
+}
+defineExpose({ evidenceStep, revealEvidence });
 function eventText(event:WorkflowTraceEvent) {
   const step = eventStep(event), path = event.invocationPath?.at(-1);
   const iteration = event.iteration ?? path?.iteration;

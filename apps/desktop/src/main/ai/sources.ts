@@ -1,5 +1,6 @@
 import { createProjectSnapshot, aiPersonalProjectKey, findProjectApi, getSourceApiRevision, createDebugHistoryOwnerKey, compareStressReports, createEvidenceBudget, type AiBusinessRequest, type AiReadableReport, type AiSourceBinding, type ProjectSnapshot, type RunResult, type DebugHistoryReadResult } from "@apicc/core";
 import { createHash, randomUUID } from "node:crypto";
+import { captureAiPolicy, type AiPolicyResolver } from "@apicc/execution/client";
 import { realpathSync, lstatSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -13,6 +14,7 @@ import type { createOnlineExecutionHost } from "../online/execution.js";
 import type { OnlineProjectView, OnlineLocalResult, OnlineReport } from "../../shared/online/execution.js";
 
 export interface CapturedAiSource {
+  policy?: AiPolicyResolver;
   snapshot: ProjectSnapshot; source: AiSourceBinding; projectKey: string; business: AiBusinessRequest;
   currentDraft?: { locator: import("@apicc/core").AiApiLocator; contract: import("@apicc/core").ApiContract; documentation?: string; editRevision: number };
   assertCurrent(signal: AbortSignal): Promise<void>;
@@ -103,9 +105,11 @@ export function createDesktopAiSources(options: DesktopAiSourceOptions) {
     const selection = structuredClone(input.selection), sourceRef = selection.source;
     let snapshot: ProjectSnapshot, source: AiSourceBinding, projectKey: string, checkSource: (s: AbortSignal) => Promise<void>;
     let onlineDraftRevision: string | undefined;
+    let policy: AiPolicyResolver | undefined;
     if (sourceRef.kind === "online") {
       if (!options.online || !options.onlineExecution) throw new Error("online-ai-source-unavailable");
       const binding = options.online.captureExecution(sourceRef.context), context = sourceRef.context;
+      policy = captureAiPolicy(binding,context.scope);
       const view = await options.onlineExecution.handle({ operation: "assets", context }, { signal }) as OnlineProjectView;
       signal.throwIfAborted(); binding.assertCurrent(); if (!view.project) throw new Error("online-ai-project-unreadable");
       snapshot = createProjectSnapshot(view.project);
@@ -155,7 +159,7 @@ export function createDesktopAiSources(options: DesktopAiSourceOptions) {
         currentDraft = { locator: business.target, contract: structuredClone(input.currentDraft.contract), documentation: input.currentDraft.documentation, editRevision: source.editRevision };
       }
     } else if (input.currentDraft) throw new Error("ai-report-does-not-overlay-draft");
-    return { snapshot, source, projectKey, business, currentDraft, async assertCurrent(s) { await checkSource(s); for (const report of reportChecks) await report.assertCurrent(s); } };
+    return { snapshot, source, projectKey, business, currentDraft, policy, async assertCurrent(s) { await checkSource(s); for (const report of reportChecks) await report.assertCurrent(s); } };
   } };
 }
 export type DesktopAiSources = ReturnType<typeof createDesktopAiSources>;

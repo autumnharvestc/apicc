@@ -239,8 +239,12 @@ describe('F7e T11 confirmed operation lifecycle', () => {
     try {
       expect(started).toHaveLength(1);
       if (change === 'draft') editor.api!.contract.metadata.name = 'edited while receiving';
-      else if (change === 'configuration') await ai.writeSettings({ operation: 'preferences', expectedRevision: ai.settings!.revision,
-        bindings: [{ purpose: 'case-suggestion', modelProfileId: 'model-b', budgets: {} }] });
+      else if (change === 'configuration') {
+        // The current window locks its form in flight. Simulate a concurrent device settings write.
+        await api.aiSettingsWrite({ operation: 'preferences', expectedRevision: ai.settings!.revision,
+          bindings: [{ purpose: 'case-suggestion', modelProfileId: 'model-b', budgets: {} }] });
+        await ai.init();
+      }
       else if (change === 'root') ws.root = '/tmp/another-isolated-root';
       else if (change === 'read-only') ws.readOnly = true;
       else if (change === 'cancel') await op.cancelAssistance?.();
