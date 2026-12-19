@@ -7,6 +7,26 @@ import { withLocalSync } from '../../../main/sync/fixtures.js';
 import { onlineDetailFailure } from '../../../main/sync/detail-error-fixture.js';
 
 describe('readable synchronization panel', () => {
+  it.each(['zh-CN', 'en'] as const)('shows the localized conflict and decision once while retaining specific evidence in %s', async lang => {
+    const view = candidateView();
+    const conflict = view.candidate.conflicts[0]!;
+    const detail = conflict.message;
+    const generic = 'Current and source values require an explicit decision.';
+    Object.assign(conflict, { message: generic });
+    const f = await mountSyncPanel(lang);
+    try {
+      f.store.activate(localScope()); await f.store.load();
+      f.store.candidate = view; await f.flush();
+      const change = f.wrapper.get('.sync-change');
+      expect(change.get('.sync-conflicts').text()).toContain(lang === 'en' ? 'Both the project and source modified this content' : '当前项目与来源均修改了同一内容');
+      expect(change.get('select[data-change]').text()).toContain(lang === 'en' ? 'Choose a decision' : '请选择决策');
+      for (const value of ['Baseline pets', 'Local pets', 'Upstream pets']) expect(change.get('.sync-three-way').text()).toContain(value);
+      expect(change.text()).not.toContain(generic);
+      f.store.candidate = candidateView(); await f.flush();
+      expect(f.wrapper.get('.sync-conflict-message').text()).toBe(detail);
+    } finally { f.unmount(); }
+  });
+
   it.each(['zh-CN','en'] as const)('identifies schema conflicts and unresolved references without hiding the field or code in %s', async lang => {
     const view = candidateView();
     Object.assign(view.candidate, { diagnostics: [

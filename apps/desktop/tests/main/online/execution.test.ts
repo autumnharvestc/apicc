@@ -83,6 +83,46 @@ async function fixture(extra?: (url: string, init?: RequestInit) => Response | P
   return { session, requests, fetcher, host: createOnlineExecutionHost({ session, fetch: fetcher }) };
 }
 describe("online execution main boundary", () => {
+  it.each([
+    ["status", "GET", "credentials", 403, "forbidden", "权限不足"],
+    ["put", "PUT", "credentials/qa-ref", 409, "credential_version_conflict", "凭据版本已变化"],
+    ["remove", "DELETE", "credentials/qa-ref", 409, "credential_version_conflict", "凭据版本已变化"],
+    ["materials", "GET", "credentials", 403, "forbidden", "权限不足"],
+    ["materials", "GET", "attachments", 403, "forbidden", "权限不足"],
+    ["attachmentUpload", "POST", "attachments", 409, "material_version_conflict", "材料版本已变化"],
+  ] as const)("sends only safe IPC messages for %s %s %s failures", async (action, method, route, status, code, hint) => {
+    const { assets } = assetsFixture();
+    const f = await fixture((url, init) => {
+      if (url.endsWith("/assets")) return Response.json(assets);
+      if (new URL(url).pathname.endsWith("/" + route) && init?.method === method) {
+        return Response.json({ code, message: "private-server-message qa-ref" }, { status });
+      }
+      if (url.endsWith("/credentials")) return Response.json([{ refId: "qa-ref", version: "2", status: "available" }]);
+    });
+    const call = action === "materials" ? f.host.handle({ context, operation: action })
+      : action === "attachmentUpload" ? f.host.handle({ context, operation: action,
+          attachment: { refId: "qa-ref", kind: "file", contentBase64: "AQ==", expectedVersion: "2" } })
+      : f.host.handle({ context, operation: "credential", action, storage: "project", contractProjectId: assets.contractProjectId,
+          ref: { id: "qa-ref", policy: "test-auto" }, ...(action === "put" ? { value: "private-client-value" } : {}) });
+    const error = await call.then(() => null, cause => cause as Error);
+    expect(error).toMatchObject({ status, code, message: expect.stringContaining(hint) });
+    expect(error?.message).toContain("（" + code + "）");
+    expect(error?.message).not.toMatch(/private-|qa-ref|AQ==/);
+    expect(f.requests.filter(row => row.method === method && new URL(row.url).pathname.endsWith("/" + route))).toHaveLength(1);
+  });
+
+  it.each([200, 403])("ignores a stale project material response after closing the workspace (HTTP %i)", async status => {
+    let closeWorkspace: () => void;
+    const f = await fixture(url => {
+      if (!url.endsWith("/credentials")) return;
+      closeWorkspace();
+      return Response.json(status === 200 ? [] : { code: "forbidden", message: "private-detail" }, { status });
+    });
+    closeWorkspace = () => f.session.closeWorkspace(context.scope.workspaceId);
+    await expect(f.host.handle({ context, operation: "materials" })).rejects.toThrow("online-session-changed");
+    expect(f.requests.some(row => row.url.endsWith("/attachments"))).toBe(false);
+  });
+
   it("directory saves preserve untouched YAML bytes while ordinary project saves keep their previous behavior", async () => {
     const { project, assets } = assetsFixture();
     const untouched = assets.files.find(file => file.path.endsWith("/api.yaml"))!;

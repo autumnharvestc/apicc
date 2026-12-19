@@ -51,6 +51,8 @@ const diagnostics = computed(() => presentation.value.diagnostics.map((diagnosti
 }));
 const statusTone = computed(() => !props.view.applicable ? 'is-warn' : props.view.candidate.diagnostics.some(d => d.severity === 'error') ? 'is-fail' : 'is-info');
 const conflictsFor = (changeId: string) => props.view.candidate.conflicts.filter(c => c.changeId === changeId);
+// The decision selector already states this instruction in the active language.
+const genericDecisionMessage = 'Current and source values require an explicit decision.';
 const detailKey = (changeId: string, side: string) => `${props.view.candidate.id}:${changeId}:${side}`;
 const detailFor = (changeId: string, side: string) => props.details?.[detailKey(changeId, side)];
 const existing = reactive<Record<string, string>>({});
@@ -111,7 +113,7 @@ const conflictLabel = (reason: string) => t('sync.' + ({ 'both-modified': 'bothM
       <ul v-if="conflictsFor(change.changeId).length" class="sync-conflicts">
         <li v-for="conflict in conflictsFor(change.changeId)" :key="conflict.reasonCode">
           <WarningOutlined /> <strong>{{ conflictLabel(conflict.reasonCode) }}</strong>
-          <span v-if="conflict.message" class="sync-conflict-message">{{ conflict.message }}</span>
+          <span v-if="conflict.message && conflict.message !== genericDecisionMessage" class="sync-conflict-message">{{ conflict.message }}</span>
         </li>
       </ul>
       <table class="sync-three-way">

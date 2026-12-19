@@ -210,6 +210,15 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
       const path = `workspaces/${input.context.scope.workspaceId}/projects/${input.context.scope.projectId}`;
       const projectAgents = () => request("GET", `${path}/execution-agents`, undefined, ProjectExecutionAgentsSchema);
       const memberMaterials = () => createMemberMaterialsClient({ baseUrl: binding.serverId, token: binding.token, fetch: deps.fetch ?? globalThis.fetch });
+      async function materialResponse<T>(pending: Promise<T>): Promise<T> {
+        // Electron forwards the error message but can drop extra properties such as the server code.
+        const result = await pending.catch(error => {
+          binding.assertCurrent();
+          throw adaptMemberExecutionError(error);
+        });
+        binding.assertCurrent();
+        return result;
+      }
       const assertJob = (job: z.infer<typeof FullOnlineJobSchema>) => {
         if (job.task.scope.workspaceId !== input.context.scope.workspaceId || job.task.scope.groupId !== input.context.scope.groupId || job.task.scope.projectId !== input.context.scope.projectId || ("location" in input && input.location.kind === "agent" && job.agentId !== input.location.agentId)) throw new Error("online-project-scope-mismatch");
         return job;
@@ -341,11 +350,12 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
         }
         case "materials": {
           const client = memberMaterials(); const signal = new AbortController().signal;
-          const credentials = await client.listCredentials(input.context.scope, signal); binding.assertCurrent();
-          const attachments = await client.listAttachments(input.context.scope, signal); binding.assertCurrent();
+          const credentials = await materialResponse(client.listCredentials(input.context.scope, signal));
+          const attachments = await materialResponse(client.listAttachments(input.context.scope, signal));
           return { credentials, attachments };
         }
-        case "attachmentUpload": { const result = await memberMaterials().putAttachment(input.context.scope, input.attachment, new AbortController().signal); binding.assertCurrent(); return result; }
+        case "attachmentUpload":
+          return materialResponse(memberMaterials().putAttachment(input.context.scope, input.attachment, new AbortController().signal));
         case "credential": {
           const assets = await request("GET", `${path}/assets`, undefined, ProjectAssetsSchema); assertAssetsScope(assets, input.context);
           if (assets.contractProjectId !== input.contractProjectId || assets.format !== "contract-files-v1") throw new Error("online-project-scope-mismatch");
@@ -357,10 +367,14 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
             else await store.remove(scope, input.ref);
           } else {
             const client = memberMaterials(); const signal = new AbortController().signal;
-            const metadata = (await client.listCredentials(input.context.scope, signal)).find(ref => ref.refId === input.ref.id); binding.assertCurrent();
+            const metadata = (await materialResponse(client.listCredentials(input.context.scope, signal))).find(ref => ref.refId === input.ref.id);
             if (input.action === "status") return { ok: true, status: metadata?.status ?? "missing" };
-            if (input.action === "put") { if (input.value === undefined) throw new Error("credential-value-required"); await client.putCredential(input.context.scope, input.ref.id, { expectedVersion: metadata?.version ?? "0", value: input.value }, signal); }
-            else if (metadata) await client.removeCredential(input.context.scope, input.ref.id, metadata.version, signal);
+            if (input.action === "put") {
+              if (input.value === undefined) throw new Error("credential-value-required");
+              await materialResponse(client.putCredential(input.context.scope, input.ref.id, { expectedVersion: metadata?.version ?? "0", value: input.value }, signal));
+            } else if (metadata) {
+              await materialResponse(client.removeCredential(input.context.scope, input.ref.id, metadata.version, signal));
+            }
           }
           binding.assertCurrent(); return { ok: true };
         }
