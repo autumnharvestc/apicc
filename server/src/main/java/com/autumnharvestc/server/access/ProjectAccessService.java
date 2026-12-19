@@ -37,7 +37,8 @@ public class ProjectAccessService {
                 ? permissions.effectiveRole(workspaceId, userId, projectId) : java.util.Optional.<Role>empty();
         Set<Capability> granted = role.map(r -> {
             var allowed = java.util.EnumSet.noneOf(Capability.class);
-            for (Capability capability : Capability.values()) if (evaluate(userId, workspaceId, projectId, r, capability).effective()) allowed.add(capability);
+            var scope=memberships.managed(userId).get(workspaceId);
+            for (Capability capability : Capability.values()) if (evaluate(userId, workspaceId, projectId, r, capability, scope).effective()) allowed.add(capability);
             return Set.copyOf(allowed);
         }).orElse(Set.of());
         return new ProjectAccessView(enabled,
@@ -54,16 +55,19 @@ public class ProjectAccessService {
     public java.util.List<CapabilityRow> capabilityRows(Long userId, Long workspaceId, Long projectId) {
         var decision = resolve(userId, workspaceId, projectId);
         var local = records.capabilities(workspaceId, projectId == null ? 0 : projectId, userId);
+        var scope=memberships.managed(userId).get(workspaceId);
         return java.util.Arrays.stream(Capability.values()).map(capability -> decision.effectiveRole()
-                .map(role -> evaluate(userId, workspaceId, projectId, role, capability))
+                .map(role -> evaluate(userId, workspaceId, projectId, role, capability, scope))
                 .orElse(new CapabilityRow(capability.code(), local.getOrDefault(capability.code(), "inherit"), false, "unavailable", floor(capability), "unavailable"))).toList();
     }
 
-    private CapabilityRow evaluate(Long userId, Long workspaceId, Long projectId, Role role, Capability capability) {
+    private CapabilityRow evaluate(Long userId, Long workspaceId, Long projectId, Role role, Capability capability, MembershipRepo.DirectoryScope scope) {
         String code = capability.code();
         var workspaceMember = records.capabilities(workspaceId, 0, userId);
         var projectMember = projectId == null ? java.util.Map.<String,String>of() : records.capabilities(workspaceId, projectId, userId);
         String local = (projectId == null ? workspaceMember : projectMember).getOrDefault(code, "inherit");
+        if (scope!=null && !scope.capabilities().contains(code))
+            return new CapabilityRow(code, local, false, "directory-policy", floor(capability), "directory-policy");
         if (role == Role.VIEWER && floor(capability).equals("EDITOR"))
             return new CapabilityRow(code, local, false, "role-floor", floor(capability), "role-floor");
         if ("deny".equals(workspaceMember.get(code)) || "deny".equals(projectMember.get(code)))

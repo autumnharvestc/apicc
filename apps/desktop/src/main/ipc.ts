@@ -78,6 +78,7 @@ const refreshBlockingChannels = new Set<IpcChannelName>([
 
 
 export interface OnlineIpcDeps {
+  openExternal?: (url:string)=>Promise<void>;
   fetch?: typeof fetch;
   /** client 工厂（生产 = createOnlineClient + globalThis.fetch，测试 = 假 fetch）。 */
   createClient: (baseUrl: string, hooks: { onUnauthorized: () => void }) => OnlineClient;
@@ -218,7 +219,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
   const injectedImporters = options.importers;
   // 在线会话（M3-B 任务 1）：login→存 token→请求自动带头的串联体（见 online/session.ts）。
   const online: OnlineSession | null = options.online
-    ? createOnlineSession({ createClient: options.online.createClient, tokenStore: options.online.tokenStore })
+    ? createOnlineSession(options.online)
     : null;
   const onlineExecution = online ? createOnlineExecutionHost({ session: online, plugins: pluginsRuntime, fetch: options.online?.fetch,
     debugHistory: options.onlineDebugHistory,
@@ -367,6 +368,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
       testing.clearOwner(owner);
       workflowRuns.clearOwner(owner);
       credentials.closeOAuthOwner(owner);
+      online?.cancelIdentity(owner);
       aiRuntime?.clearOwner(owner);
       onlineCollaboration?.clearOwner(owner);
       collaborationReports.delete(owner);
@@ -1360,8 +1362,10 @@ export function createIpcDeps(options: IpcDepsOptions) {
       case IpcChannel.OnlineScheduling:
         return parseOnlineSchedulingResult(a[0] as OnlineSchedulingInput, await handleOnlineScheduling({ session: requireOnline(), fetch: options.online?.fetch }, a[0] as OnlineSchedulingInput));
       case IpcChannel.OnlineLogin: {
-        return requireOnline().login(a[0] as Parameters<OnlineSession["login"]>[0]);
+        return requireOnline().login(a[0] as Parameters<OnlineSession["login"]>[0],owner);
       }
+      case IpcChannel.OnlineIdentity:
+        return requireOnline().identity(a[0] as Parameters<OnlineSession["identity"]>[0],owner);
       case IpcChannel.OnlineAuthConfig: {
         if (!options.online) throw new Error("在线功能未配置");
         const client = options.online.createClient(a[0] as string, { onUnauthorized: () => undefined });

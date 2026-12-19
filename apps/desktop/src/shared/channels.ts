@@ -131,6 +131,7 @@ export const IpcChannel = {
   // 在线频道（M3-B 任务 1，规格 §2 D9 / §3）：online:* 单源登记
   OnlineRegister: "online:register",
   OnlineLogin: "online:login",
+  OnlineIdentity: "online:identity",
   OnlineLogout: "online:logout",
   OnlineMe: "online:me",
   OnlineAuthConfig: "online:auth-config",

@@ -11,5 +11,11 @@ public record TokenRecord(
         Long userId,
         Instant expiresAt,
         boolean revoked,
-        Instant createdAt) {
+        Instant createdAt,
+        String sessionId,
+        String device,
+        String method) {
+    public TokenRecord(String hash, Long userId, Instant expiresAt, boolean revoked, Instant createdAt) {
+        this(hash, userId, expiresAt, revoked, createdAt, java.util.UUID.randomUUID().toString(), "desktop", "password");
+    }
 }

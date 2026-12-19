@@ -36,6 +36,7 @@ export function createUsersStore(deps: UsersStoreDeps) {
       error: null as string | null,
       /** 创建/重置密码弹窗失败文案（Modal 内就近呈现）。 */
       actionError: null as string | null,
+      resetApprovalRequired: false,
     }),
     actions: {
       /** 会话销毁后的状态重置（防换账号残留上一账号的清单/错误通道）。 */
@@ -83,11 +84,15 @@ export function createUsersStore(deps: UsersStoreDeps) {
         if (this.busyId !== null) return false;
         this.busyId = userId;
         this.actionError = null;
+        this.resetApprovalRequired = false;
         try {
           await client.adminResetPassword(userId, newPassword);
           return owner === generation;
         } catch (e) {
-          if (owner === generation) this.actionError = errorMessage(e);
+          if (owner === generation) {
+            this.actionError = errorMessage(e);
+            this.resetApprovalRequired = e instanceof Error && "code" in e && e.code === "approval_required";
+          }
           return false;
         } finally {
           if (owner === generation) this.busyId = null;

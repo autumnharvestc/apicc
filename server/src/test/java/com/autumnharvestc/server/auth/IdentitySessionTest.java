@@ -1,0 +1,126 @@
+package com.autumnharvestc.server.auth;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:identity-sessions;DB_CLOSE_DELAY=-1",
+        "apicc.server.admin-password=synthetic-root", "apicc.server.allow-registration=true",
+        "apicc.server.idle-timeout-minutes=10"})
+@AutoConfigureMockMvc
+class IdentitySessionTest {
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper json;
+    final String auth = "/api/v1/auth/";
+    final String root = "{\"username\":\"admin\",\"password\":\"synthetic-root\"}";
+    JsonNode body(MvcResult response) throws Exception { return json.readTree(response.getResponse().getContentAsString()); }
+    MockHttpServletRequestBuilder postJson(String endpoint,String content) {
+        return post(endpoint).contentType("application/json").content(content);
+    }
+    MockHttpServletRequestBuilder browserLogin() {
+        return postJson(auth+"web/login", root).secure(true).header("X-APICC-Web", "1");
+    }
+    String login(String credentials) throws Exception {
+        return "Bearer " + body(mvc.perform(postJson(auth+"login", credentials)).andExpect(status().isOk())
+                .andReturn()).path("token").asText();
+    }
+
+    @Test void browserUsesSessionBoundCsrfAndStaleTabsCannotWriteOrReadNewAccount() throws Exception {
+        mvc.perform(postJson(auth+"web/login",root)).andExpect(status().isForbidden());
+        var first=mvc.perform(browserLogin()).andExpect(status().isOk()).andExpect(jsonPath("$.token").doesNotExist())
+                .andExpect(header().string("Cache-Control","no-store")).andReturn();
+        String setCookie=first.getResponse().getHeader("Set-Cookie");
+        assertThat(setCookie).contains("HttpOnly","Secure","SameSite=Lax","Path=/api/v1").doesNotContain("Domain=");
+        Cookie cookie=first.getResponse().getCookie("apicc_session");
+        assertThat(cookie).isNotNull();
+        JsonNode session=body(first);
+        String id=session.path("sessionId").asText(), csrf=session.path("csrfToken").asText();
+        assertThat(csrf).hasSizeGreaterThanOrEqualTo(32);
+        mvc.perform(get(auth+"web/session").secure(true).cookie(cookie).header("X-APICC-Web","1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sessionId").value(id))
+                .andExpect(jsonPath("$.csrfToken").value(csrf)).andExpect(header().doesNotExist("Set-Cookie"));
+        mvc.perform(get("/api/v1/me").cookie(cookie).secure(true).header("X-APICC-Web","1").header("X-APICC-Session","old"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(auth+"logout").cookie(cookie).secure(true).header("X-APICC-Web","1").header("X-APICC-Session",id))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/me").header("Authorization","Bearer "+cookie.getValue())).andExpect(status().isUnauthorized());
+        var second=mvc.perform(browserLogin().cookie(cookie)).andExpect(status().isOk()).andReturn();
+        assertThat(body(second).path("sessionId").asText()).isNotEqualTo(id);
+        mvc.perform(get(auth+"web/session").secure(true).cookie(cookie).header("X-APICC-Web","1")).andExpect(status().isUnauthorized());
+        mvc.perform(post(auth+"logout").secure(true).cookie(second.getResponse().getCookie("apicc_session"))
+                .header("X-APICC-Web","1").header("X-APICC-Session",body(second).path("sessionId").asText())
+                .header("X-APICC-CSRF",body(second).path("csrfToken").asText())).andExpect(status().isNoContent())
+                .andExpect(header().doesNotExist("Set-Cookie"));
+    }
+
+    @Test void onlyOwnDevicesCanBeRevokedAndIdleAndAbsoluteExpiryAreIndependent() throws Exception {
+        String account="{\"username\":\"devices\",\"password\":\"sample-pass\",\"displayName\":\"Devices\"}";
+        mvc.perform(postJson(auth+"register",account)).andExpect(status().isCreated());
+        String one=login(account), two=login(account), other=login(root);
+        var sample=body(mvc.perform(get(auth+"sessions").header("Authorization",one))
+                .andExpect(status().isOk()).andReturn());
+        assertThat(sample.size()).isEqualTo(2);
+        assertThat(sample.toString()).doesNotContain("token",one.substring(7));
+        var id=sample.get(sample.get(0).path("current").asBoolean()?1:0).path("sessionId").asText();
+        mvc.perform(post(auth+"sessions/"+id+"/revoke").header("Authorization",other)).andExpect(status().isNotFound());
+        mvc.perform(post(auth+"sessions/"+id+"/revoke").header("Authorization",one)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/v1/me").header("Authorization",two)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/me").header("Authorization",one)).andExpect(status().isOk());
+        jdbc.update("UPDATE tokens SET last_used_at=DATEADD('MINUTE',-11,CURRENT_TIMESTAMP) WHERE user_id=(SELECT id FROM users WHERE username='devices')");
+        mvc.perform(get("/api/v1/me").header("Authorization",one)).andExpect(status().isUnauthorized());
+        String fresh=login(account);
+        assertThat(jdbc.update("UPDATE tokens SET expires_at=DATEADD('MINUTE',-1,CURRENT_TIMESTAMP) WHERE user_id=(SELECT id FROM users WHERE username='devices')")).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tokens WHERE user_id=(SELECT id FROM users WHERE username='devices') AND expires_at>CURRENT_TIMESTAMP",Integer.class)).isZero();
+        mvc.perform(get("/api/v1/me").header("Authorization",fresh)).andExpect(status().isUnauthorized());
+        String active=login(account), sibling=login(account);
+        mvc.perform(post(auth+"logout-all").header("Authorization",active)).andExpect(status().isNoContent());
+        for (String token: new String[]{active,sibling}) mvc.perform(get("/api/v1/me").header("Authorization",token)).andExpect(status().isUnauthorized());
+    }
+
+    @Test void passwordsRequireCurrentSecretAndActivationIsRotatedExpiringAndSingleUse() throws Exception {
+        String account="{\"username\":\"recovery\",\"password\":\"sample-pass\",\"displayName\":\"Devices\"}";
+        var uid=body(mvc.perform(postJson(auth+"register",account)).andExpect(status().isCreated()).andReturn()).path("id").asText();
+        String active=login(account), other=login(root);
+        String change="{\"username\":\"recovery\",\"password\":\"sample-pass\",\"newPassword\":\"updated-pass\"}";
+        mvc.perform(postJson(auth+"password",change.replace("sample-pass","wrong-pass"))).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/me").header("Authorization",active)).andExpect(status().isOk());
+        mvc.perform(postJson(auth+"password",change)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/v1/me").header("Authorization",active)).andExpect(status().isUnauthorized());
+        String updated=login(account.replace("sample-pass","updated-pass"));
+        String issue="/api/v1/admin/users/"+uid+"/activation";
+        mvc.perform(post(issue).header("Authorization",updated)).andExpect(status().isForbidden());
+        String invalid=body(mvc.perform(post(issue).header("Authorization",other)).andExpect(status().isOk()).andReturn()).path("code").asText();
+        String code=body(mvc.perform(post(issue).header("Authorization",other)).andExpect(status().isOk()).andReturn()).path("code").asText();
+        assertThat(code).isNotEqualTo(invalid).hasSizeGreaterThanOrEqualTo(32);
+        String consume=json.writeValueAsString(Map.of("code",code,"newPassword","recovered-pass"));
+        mvc.perform(postJson(auth+"activate",consume.replace(code,invalid))).andExpect(status().isBadRequest());
+        mvc.perform(postJson(auth+"activate",consume)).andExpect(status().isNoContent());
+        mvc.perform(postJson(auth+"activate",consume)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/me").header("Authorization",updated)).andExpect(status().isUnauthorized());
+        login(account.replace("sample-pass","recovered-pass"));
+        String expiring=body(mvc.perform(post(issue).header("Authorization",other)).andReturn()).path("code").asText();
+        jdbc.update("UPDATE users SET activation_expires_at=CURRENT_TIMESTAMP WHERE username='recovery'");
+        mvc.perform(postJson(auth+"activate",consume.replace(code,expiring))).andExpect(status().isBadRequest());
+    }
+
+    @Test void failedLoginsShareThrottlingAcrossBrowserAndBearer() throws Exception {
+        String wrong="{\"username\":\"unknown\",\"password\":\"incorrect\"}";
+        for(int i=0;i<5;i++) mvc.perform(postJson(auth+"login",wrong)).andExpect(status().isUnauthorized());
+        mvc.perform(browserLogin().content(wrong)).andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("auth_rate_limited"));
+    }
+}

@@ -35,7 +35,13 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-web</artifactId>
     </dependency>
-    <!-- 仅用 bcrypt 哈希，不引入全量 Spring Security；认证为自写 once-per-request 过滤器 -->
+    <!-- OIDC authorization code, PKCE, signed ID token and nonce verification. -->
+    <dependency>
+      <groupId>com.nimbusds</groupId>
+      <artifactId>oauth2-oidc-sdk</artifactId>
+      <version>11.39.1</version>
+    </dependency>
+    <!-- bcrypt 密码哈希，保留现有 once-per-request 过滤器。 -->
     <dependency>
       <groupId>org.springframework.security</groupId>
       <artifactId>spring-security-crypto</artifactId>

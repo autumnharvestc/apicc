@@ -16,7 +16,7 @@ const { i18n } = createAdminI18n();
 document.title = i18n.global.t("app.title");
 document.documentElement.lang = i18n.global.locale.value;
 
-const client = createAdminClient();
+const client = createAdminClient({ webSession: true });
 const workspaces = createWorkspacesStore({ client });
 const users = createUsersStore({ client });
 const org = createOrgStore({ client });

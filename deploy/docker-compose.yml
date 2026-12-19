@@ -1,6 +1,6 @@
 # apicc 服务端单机部署（部署线 D3：本地构建镜像，不推远端仓库）
 # 用法（仓库根执行）：
-#   cp deploy/.env.example deploy/.env   # 改好管理员口令
+#   cp deploy/.env.example deploy/.env   # 按 docs/deploy.md 设置一次性管理员激活码
 #   docker compose -f deploy/docker-compose.yml up -d --build
 # 数据全部落在命名卷 apicc-data（H2 元数据 + 工作区内容 + 管理后台由镜像内置）；
 # 健康检查来自镜像 HEALTHCHECK（GET /api/v1/ping）。
@@ -15,7 +15,7 @@ services:
       - "${APICC_SERVER_BIND_ADDRESS:-0.0.0.0}:${APICC_SERVER_PORT:-8080}:8080"
     volumes:
       - apicc-data:/data
-    # .env 不存在时 compose 仍可启动（引导器走随机口令，docker logs 取初始密码）
+    # 未配置凭据时仅创建待激活管理员，按 docs/deploy.md 配置一次性激活码。
     env_file:
       - path: ${APICC_SERVER_ENV_FILE:-.env}
         required: false

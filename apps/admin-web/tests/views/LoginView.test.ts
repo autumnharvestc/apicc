@@ -221,3 +221,53 @@ describe("LoginView 注册流（不建立登录态）", () => {
     expect(session.isAuthenticated).toBe(false);
   });
 });
+
+describe("credential and device controls", () => {
+  it("offers enterprise sign-in and requires a new password after an administrator reset", async () => {
+    const { wrapper, calls } = await mountApp(req => {
+      if (req.url.endsWith("/auth/config")) return json(200, {allowRegistration:false,oidcEnabled:true});
+      if (req.url.endsWith("/auth/login")) return json(403, {code:"password_change_required",message:"临时密码需要更换"});
+      if (req.url.endsWith("/auth/password")) return new Response(null,{status:204});
+      return defaultHandler(req);
+    });
+    expect(wrapper.get("[data-testid=identity-login]").text()).toMatch(/企业|organization/i);
+    await fillLogin(wrapper,"alice","temporary-pass");
+    await wrapper.get("[data-testid=login-submit]").trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-testid=password-new]").setValue("replacement-pass");
+    expect(wrapper.get("[data-testid=password-apply]").attributes("type")).toBe("submit");
+    await wrapper.get("form.credential").trigger("submit");
+    await flushPromises();
+    expect(calls.filter(req=>req.url.endsWith("/auth/password")).map(req=>req.body)).toEqual([
+      {username:"alice",password:"temporary-pass",newPassword:"replacement-pass"}
+    ]);
+    expect(wrapper.get("[data-testid=password-result]").text()).toMatch(/登录|sign in/i);
+  });
+
+  it("shows active and revoked devices without exposing a raw token",async () => {
+    const { wrapper,router }=await mountApp(req=>req.url.endsWith("/auth/sessions")?json(200,[
+      {sessionId:"one",device:"web",method:"password",createdAt:"2026-10-03T00:00:00Z",lastUsedAt:"2026-10-03T00:00:01Z",expiresAt:"2026-11-03T00:00:00Z",active:true,current:true},
+      {sessionId:"two",device:"desktop",method:"oidc",createdAt:"2026-10-02T00:00:00Z",lastUsedAt:"2026-10-02T01:00:00Z",expiresAt:"2026-11-02T00:00:00Z",active:false,current:false}
+    ]):defaultHandler(req));
+    await fillLogin(wrapper,"alice","password8");
+    await wrapper.get("[data-testid=login-submit]").trigger("click");
+    await flushPromises();
+    await router.push("/security");
+    await flushPromises();
+    const page=wrapper.get("[data-testid=account-security]");
+    expect(page.text()).toMatch(/当前设备|Current device/i);
+    expect(page.text()).toMatch(/失效|Inactive/i);
+    expect(page.text()).toMatch(/桌面|Desktop/i);
+    expect(page.text()).not.toContain("tok-abc123");
+    expect(page.find("[data-testid=revoke-two]").exists()).toBe(false);
+  });
+});
+
+it("leaves the login form after an authenticated organization callback",async()=>{
+  const {wrapper,session,router}=await mountApp();
+  await session.login({username:"alice",password:"password8"});
+  await router.push("/login?identity=success");
+  await flushPromises();
+  expect(router.currentRoute.value.name).toBe("workspaces");
+  expect(wrapper.find("[data-testid=login-form]").exists()).toBe(false);
+});

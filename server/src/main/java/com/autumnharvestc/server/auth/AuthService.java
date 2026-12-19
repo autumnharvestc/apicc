@@ -33,6 +33,14 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(BCRYPT_STRENGTH);
     private final boolean allowRegistration;
     private final Duration tokenTtl;
+    private final String dummyHash = passwordEncoder.encode(java.util.UUID.randomUUID().toString());
+
+    @Value("${apicc.identity.require-oidc:false}")
+    private boolean requireOidc;
+    @Value("${apicc.identity.emergency-admin:}")
+    private String emergencyAdmin;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher events;
 
     public AuthService(UserRepo users,
                        TokenRepo tokens,
@@ -48,12 +56,12 @@ public class AuthService {
 
     /** 注册开关对外暴露（登录页按此隐藏注册入口——独立部署/非注册模式不显示不可用的功能）。 */
     public boolean registrationOpen() {
-        return allowRegistration;
+        return allowRegistration && !requireOidc;
     }
 
     /** 注册：开关关闭 → 403 registration_disabled；重名 → 409 username_taken（含唯一约束竞态兜底）。 */
     public UserView register(RegisterRequest request) {
-        if (!allowRegistration) {
+        if (!registrationOpen()) {
             throw new ApiException(HttpStatus.FORBIDDEN, "registration_disabled", "注册已关闭");
         }
         PasswordPolicy.requireValid(request.password(), "password");
@@ -85,25 +93,90 @@ public class AuthService {
      */
     @Transactional
     public LoginResponse login(LoginRequest request) {
-        UserAccount account = users.findByUsername(request.username())
-                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", "用户名或密码错误"));
-        if (!passwordEncoder.matches(request.password(), account.passwordHash())) {
-            throw new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", "用户名或密码错误");
-        }
-        // Hash verification is outside the row lock; issuance is fenced against reset/disable.
-        UserAccount current = users.lockById(account.id())
-                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", "用户名或密码错误"));
-        if (!current.passwordHash().equals(account.passwordHash())) {
-            throw new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", "用户名或密码错误");
-        }
-        account = current;
-        if (account.disabled()) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "account_disabled", "账号已停用");
-        }
-        String plainToken = tokenService.issue();
-        Instant expiresAt = Instant.now().plus(tokenTtl);
-        tokens.insert(new TokenRecord(tokenService.sha256Hex(plainToken), account.id(), expiresAt, false, Instant.now()));
-        return new LoginResponse(plainToken, expiresAt, UserView.of(account));
+        return login(request,"desktop");
+    }
+
+    @Transactional
+    public LoginResponse login(LoginRequest request,String device) {
+        var account=authenticate(request,false);
+        String method=requireOidc?"emergency":"password";
+        var result=issue(account,device,method);
+        events.publishEvent(new IdentityAudit(account.id(),account.id(),"login",method,"success"));
+        return result;
+    }
+
+    @Transactional
+    public UserView confirm(LoginRequest request) {
+        return UserView.of(authenticate(request,false));
+    }
+
+    private UserAccount authenticate(LoginRequest request,boolean changing) {
+        var account=users.findByUsername(request.username()).orElse(null);
+        String hash=account==null?dummyHash:account.passwordHash();
+        if (request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>72
+                || !passwordEncoder.matches(request.password(),hash) || account==null) throw invalid();
+        UserAccount current=users.lockById(account.id()).orElseThrow(AuthService::invalid);
+        if(!current.passwordHash().equals(hash)) throw invalid();
+        if(current.disabled()) throw new ApiException(HttpStatus.FORBIDDEN,"account_disabled","账号已停用");
+        if(requireOidc && !(current.role()==PlatformRole.SUPERADMIN && current.username().equals(emergencyAdmin)))
+            throw new ApiException(HttpStatus.FORBIDDEN,"oidc_required","请使用企业身份登录");
+        users.temporaryUntil(current.id()).ifPresent(until -> {
+            if(!Instant.now().isBefore(until)) throw invalid();
+            if(!changing) throw new ApiException(HttpStatus.FORBIDDEN,"password_change_required","请先修改临时密码");
+        });
+        return current;
+    }
+
+    private static ApiException invalid() {
+        return new ApiException(HttpStatus.UNAUTHORIZED,"invalid_credentials","用户名或密码错误");
+    }
+
+    LoginResponse issue(UserAccount account,String device,String method) {
+        String plainToken=tokenService.issue();
+        Instant now=Instant.now();
+        Instant expiresAt=now.plus(tokenTtl);
+        tokens.insert(new TokenRecord(tokenService.sha256Hex(plainToken),account.id(),expiresAt,false,now,
+                java.util.UUID.randomUUID().toString(),device,method));
+        return new LoginResponse(plainToken,expiresAt,UserView.of(account));
+    }
+
+    @Transactional
+    public void change(LoginRequest current,String replacement) {
+        var account=authenticate(current,true);
+        if(current.password().equals(replacement))
+            throw new ApiException(HttpStatus.BAD_REQUEST,"password_reused","新密码应与当前密码不同");
+        replace(account.id(),replacement,"password-change");
+    }
+
+    public record Activation(String code,Instant expiresAt) {}
+
+    @Transactional
+    public Activation offer(UserAccount caller,Long target) {
+        if(caller.role()!=PlatformRole.SUPERADMIN || users.lockById(caller.id())
+                .filter(user -> !user.disabled() && user.role()==PlatformRole.SUPERADMIN).isEmpty())
+            throw new ApiException(HttpStatus.FORBIDDEN,"superadmin_required","仅平台管理员可签发激活码");
+        users.lockById(target).filter(user -> !user.disabled()).orElseThrow(() ->
+                new ApiException(HttpStatus.NOT_FOUND,"user_not_found","目标账号不存在或已停用"));
+        events.publishEvent(new com.autumnharvestc.server.admin.SensitiveOperation(caller.id(),target,"activation",0L,"",0L));
+        String code=tokenService.issue();
+        Instant expiresAt=Instant.now().plusSeconds(1800);
+        users.offerActivation(target,tokenService.sha256Hex(code),expiresAt);
+        events.publishEvent(new IdentityAudit(caller.id(),target,"activation-issued","password","success"));
+        return new Activation(code,expiresAt);
+    }
+
+    @Transactional
+    public void activate(String code,String replacement) {
+        Long userId=users.lockActivation(tokenService.sha256Hex(code)).orElseThrow(() ->
+                new ApiException(HttpStatus.BAD_REQUEST,"invalid_activation","激活码无效或已过期"));
+        replace(userId,replacement,"activation-used");
+    }
+
+    private void replace(Long userId,String replacement,String action) {
+        PasswordPolicy.requireValid(replacement,"newPassword");
+        users.updatePassword(userId,passwordEncoder.encode(replacement));
+        tokens.revokeAllByUser(userId);
+        events.publishEvent(new IdentityAudit(userId,userId,action,"password","success"));
     }
 
     /** 登出：按库存哈希幂等吊销。token 已失效时过滤器先行 401，正常到不了重复吊销。 */

@@ -19,7 +19,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.Instant;
-import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -70,27 +69,30 @@ class AdminBootstrapTest {
         }
     }
 
-    /** 场景 2：未配置 → admin + 随机口令，口令以 WARN 仅此一次打印且可登录。 */
+    /** 场景 2：未配密码，仅凭部署人持有的到期激活码设置密码。 */
     @SpringBootTest
     @AutoConfigureMockMvc
     @TestPropertySource(properties = {
-            "spring.datasource.url=jdbc:h2:mem:apicc-admin-random-test;DB_CLOSE_DELAY=-1"
+            "spring.datasource.url=jdbc:h2:mem:apicc-admin-random-test;DB_CLOSE_DELAY=-1",
+            "apicc.server.admin-activation-code=synthetic-test-deployment-activation-code"
     })
     @ExtendWith(OutputCaptureExtension.class)
     static class RandomPasswordTest {
 
-        private static final Pattern INITIAL_PASSWORD =
-                Pattern.compile("初始密码：([A-Za-z0-9_-]{22})");
 
         @Autowired
         private MockMvc mockMvc;
 
         @Test
-        void bootstrapsAdminWithLoggedRandomPasswordAndLoginSucceeds(CapturedOutput output)
+        void bootstrapActivationNeverLogsOrReusesSecrets(CapturedOutput output)
                 throws Exception {
-            var matcher = INITIAL_PASSWORD.matcher(output.getAll());
-            assertThat(matcher.find()).as("日志应包含随机初始密码").isTrue();
-            String password = matcher.group(1);
+            assertThat(output.getAll()).doesNotContain("初始密码：","synthetic-test-deployment-activation-code");
+            String password = "new-synthetic-password";
+            String body="{\"code\":\"synthetic-test-deployment-activation-code\",\"newPassword\":\""+password+"\"}";
+            mockMvc.perform(post("/api/v1/auth/activate").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isNoContent());
+            mockMvc.perform(post("/api/v1/auth/activate").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
             mockMvc.perform(post("/api/v1/auth/login")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"username\":\"admin\",\"password\":\"" + password + "\"}"))
@@ -124,6 +126,7 @@ class AdminBootstrapTest {
     @Test
     void skipsInsertWhenUsersExistAndBuildsExpectedPayloads() {
         UserRepo repo = mock(UserRepo.class);
+        when(repo.insert(org.mockito.ArgumentMatchers.any())).thenAnswer(i -> i.getArgument(0,UserAccount.class).withId(1L));
         var encoder = new BCryptPasswordEncoder();
 
         // 有启用超管：no-op（判据已从「表空」扩为「无启用超管」，重引导回归另测）
@@ -158,6 +161,7 @@ class AdminBootstrapTest {
     @Test
     void rebootstrapsWhenNoActiveSuperadminAndAvoidsNameClash() {
         UserRepo repo = mock(UserRepo.class);
+        when(repo.insert(org.mockito.ArgumentMatchers.any())).thenAnswer(i -> i.getArgument(0,UserAccount.class).withId(1L));
         var encoder = new BCryptPasswordEncoder();
         when(repo.existsSuperadmin()).thenReturn(false);
         when(repo.count()).thenReturn(3L);

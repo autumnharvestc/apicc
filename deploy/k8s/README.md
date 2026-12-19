@@ -5,8 +5,9 @@
 Desktop k8s）需将其导入节点镜像（如 `k3s image import` / `minikube image load`）。
 
 ```bash
-# 1. 改管理员口令（secret.yaml 的 stringData），或 kubectl create secret 替代
+# 1. 在部署环境中向 secret.yaml 的 APICC_SERVER_ADMIN_ACTIVATION_CODE 注入全新的一次性随机激活码
 kubectl apply -f deploy/k8s/configmap.yaml
+# 若改用 kubectl create secret 导入同名 Secret，跳过下一行
 kubectl apply -f deploy/k8s/secret.yaml
 kubectl apply -f deploy/k8s/pvc.yaml
 kubectl apply -f deploy/k8s/deployment.yaml

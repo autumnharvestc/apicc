@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import SessionNotice from '../components/SessionNotice.vue';
+import PasswordForm from "../components/PasswordForm.vue";
+import { identityRedirect } from "../api/identity.js";
 import { validNewPassword } from '../api/password.js';
 /**
  * 登录/注册视图（front-rebuild 重做表现层）：品牌头 + 登录/注册 a-tabs。
@@ -27,10 +29,18 @@ const router = useRouter();
 const mode = ref<"login" | "register">("login");
 // 注册开关（服务端 auth/config）：关闭时隐藏注册页签（独立部署/非注册模式不显示不可用的功能）
 const allowRegistration = ref(false);
+const enterprise=ref(false);
+const enforced=ref(false);
+const redirecting=ref(false);
+const editPassword=ref<"activate"|"change"|null>(null);
+const changed=ref(false);
 void fetchAllowRegistration();
 async function fetchAllowRegistration() {
   try {
-    allowRegistration.value = (await props.client.authConfig()).allowRegistration;
+    const config=await props.client.authConfig();
+    allowRegistration.value=config.allowRegistration;
+    enterprise.value=!!config.oidcEnabled;
+    enforced.value=!!config.oidcRequired;
   } catch {
     allowRegistration.value = false; // 探测失败按关闭处理：不显示可能不可用的注册入口
   }
@@ -40,6 +50,23 @@ const password = ref("");
 const displayName = ref("");
 const formError = ref("");
 const registerOk = ref(false);
+if(route.query.identity==="denied" || route.query.identity==="conflict"){
+  sessionStorage.removeItem("apicc.oidc.pending");
+  formError.value=t(route.query.identity==="conflict"?"identity.conflict":"identity.denied");
+}
+async function federate() {
+  if(redirecting.value)return;
+  redirecting.value=true;
+  password.value="";
+  try { window.location.assign(await identityRedirect(props.client,"start")); }
+  catch { redirecting.value=false; formError.value=t("identity.denied"); }
+}
+function finishPassword() {
+  password.value="";
+  props.session.error=null;
+  editPassword.value=null;
+  changed.value=true;
+}
 
 /** 注册用户名规则（契约 §3.1：3-32 字符 [a-zA-Z0-9_-]）。 */
 const USERNAME_PATTERN = /^[a-zA-Z0-9_-]{3,32}$/;
@@ -52,6 +79,7 @@ function redirectTarget(): string {
 }
 
 async function onLogin() {
+  changed.value=false;
   formError.value = "";
   registerOk.value = false;
   if (!username.value.trim()) {
@@ -63,6 +91,12 @@ async function onLogin() {
     return;
   }
   await props.session.login({ username: username.value.trim(), password: password.value });
+  if(props.session.errorCode==="password_change_required") {
+    props.session.error=null;
+    editPassword.value="change";
+    return;
+  }
+  if(props.session.errorCode==="auth_rate_limited") props.session.error=t("identity.throttled");
   if (props.session.isAuthenticated) {
     password.value = ""; // 登录成功清密码输入，不在表单残留凭据（desktop 同）
     await router.push(redirectTarget());
@@ -107,10 +141,14 @@ async function onRegister() {
       </template>
       <SessionNotice :session="session" />
       <p class="login-sub">{{ t("login.subtitle") }}</p>
-      <a-tabs v-model:active-key="mode">
+      <PasswordForm v-if="editPassword" :client="client" :activation="editPassword==='activate'" :username="username"
+        :old-password="editPassword==='activate'?'':password" @changed="finishPassword" @cancel="editPassword=null;password=''" />
+      <a-tabs v-else v-model:active-key="mode">
         <a-tab-pane key="login">
           <template #tab><span data-testid="login-tab">{{ t("login.tabLogin") }}</span></template>
           <div class="auth-form" data-testid="login-form">
+            <a-button v-if="enterprise" block :loading="redirecting" data-testid="identity-login" @click="federate">{{t("identity.login")}}</a-button>
+            <p v-if="enforced">{{t("identity.emergency")}}</p>
             <label class="auth-field">
               <span class="auth-label">{{ t("login.username") }}</span>
               <a-input
@@ -131,6 +169,7 @@ async function onRegister() {
             <a-button type="primary" block :loading="session.submitting" data-testid="login-submit" @click="onLogin">
               {{ t("login.submitLogin") }}
             </a-button>
+            <a-button type="link" data-testid="identity-activate" @click="editPassword='activate';formError='';changed=false;password=''">{{t("identity.recovery")}}</a-button>
           </div>
         </a-tab-pane>
         <a-tab-pane v-if="allowRegistration" key="register">
@@ -159,6 +198,7 @@ async function onRegister() {
           </div>
         </a-tab-pane>
       </a-tabs>
+      <div v-if="changed" class="notice" data-testid="password-result" role="status">{{t("identity.updated")}}</div>
       <div v-if="registerOk" class="notice" data-testid="register-ok">{{ t("login.registerOk") }}</div>
       <!-- 本地校验错误（表单直呈，不经 error 通道）与 api 失败（store.error）分开呈现（desktop 同） -->
       <div v-if="formError" class="form-error" data-testid="login-form-error">{{ formError }}</div>

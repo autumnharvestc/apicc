@@ -616,7 +616,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       },
 
       /** 登录（目标 = 激活档案）：成功 → 登录态上屏；失败 → error 且不清旧态。 */
-      async login(username: string, password: string): Promise<void> {
+      async login(username: string, password: string, enterprise=false): Promise<void> {
         const baseUrl = this.activeBaseUrl;
         if (!baseUrl || !this.hasActiveProfile || this.submitting) return;
         const generation = ++authenticationGeneration;
@@ -624,7 +624,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         this.restoring = false;
         this.error = null;
         try {
-          const out = await api.onlineLogin({ baseUrl, username, password });
+          const out = await api.onlineLogin(enterprise?{baseUrl,method:"oidc"}:{ baseUrl, username, password });
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
           this.user = out.user;
           this.expiresAt = out.expiresAt;

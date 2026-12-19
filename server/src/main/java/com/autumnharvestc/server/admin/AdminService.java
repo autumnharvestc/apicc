@@ -26,6 +26,8 @@ import java.util.List;
 /** 账号生命周期用例（规格§2）：超管守卫 + 创建/重置密码/停用启用/入区定角色。 */
 @Service
 public class AdminService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher events;
 
     /** bcrypt 强度与 AuthService/注册同一约定（≥10）。 */
     private static final int BCRYPT_STRENGTH = 10;
@@ -89,8 +91,11 @@ public class AdminService {
         String encoded = encoder.encode(newPassword);
         long targetId = EntityIds.parse(userId);
         users.lockById(targetId).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "user_not_found", "未找到账号"));
+        events.publishEvent(new SensitiveOperation(caller.id(),targetId,"password-reset",0L,"",0L));
         users.updatePassword(targetId, encoded);
+        users.requireChange(targetId);
         tokens.revokeAllByUser(targetId); // 重置即踢下线
+        events.publishEvent(new com.autumnharvestc.server.auth.IdentityAudit(caller.id(),targetId,"password-reset","password","success"));
     }
 
     public void setDisabled(UserAccount caller, String userId, boolean disabled,com.fasterxml.jackson.databind.JsonNode body) {

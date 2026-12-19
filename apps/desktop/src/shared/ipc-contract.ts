@@ -2,6 +2,7 @@ import { DirectoryChangeSchema } from "./directoryChange.js";
 import { ContainerSettingsSaveSchema } from "./containerSettings.js";
 import { PrivateInputSchema } from "./privateVariables.js";
 import { SynchronizationInputSchema } from './synchronization.js';
+import { OnlineIdentitySchema } from "./online/identity.js";
 import { z } from "zod";
 import { OnlineExecutionInputSchema } from "./online/execution.js";
 import { CollaborationInputSchema } from './online/collaboration.js';
@@ -374,7 +375,9 @@ export const IpcArgsSchemas = {
   [IpcChannel.NetworkProfilesSave]: z.tuple([NetworkProfilesSaveInputSchema]),
   [IpcChannel.NetworkSecretImport]: z.tuple([NetworkSecretImportInputSchema]),
   [IpcChannel.OnlineRegister]: z.tuple([OnlineRegisterInputSchema.strict().extend({ baseUrl: OnlineBaseUrlSchema }).strict()]),
-  [IpcChannel.OnlineLogin]: z.tuple([z.object({ baseUrl: OnlineBaseUrlSchema, username: z.string(), password: z.string() }).strict()]),
+  [IpcChannel.OnlineLogin]: z.tuple([z.union([z.object({ baseUrl: OnlineBaseUrlSchema, username: z.string(), password: z.string() }).strict(),
+    z.object({baseUrl:OnlineBaseUrlSchema,method:z.literal("oidc")}).strict()])]),
+  [IpcChannel.OnlineIdentity]: z.tuple([OnlineIdentitySchema]),
   [IpcChannel.OnlineAuthConfig]: z.tuple([OnlineBaseUrlSchema]),
   [IpcChannel.OnlineLogout]: z.tuple([]),
   [IpcChannel.OnlineResume]: z.tuple([z.object({ baseUrl: OnlineBaseUrlSchema }).strict()]),
@@ -547,6 +550,7 @@ const resultMethodByChannel = {
   [IpcChannel.NetworkSecretImport]: "networkSecretImport",
   [IpcChannel.OnlineRegister]: "onlineRegister",
   [IpcChannel.OnlineLogin]: "onlineLogin",
+  [IpcChannel.OnlineIdentity]: "onlineIdentity",
   [IpcChannel.OnlineAuthConfig]: "authConfig",
   [IpcChannel.OnlineLogout]: "onlineLogout",
   [IpcChannel.OnlineResume]: "onlineResume",

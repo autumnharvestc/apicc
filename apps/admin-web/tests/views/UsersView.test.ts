@@ -153,7 +153,9 @@ describe("UsersView 清单与行内动作（任务 5）", () => {
     expect(rows[0]!.text()).toContain("正常");
     expect(rows[1]!.text()).toContain("admin");
     expect(rows[1]!.text()).toContain("SUPERADMIN");
-    expect(rows[1]!.text()).toContain("2026-08-01T00:00:00Z");
+    expect(rows[1]!.get("time").attributes("title")).toBe("2026-08-01T00:00:00Z");
+    expect(rows[1]!.get("time").text()).toMatch(/2026.*(GMT|UTC)/);
+    expect(rows[1]!.get("time").text()).toContain(".000");
   });
 
   it("创建账号：空表单本地校验零请求；合法载荷逐字 POST /admin/users + 清单刷新 + 关闭", async () => {
@@ -334,4 +336,18 @@ it.each(['zh-CN','en'])('P4a platform role labels change language without accoun
  expect(wrapper.get('[data-testid=users-table]').text()).toContain(locale==='zh-CN'?'平台管理员 (SUPERADMIN)':'Platform administrator (SUPERADMIN)');
  expect(wrapper.get('[data-testid=users-table]').text()).toContain(locale==='zh-CN'?'普通用户 (USER)':'User (USER)');
  expect(calls.filter(c=>c.method!=='GET')).toHaveLength(0);
+});
+
+it("explains why the current account cannot be disabled and issues a single activation code after confirmation",async()=>{
+  const handler=usersHandler();
+  const {wrapper,calls}=await mountUsers(req=>req.url.endsWith("/u1/activation")?json(200,{code:"synthetic-single-use",expiresAt:"2026-12-20T00:00:00Z"}):handler(req));
+  expect(wrapper.get("[data-testid=user-disable-ad]").attributes("disabled")).toBeDefined();
+  expect(wrapper.get("[data-testid=user-disable-ad]").attributes("title")).toMatch(/自己|own/i);
+  await wrapper.get("[data-testid=user-activate-u1]").trigger("click");
+  await flushPromises();
+  expect(calls.filter(req=>req.url.endsWith("/activation"))).toHaveLength(0);
+  await expectBody("activation-code-confirm").trigger("click");
+  await flushPromises();
+  expect(calls.filter(req=>req.url.endsWith("/activation"))).toHaveLength(1);
+  expect(expectBody("activation-result").text()).toContain("synthetic-single-use");
 });

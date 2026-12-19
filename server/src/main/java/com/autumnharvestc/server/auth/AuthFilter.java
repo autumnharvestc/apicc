@@ -37,14 +37,20 @@ public class AuthFilter extends OncePerRequestFilter {
     public static final String ATTR_TOKEN_HASH = "apicc.tokenHash";
 
     private static final Set<String> PUBLIC_PATHS =
-            Set.of("/api/v1/ping", "/api/v1/auth/config", "/api/v1/auth/register", "/api/v1/auth/login");
+            Set.of("/api/v1/ping", "/api/v1/auth/config", "/api/v1/auth/register", "/api/v1/auth/login",
+                    "/api/v1/auth/password", "/api/v1/auth/activate", "/api/v1/auth/web/login",
+                    "/api/v1/auth/oidc/start","/api/v1/auth/oidc/config","/api/v1/auth/oidc/callback",
+                    "/api/v1/auth/oidc/desktop","/api/v1/auth/oidc/exchange");
 
     private final TokenRepo tokens;
     private final UserRepo users;
     private final TokenService tokenService;
     private final ObjectMapper objectMapper;
+    private final WebSessions web;
+    public static final String ATTR_DEVICE="apicc.device";
 
-    public AuthFilter(TokenRepo tokens, UserRepo users, TokenService tokenService, ObjectMapper objectMapper) {
+    public AuthFilter(TokenRepo tokens, UserRepo users, TokenService tokenService, ObjectMapper objectMapper,WebSessions web) {
+        this.web=web;
         this.tokens = tokens;
         this.users = users;
         this.tokenService = tokenService;
@@ -61,7 +67,13 @@ public class AuthFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String plainToken = extractBearerToken(request);
+        response.setHeader("Cache-Control","no-store");
+        boolean browser=request.getHeader("Authorization")==null;
+        String plainToken=browser ? web.cookie(request) : extractBearerToken(request);
+        if(browser && plainToken!=null && !web.allowed(request)) {
+            writeJson(response,403,"browser_request_denied","请从同源 HTTPS 管理页面重试");
+            return;
+        }
         if (plainToken != null) {
             String tokenHash = tokenService.sha256Hex(plainToken);
             Optional<TokenRecord> token;
@@ -70,14 +82,32 @@ public class AuthFilter extends OncePerRequestFilter {
             // 过滤器先于 DispatcherServlet，@RestControllerAdvice 不覆盖过滤器，放任上抛会成为容器错误页。
             // 只包 DB 查找段：chain 内控制器异常必须继续上抛给全局映射。
             try {
-                token = tokens.findActiveByHash(tokenHash);
+                token = browser ? tokens.findBrowser(tokenHash) : tokens.findActiveByHash(tokenHash);
+                if(token.isPresent() && browser) {
+                    boolean resume="/api/v1/auth/web/session".equals(request.getRequestURI());
+                    if(!resume && !token.get().sessionId().equals(request.getHeader("X-APICC-Session"))) {
+                        writeUnauthorized(response);
+                        return;
+                    }
+                    if(!Set.of("GET","HEAD").contains(request.getMethod())
+                            && !web.csrf(plainToken).equals(request.getHeader("X-APICC-CSRF"))) {
+                        writeJson(response,403,"csrf_failed","安全校验失效，请刷新后重试");
+                        return;
+                    }
+                }
+                if(token.isPresent() && !browser && "/api/v1/auth/web/session".equals(request.getRequestURI())) {
+                    writeUnauthorized(response);
+                    return;
+                }
                 user = token.isPresent() ? users.findById(token.get().userId()) : Optional.empty();
+                if(token.isPresent() && user.isPresent() && !user.get().disabled()) tokens.touch(tokenHash);
             } catch (RuntimeException ex) {
                 writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "internal_error", "服务端内部错误");
                 return;
             }
             if (token.isPresent() && user.isPresent() && !user.get().disabled()) {
                 request.setAttribute(ATTR_USER, user.get());
+                request.setAttribute(ATTR_DEVICE,token.get());
                 request.setAttribute(ATTR_TOKEN_HASH, tokenHash);
                 chain.doFilter(request, response);
                 return;
@@ -101,7 +131,7 @@ public class AuthFilter extends OncePerRequestFilter {
      * 响应体仍为契约约定的 {code,message}，code=unauthorized。
      */
     private void writeUnauthorized(HttpServletResponse response) throws IOException {
-        writeJson(response, HttpServletResponse.SC_UNAUTHORIZED, "unauthorized", "缺少或无效的 Bearer token");
+        writeJson(response, HttpServletResponse.SC_UNAUTHORIZED, "unauthorized", "请重新登录");
     }
 
     /** 过滤器面统一响应形状：{code,message}（401 认证失败 / 500 元数据库故障——裁定 C①）。 */

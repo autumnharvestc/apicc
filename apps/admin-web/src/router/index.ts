@@ -20,6 +20,7 @@ import WorkspacesView from "../views/WorkspacesView.vue";
 import MembersView from "../views/MembersView.vue";
 import ProjectAclView from "../views/ProjectAclView.vue";
 import UsersView from "../views/UsersView.vue";
+import SecurityView from "../views/SecurityView.vue";
 import OrgView from "../views/OrgView.vue";
 import AgentsView from "../views/AgentsView.vue";
 import { createAgentsStore, type AgentsStore } from "../stores/agents.js";
@@ -89,7 +90,8 @@ export function createAppRoutes(deps: AppRouterDeps): RouteRecordRaw[] {
         {path:'workspaces/:id/notification-channels',name:'workspace-notification-channels',component:NotificationChannelsView,props:route=>({scheduling,workspaceId:String(route.params.id)})},
         {path:'scheduler-control',name:'scheduler-control',component:SchedulePolicyView,props:{scheduling,platform:true},meta:{requiresSuperadmin:true}},
         // 用户管理（任务 5，超管专属）：注入 users 实例；守卫按 session.role 校验
-        { path: "users", name: "users", component: UsersView, props: { users: deps.users }, meta: { requiresSuperadmin: true } },
+        { path: "users", name: "users", component: UsersView, props: { users: deps.users, session: deps.session, client: deps.client }, meta: { requiresSuperadmin: true } },
+        { path: "security", name: "security", component: SecurityView, props: { session: deps.session, client: deps.client } },
       ],
     },
   ];
@@ -104,6 +106,9 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     // 先等首航验活收口（任务 5 审查重要 1）：role 由 /me 写入，未落地前评估 requiresSuperadmin
     // 会以默认 USER 误判。initialize 自吞错误恒 resolve（失败已清档/跳转），此处无需 try。
     await deps.sessionReady;
+    if (to.name === "login" && to.query.identity === "success" && deps.session.isAuthenticated) {
+      return { name: "workspaces", replace: true };
+    }
     if (to.meta.requiresAuth === true && !deps.session.token) {
       return { name: "login", query: { redirect: to.fullPath } };
     }

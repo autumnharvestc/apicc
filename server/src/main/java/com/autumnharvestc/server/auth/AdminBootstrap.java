@@ -22,9 +22,7 @@ import java.util.Base64;
  * 注册默认关闭（D5）后全新部署必须保证可登录——启动时 users 表为空则创建管理员账号。
  * 幂等：非空表一律 no-op（重启不改名、不覆盖、不重打印）。
  * 凭据来源：环境变量优先（APICC_SERVER_ADMIN_USERNAME / APICC_SERVER_ADMIN_PASSWORD，
- * 宽松绑定 apicc.server.admin-username / apicc.server.admin-password；用户名给了而口令空
- * 同样走随机口令）；完全未配置时用户名 admin + 随机口令（SecureRandom 16 字节 base64url），
- * 口令以 WARN 仅此一次打印日志，提示立即登录修改。
+ * 未配置口令时仅生成不可取回的随机占位凭据。部署方使用独立、到期且一次性的激活码设置密码。
  * 「管理员」语义 = 第一个账号：平台角色即 SUPERADMIN（users.role，规格 2026-09-08 §2「启动引导
  * 创建的首个账号自动 SUPERADMIN」）；建工作区成 OWNER（schema.sql 工作区级角色体系）语义不变。
  */
@@ -40,6 +38,8 @@ public class AdminBootstrap implements ApplicationRunner {
     private final UserRepo users;
     private final String configuredUsername;
     private final String configuredPassword;
+    @Value("${apicc.server.admin-activation-code:}")
+    private String activationCode = "";
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(BCRYPT_STRENGTH);
 
     public AdminBootstrap(UserRepo users,
@@ -51,8 +51,16 @@ public class AdminBootstrap implements ApplicationRunner {
     }
 
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public void run(ApplicationArguments args) {
+        if(!activationCode.isBlank() && !activationCode.matches("[A-Za-z0-9_-]{32,128}")) {
+            throw new IllegalStateException("管理员激活码需使用 32 至 128 位 base64url 安全随机字符");
+        }
+        if(!activationCode.isBlank() && !configuredPassword.isBlank()) {
+            throw new IllegalStateException("管理员激活码与初始密码不能同时配置");
+        }
         if (users.existsSuperadmin()) {
+            provision();
             return;
         }
         // 判据从「表空」扩为「无启用超管」（用户实测回归：计划 A 前的存量库 admin role=USER，
@@ -70,7 +78,7 @@ public class AdminBootstrap implements ApplicationRunner {
         boolean fromEnv = !configuredPassword.isBlank();
         String password = fromEnv ? configuredPassword : randomPassword();
         // id 待生成（null = insert 由 IDENTITY 自增/策略生成，规格 2026-09-09 BIGINT 化）；返回值无需回用
-        users.insert(new UserAccount(
+        UserAccount saved=users.insert(new UserAccount(
                 null, username,
                 passwordEncoder.encode(password), username,
                 PlatformRole.SUPERADMIN, false, Instant.now()));
@@ -78,9 +86,14 @@ public class AdminBootstrap implements ApplicationRunner {
             log.info("{}：已创建管理员账号 {}（凭据来自环境变量），请妥善保管",
                     rebootstrap ? "检测到无启用超管，重新引导" : "首次启动", username);
         } else {
-            log.warn("{}：已创建管理员账号 {}，初始密码：{}（仅此一次打印，请立即登录并修改密码）",
-                    rebootstrap ? "检测到无启用超管，重新引导" : "首次启动", username, password);
+            users.markPendingBootstrap(saved.id());
+            provision();
+            log.warn("管理员 {} 待激活，请由部署人员通过 APICC_SERVER_ADMIN_ACTIVATION_CODE 配置一次性激活码", username);
         }
+    }
+
+    private void provision() {
+        if (!activationCode.isBlank()) users.provisionBootstrap(new TokenService().sha256Hex(activationCode));
     }
 
     /** 随机口令：16 字节 → base64url 22 字符，无歧义且满足登录口令长度约束。 */

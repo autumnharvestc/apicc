@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
@@ -19,6 +20,21 @@ import java.util.Optional;
 public class TokenRepo {
 
     private final JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Value("${apicc.server.idle-timeout-minutes:60}")
+    private int idleMinutes = 60;
+    @org.springframework.beans.factory.annotation.Value("${apicc.identity.require-oidc:false}")
+    private boolean requireOidc;
+    @org.springframework.beans.factory.annotation.Value("${apicc.identity.emergency-admin:}")
+    private String emergencyAdmin = "";
+
+    // Re-evaluate persisted devices on every lookup, including browser resume and device lists.
+    // A pre-upgrade password session must never become an audited emergency session implicitly.
+    private static final String METHOD_ALLOWED = """
+            AND (auth_method='oidc' OR (auth_method='password' AND ?=FALSE)
+                OR (auth_method='emergency' AND ?=TRUE AND EXISTS (
+                    SELECT 1 FROM users u WHERE u.id=tokens.user_id AND u.username=?
+                      AND u.role='SUPERADMIN' AND u.disabled=FALSE)))
+            """;
 
     public TokenRepo(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -29,23 +45,63 @@ public class TokenRepo {
     /** 登录签发落库（仅存 SHA-256 哈希）。token_hash 为主键，重复签发同哈希即约束冲突。 */
     public void insert(TokenRecord token) {
         jdbc.update("""
-                INSERT INTO tokens (token_hash, user_id, expires_at, revoked, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO tokens (token_hash, user_id, expires_at, revoked, created_at, session_id, device_type, auth_method)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 token.tokenHash(), token.userId(),
                 OffsetDateTime.ofInstant(token.expiresAt(), ZoneOffset.UTC),
                 token.revoked(),
-                OffsetDateTime.ofInstant(token.createdAt(), ZoneOffset.UTC));
+                OffsetDateTime.ofInstant(token.createdAt(), ZoneOffset.UTC),token.sessionId(),token.device(),token.method());
     }
 
     /** 认证过滤器用：按哈希取活动令牌——已吊销或已过期的令牌不返回（等效不存在 → 401）。 */
     public Optional<TokenRecord> findActiveByHash(String tokenHash) {
+        return active(tokenHash,"desktop");
+    }
+
+    public Optional<TokenRecord> findBrowser(String tokenHash) {
+        return active(tokenHash,"web");
+    }
+
+    private Optional<TokenRecord> active(String tokenHash,String device) {
+        var now=OffsetDateTime.now(ZoneOffset.UTC);
         List<TokenRecord> rows = jdbc.query("""
-                SELECT token_hash, user_id, expires_at, revoked, created_at
+                SELECT token_hash, user_id, expires_at, revoked, created_at, session_id, device_type, auth_method
                 FROM tokens
-                WHERE token_hash = ? AND revoked = FALSE AND expires_at > ?
-                """, MAPPER, tokenHash, OffsetDateTime.now(ZoneOffset.UTC));
-        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+                WHERE token_hash = ? AND device_type = ? AND revoked = FALSE AND expires_at > ?
+                  AND COALESCE(last_used_at, created_at) > ?
+                """ + METHOD_ALLOWED, MAPPER, tokenHash, device, now, now.minusMinutes(idleMinutes),
+                requireOidc,requireOidc,emergencyAdmin);
+        return rows.stream().findFirst();
+    }
+
+    /** Only validated requests advance activity. Never renew absolute expiry. */
+    public void touch(String tokenHash) {
+        var now=OffsetDateTime.now(ZoneOffset.UTC);
+        jdbc.update("""
+            UPDATE tokens SET last_used_at=? WHERE token_hash=? AND NOT revoked AND expires_at>?
+              AND COALESCE(last_used_at,created_at)>? AND COALESCE(last_used_at,created_at)<?
+            """, now,tokenHash,now,now.minusMinutes(idleMinutes),now.minusSeconds(10));
+    }
+
+    public record Device(String sessionId, String device, String method, Instant createdAt, Instant lastUsedAt,
+                         Instant expiresAt, boolean current, boolean active) {}
+
+    public List<Device> devices(long userId,String currentHash) {
+        var now=OffsetDateTime.now(ZoneOffset.UTC);
+        return jdbc.query("""
+            SELECT session_id, device_type, auth_method, created_at, COALESCE(last_used_at,created_at),
+                   expires_at, token_hash=?, NOT revoked AND expires_at>? AND COALESCE(last_used_at,created_at)>?
+            """ + METHOD_ALLOWED + """
+            FROM tokens WHERE user_id=? ORDER BY created_at DESC LIMIT 100
+            """, (rs,i) -> new Device(rs.getString(1),rs.getString(2),rs.getString(3),
+                rs.getObject(4,OffsetDateTime.class).toInstant(),rs.getObject(5,OffsetDateTime.class).toInstant(),
+                rs.getObject(6,OffsetDateTime.class).toInstant(),rs.getBoolean(7),rs.getBoolean(8)),
+                currentHash,now,now.minusMinutes(idleMinutes),requireOidc,requireOidc,emergencyAdmin,userId);
+    }
+
+    public boolean revokeDevice(long userId,String sessionId) {
+        return jdbc.update("UPDATE tokens SET revoked=TRUE WHERE user_id=? AND session_id=? AND NOT revoked",userId,sessionId)==1;
     }
 
     /** 登出吊销：幂等（无行受影响不报错）。 */
@@ -64,6 +120,7 @@ public class TokenRepo {
                 rs.getLong("user_id"),
                 rs.getObject("expires_at", OffsetDateTime.class).toInstant(),
                 rs.getBoolean("revoked"),
-                rs.getObject("created_at", OffsetDateTime.class).toInstant());
+                rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                rs.getString("session_id"),rs.getString("device_type"),rs.getString("auth_method"));
     }
 }

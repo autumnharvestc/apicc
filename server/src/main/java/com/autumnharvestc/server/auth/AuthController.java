@@ -1,7 +1,18 @@
 package com.autumnharvestc.server.auth;
 
 import com.autumnharvestc.server.store.UserAccount;
+import com.autumnharvestc.server.core.ApiException;
+import com.autumnharvestc.server.core.EntityIds;
+import com.autumnharvestc.server.store.TokenRecord;
+import com.autumnharvestc.server.store.TokenRepo;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,6 +33,12 @@ public class AuthController {
 
     private final AuthService auth;
 
+    @Autowired private WebSessions web;
+    @Autowired private EnterpriseIdentity identity;
+    @Autowired private AuthAttempts attempts;
+    @Autowired private TokenRepo tokens;
+    @Autowired private ApplicationEventPublisher events;
+
     public AuthController(AuthService auth) {
         this.auth = auth;
     }
@@ -29,7 +46,8 @@ public class AuthController {
     /** 认证面公开配置（无认证）：登录页按 registrationOpen 决定是否显示注册入口。 */
     @GetMapping("/api/v1/auth/config")
     public Map<String, Boolean> config() {
-        return Map.of("allowRegistration", auth.registrationOpen());
+        return Map.of("allowRegistration", auth.registrationOpen(),"oidcEnabled",identity.issuer()!=null,
+                "oidcRequired",identity.requireOidc(),"oidcLogout",identity.logoutUrl()!=null);
     }
 
     /** 201 {id, username, displayName}；409 username_taken；403 registration_disabled；400 校验。 */
@@ -40,14 +58,85 @@ public class AuthController {
 
     /** 200 {token, expiresAt, user}；401 invalid_credentials。 */
     @PostMapping("/api/v1/auth/login")
-    public LoginResponse login(@Valid @RequestBody LoginRequest request) {
-        return auth.login(request);
+    public LoginResponse login(@Valid @RequestBody LoginRequest request,HttpServletRequest req,HttpServletResponse response) {
+        response.setHeader("Cache-Control","no-store");
+        if(req.getHeader("X-APICC-Web")!=null || req.getHeader("Sec-Fetch-Site")!=null)
+            throw new ApiException(HttpStatus.FORBIDDEN,"web_login_required","浏览器请通过管理台登录");
+        return login(request,req,"desktop");
     }
 
-    /** 204 吊销当前 token；401（无有效 token 时过滤器先行拦截）。 */
+    private LoginResponse login(LoginRequest input,HttpServletRequest req,String device) {
+        try {
+            return attempts.attempt(req.getRemoteAddr(),input.username(),()->auth.login(input,device));
+        } catch(ApiException ex) {
+            events.publishEvent(new IdentityAudit(null,null,"login","password",ex.getCode()));
+            throw ex;
+        }
+    }
+
+    @PostMapping("/api/v1/auth/web/login")
+    public WebSessions.Session browser(@Valid @RequestBody LoginRequest request,HttpServletRequest req,HttpServletResponse resp) {
+        web.require(req);
+        resp.setHeader("Cache-Control","no-store");
+        return web.begin(login(request,req,"web"),req,resp);
+    }
+
+    @GetMapping("/api/v1/auth/web/session")
+    public WebSessions.Session current(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device,
+                                       @RequestAttribute(AuthFilter.ATTR_USER) UserAccount user,HttpServletRequest req) {
+        return web.view(device,web.cookie(req),UserView.of(user));
+    }
+
+    public record Change(@NotBlank String username,@NotBlank String password,@NotBlank String newPassword) {}
+    public record Activate(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{32,128}") String code,@NotBlank String newPassword) {}
+
+    @PostMapping("/api/v1/auth/password")
+    public ResponseEntity<Void> change(@Valid @RequestBody Change input,HttpServletRequest req) {
+        return attempts.attempt(req.getRemoteAddr(),input.username(),()-> {
+            auth.change(new LoginRequest(input.username(),input.password()),input.newPassword());
+            return ResponseEntity.noContent().build();
+        });
+    }
+
+    @PostMapping("/api/v1/admin/users/{id}/activation")
+    public AuthService.Activation offer(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,@PathVariable String id) {
+        return auth.offer(caller,EntityIds.parse(id));
+    }
+
+    @PostMapping("/api/v1/auth/activate")
+    public ResponseEntity<Void> activate(@Valid @RequestBody Activate input,HttpServletRequest req) {
+        return attempts.attempt(req.getRemoteAddr(),"activation:"+req.getRemoteAddr(),()-> {
+            auth.activate(input.code(),input.newPassword());
+            return ResponseEntity.noContent().build();
+        });
+    }
+
+    @GetMapping("/api/v1/auth/sessions")
+    public java.util.List<TokenRepo.Device> sessions(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device) {
+        return tokens.devices(device.userId(),device.tokenHash());
+    }
+
+    @PostMapping("/api/v1/auth/sessions/{id}/revoke")
+    public ResponseEntity<Void> revoke(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device,@PathVariable String id) {
+        if(!tokens.revokeDevice(device.userId(),id))
+            throw new ApiException(HttpStatus.NOT_FOUND,"session_not_found","该会话不可用");
+        return audited(device,"session-revoke");
+    }
+
+    @PostMapping("/api/v1/auth/logout-all")
+    public ResponseEntity<Void> logoutAll(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device) {
+        tokens.revokeAllByUser(device.userId());
+        return audited(device,"logout-all");
+    }
+
     @PostMapping("/api/v1/auth/logout")
-    public ResponseEntity<Void> logout(@RequestAttribute(AuthFilter.ATTR_TOKEN_HASH) String tokenHash) {
-        auth.logout(tokenHash);
+    public ResponseEntity<Void> logout(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device) {
+        auth.logout(device.tokenHash());
+        return audited(device,"logout");
+    }
+
+    private ResponseEntity<Void> audited(TokenRecord device,String action) {
+        events.publishEvent(new IdentityAudit(device.userId(),device.userId(),action,device.method(),"success"));
         return ResponseEntity.noContent().build();
     }
 

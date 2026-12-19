@@ -47,6 +47,7 @@ export function createSessionStore(deps: SessionStoreDeps) {
       status: "idle" as SessionStatus,
       /** api 失败文案（登录/注册共享一条错误通道；组件上屏）。 */
       error: null as string | null,
+      errorCode: undefined as string | undefined,
       notice: null as null | 'retry' | 'localOnly' | 'switched' | 'signedOut',
       /** 提交在途（登录/注册按钮 loading 与防重复提交，desktop 先例）。 */
       submitting: false,
@@ -148,7 +149,8 @@ export function createSessionStore(deps: SessionStoreDeps) {
         this.submitting = true;
         this.error = null;
         try {
-          const result = await client.login(input); // client 内部已持 token，后续请求自动带头
+          this.errorCode = undefined;
+          const result = await client.login(input);
           if (owner !== generation) return;
           if (storage.getItem(marker)!==known) {
             this.clearSession(false);
@@ -167,6 +169,7 @@ export function createSessionStore(deps: SessionStoreDeps) {
         } catch (e) {
           if (owner !== generation) return;
           this.error = errorMessage(e);
+          this.errorCode = e instanceof AdminApiError ? e.code : undefined;
           this.status = previousStatus; // 失败不清旧态：有旧会话回到 authenticated，否则 idle
         } finally {
           if (owner === generation) this.submitting = false;

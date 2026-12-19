@@ -1,5 +1,10 @@
 <script setup lang="ts">
+import AccountTransition from "../components/AccountTransition.vue";
+import {transitionMessages} from "../i18n/transition.js";
 import ConfirmChange from "../components/ConfirmChange.vue";
+import {activationSchema,identityTime,type Activation} from "../api/identity.js";
+import type { SessionStore } from "../stores/session.js";
+import type { AdminClient } from "../api/client.js";
 /**
  * 用户管理视图（front-rebuild 表现层重做，超管专属）：页面骨架 = 标题 + 描述 + 主动作（新建账号）
  * → 筛选条（用户名/显示名称搜索 + 平台角色 + 状态筛选，无筛选时清除按钮禁用）→ 清单表格（用户名等宽、
@@ -15,8 +20,28 @@ import type { AdminAccount } from "../api/contract.js";
 import type { UsersStore } from "../stores/users.js";
 import { validNewPassword } from '../api/password.js';
 
-const props = defineProps<{ users: UsersStore }>();
-const { t, te } = useI18n();
+const props = defineProps<{ users: UsersStore; session?: SessionStore; client?: AdminClient }>();
+const { t, te, locale } = useI18n({useScope:"global"});
+const {t:handoff}=useI18n({messages:transitionMessages});
+const transitionTarget=ref<AdminAccount>();
+const activationTarget=ref<AdminAccount|null>(null);
+const activationResult=ref<(Activation&{username:string})|null>(null);
+const issuing=ref(false);
+const issueError=ref("");
+async function issue() {
+  const target=activationTarget.value;
+  activationTarget.value=null;
+  if(!target || !props.client || issuing.value)return;
+  const current=props.users.items.find(item=>item.id===target.id);
+  if(!current || current.disabled || current.revision!==target.revision)return;
+  issuing.value=true;
+  issueError.value="";
+  try{
+    const result=await props.client.request({method:"POST",path:"/admin/users/"+encodeURIComponent(target.id)+"/activation",schema:activationSchema}) as Activation;
+    activationResult.value={...result,username:target.username};
+  }catch(error){issueError.value=(error as {code?:string}).code==="approval_required"?handoff("requested"):t("identity.failed");}
+  finally{issuing.value=false;}
+}
 const roleLabel = (role: string) => te(`adminRoles.${role}`) ? t(`adminRoles.${role}`) : role;
 
 onMounted(() => {
@@ -29,7 +54,7 @@ const columns = computed(() => [
   { title: t("users.colRole"), dataIndex: "role", key: "role", width: 200 },
   { title: t("users.colStatus"), key: "status", width: 110 },
   { title: t("users.colCreatedAt"), dataIndex: "createdAt", key: "createdAt", width: 220 },
-  { title: t("users.colActions"), key: "actions", width: 240, align: "right" as const },
+  { title: t("users.colActions"), key: "actions", width: 460, align: "right" as const },
 ]);
 
 // —— 筛选（纯展示层：不发请求、不改 store；空值时清除按钮禁用）——
@@ -71,7 +96,7 @@ const disableTarget = ref<AdminAccount | null>(null);
 function confirmDisable() {
   const target = disableTarget.value;
   disableTarget.value = null;
-  if (!target || props.users.busyId !== null) return;
+  if (!target || target.id===props.session?.user?.id || props.users.busyId !== null) return;
   const current = props.users.items.find(item => item.id === target.id);
   if (!current || current.disabled || current.revision !== target.revision) return;
   void props.users.setDisabled(target.id, true);
@@ -140,6 +165,8 @@ async function onReset(): Promise<void> {
 </script>
 
 <template>
+  <AccountTransition v-if="client && transitionTarget && session?.user" :client="client" :user="transitionTarget" :users="users.items"
+    :actor="session.user.id" @close="transitionTarget=undefined" @changed="users.refresh()" />
   <div class="admin-page users-view" data-testid="users-view">
     <div class="page-head">
       <div class="page-head-text">
@@ -231,10 +258,14 @@ async function onReset(): Promise<void> {
           </span>
         </template>
         <template v-else-if="column.key === 'createdAt'">
-          <span class="mono num" :title="record.createdAt">{{ record.createdAt }}</span>
+          <time class="mono num" :title="record.createdAt">{{ identityTime(record.createdAt,locale) }}</time>
         </template>
         <template v-else-if="column.key === 'actions'">
           <div class="row-actions row-actions--reveal">
+            <a-button v-if="client && session?.user" size="small" :data-testid="'user-handoff-'+record.id"
+              @click="transitionTarget={...record} as AdminAccount">{{ handoff("title") }}</a-button>
+            <a-button v-if="client && !record.disabled" size="small" :disabled="issuing" :data-testid="'user-activate-'+record.id"
+              @click="activationTarget={...record} as AdminAccount">{{t("identity.issue")}}</a-button>
             <a-button
               size="small"
               :loading="users.busyId === record.id"
@@ -250,7 +281,8 @@ async function onReset(): Promise<void> {
               size="small"
               :loading="users.busyId === record.id"
               :data-testid="`user-disable-${record.id}`"
-              :disabled="users.busyId !== null" @click="disableTarget = { ...record } as AdminAccount"
+              :title="record.id===session?.user?.id?t('identity.self'):undefined"
+              :disabled="users.busyId !== null || record.id===session?.user?.id" @click="disableTarget = { ...record } as AdminAccount"
             >
               <template #icon><StopOutlined /></template>
               {{ t("users.disable") }}
@@ -270,6 +302,14 @@ async function onReset(): Promise<void> {
       </template>
     </a-table>
 
+    <p v-if="issueError" role="alert">{{issueError}}</p>
+    <ConfirmChange v-if="activationTarget" test-id="activation-code" :action="t('identity.issue')"
+      :prompt="t('identity.issueHelp',{user:activationTarget.username})" @cancel="activationTarget=null" @confirm="issue" />
+    <a-modal v-if="activationResult" open :title="t('identity.code')" :footer="null" @cancel="activationResult=null">
+      <p>{{activationResult.username}} · {{t("identity.expires")}} {{identityTime(activationResult.expiresAt,locale)}}</p>
+      <code style="overflow-wrap:anywhere" data-testid="activation-result">{{activationResult.code}}</code>
+      <p>{{t("identity.delivery")}}</p>
+    </a-modal>
     <ConfirmChange v-if="disableTarget" test-id="user-disable" :action="t('users.disable')"
       :prompt="t('confirmChange.disable', { user: disableTarget.username })"
       @cancel="disableTarget = null" @confirm="confirmDisable" />
@@ -342,7 +382,7 @@ async function onReset(): Promise<void> {
           type="error"
           show-icon
           :message="t('users.error')"
-          :description="users.actionError"
+          :description="users.resetApprovalRequired?handoff('requested'):users.actionError"
           data-testid="users-reset-api-error"
         />
       </div>

@@ -15,7 +15,7 @@ apicc 服务端为单容器架构：API 与管理后台同进程（管理后台�
 在仓库根目录执行：
 
 ```bash
-# 1. 准备环境变量（管理员口令务必修改）
+# 1. 复制模板后，在 deploy/.env 中为 APICC_SERVER_ADMIN_ACTIVATION_CODE 设置全新的一次性随机激活码
 cp deploy/.env.example deploy/.env
 
 # 2. 构建并启动（首次构建含前端与 jar 编译，耗时数分钟）
@@ -33,25 +33,17 @@ curl http://localhost:8080/api/v1/ping    # {"status":"ok"}
 
 ## 首次登录与管理员账号
 
-注册默认**关闭**，首个账号由服务端启动引导创建（仅在用户表为空时生效，重启不覆盖）：
+注册默认关闭。没有启用中的平台管理员时，启动引导创建管理员，保留已有用户的密码和角色。
 
-- **部署 `.env` 中设置了 `APICC_SERVER_ADMIN_USERNAME` / `APICC_SERVER_ADMIN_PASSWORD`**
-  → 按该凭据创建，直接登录即可。
-- **未设置** → 创建用户名 `admin` + 随机口令，口令打印在容器日志（仅此一次）：
-
-  ```bash
-  docker logs apicc-server | grep 初始密码
-  # 首次启动：已创建管理员账号 admin，初始密码：xxxxxxxxxxxxxxxxxxxxxx（…）
-  ```
-
-请登录后在管理后台创建工作区并妥善保管凭据。忘记口令时：临时开启注册
-（`APICC_SERVER_ALLOW_REGISTRATION=true` 后重启）建新账号，再经管理后台把它加入
-工作区并赋予管理角色，最后关闭注册。
+- 推荐在受保护的部署环境中设置 `APICC_SERVER_ADMIN_ACTIVATION_CODE`，值为至少 32 位的安全随机 base64url 字符串。首次启动后 30 分钟内在登录页的「激活或找回密码」设置新密码。使用后删除部署密钥。激活前超时可改用全新随机值重启，原值无法续期。
+- 首次部署也可显式配置 `APICC_SERVER_ADMIN_USERNAME` 和 `APICC_SERVER_ADMIN_PASSWORD`，不能与激活码同时配置。未配置任何凭据时管理员须等待部署人配置激活码。日志不含凭据。
+- 普通用户忘记密码时，平台管理员核验本人身份后在账号页签发一次性激活码，通过安全渠道交付。新码替代旧码，30 分钟内有效。管理员直接重置的临时密码只能在一小时内用于改密。重置和改密会撤销所有设备会话。
+- 管理台使用同源 HTTPS。反向代理后应设置 `APICC_IDENTITY_PUBLIC_ORIGIN` 为可信管理台 HTTPS 源，并阻止浏览器直连后端。仅本机开发时可用回环 HTTP。
 
 ## 桌面端连接远程服务器
 
 1. 桌面端顶栏「在线模式」按钮（或主页「管理服务器」）打开连接对话框；
-2. 添加服务器，地址填 `http://<服务器IP>:8080`（本机验证即 `http://localhost:8080`）；
+2. 添加服务器，远程地址填 `https://api.example.com`，本机回环验证可用 `http://localhost:8080`；
 3. 用管理员账号登录，选择团队工作区打开进入在线模式（浏览/编辑工作区内容）。
 
 ## 环境变量
@@ -64,7 +56,9 @@ curl http://localhost:8080/api/v1/ping    # {"status":"ok"}
 | `APICC_SERVER_CONSOLEDIR` | `./console`（容器内已设 `/app/console`） | 管理后台静态产物目录 |
 | `APICC_SERVER_ALLOW_REGISTRATION` | `false` | 注册开关。公网部署保持关闭；批量拉人临时开启 |
 | `APICC_SERVER_ADMIN_USERNAME` | 空 | 首个管理员用户名（仅用户表为空时生效） |
-| `APICC_SERVER_ADMIN_PASSWORD` | 空 | 首个管理员口令；未设则随机生成并打印日志 |
+| `APICC_SERVER_ADMIN_PASSWORD` | 空 | 可选初始口令，建议使用一次性激活码 |
+| `APICC_SERVER_ADMIN_ACTIVATION_CODE` | 空 | 仅待激活的初始管理员可用，30 分钟内有效 |
+| `APICC_SERVER_IDLE_TIMEOUT_MINUTES` | `60` | 闲置超时分钟数 |
 | `APICC_SERVER_TOKEN_TTL_DAYS` | `30` | 登录令牌有效期（天） |
 | `SPRING_DATASOURCE_URL` | 容器内已设 `jdbc:h2:file:/data/metadata;WRITE_DELAY=0` | 元数据库地址。镜像内置为卷内绝对路径（源码默认 `./server-data/metadata` 依赖运行目录，容器内不适用） |
 
@@ -130,6 +124,5 @@ F7c 在线压测沿 F7b 控制协议扩展。服务端、客户端及 `Dockerfil
 
 项目历史/外链/共享Mock的可选组合、独立viewer目录、精确默认/范围、RPC秘密、实际CPU/RSS/old-space预算、双origin、生命周期A及备份恢复见[协作部署与使用](f7f-collaboration.md)。默认Compose仍Java-only；仅在明确配置既有在途/余量后叠加 `deploy/docker-compose.collaboration.yml --profile collaboration`，不自动开放public端口。
 
-- 普通管理页面可以使用 HTTP；独立代理要求上述 HTTPS 控制身份。公网管理入口应使用 HTTPS。
-- `allow-registration` 保持关闭可防止陌生人自建账号；首个管理员引导仅在空库时触发，
-  环境变量中的口令在部署后可从 `.env` 移除（重启不影响已建账号）。
+- 远程管理页面和登录回调使用同源 HTTPS。仅本机回环验证可使用 HTTP。独立代理需配置上述 HTTPS 控制身份。
+- 保持 `allow-registration` 关闭可防止陌生人自建账号。没有启用的平台超级管理员时会触发引导，包括存量账号升级。使用未占用的管理员账号名，首次激活后从部署配置移除激活码或初始口令。

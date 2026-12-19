@@ -149,6 +149,7 @@ const api: ApiccBridge = {
   authConfig: (baseUrl) => invoke(IpcChannel.OnlineAuthConfig, baseUrl),
   onlineRegister: (input) => invoke(IpcChannel.OnlineRegister, input),
   onlineLogin: (input) => invoke(IpcChannel.OnlineLogin, input),
+  onlineIdentity: input => invoke(IpcChannel.OnlineIdentity,input),
   onlineLogout: () => invoke(IpcChannel.OnlineLogout),
   onlineResume: (input) => invoke(IpcChannel.OnlineResume, input),
   onlineMe: () => invoke(IpcChannel.OnlineMe),

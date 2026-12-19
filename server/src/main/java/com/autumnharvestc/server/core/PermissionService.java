@@ -38,7 +38,8 @@ public class PermissionService {
         if (projectId == null) {
             return workspaceRole;
         }
-        if (acl.findState(workspaceId, projectId, userId).filter("pending-confirmation"::equals).isPresent()) {
+        if (memberships.directoryExcludes(workspaceId,userId,projectId)
+                || acl.findState(workspaceId, projectId, userId).filter("pending-confirmation"::equals).isPresent()) {
             return Optional.empty();
         }
         // D5：ACL 行存在即生效；NONE 显式拒读 → empty（不回退到工作区角色）

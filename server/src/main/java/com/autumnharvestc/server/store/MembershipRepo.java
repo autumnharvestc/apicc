@@ -22,6 +22,39 @@ public class MembershipRepo {
         this.jdbc = jdbc;
     }
 
+    public record DirectoryScope(Role role, java.util.Set<Long> projects, java.util.Set<String> capabilities) {}
+
+    public List<Long> workspacesOf(Long userId,boolean owners) {
+        return jdbc.queryForList("SELECT workspace_id FROM memberships WHERE user_id=? AND (role='OWNER')=? ORDER BY workspace_id",
+                Long.class,userId,owners);
+    }
+
+    public java.util.Map<Long,DirectoryScope> managed(long userId) {
+        java.util.Map<Long,DirectoryScope> result=new java.util.TreeMap<>();
+        jdbc.query("""
+            SELECT workspace_id,role,directory_projects,directory_capabilities FROM memberships
+            WHERE user_id=? AND directory_projects IS NOT NULL
+            """, rs -> {
+                var projects=java.util.Arrays.stream(rs.getString(3).split(",")).filter(id->!id.isBlank())
+                        .map(Long::valueOf).collect(java.util.stream.Collectors.toSet());
+                String codes=rs.getString(4);
+                result.put(rs.getLong(1),new DirectoryScope(Role.valueOf(rs.getString(2)),projects,
+                        codes.isEmpty()?java.util.Set.of():java.util.Set.of(codes.split(","))));
+            },userId);
+        return result;
+    }
+
+    public void restrict(long ws,long userId,DirectoryScope mapping) {
+        String projects=mapping.projects().stream().sorted().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+        jdbc.update("UPDATE memberships SET directory_projects=?,directory_capabilities=? WHERE workspace_id=? AND user_id=?",
+                projects,String.join(",",new java.util.TreeSet<>(mapping.capabilities())),ws,userId);
+    }
+
+    public boolean directoryExcludes(long ws,long userId,long project) {
+        var mapping=managed(userId).get(ws);
+        return mapping!=null && !mapping.projects().contains(project);
+    }
+
     /** 加入成员（创建工作区时创建者自动 OWNER 也走此方法）。复合主键冲突以 DuplicateKeyException 上抛。 */
     public void insert(Long workspaceId, Long userId, Role role) {
         jdbc.update("""

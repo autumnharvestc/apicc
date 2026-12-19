@@ -108,12 +108,15 @@ class AdminUsersApiTest {
             mockMvc.perform(post("/api/v1/admin/users/" + bobId + "/password-reset")
                             .header("Authorization", "Bearer " + admin)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"newPassword\":\"password123\"}"))
+                            .content("{\"newPassword\":\"temporary-pass\"}"))
                     .andExpect(status().isNoContent());
             mockMvc.perform(post("/api/v1/admin/users/" + bobId + "/enable")
                             .header("Authorization", "Bearer " + admin)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(versions.accountBody(bobId)))
+                    .andExpect(status().isNoContent());
+            mockMvc.perform(post("/api/v1/auth/password").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"username\":\"bob\",\"password\":\"temporary-pass\",\"newPassword\":\"password123\"}"))
                     .andExpect(status().isNoContent());
         }
         return bobId;
@@ -157,7 +160,7 @@ class AdminUsersApiTest {
                         .content("{\"username\":\"bob\",\"password\":\"password123\",\"displayName\":\"Bob2\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("username_taken"));
-        // 重置密码：不停用账号——旧密码 401 invalid_credentials、新密码 200（计划期修正后的断言）
+        // 临时密码只能改密，不能直接换取活动会话。
         String bobId = findUserId("bob");
         mockMvc.perform(post("/api/v1/admin/users/" + bobId + "/password-reset")
                         .header("Authorization", "Bearer " + admin)
@@ -168,7 +171,9 @@ class AdminUsersApiTest {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(loginBody("bob", "newpass123")))
-                .andExpect(status().isOk());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("password_change_required"))
+                .andExpect(jsonPath("$.token").doesNotExist());
     }
 
     // ---- 停用/启用与入区定角色 ----

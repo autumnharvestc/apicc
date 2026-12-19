@@ -51,7 +51,8 @@ java -jar server/target/apicc-server-0.1.0-SNAPSHOT.jar
 | `apicc.server.console-dir` | `./console` | 管理后台静态产物目录（相对运行目录；部署见「管理后台部署」节） |
 | `apicc.server.allow-registration` | `false` | 是否开放注册；`false` 时仅已有账号可登录（部署线 D5 默认关，批量拉人时临时开启） |
 | `apicc.server.admin-username` | 空 | 首个管理员用户名（部署线 D6：仅用户表为空时生效；未设则 `admin`） |
-| `apicc.server.admin-password` | 空 | 首个管理员口令；未设则随机生成并以 WARN 打印日志（仅一次） |
+| `apicc.server.admin-password` | 空 | 可选初始口令，和激活码二选一 |
+| `apicc.server.admin-activation-code` | 空 | 一次性激活码，有效 30 分钟，详见[部署说明](../docs/deploy.md) |
 | `apicc.server.token-ttl-days` | `30` | 登录令牌有效期（天） |
 | `apicc.id-generation` | `identity` | 实体 id 生成策略；仅接受 `identity`（数据库自增，其他值启动即失败）。外部策略（如雪花）不走此开关：定义自定义 `IdGeneration` Bean 即覆盖默认实现（无需 `@Primary`，注册即生效）；本配置项仅在走默认实现时做 fail-fast 校验 |
 

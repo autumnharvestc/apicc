@@ -41,6 +41,17 @@ class AccessAtomicityTest extends AccessHttpFixture {
                 .content("{\"expectedRevision\":0,\"capabilities\":{\"publication.manage\":\"allow\",\"script.edit\":\"deny\"}}")).andExpect(status().isOk());
         if(kind.equals("acl-delete")) acl(f,"NONE",0).andExpect(status().isOk());
         if(kind.startsWith("admin-")) jdbc.update("UPDATE users SET role='SUPERADMIN' WHERE id=?",Long.valueOf(f.owner().id()));
+        if(kind.equals("admin-role")) {
+            // Reach the actual audited writer through the separate approval gate first.
+            Actor reviewer=newActor();
+            jdbc.update("UPDATE users SET role='SUPERADMIN' WHERE id=?",Long.valueOf(reviewer.id()));
+            String req=body(mvc.perform(post("/api/v1/governance/requests").header("Authorization","Bearer "+f.owner().token())
+                    .contentType("application/json").content(json.writeValueAsString(Map.of("targetId",f.target().id(),
+                        "workspaceId",f.workspace(),"action","workspace-role","role","VIEWER","expectedRevision",1,
+                        "approverId",reviewer.id())))).andExpect(status().isOk())).get("id").asText();
+            mvc.perform(post("/api/v1/governance/requests/"+req+"/decision").header("Authorization","Bearer "+reviewer.token())
+                    .contentType("application/json").content("{\"approve\":true}")).andExpect(status().isNoContent());
+        }
         if(kind.equals("admin-enable")) users.setDisabled(Long.valueOf(f.target().id()),true);
         var before = access.resolve(Long.valueOf(f.target().id()),Long.valueOf(f.workspace()),Long.valueOf(f.project()));
         String constraint = "audit_block_"+f.workspace();
@@ -84,6 +95,22 @@ class AccessAtomicityTest extends AccessHttpFixture {
         assertThat(rows.getFirst().get("ACTOR_ID")).isEqualTo(Long.valueOf(f.owner().id()));
         assertThat(rows.getFirst().get("REVISION")).isEqualTo(1L);
         assertThat(rows.getFirst().get("ACTION").toString()).isNotBlank().doesNotContain("password", "Bearer");
+    }
+
+    @Test void transferAfterEmergencyDeactivationLeavesBothRolesAndVersionsIntact() throws Exception {
+        Scope f=scope();
+        member(f,"VIEWER",0).andExpect(status().isOk());
+        long ws=Long.parseLong(f.workspace()), owner=Long.parseLong(f.owner().id()), target=Long.parseLong(f.target().id());
+        jdbc.update("UPDATE users SET disabled=true,state_revision=state_revision+1 WHERE id=?",target);
+        mvc.perform(put(f.workspaceUrl()+"/members/"+target).header("Authorization","Bearer "+f.owner().token())
+                .contentType("application/json")
+                .content("{\"role\":\"OWNER\",\"expectedRevision\":1,\"expectedActorRevision\":1}"))
+                .andExpect(status().isConflict());
+        assertThat(memberships.findRole(ws,target)).contains(Role.VIEWER);
+        assertThat(memberships.findRole(ws,owner)).contains(Role.OWNER);
+        for(long user:new long[]{owner,target})
+            assertThat(jdbc.queryForObject("SELECT COALESCE(MAX(revision),1) FROM access_members WHERE workspace_id=? AND user_id=?",
+                Long.class,ws,user)).isEqualTo(1L);
     }
 
     @Test void transferSecondWriteFailureRollsBackBothOwnersAndRevisions() throws Exception {

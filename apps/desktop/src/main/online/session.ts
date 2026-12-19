@@ -41,6 +41,8 @@ import type {
   OnlineWorkspaceOpenInput,
   OnlineWorkspaceView,
 } from "../../shared/online/types.js";
+import { enterpriseLogin, openProviderLogout, readDevices, securityRequest } from "./enterprise.js";
+import type { OnlineIdentityInput } from "../../shared/online/identity.js";
 import type { OnlineBatchResult, OnlineFilesResult, OnlineGroup, OnlineMappingResult, OnlinePutFileResult, OnlineTree, OnlineUser, OnlineWorkspaceCreated, OnlineWorkspaceSummary } from "../../shared/online/contract.js";
 
 /** 当前在线工作区状态（渲染层顶栏徽标/只读判定的数据源）。 */
@@ -51,6 +53,8 @@ export interface OnlineWorkspaceState {
 }
 
 export interface OnlineSessionDeps {
+  openExternal?: (url:string)=>Promise<void>;
+  fetch?: typeof fetch;
   /** client 工厂：baseUrl 定服务端，hooks.onUnauthorized 挂会话失效清理。 */
   createClient: (baseUrl: string, hooks: { onUnauthorized: () => void }) => OnlineClient;
   tokenStore: TokenStore;
@@ -68,6 +72,12 @@ interface OnlineWorkspaceSession {
 export function createOnlineSession(deps: OnlineSessionDeps) {
   let current: { baseUrl: string; client: OnlineClient; userId: string } | null = null;
   let authenticationGeneration = 0;
+  let pending: {owner:unknown; controller:AbortController}|undefined;
+  function cancelIdentity(owner?:unknown) {
+    if(!pending || owner!==undefined && owner!==pending.owner)return;
+    pending.controller.abort();
+    pending=undefined;
+  }
   // 计划 C 任务 1：会话表——Map<workspaceId, {workspaceState, treeCache}> + 活跃指针。
   // 工作区驻留：open 入表（不覆盖其他驻留工作区）；切换只由 activateWorkspace 显式驱动；
   // 出表后活跃指针置 null（不自动切）。树缓存随表项走（按工作区隔离，内容变更只失效对应项）。
@@ -243,11 +253,67 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
       return client.register(credentials);
     },
 
-    async login(input: OnlineLoginInput): Promise<OnlineLoginOutput> {
+    cancelIdentity,
+    async identity(input:OnlineIdentityInput,owner?:unknown) {
+      if(input.action==="cancel"){cancelIdentity(owner);return [];}
+      if("userId" in input && (current?.userId!==input.userId || current.baseUrl!==input.baseUrl))
+        throw Error("online-session-changed");
+      const captured=current;
+      const generation=authenticationGeneration;
+      const checkOwner=()=>{
+        if("userId" in input && (current!==captured || generation!==authenticationGeneration))
+          throw Error("online-session-changed");
+      };
+      const response=await securityRequest(input,deps.fetch??fetch,captured?.client.token);
+      checkOwner();
+      if("userId" in input && response.status===401){
+        invalidate(input.baseUrl);
+        throw Error("identity-session-expired");
+      }
+      if(!response.ok)throw Error("identity-operation-failed");
+      if(input.action==="devices"){
+        const rows=await readDevices(response);
+        checkOwner();
+        return rows;
+      }
+      if(input.action==="all" || input.action==="provider"){
+        invalidate(input.baseUrl);
+        if(input.action==="provider"){
+          try{
+            await openProviderLogout(response,url=>{
+              if(generation!==authenticationGeneration || !deps.openExternal)throw Error("identity-operation-failed");
+              return deps.openExternal(url);
+            });
+          }finally{
+            if(generation!==authenticationGeneration)throw Error("online-session-changed");
+          }
+        }
+      }
+      return [];
+    },
+    async login(input: OnlineLoginInput,owner?:unknown): Promise<OnlineLoginOutput> {
+      cancelIdentity();
       const generation = ++authenticationGeneration;
       // 401 钩子按捕获的 baseUrl 清档（审查重要 1）：不经 current 反查，避免串档。
       const client = deps.createClient(input.baseUrl, { onUnauthorized: () => { if (generation === authenticationGeneration) invalidate(input.baseUrl); } });
-      const result = await client.login({ username: input.username, password: input.password });
+      let result;
+      if("method" in input) {
+        if(!deps.openExternal)throw Error("enterprise-login-requires-connected-server");
+        const controller=new AbortController();
+        pending={owner,controller};
+        try {
+          result=await enterpriseLogin(input.baseUrl,deps.openExternal,deps.fetch??fetch,controller.signal);
+          if(controller.signal.aborted || generation!==authenticationGeneration)throw Error("identity-cancelled");
+          client.setToken(result.token);
+        } finally { if(pending?.controller===controller)pending=undefined; }
+      }else {
+        try { result=await client.login({username:input.username,password:input.password}); }
+        catch(error) {
+          if(error && typeof error==="object" && "code" in error && error.code==="password_change_required")
+            throw new Error("password_change_required");
+          throw error;
+        }
+      }
       if (generation !== authenticationGeneration) throw new Error("online-session-changed");
       deps.tokenStore.save(input.baseUrl, result.token); // 登录 → 按服务器存档（client 已注入，后续请求自动带头）
       current = { baseUrl: input.baseUrl, client, userId: result.user.id };
@@ -263,6 +329,7 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
      * 钩子只清 resume 目标的存档、不摘未归属的 current——修复前会串档清旧会话的有效存档。
      */
     async resume(baseUrl: string): Promise<OnlineResumeOutput> {
+      cancelIdentity();
       const generation = ++authenticationGeneration;
       const token = deps.tokenStore.load(baseUrl);
       if (token === null) return { outcome: "signed-out" };
@@ -282,6 +349,7 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
     },
 
     async logout(): Promise<void> {
+      cancelIdentity();
       authenticationGeneration++;
       // 计划 C 任务 1：登出清全表（工作区驻留随登录态失效——token 已不可用，缓存无意义）。
       sessions.clear();

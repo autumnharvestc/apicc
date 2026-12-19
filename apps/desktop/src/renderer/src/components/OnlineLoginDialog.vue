@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, onBeforeUnmount } from "vue";
+import type { OnlineDevices } from "../../../shared/online/identity.js";
 import { useI18n } from "vue-i18n";
 import {
   Alert as AAlert,
@@ -48,17 +49,35 @@ const props = defineProps<{
   tabs: ReturnType<typeof createTabsStore>;
 }>();
 const emit = defineEmits<{ (event: "manage-connections"): void }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const apiError = computed(() => { const key = onlineSessionErrorKey(props.online.error); return key ? t(key) : props.online.error; });
 
 const mode = ref<"login" | "register">("login");
 // 注册开关（服务端 auth/config）：关闭时隐藏注册页签（独立部署/非注册模式不显示不可用的功能）
 const allowRegistration = ref(false);
+const enterprise=ref(false);
+const enforced=ref(false);
+const providerLogout=ref(false);
+const waiting=ref(false);
+const secretAction=ref<"change"|"activate"|null>(null);
+const replacement=ref("");
+const code=ref("");
+const securityBusy=ref(false);
+const devices=ref<OnlineDevices|null>(null);
+const deviceAction=ref<{kind:"all"|"provider"|"revoke";id?:string;label:string}|null>(null);
+const resultMessage=ref("");
+const time=(value:string)=>new Intl.DateTimeFormat(locale.value,{year:"numeric",month:"2-digit",day:"2-digit",
+  hour:"2-digit",minute:"2-digit",second:"2-digit",fractionalSecondDigits:3,timeZoneName:"short",hourCycle:"h23"}).format(new Date(value));
+const deviceName=(item:OnlineDevices[number])=>t(item.device==="web"?"identity.browser":"identity.desktop");
+const currentDevice=computed(()=>devices.value?.find(item=>item.current));
 let authConfigGeneration = 0;
 watch(
   () => [props.online.dialogOpen, props.online.activeBaseUrl] as const,
   async ([open, baseUrl], _previous, onCleanup) => {
     const generation = ++authConfigGeneration;
+    enterprise.value=false;
+    enforced.value=false;
+    providerLogout.value=false;
     let current = true;
     onCleanup(() => { current = false; });
     if (!open || !baseUrl || !props.online.hasActiveProfile) {
@@ -74,7 +93,12 @@ watch(
       && props.online.activeBaseUrl === baseUrl;
     try {
       const config = await props.apicc.authConfig(baseUrl);
-      if (isCurrent()) allowRegistration.value = config.allowRegistration;
+      if (isCurrent()) {
+        allowRegistration.value=config.allowRegistration;
+        enterprise.value=!!config.oidcEnabled;
+        enforced.value=!!config.oidcRequired;
+        providerLogout.value=!!config.oidcLogout;
+      }
     } catch {
       if (isCurrent()) allowRegistration.value = false; // 探测失败按关闭处理
     }
@@ -95,6 +119,14 @@ watch(
   () => [props.online.dialogOpen, props.online.activeBaseUrl] as const,
   ([open], previous) => {
     formGeneration++;
+    cancelIdentity();
+    secretAction.value=null;
+    replacement.value="";
+    code.value="";
+    securityBusy.value=false;
+    devices.value=null;
+    deviceAction.value=null;
+    resultMessage.value="";
     username.value = "";
     password.value = "";
     displayName.value = "";
@@ -145,9 +177,106 @@ async function onLogin() {
   }
   const generation = formGeneration;
   await props.online.login(username.value.trim(), password.value);
+  if(generation===formGeneration && props.online.error?.includes("password_change_required")) {
+    props.online.error=null;
+    secretAction.value="change";
+  }
   // 登录成功（对话框切已登录区）：清密码输入，不在表单残留凭据；失败保留便于改密重试
   if (generation === formGeneration && props.online.loggedIn) password.value = "";
 }
+
+function cancelIdentity() {
+  if(!waiting.value)return;
+  waiting.value=false;
+  void props.apicc.onlineIdentity({action:"cancel"}).catch(()=>undefined);
+}
+onBeforeUnmount(cancelIdentity);
+async function federate() {
+  if(waiting.value || props.online.submitting)return;
+  const generation=formGeneration;
+  waiting.value=true;
+  password.value="";
+  formError.value="";
+  try {
+    await props.online.login("","",true);
+    if(generation===formGeneration && !props.online.loggedIn) {
+      props.online.error=null;
+      if(waiting.value) formError.value=t("identity.denied");
+    }
+  } finally { if(generation===formGeneration)waiting.value=false; }
+}
+async function updatePassword() {
+  const action=secretAction.value;
+  const baseUrl=props.online.activeBaseUrl;
+  if(!baseUrl || !action || securityBusy.value)return;
+  if(action==="change" && (!username.value.trim() || !password.value)){formError.value=t("identity.required");return;}
+  if(!OnlineNewPasswordSchema.safeParse(replacement.value).success){formError.value=t("identity.passwordPolicy");return;}
+  const generation=formGeneration;
+  formError.value="";
+  props.online.error=null;
+  securityBusy.value=true;
+  try {
+    await props.apicc.onlineIdentity(action==="change"
+      ?{action,baseUrl,username:username.value.trim(),password:password.value,newPassword:replacement.value}
+      :{action,baseUrl,code:code.value.trim(),newPassword:replacement.value});
+    if(generation!==formGeneration)return;
+    code.value=password.value=replacement.value="";
+    secretAction.value=null;
+    resultMessage.value=t("identity.updated");
+  }catch{
+    if(generation===formGeneration)formError.value=t(action==="change"?"identity.changeFailed":"identity.codeFailed");
+  }finally{if(generation===formGeneration)securityBusy.value=false;}
+}
+async function deviceFailure(error:unknown,generation:number,owner:typeof props.online.user) {
+  if(generation!==formGeneration || props.online.user!==owner)return;
+  const message=error instanceof Error?error.message:String(error);
+  if(message.includes("identity-session-expired")){
+    // Keep unsaved workspace buffers available to the same account on re-authentication.
+    props.online.clearLoginState();
+    formError.value=t("identity.expired");
+  }else if(message.includes("identity-provider-open-failed")){
+    await doLogout();
+    if(generation===formGeneration && !props.online.loggedIn)formError.value=t("identity.providerOpenFailed");
+  }else if(!message.includes("online-session-changed"))formError.value=t("identity.failed");
+}
+async function loadDevices() {
+  const owner=props.online.user;
+  const baseUrl=props.online.activeBaseUrl,userId=props.online.user?.id;
+  if(!baseUrl || !userId || securityBusy.value)return;
+  const generation=formGeneration;
+  formError.value="";
+  securityBusy.value=true;
+  try{
+    const rows=await props.apicc.onlineIdentity({action:"devices",baseUrl,userId});
+    if(generation===formGeneration && props.online.user===owner)devices.value=rows;
+  }catch(error){await deviceFailure(error,generation,owner);}
+  finally{if(generation===formGeneration)securityBusy.value=false;}
+}
+async function confirmDevice() {
+  const owner=props.online.user;
+  const requested=deviceAction.value;
+  const baseUrl=props.online.activeBaseUrl,userId=props.online.user?.id;
+  if(!baseUrl || !userId || !requested || securityBusy.value || savingOnline.value)return;
+  const generation=formGeneration;
+  securityBusy.value=true;
+  deviceAction.value=null;
+  try {
+    if(requested.kind==="revoke"){
+      if(!requested.id || !devices.value?.some(d=>d.sessionId===requested.id && d.active && !d.current))return;
+      await props.apicc.onlineIdentity({action:"revoke",sessionId:requested.id,baseUrl,userId});
+      if(generation===formGeneration){securityBusy.value=false;await loadDevices();}
+    }else{
+      if(props.tabs.tabs.some(tab=>tab.workspaceRef.kind==="online" && props.tabs.projectHasDrafts(tab.tabId))){
+        formError.value=t("identity.drafts");return;
+      }
+      const kind=requested.kind;
+      await props.apicc.onlineIdentity(kind==="all"?{action:"all",baseUrl,userId}:{action:"provider",baseUrl,userId});
+      if(generation===formGeneration && props.online.user===owner)await doLogout();
+    }
+  }catch(error){await deviceFailure(error,generation,owner);}
+  finally{if(generation===formGeneration)securityBusy.value=false;}
+}
+watch(()=>props.online.user?.id,()=>{devices.value=null;deviceAction.value=null;});
 
 async function onRegister() {
   formError.value = "";
@@ -262,6 +391,26 @@ function onLogoutCancel() {
           </a-typography-text>
           <a-button danger data-testid="online-logout" @click="requestLogout">{{ t("online.logout") }}</a-button>
         </section>
+        <a-button :loading="securityBusy" data-testid="online-devices" @click="loadDevices">{{t("identity.recent")}}</a-button>
+        <div v-if="devices" class="device-list">
+          <section v-for="item in devices" :key="item.sessionId" class="device">
+            <strong>{{deviceName(item)}} · {{t('identity.'+item.method)}}</strong>
+            <span v-if="item.current">{{t("identity.current")}}</span>
+            <span v-else-if="!item.active">{{t("identity.inactive")}}</span>
+            <a-button v-else danger size="small" @click="deviceAction={kind:'revoke',id:item.sessionId,label:deviceName(item)+' · '+time(item.createdAt)}">{{t("identity.revoke")}}</a-button>
+            <div>{{t("identity.last")}} <time :title="item.lastUsedAt">{{time(item.lastUsedAt)}}</time></div>
+            <div>{{t("identity.expires")}} <time :title="item.expiresAt">{{time(item.expiresAt)}}</time></div>
+          </section>
+        </div>
+        <div v-if="devices" class="identity-actions">
+          <a-button danger :disabled="securityBusy" @click="deviceAction={kind:'all',label:''}">{{t("identity.all")}}</a-button>
+          <a-button v-if="providerLogout && currentDevice?.method==='oidc'" @click="deviceAction={kind:'provider',label:''}">{{t("identity.provider")}}</a-button>
+        </div>
+        <div v-if="deviceAction">
+          <p>{{t('identity.'+deviceAction.kind+'Help',{target:deviceAction.label})}}</p>
+          <a-button danger :disabled="savingOnline || securityBusy" @click="confirmDevice">{{t('identity.'+deviceAction.kind)}}</a-button>
+          <a-button @click="deviceAction=null">{{t('common.cancel')}}</a-button>
+        </div>
         <!-- 工作区列表：刷新于对话框打开时；点「打开」→ 开在线（本地原样驻留，并存） -->
         <section class="ws-section">
           <div class="section-title">{{ t("online.wsSection") }}</div>
@@ -286,10 +435,24 @@ function onLogoutCancel() {
 
       <!-- 未登录：登录 / 注册双模式 -->
       <div v-else-if="online.hasActiveProfile" class="section">
-        <a-tabs v-model:active-key="mode">
+        <form v-if="secretAction" class="auth-form" data-testid="online-recovery" @submit.prevent="updatePassword">
+          <p>{{t(secretAction==="activate"?"identity.recoveryHelp":"identity.changeHelp")}}</p>
+          <label v-if="secretAction==='activate'">{{t("identity.code")}}<a-input v-model:value="code" type="password" autocomplete="one-time-code" /></label>
+          <template v-else>
+            <label>{{t("online.username")}}<a-input v-model:value="username" /></label>
+            <label>{{t("identity.currentPassword")}}<a-input v-model:value="password" type="password" autocomplete="current-password" /></label>
+          </template>
+          <label>{{t("identity.newPassword")}}<a-input v-model:value="replacement" type="password" autocomplete="new-password" /></label>
+          <a-button type="primary" html-type="submit" :loading="securityBusy">{{t(secretAction==="activate"?"identity.activate":"identity.change")}}</a-button>
+          <a-button :disabled="securityBusy" @click="secretAction=null;code=password=replacement=formError=''">{{t("common.cancel")}}</a-button>
+        </form>
+        <a-tabs v-else v-model:active-key="mode">
           <a-tab-pane key="login">
             <template #tab><span data-testid="online-tab-login">{{ t("online.loginTab") }}</span></template>
             <div class="auth-form" data-testid="online-login-form">
+              <a-button v-if="enterprise" :loading="waiting" :disabled="online.submitting" data-testid="online-oidc" @click="federate">{{t("identity.login")}}</a-button>
+              <a-button v-if="waiting" @click="cancelIdentity">{{t("common.cancel")}}</a-button>
+              <p v-if="enforced">{{t("identity.emergency")}}</p>
               <label class="field">
                 <span class="field-label">{{ t("online.username") }}</span>
                 <a-input v-model:value="username" data-testid="online-username" :placeholder="t('online.username')" :aria-label="t('online.username')" />
@@ -313,6 +476,11 @@ function onLogoutCancel() {
               >
                 {{ t("online.login") }}
               </a-button>
+              <div class="identity-actions">
+                <a-button type="link" :disabled="online.submitting" @click="secretAction='change';formError=resultMessage=''">{{t("identity.change")}}</a-button>
+                <a-button type="link" :disabled="online.submitting" data-testid="online-recover" @click="secretAction='activate';formError=resultMessage=''">{{t("identity.recovery")}}</a-button>
+              </div>
+              <p v-if="resultMessage" role="status">{{resultMessage}}</p>
             </div>
           </a-tab-pane>
           <a-tab-pane v-if="allowRegistration" key="register">
@@ -400,6 +568,10 @@ function onLogoutCancel() {
 </template>
 
 <style scoped>
+.identity-actions{display:flex;gap:6px;flex-wrap:wrap}
+.device-list{max-height:220px;overflow:auto}
+.device{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-block:8px;border-bottom:1px solid var(--border)}
+.device div{flex-basis:100%;font-size:12px}
 .online-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .target-card { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
 .target-label { font-size: var(--font-size-xs); font-weight: 600; letter-spacing: .02em; color: var(--text-muted); }

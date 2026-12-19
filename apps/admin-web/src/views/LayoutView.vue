@@ -218,6 +218,7 @@ function onLocaleChange(event: Event): void {
             <span class="user-avatar" aria-hidden="true">{{ userInitial }}</span>
             <span class="user" data-testid="layout-user" :title="session.user?.displayName">{{ session.user?.displayName }}</span>
           </span>
+          <a-button data-testid="menu-security" @click="router.push({name:'security'})">{{ t("identity.title") }}</a-button>
           <a-button data-testid="layout-logout" @click="onLogout">{{ t("nav.logout") }}</a-button>
         </div>
       </a-layout-header>

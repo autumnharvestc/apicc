@@ -101,8 +101,21 @@ public class UserRepo {
     public long stateRevision(Long id) {
         return jdbc.queryForObject("SELECT state_revision FROM users WHERE id=?",Long.class,id);
     }
+    public boolean departed(Long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT departed FROM users WHERE id=?",Boolean.class,id));
+    }
+    public boolean directoryDeparted(Long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM external_identity WHERE user_id=? AND departed)",Boolean.class,id));
+    }
+    public void retainManualHold(Long id) {
+        jdbc.update("UPDATE external_identity SET manual_hold=TRUE WHERE user_id=? AND departed",id);
+    }
+    public void markDeparture(Long id,boolean departed) {
+        jdbc.update("UPDATE users SET departed=? WHERE id=?",departed,id);
+    }
     public int compareAndSetDisabled(Long id,boolean disabled,long expectedRevision) {
-        return jdbc.update("UPDATE users SET disabled=?,state_revision=state_revision+1 WHERE id=? AND state_revision=?",disabled,id,expectedRevision);
+        return jdbc.update("UPDATE users SET disabled=?,state_revision=state_revision+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=? AND state_revision=?",disabled,id,expectedRevision);
     }
     public Optional<UserAccount> lockById(Long id) {
         var rows=jdbc.query("SELECT id,username,password_hash,display_name,role,disabled,created_at FROM users WHERE id=? FOR UPDATE",MAPPER,id);
@@ -110,7 +123,43 @@ public class UserRepo {
     }
 
     public void updatePassword(Long id, String passwordHash) {
-        jdbc.update("UPDATE users SET password_hash = ? WHERE id = ?", passwordHash, id);
+        jdbc.update("""
+            UPDATE users SET password_hash=?, temporary_until=NULL, activation_hash=NULL,
+                activation_expires_at=NULL, pending_bootstrap=FALSE WHERE id=?
+            """,passwordHash,id);
+    }
+
+    public void requireChange(Long id) {
+        jdbc.update("UPDATE users SET temporary_until=DATEADD('HOUR',1,CURRENT_TIMESTAMP) WHERE id=?",id);
+    }
+
+    public Optional<java.time.Instant> temporaryUntil(Long id) {
+        return jdbc.query("SELECT temporary_until FROM users WHERE id=? AND temporary_until IS NOT NULL",
+                (rs,i) -> rs.getObject(1,OffsetDateTime.class).toInstant(),id).stream().findFirst();
+    }
+
+    public void markPendingBootstrap(Long id) {
+        jdbc.update("UPDATE users SET pending_bootstrap=TRUE WHERE id=?",id);
+    }
+
+    public void provisionBootstrap(String codeHash) {
+        jdbc.update("""
+            UPDATE users SET activation_hash=?, activation_expires_at=DATEADD('MINUTE',30,CURRENT_TIMESTAMP)
+            WHERE pending_bootstrap AND NOT disabled AND role='SUPERADMIN'
+              AND (activation_hash IS NULL OR activation_hash<>?)
+            """,codeHash,codeHash);
+    }
+
+    public void offerActivation(Long id,String codeHash,java.time.Instant expiresAt) {
+        jdbc.update("UPDATE users SET activation_hash=?, activation_expires_at=? WHERE id=?",
+                codeHash,expiresAt.atOffset(ZoneOffset.UTC),id);
+    }
+
+    public Optional<Long> lockActivation(String codeHash) {
+        return jdbc.query("""
+            SELECT id FROM users WHERE activation_hash=? AND NOT disabled
+              AND activation_expires_at>CURRENT_TIMESTAMP FOR UPDATE
+            """,(rs,i) -> rs.getLong(1),codeHash).stream().findFirst();
     }
 
     /** 登录用：按用户名精确查找。 */

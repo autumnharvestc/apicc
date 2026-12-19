@@ -35,6 +35,36 @@ beforeAll(() => {
 });
 
 enableAutoUnmount(afterEach);
+it("returns to sign-in with an expiry notice on device 401",async()=>{
+  const {online,api}=await mountDialog({logins:1});
+  api.onlineResume=async()=>({outcome:"signed-out"});
+  api.onlineIdentity=async()=>{throw Error("identity-session-expired");};
+  await expectBody("online-devices").trigger("click");
+  await flushPromises();
+  expect(online.loggedIn).toBe(false);
+  expect(expectBody("online-form-error").text()).toContain("重新登录");
+});
+it("reports local sign-out separately when the provider browser cannot open",async()=>{
+  const {online,api}=await mountDialog({logins:1,open:false});
+  api.authConfig=async()=>({allowRegistration:false,oidcEnabled:true,oidcLogout:true});
+  api.onlineIdentity=async input=>{
+    if(input.action==="provider")throw Error("identity-provider-open-failed");
+    if(input.action!=="devices")return [];
+    const now=new Date().toISOString();
+    return [{device:"desktop",sessionId:"12345678-1234-4234-8234-123456789012",current:true,
+      active:true,method:"oidc",createdAt:now,lastUsedAt:now,expiresAt:now}];
+  };
+  online.dialogOpen=true;
+  await flushPromises();
+  await expectBody("online-devices").trigger("click");
+  await flushPromises();
+  await expectBody("online-signed-in").get(".identity-actions button:last-child").trigger("click");
+  await flushPromises();
+  await expectBody("online-signed-in").get("div:not(.device-list):not(.identity-actions) > p + button").trigger("click");
+  await flushPromises();
+  expect(online.loggedIn).toBe(false);
+  expect(expectBody("online-form-error").text()).toContain("当前设备已退出。浏览器未能打开");
+});
 it('audit repair explains the UTF8 password bound and refuses registration locally', async () => {
   const {api}=await mountDialog();let writes=0;
   api.onlineRegister=async()=>{writes++;throw Error('must-not-submit');};
@@ -320,7 +350,7 @@ describe("OnlineLoginDialog", () => {
   });
 
   it("提交登录调 store：载荷携带档案 baseUrl，成功后登录态上屏（对话框切已登录区）", async () => {
-    const sent: Array<{ baseUrl: string; username: string; password: string }> = [];
+    const sent: Parameters<ApiccApi["onlineLogin"]>[0][] = [];
     const { api } = await mountDialog();
     const original = api.onlineLogin.bind(api);
     api.onlineLogin = async (input) => {
@@ -556,4 +586,18 @@ describe("OnlineLoginDialog 登出前草稿确认（终审 Important 2）", () =
     expect(tabs.tabs).toHaveLength(0); // 无草稿也关签：登出牵连全部在线工作区，签表同步
     expect(online.sessions).toEqual({});
   });
+});
+
+it("offers organization sign-in for a configured profile and shows activation recovery",async()=>{
+  const {api,online}=await mountDialog({open:false});
+  api.authConfig=async()=>({allowRegistration:false,oidcEnabled:true,oidcRequired:true});
+  online.dialogOpen=true;
+  await flushPromises();
+  expect(expectBody("online-oidc").text()).toMatch(/企业|organization/i);
+  await expectBody("online-recover").trigger("click");
+  await flushPromises();
+  expect(expectBody("online-recovery").text()).toMatch(/激活码|activation code/i);
+  online.dialogOpen=false;
+  await flushPromises();
+  expect(bodyHas("online-recovery")).toBe(false);
 });

@@ -2,6 +2,9 @@ package com.autumnharvestc.server.access;
 
 import com.autumnharvestc.server.core.*;
 import com.autumnharvestc.server.store.*;
+import com.autumnharvestc.server.admin.AccountResponsibilities;
+import com.autumnharvestc.server.admin.SensitiveOperation;
+import org.springframework.context.ApplicationEventPublisher;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.*;
 import org.springframework.dao.DuplicateKeyException;
@@ -22,6 +25,8 @@ public class AccessMutationService {
     private final ProjectAccessService access;
     private final PermissionService permissions;
     private final AccessRepo records;
+    private final AccountResponsibilities responsibilities;
+    private final ApplicationEventPublisher events;
     private final TransactionTemplate transactions;
     private final com.autumnharvestc.server.collaboration.policy.CollaborationPolicyRepo collaborationPolicyLocks;
     private final org.springframework.beans.factory.ObjectProvider<com.autumnharvestc.server.collaboration.grants.GrantService> grants;
@@ -30,11 +35,13 @@ public class AccessMutationService {
                                   WorkspaceRepo workspaces,ProjectRepo projects,ProjectAccessService access,
                                   PermissionService permissions,AccessRepo records,PlatformTransactionManager manager,
                                   com.autumnharvestc.server.collaboration.policy.CollaborationPolicyRepo collaborationPolicyLocks,
+                                  AccountResponsibilities responsibilities,ApplicationEventPublisher events,
                                   org.springframework.beans.factory.ObjectProvider<com.autumnharvestc.server.collaboration.grants.GrantService> grants) {
         this.acl=acl;this.memberships=memberships;this.users=users;this.tokens=tokens;this.workspaces=workspaces;
         this.projects=projects;this.access=access;this.permissions=permissions;this.records=records;
         transactions=new TransactionTemplate(manager);
         this.collaborationPolicyLocks=collaborationPolicyLocks;this.grants=grants;
+        this.responsibilities=responsibilities;this.events=events;
     }
     private enum Authority { WORKSPACE_ADMIN, PROJECT_ADMIN, SUPERADMIN }
 
@@ -97,12 +104,22 @@ public class AccessMutationService {
         scope(ws,project);
         if(userId!=null&&users.findById(userId).isEmpty())throw new ApiException(HttpStatus.NOT_FOUND,"user_not_found","目标用户不存在");
     }
+    /** Evaluate after prepare() has locked the live membership. Only directory sync or
+     * offboarding can replace/remove managed positions. Project ACLs remain independent. */
+    private void requireManualMembership(Long ws,Long userId) {
+        if(memberships.managed(userId).containsKey(ws))
+            throw new ApiException(HttpStatus.CONFLICT,"managed_membership","目录成员由身份源管理");
+    }
     private void writeMemberRole(UserAccount caller,Long ws,Long userId,Role role,long expected,JsonNode expectedActor) {
         Role current=memberships.findRole(ws,userId).orElse(null);
         if(current==Role.OWNER)throw new ApiException(HttpStatus.FORBIDDEN,"owner_immutable","不能变更 OWNER 的角色");
+        requireManualMembership(ws,userId);
         if(role==Role.OWNER){
             if(memberships.findRole(ws,caller.id()).orElse(null)!=Role.OWNER)
                 throw new ApiException(HttpStatus.FORBIDDEN,"requires_owner","提升为 OWNER 仅工作区 OWNER 可执行");
+            // prepare locked the recipient. Membership revision alone misses account deactivation.
+            if(users.findById(userId).orElseThrow().disabled())
+                throw new ApiException(HttpStatus.CONFLICT,"target_not_active_member","无法将所有权移交给已停用账号");
             long actorRevision=AccessRequests.actorRevision(expectedActor);
             if(records.changeMember(ws,userId,expected)==0)throw conflict();
             if(records.changeMember(ws,caller.id(),actorRevision)==0)throw conflict();
@@ -129,6 +146,7 @@ public class AccessMutationService {
             prepare(caller,ws,null,userId,false,Authority.WORKSPACE_ADMIN);
             Role role=memberships.findRole(ws,userId).orElseThrow(()->new ApiException(HttpStatus.NOT_FOUND,"member_not_found","目标不是工作区成员"));
             if(role==Role.OWNER)throw new ApiException(HttpStatus.FORBIDDEN,"owner_immutable","不能移除 OWNER");
+            requireManualMembership(ws,userId);
             var before=before(ws,null,userId);
             records.retainDeletedMember(ws,userId,expected);records.advanceMembershipEpoch(ws,userId);
             acl.suspendPositiveOverrides(ws,userId);memberships.delete(ws,userId);
@@ -184,8 +202,10 @@ public class AccessMutationService {
         transaction(()->{
             prepare(caller,ws,null,userId,false,Authority.SUPERADMIN);
             if(memberships.findRole(ws,userId).orElse(null)==Role.OWNER)throw new ApiException(HttpStatus.FORBIDDEN,"owner_immutable","不能变更 OWNER 的角色");
+            requireManualMembership(ws,userId);
             var before=before(ws,null,userId);
             if(records.changeMember(ws,userId,expected)==0)throw conflict();
+            events.publishEvent(new SensitiveOperation(caller.id(),userId,"workspace-role",ws,role.name(),expected));
             if(memberships.findRole(ws,userId).isPresent())memberships.updateRole(ws,userId,role);
             else{acl.suspendPositiveOverrides(ws,userId);memberships.insert(ws,userId,role);}
             finish(caller,before,ws,null,userId,false);records.audit(caller.id(),ws,null,userId,records.memberRevision(ws,userId),"admin-member-role-updated");
@@ -199,12 +219,106 @@ public class AccessMutationService {
             var before=before(null,null,userId);
             if(target==null)throw new ApiException(HttpStatus.NOT_FOUND,"user_not_found","未找到账号");
             if(caller.id().equals(userId)&&disabled)throw new ApiException(HttpStatus.BAD_REQUEST,"cannot_disable_self","不能停用自己的账号");
+            if(!disabled && users.directoryDeparted(userId))
+                throw new ApiException(HttpStatus.CONFLICT,"directory_departed","请先由目录确认账号重入");
             if(users.compareAndSetDisabled(userId,disabled,expected)==0)throw conflict();
-            if(disabled)tokens.revokeAllByUser(userId);
+            if(disabled){
+                if(target.disabled())users.retainManualHold(userId);
+                tokens.revokeAllByUser(userId);
+                if(!target.disabled())responsibilities.suspend(userId,null);
+            }else if(users.departed(userId)){
+                if(!memberships.workspacesOf(userId,true).isEmpty())
+                    throw new ApiException(HttpStatus.CONFLICT,"succession_required","请先完成离职账号的工作区所有权交接");
+                users.markDeparture(userId,false);
+            }
             finish(caller,before,null,null,userId,!target.disabled()&&disabled);
             records.audit(caller.id(),null,null,userId,users.stateRevision(userId),disabled?"account-disabled":"account-enabled");
         });
     }
+    /** A departure detaches ordinary positions. The OWNER stays frozen until a separate decision. */
+    public void depart(UserAccount caller,Long userId,long expected) {
+        transaction(()->{
+            setAccountState(caller,userId,true,expected);
+            users.markDeparture(userId,true);
+            for(long ws:memberships.workspacesOf(userId,false)) {
+                records.lockScope(ws,null,userId,false);
+                var before=before(ws,null,userId);
+                detach(ws,userId,records.memberRevision(ws,userId));
+                finish(caller,before,ws,null,userId,true);
+                records.audit(caller.id(),ws,null,userId,records.memberRevision(ws,userId),"member-departed");
+            }
+        });
+    }
+    private void detach(Long ws,Long userId,long expected) {
+        records.retainDeletedMember(ws,userId,expected);
+        records.advanceMembershipEpoch(ws,userId);
+        acl.suspendPositiveOverrides(ws,userId);
+        memberships.delete(ws,userId);
+    }
+
+    /** Only the transactionally approved handoff path may use this entry point.
+     * Active owners consent themselves. Frozen owners are detached after the recipient accepts. */
+    public void succeedOwner(UserAccount admin,Long ws,Long previous,Long successor,long outgoingRevision,long incomingRevision) {
+        transaction(()->{
+            prepare(admin,ws,null,successor,false,Authority.SUPERADMIN);
+            records.lockScope(ws,null,previous,false);
+            var outgoing=users.lockById(previous).orElseThrow(AccessMutationService::forbidden);
+            if(memberships.findRole(ws,previous).orElse(null)!=Role.OWNER || previous.equals(successor)
+                    || memberships.findRole(ws,successor).isEmpty() || memberships.managed(successor).containsKey(ws)
+                    || users.findById(successor).orElseThrow().disabled())throw forbidden();
+            var before=before(ws,null,null);
+            if(records.changeMember(ws,successor,incomingRevision)==0)throw conflict();
+            memberships.updateRole(ws,successor,Role.OWNER);
+            if(outgoing.disabled())detach(ws,previous,outgoingRevision);
+            else{
+                if(records.changeMember(ws,previous,outgoingRevision)==0)throw conflict();
+                memberships.updateRole(ws,previous,Role.ADMIN);
+            }
+            finish(admin,before,ws,null,null,false);
+            records.audit(admin.id(),ws,null,successor,records.memberRevision(ws,successor),"workspace-owner-transferred");
+        });
+    }
+    /** Internal only. A validated issuer or an authenticated platform sync supplies the desired scope. */
+    public void directoryMemberships(UserAccount actor,Long userId,Map<Long,MembershipRepo.DirectoryScope> desired) {
+        transaction(()->{
+            var current=memberships.managed(userId);
+            var scopes=new TreeSet<>(current.keySet());
+            scopes.addAll(desired.keySet());
+            for(Long ws:scopes) {
+                var target=desired.get(ws);
+                var existing=current.get(ws);
+                if(Objects.equals(target,existing))continue;
+                records.lockScope(ws,null,userId,false);
+                var role=memberships.findRole(ws,userId);
+                // Never replace an independently granted position or take over an OWNER.
+                if(role.isPresent() && (existing==null || role.get()==Role.OWNER)) continue;
+                if(target!=null) {
+                    if(target.role()!=Role.VIEWER && target.role()!=Role.EDITOR)throw forbidden();
+                    scope(ws,null);
+                    for(long project:target.projects()) scope(ws,project);
+                }
+                var before=before(ws,null,userId);
+                if(existing!=null)responsibilities.suspend(userId,ws);
+                if(records.changeMember(ws,userId,records.memberRevision(ws,userId))==0)throw conflict();
+                if(target==null) {
+                    records.advanceMembershipEpoch(ws,userId);
+                    acl.suspendPositiveOverrides(ws,userId);
+                    memberships.delete(ws,userId);
+                } else {
+                    if(role.isEmpty()) {
+                        acl.suspendPositiveOverrides(ws,userId);
+                        memberships.insert(ws,userId,target.role());
+                    } else memberships.updateRole(ws,userId,target.role());
+                    memberships.restrict(ws,userId,target);
+                }
+                tokens.revokeAllByUser(userId);
+                finish(actor,before,ws,null,userId,existing!=null);
+                records.audit(actor.id(),ws,null,userId,records.memberRevision(ws,userId),
+                        target==null?"directory-removed":"directory-mapped");
+            }
+        });
+    }
+
     public static ApiException conflict(){return new ApiException(HttpStatus.CONFLICT,"access_revision_conflict","授权修订已变化，请刷新后重试");}
     private static ApiException forbidden(){return new ApiException(HttpStatus.FORBIDDEN,"forbidden","当前账号或权限不可用");}
 }

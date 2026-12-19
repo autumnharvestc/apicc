@@ -1590,6 +1590,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
     },
 
     async onlineLogin(input: OnlineLoginInput): Promise<OnlineLoginOutput> {
+      if ("method" in input) throw new Error("enterprise-login-requires-connected-server");
       onlineUser = { id: "u-online-1", username: input.username, displayName: "示例用户" };
       onlineExpiresAt = new Date(Date.now() + 30 * 86_400_000).toISOString(); // 登录态 30 天（§2 D4 同口径）
       seedOnlineWorkspace();
@@ -1599,6 +1600,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       throw new Error("online-execution-requires-connected-server");
     },
     async onlineCollaboration() { throw new Error('online-collaboration-requires-connected-server'); },
+    async onlineIdentity() { throw new Error("identity-requires-connected-server"); },
     async onlineScheduling() { throw new Error('online-scheduling-requires-connected-server'); },
 
     async onlineLogout(): Promise<void> {

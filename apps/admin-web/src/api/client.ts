@@ -96,7 +96,7 @@ export interface AdminClient {
   clearToken(): void;
   /** 运行期接线/覆盖会话失效钩子（组合根先建 client 后建 session store 的装配顺序需要）。 */
   setOnUnauthorized(fn: () => void): void;
-  authConfig(): Promise<{ allowRegistration: boolean }>;
+  authConfig(): Promise<{ allowRegistration: boolean; oidcEnabled?: boolean; oidcRequired?: boolean; oidcLogout?: boolean }>;
   register(input: AdminRegisterInput): Promise<AdminUser>;
   login(credentials: { username: string; password: string }): Promise<AdminLoginResult>;
   logout(): Promise<void>;
@@ -313,7 +313,9 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     },
 
     async authConfig() {
-      return (await request({ method: "GET", path: "/auth/config", anonymous: true, schema: z.object({ allowRegistration: z.boolean() }) })) as { allowRegistration: boolean };
+      const schema=z.object({allowRegistration:z.boolean(),oidcEnabled:z.boolean().optional(),
+        oidcRequired:z.boolean().optional(),oidcLogout:z.boolean().optional()});
+      return await request({method:"GET",path:"/auth/config",anonymous:true,schema}) as z.infer<typeof schema>;
     },
 
     async register(input) {

@@ -213,6 +213,7 @@ async function startDesktop() {
   // 在线依赖（M3-B 任务 1，规格 §2 D9）：token 存 userData 目录（safeStorage 加密，
   // 不可用降级明文 + warn）；client 用全局 fetch（Node 22 内置），超时默认 15s。
   const online = {
+    openExternal: (url:string)=>shell.openExternal(url),
     createClient: (baseUrl: string, hooks: { onUnauthorized: () => void }) =>
       createOnlineClient({ baseUrl, fetch: globalThis.fetch, timeoutMs: 15_000, onUnauthorized: hooks.onUnauthorized }),
     tokenStore: createTokenStore({ dir: app.getPath("userData"), storage: safeStorage }),

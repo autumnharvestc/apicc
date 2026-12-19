@@ -48,10 +48,12 @@ apicc:
     console-dir: ./console
     # 注册默认关闭（部署线 D5）：首个账号走启动引导（AdminBootstrap），批量拉人时用环境变量临时开启
     allow-registration: false
-    # 首个管理员启动引导（部署线 D6）：users 空表时按以下凭据建号；口令未设则随机生成并 WARN 打印日志（仅一次）
+    # 未配密码时以待激活状态建管，需设置独立的一次性激活码，凭据不进入日志。
     # 容器环境变量（下划线形态）：APICC_SERVER_ADMIN_USERNAME / APICC_SERVER_ADMIN_PASSWORD
     admin-username: ""
     admin-password: ""
+    admin-activation-code: ""
+    idle-timeout-minutes: 60
     token-ttl-days: 30
   # 实体 id 生成策略（2026-09-09 BIGINT 化口径 2 的扩展点）：默认 identity=数据库 IDENTITY 自增，
   # 本项仅接受 identity（配置其他值启动即失败，且仅在走默认实现时校验）；外部策略（如雪花）不走此开关——
