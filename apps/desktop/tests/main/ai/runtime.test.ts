@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -40,18 +42,25 @@ export async function setup(transport?: typeof fetch, onProgress?: (event: impor
   const runtime = createDesktopAiRuntime({ personal, sources, onProgress, fetch: transport ?? (async (url, init = {}) => { calls.push({ url: String(url), init }); return response(); }) });
   return { runtime, sources, personal, session, root, privateRoot, calls };
 }
-it('A07 binds policy to each outbound preview, rejects a changed policy and rechecks before delivering results',async()=>{
+it.each(["policy","personal","gateway"] as const)('A07/A10 checks each online preview again during dispatch and result delivery (%s)',async scenario=>{
   const f=await setup(),owner={};
   const project=makeWorkspace().groups[0]!.projects[0]!;
   const context={serverId:'https://control.test/api/v1',ownerId:'7',scope:{workspaceId:'11',groupId:'22',projectId:'33'}};
   const files=[...encodeContractProjectFiles(project).files].map(([path,content])=>({path,content,version:'1',hash:require('node:crypto').createHash('sha256').update(content).digest('hex'),size:Buffer.byteLength(content)}));
-  let revision='a'.repeat(64);
+  let revision='a'.repeat(64), authorizations=0;
   const received:string[]=[];
   const transport:typeof fetch=async (url,init)=>{
     const path=String(url);
     if(path.endsWith('/auth/login'))return Response.json({token:'member',expiresAt:'2099-01-01T00:00:00Z',user:{id:'7',username:'member',displayName:'Test',role:'USER',disabled:false}});
     if(path.endsWith('/assets'))return Response.json({...context.scope,format:'contract-files-v1',contractProjectId:project.id,version:'1',manifestHash:'a'.repeat(64),files});
-    if(path.endsWith('/ai/preview'))return Response.json({mode:'gateway',target:'approved',revision});
+    if(path.endsWith('/ai/preview')){
+      authorizations++;
+      if(scenario!=="policy" && authorizations===3){
+        // Change the credential after start and during the policy check that precedes dispatch.
+        await f.personal.write({operation:"remove-credential",connectionId:"c",expectedRevision:4},{});
+      }
+      return Response.json({mode:scenario==="personal"?"personal":"gateway",target:'approved',revision});
+    }
     if(path.endsWith('/ai/invoke')){received.push(JSON.stringify([init?.headers,init?.body]));revision='c'.repeat(64);return response();}
     throw Error('unexpected transport');
   };
@@ -68,6 +77,12 @@ it('A07 binds policy to each outbound preview, rejects a changed policy and rech
     const prepare=()=>runtime.prepare(input,owner);
     const start=(previewId:string)=>runtime.start({selection:choice,operationId:randomUUID(),previewId},owner);
     const old=await prepare();
+    if(scenario!=="policy"){
+      await expect(start(old.previewId)).rejects.toThrow("ai-configuration-changed");
+      expect(authorizations).toBe(3);
+      expect(direct).toHaveLength(0);expect(received).toHaveLength(0);
+      return;
+    }
     revision='b'.repeat(64);
     await expect(start(old.previewId)).rejects.toThrow(/ai-policy-changed/);
     expect(direct).toHaveLength(0);expect(received).toHaveLength(0);
@@ -75,6 +90,20 @@ it('A07 binds policy to each outbound preview, rejects a changed policy and rech
     await expect(start(current.previewId)).rejects.toThrow(/ai-policy-changed/);
     expect(received).toHaveLength(1);expect(received[0]).not.toContain('sk-runtime-synthetic');expect(direct).toHaveLength(0);
   }finally{vi.unstubAllGlobals();}
+});
+it('A11 binds the saved plan to the preview and suppresses derived coverage when fields are excluded', async () => {
+  const f = await setup(), owner = {};
+  const contractReview = "relationships. boundary missing 2";
+  const choices = await f.runtime.inspectChoices({ operation: "capture", input: { selection, contractReview } }, owner);
+  const input = { selection, contractReview, bodySelection: [], choicesId: choices.choicesId };
+  const a = await f.runtime.prepare(input, owner);
+  expect(a.preview.outbound!.content).toContain(contractReview);
+  await expect(f.runtime.prepare({ ...input, contractReview: "changed" }, owner)).rejects.toThrow("ai-choices-input-changed");
+  const b = await f.runtime.prepare({ ...input, excludeFields: ["cases"] }, owner);
+  expect(b.preview.outbound!.content).not.toContain(contractReview);
+  const c = await f.runtime.prepare(input, owner);
+  await f.runtime.start({ selection, previewId: c.previewId, operationId: randomUUID() }, owner);
+  expect(JSON.parse(String(f.calls[0]!.init.body)).messages[1].content).toContain(contractReview);
 });
 it('A09 returns selected redacted material and reprojects choice-bound previews after excluding fields',async()=>{
   const f=await setup(),owner={};
@@ -510,7 +539,47 @@ describe("desktop AI runtime", () => {
     } finally { runtime.clearOwner(firstOwner); runtime.clearOwner(secondOwner); }
   });
 
-  it("freezes endpoint, auth and repair budget for the operation while later settings change", async () => {
+  it("A10 invalidates a prepared preview and source choices after another window replaces the RAM key, even with the same value", async () => {
+    const f=await setup(), first={}, second={};
+    const replace=()=>f.personal.write({operation:"credential",connectionId:"c",expectedRevision:4,mode:"session-only",value:"same-ram-key"},second);
+    await replace();
+    const choices=await f.runtime.inspectChoices({operation:"capture",input:{selection}},first);
+    const input={selection,bodySelection:[],choicesId:choices.choicesId};
+    const before=await f.runtime.prepare(input,first);
+    await replace();
+    expect((await f.personal.repository.read()).revision).toBe(4);
+    await expect(f.runtime.start({previewId:before.previewId,operationId:randomUUID(),selection},first)).rejects.toThrow("ai-configuration-changed");
+    await expect(f.runtime.prepare(input,first)).rejects.toThrow("ai-configuration-changed");
+    expect(f.calls).toHaveLength(0);
+    const next=await f.runtime.prepare({selection,bodySelection:[]},first);
+    await expect(f.runtime.start({previewId:next.previewId,operationId:randomUUID(),selection},first)).resolves.toMatchObject({purpose:"case-suggestion"});
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it.each(["remove","rotate-ram"] as const)("A10 two windows %s prevents queued requests and delivery of a response already in flight", async action=>{
+    let finish!:(response:Response)=>void, sent=0;
+    const gate=new Promise<Response>(resolve=>{finish=resolve;});
+    const phases:string[]=[];
+    const f=await setup(async()=>++sent===1?gate:response(),event=>phases.push(event.phase));
+    const a={}, b={};
+    const p=await f.runtime.prepare({selection,bodySelection:[]},a);
+    const first=f.runtime.start({previewId:p.previewId,operationId:randomUUID(),selection},a).catch(error=>error);
+    try {
+      await vi.waitFor(()=>expect(sent).toBe(1));
+      const q=await f.runtime.prepare({selection,bodySelection:[]},b);
+      const second=f.runtime.start({previewId:q.previewId,operationId:randomUUID(),selection},b).catch(error=>error);
+      await vi.waitFor(()=>expect(phases).toContain("queued"));
+      if(action==="remove")await f.personal.write({operation:"remove-credential",connectionId:"c",expectedRevision:4},b);
+      else await f.personal.write({operation:"credential",connectionId:"c",expectedRevision:4,mode:"session-only",value:"ram-replacement"},b);
+      finish(response());
+      const outcomes=await Promise.all([first,second]);
+      expect(sent).toBe(1);
+      for(const outcome of outcomes)expect(outcome).toBeInstanceOf(Error);
+      expect(outcomes.map(String).join(" ")).not.toMatch(/ram-replacement|sk-runtime/);
+    } finally {finish(response());f.runtime.clearOwner(a);f.runtime.clearOwner(b);await first;}
+  });
+
+  it("A10 suppresses structural repair after an address change instead of sending to either endpoint", async () => {
     let announce!: () => void, release!: (response: Response) => void;
     const entered = new Promise<void>(r => { announce = r; }), pendingResponse = new Promise<Response>(r => { release = r; });
     const traffic: { url: string; auth: string | null }[] = [];
@@ -520,8 +589,68 @@ describe("desktop AI runtime", () => {
     await entered;
     const doc = await personal.repository.read(); await personal.host.saveConnection({ ...doc.connections[0]!, baseUrl: "https://new-address.example/v1" }, doc.revision);
     release(response("not valid JSON"));
-    expect(await pending).toMatchObject({ purpose: "case-suggestion" });
-    expect(traffic).toEqual([{ url: "https://ai.example/v1/chat/completions", auth: "Bearer sk-runtime-synthetic" }, { url: "https://ai.example/v1/chat/completions", auth: "Bearer sk-runtime-synthetic" }]);
+    await expect(pending).rejects.toThrow("ai-configuration-changed");
+    expect(traffic).toEqual([{ url: "https://ai.example/v1/chat/completions", auth: "Bearer sk-runtime-synthetic" }]);
+  });
+
+  it.each(["retry","repair"] as const)("A10 unchanged settings allow an authorized %s on the same endpoint", async mode=>{
+    const sent:{url:string;auth:string|null}[]=[];
+    const f=await setup(async(url,init)=>{
+      sent.push({url:String(url),auth:new Headers(init?.headers).get("authorization")});
+      if(sent.length>1)return response();
+      return mode==="retry"?Response.json({error:{code:"rate_limit_exceeded"}},{status:429,headers:{"retry-after":"0"}}):response("invalid JSON");
+    });
+    const owner={}, preview=await f.runtime.prepare({selection,bodySelection:[]},owner);
+    await expect(f.runtime.start({previewId:preview.previewId,operationId:randomUUID(),selection},owner)).resolves.toMatchObject({purpose:"case-suggestion"});
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toEqual({url:"https://ai.example/v1/chat/completions",auth:"Bearer sk-runtime-synthetic"});
+    expect(sent[1]).toEqual(sent[0]);
+  });
+
+  it("A10 refuses a retry following a persistent rotation from a second host on the same private directory", async()=>{
+    let sent=0;
+    const f=await setup(async()=>{
+      if(++sent>1)return response();
+      const writer=createDesktopAiPersonal({privateRoot:f.privateRoot,storage,platform:"win32"});
+      await writer.host.setCredential("c","replacement-key","persistent",4);
+      return Response.json({error:{code:"rate_limit_exceeded"}},{status:429,headers:{"retry-after":"0"}});
+    });
+    const owner={}, preview=await f.runtime.prepare({selection,bodySelection:[]},owner);
+    await expect(f.runtime.start({previewId:preview.previewId,operationId:randomUUID(),selection},owner)).rejects.toThrow("ai-configuration-changed");
+    expect(sent).toBe(1);
+  });
+
+  it("A10 checks disk on completion when another process changes model preferences", async()=>{
+    let sent=0;
+    const f=await setup(async()=>{
+      sent++;
+      await promisify(execFile)(process.execPath,["--input-type=module","-e",`
+        import {createAiConfigRepository} from "@apicc/core";
+        const store=createAiConfigRepository({privateRoot:process.argv[1]});
+        const doc=await store.read();
+        doc.bindings=[];
+        await store.write(doc,doc.revision);
+      `,f.privateRoot]);
+      return response();
+    });
+    const owner={}, preview=await f.runtime.prepare({selection,bodySelection:[]},owner);
+    await expect(f.runtime.start({previewId:preview.previewId,operationId:randomUUID(),selection},owner)).rejects.toThrow("ai-configuration-changed");
+    expect((await f.personal.repository.read()).revision).toBe(5);
+    expect(sent).toBe(1);
+  });
+
+  it.each(["testConnection","discover"] as const)("A10 drops a late %s result after the secure store becomes unavailable",async method=>{
+    let calls=0;
+    const f=await setup(async()=>{
+      calls++;
+      Object.defineProperty(f.personal.backend,"availability",{value:"unavailable"});
+      return method==="discover"?Response.json({data:[{id:"stale-model"}]}):response('{"ok":true}');
+    });
+    if(method==="discover")await enableDiscovery(f.personal);
+    const outcome=method==="discover"?f.runtime.discover({connectionId:"c",operationId:randomUUID()},{}):
+      f.runtime.testConnection({modelProfileId:"m",operationId:randomUUID()},{});
+    await expect(outcome).rejects.toThrow("ai-configuration-changed");
+    expect(calls).toBe(1);
   });
 
   it("cancels the actual repair request through the same operation and never delivers its late valid result", async () => {

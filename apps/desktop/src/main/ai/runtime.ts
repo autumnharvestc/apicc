@@ -12,10 +12,11 @@ import { AiApplicationProtectionSchema } from "@apicc/core/schema";
 import { AiConfigurationError } from "@apicc/core/ai/config";
 import type { CapturedAiSource } from "./sources.js";
 
-type PreviewRecord = { id: string; selection: AiPrepareInput["selection"]; context: CapturedAiSource; preview: AiContextPreview; resolved: AiResolvedInvocation; revision: number; policy?: AiPolicyPlan };
-type ChoicesRecord = { id: string; input: AiPrepareInput; context: CapturedAiSource; resolved: AiResolvedInvocation; revision: number; metadata: AiContextChoices; totals: { evidence: number; bodies: number }; cursors: Partial<Record<'evidence' | 'bodies', { token: string; offset: number; limit: number }>> };
+type PersonalSettings = { revision: number; generation: number; connection: AiResolvedInvocation["connection"] };
+type PreviewRecord = { id: string; selection: AiPrepareInput["selection"]; context: CapturedAiSource; preview: AiContextPreview; resolved: AiResolvedInvocation; settings: PersonalSettings; policy?: AiPolicyPlan };
+type ChoicesRecord = { id: string; input: AiPrepareInput; context: CapturedAiSource; resolved: AiResolvedInvocation; settings: PersonalSettings; metadata: AiContextChoices; totals: { evidence: number; bodies: number }; cursors: Partial<Record<'evidence' | 'bodies', { token: string; offset: number; limit: number }>> };
 type OwnerState = { closed: boolean; preparing?: AbortController; preview?: PreviewRecord; choices?: ChoicesRecord; operations: Map<string, AbortController> };
-type Credentials = { value: AiResolvedCredentials; record?: PreviewRecord };
+type Credentials = { value: AiResolvedCredentials; settings: PersonalSettings; record?: PreviewRecord; invalidated?: boolean };
 /** Observe late readonly completion/failure, but never hold a cancelled caller open. */
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -66,14 +67,47 @@ function choicesPage<S extends 'evidence' | 'bodies'>(record: ChoicesRecord, sec
 export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; sources: DesktopAiSources; fetch?: typeof fetch; onProgress?: (event: import("@apicc/core").AiProgress & { operationId: string }, owner: object) => void }) {
   const owners = new WeakMap<object, OwnerState>();
   const credentials = new AsyncLocalStorage<Credentials>();
-  const host = createAiInvocationHost({ async fetch(input,init={}) {
-    const record=credentials.getStore()?.record;
-    const direct=()=>(options.fetch??globalThis.fetch)(input,init);
-    if (!record) return direct();
-    const signal=init.signal??new AbortController().signal;
-    await record.context.assertCurrent(signal);
+  const captureSettings = (revision: number, connection: PersonalSettings["connection"]): PersonalSettings => ({
+    revision, connection, generation: options.personal.host.credentialGeneration(connection.id),
+  });
+  async function assertSettingsCurrent(settings: PersonalSettings, signal: AbortSignal) {
     signal.throwIfAborted();
-    return record.policy ? record.policy.send(init,direct) : direct();
+    const document = await untilAborted(options.personal.repository.read(), signal);
+    signal.throwIfAborted();
+    if (document.revision !== settings.revision ||
+        options.personal.host.credentialGeneration(settings.connection.id) !== settings.generation)
+      throw new Error("ai-configuration-changed");
+  }
+  // The OS store may become unavailable independently of config writes. A fresh lookup
+  // can only verify the original authorization, never substitute a newly rotated key.
+  async function assertAuthorized(scope: Credentials, signal: AbortSignal) {
+    signal.throwIfAborted();
+    try {
+      if (!scope.record?.policy?.managed) {
+        const current = await untilAborted(options.personal.host.credentialResolver.resolve(scope.settings.connection), signal);
+        if (!isDeepStrictEqual(current, scope.value)) throw new Error("ai-configuration-changed");
+      }
+      await assertSettingsCurrent(scope.settings, signal);
+    } catch {
+      signal.throwIfAborted();
+      // The invocation host classifies transport exceptions. Preserve this local cause.
+      scope.invalidated = true;
+      throw new Error("ai-configuration-changed");
+    }
+  }
+  const host = createAiInvocationHost({ async fetch(input,init={}) {
+    const scope=credentials.getStore();
+    if (!scope) throw new Error("ai-operation-unavailable");
+    const record=scope.record;
+    const signal=init.signal??new AbortController().signal;
+    const direct=async()=>{
+      await assertAuthorized(scope, signal);
+      signal.throwIfAborted();
+      return (options.fetch??globalThis.fetch)(input,init);
+    };
+    await record?.context.assertCurrent(signal);
+    signal.throwIfAborted();
+    return record?.policy ? record.policy.send(init,direct,active=>assertAuthorized(scope,active)) : direct();
   }, credentials: { async resolve() {
     const current = credentials.getStore(); if (!current) throw new Error("ai-operation-unavailable"); return structuredClone(current.value);
   } } });
@@ -102,19 +136,25 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
     try { const result = await untilAborted(work(abort.signal, configure), abort.signal); abort.signal.throwIfAborted(); if (state.closed) throw new Error("ai-owner-closed"); return result; }
     finally { clearTimeout(timer); if (state.operations.get(operationId) === abort) state.operations.delete(operationId); operationCount--; }
   }
-  async function authenticated<T>(connection: AiResolvedInvocation["connection"], signal: AbortSignal, work: (sanitizer: ReturnType<typeof createCredentialOutputSanitizer>) => Promise<T>): Promise<T> {
-    const value = await options.personal.host.credentialResolver.resolve(connection); signal.throwIfAborted();
+  async function authenticated<T>(settings: PersonalSettings, signal: AbortSignal, work: (sanitizer: ReturnType<typeof createCredentialOutputSanitizer>) => Promise<T>): Promise<T> {
+    const value = await options.personal.host.credentialResolver.resolve(settings.connection); signal.throwIfAborted();
+    const scope: Credentials = { settings, value };
     const markers = Object.values(value.headers).flatMap(v => /^Bearer /i.test(v) ? [v, v.slice(7)] : [v]);
     const sanitizer = createCredentialOutputSanitizer(markers);
-    try { return await credentials.run({ value }, () => work(sanitizer)); }
+    try {
+      const result = await credentials.run(scope, () => work(sanitizer));
+      await assertAuthorized(scope, signal);
+      return result;
+    }
     catch (error) {
+      if (scope.invalidated) throw new Error("ai-configuration-changed");
       const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "ai-request-failed";
       throw new Error(sanitizer.redactText(`AI 请求失败（${/^[a-z][a-z0-9-]{0,100}$/.test(code) ? code : "ai-request-failed"}）`));
     } finally { markers.length = 0; }
   }
   async function assertChoicesCurrent(record: ChoicesRecord, signal: AbortSignal) {
     await record.context.assertCurrent(signal);
-    if ((await options.personal.repository.read()).revision !== record.revision) throw new Error('ai-configuration-changed');
+    await assertSettingsCurrent(record.settings, signal);
     await record.context.assertCurrent(signal);
   }
   return {
@@ -140,10 +180,12 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         const context = await options.sources.capture(input, abort.signal, owner);
         const { document } = await options.personal.host.snapshot();
         const resolved = resolveAiInvocation({ document, purpose: input.selection.business.purpose, projectKey: context.projectKey, modelProfileId: input.modelProfileId });
+        const settings = captureSettings(document.revision, resolved.connection);
         const metadata = choicesMetadata(context, input);
         await context.assertCurrent(abort.signal); abort.signal.throwIfAborted();
+        await assertSettingsCurrent(settings, abort.signal);
         if (state.closed || state.preparing !== abort) throw new Error('ai-preview-replaced');
-        const record: ChoicesRecord = { id: randomUUID(), input, context, resolved, revision: document.revision, ...catalog(metadata), cursors: {} };
+        const record: ChoicesRecord = { id: randomUUID(), input, context, resolved, settings, ...catalog(metadata), cursors: {} };
         state.choices = record;
         return publicChoices(record);
       } catch (error) {
@@ -169,7 +211,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         const resolved = structuredClone(base);
         resolved.budgets = { ...resolved.budgets, deadlineMs: base.protection.connectionTestTimeoutMs, requestTimeoutMs: base.protection.connectionTestTimeoutMs,
           maxOutputTokens: Math.min(16, base.budgets.maxOutputTokens), totalOutputTokens: Math.min(16, base.budgets.maxOutputTokens), maxRequests: 1, transportRetries: 0, repairAttempts: 0 };
-        return authenticated(resolved.connection, signal, () => host.run({ resolved, signal }, async session => {
+        return authenticated(captureSettings(document.revision,resolved.connection), signal, () => host.run({ resolved, signal }, async session => {
           await session.invoke({ kind: "initial", messages: [{ role: "user", content: 'Return JSON {"ok":true}' }], outputSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false } });
           return { ok: true as const };
         }));
@@ -179,12 +221,13 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
       return owned(input.operationId, owner, "modelDiscoveryTimeoutMs", async (signal, configure) => {
         const document = await options.personal.repository.read();
         signal.throwIfAborted(); configure(document.application.protection);
-        const catalog = await options.personal.catalog(); signal.throwIfAborted();
         const connection = document.connections.find(c => c.id === input.connectionId);
         if (!connection) throw new Error("ai-connection-unavailable");
+        const settings = captureSettings(document.revision, connection);
+        const catalog = await options.personal.catalog(); signal.throwIfAborted();
         const template = catalog.catalog.find(t => t.id === connection.templateSource?.id && t.revision === connection.templateSource.revision);
         if (!template?.modelDiscovery || template.baseUrl !== connection.baseUrl || !isDeepStrictEqual(template.auth, connection.auth)) return { status: "unsupported", models: [], reason: "manual-model-configuration-required" };
-        return authenticated(connection, signal, sanitizer =>
+        return authenticated(settings, signal, sanitizer =>
           host.runAuxiliary({ connection, protection: document.application.protection, signal, timeoutMs: document.application.protection.modelDiscoveryTimeoutMs }, async session => {
             const raw: unknown = JSON.parse(await session.request());
             if (!raw || typeof raw !== "object" || !("data" in raw) || !Array.isArray(raw.data)) throw new Error("ai-discovery-response-invalid");
@@ -210,7 +253,12 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         const context = choice?.context ?? await options.sources.capture(input, abort.signal, owner);
         const { document } = await options.personal.host.snapshot();
         const resolved = choice?.resolved ?? resolveAiInvocation({ document, purpose: input.selection.business.purpose, projectKey: context.projectKey, modelProfileId: input.modelProfileId });
+        const settings = choice?.settings ?? captureSettings(document.revision, resolved.connection);
         const preview = prepareAiContext({ ...context.business, snapshot: context.snapshot, context: context.snapshot.context, source: context.source,
+          // Coverage is derived from the complete contract and existing requests.
+          // Drop it on any partial projection, even if the choices were captured earlier.
+          ...(input.contractReview && !input.excludeFields?.length && context.business.purpose === "case-suggestion" && !input.currentDraft
+            ? { instruction: input.contractReview } : {}),
           bodySelection: input.bodySelection, excludeFields: input.excludeFields, maxContextBytes: resolved.budgets.maxInputBytes, candidateCount: resolved.budgets.candidateCount, currentDraft: context.currentDraft,
           ...(context.business.purpose === "report-analysis" ? { evidenceSelection: input.evidenceSelection } : {}),
         });
@@ -220,10 +268,11 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         if (choice && state.choices !== choice) throw new Error("ai-preview-replaced");
         if (context.source.kind==="online" && !context.policy) throw new Error("ai-policy-unavailable");
         const policy=await context.policy?.(preview,resolved,abort.signal);
+        await assertSettingsCurrent(settings, abort.signal);
         abort.signal.throwIfAborted();
         if (state.closed || state.preparing!==abort || (choice && state.choices!==choice)) throw new Error("ai-preview-replaced");
         const record: PreviewRecord = { id: randomUUID(), selection: structuredClone(input.selection), context, preview,
-          resolved:policy?.resolved??resolved, policy, revision: document.revision };
+          resolved:policy?.resolved??resolved, policy, settings };
         state.preview = record;
         return { previewId: record.id, preview: publicPreview(record) };
       } finally { if (state.preparing === abort) state.preparing = undefined; }
@@ -237,23 +286,27 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
       const abort = new AbortController(); state.operations.set(input.operationId, abort); operationCount++;
       const timer = setTimeout(() => abort.abort(new Error("ai-deadline")), record.resolved.budgets.deadlineMs);
       let markers: string[] = [];
+      let scope: Credentials | undefined;
       try {
         await record.context.assertCurrent(abort.signal);
-        if ((await options.personal.repository.read()).revision !== record.revision) throw new Error("ai-configuration-changed");
+        await assertSettingsCurrent(record.settings, abort.signal);
         await record.policy?.assertCurrent(abort.signal);
         const value = record.policy?.managed ? { audience: aiCredentialAudience(record.resolved.connection), headers: {} }
           : await options.personal.host.credentialResolver.resolve(record.resolved.connection);
         markers = Object.values(value.headers).flatMap(v => /^Bearer /i.test(v) ? [v, v.slice(7)] : [v]);
         abort.signal.throwIfAborted();
-        const result = await credentials.run({ value, record }, () => runAiAssistance(record.preview, record.resolved, host, { signal: abort.signal,
+        scope = { value, record, settings:record.settings };
+        const result = await credentials.run(scope, () => runAiAssistance(record.preview, record.resolved, host, { signal: abort.signal,
           onProgress: event => { if (!state.closed && !abort.signal.aborted) options.onProgress?.({ operationId: input.operationId, phase: event.phase, attempt: event.attempt, ...(event.receivedBytes !== undefined ? { receivedBytes: event.receivedBytes } : {}) }, owner); },
         }));
         await record.context.assertCurrent(abort.signal);
         await record.policy?.assertCurrent(abort.signal);
+        await assertAuthorized(scope, abort.signal);
+        abort.signal.throwIfAborted();
         if (state.closed) throw new Error("ai-owner-closed");
         return createCredentialOutputSanitizer(markers).redactValue(publicResult(result));
       } catch (error) {
-        error=record.policy?.failure()??error;
+        error=scope?.invalidated ? new Error("ai-configuration-changed") : record.policy?.failure()??error;
         const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : error instanceof Error ? error.message : "ai-operation-failed";
         throw new Error(createCredentialOutputSanitizer(markers).redactText(/^[a-z][a-z0-9-]{0,100}$/.test(code) ? `AI 辅助失败（${code}）` : "AI 辅助失败，请检查个人设置和来源后重试"));
       } finally { clearTimeout(timer); state.operations.delete(input.operationId); operationCount--; markers = []; }

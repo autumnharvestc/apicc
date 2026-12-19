@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { coverageReview } from "../../../src/renderer/src/ai/contractCoverage.js";
 import type { HttpRequest } from "@apicc/core/schema";
 import { contractDeltas, withoutAuthentication } from "../../../src/renderer/src/ai/contractDifferences.js";
 
@@ -23,4 +24,16 @@ it("A11 explicitly suppresses inherited auth only in the independent draft", () 
   expect(result.disableInheritedAuth).toBe(true);
   expect(request.disableInheritedAuth).toBeUndefined();
   expect(contractDeltas(request, result)).toEqual(["auth"]);
+});
+
+it("A11 summarizes distinct dimensions, actual gaps and error choices without user values or names", () => {
+  const row = { request, input: "secret-value", field: "body.private", source: "body.private", valid: true, duplicate: true, rule: "minimum" };
+  const review = coverageReview([row, { ...row, field: "query.secret-key", duplicate: false, rule: "missing" },
+    { ...row, rule: "sample:private-name" }], ["422", "default", "secret-response"], "relationships");
+  expect(review).toContain("boundary matched 1 gap 0");
+  expect(review).toContain("omission matched 0 gap 1");
+  expect(review).toContain("boundary + omission");
+  expect(review).toContain("422");
+  expect(review).not.toMatch(/secret|private/);
+  expect(coverageReview([row, { ...row, rule: "missing" }], [], "relationships")).not.toContain("boundary + omission");
 });

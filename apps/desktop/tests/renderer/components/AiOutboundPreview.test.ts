@@ -8,6 +8,22 @@ import AiSuggestionsDrawer from '../../../src/renderer/src/components/AiSuggesti
 enableAutoUnmount(afterEach);
 beforeAll(()=>{ Object.defineProperty(window,'matchMedia',{configurable:true,value:()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}})}); });
 describe('AI outbound confirmation',()=>{
+  it.each(['zh-CN','en'] as const)('explains a credential change and retires the consumed preview in %s',async locale=>{
+    const {ai,api}=await seedAiBusinessFixture();
+    let attempts=0;
+    api.aiStart=async()=>{attempts++;throw new Error('AI 辅助失败（ai-configuration-changed）');};
+    await ai.fetchSuggestions();
+    const ui=createI18nInstance();ui.setLocale(locale);
+    mount(AiSuggestionsDrawer,{props:{ai},global:{plugins:[ui.i18n]}});
+    await ai.confirmAssistance();
+    await flushPromises();
+    expect(ai.outboundPreview).toBeNull();
+    expect(ai.contentChoices).toBeNull();
+    expect(ai.businessResult).toBeNull();
+    expect(document.body.textContent).toContain(locale==='en'?'Check your connection and credentials':'请核对连接和凭据');
+    await ai.confirmAssistance();
+    expect(attempts).toBe(1);
+  });
   it('invalidates a denied policy confirmation and prevents retry with an old preview',async()=>{
     const {ai,api}=await seedAiBusinessFixture();
     let attempts=0;

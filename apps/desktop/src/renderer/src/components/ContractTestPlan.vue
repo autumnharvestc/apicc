@@ -6,6 +6,7 @@ import { adoptContractRows, contractAssertion, planContractTests, type ApiAsset,
 import type { useEditorStore } from "../stores/editor.js";
 import type { AiStore } from "../stores/ai.js";
 import { assertContractPreview, type ContractPreview } from "../../../shared/contractPreview.js";
+import { coverageReview, type CoverageFocus } from "../ai/contractCoverage.js";
 import { contractDeltas } from "../ai/contractDifferences.js";
 
 const props = defineProps<{
@@ -79,6 +80,7 @@ const visible = computed(() => (plan.value?.rows ?? []).map((row, index) => ({ro
   [field(row.field), row.field, label(row.rule), value(row.input)].join(" ").toLowerCase().includes(filter.value.trim().toLowerCase())));
 const selectedResponses = (indexes: number[]) => plan.value?.responses.filter((r, index) => r.supported && indexes.includes(index)) ?? [];
 const previewName = (row: ContractRow) => field(row.field) + " · " + label(row.rule) + " " + value(row.input).slice(0, 48);
+const focus = ref<CoverageFocus>("gaps");
 const coverage = computed(() => {
   const rows = plan.value?.rows ?? [];
   return { covered: rows.filter(row => row.duplicate).length, gaps: rows.filter(row => !row.duplicate).length,
@@ -87,10 +89,12 @@ const coverage = computed(() => {
 async function suggest() {
   const selected = plan.value, source = resources.value;
   if (!selected || !source || !props.ai || stale.value || props.readOnly) return;
-  const current = () => plan.value === selected && !stale.value && !props.readOnly && props.canOperate?.() !== false;
+  const direction = focus.value;
+  const current = () => focus.value === direction && plan.value === selected && !stale.value && !props.readOnly && props.canOperate?.() !== false;
   const request = (JSON.parse(session.value!.snapshot) as ApiAsset).contract.request;
   await props.ai.fetchSuggestions(undefined, undefined, current, {
     savedContractRows: selected.rows,
+    review: coverageReview(selected.rows, coverage.value.errors, direction),
     labels: selected.rows.map(row => [previewName(row), row.valid ? tr("符合约束","Valid input") : label(row.reason ?? "unsupported"),
       tr("依据","Based on") + " " + field(row.source),
       tr("变化","Changed") + " " + (request.protocol === "http" && contractDeltas(request, row.request).map(field).join(", ") || tr("无","None"))].join(" · ")),
@@ -109,6 +113,7 @@ function close() {
   outdated.value = false;
   choices.value = {};
   picked.value = [];
+  focus.value = "gaps";
   names.value = {};
   currentChoices.value = [];
   filter.value = "";
@@ -178,6 +183,14 @@ async function save() {
       </a-button>
       <template v-if="plan">
         <span>{{ tr("已保存的定义","Saved definition") }} · {{ picked.length }} / {{ plan.rows.length }}</span>
+        <label v-if="ai && !readOnly">{{ tr("补充重点", "Focus") }}
+          <select v-model="focus" data-testid="contract-focus" :disabled="busy || stale || ai.suggestLoading">
+            <option value="gaps">{{ tr("边界与缺失", "Input gaps") }}</option>
+            <option value="relationships">{{ tr("字段组合与业务关系", "Field relationships") }}</option>
+            <option value="authentication">{{ tr("鉴权", "Authentication") }}</option>
+            <option value="errors">{{ tr("错误响应", "Error responses") }}</option>
+          </select>
+        </label>
         <a-button v-if="ai" size="small" :disabled="busy || stale || readOnly || ai.suggestLoading" data-testid="contract-ai" @click="suggest().catch(reportError)">
           {{ tr("AI 补充场景…","Suggest with AI…") }}
         </a-button>

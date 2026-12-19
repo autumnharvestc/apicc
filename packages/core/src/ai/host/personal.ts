@@ -28,6 +28,8 @@ export function aiPersonalProjectKey(location: AiPersonalProjectLocation): strin
 }
 export interface AiPersonalConfigHost {
   snapshot(): Promise<{ document: AiConfigDocument; credentials: { connectionId: string; state: AiSecretState }[] }>;
+  /** Host-local session generation. Check alongside the repository revision, never expose a credential. */
+  credentialGeneration(connectionId: string): number;
   saveConnection(connection: AiConnection, expectedRevision: number): Promise<AiConfigDocument>;
   setCredential(connectionId: string, value: string, mode: AiSecretMode, expectedRevision: number): Promise<AiConfigDocument>;
   removeCredential(connectionId: string, expectedRevision: number): Promise<AiConfigDocument>;
@@ -54,7 +56,8 @@ export function createAiPersonalConfigHost(options: { repository: AiConfigReposi
     });
     return result;
   }
-  const sessions = new Map<string, { audience: string; revision: number; value: string }>();
+  let nextGeneration = 0;
+  const sessions = new Map<string, { audience: string; revision: number; generation: number; value: string }>();
   async function secret(connection: AiConnection): Promise<{ state: AiSecretState; value?: string }> {
     const audience = aiCredentialAudience(connection);
     const session = sessions.get(connection.id);
@@ -68,6 +71,9 @@ export function createAiPersonalConfigHost(options: { repository: AiConfigReposi
     } catch { return { state: "unavailable" }; }
   }
   return {
+    credentialGeneration(connectionId) {
+      return sessions.get(connectionId)?.generation ?? 0;
+    },
     async reloadCatalog() {
       const result = loadCatalog(await repository.readProviderFiles());
       lastCatalog = structuredClone(result.catalog);
@@ -130,7 +136,10 @@ export function createAiPersonalConfigHost(options: { repository: AiConfigReposi
       if (!connection) throw new AiConfigHostError("connection-missing");
       if (connection.auth.kind === "none") throw new AiConfigHostError("credential-not-required");
       const audience = aiCredentialAudience(connection);
-      if (mode === "session-only") { sessions.set(connectionId, { audience, revision: connection.revision, value }); return document; }
+      if (mode === "session-only") {
+        sessions.set(connectionId, { audience, revision: connection.revision, generation: ++nextGeneration, value });
+        return document;
+      }
       if (secretBackend.availability !== "available") throw new AiConfigHostError("secure-backend-unavailable");
       let ref: string;
       try { ref = await secretBackend.put(value, audience, mode); }

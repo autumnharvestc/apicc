@@ -81,9 +81,10 @@ describe("CasePanel", () => {
     editor.api!.contract.metadata.name = "PRIVATE-UNSAVED-EDIT";
     await wrapper.get('[data-testid="contract-preview"]').trigger("click");
     await flushPromises();
+    await wrapper.get('[data-testid="contract-focus"]').setValue("relationships");
     await wrapper.get('[data-testid="contract-ai"]').trigger("click");
     expect(fetchSuggestions).toHaveBeenCalledWith(undefined, undefined, expect.any(Function),
-      { savedContractRows: expect.any(Array), labels: expect.any(Array), validate: expect.any(Function) });
+      { savedContractRows: expect.any(Array), labels: expect.any(Array), review: expect.stringContaining("relationships"), validate: expect.any(Function) });
     expect(JSON.stringify(fetchSuggestions.mock.calls)).not.toContain("PRIVATE-UNSAVED-EDIT");
   });
   it("distinguishes inherited authentication from explicitly anonymous case requests on the wire", async () => {

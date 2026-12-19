@@ -1756,6 +1756,7 @@
       "context-budget": "完整输入超出预算，请缩小报告证据或正文选择，或缩短草稿与补充指令后重新预览；候选数量限制的是输出，不会缩小输入。",
       "credential-audience-mismatch": "地址或鉴权已变化，请重新绑定凭据",
       "credential-missing": "凭据未绑定，请先绑定凭据",
+      "ai-configuration-changed": "个人 AI 设置已变化或凭据已失效。请核对连接和凭据，再从原入口重新发起。",
       "invalid-credential": "凭据无效，请重新输入",
       "missing-model": "请先配置并保存模型",
       "ai-connection-unavailable": "连接不可用，请重新加载设置",

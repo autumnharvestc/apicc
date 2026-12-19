@@ -14,7 +14,7 @@ import { mergeAssertions, reviewAssertion } from "../ai/assertionReview.js";
 import { withoutAuthentication } from "../ai/contractDifferences.js";
 
 type Editor = ReturnType<typeof useEditorStore>;
-type ContractReview = { savedContractRows: ContractRow[]; labels?: string[]; validate?: () => Promise<boolean> };
+type ContractReview = { savedContractRows: ContractRow[]; review?: string; labels?: string[]; validate?: () => Promise<boolean> };
 type RuleSelection = { index: number; keepAssertions: boolean; disableAuth?: boolean };
 export interface AiDisplayConnection { id: string; name: string; revision: number; providerId?: string }
 function displayConnection(settings: AiSettingsView | null, preview: AiContextPreviewDto): AiDisplayConnection | null {
@@ -325,6 +325,11 @@ export function createAiStore(deps: {
       },
       businessFailure(error: unknown): void {
         this.error = aiErrorCode(error); this.businessError = this.error;
+        if (this.businessError === "ai-configuration-changed") {
+          // The host also invalidates the choices token. Keep the explanation visible.
+          this.contentChoices = null; this.contentEvidenceIds = null; choiceInput = null;
+          this.outboundPreview = null; preparedInput = null;
+        }
       },
       async writeSettings(input: AiSettingsWriteInput): Promise<boolean> {
         if (this.savingConfig || this.configLoading || this.activeOperationId || this.businessOperationId) return false;
@@ -424,6 +429,7 @@ export function createAiStore(deps: {
               ? { purpose: 'assertion-suggestion', target: { collectionId, folderIds, apiId, ...caseIdentity }, basis }
               : { purpose: "case-suggestion", target: { collectionId, folderIds, apiId } } },
           bodySelection: [],
+          ...(plan?.review ? { contractReview: plan.review } : {}),
           // The contract plan uses the host's saved source even when it has zero candidates.
           // Only the separate editor actions explicitly ask to overlay current edits.
           ...(plan ? {} : { currentDraft: draft ?? { sourceApiRevision: session.sourceApiRevision,

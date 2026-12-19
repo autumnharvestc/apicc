@@ -33,6 +33,20 @@ async function fixture(availability: "available" | "unavailable" = "available") 
   const secretBackend = backend(availability);
   return { privateRoot, repository, secretBackend, host: createAiPersonalConfigHost({ repository, secretBackend, catalog: [] }) };
 }
+it("A10 changes the local generation on every RAM rotation without writing a revision or sharing it with another host", async () => {
+  const { host, repository, secretBackend } = await fixture("unavailable");
+  const sibling = createAiPersonalConfigHost({ repository, secretBackend, catalog: [] });
+  const initial = host.credentialGeneration("personal-a");
+  const first = await host.setCredential("personal-a", "same-ephemeral-value", "session-only", 2);
+  const generation = host.credentialGeneration("personal-a");
+  expect(generation).not.toBe(initial);
+  await host.setCredential("personal-a", "same-ephemeral-value", "session-only", first.revision);
+  expect(host.credentialGeneration("personal-a")).not.toBe(generation);
+  expect((await repository.read()).revision).toBe(2);
+  expect(sibling.credentialGeneration("personal-a")).toBe(initial);
+  expect((await sibling.snapshot()).credentials[0]?.state).toBe("missing");
+  expect(JSON.stringify(await host.snapshot())).not.toContain("same-ephemeral-value");
+});
 it("A10 retires both RAM and encrypted credentials without reviving them after restart", async () => {
   const { host, repository, secretBackend } = await fixture();
   const first = await host.setCredential("personal-a", "synthetic-first", "persistent", 2);

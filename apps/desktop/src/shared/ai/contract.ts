@@ -101,6 +101,7 @@ export type AiSelection = z.infer<typeof AiSelectionSchema>;
 export type AiSourceRef = z.infer<typeof AiSourceRefSchema>;
 export type AiReportRef = z.infer<typeof AiReportRefSchema>;
 export const AiPrepareSchema = z.object({ selection: AiSelectionSchema, bodySelection: z.array(identifier).max(200), instruction: z.string().max(65536).optional(), limit: z.number().int().min(1).max(50).optional(),
+  contractReview: z.string().min(1).max(4096).optional(),
   choicesId: z.string().uuid().optional(),
   excludeFields: z.array(z.string().min(1).max(32)).max(8).optional(),
   evidenceSelection: z.array(identifier).max(200).optional(), modelProfileId: identifier.optional(),

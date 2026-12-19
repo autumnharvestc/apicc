@@ -326,6 +326,18 @@ describe('F7e T11 remaining source and result guards', () => {
     expect(received[0]?.selection.source).toEqual(source);
   });
 
+  it("A11 prepares the saved coverage separately from general case requests", async () => {
+    const { ai, api } = await seeded();
+    const received: AiPrepareInput[] = [], prepare = api.aiPrepareAssistance;
+    api.aiPrepareAssistance = async input => { received.push(input); return prepare(input); };
+    await ai.init();
+    await ai.fetchSuggestions(undefined, undefined, () => true, { savedContractRows: [], review: "relationships" });
+    expect(received[0]?.contractReview).toBe("relationships");
+    expect(received[0]?.currentDraft).toBeUndefined();
+    await ai.fetchSuggestions();
+    expect(received[1]?.contractReview).toBeUndefined();
+  });
+
   // Catches account/address/version changes leaving results usable even when API names and ids match.
   it.each(['account', 'address', 'version'] as const)('T11 rejects a completed result after online %s changes', async change => {
     const { api, editor, ws } = await seeded();

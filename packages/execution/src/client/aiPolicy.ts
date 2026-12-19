@@ -46,14 +46,22 @@ export function captureAiPolicy(binding:Pick<MemberBinding,'serverId'|'token'|'a
     return {
       mode:decision.mode, target:decision.target, managed, resolved:invocation, assertCurrent,
       failure:()=>failure,
-      async send(init:RequestInit,personal?:()=>Promise<Response>):Promise<Response>{
+      async send(init:RequestInit,personal?:()=>Promise<Response>,beforeManagedSend?:(signal:AbortSignal)=>Promise<void>):Promise<Response>{
         const s=init.signal??signal;
         try {
           await assertCurrent(s);
           if(!managed && personal)return personal();
           if(!managed||typeof init.body!=='string')throw new Error('ai-policy-denied');
           const data={intent,revision:decision.revision,payload:JSON.parse(init.body)};
-          const result=await createMemberExecutionRequest(binding,fetcher,s)('POST',path+'invoke',data,z.record(z.string(),z.unknown()));
+          // The member token can take time to resolve. Recheck the caller's preview at dispatch.
+          const invoke:typeof fetch|undefined=beforeManagedSend?async(input,request)=>{
+            const active=request?.signal??s;
+            await beforeManagedSend(active);
+            binding.assertCurrent();
+            active.throwIfAborted();
+            return (fetcher??globalThis.fetch)(input,request);
+          }:fetcher;
+          const result=await createMemberExecutionRequest(binding,invoke,s)('POST',path+'invoke',data,z.record(z.string(),z.unknown()));
           return Response.json(result);
         } catch(error) {
           s.throwIfAborted();

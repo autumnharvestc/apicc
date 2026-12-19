@@ -1756,6 +1756,7 @@
       "context-budget": "Prepared input is too large; select fewer report facts or bodies, or shorten the draft or instruction, then preview again. Candidate count limits output, not input.",
       "credential-audience-mismatch": "Address or authentication changed; rebind the credential",
       "credential-missing": "Credential missing; bind a credential first",
+      "ai-configuration-changed": "Personal AI settings changed or a credential is unavailable. Check your connection and credentials, then restart the action where you began.",
       "invalid-credential": "Invalid credential; enter it again",
       "missing-model": "Configure and save a model first",
       "ai-connection-unavailable": "Connection unavailable; reload settings",

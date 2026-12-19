@@ -34,3 +34,16 @@ it('never downgrades an unavailable policy service to a personal connection',asy
   const prepare=client.captureAiPolicy(binding,target,async ()=>Response.json({}, {status:404}));
   await expect(prepare(preview,resolved,signal)).rejects.toThrow('ai-policy-unavailable');
 });
+
+it('A10 checks the desktop configuration after managed token resolution and before POST invoke',async()=>{
+  let tokens=0, guards=0, sends=0;
+  const plan=await client.captureAiPolicy({...binding,token:()=>{tokens++;return 'trusted-member';}},target,async input=>{
+    if(String(input).endsWith('/invoke'))sends++;
+    return Response.json({mode:'gateway',revision:'a'.repeat(64),target:'office'});
+  })(preview,resolved,signal);
+  await expect(plan.send({body:'{}',signal},undefined,async()=>{
+    guards++;
+    if(tokens===3)throw new Error('ai-configuration-changed');
+  })).rejects.toThrow();
+  expect({tokens,guards,sends}).toEqual({tokens:3,guards:1,sends:0});
+});
