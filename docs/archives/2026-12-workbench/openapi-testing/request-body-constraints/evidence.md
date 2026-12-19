@@ -12,28 +12,28 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| GENBODY-1 | 本地 | 待实施 | — | — | — | 非 JSON 分支会提前返回 |
-| GENBODY-1 | 在线 | 待实施 | — | — | — | 非 JSON 分支会提前返回 |
-| GENBODY-2 | 本地 | 待实施 | — | — | — | 待细分字段与整请求的限制 |
-| GENBODY-2 | 在线 | 待实施 | — | — | — | 待细分字段与整请求的限制 |
-| GENBODY-3 | 本地 | 待实施 | — | — | — | 待核对非 JSON 请求在采用后能否忠实执行 |
-| GENBODY-3 | 本机 | 待实施 | — | — | — | 待核对非 JSON 请求在采用后能否忠实执行 |
-| GENBODY-3 | 代理 | 待实施 | — | — | — | 待核对非 JSON 请求在采用后能否忠实执行 |
-| FORMDEF-1 | 本地 | 待实施 | — | — | — | 当前导出的表单属性可能仍指向 qty |
-| FORMDEF-1 | 在线 | 待实施 | — | — | — | 当前导出的表单属性可能仍指向 qty |
-| FORMDEF-2 | 本地 | 待实施 | — | — | — | 待联动多部分表单行和正文契约 |
-| FORMDEF-2 | 在线 | 待实施 | — | — | — | 待联动多部分表单行和正文契约 |
-| FORMDEF-3 | 本地 | 待实施 | — | — | — | 待实发核对字段名和三种输入来源 |
-| FORMDEF-3 | 本机 | 待实施 | — | — | — | 待实发核对字段名和三种输入来源 |
-| FORMDEF-3 | 代理 | 待实施 | — | — | — | 待实发核对字段名和三种输入来源 |
-| FORMDEF-4 | 本地 | 待实施 | — | — | — | 待核对旧数据、导出冲突及同步预览 |
-| FORMDEF-4 | 在线 | 待实施 | — | — | — | 待核对旧数据、导出冲突及同步预览 |
-| FORMDEF-5 | 本地 | 待实施 | — | — | — | 有损往返会将 upload 变成文本 |
-| FORMDEF-5 | 在线 | 待实施 | — | — | — | 有损往返会将 upload 变成文本 |
-| FORMDEF-6 | 本地 | 待实施 | — | — | — | 已保留必填集合仍报无法表示 |
-| FORMDEF-6 | 在线 | 待实施 | — | — | — | 已保留必填集合仍报无法表示 |
-| FORMDEF-7 | 本地 | 待实施 | — | — | — | Swagger 表单样例丢失字段契约 |
-| FORMDEF-7 | 在线 | 待实施 | — | — | — | Swagger 表单样例丢失字段契约 |
+| GENBODY-1 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| GENBODY-1 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| GENBODY-2 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| GENBODY-2 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| GENBODY-3 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| GENBODY-3 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| GENBODY-3 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-1 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-1 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-2 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-2 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-3 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-3 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-3 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-4 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-4 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-5 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-5 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-6 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-6 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-7 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMDEF-7 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
 
 ## P1 · 统一参数行及两类表单的测试流程
 
@@ -52,20 +52,20 @@
 | FIELDUI-5 | 在线 | 待实施 | — | — | — | 当前文本分段无逐项约束入口 |
 | FIELDUI-6 | 本地 | 待实施 | — | — | — | 待实际窗口核对 |
 | FIELDUI-6 | 在线 | 待实施 | — | — | — | 待实际窗口核对 |
-| FORMRUN-1 | 本地 | 待实施 | — | — | — | 待核对原文、编码和越界发送 |
-| FORMRUN-1 | 本机 | 待实施 | — | — | — | 待核对原文、编码和越界发送 |
-| FORMRUN-1 | 代理 | 待实施 | — | — | — | 待核对原文、编码和越界发送 |
-| FORMRUN-2 | 本地 | 待实施 | — | — | — | 待核对空值及全局参数交互 |
-| FORMRUN-2 | 本机 | 待实施 | — | — | — | 待核对空值及全局参数交互 |
-| FORMRUN-2 | 代理 | 待实施 | — | — | — | 待核对空值及全局参数交互 |
-| FORMRUN-3 | 本地 | 待实施 | — | — | — | 待提供表单快捷输入 |
-| FORMRUN-3 | 在线 | 待实施 | — | — | — | 待提供表单快捷输入 |
-| FORMRUN-4 | 本地 | 待实施 | — | — | — | 当前 URL 编码表单未生成候选 |
-| FORMRUN-4 | 本机 | 待实施 | — | — | — | 当前 URL 编码表单未生成候选 |
-| FORMRUN-4 | 代理 | 待实施 | — | — | — | 当前 URL 编码表单未生成候选 |
-| FORMRUN-5 | 本地 | 待实施 | — | — | — | 当前多部分表单未生成候选 |
-| FORMRUN-5 | 本机 | 待实施 | — | — | — | 当前多部分表单未生成候选 |
-| FORMRUN-5 | 代理 | 待实施 | — | — | — | 当前多部分表单未生成候选 |
+| FORMRUN-1 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-1 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-1 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-2 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-2 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-2 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-3 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-3 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-4 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-4 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-4 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-5 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-5 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FORMRUN-5 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
 
 ## P1 · JSON 编辑与测试
 
@@ -83,11 +83,11 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| PLAIN-1 | 本地 | 待实施 | — | — | — | 现有通用 Schema 入口待简化 |
-| PLAIN-1 | 在线 | 待实施 | — | — | — | 现有通用 Schema 入口待简化 |
-| PLAIN-2 | 本地 | 待实施 | — | — | — | 待支持文本用例生成和验证 |
-| PLAIN-2 | 本机 | 待实施 | — | — | — | 待支持文本用例生成和验证 |
-| PLAIN-2 | 代理 | 待实施 | — | — | — | 待支持文本用例生成和验证 |
+| PLAIN-1 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| PLAIN-1 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| PLAIN-2 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| PLAIN-2 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| PLAIN-2 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
 | UPLOAD-1 | 本地 | 待实施 | — | — | — | 待补文件约束配置 |
 | UPLOAD-1 | 在线 | 待实施 | — | — | — | 待补文件约束配置 |
 | UPLOAD-2 | 本地 | 待实施 | — | — | — | 待补单文件约束配置 |

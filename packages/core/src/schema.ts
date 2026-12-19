@@ -234,6 +234,7 @@ export * from "./stress/reportV2.js";
 export { StressStatisticsSchema, type StressStatistics } from "./stress/model.js";
 export * from "./testing/model.js";
 export * from "./testing/contractPlan.js";
+export { formDefinitionIssues, reconcileFormBody, type FormBody, type FormDefinitionIssue } from "./contract/formBody.js";
 export * from "./workflow/model.js";
 export { validateEnablement, transitionWorkflowStatus, guardPublishedWorkflows } from "./workflow/validate.js";
 export * from "./workflow/predicate.js";

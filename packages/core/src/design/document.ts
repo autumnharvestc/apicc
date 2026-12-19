@@ -1,5 +1,5 @@
 import { readerText, readerLanguageControl, readerLanguageScript, readerStyles } from "../report/readerPresentation.js";
-import { jsonMediaType } from "../request/containerSettings.js";
+import { jsonMediaType, textMediaType } from "../request/containerSettings.js";
 import { z } from "zod";
 
 import { DocumentDiagnosticSchema, type DocumentApi, type DocumentDiagnostic, type DocumentProjection } from "./projection.js";
@@ -126,7 +126,7 @@ export function generateRequestSnippet(api: DocumentApi, language: RequestSnippe
   const fetchBodyUnsupported = body.kind !== "none" && (request.method === "GET" || request.method === "HEAD");
   const hasContentType = headers.some((header) => header.name.toLowerCase() === "content-type");
   if (!hasContentType && body.kind !== "none" && body.kind !== "multipart") {
-    const disabled = request.body.kind === "json" && request.headers.some(header =>
+    const disabled = ["json", "text", "xml"].includes(request.body.kind) && request.headers.some(header =>
       header.kind !== "unresolved" && !header.enabled && header.name.toLowerCase() === "content-type");
     const contentType = disabled ? undefined : inferredContentType(request.body);
     if (contentType) headers.push({ name: "Content-Type", value: contentType });
@@ -136,6 +136,8 @@ export function generateRequestSnippet(api: DocumentApi, language: RequestSnippe
         `Invoke-RestMethod may add a default Content-Type even when it is disabled. Use ${alternative} to omit it.`, api.contractId));
     } else if (!disabled && request.body.kind === "json") {
       diagnostics.push(snippetDiagnostic("SNIPPET_JSON_MEDIA_TYPE_INVALID", "request.body.mediaType", "Set a concrete JSON media type such as application/json or specify a Content-Type header.", api.contractId));
+    } else if (!disabled && (request.body.kind === "text" || request.body.kind === "xml")) {
+      diagnostics.push(snippetDiagnostic("SNIPPET_TEXT_MEDIA_TYPE_INVALID", "request.body.mediaType", "Set a concrete media type for this body or specify a Content-Type header.", api.contractId));
     }
   }
 
@@ -589,8 +591,8 @@ function inferredContentType(body: Extract<DocumentApi["request"], { protocol: "
     case "none":
     case "multipart": return undefined;
     case "json": return jsonMediaType(body.mediaType);
-    case "xml": return "application/xml";
-    case "text": return "text/plain;charset=UTF-8";
+    case "xml":
+    case "text": return textMediaType(body.kind, body.mediaType);
     case "graphql": return "application/json";
     case "urlencoded": return "application/x-www-form-urlencoded";
     case "binary": return body.contentType || undefined;

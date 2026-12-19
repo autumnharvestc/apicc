@@ -103,6 +103,27 @@ it("does not infer headers for non-JSON requests or evaluate invalid media as he
 
 const languages = ["curl-posix", "powershell", "javascript-fetch"] as const;
 
+it("plans requests with vendor JSON and uses the same declared text media in previews, runtime and snippets", () => {
+  const { api, project, request, resolve } = fixture("application/vnd.test+json");
+  expect(planContractTests(api).rows.some(row => row.rule === "above")).toBe(true);
+  const snippet = () => generateRequestSnippet(buildDocumentProjection(createProjectSnapshot(project),
+    { kind: "apis", contractIds: [api.contract.id] }).apis[0]!, "curl-posix");
+  for (const [kind, mediaType] of [["text", "text/csv"], ["xml", "application/vnd.test+xml"]] as const) {
+    request.body = { kind, content: "3", mediaType };
+    expect(resolve().actual.headers).toEqual({ "Content-Type": mediaType });
+    expect(resolve().preview).toMatchObject([{ value: mediaType, disabled: false }]);
+    expect(snippet().code).toContain(mediaType);
+    request.headers.push({ id: randomUUID(), kind: "inline", name: "Content-Type", description: "", enabled: false,
+      schema: { kind: "scalar", type: "string" }, required: false });
+    expect(resolve().actual.headers).toEqual({});
+    expect(snippet().code).not.toContain(mediaType);
+    request.headers = [];
+    request.body.mediaType = "text/{{secret}}";
+    expect(resolve().actual.headers).toEqual({});
+    expect(snippet().code).toBe("");
+  }
+});
+
 it.each(languages)("matches the effective JSON media type and explicit opt-out in %s", language => {
   const media = "application/merge-patch+json";
   const { api, project, request, resolve } = fixture(media);

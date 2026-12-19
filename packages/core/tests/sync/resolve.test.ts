@@ -17,6 +17,27 @@ async function resolveAll(input: SyncPlanInput,decision: "take-source" | "keep-c
   return resolveSyncCandidate({candidate,decisions:decide(candidate,decision),planInput:input});
 }
 describe("complete fixed candidate decisions", () => {
+  it.each(["application/x-www-form-urlencoded", "multipart/form-data"])("rejects partial form sync decisions that orphan a %s rule after a local rename", async media => {
+    const document = (maximum: number) => {
+      const schema = { type: "object", required: ["qty"], properties: { qty: { type: "integer", minimum: 1, maximum } } };
+      const post = { requestBody: { content: { [media]: { schema } } }, responses: { 200: { description: "OK" } } };
+      return { openapi: "3.1.0", paths: { "/orders": { post } } };
+    };
+    const f = await normalizedReviewFixture(document(5), document(7));
+    const request = f.localProject.collections[0].apis[0].contract.request;
+    if (request.protocol !== "http" || request.body.kind !== "urlencoded" && request.body.kind !== "multipart") throw Error("Expected form");
+    const row = request.body.kind === "urlencoded" ? request.body.fields[0] : request.body.entries[0];
+    Object.assign(row, { name: "amount", value: "001" });
+    request.body.schema = { kind: "object", properties: { amount: { kind: "scalar", type: "integer", minimum: 1, maximum: 5 } },
+      required: ["amount"], additionalProperties: true };
+    const input = f.input();
+    const candidate = await buildSyncCandidate(input);
+    const conflict = candidate.changes.find(change => change.fieldPath.endsWith("/properties/qty"));
+    expect(candidate.conflicts).toContainEqual(expect.objectContaining({ changeId: conflict?.changeId, reasonCode: "both-modified" }));
+    const kept = await applyResolved(input, await resolveAll(input, "keep-current"));
+    expect(kept.collections[0].apis[0].contract.request).toEqual(request);
+    await expect(resolveAll(input, "take-source")).rejects.toThrow("SYNC_FORM_DEFINITION_MISMATCH");
+  });
   it("previews changed quantity boundaries and only appends 51 on explicit selection", async () => {
     const f = await threeWayFixture();
     for (const project of [f.baseProject, f.localProject, f.remoteProject]) {

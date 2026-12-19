@@ -1,4 +1,5 @@
 import { constraintKeys } from "../contract/schemaNode.js";
+import { formDefinitionIssues, isFormFileMediaType } from "../contract/formBody.js";
 import type { DeepReadonly, ProjectSnapshot } from "../assets/snapshot.js";
 import type {
   ApiContract,
@@ -379,54 +380,48 @@ function requestBodyToOpenapi(
       }
       break;
     }
-    case "urlencoded": {
-      const properties: OasRecord = Object.create(null) as OasRecord;
-      const seen = new Set<string>();
-      body.fields.forEach((field, index) => {
-        if (!field.enabled) {
-          addDiagnostic(diagnostics, "warning", "OPENAPI_BODY_FIELD_DISABLED_OMITTED", `request.body.fields[${index}]`, "A disabled local form field is omitted from the OpenAPI schema.", true, context.contract.id);
-          return;
-        }
-        if (seen.has(field.name)) {
-          addDiagnostic(diagnostics, "error", "OPENAPI_BODY_FIELD_DUPLICATE", `request.body.fields[${index}].name`, "OpenAPI form schemas cannot preserve duplicate field names.", false, context.contract.id);
-          return;
-        }
-        seen.add(field.name);
-        setSafe(properties, field.name, { type: "string" });
-        if (field.value !== "") addDiagnostic(diagnostics, "warning", "OPENAPI_BODY_RUNTIME_VALUE_OMITTED", `request.body.fields[${index}].value`, "Local form field values are not copied into the OpenAPI contract.", false, context.contract.id);
-      });
-      setSafe(media, "application/x-www-form-urlencoded", { schema: { type: "object", properties } });
-      break;
-    }
+    case "urlencoded":
     case "multipart": {
+      const rows = body.kind === "urlencoded" ? body.fields : body.entries;
+      const path = body.kind === "urlencoded" ? "request.body.fields" : "request.body.entries";
+      const mediaType = body.kind === "urlencoded" ? "application/x-www-form-urlencoded" : "multipart/form-data";
+      for (const issue of formDefinitionIssues(body)) {
+        if (issue.code === "duplicate" || issue.code === "unsupported" && !rows.length) continue;
+        addDiagnostic(diagnostics, "error", "OPENAPI_BODY_FIELD_MISMATCH", "request.body.schema.properties." + issue.name,
+          "The form entries and schema properties do not agree. Resolve the field definitions before exporting.", false, context.contract.id);
+      }
+      const schema = body.schema ? schemaToOpenapi(body.schema, {
+        version, modelNames, secretRefIds: context.secretRefIds, diagnostics, ownerId: context.contract.id, path: "request.body.schema",
+      }) : { type: "object" };
+      const mapped = schema.properties as OasRecord | undefined;
       const properties: OasRecord = Object.create(null) as OasRecord;
       const encoding: OasRecord = Object.create(null) as OasRecord;
-      const seen = new Set<string>();
-      body.entries.forEach((entry, index) => {
-        if (!entry.enabled) {
-          addDiagnostic(diagnostics, "warning", "OPENAPI_BODY_FIELD_DISABLED_OMITTED", `request.body.entries[${index}]`, "A disabled local multipart field is omitted from the OpenAPI schema.", true, context.contract.id);
+      const ids = new Set<string>();
+      // Enabled flags and current values are runtime choices. Keep the definition even when omitted in a request.
+      rows.forEach((entry, index) => {
+        if (ids.has(entry.id)) addDiagnostic(diagnostics, "error", "OPENAPI_BODY_FIELD_ID_DUPLICATE", `${path}[${index}].id`, "Each local form entry requires a unique identity.", false, context.contract.id);
+        ids.add(entry.id);
+        if (Object.hasOwn(properties, entry.name)) {
+          addDiagnostic(diagnostics, "error", "OPENAPI_BODY_FIELD_DUPLICATE", `${path}[${index}].name`, "OpenAPI form schemas cannot preserve duplicate field names.", false, context.contract.id);
           return;
         }
-        if (seen.has(entry.name)) {
-          addDiagnostic(diagnostics, "error", "OPENAPI_BODY_FIELD_DUPLICATE", `request.body.entries[${index}].name`, "OpenAPI multipart schemas cannot preserve duplicate field names.", false, context.contract.id);
-          return;
-        }
-        seen.add(entry.name);
-        if (entry.kind === "file") {
-          setSafe(properties, entry.name, { type: "string", format: "binary" });
-          addDiagnostic(diagnostics, "warning", "OPENAPI_LOCAL_FILE_REFERENCE_OMITTED", `request.body.entries[${index}].file`, "The local file path is not part of the OpenAPI document.", false, context.contract.id);
-          if (entry.contentType) setSafe(encoding, entry.name, { contentType: entry.contentType });
+        const property = mapped?.[entry.name] ?? { type: "string" };
+        if ("file" in entry) {
+          setSafe(properties, entry.name, { ...property, format: "binary" });
+          addDiagnostic(diagnostics, "warning", "OPENAPI_LOCAL_FILE_REFERENCE_OMITTED", `${path}[${index}].file`, "The local file path is not part of the OpenAPI document.", false, context.contract.id);
+          if (entry.contentType) {
+            if (isFormFileMediaType(entry.contentType)) setSafe(encoding, entry.name, { contentType: entry.contentType });
+            else addDiagnostic(diagnostics, "warning", "OPENAPI_MULTIPART_ENCODING_ROUNDTRIP_LIMITED", `${path}[${index}].contentType`, "Only one concrete file media type can be restored.", true, context.contract.id);
+          }
         } else {
-          setSafe(properties, entry.name, { type: "string" });
-          if (entry.value !== "") addDiagnostic(diagnostics, "warning", "OPENAPI_BODY_RUNTIME_VALUE_OMITTED", `request.body.entries[${index}].value`, "Local multipart field values are not copied into the OpenAPI contract.", false, context.contract.id);
+          setSafe(properties, entry.name, property);
+          if (entry.value !== "") addDiagnostic(diagnostics, "warning", "OPENAPI_BODY_RUNTIME_VALUE_OMITTED", `${path}[${index}].value`, "Local form field values are not copied into the OpenAPI contract.", false, context.contract.id);
         }
       });
-      const item: OasRecord = { schema: { type: "object", properties } };
-      if (Object.keys(encoding).length > 0) item.encoding = encoding;
-      setSafe(media, "multipart/form-data", item);
-      if (Object.values(encoding).length > 0) {
-        addDiagnostic(diagnostics, "warning", "OPENAPI_MULTIPART_ENCODING_ROUNDTRIP_LIMITED", "request.body.entries", "Per-part encoding metadata is exported, but the current importer does not restore every encoding option.", true, context.contract.id);
-      }
+      if (rows.length) schema.properties = properties;
+      const item: OasRecord = { schema };
+      if (Object.keys(encoding).length) item.encoding = encoding;
+      setSafe(media, mediaType, item);
       break;
     }
     case "binary":
@@ -440,9 +435,6 @@ function requestBodyToOpenapi(
   if ("schema" in body || "mediaExamples" in body) {
     const entry = Object.values(media)[0] as OasRecord;
     if (body.mediaExamples?.length) entry.examples = Object.fromEntries(body.mediaExamples.map(e => [e.name, exportSample(e.component, e.value, context)]));
-    if ((body.kind === "urlencoded" || body.kind === "multipart") && body.schema) {
-      entry.schema = schemaToOpenapi(body.schema, { version, modelNames, secretRefIds: context.secretRefIds, diagnostics, ownerId: context.contract.id, path: "request.body.schema" });
-    }
   }
   return { content: media, ...("required" in body && body.required !== undefined ? { required: body.required } : {}) };
 }

@@ -1,5 +1,6 @@
 import { reviewContractTests } from "./testImpact.js";
 import { createProjectSnapshot } from "../assets/snapshot.js";
+import { formDefinitionIssues } from "../contract/formBody.js";
 import { ContractProjectSchema, type ContractProject } from "../contract/workspace.js";
 import { compareSyncInput, projectApis, syncEntityNodes, transitionReferences } from "./compare.js";
 import { applySyncCorrespondence, type SyncChildSelection } from "./mapping.js";
@@ -85,6 +86,14 @@ export async function resolveSyncCandidate(value: SyncResolveInput): Promise<Syn
     }
   }
   const project = ContractProjectSchema.parse(composed);
+  // Rows and their schema are separate sync choices. Never persist a partial rename or deletion.
+  const previousRequests = new Map(projectApis(comparison.local).map(({ contract }) => [contract.id, contract.request]));
+  for (const { contract: { id, request } } of projectApis(project)) {
+    if (request.protocol !== "http" || request.body.kind !== "urlencoded" && request.body.kind !== "multipart") continue;
+    const previous = previousRequests.get(id);
+    if (previous?.protocol === "http" && canonical(previous.body) === canonical(request.body)) continue;
+    if (formDefinitionIssues(request.body).some(issue => issue.code !== "unsupported")) throw new Error("SYNC_FORM_DEFINITION_MISMATCH");
+  }
   if (transitionReferences(comparison.local,project,comparison.edits).length || createProjectSnapshot(project).context.diagnostics.length) throw new Error("SYNC_PROTECTED_REFERENCE");
   const canonicalLocal = new Map(encodeSyncProject(comparison.local).map(f=>[f.path,f.content]));
   const localBytes = new Map(input.planInput.localFiles.map(f=>[f.path,f]));

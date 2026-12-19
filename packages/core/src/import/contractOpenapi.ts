@@ -26,6 +26,7 @@ import type {
 } from "../contract/model.js";
 import { ContractProjectSchema, type ContractCollection, type ContractProject } from "../contract/workspace.js";
 import { constraintKeys, type JsonValue } from "../contract/schemaNode.js";
+import { isFormFileMediaType, type FormBody } from "../contract/formBody.js";
 import { sanitizeNodeName } from "../storage/sanitize.js";
 import { isCredentialFieldName, mapContractSchema, stripCredentialValues, type SchemaMappingContext } from "./schemaMapping.js";
 
@@ -499,7 +500,7 @@ function importPaths(paths: Record<string, unknown>, state: ImportState): void {
 interface OperationParameters {
   bindings: Record<ParameterLocation, ParameterBinding[]>;
   bodyParameter?: Record<string, unknown>;
-  formParameters: Array<{ name: string; schema: Record<string, unknown>; required: boolean; description: string }>;
+  formParameters: Array<{ name: string; schema: Record<string, unknown>; required: boolean }>;
 }
 
 function importOperationParameters(values: unknown[], sourcePath: string, ownerId: string, state: ImportState): OperationParameters {
@@ -526,8 +527,9 @@ function importOperationParameters(values: unknown[], sourcePath: string, ownerI
       continue;
     }
     if (parameterIn === "formData") {
-    const schema = asRecord(raw.schema) ?? { type: raw.type };
-      output.formParameters.push({ name, schema, required: parameter.required ?? false, description: stringOr(raw.description, "") });
+      const { in: location, name: key, required, $ref, ...annotations } = raw;
+      const schema = asRecord(raw.schema) ?? annotations;
+      output.formParameters.push({ name, schema, required: parameter.required ?? false });
       continue;
     }
     const location = parameterLocation(parameterIn);
@@ -575,7 +577,15 @@ function buildRequest(
     const bodySchema = bodyParameter.schema;
     body = { kind: "json", content: "", ...(typeof bodyParameter.required === "boolean" ? { required: bodyParameter.required } : {}), ...(bodySchema === undefined ? {} : { schema: mapContractSchema(bodySchema, schemaContext(state, ownerId, `request.body.schema`)) }) };
   } else if (parameters.formParameters.length > 0) {
-    body = makeFormBody(parameters.formParameters, stringArray(operation.consumes ?? state.sourceRoot.consumes), ownerId, "request.formData", state);
+    const fields = parameters.formParameters;
+    const consumes = stringArray(operation.consumes ?? state.sourceRoot.consumes);
+    const multipart = consumes.some(type => type.toLowerCase() === "multipart/form-data") ||
+      fields.some(({ schema }) => schema.type === "file" || schema.format === "binary");
+    body = makeFormBody({
+      type: "object",
+      properties: Object.fromEntries(fields.map(field => [field.name, field.schema])),
+      required: fields.filter(field => field.required).map(field => field.name),
+    }, multipart, undefined, ownerId, "request.formData", state);
   } else if (operation.requestBody !== undefined) {
     body = mapRequestBody(operation.requestBody, ownerId, "requestBody", state);
   }
@@ -614,26 +624,20 @@ function mapRequestBody(value: unknown, ownerId: string, sourcePath: string, sta
   if (!mediaType) {
     return { kind: "none" };
   }
-  diagnoseUnsupportedFieldsAndReferences(media, new Set(["schema", "example", "examples"]), ownerId, `${sourcePath}/content/${mediaType}`, "REQUEST_BODY_MEDIA_FIELD_UNSUPPORTED", state);
+  const isForm = mediaType === "application/x-www-form-urlencoded" || mediaType === "multipart/form-data";
+  const supported = new Set(["schema", "example", "examples"]);
+  if (isForm) supported.add("encoding");
+  diagnoseUnsupportedFieldsAndReferences(media, supported, ownerId, `${sourcePath}/content/${mediaType}`, "REQUEST_BODY_MEDIA_FIELD_UNSUPPORTED", state);
   const schemaInput = media.schema;
   const examples = namedExamples(media, ownerId, sourcePath + "/content/" + mediaType, state);
   const metadata = {
     ...(typeof requestBody.required === "boolean" ? { required: requestBody.required } : {}),
     ...(examples.length ? { mediaExamples: examples } : {}),
     ...(!["application/json", "text/plain", "application/xml", "application/x-www-form-urlencoded", "multipart/form-data"].includes(mediaType) ? { mediaType } : {}),
-    ...(schemaInput === undefined ? {} : { schema: mapContractSchema(schemaInput, schemaContext(state, ownerId, `${sourcePath}/content/${mediaType}/schema`)) }),
+    ...(isForm || schemaInput === undefined ? {} : { schema: mapContractSchema(schemaInput, schemaContext(state, ownerId, `${sourcePath}/content/${mediaType}/schema`)) }),
   };
-  if (mediaType === "application/x-www-form-urlencoded" || mediaType === "multipart/form-data") {
-    const schema = asRecord(schemaInput) ?? {};
-    const properties = asRecord(schema.properties) ?? {};
-    const requiredFields = new Set(stringArray(schema.required));
-    const formParameters = Object.entries(properties).map(([name, property]) => ({
-      name,
-      schema: asRecord(property) ?? {},
-      required: requiredFields.has(name),
-      description: stringOr(asRecord(property)?.description, ""),
-    }));
-    const body = makeFormBody(formParameters, [mediaType], ownerId, `${sourcePath}/content/${mediaType}`, state);
+  if (isForm) {
+    const body = makeFormBody(schemaInput, mediaType === "multipart/form-data", media.encoding, ownerId, `${sourcePath}/content/${mediaType}`, state);
     return { ...body, ...metadata };
   }
   if (mediaType === "application/json" || mediaType.endsWith("+json")) {
@@ -651,34 +655,60 @@ function mapRequestBody(value: unknown, ownerId: string, sourcePath: string, sta
 }
 
 function makeFormBody(
-  fields: Array<{ name: string; schema: Record<string, unknown>; required: boolean; description: string }>,
-  consumes: string[],
+  input: unknown,
+  multipart: boolean,
+  encoding: unknown,
   ownerId: string,
   sourcePath: string,
   state: ImportState,
-): RequestBody {
-  const multipart = consumes.some((value) => value.toLowerCase() === "multipart/form-data")
-    || fields.some((field) => field.schema.type === "file" || field.schema.format === "binary");
-  if (!multipart) {
-    return {
-      kind: "urlencoded",
-      fields: fields.map((field) => {
-        if (isCredentialFieldName(field.name)) addDiagnostic(state, "AUTH_VALUE_REMOVED", ownerId, `${sourcePath}/${field.name}`, "A common credential field value was left empty; fill it again in the local credential entry.");
-        if (field.required) addDiagnostic(state, "FORM_REQUIRED_UNREPRESENTED", ownerId, `${sourcePath}/${field.name}/required`, "Required form field metadata is not represented by the request body model.");
-        return { id: childId(state, "parameter", ownerId, `/form/${escapePointer(field.name)}`), name: field.name, value: "", enabled: true };
-      }),
-    };
+): FormBody {
+  const raw = asRecord(input);
+  const properties = asRecord(raw?.properties);
+  const files = new Map<string, string | undefined>();
+  const fields = Object.entries(properties ?? {}).map(([name, value]) => {
+    const property = asRecord(value);
+    const type = property?.type;
+    const stringType = type === "string" || type === undefined ||
+      Array.isArray(type) && type.includes("string") && type.every(item => item === "string" || item === "null");
+    const binary = property && (state.openApi2 && type === "file" || property.format === "binary" && stringType);
+    if (!multipart || !binary) return [name, value] as const;
+    // File identity lives on the multipart entry. Generic SchemaNode intentionally has no format keyword.
+    files.set(name, undefined);
+    const { format, ...annotations } = property;
+    return [name, { ...annotations, type: Array.isArray(type) ? type : "string" }] as const;
+  });
+  const normalized = properties ? { ...raw, properties: Object.fromEntries(fields) } : input;
+  const schema = input === undefined ? undefined : mapContractSchema(normalized, schemaContext(state, ownerId, sourcePath + "/schema"));
+  const unsupported = (path: string, value: unknown) => {
+    addDiagnostic(state, "FORM_ENCODING_UNSUPPORTED", ownerId, sourcePath + "/" + path,
+      "Only a single concrete media type on a multipart file can be represented as part encoding.");
+    reportExternalReferences(value, ownerId, sourcePath + "/" + path, state);
+    if (schema) (schema.unsupported ??= []).push(path);
+  };
+  const parts = asRecord(encoding);
+  if (encoding !== undefined && !parts) unsupported("encoding", encoding);
+  for (const [name, entry] of Object.entries(parts ?? {})) {
+    const path = "encoding/" + escapePointer(name);
+    const data = asRecord(entry);
+    if (!data) { unsupported(path, entry); continue; }
+    for (const [key, value] of Object.entries(data)) {
+      if (key === "contentType" && files.has(name) && isFormFileMediaType(value)) files.set(name, value);
+      else unsupported(path + "/" + key, value);
+    }
   }
+  const rows = fields.map(([name]) => {
+    if (files.has(name)) addDiagnostic(state, "REQUEST_FILE_NOT_BOUND", ownerId, `${sourcePath}/${name}`, "The imported file field has no local file binding and must be selected again.");
+    else if (isCredentialFieldName(name)) addDiagnostic(state, "AUTH_VALUE_REMOVED", ownerId, `${sourcePath}/${name}`, "A common credential field value was left empty; fill it again in the local credential entry.");
+    return { id: childId(state, "parameter", ownerId, `/form/${escapePointer(name)}`), name, enabled: true };
+  });
+  const metadata = schema ? { schema } : {};
+  if (!multipart) return { kind: "urlencoded", ...metadata, fields: rows.map(row => ({ ...row, value: "" })) };
   return {
-    kind: "multipart",
-    entries: fields.map((field) => {
-      if (field.schema.type === "file" || field.schema.format === "binary") {
-        addDiagnostic(state, "REQUEST_FILE_NOT_BOUND", ownerId, `${sourcePath}/${field.name}`, "The imported file field has no local file binding and must be selected again.");
-        return { kind: "file" as const, id: childId(state, "parameter", ownerId, `/form/${escapePointer(field.name)}`), name: field.name, file: { path: "" }, enabled: true };
-      }
-      if (isCredentialFieldName(field.name)) addDiagnostic(state, "AUTH_VALUE_REMOVED", ownerId, `${sourcePath}/${field.name}`, "A common credential field value was left empty; fill it again in the local credential entry.");
-      if (field.required) addDiagnostic(state, "FORM_REQUIRED_UNREPRESENTED", ownerId, `${sourcePath}/${field.name}/required`, "Required form field metadata is not represented by the request body model.");
-      return { kind: "text" as const, id: childId(state, "parameter", ownerId, `/form/${escapePointer(field.name)}`), name: field.name, value: "", enabled: true };
+    kind: "multipart", ...metadata,
+    entries: rows.map(row => {
+      if (!files.has(row.name)) return { ...row, kind: "text", value: "" };
+      const contentType = files.get(row.name);
+      return { ...row, kind: "file", file: { path: "" }, ...(contentType ? { contentType } : {}) };
     }),
   };
 }

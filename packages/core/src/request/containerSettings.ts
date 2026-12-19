@@ -99,6 +99,23 @@ export function jsonMediaType(media = "application/json"): string | undefined {
   if (/^[a-z0-9][a-z0-9!#$&^_.+-]*\/(?:[a-z0-9][a-z0-9!#$&^_.+-]*\+)?json$/i.test(media)) return media;
 }
 
+export function textMediaType(kind: "text" | "xml", media?: string): string | undefined {
+  if (kind === "text") {
+    if (media === undefined) return "text/plain";
+    if (/^text\/[a-z0-9][a-z0-9!#$&^_.+-]*(?:;[ \t]*charset=[a-z0-9._-]+)?$/i.test(media)) return media;
+  } else if (media === undefined) return "application/xml";
+  else if (/^(?:text|application)\/(?:[a-z0-9][a-z0-9!#$&^_.+-]*\+)?xml$/i.test(media)) return media;
+}
+
+function declaredMediaType(request: Request) {
+  if (request.protocol !== "http") return;
+  const { body } = request;
+  if (body.kind === "json") return jsonMediaType(body.mediaType);
+  if ((body.kind === "text" || body.kind === "xml") && (body.schema || body.mediaType !== undefined)) {
+    return textMediaType(body.kind, body.mediaType);
+  }
+}
+
 /** Replace a whole lower-priority query group while retaining this layer's original interleaving. */
 export function parameterLayers(kind: ParamKind, globals: readonly KeyValuePair[], chain: SettingsChain,
   params: readonly Param[], request?: Request, component?: (id: string) => Project["components"][number] | undefined): LayerParam[] {
@@ -120,8 +137,7 @@ export function parameterLayers(kind: ParamKind, globals: readonly KeyValuePair[
   }
   let result: LayerParam[] = [];
   // Merge before filtering disabled rows so an explicit opt-out survives materialization.
-  const media = kind === "headers" && request?.protocol === "http" && request.body.kind === "json"
-    && jsonMediaType(request.body.mediaType);
+  const media = kind === "headers" && request && declaredMediaType(request);
   if (media && !globals.some(row => normalize(row.key) === "content-type")) {
     result.push({ key: "Content-Type", value: media, enabled: true, index: bodyDefaultLayer, overridden: false });
   }

@@ -1,6 +1,11 @@
 import type { ApiAsset, ApiTestCase, ComponentAsset, HttpRequest, JsonValue, ModelAsset, ParameterBinding, SchemaNode } from "../contract/model.js";
 import { stableJson, validateSchemaValue, type ResponseChoice } from "../assert/schemaValue.js";
 import { isCredentialFieldName } from "../import/schemaMapping.js";
+import { isFormFileMediaType } from "../contract/formBody.js";
+import { jsonMediaType, textMediaType } from "../request/containerSettings.js";
+import { hasUnsafeNumber, samples, scalarSeeds, textInput, type Sample, type ConstraintOptions, canTransmit } from "./constraintSamples.js";
+export { checkConstraintInput, constraintSamples, hasUnsafeNumber, numericBounds,
+  type ConstraintOptions, type ConstraintResult, type ConstraintSample } from "./constraintSamples.js";
 
 export interface ContractResources { models?: ModelAsset[]; components?: ComponentAsset[] }
 export interface ContractRow {
@@ -21,27 +26,23 @@ export interface ContractPlan {
   issues: string[];
 }
 
-type Group = "pathParams" | "query" | "headers" | "cookies";
 type Path = (string | number)[];
-type Sample = [rule: string, value: JsonValue | undefined];
+type Root = {
+  schema: SchemaNode;
+  field: string;
+  value: JsonValue;
+  required: boolean;
+  location?: ConstraintOptions["location"];
+  apply: (candidate: HttpRequest, next: JsonValue | undefined) => void;
+};
 export const parameterGroups = ["pathParams", "query", "headers", "cookies"] as const;
+const locations = { pathParams: "path", query: "query", headers: "header", cookies: "cookie" } as const;
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const limit = 128;
 
 // Keep literal keys such as "a[*]" distinct from array indexes in plans and sync reviews.
 export function contractChildPath(parent: string, key: string): string {
   return /^[A-Za-z_$][\w$-]*$/.test(key) ? parent + "." + key : parent + "[" + JSON.stringify(key) + "]";
-}
-
-// Rewriting one field serializes the whole JSON document, including unrelated IDs.
-export function hasUnsafeNumber(value: JsonValue): boolean {
-  const pending = [value];
-  while (pending.length) {
-    const item = pending.pop()!;
-    if (typeof item === "number" && (!Number.isFinite(item) || (Number.isInteger(item) && !Number.isSafeInteger(item)))) return true;
-    if (item && typeof item === "object") for (const child of Object.values(item)) pending.push(child);
-  }
-  return false;
 }
 
 export function requestInputKey(request: HttpRequest): string {
@@ -63,91 +64,6 @@ export function parameterDefinition(binding: ParameterBinding, resources: Contra
   if (binding.kind === "inline") return binding;
   const component = resources.components?.find(c => c.id === binding.componentId);
   return component?.kind === "parameter" ? component.definition : undefined;
-}
-
-export function numericBounds(node: SchemaNode) {
-  const lower = Math.max(node.minimum ?? -Infinity, node.exclusiveMinimum ?? -Infinity);
-  const upper = Math.min(node.maximum ?? Infinity, node.exclusiveMaximum ?? Infinity);
-  const integer = node.kind === "scalar" && node.type === "integer";
-  const step = node.multipleOf ?? (integer ? 1 : 0.1);
-  const round = (v: number) => Number(v.toPrecision(15));
-  const minimum = !Number.isFinite(lower) ? undefined : node.multipleOf || integer
-    ? round((node.exclusiveMinimum === lower ? Math.floor(round(lower / step)) + 1 : Math.ceil(round(lower / step))) * step)
-    : node.exclusiveMinimum === lower ? round(lower + step) : lower;
-  const maximum = !Number.isFinite(upper) ? undefined : node.multipleOf || integer
-    ? round((node.exclusiveMaximum === upper ? Math.ceil(round(upper / step)) - 1 : Math.floor(round(upper / step))) * step)
-    : node.exclusiveMaximum === upper ? round(upper - step) : upper;
-  const middle = minimum !== undefined && maximum !== undefined ? round(Math.floor(round((minimum + maximum) / (2 * step))) * step) : undefined;
-  return { minimum, maximum, middle, step };
-}
-
-function scalarSeeds(node: SchemaNode): JsonValue[] {
-  if (node.kind !== "scalar") return [];
-  switch (node.type) {
-    case "integer":
-    case "number": {
-      const { minimum, maximum, middle, step } = numericBounds(node);
-      return [middle, minimum, maximum, step, 1, 0, -1].filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-    }
-    case "boolean": return [true, false];
-    case "null": return [null];
-    case "string": {
-      const length = Math.max(node.minLength ?? 0, node.maxLength === 0 ? 0 : 1);
-      if (length > 4096) return [];
-      const fixed = node.pattern?.match(/^\^([A-Za-z0-9_.-]+)\$$/)?.[1];
-      const count = Number(node.pattern?.match(/\{(\d+)\}/)?.[1] ?? length);
-      return [fixed, ...["a","A","1","中"].map(s => s.repeat(Math.min(4096, count))), "", "abc", "test@example.com"]
-        .filter((v): v is string => v !== undefined);
-    }
-  }
-}
-
-function samples(node: SchemaNode, value: JsonValue, required: boolean, itemSeed: () => JsonValue | undefined): Sample[] {
-  const result: Sample[] = [];
-  if (node.kind === "scalar" && (node.type === "integer" || node.type === "number")) {
-    const { minimum, maximum, step, middle } = numericBounds(node);
-    if (middle !== undefined) result.push(["normal", middle]);
-    if (minimum !== undefined) result.push(["minimum", minimum]);
-    if (maximum !== undefined) result.push(["maximum", maximum]);
-    if (minimum !== undefined) result.push(["below", Number((minimum - step).toPrecision(15))]);
-    if (maximum !== undefined) result.push(["above", Number((maximum + step).toPrecision(15))]);
-    if (minimum !== undefined && minimum >= 0) result.push(["negative", -1]);
-    if (node.multipleOf) result.push(["multipleOf", Number(((minimum ?? 0) + step / 2).toPrecision(15))]);
-    if (node.type === "integer") result.push(["fraction", 1.5]);
-    result.push(["type", "abc"]);
-  } else if (typeof value === "string") {
-    const token = [...value][0] ?? "a";
-    const length = (rule: string, size: number) => { if (size >= 0 && size <= 4096) result.push([rule, token.repeat(size)]); };
-    if (node.minLength !== undefined) { length("minimum", node.minLength); length("minLength", node.minLength - 1); }
-    if (node.maxLength !== undefined) { length("maximum", node.maxLength); length("maxLength", node.maxLength + 1); }
-    if (node.pattern !== undefined) {
-      for (const v of ["!", "0", "X", "a"]) result.push(["pattern", v.repeat(Math.max(1, [...value].length))]);
-    }
-    result.push(["empty", ""], ["type", 1]);
-  } else if (Array.isArray(value) && node.kind === "array") {
-    const first = value.length ? value[0] : node.maxItems !== undefined || node.uniqueItems ? itemSeed() : undefined;
-    const size = (rule: string, n: number) => {
-      if (n < 0 || n > 64 || (n > 0 && first === undefined)) return;
-      const next = value.slice(0, n);
-      while (next.length < n) {
-        const i = next.length;
-        next.push(!i || !node.uniqueItems ? first! : node.items.enum?.[i] ??
-          (typeof first === "number" ? first + i : typeof first === "string" ? first + i : first!));
-      }
-      result.push([rule, next]);
-    };
-    if (node.minItems !== undefined) { size("minimum", node.minItems); size("minItems", node.minItems - 1); }
-    if (node.maxItems !== undefined) { size("maximum", node.maxItems); size("maxItems", node.maxItems + 1); }
-    if (node.uniqueItems && first !== undefined) result.push(["uniqueItems", [first, first, ...value.slice(2)]]);
-    result.push(["type", "abc"]);
-  } else result.push(["type", "abc"]);
-  if (node.enum) {
-    for (const v of node.enum.slice(0, 10)) result.push(["enum", v]);
-    result.push(["outside", typeof value === "number" ? 987 : typeof value === "boolean" ? !value : "other"]);
-  }
-  result.push(["null", null]);
-  if (required) result.push(["missing", undefined]);
-  return result;
 }
 
 export function planContractTests(api: ApiAsset, resources: ContractResources = {}): ContractPlan {
@@ -237,14 +153,20 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
     return;
   }
 
-  type Root = { schema: SchemaNode; field: string; value: JsonValue; required: boolean; group?: Group; index?: number };
   const roots: Root[] = [];
   let blocked = false;
+  const cookieHeader = [...request.headers].reverse().find(binding =>
+    parameterDefinition(binding, resources)?.name.toLowerCase() === "cookie");
   for (const group of parameterGroups) request[group].forEach((binding, index) => {
     const definition = parameterDefinition(binding, resources);
     if (!definition) { note(binding.id, "reference"); blocked = true; return; }
     const { name, schema, required } = definition;
     const field = group + "." + name;
+    if (group === "cookies" && cookieHeader && cookieHeader.enabled !== false) { note(field, "transport"); return; }
+    if (group === "headers" && name.toLowerCase() === "content-type") {
+      note(field, "preserved");
+      return;
+    }
     if (isCredentialFieldName(name) || binding.value?.includes("{{")) {
       note(field, "protected");
       if (required && (!binding.value || binding.enabled === false)) blocked = true;
@@ -253,25 +175,30 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
     const node = resolve(schema, field);
     const preferred: JsonValue[] = [];
     if (binding.value !== undefined) {
-      if (node?.kind === "scalar" && node.type === "string") preferred.push(binding.value);
-      else { try { preferred.push(JSON.parse(binding.value)); } catch { note(field, "invalidSeed"); } }
+      const parsed = textInput(node, binding.value);
+      if (parsed !== undefined) preferred.push(parsed);
+      else note(field, "invalidSeed");
     }
     if (preferred.some(hasUnsafeNumber)) { note(field, "unsupported"); blocked = true; return; }
     const value = seed(schema, field, preferred);
-    if (value == null || typeof value === "object" || (group === "pathParams" && !value) && value !== 0 && value !== false) {
+    const location = locations[group];
+    const invalidWire = binding.enabled !== false && binding.value !== undefined && !canTransmit(binding.value, location);
+    if (value == null || typeof value === "object" || !canTransmit(value, location) || invalidWire) {
       note(field, "transport");
-      if (required) blocked = true;
-      else binding.enabled = false;
+      if (invalidWire || group === "pathParams" && required) blocked = true;
       return;
     }
-    binding.enabled = true;
-    binding.value = String(value);
-    roots.push({ schema, field, value, required, group, index });
+    if (group === "pathParams" && required && binding.value === undefined) binding.value = String(value);
+    roots.push({ schema, field, value, required, location, apply(candidate, next) {
+      const target = candidate[group][index]!;
+      target.enabled = next !== undefined;
+      if (next !== undefined) target.value = String(next);
+    } });
     note(field, "wireText");
   });
   if (request.body.kind === "json") {
     const { content, schema, required, mediaType, mediaExamples } = request.body;
-    if (mediaType && mediaType !== "application/json" && !request.headers.some(b => b.kind === "inline" && b.name.toLowerCase() === "content-type" && b.value === mediaType && b.enabled)) {
+    if (mediaType !== undefined && !jsonMediaType(mediaType) && !request.headers.some(b => b.kind === "inline" && b.name.toLowerCase() === "content-type" && b.value === mediaType && b.enabled)) {
       note(mediaType, "transport"); return plan;
     }
     if (schema) {
@@ -283,10 +210,83 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
       }
       const value = seed(schema, "body", [...preferred, ...mediaExamples?.map(e => e.value) ?? []]);
       if (value === undefined) return plan;
-      request.body.content = JSON.stringify(value);
-      roots.push({ schema, field: "body", value, required: required ?? false });
+      if (preferred[0] !== value) request.body.content = JSON.stringify(value);
+      roots.push({ schema, field: "body", value, required: required ?? false, apply(candidate, next) {
+        if (next === undefined) candidate.body = { kind: "none" };
+        else if (candidate.body.kind === "json") candidate.body.content = JSON.stringify(next);
+      } });
     } else note("body", "seed");
-  } else if (request.body.kind !== "none") { note(request.body.kind, "transport"); return plan; }
+  } else if (request.body.kind === "urlencoded" || request.body.kind === "multipart") {
+    const body = request.body;
+    const fields = body.kind === "urlencoded" ? body.fields : body.entries;
+    const schema = body.schema && resolve(body.schema, "body");
+    const names = new Set<string>();
+    const repeated = new Set<string>();
+    for (const row of fields) {
+      if (names.has(row.name)) repeated.add(row.name);
+      names.add(row.name);
+    }
+    if (schema?.kind === "object") {
+      for (const name of Object.keys(schema.properties)) if (!names.has(name)) note(contractChildPath("body", name), "transport");
+    } else note(body.kind === "multipart" ? "multipart/form-data" : "application/x-www-form-urlencoded", "preserved");
+    fields.forEach((row, index) => {
+      const field = contractChildPath("body", row.name);
+      if ("file" in row) {
+        if (row.enabled && !row.file.path.trim()) { note(field, "fileMissing"); blocked = true; }
+        else if (row.enabled && row.contentType !== undefined && !isFormFileMediaType(row.contentType)) { note(field, "transport"); blocked = true; }
+        else note(field, "preserved");
+        return;
+      }
+      if (repeated.has(row.name)) { note(field, "duplicate"); return; }
+      if (isCredentialFieldName(row.name) || row.value.includes("{{")) { note(field, "protected"); return; }
+      if (schema?.kind !== "object" || !Object.hasOwn(schema.properties, row.name)) { note(field, "preserved"); return; }
+      const child = schema.properties[row.name];
+      const node = resolve(child, field);
+      if (node?.kind !== "scalar" || node.type === "null") { note(field, "transport"); return; }
+      const current = textInput(node, row.value);
+      const value = seed(child, field, current === undefined ? [] : [current]);
+      if (value == null || typeof value === "object") { note(field, "transport"); return; }
+      roots.push({ schema: child, field, value, required: schema.required.includes(row.name), location: "form", apply(candidate, next) {
+        const body = candidate.body;
+        const target = body.kind === "urlencoded" ? body.fields[index] : body.kind === "multipart" ? body.entries[index] : undefined;
+        if (!target || !("value" in target)) return;
+        // A disabled row masks an inherited URL-encoded value. Deleting the row would send it again.
+        target.enabled = next !== undefined;
+        if (next !== undefined) target.value = String(next);
+      } });
+      note(field, "wireText");
+    });
+  } else if (request.body.kind === "binary") {
+    if (!request.body.file.path.trim()) { note("body", "fileMissing"); blocked = true; }
+    else if (!isFormFileMediaType(request.body.contentType)) { note("body", "transport"); blocked = true; }
+    else note(request.body.contentType, "preserved");
+  } else if (request.body.kind === "graphql") {
+    const { query, operationName, variables } = request.body;
+    if ([query, operationName, variables].some(value => value?.includes("{{"))) note("GraphQL", "protected");
+    else {
+      try {
+        const value = variables?.trim() ? JSON.parse(variables) : {};
+        if (!value || typeof value !== "object" || Array.isArray(value) || hasUnsafeNumber(value)) {
+          note("GraphQL", "transport"); blocked = true;
+        } else note("GraphQL", "preserved");
+      } catch { note("GraphQL", "transport"); blocked = true; }
+    }
+  } else if (request.body.kind === "text" || request.body.kind === "xml") {
+    const { kind, content, schema, required, mediaType } = request.body;
+    const media = textMediaType(kind, mediaType);
+    if (!media) { note("body", "transport"); blocked = true; }
+    else if (content.includes("{{")) note(media, "protected");
+    else if (kind === "text" && schema) {
+      const node = resolve(schema, "body");
+      if (node?.kind === "scalar" && node.type === "string") {
+        const value = seed(schema, "body", [content]);
+        if (typeof value === "string") roots.push({ field: "body", value, schema, required: !!required, location: "form", apply(candidate, next) {
+          if (next === undefined) candidate.body = { kind: "none" };
+          else if (candidate.body.kind === "text") candidate.body.content = String(next);
+        } });
+      } else note(media, "unsupported");
+    } else note(media, "preserved");
+  }
   if (blocked || !roots.length) { note("request", "seed"); return plan; }
   if (JSON.stringify(request).length > 131072) { note("request","limit"); return plan; }
   const previous = new Set(api.cases.flatMap(c => {
@@ -318,17 +318,18 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
       }
     }
     const origin = schema.kind === "modelRef" ? context.getModel(schema.modelId)?.name ?? field : field;
-    const examples = schema.parameterExamples ?? (!path.length && !root.group && request.protocol === "http" && request.body.kind === "json" ? request.body.mediaExamples : undefined);
+    const examples = schema.parameterExamples ?? (!path.length && !root.location && request.protocol === "http" && request.body.kind === "json" ? request.body.mediaExamples : undefined);
     const entries: Sample[] = [
       ...(examples ?? []).slice(0,10).map(e => ["sample:" + e.name, e.value] as Sample),
       ...samples(node, value, required, () => node.kind === "array" ? seed(node.items, field + "[0]") : undefined),
     ];
+    if (root.location && typeof value !== "string") entries.push(["empty", ""]);
     for (const [rule, input] of entries) {
       if (rows.length >= limit) { note(field, "limit"); break; }
       if (input !== undefined && hasUnsafeNumber(input)) { note(field, "unsupported"); continue; }
       if (input !== undefined && JSON.stringify(input).length > 65536) { note(field, "limit"); continue; }
       if (input !== undefined && JSON.stringify(input).includes("{{")) { note(field, "protected"); continue; }
-      if (root.group && (input === null || typeof input === "object" || root.group === "pathParams" && (input === undefined || input === "") || rule === "type" && typeof value === "string")) continue;
+      if (root.location && (!canTransmit(input, root.location) || rule === "type" && typeof value === "string")) continue;
       const candidate = copy(request) as HttpRequest;
       let next: JsonValue | undefined = input;
       if (path.length) {
@@ -351,21 +352,16 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
       }
       if (rule === "pattern" && reason !== "pattern" || rule === "outside" && !reason) continue;
       if (reason === "unsupported") { note(field, "unsupported"); continue; }
-      if (root.group) {
-        const target = candidate[root.group][root.index!]!;
-        if (next === undefined) target.enabled = false;
-        else target.value = String(next);
-      } else if (candidate.body.kind === "json") {
-        if (next === undefined) candidate.body = { kind: "none" };
-        else candidate.body.content = JSON.stringify(next);
-      }
+      root.apply(candidate, next);
       add(field, rule, origin, input, reason, candidate);
     }
   }
-  const first = roots.find(r => !r.group) ?? roots[0]!;
+  const first = roots.find(r => !r.location) ?? roots[0]!;
   const baseline = first.value && typeof first.value === "object" && !Array.isArray(first.value) ?
     Object.entries(first.value).find(([,v]) => typeof v === "number") : undefined;
-  add(baseline ? contractChildPath(first.field, baseline[0]) : first.field, "baseline", first.field, baseline ? baseline[1] : first.value, undefined, request);
+  const initial = copy(request);
+  if (first.location) first.apply(initial, first.value);
+  add(baseline ? contractChildPath(first.field, baseline[0]) : first.field, "baseline", first.field, baseline ? baseline[1] : first.value, undefined, initial);
   for (const root of roots) visit(root, root.schema, root.value, [], root.field, root.required);
   return plan;
 }
