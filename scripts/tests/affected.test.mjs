@@ -60,6 +60,14 @@ test('CI133: quick verification runs the desktop consumers of preflight, report 
   }
 });
 
+test('CI156: Windows smoke entry points and cleanup select the lifecycle regression tests', () => {
+  for (const script of ['dir.mjs', 'credentials.mjs', 'debug-loop.mjs', 'cleanup.mjs', 'cleanup.d.mts']) {
+    const p = analyze([desktop + '/scripts/smoke-' + script]);
+    assert.deepEqual(p.gaps, [], script);
+    assert.ok(commands(p).some(cmd => cmd.includes(desktop + '/tests/smoke-dir.test.ts')), script);
+  }
+});
+
 test('CI155: keep root snapshot consistency and notification polling in crowded Quick plans', () => {
   const refresh = desktop + '/tests/main/workspace-refresh.test.ts';
   const memory = desktop + '/tests/renderer/api/memory.test.ts';

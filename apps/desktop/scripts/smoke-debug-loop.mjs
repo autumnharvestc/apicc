@@ -3,7 +3,8 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createSmokeRoot } from "./smoke-cleanup.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -345,10 +346,11 @@ function assertPrivateRoots(root, paths) {
   return { canonicalRoot, systemTemp };
 }
 
-const temporaryRoot = mkdtempSync(join(tmpdir(), "apicc-f2b-host-"));
+const smokeRoot = createSmokeRoot("apicc-f2b-host-");
+const temporaryRoot = smokeRoot.path;
 const roots = Object.fromEntries(["profile", "workspace", "history", "credentials", "network", "oauth", "user-home", "cli-appdata"].map((name) => [name, join(temporaryRoot, name)]));
 for (const path of Object.values(roots)) mkdirSync(path, { recursive: true });
-const { canonicalRoot, systemTemp } = assertPrivateRoots(temporaryRoot, Object.values(roots));
+const { canonicalRoot } = assertPrivateRoots(temporaryRoot, Object.values(roots));
 const pluginManifest = join(roots["user-home"], ".apicc", "plugins.json");
 if (existsSync(pluginManifest)) throw new Error("test_plugin_manifest_must_start_absent");
 
@@ -884,16 +886,8 @@ try {
       fail(`oauth_fixture_cleanup_failed:${JSON.stringify(cleanupState)}:${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  await sleep(500);
   if (!preserveTemporaryRoot) {
-    const resolvedRoot = realpathSync(temporaryRoot);
-    const stat = lstatSync(resolvedRoot);
-    if (dirname(resolvedRoot) === systemTemp && stat.isDirectory() && !stat.isSymbolicLink()
-      && /^apicc-f2b-host-[a-z0-9-]+$/i.test(resolvedRoot.slice(systemTemp.length + 1))) {
-      rmSync(resolvedRoot, { recursive: true, force: false });
-    } else {
-      fail(`安全检查失败，保留临时根：${temporaryRoot}`);
-    }
+    await smokeRoot.remove();
   } else {
     console.log(`[PRESERVED] smoke roots: ${temporaryRoot}`);
   }

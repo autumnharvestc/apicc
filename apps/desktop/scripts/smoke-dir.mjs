@@ -7,12 +7,13 @@
 // 本脚本覆盖打包产物「能起、无致命错、renderer 加载成功」三道底线，日常回归够用。
 // 前置：先执行 `pnpm -C apps/desktop dist:dir` 产出 release/win-unpacked/。
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { waitForRendererReady } from "./smoke-readiness.mjs";
+import { createSmokeRoot, trackSmokeProcess } from "./smoke-cleanup.mjs";
 import { packagedSourceHostProbe } from './source-host-package-probe.mjs';
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -54,16 +55,6 @@ function pickFreePort() {
   });
 }
 
-/** Windows 下杀进程树（electron 主进程带 renderer/GPU 子进程，kill() 不够）。 */
-function killTree(child) {
-  if (!child.pid || child.exitCode !== null) return;
-  if (process.platform === "win32") {
-    spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
-  } else {
-    child.kill("SIGKILL");
-  }
-}
-
 if (process.platform !== "win32" || !existsSync(exePath)) {
   console.error(`未找到打包产物 ${exePath}——请先执行 Windows Electron 打包命令`);
   process.exit(1);
@@ -79,7 +70,8 @@ const pure = spawnSync(exePath, ['-e', pureProbe], { env: { ...process.env, ELEC
 if (pure.status !== 0 || !pure.stdout.includes('PACKAGED_COLLABORATION_PURE_EXPORTS_READY')) { console.error(`打包协作纯入口加载失败（exit ${pure.status}）：${pure.stderr}`); process.exit(1); }
 ok('实际包的协作 IPC/Core 纯子路径及独立 viewer 资源可加载');
 
-const temporaryRoot = mkdtempSync(join(tmpdir(), "apicc-smoke-dir-"));
+const smokeRoot = createSmokeRoot("apicc-smoke-dir-");
+const temporaryRoot = smokeRoot.path;
 const privateRoots = ["profile", "workspace", "history", "credentials", "user-home"].map((name) => join(temporaryRoot, name));
 for (const root of privateRoots) mkdirSync(root, { recursive: true });
 const sourceHost = spawnSync(exePath, ['-e', packagedSourceHostProbe(resources, privateRoots[3])], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', windowsHide: true, timeout: 30000 });
@@ -101,29 +93,22 @@ const port = await pickFreePort();
 const environment = { ...process.env, APICC_SMOKE_DIR: privateRoots[1], APICC_SMOKE_ISOLATED_ROOT: safeTempRoot, APICC_SMOKE_HIDE_WINDOW: "1" };
 delete environment.ELECTRON_RUN_AS_NODE;
 const child = spawn(exePath, [`--remote-debugging-port=${port}`, `--user-data-dir=${privateRoots[0]}`], { windowsHide: true, env: environment });
+const stop = trackSmokeProcess(child);
+child.once("error", error => fail(`冒烟进程错误：${error.message}`));
 const startedAt = Date.now();
 let output = "";
 child.stdout.on("data", (d) => (output += d));
 child.stderr.on("data", (d) => (output += d));
 
-// 兜底：任何路径退出前清掉被测进程；总超时 60s 强制失败。
-let settled = false;
+// 退出事件只能同步处理。stop 首次调用会同步结束进程树，正常路径还会等待 close。
+const stopOnExit = () => { void stop().catch(error => console.error(error.message)); };
+process.once("exit", stopOnExit);
 const timeout = setTimeout(() => {
-  if (!settled) fail("总超时（60s）未完成冒烟");
-  settled = true;
-  killTree(child);
+  fail("总超时（60s）未完成冒烟");
+  stopOnExit();
 }, 60_000);
-process.on("exit", () => killTree(child));
 
 try {
-  // —— 1. 无 FATAL：启动输出无致命错误关键字 ——
-  const fatalHit = output.match(/FATAL|Cannot find module|ERR_MODULE_NOT_FOUND/gi);
-  if (!fatalHit) {
-    ok(`无 FATAL/模块缺失错误（输出 ${output.length} 字符）`);
-  } else {
-    fail(`输出命中致命错误关键字 ${JSON.stringify([...new Set(fatalHit)])}`);
-  }
-
   // —— 3. 加载标题：CDP /json/list 断言 renderer 页已加载 ——
   if (child.exitCode !== null) {
     fail("进程已退出，跳过 CDP 加载标题检查");
@@ -161,7 +146,7 @@ try {
         await waitForRendererReady({
           deadline,
           requireCollaboration: true,
-          isAlive: () => child.exitCode === null && child.signalCode === null,
+          isAlive: () => Boolean(child.pid) && child.exitCode === null && child.signalCode === null,
           observe: async (budget) => {
             if (!targets) {
               const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(budget) });
@@ -197,7 +182,7 @@ try {
           },
         });
         await sleep(Math.max(0, ALIVE_WAIT_MS - (Date.now() - startedAt)));
-        if (child.exitCode === null && child.pid) ok(`存活至少 ${ALIVE_WAIT_MS / 1000}s（pid=${child.pid}，exitCode=null）`);
+        if (child.exitCode === null && child.signalCode === null && child.pid) ok(`存活至少 ${ALIVE_WAIT_MS / 1000}s（pid=${child.pid}，exitCode=null）`);
         else fail(`进程提前退出（exitCode=${child.exitCode}，signal=${child.signalCode}）`);
         const r = await send("Runtime.evaluate", {
           expression: documentExpression,
@@ -223,24 +208,27 @@ try {
       }
   }
 } finally {
-  settled = true;
   clearTimeout(timeout);
-  killTree(child);
-  await sleep(1_000); // 给 taskkill 一点收尾时间，避免进程残留
+  try {
+    await stop();
+  } catch (error) {
+    fail(`关闭冒烟进程失败：${error.message}`);
+  }
+  process.off("exit", stopOnExit);
 }
 
-console.log(failures.length === 0 ? "打包冒烟全部通过" : `打包冒烟失败 ${failures.length} 项`);
+// close 后再检查完整输出，避免刚启动时管道仍为空。
+const fatalHit = output.match(/FATAL|Cannot find module|ERR_MODULE_NOT_FOUND/gi);
+if (fatalHit) fail(`输出命中致命错误关键字 ${JSON.stringify([...new Set(fatalHit)])}`);
+else ok(`无 FATAL/模块缺失错误（输出 ${output.length} 字符）`);
+
 if (failures.length === 0) {
-  const resolvedTemp = realpathSync(temporaryRoot);
-  const tempStat = lstatSync(resolvedTemp);
-  if (dirname(resolvedTemp) === systemTempRoot && tempStat.isDirectory() && !tempStat.isSymbolicLink()
-    && /^apicc-smoke-dir-[a-z0-9-]+$/i.test(resolvedTemp.slice(systemTempRoot.length + 1))) {
-    rmSync(resolvedTemp, { recursive: true, force: false });
-  } else {
-    console.error(`安全检查失败，保留冒烟临时根：${temporaryRoot}`);
-    process.exit(1);
+  try {
+    await smokeRoot.remove();
+  } catch (error) {
+    fail(`清理冒烟临时根失败：${error.message}`);
   }
-} else {
-  console.error(`失败现场临时根保留：${temporaryRoot}`);
 }
+if (failures.length) console.error(`失败现场临时根保留：${temporaryRoot}`);
+console.log(failures.length === 0 ? "打包冒烟全部通过" : `打包冒烟失败 ${failures.length} 项`);
 process.exit(failures.length === 0 ? 0 : 1);

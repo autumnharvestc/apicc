@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdtempSync, realpathSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { createSmokeRoot } from "./smoke-cleanup.mjs";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -30,19 +30,6 @@ let rejectedRequests = 0;
 
 function fail(code) {
   failures.push(code);
-}
-
-function removeTemporaryRoot(path) {
-  const resolvedPath = realpathSync(path);
-  const tempRoot = realpathSync(tmpdir());
-  const stat = lstatSync(resolvedPath);
-  if (dirname(resolvedPath) !== tempRoot
-    || !/^apicc-f1-credentials-[a-z0-9-]+$/i.test(resolvedPath.slice(tempRoot.length + 1))
-    || !stat.isDirectory()
-    || stat.isSymbolicLink()) {
-    throw new Error("unsafe_temp_cleanup_target");
-  }
-  rmSync(resolvedPath, { recursive: true, force: false });
 }
 
 function findUnpackedKeyringBindings(directory, parent = "") {
@@ -393,7 +380,8 @@ async function main() {
   if (!existsSync(executable) || !existsSync(appArchive) || !existsSync(cliEntry)) throw new Error("packed_app_or_cli_output_missing");
   const unpackedKeyringFiles = findUnpackedKeyringBindings(unpackedDirectory);
   if (unpackedKeyringFiles.length === 0) throw new Error("keyring_native_binding_not_unpacked");
-  temporaryRoot = mkdtempSync(join(tmpdir(), "apicc-f1-credentials-"));
+  const smokeRoot = createSmokeRoot("apicc-f1-credentials-");
+  temporaryRoot = smokeRoot.path;
   const workspaceRoot = join(temporaryRoot, "workspace");
   const report = {
     cwd: process.cwd(),
@@ -516,7 +504,7 @@ async function main() {
       if (!cliCleanupSucceeded) fail("synthetic_credential_cleanup_failed");
     }
     await closeServer();
-    if (temporaryRoot) removeTemporaryRoot(temporaryRoot);
+    await smokeRoot.remove();
   }
 
   report.failures = failures;

@@ -121,6 +121,8 @@ export const rules = [
   rule('需求追踪', /^scripts\/check-requirements\.mjs$/, 'scripts/tests/requirements.test.mjs'),
   rule('验证入口', /^scripts\/(?:lib\/affected\/|test-affected\.)/, 'scripts/tests/affected.test.mjs'),
   rule('CI 阶段', /^(?:\.github\/workflows\/ci\.yml|scripts\/ci-stage\.mjs)$/, 'scripts/tests/ci-stage.test.mjs'),
+  { ...rule('Windows 打包冒烟进程与临时目录清理', /^apps\/desktop\/scripts\/smoke-(?:(?:dir|credentials|debug-loop|cleanup)\.mjs|cleanup\.d\.mts)$/,
+    desktop('smoke-dir')), quickPriority: true },
   rule('Windows 门禁', /^scripts\/(?:pre-push-ci|test-all)\.ps1$/, 'scripts/tests/pre-push-ci.test.mjs', 'scripts/tests/test-node-path.test.mjs'),
   rule('品牌扫描', /^scripts\/check-brand-neutral\.mjs$/, 'scripts/tests/check-brand-neutral.test.mjs'),
   rule('验收脚本', /^scripts\/(?:f7[def]-|lib\/f7f-|prepare-git-fixture)/, 'scripts/tests/f7f-acceptance.test.mjs', 'scripts/tests/f7g-acceptance.test.mjs'),
