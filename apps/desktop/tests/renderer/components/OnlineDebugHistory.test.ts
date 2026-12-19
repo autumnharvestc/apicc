@@ -100,6 +100,32 @@ async function fixture(linked = false) {
 }
 
 describe("saved online API debug history", () => {
+  it.each(["same", "other"] as const)("A05 restores online suggestion focus only for the original API after settings (%s)", async target => {
+    const f = await fixture(true);
+    try {
+      const { api, started } = createAiBusinessFixture();
+      const ai = createAiStore({ api, editor: f.adapter.editor, getSource: () => ({ kind: "online", context }) });
+      await ai.init();
+      await f.wrapper().setProps({ ai });
+      const trigger = f.wrapper().get('.request-heading [data-testid="ai-suggest-btn"]');
+      await trigger.trigger("click"); await flushPromises();
+      expect(ai.drawerOpen).toBe(true);
+      ai.dismissSuggestions();
+      ai.configDialogOpen = true;
+      await flushPromises();
+      expect(document.activeElement).not.toBe(trigger.element);
+      if (target === "other") {
+        await f.online.selectNode("api", f.path(f.second.contract.id));
+        await flushPromises();
+      }
+      ai.configDialogOpen = false;
+      await flushPromises();
+      if (target === "same") expect(document.activeElement?.getAttribute("data-testid")).toBe("ai-suggest-btn");
+      else expect(document.activeElement?.getAttribute("data-testid")).not.toBe("ai-suggest-btn");
+      expect(started).toEqual([]);
+    } finally { f.clean(); }
+  });
+
   it("A06 prepares the exact selected saved debug history entry and rejects confirmation after closing history", async () => {
     const f = await fixture();
     try {

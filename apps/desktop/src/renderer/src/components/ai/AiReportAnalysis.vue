@@ -4,11 +4,13 @@ import { DownloadOutlined } from '@ant-design/icons-vue';
 import type { AiBusinessResultDto } from '../../../../shared/ai/contract.js';
 import type { AiEvidence } from '@apicc/core';
 import { aiFactRows, aiFactTitle, aiProgramFacts } from '../../ai/presentation.js';
+import { reportLimitations } from '../../ai/reportLimitations.js';
 import { computed, onMounted, ref } from 'vue';
 import AiFindings from './AiFindings.vue';
 const props = defineProps<{ result: Extract<AiBusinessResultDto, { purpose: 'report-analysis' }>; canLocate?: (id: string, index?:number) => boolean; location?: 'local' | 'agent' }>();
 const facts = computed(() => aiProgramFacts(props.result.evidence, props.result.analysis.observedFacts));
 const { t } = useI18n();
+const limitations = computed(() => reportLimitations(props.result.analysis.limitations, props.result.evidence, t));
 const reportRoot = ref<HTMLElement>();
 onMounted(() => reportRoot.value?.focus({ preventScroll: true }));
 const emit = defineEmits<{ locate: [id: string, index?: number]; export: [] }>();
@@ -28,7 +30,7 @@ const isComparison = (fact: AiEvidence) => fact.kind === 'comparison';
 </script>
 <template>
   <section ref="reportRoot" tabindex="-1" :aria-label="t('ai.drawerTitles.report-analysis')" class="analysis ai-analysis" data-testid="ai-report-analysis">
-    <AiFindings :result="result" :can-locate="canLocate" :location="location" @locate="locate" />
+    <AiFindings :result="result" :limitation="limitations[0]" :can-locate="canLocate" :location="location" @locate="locate" />
     <div class="ai-analysis-head">
       <h3>{{ t('ai.conclusion') }}</h3>
       <span class="ai-head-spacer"></span>
@@ -56,6 +58,6 @@ const isComparison = (fact: AiEvidence) => fact.kind === 'comparison';
     <ul class="ai-list"><li v-for="(check, index) in result.analysis.checks" :key="index">{{ check.text }}<span class="ai-cause-meta ai-mono">{{ check.evidenceIds.map(citation).join(' · ') }}</span></li></ul>
     <h3>{{ t('ai.evidence') }}</h3>
     <ul class="ai-list ai-evidence-list"><li v-for="evidence in result.evidence" :key="evidence.id"><button v-if="canLocate?.(evidence.id)" type="button" class="ai-btn-ghost" @click="$emit('locate', evidence.id)">{{ citation(evidence.id) }}</button><span v-else>{{ citation(evidence.id) }} · {{ t('ai.notNavigable') }}</span></li></ul>
-    <div class="ai-limitations"><h3>{{ t('ai.limitations') }}</h3><ul class="ai-list"><li v-for="limitation in result.analysis.limitations" :key="limitation">{{ limitation }}</li></ul></div>
+    <div class="ai-limitations"><h3>{{ t('ai.limitations') }}</h3><ul class="ai-list"><li v-for="(limitation, index) in limitations" :key="index">{{ limitation }}</li></ul></div>
   </section>
 </template>

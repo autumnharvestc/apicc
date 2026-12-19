@@ -718,6 +718,25 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     });
     const plan = vi.spyOn(failingApi, "importPlan");
     const apply = vi.spyOn(failingApi, "importApply");
+    const undo = vi.spyOn(failingApi, "importUndo");
+    // Await the actual file transaction before polling presentation. A failed assertion must
+    // not leave an extra API in the shared seed for later binding-index tests.
+    let restore: string | undefined;
+    async function applyAndWait(count: number) {
+      await expectBody("import-apply").trigger("click");
+      await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(count));
+      const result = await apply.mock.results[count - 1]!.value;
+      restore = result.undoToken;
+      expect(result.committed).toBe(true);
+      expect(restore).toBeTruthy();
+      await vi.waitFor(() => expect(bodyFind("import-done")).not.toBeNull());
+    }
+    async function undoAndWait(count: number) {
+      await expectBody("import-undo").trigger("click");
+      await vi.waitFor(() => expect(undo).toHaveBeenCalledTimes(count));
+      await undo.mock.results[count - 1]!.value;
+      restore = undefined;
+    }
     try {
       expect(wrapper.find('[data-testid="request-editor"]').exists()).toBe(false);
       await openDirectoryImport(wrapper);
@@ -728,17 +747,11 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await expectBody("import-name-input").setValue("目录新建模块");
       await expectBody("import-build-plan").trigger("click");
       await vi.waitFor(() => expect(expectBody("import-apply").attributes("disabled")).toBeUndefined());
-      await expectBody("import-apply").trigger("click");
-      await vi.waitFor(() => expect(bodyFind("import-done")).not.toBeNull());
+      await applyAndWait(1);
       expect(expectBody("import-done").text()).toContain("已新建模块「目录新建模块」");
       expect(plan).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "module", target: project.locator, name: "目录新建模块" }));
       expect(projectByLabel(await failingApi.treeGet(), "示例项目").children.some((node) => node.label === "目录新建模块")).toBe(true);
-      const undo = vi.spyOn(failingApi, "importUndo");
-      try {
-        await expectBody("import-undo").trigger("click");
-        await vi.waitFor(() => expect(undo).toHaveBeenCalledOnce());
-        await undo.mock.results[0]!.value;
-      } finally { undo.mockRestore(); }
+      await undoAndWait(1);
       await vi.waitFor(async () => expect(projectByLabel(await failingApi.treeGet(), "示例项目").children.some((node) => node.label === "目录新建模块")).toBe(false));
       await expectBody("import-finish").trigger("click");
 
@@ -755,19 +768,21 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(bodyFind("import-name-input")).toBeNull();
       await expectBody("import-build-plan").trigger("click");
       await vi.waitFor(() => expect(expectBody("import-apply").attributes("disabled")).toBeUndefined());
-      await expectBody("import-apply").trigger("click");
-      await vi.waitFor(() => expect(bodyFind("import-done")).not.toBeNull());
+      await applyAndWait(2);
       expect(expectBody("import-done").text()).toContain(`已合并到模块「${existing.label}」`);
       expect(plan).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "merge", target: existing.locator }));
       expect(apply).toHaveBeenCalledTimes(2);
       const merged = projectByLabel(await failingApi.treeGet(), "示例项目").children.find((node) => node.id === existing.id);
       expect(merged?.children?.some((node) => node.label === "合并来源接口")).toBe(true);
-      await expectBody("import-undo").trigger("click");
+      await undoAndWait(2);
       await vi.waitFor(async () => {
         const restored = projectByLabel(await failingApi.treeGet(), "示例项目").children.find((node) => node.id === existing.id);
         expect(restored?.children?.some((node) => node.label === "合并来源接口")).toBe(false);
       });
-    } finally { preview.mockRestore(); plan.mockRestore(); apply.mockRestore(); }
+    } finally {
+      preview.mockRestore(); plan.mockRestore(); apply.mockRestore(); undo.mockRestore();
+      if (restore) await failingApi.importUndo({ undoToken: restore });
+    }
   });
 
   it("R7 后续 目录导入在同工作区切项目时丢弃迟到计划，旧预览无法应用", async () => {

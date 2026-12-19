@@ -5,6 +5,7 @@ import type { AiBusinessResultDto } from "../../../../shared/ai/contract.js";
 import { stressRows } from "../../ai/evidenceNavigation.js";
 
 const props = defineProps<{ result: Extract<AiBusinessResultDto, { purpose: "report-analysis" }>;
+  limitation?: string;
   canLocate?: (id: string, index?: number) => boolean; location?: "local" | "agent" }>();
 defineEmits<{ locate: [id: string,index?: number] }>();
 const { t, te, locale } = useI18n();
@@ -124,7 +125,7 @@ const unavailable = computed(() => props.result.evidence.filter(item => item.sta
       </details>
     </template>
     <p>{{ tr("下一步", "Next check") }} · {{ result.analysis.checks[0]?.text ?? tr("核对原始报告和断言。","Check the original report and assertions.") }}</p>
-    <p class="ai-hint">{{ t("ai.limitations") }} · {{ result.analysis.limitations[0] ?? tr("仅使用所选证据。","Only selected evidence is used.") }}
+    <p class="ai-hint">{{ t("ai.limitations") }} · {{ limitation ?? tr("仅使用所选证据。","Only selected evidence is used.") }}
       <span v-if="unavailable"> · {{ tr("未完整采集", "Incomplete facts") }} {{ unavailable }}</span></p>
   </div>
 </template>

@@ -1982,6 +1982,11 @@
     "catalogCounts": "{total} total · {selectable} selectable · {omitted} omitted from catalog", "catalogIncomplete": "This selection catalog is incomplete. The original report and evidence beyond the catalog remain intact; bodies are not automatically sent or restored.",
     "outboundItems": { "contract": "API contract", "scripts": "Operation scripts", "datasetRows": "Dataset rows", "restricted": "Secrets, attachments and absolute paths", "requestBody": "Request body", "relatedAssets": "Related models and components", "caseNames": "Existing case names" },
     "outboundReasons": { "defaultOmitted": "Omitted by default", "notAuthorized": "Read not authorized", "notSelected": "Not selected", "truncated": "Bound exceeded; truncated", "notCollected": "Not collected", "candidateBudget": "Limited by candidate budget" },
+    "reportLimits": {
+      "outcomes": "Debug result", "cases": "Case row", "failureEvidence": "Failure evidence", "exchange": "HTTP exchange", "exchangeRow": "Exchange row",
+      "responseBody": "Response body", "truncated": "Truncated", "truncatedSuffix": ", truncated", "other": "Other evidence", "unknown": "Unknown reason",
+      "redaction": "Heuristic redaction may miss custom sensitive data."
+    },
     "suggestAssertions": "AI assertion suggestions", "analyzeReport": "AI report analysis", "selectCandidate": "Select candidate", "basis": "Basis", "bases": { "contract": "API contract", "observation": "Existing observation (requires judgment)" }, "reason": "Reason", "judgmentRequired": "This observed suggestion requires human judgment. A failed response does not automatically become an allowed contract value.",
     "conclusion": "Main conclusion", "observedFacts": "Program observations", "possibleCauses": "Possible causes", "possibleOnly": "Hypothesis, unconfirmed", "checks": "Suggested checks", "evidence": "Evidence", "limitations": "Limitations", "notCollected": "Not collected", "logicalFacts": "Logical case statistics", "requestFacts": "Actual request statistics", "debugFailure": "Native debug failure",
     "exportAnalysis": "Export analysis copy",

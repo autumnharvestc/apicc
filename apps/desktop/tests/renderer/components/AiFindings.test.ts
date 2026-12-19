@@ -57,6 +57,37 @@ it("A14 correlates a failed attempt with its own branch, extraction failure and 
   expect(text).toContain("提取失败");
   expect(text).toContain("order id missing");
 });
+it("A14 isolates retries and the failure link when separate workflow calls use the same node", async () => {
+  const other = { nodeId: "read", invocationId: "previous", nodeVisitId: "old-visit" };
+  const current = { nodeId: "read", invocationId: "current", nodeVisitId: "new-visit" };
+  const failed = fact("trace-event", { ...current, type: "node-failure", branchId: "current-branch", attempt: 2 });
+  const wrapper = mountReport([
+    fact("trace-event", { ...other, type: "retry-wait", attempt: 1 }),
+    fact("trace-event", { ...other, type: "retry-wait", attempt: 2 }),
+    fact("trace-event", { ...other, type: "node-failure", branchId: "previous-branch", attempt: 3 }),
+    fact("trace-event", { ...current, type: "retry-wait", attempt: 1 }),
+    failed,
+    fact("case-outcome", { ...current, apiName: "查询订单", passed: false, attempt: 2, error: "订单不存在" }),
+  ]);
+  const panel = wrapper.get('[data-testid="ai-findings"]');
+  expect(panel.text()).toMatch(/current-branch.*尝试\s*2.*重试等待记录\s*1/);
+  expect(panel.text()).not.toContain("previous-branch");
+  const target = panel.findAll("button").find(button => button.text() === "查看失败节点");
+  expect(target).toBeDefined();
+  await target!.trigger("click");
+  expect(wrapper.emitted("locate")).toEqual([[failed.id]]);
+});
+it("A14 counts skipped branch nodes only in the failed invocation", () => {
+  const failure = fact("trace-event", { type: "node-failure", nodeId: "route", invocationId: "current", nodeVisitId: "v1", branchId: "payment" });
+  const skipped = (invocationId: string, nodeId: string) => fact("trace-event", {
+    type: "node-skipped", state: "skipped", invocationId, nodeId, nodeVisitId: invocationId + "-" + nodeId,
+  });
+  const other = skipped("other", "refund");
+  const panel = mountReport([failure, skipped("current", "refund"), other, skipped("current", "notify")]);
+  expect(panel.get('[data-testid="ai-findings"]').text()).toMatch(/同次工作流调用跳过的节点\s*2/);
+  const foreignOnly = mountReport([failure, other]);
+  expect(foreignOnly.get('[data-testid="ai-findings"]').text()).not.toContain("同次工作流调用跳过的节点");
+});
 it("A12 links individual observed scenarios, phases and time buckets using their own evidence IDs",async()=>{
   const t=fact("stress-timeline",{buckets:[{startOffsetMs:0,endOffsetMs:120},{startOffsetMs:120,endOffsetMs:250}]});
   const p=fact("stress-phases",[{phase:"measurement",stageId:"rise",startOffsetMs:0,endOffsetMs:250}]);

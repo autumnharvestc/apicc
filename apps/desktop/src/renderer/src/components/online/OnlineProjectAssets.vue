@@ -685,7 +685,24 @@ async function showDebugRecord() {
   await execution.value.selectSubmission(id);
   if (owner === debugPathKey.value && moduleView.value === "api" && debugSelection.value === id) openRecords();
 }
-async function suggestOnlineCases() {
+let suggestionFocus: { button: HTMLElement; current: () => boolean } | undefined;
+watch([debugPathKey, moduleView, () => props.ai], () => { suggestionFocus = undefined; }, { flush: "sync" });
+watch([() => props.ai?.drawerOpen, () => props.ai?.configDialogOpen], ([drawer, configuring]) => {
+  // Opening settings dismisses the suggestion drawer in the same turn. Wait for both to close.
+  if (drawer || configuring || !suggestionFocus) return;
+  const entry = suggestionFocus;
+  suggestionFocus = undefined;
+  void nextTick(() => {
+    if (!props.ai?.drawerOpen && !props.ai?.configDialogOpen && entry.button.isConnected && entry.current()) {
+      entry.button.focus({ preventScroll: true });
+    }
+  });
+}, { flush: "post" });
+function openOnlineSuggestions(event: MouseEvent) {
+  const button = event.currentTarget;
+  void action(() => suggestOnlineCases(button));
+}
+async function suggestOnlineCases(button: EventTarget | null) {
   const where = selectedEntry.value, api = props.online.editorApi, owner = debugPathKey.value;
   const entry = where && entries.value.find(item => apiSessionKey("", item.locator) === apiSessionKey("", where));
   const version = execution.value.view?.assets.manifestHash;
@@ -697,6 +714,7 @@ async function suggestOnlineCases() {
     && JSON.stringify({ contract: api.contract, documentation: api.documentation }) === draft;
   await pickApi(key);
   if (!current() || selectedApi.value !== key || JSON.stringify(props.adapter.editor.locator) !== key) return;
+  if (button instanceof HTMLElement) suggestionFocus = { button, current };
   await props.ai.fetchSuggestions(undefined, undefined, current, undefined, { ...JSON.parse(draft), sourceApiRevision: version });
 }
 async function captureOnlineCase(name: string, source: RequestSource) {
@@ -1027,7 +1045,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             <template #suggest v-if="ai">
               <a-button size="small" data-testid="ai-suggest-btn" :loading="ai.suggestLoading"
                 :disabled="readOnly || !!draft || !selectedEntry || !!pendingApi"
-                @click="action(suggestOnlineCases)">{{ t('ai.suggestBtn') }}</a-button>
+                @click="openOnlineSuggestions">{{ t('ai.suggestBtn') }}</a-button>
               <span v-if="readOnly || draft || !selectedEntry" class="feedback">{{ t(readOnly ? "aiReview.readOnly" : "aiReview.saveFirst") }}</span>
             </template>
             <template #send>

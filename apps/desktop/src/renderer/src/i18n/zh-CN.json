@@ -1982,6 +1982,11 @@
     "catalogCounts": "共 {total} 项 · 可选择 {selectable} 项 · 目录省略 {omitted} 项", "catalogIncomplete": "此选择目录不完整；原报告及超出目录的证据均保留，未自动发送或恢复正文。",
     "outboundItems": { "contract": "接口契约", "scripts": "操作脚本", "datasetRows": "数据集行", "restricted": "秘密、附件与绝对路径", "requestBody": "请求正文", "relatedAssets": "关联模型与组件", "caseNames": "已有用例名称" },
     "outboundReasons": { "defaultOmitted": "默认省略", "notAuthorized": "未授权读取", "notSelected": "未选择", "truncated": "超出范围，已截断", "notCollected": "未采集", "candidateBudget": "受候选数量预算限制" },
+    "reportLimits": {
+      "outcomes": "调试结果", "cases": "用例行", "failureEvidence": "失败证据", "exchange": "HTTP 交换", "exchangeRow": "交换记录行",
+      "responseBody": "响应正文", "truncated": "已截断", "truncatedSuffix": "，已截断", "other": "其他证据", "unknown": "原因未知",
+      "redaction": "启发式脱敏可能遗漏自定义敏感内容。"
+    },
     "suggestAssertions": "AI 建议断言", "analyzeReport": "AI 分析报告", "selectCandidate": "选择此候选", "basis": "依据", "bases": { "contract": "接口契约", "observation": "已有观测（需要人工判断）" }, "reason": "理由", "judgmentRequired": "此观测建议需要人工判断，不能将失败响应自动解释为契约允许值。",
     "conclusion": "主要结论", "observedFacts": "程序观测事实", "possibleCauses": "可能原因", "possibleOnly": "推测，尚未证实", "checks": "核查建议", "evidence": "证据", "limitations": "限制", "notCollected": "未采集", "logicalFacts": "逻辑用例统计", "requestFacts": "真实请求统计", "debugFailure": "原生调试失败",
     "exportAnalysis": "导出分析副本",
