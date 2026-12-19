@@ -1,3 +1,4 @@
+import { responseSummary } from "../../shared/responseSummary.js";
 import { directoryModuleLabel, distinguishDestinations, destinationPath } from "./directoryLabels.js";
 import { displayCollections } from "../../shared/directoryOrder.js";
 import { isDefaultCollectionId } from "@apicc/core/schema";
@@ -21,12 +22,13 @@ export function isOnlineDirectoryBlank(view: OnlineProjectView | null): boolean 
 }
 
 export function labelOnlineProjectTree(root: OnlineTreeNodeDTO, project: ContractProject | null): OnlineTreeNodeDTO {
-  const names = new Map<string, { label: string; isDefault?: boolean; method?: string }>();
+  const names = new Map<string, { label: string; isDefault?: boolean; method?: string; responseSummaries?:OnlineTreeNodeDTO["responseSummaries"] }>();
   for (const collection of project ? displayCollections(project) : []) {
     const id = `${root.id}/collections/${collection.id}`;
     names.set(id, { label: collection.name, isDefault: isDefaultCollectionId(project!.id, collection.id) });
     const walk = (container: Pick<typeof collection, "folders" | "apis">, path: string) => {
       for (const api of container.apis) names.set(`${path}/apis/${api.contract.id}/api.yaml`, { label: api.contract.metadata.name,
+        ...(api.contract.responses?.length ? {responseSummaries:api.contract.responses.map(r=>responseSummary(r,project?.components??[]))} : {}),
         method: api.contract.request.protocol === "websocket" ? undefined : api.contract.request.method });
       for (const folder of container.folders) {
         const folderPath = `${path}/folders/${folder.id}`;

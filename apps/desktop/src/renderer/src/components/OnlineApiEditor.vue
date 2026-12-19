@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import BodyExamples from "./BodyExamples.vue";
-import { changePartKind, editBodyKind } from "../lib/requestBody.js";
+import HttpBodyEditor from "./HttpBodyEditor.vue";
 import { addressError, protocolBaseUrl, splitPath } from "../lib/requestAddress.js";
 import RequestAddressIssue from "./RequestAddressIssue.vue";
 import { inject } from "vue";
@@ -12,14 +11,14 @@ import { applyParameterBatch, type ParameterBatch } from "../lib/parameterBatch.
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import { computed, onBeforeUnmount, ref, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { DownOutlined, FolderOutlined, SlidersOutlined } from "@ant-design/icons-vue";
+import { DownOutlined, FolderOutlined } from "@ant-design/icons-vue";
 import { Alert as AAlert, Button as AButton, Input as AInput, Select as ASelect, Tabs as ATabs, Checkbox as ACheckbox, Tag as ATag, Typography as ATypography } from "ant-design-vue";
-import type { ApiRequest, ComponentAsset, HttpMethod, ParameterBinding, RequestBody, ResponseBinding } from "@apicc/core";
+import type { ApiRequest, ComponentAsset, HttpMethod, ParameterBinding, ResponseBinding } from "@apicc/core";
 import type { SchemaNode } from "@apicc/core/schema";
 import type { createOnlineStore } from "../stores/online.js";
 import EmptyState from "./EmptyState.vue";
 import ActionMenu from "./ActionMenu.vue";
-import SchemaEditor from "./SchemaEditor.vue";
+import ParameterField from "./ParameterField.vue";
 import ResponseEditor from "./ResponseEditor.vue";
 import OnlineApiDesign from "./OnlineApiDesign.vue";
 import type { OnlineDirectoryTarget } from "../../../shared/online/execution.js";
@@ -35,6 +34,7 @@ const ATypographyText = ATypography.Text;
  * Credential material is supplied by the auth slot and never written into the contract.
  */
 const props = defineProps<{
+  actualResponse?: import("./responseContract.js").ActualResponse;
   online: ReturnType<typeof createOnlineStore>;
   api?: Pick<ApiccApi, "debugPickFile"> & Partial<Pick<ApiccApi, "debugSaveProjected">>;
   titlePath?: string;
@@ -51,8 +51,6 @@ const canInheritAuth = computed(() => !!props.draft || inherits.value);
 
 const METHODS: HttpMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 const METHOD_OPTIONS = METHODS.map((m) => ({ label: m, value: m }));
-const BODY_KIND_OPTIONS: RequestBody["kind"][] = ["none", "json", "xml", "text", "graphql", "urlencoded", "multipart", "binary"];
-const BODY_OPTIONS = computed(() => BODY_KIND_OPTIONS.map(value => ({ label: t(`contract.body.${value}`), value })));
 const parameterLocations = ["path", "query", "header", "cookie"] as const;
 type ParameterLocation = (typeof parameterLocations)[number];
 const parameterKeys = { path: "pathParams", query: "query", header: "headers", cookie: "cookies" } as const;
@@ -85,13 +83,23 @@ const responses = computed(() => props.draft ? props.draft.responses : api.value
 const draftKeys = new WeakMap<object, string>();
 function draftKey(value: object) { if (!draftKeys.has(value)) draftKeys.set(value, crypto.randomUUID()); return draftKeys.get(value)!; }
 const contextKey = computed(() => JSON.stringify([props.online.activeBaseUrl, props.online.user?.id, props.online.activeWorkspaceId, props.draft ? draftKey(props.draft) : props.online.editorPath]));
-const designing = ref(false);
+const place=position;
+const contractVisible=computed(()=>!props.draft && !!api.value && place.value.contractFocus?.owner===props.online.editorPath);
+const designing=computed({
+  get:()=>!props.draft && !contractVisible.value && place.value.apiSubView==="design" && !!designProject.value,
+  set:(design:boolean)=>{place.value.apiSubView=design?"design":"debug";place.value.contractFocus=null;},
+});
+function openContract(id?:string) {
+  const owner=props.online.editorPath;
+  if(!owner || props.draft || !responses.value)return;
+  const list=responses.value;
+  const choice=id??place.value.responseSelection.get(owner);
+  const response=list.find(r=>r.id===choice)?.id??list[0]?.id??"";
+  place.value.contractFocus={owner,response};
+  place.value.responseSelection.set(owner,response);
+}
 const designProject = computed(() => !props.draft && api.value ? props.online.execution?.project : null);
-watch(contextKey, () => { designing.value = false; }, { flush: "sync" });
-watch(designProject, project => { if (!project) designing.value = false; });
 const protocolItems = computed(() => (["http", "websocket", "soap"] as const).map(key => ({ key, label: t(`protocol.${key}`), checked: request.value?.protocol === key, testId: `request-protocol-${key}` })));
-const parameterDetails = ref<string[]>([]);
-const fileError = ref("");
 const authKinds = ["none", "bearer", "basic", "apikey"];
 const authOptions = computed(() => {
   const options = [
@@ -156,21 +164,15 @@ const shownMethod = computed(() => {
   return "";
 });
 const methodTone = computed(() => METHOD_TONES[shownMethod.value] ?? "tone-other");
-const bodyKind = computed<RequestBody["kind"]>({
-  get: () => request.value?.protocol === "http" ? request.value.body.kind : "none",
-  set: (kind) => {
-    if (!writable.value || request.value?.protocol !== "http") return;
-    request.value.body = editBodyKind(request.value.body, kind, {
-      prefix: "request.http.body", drafts: controlDrafts.value, clear: clearControlDrafts, restore: updateControlDraft,
-    });
-  },
-});
 
 /** 保存成功提示（推送成功短暂上屏；冲突/失败不提示——分别走冲突对话框与错误通道）。 */
 const savedTip = ref(false);
 let savedTimer: ReturnType<typeof setTimeout> | undefined;
 onBeforeUnmount(() => clearTimeout(savedTimer));
-watch(() => [contextKey.value, props.draft], () => { parameterDetails.value = []; savedTip.value = false; fileError.value = ""; clearTimeout(savedTimer); });
+watch([contextKey, () => props.draft, () => props.online.editorDirty, () => !!addressError(request.value)], () => {
+  savedTip.value = false;
+  clearTimeout(savedTimer);
+});
 
 async function onSave() {
   if (!writable.value || invalidControlDrafts.value || addressError(request.value)) return;
@@ -203,18 +205,6 @@ function addParameter(list: ParameterBinding[]) {
   });
 }
 
-function addUrlEncodedField() {
-  if (writable.value && request.value?.protocol === "http" && request.value.body.kind === "urlencoded") {
-    request.value.body.fields.push({ id: crypto.randomUUID(), name: "", value: "", enabled: true });
-  }
-}
-
-function addMultipartText() {
-  if (writable.value && request.value?.protocol === "http" && request.value.body.kind === "multipart") {
-    request.value.body.entries.push({ kind: "text", id: crypto.randomUUID(), name: "", value: "", enabled: true });
-  }
-}
-
 function parameterList(location: ParameterLocation) { return request.value?.[parameterKeys[location]] ?? []; }
 function applyParameters(location: ParameterLocation, batch: ParameterBatch) {
   if (!writable.value || !request.value || batch.source !== parameterList(location)) return;
@@ -223,15 +213,6 @@ function applyParameters(location: ParameterLocation, batch: ParameterBatch) {
     (binding, value) => { binding.value = value; });
 }
 function parameterScope(location: ParameterLocation, id: string) { return `request.${request.value?.protocol}.parameters.${location}.${id}.schema`; }
-/** 控件草稿中的字段级错误（按作用域前缀归并；详情展开时由 SchemaEditor 就地呈现）。 */
-function scopeErrors(scope: string): string[] {
-  const prefix = scope + ".";
-  const errors: string[] = [];
-  for (const [path, draft] of Object.entries(controlDrafts.value)) {
-    if (path.startsWith(prefix) && draft.error) errors.push(draft.error);
-  }
-  return errors;
-}
 function updateControlDraft(path: string, value: string, error: string | null) {
   if (writable.value && controlOwner.value) setAssetControlDraft(controlOwner.value, path, value, error);
 }
@@ -246,13 +227,6 @@ function removeParameter(location: ParameterLocation, index: number) {
 function parameterComponents(location: ParameterLocation) {
   return assets.value.components.filter((component): component is Extract<ComponentAsset, { kind: "parameter" }> => component.kind === "parameter" && component.definition.location === location);
 }
-function parameterOptions(location: ParameterLocation, binding: ParameterBinding) {
-  return [
-    { label: t("contract.inlineParameter"), value: "" },
-    ...parameterComponents(location).map(item => ({ label: item.name, value: item.id })),
-    ...(binding.kind === "componentRef" && !parameterComponents(location).some(item => item.id === binding.componentId) ? [{ label: t("contract.missingComponent"), value: binding.componentId }] : []),
-  ];
-}
 function bindParameter(location: ParameterLocation, index: number, componentId: string) {
   if (!writable.value) return;
   const list = parameterList(location), previous = list[index];
@@ -264,9 +238,6 @@ function bindParameter(location: ParameterLocation, index: number, componentId: 
     clearControlDrafts(parameterScope(location, previous.id));
     list.splice(index, 1, { kind: "componentRef", id: previous.id, componentId, expectedKind: "parameter", enabled: previous.enabled !== false, value: previous.value ?? "" });
   }
-}
-function toggleParameterDetails(id: string) {
-  parameterDetails.value = parameterDetails.value.includes(id) ? parameterDetails.value.filter(key => key !== id) : [...parameterDetails.value, id];
 }
 function setAuthKind(kind: string) {
   const current = request.value;
@@ -298,38 +269,6 @@ function switchProtocol(protocol: string) {
   if (props.draft) props.draft.request = value;
   else if (api.value) api.value.contract.request = value;
 }
-const bodySchema = computed(() => {
-  const body = request.value?.protocol === "http" ? request.value.body : null;
-  return body && (body.kind === "json" || body.kind === "xml" || body.kind === "text") ? body.schema : undefined;
-});
-function updateBodySchema(value: SchemaNode | undefined) {
-  const body = request.value?.protocol === "http" ? request.value.body : null;
-  if (!writable.value || !body || !(body.kind === "json" || body.kind === "xml" || body.kind === "text")) return;
-  if (value) body.schema = value;
-  else delete body.schema;
-}
-function setMultipartKind(index: number, kind: string) {
-  const body = request.value?.protocol === "http" ? request.value.body : null;
-  const previous = body?.kind === "multipart" ? body.entries[index] : null;
-  if (!writable.value || body?.kind !== "multipart" || !previous || previous.kind === kind) return;
-  if (kind === 'text' || kind === 'file') body.entries.splice(index, 1, changePartKind(previous, kind));
-}
-async function chooseFile(target: { file: { path: string } }) {
-  if (!writable.value || !props.api) return;
-  const captured = contextKey.value;
-  const currentRequest = request.value;
-  const ownsTarget = () => {
-    const body = request.value?.protocol === "http" ? request.value.body : null;
-    return body?.kind === "binary" ? body === target : body?.kind === "multipart" && body.entries.includes(target as (typeof body.entries)[number]);
-  };
-  fileError.value = "";
-  try {
-    const selected = await props.api.debugPickFile();
-    if (selected && writable.value && captured === contextKey.value && currentRequest === request.value && ownsTarget()) target.file.path = selected.path;
-  } catch (error) {
-    if (captured === contextKey.value && currentRequest === request.value) fileError.value = error instanceof Error ? error.message : String(error);
-  }
-}
 </script>
 
 <template>
@@ -359,8 +298,9 @@ async function chooseFile(target: { file: { path: string } }) {
         </div>
         <div class="name-row">
           <div v-if="designProject" class="mode-switch">
-            <a-button size="small" data-testid="online-debug-tab" :aria-pressed="!designing" :type="designing ? 'text' : 'primary'" @click="designing = false">{{ t('nav.debug') }}</a-button>
+            <a-button size="small" data-testid="online-debug-tab" :aria-pressed="!designing && !contractVisible" :type="designing || contractVisible ? 'text' : 'primary'" @click="designing = false">{{ t('nav.debug') }}</a-button>
             <a-button size="small" data-testid="online-design-tab" :aria-pressed="designing" :type="designing ? 'primary' : 'text'" @click="designing = true">{{ t('nav.design') }}</a-button>
+            <a-button size="small" data-testid="online-response-tab" :aria-pressed="contractVisible" :type="contractVisible?'primary':'text'" @click="openContract()">{{t("requestWorkbench.responseContract")}} · {{responses?.length??0}}</a-button>
           </div>
           <a-input
             v-model:value="apiName"
@@ -377,7 +317,7 @@ async function chooseFile(target: { file: { path: string } }) {
         </div>
       </header>
       <div class="top-row">
-        <div class="request-address" :class="methodTone">
+        <div v-show="!contractVisible" class="request-address" :class="methodTone">
           <ActionMenu :key="contextKey" class="protocol-trigger" test-id="online-editor-protocol" :label="t('requestWorkbench.protocol') + ' · ' + t(`protocol.${request.protocol}`)" :disabled="!writable" :items="protocolItems" @select="switchProtocol">{{ t(`protocol.${request.protocol}`) }} <DownOutlined /></ActionMenu>
           <a-select v-if="request.protocol === 'http'" v-model:value="httpMethod" class="method-select" :data-method="httpMethod" data-testid="online-editor-method" :options="METHOD_OPTIONS" :aria-label="t('requestWorkbench.method')" :disabled="!writable" /><span v-else-if="request.protocol === 'soap'" class="method-fixed" data-testid="online-editor-method">POST</span>
           <a-input
@@ -398,10 +338,10 @@ async function chooseFile(target: { file: { path: string } }) {
           />
         </div>
         <div class="request-actions">
-          <slot v-if="!designing" name="send" />
+          <slot v-if="!designing && !contractVisible" name="send" />
           <a-button
             v-if="writable"
-            :type="$slots.send && !designing ? 'default' : 'primary'"
+            :type="$slots.send && !designing && !contractVisible ? 'default' : 'primary'"
             data-testid="online-save-btn"
             :disabled="online.saving || !!addressError(request) || invalidControlDrafts || !!(draft && (!draft.name.trim() || !activeTarget || draft.needsTarget))"
             @click="onSave"
@@ -414,7 +354,7 @@ async function chooseFile(target: { file: { path: string } }) {
       <RequestAddressIssue v-if="addressError(request)" :request="request" :disabled="!writable"
         @remove-query="id => clearControlDrafts(parameterScope('query', id))" />
       <slot name="feedback" />
-      <p v-if="invalidControlDrafts" class="contract-invalid" role="alert" data-testid="online-invalid-contract">{{ t('design.fixInvalidJson') }}</p>
+      <p v-if="invalidControlDrafts" class="contract-invalid" role="alert" data-testid="online-invalid-contract">{{ t('design.fixInvalidContract') }}</p>
       <div v-if="draft" class="draft-target">
         <a-select :value="activeTarget ? targetKey : undefined" :disabled="!writable" data-testid="online-draft-target"
           :aria-label="t('debugLoop.freeSaveTarget')" :placeholder="t('debugLoop.freeSaveTarget')"
@@ -426,41 +366,18 @@ async function chooseFile(target: { file: { path: string } }) {
         <p v-if="draft.error" role="alert">{{ t(`onlineDirectory.errors.${draft.error}`) }}</p>
         <p v-else-if="draft.needsTarget || (!!draft.target && !activeTarget)" role="status">{{ t('projectDirectory.targetMissing') }}</p>
       </div>
-      <a-tabs v-show="!designing" v-model:active-key="activeTab">
+      <a-tabs v-show="!designing && !contractVisible" v-model:active-key="activeTab">
         <a-tab-pane v-for="location in parameterLocations" :key="location">
           <template #tab><span :data-testid="`online-tab-${location}`"><span :data-testid="location === 'query' ? 'online-tab-params' : location === 'header' ? 'online-tab-headers' : undefined">{{ t(`contract.location.${location}`) }}</span></span></template>
           <div class="panel parameter-panel" :data-testid="`online-parameters-${location}`">
             <ParameterBatchEditor :location="location" :bindings="parameterList(location)" :disabled="!writable"
               @apply="batch => applyParameters(location, batch)" />
-            <div v-if="parameterList(location).length" class="parameter-grid parameter-labels" aria-hidden="true">
-              <span>{{ t('requestWorkbench.enabled') }}</span><span>{{ t('requestWorkbench.field') }}</span><span>{{ t('requestWorkbench.value') }}</span><span>{{ t('contract.description') }}</span><span>{{ t('requestWorkbench.actions') }}</span>
-            </div>
-            <div v-for="(binding, index) in parameterList(location)" :key="binding.id" class="parameter-entry">
-              <div class="parameter-grid">
-                <a-checkbox :checked="binding.enabled !== false" data-testid="kv-enabled" :aria-label="t('requestWorkbench.enabled')" :disabled="!writable" @update:checked="value => { if (writable) binding.enabled = value; }" />
-                <a-input v-if="binding.kind === 'inline'" v-model:value="binding.name" size="small" data-testid="kv-key" :aria-label="t('requestWorkbench.field')" :disabled="!writable" />
-                <span v-else class="component-name" data-testid="online-parameter-reference" :title="binding.componentId">{{ parameterComponents(location).find(item => item.id === binding.componentId)?.name ?? t('contract.missingComponent') }}</span>
-                <a-input v-model:value="binding.value" size="small" data-testid="kv-value" :aria-label="t('requestWorkbench.value')" :disabled="!writable" />
-                <a-input v-if="binding.kind === 'inline'" v-model:value="binding.description" size="small" data-testid="parameter-description" :aria-label="t('contract.description')" :disabled="!writable" />
-                <span v-else class="component-name">{{ t('requestWorkbench.componentReference') }}</span>
-                <div class="parameter-actions">
-                  <button type="button" class="editor-detail-button" :data-testid="`parameter-details-${location}-${index}`" :title="t('requestWorkbench.parameterDetails')" :aria-label="t('requestWorkbench.parameterDetails')" :aria-expanded="parameterDetails.includes(binding.id)" @click="toggleParameterDetails(binding.id)"><SlidersOutlined /></button>
-                  <a-button danger type="text" size="small" data-testid="kv-remove" :aria-label="t('tree.delete')" :disabled="!writable" @click="removeParameter(location, index)">×</a-button>
-                </div>
-              </div>
-              <template v-if="!parameterDetails.includes(binding.id)">
-                <p v-for="(error, errorIndex) in scopeErrors(parameterScope(location, binding.id))" :key="errorIndex" class="field-error" role="alert">{{ error }}</p>
-              </template>
-              <div v-if="parameterDetails.includes(binding.id)" class="parameter-details">
-                <label v-if="assets.components.length || binding.kind === 'componentRef'"><span>{{ t('requestWorkbench.componentReference') }}</span><a-select :value="binding.kind === 'componentRef' ? binding.componentId : ''" :data-testid="`parameter-component-${location}-${index}`" :disabled="!writable" :options="parameterOptions(location, binding)" @update:value="value => bindParameter(location, index, value as string)" /></label>
-                <template v-if="binding.kind === 'inline'">
-                  <a-checkbox v-model:checked="binding.required" :data-testid="`parameter-required-${location}-${index}`" :disabled="!writable">{{ t('contract.required') }}</a-checkbox>
-                  <SchemaEditor :model-value="binding.schema" :models="assets.models" :read-only="!writable"
-                    :draft-scope="parameterScope(location, binding.id)" :drafts="controlDrafts" @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts"
-                    @update:model-value="value => { if (writable && value) binding.schema = value; }" />
-                </template>
-              </div>
-            </div>
+            <ParameterField v-for="(binding, index) in parameterList(location)" :key="binding.id" :binding="binding" :index="index"
+              :location="location" :models="assets.models" :components="parameterComponents(location)" :read-only="!writable"
+              :draft-scope="parameterScope(location, binding.id)" :drafts="controlDrafts"
+              @update:value="value => { if (writable) binding.value = value; }"
+              @bind="bindParameter(location, index, $event)" @remove="removeParameter(location, index)"
+              @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
             <span :data-testid="location === 'query' ? 'add-param' : undefined"><a-button class="add" type="text" size="small" :disabled="!writable" :data-testid="`add-${location}`" @click="addParameter(parameterList(location))">＋ {{ t('editor.addRow') }}</a-button></span>
           </div>
         </a-tab-pane>
@@ -489,57 +406,9 @@ async function chooseFile(target: { file: { path: string } }) {
           <template #tab><span data-testid="online-tab-body">{{ t(request.protocol === 'websocket' ? 'protocol.message' : request.protocol === 'soap' ? 'protocol.envelope' : 'editor.body') }}</span></template>
           <div class="panel">
             <template v-if="request.protocol === 'http'">
-              <label class="field-row"><span>{{ t('editor.bodyKind') }}</span><a-select v-model:value="bodyKind" class="field-input" data-testid="body-kind" :options="BODY_OPTIONS" :disabled="!writable" /></label>
-              <a-textarea v-if="request.body.kind === 'json' || request.body.kind === 'xml' || request.body.kind === 'text'" v-model:value="request.body.content" class="body-text" data-testid="body-content" :aria-label="t('design.bodyContent')" :rows="8" :disabled="!writable" />
-              <template v-else-if="request.body.kind === 'graphql'">
-                <label class="body-field">{{ t('design.graphqlQuery') }}<a-textarea v-model:value="request.body.query" class="body-text" data-testid="body-query" :aria-label="t('design.graphqlQuery')" :rows="6" :disabled="!writable" /></label>
-                <label class="body-field">{{ t('design.graphqlVariables') }}<a-textarea v-model:value="request.body.variables" class="body-text" data-testid="body-variables" :aria-label="t('design.graphqlVariables')" :rows="4" :disabled="!writable" /></label>
-                <label class="field-row"><span>{{ t('design.graphqlOperationName') }}</span><a-input v-model:value="request.body.operationName" data-testid="body-graphql-operation" :aria-label="t('design.graphqlOperationName')" :disabled="!writable" /></label>
-              </template>
-              <template v-else-if="request.body.kind === 'urlencoded'">
-                <div class="kv-card">
-                  <div v-for="(row, index) in request.body.fields" :key="row.id" class="kv-row">
-                    <a-checkbox v-model:checked="row.enabled" data-testid="kv-enabled" :aria-label="t('requestWorkbench.enabled')" :disabled="!writable" />
-                    <a-input v-model:value="row.name" data-testid="kv-key" :aria-label="t('requestWorkbench.field')" :placeholder="t('requestWorkbench.field')" :disabled="!writable" />
-                    <a-input v-model:value="row.value" data-testid="kv-value" :aria-label="t('requestWorkbench.value')" :placeholder="t('requestWorkbench.value')" :disabled="!writable" />
-                    <a-button danger type="text" size="small" data-testid="kv-remove" :aria-label="t('tree.delete')" :disabled="!writable" @click="writable && request.body.fields.splice(index, 1)">×</a-button>
-                  </div>
-                  <a-button class="add" :disabled="!writable" data-testid="add-form-row" @click="addUrlEncodedField">{{ t('editor.addRow') }}</a-button>
-                </div>
-              </template>
-              <template v-else-if="request.body.kind === 'multipart'">
-                <div class="kv-card">
-                  <div v-for="(entry, index) in request.body.entries" :key="entry.id" class="multipart-entry">
-                    <div class="kv-row">
-                      <a-checkbox v-model:checked="entry.enabled" data-testid="kv-enabled" :aria-label="t('requestWorkbench.enabled')" :disabled="!writable" />
-                      <a-input v-model:value="entry.name" data-testid="kv-key" :aria-label="t('requestWorkbench.field')" :placeholder="t('requestWorkbench.field')" :disabled="!writable" />
-                      <a-select :value="entry.kind" :data-testid="`body-field-kind-${index}`" :disabled="!writable" :options="[{ label: t('contract.body.text'), value: 'text' }, { label: t('debugLoop.filePart'), value: 'file' }]" @update:value="value => setMultipartKind(index, value as string)" />
-                      <a-input v-if="entry.kind === 'text'" v-model:value="entry.value" data-testid="kv-value" :aria-label="t('requestWorkbench.value')" :disabled="!writable" />
-                      <a-button danger type="text" size="small" data-testid="kv-remove" :aria-label="t('tree.delete')" :disabled="!writable" @click="writable && request.body.entries.splice(index, 1)">×</a-button>
-                    </div>
-                    <template v-if="entry.kind === 'file'">
-                      <div class="field-group">
-                        <label class="field-row"><span>{{ t('design.filePath') }}</span><a-input v-model:value="entry.file.path" :data-testid="`body-file-path-${index}`" :aria-label="t('design.filePath')" :disabled="!writable" /><a-button v-if="props.api" :disabled="!writable" :data-testid="`body-file-pick-${index}`" @click="chooseFile(entry)">{{ t('debugLoop.chooseFile') }}</a-button></label>
-                        <label class="field-row"><span>{{ t('debugLoop.filename') }}</span><a-input v-model:value="entry.filename" :data-testid="`body-filename-${index}`" :aria-label="t('debugLoop.filename')" :disabled="!writable" /></label>
-                        <label class="field-row"><span>{{ t('design.contentType') }}</span><a-input v-model:value="entry.contentType" :data-testid="`body-file-content-type-${index}`" :aria-label="t('design.contentType')" :disabled="!writable" /></label>
-                      </div>
-                    </template>
-                  </div>
-                  <a-button class="add" :disabled="!writable" data-testid="add-form-row" @click="addMultipartText">{{ t('editor.addRow') }}</a-button>
-                </div>
-              </template>
-              <template v-else-if="request.body.kind === 'binary'">
-                <div class="field-group">
-                  <label class="field-row"><span>{{ t('design.filePath') }}</span><a-input v-model:value="request.body.file.path" data-testid="body-binary-path" :aria-label="t('design.filePath')" :disabled="!writable" /><a-button v-if="props.api" :disabled="!writable" data-testid="body-binary-pick" @click="chooseFile(request.body)">{{ t('debugLoop.chooseFile') }}</a-button></label>
-                  <label class="field-row"><span>{{ t('design.contentType') }}</span><a-input v-model:value="request.body.contentType" data-testid="body-binary-content-type" :aria-label="t('design.contentType')" :disabled="!writable" /></label>
-                </div>
-              </template>
-              <section v-if="request.body.kind === 'json' || request.body.kind === 'xml' || request.body.kind === 'text'" class="body-schema" data-testid="online-body-schema">
-                <h3 class="section-title">{{ t('design.bodySchema') }}</h3><SchemaEditor :key="contextKey" :model-value="bodySchema" :models="assets.models" :read-only="!writable" @update:model-value="updateBodySchema"
-                  draft-scope="request.http.body.schema" :drafts="controlDrafts" @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
-                <BodyExamples :body="request.body" :read-only="!writable" />
-              </section>
-              <p v-if="fileError" role="alert" class="field-error">{{ fileError }}</p>
+              <HttpBodyEditor online :request="request" :models="assets.models" :read-only="!writable" :context-key="contextKey" :api="props.api"
+                draft-scope="request.http.body" :drafts="controlDrafts" @update:control-draft="updateControlDraft"
+                @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts"/>
             </template>
             <template v-else-if="request.protocol === 'websocket'"><a-textarea v-model:value="request.message" class="body-text" data-testid="body-content" :aria-label="t('protocol.message')" :placeholder="t('protocol.messagePlaceholder')" :rows="8" :disabled="!writable" /></template>
             <template v-else-if="request.protocol === 'soap'">
@@ -555,7 +424,10 @@ async function chooseFile(target: { file: { path: string } }) {
           </div>
         </a-tab-pane>
       </a-tabs>
-      <details v-if="responses" class="request-extra" data-testid="online-response-contract">
+      <ResponseEditor v-if="contractVisible && responses" :key="contextKey" :responses="responses" :assets="assets" :context-key="contextKey" :read-only="!writable"
+        :selected-response-id="place.contractFocus?.response" @select-response="openContract" :actual-response="actualResponse"
+        draft-scope="responses" :drafts="controlDrafts" @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
+      <details v-else-if="responses && !designProject" class="request-extra" data-testid="online-response-contract">
         <summary>{{ t('requestWorkbench.responseContract') }}</summary>
         <ResponseEditor :key="contextKey" :responses="responses" :assets="assets" :context-key="contextKey" :read-only="!writable"
           draft-scope="responses" :drafts="controlDrafts" @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
@@ -631,19 +503,7 @@ async function chooseFile(target: { file: { path: string } }) {
 .draft-target p { flex: 1 0 100%; margin: 0; }
 .panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); box-shadow: var(--shadow-xs); }
 .parameter-panel { gap: 0; padding: 0; overflow: hidden; }
-.parameter-grid { display: grid; grid-template-columns: 42px minmax(45px, 1fr) minmax(55px, 1fr) minmax(50px, 1.2fr) 64px; align-items: center; min-height: 32px; gap: 4px; }
-.parameter-labels { min-height: 26px; padding: 4px 10px; background: var(--subtle); border-bottom: 1px solid var(--divider); color: var(--text-muted); font-size: 11px; font-weight: 600; }
-.parameter-entry { padding: 4px 10px; border-bottom: 1px solid var(--divider); }
-.parameter-entry:last-of-type { border-bottom: 0; }
-.parameter-actions { display: flex; }
-.parameter-grid :deep(.ant-input) { min-width: 0; }
-.component-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--font-size-sm); }
-.parameter-details { display: grid; gap: 6px; margin: 6px 0 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--subtle); }
-.parameter-details label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.parameter-details :deep(.ant-select) { min-width: 150px; }
 .field-error { margin: 4px 0 0; color: var(--fail); font-size: var(--font-size-xs); line-height: 1.5; }
-.editor-detail-button { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 2px 6px; color: var(--text-muted); background: transparent; border: 1px solid transparent; border-radius: var(--control-radius); cursor: pointer; }
-.editor-detail-button:hover { background: var(--subtle); border-color: var(--border); color: var(--text); }
 .field-group { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--subtle); }
 .field-group .section-title { margin: 0; }
 .kv-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--subtle); }
@@ -671,7 +531,6 @@ button.add:hover:not(:disabled) { border-style: solid; border-color: var(--accen
 @container (max-width: 400px) {
   .request-address { flex-wrap: wrap; }
   .request-address .url-path { flex-basis: 100%; border: 0; border-top: 1px solid var(--border); }
-  .parameter-grid { grid-template-columns: 32px minmax(38px, 1fr) minmax(45px, 1fr) minmax(50px, 1fr) 54px; gap: 2px; }
   .field-row { flex-wrap: wrap; }
 }
 .body-text { font-family: var(--font-mono); font-size: 12px; resize: vertical; }

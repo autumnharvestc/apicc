@@ -9,6 +9,11 @@ type Editor = ReturnType<typeof useEditorStore>;
 interface DesignDraft { content: string; snapshot: string; generation: number; editorGeneration: number }
 export interface DesignControlDraft { value: string; error: string }
 
+export function invalidRequestDraft(drafts?: Record<string, DesignControlDraft>, scope = "contract.request") {
+  return Object.entries(drafts ?? {}).some(([path, draft]) =>
+    !!draft.error && (path === scope || path.startsWith(scope + ".")));
+}
+
 function sessionIdentity(session: NonNullable<Editor["sessions"][string]>): string {
   const locator = session.locator;
   return JSON.stringify([session.root, locator.workspaceId, locator.groupId, locator.projectId,
@@ -308,6 +313,9 @@ export function useDesignStore(api: ApiccApi, editor: Editor) {
     const identity = sessionIdentity(session);
     const invalid = Object.values(store.controlDrafts[identity] ?? {}).some((draft) => !!draft.error);
     if (invalid) throw new Error("design-invalid-json");
+  });
+  editor.registerRequestDraftSaveGuard((session) => {
+    if (invalidRequestDraft(store.controlDrafts[sessionIdentity(session)])) throw new Error("design-invalid-json");
   });
 
   // Invalidate synchronously on every visit boundary (including A→B→A), not just when

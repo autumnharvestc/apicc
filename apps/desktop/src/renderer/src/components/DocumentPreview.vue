@@ -11,7 +11,12 @@ const props = defineProps<{
   projection?: DocumentProjection | null;
   error?: string;
 }>();
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
+function diagnosticText(diagnostic:{code:string;message:string}){
+  if(locale.value==="zh-CN" && diagnostic.code==="OPENAPI_XML_PATHS_OMITTED")return "无法将 XML 路径、属性和命名空间规则导出为 JSON 属性。";
+  if(locale.value==="zh-CN" && diagnostic.code==="OPENAPI_UPLOAD_RULES_OMITTED")return "该格式无法保留文件上传约束。";
+  return diagnostic.message;
+}
 const enumLabel = (prefix: string, value: string) => te(`${prefix}.${value}`) ? t(`${prefix}.${value}`) : value;
 const ready = computed(() => props.result?.status === "ready" ? props.result : null);
 const document = computed(() => props.projection ?? ready.value?.projection);
@@ -230,23 +235,23 @@ function pretty(value: unknown): string { return JSON.stringify(value, null, 2);
         </section>
         <section v-if="api.documentation" class="document-section"><h4>{{ t('design.documentationSection') }}</h4><p class="documentation">{{ api.documentation }}</p></section>
         <ul v-if="api.diagnostics.length" class="diagnostics" data-testid="design-preview-definition-diagnostics">
-          <li v-for="(diagnostic, index) in api.diagnostics" :key="diagnostic.code + ':' + diagnostic.path + ':' + index" :class="'diagnostic-' + diagnostic.severity"><span class="diag-message">{{ diagnostic.message }}</span> <code v-if="diagnostic.path">{{ diagnostic.path }}</code></li>
+          <li v-for="(diagnostic, index) in api.diagnostics" :key="diagnostic.code + ':' + diagnostic.path + ':' + index" :class="'diagnostic-' + diagnostic.severity"><span class="diag-message">{{ diagnosticText(diagnostic) }}</span> <code v-if="diagnostic.path">{{ diagnostic.path }}</code></li>
         </ul>
       </article>
       <ul v-if="diagnostics.length" class="diagnostics" data-testid="design-preview-diagnostics">
-        <li v-for="(diagnostic, index) in diagnostics" :key="diagnostic.code + ':' + diagnostic.path + ':' + index" :class="'diagnostic-' + diagnostic.severity"><span class="diag-message">{{ diagnostic.message }}</span> <code v-if="diagnostic.path">{{ diagnostic.path }}</code></li>
+        <li v-for="(diagnostic, index) in diagnostics" :key="diagnostic.code + ':' + diagnostic.path + ':' + index" :class="'diagnostic-' + diagnostic.severity"><span class="diag-message">{{ diagnosticText(diagnostic) }}</span> <code v-if="diagnostic.path">{{ diagnostic.path }}</code></li>
       </ul>
     </template>
 
     <template v-else-if="result?.status === 'invalid'">
       <ul class="diagnostics" data-testid="design-preview-diagnostics">
-        <li v-for="(diagnostic, index) in result.diagnostics" :key="diagnostic.code + ':' + diagnostic.path + ':' + index" class="diagnostic-error"><span class="diag-message">{{ diagnostic.message }}</span> <code v-if="diagnostic.path">{{ diagnostic.path }}</code></li>
+        <li v-for="(diagnostic, index) in result.diagnostics" :key="diagnostic.code + ':' + diagnostic.path + ':' + index" class="diagnostic-error"><span class="diag-message">{{ diagnosticText(diagnostic) }}</span> <code v-if="diagnostic.path">{{ diagnostic.path }}</code></li>
       </ul>
     </template>
     <template v-else-if="result?.status === 'conflict'">
       <p class="error" data-testid="design-preview-conflict">{{ t('design.conflict.' + result.code) }}</p>
       <dl class="provenance"><dt>{{ t('design.savedRevision') }}</dt><dd><details class="fingerprint"><summary :title="result.sourceProjectRevision">{{ result.sourceProjectRevision?.slice(0, 12) }} · {{ t('scheduleOriginal.fingerprint') }}</summary><code>{{ result.sourceProjectRevision }}</code></details></dd><dt v-if="result.currentSourceProjectRevision">{{ t('design.currentRevision') }}</dt><dd v-if="result.currentSourceProjectRevision"><details class="fingerprint"><summary :title="result.currentSourceProjectRevision">{{ result.currentSourceProjectRevision?.slice(0, 12) }} · {{ t('scheduleOriginal.fingerprint') }}</summary><code>{{ result.currentSourceProjectRevision }}</code></details></dd></dl>
-      <ul v-if="result.diagnostics.length" class="diagnostics"><li v-for="(diagnostic, index) in result.diagnostics" :key="diagnostic.code + ':' + index"><span class="diag-message">{{ diagnostic.message }}</span></li></ul>
+      <ul v-if="result.diagnostics.length" class="diagnostics"><li v-for="(diagnostic, index) in result.diagnostics" :key="diagnostic.code + ':' + index"><span class="diag-message">{{ diagnosticText(diagnostic) }}</span></li></ul>
     </template>
   </section>
 </template>

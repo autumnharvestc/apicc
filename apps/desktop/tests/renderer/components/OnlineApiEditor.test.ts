@@ -35,6 +35,13 @@ async function fixture() {
   const wrapper = mount(OnlineApiEditor, { props: { online }, global: { plugins: [i18n] } });
   async function tab(key: string) { await wrapper.get(`[data-testid="online-tab-${key}"]`).trigger("click"); await flushPromises(); }
   async function choose(id: string, value: string) {
+    if(id==="body-kind"){
+      await wrapper.get('[data-testid="body-kind"] input[value="'+value+'"]').setValue(true);
+      await flushPromises();return;
+    }
+    if(id.startsWith("body-field-kind-")) {
+      await wrapper.get('[data-testid="'+id+'"]').setValue(value);await flushPromises();return;
+    }
     const select = wrapper.findAllComponents(Select).find(item => item.attributes("data-testid") === id);
     if (!select) throw new Error(`missing select ${id}`);
     select.vm.$emit("update:value", value); await flushPromises();
@@ -52,6 +59,44 @@ async function fixture() {
 }
 
 describe("在线接口真实契约编辑", () => {
+  it("在线保存提示在再次修改请求时立即清除", async () => {
+    const f = await fixture();
+    await f.tab("body");
+    await f.choose("body-kind", "json");
+    const content = () => f.wrapper.get('[data-testid="body-content"]');
+    await content().setValue('{"price":1}');
+    expect((await f.saved()).contract.request).toMatchObject({ body: { content: '{"price":1}' } });
+    expect(f.wrapper.find('[data-testid="online-saved-tip"]').exists()).toBe(true);
+    await content().setValue('{"price":2}');
+    expect(f.online.editorDirty).toBe(true);
+    expect(f.wrapper.find('[data-testid="online-saved-tip"]').exists()).toBe(false);
+  });
+
+  it("按协议保留未完成的参数规则，保存 SOAP 后切回 HTTP 仍可继续修改", async () => {
+    const f = await fixture();
+    await f.tab("query");
+    await f.wrapper.get('[data-testid="add-query"]').trigger("click");
+    await f.wrapper.get('[data-testid="kv-key"]').setValue("item");
+    await f.wrapper.get('[data-testid="parameter-details-query-0"]').trigger("click");
+    await openSchema(f.wrapper);
+    await f.wrapper.get('[data-testid="schema-enum"]').setValue('["unclosed');
+    expect(f.wrapper.get('[data-testid="online-save-btn"]').attributes("disabled")).toBeDefined();
+    await f.protocol("soap");
+    expect(f.wrapper.find('[data-testid="online-invalid-contract"]').exists()).toBe(false);
+    await f.wrapper.get('[data-testid="online-save-btn"]').trigger("click");
+    await flushPromises();
+    expect(f.online.error).toBeNull();
+    const stored = await f.api.onlineFilesGet({ workspaceId: f.online.activeWorkspaceId!, paths: [PATH] });
+    expect(ApiAssetSchema.parse(parse(stored.files[0]!.content)).contract.request.protocol).toBe("soap");
+    expect(f.online.editorDirty).toBe(true);
+    await f.protocol("http");
+    await f.tab("query");
+    expect(f.wrapper.get('[data-testid="online-save-btn"]').attributes("disabled")).toBeDefined();
+    if (!f.wrapper.find('[data-testid="schema-row"]').exists()) await f.wrapper.get('[data-testid="parameter-details-query-0"]').trigger("click");
+    if (!f.wrapper.find('[data-testid="schema-enum"]').exists()) await openSchema(f.wrapper);
+    expect((f.wrapper.get('[data-testid="schema-enum"]').element as HTMLTextAreaElement).value).toBe('["unclosed');
+  });
+
   it.each(["xml","text"] as const)("按原文应用 %s 示例，可撤回且不覆盖其他正文",async kind=>{
     const f=await fixture();await f.tab("body");await f.choose("body-kind",kind);
     const body=f.online.editorApi!.contract.request;
@@ -59,6 +104,7 @@ describe("在线接口真实契约编辑", () => {
     const raw=kind==="text"?'hello\\name\n"ok"':'<item id="1">ok</item>';
     body.body.content='before';
     body.body.schema={kind:"scalar",type:"string",examples:[raw, {a:1}]};await flushPromises();
+    expect(f.wrapper.get('[data-testid=body-examples]').text()).not.toContain("JSON");
     await f.wrapper.get('[data-testid=body-example-use-0]').trigger('click');
     expect(body.body.content).toBe(raw);
     await f.wrapper.get('[data-testid=body-example-undo]').trigger('click');
@@ -196,7 +242,11 @@ describe("在线接口真实契约编辑", () => {
     const f = await fixture();
     if (section === "parameter") { await f.tab("path"); await f.wrapper.get('[data-testid="add-path"]').trigger("click"); await f.wrapper.get('[data-testid="parameter-details-path-0"]').trigger("click"); }
     if (section === "body") { await f.tab("body"); await f.choose("body-kind", "json"); await f.wrapper.get('[data-testid="online-body-schema"] [data-testid="schema-add"]').trigger("click"); }
-    if (section === "response") { await f.wrapper.get('[data-testid="response-add"]').trigger("click"); await f.wrapper.get('[data-testid^="response-example-add-"]').trigger("click"); }
+    if (section === "response") {
+      await f.wrapper.get('[data-testid="response-add"]').trigger("click");
+      await f.wrapper.get('[data-testid="response-pane-examples"]').trigger("click");
+      await f.wrapper.get('[data-testid^="response-example-add-"]').trigger("click");
+    }
     await f.saved();
     const selector = section === "response" ? '[data-testid="response-example-0-0"]' : '[data-testid="schema-enum"]';
     if (section !== "response") await openSchema(f.wrapper);
@@ -357,6 +407,24 @@ describe("在线接口真实契约编辑", () => {
     const saved = await f.saved(); expect(saved.contract.request).toMatchObject({ body: { kind, content: kind === "xml" ? "<pet/>" : "宠物", schema: { kind: "object" } } });
   });
 
+  it("edits a query limit and fills a negative sample without committing or running it", async () => {
+    const f = await fixture();
+    const request = f.online.editorApi!.contract.request;
+    request.query = [{ kind: "inline", id: crypto.randomUUID(), name: "size", enabled: true, description: "", value: "2", required: true,
+      schema: { kind: "scalar", type: "integer", maximum: 10 } }];
+    const writes = vi.spyOn(f.api, "onlineFilePut");
+    await f.tab("query");
+    await f.wrapper.get('[data-testid="field-constraints"]').trigger("click");
+    await f.wrapper.get('[data-testid="rule-max"]').setValue("5");
+    await f.wrapper.get('[data-testid="rule-apply"]').trigger("click");
+    await f.wrapper.get('[data-testid="field-values"]').trigger("click");
+    await f.wrapper.get('[data-testid="sample-above"]').trigger("click");
+    expect(request.query[0]).toMatchObject({ value: "6", schema: { maximum: 5 } });
+    expect(f.wrapper.get('[data-testid="field-warning"]').text()).toContain("≤ 5");
+    expect(writes).not.toHaveBeenCalled();
+    expect((await f.saved()).contract.request.query[0]).toMatchObject({ value: "6", schema: { maximum: 5 } });
+  });
+
   it("共享参数、认证与响应按业务名称解析，可绑定、解除和保存", async () => {
     const f = await fixture();
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
@@ -369,13 +437,15 @@ describe("在线接口真实契约编辑", () => {
     const panel = f.wrapper.get('[data-testid="online-parameters-path"]'); expect(panel.text()).toContain(parameter.name);
     await panel.get('[data-testid="kv-value"]').setValue("7");
     await f.tab("auth"); await f.choose("auth-type", `component:${auth.id}`); expect(f.wrapper.text()).toContain(auth.name);
-    await f.wrapper.get('[data-testid="online-response-contract"] summary').trigger("click"); await f.wrapper.get('[data-testid="response-add"]').trigger("click");
+    await f.wrapper.get('[data-testid="online-response-tab"]').trigger("click");
+    await f.wrapper.get('[data-testid="response-add"]').trigger("click");
     await f.wrapper.get('[data-testid="response-component-0"]').setValue(response.id);
     expect(f.wrapper.get('[data-testid="response-editor"]').text()).toContain("201");
     const saved = await f.saved();
     expect(saved.contract.request.pathParams[0]).toMatchObject({ kind: "componentRef", componentId: parameter.id, value: "7" });
     expect(saved.contract.request.auth).toMatchObject({ kind: "componentRef", componentId: auth.id });
     expect(saved.contract.responses[0]).toMatchObject({ kind: "componentRef", componentId: response.id });
+    await f.wrapper.get('[data-testid="online-debug-tab"]').trigger("click");
     await f.tab("path"); await f.choose("parameter-component-path-0", "");
     expect(f.online.editorApi!.contract.request.pathParams[0]).toMatchObject({ kind: "inline", name: "userId", value: "7", required: true, schema: { type: "integer" } });
   });

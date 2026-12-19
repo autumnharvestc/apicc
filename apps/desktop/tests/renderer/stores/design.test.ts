@@ -19,6 +19,22 @@ async function seeded(root = mkdtempSync(join(tmpdir(), "apicc-design-seeded-"))
 }
 
 describe("design store", () => {
+  it("rejects a request-only save for invalid request controls and retains pending response drafts", async () => {
+    const { api, fixture, editor, design } = await seeded();
+    const path = "contract.request.body.schema.enum";
+    const before = await api.apiGet(fixture.apiLocator);
+    editor.api!.contract.request.path = "/qa-draft";
+    design.setControlDraft(path, "[", "invalid");
+    await expect(editor.saveRequestDraft()).rejects.toThrow("design-invalid-json");
+    expect(await api.apiGet(fixture.apiLocator)).toEqual(before);
+    expect(design.activeControlDrafts[path]).toEqual({ value: "[", error: "invalid" });
+    design.clearControlDrafts(path);
+    design.setControlDraft("contract.responses.response.one.header.name", "", "invalid");
+    await editor.saveRequestDraft();
+    expect((await api.apiGet(fixture.apiLocator)).api.contract.request.path).toBe("/qa-draft");
+    expect(design.hasInvalidControls).toBe(true);
+  });
+
   it("hydrates and saves ApiAsset.documentation through a formal locator, including reopen", async () => {
     const root = mkdtempSync(join(tmpdir(), "apicc-design-"));
     const { design, editor, api, fixture } = await seeded(root);

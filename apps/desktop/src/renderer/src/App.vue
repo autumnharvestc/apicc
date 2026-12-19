@@ -83,6 +83,8 @@ import { useLaunchMessages } from "./execution/launchMessages.js";
 import { createOnlineProjectAdapter } from "./stores/onlineProjectAdapter.js";
 import OnlineConflictDialog from "./components/OnlineConflictDialog.vue";
 import OnlineMigrateDialog from "./components/OnlineMigrateDialog.vue";
+import { responseSummary } from "../../shared/responseSummary.js";
+import ResponseEditor from "./components/ResponseEditor.vue";
 import RequestEditor from "./components/RequestEditor.vue";
 import { createAssetSessions, projectAssetLinks, projectAssetPlace, selectAssetLink } from "./stores/projectAssetSessions.js";
 import ProjectAssetsPanel from "./components/ProjectAssetsPanel.vue";
@@ -630,7 +632,73 @@ const position = computed(() => {
 provide(workbenchPositionKey, position);
 useLayerFocus(()=>position.value);
 const view = computed<SwitchView>({ get: () => position.value.view, set: value => { position.value.view = value; } });
-const apiSubView = computed<ApiSubView>({ get: () => position.value.apiSubView, set: value => { position.value.apiSubView = value; } });
+const responseOwner = computed(()=>onlineMode.value ? position.value.apiPath : position.value.apiRequestId);
+const responseFocus = computed(()=>{
+  const focus=position.value.contractFocus;
+  return focus && focus.owner===responseOwner.value && (onlineMode.value ? !onlineDirectory.showingDraft.value : !!editor.api && !editor.activeFreeId) ? focus : undefined;
+});
+const responseViewer=ref<InstanceType<typeof ResponseViewer>>();
+const savingContract=ref(false);
+async function saveContract(){
+  if(savingContract.value||!responseFocus.value||workspace.readOnly||design.hasInvalidControls)return;
+  savingContract.value=true;
+  try {await design.save()} catch(error){reportError(error)} finally {savingContract.value=false}
+}
+function responseRows(node:TreeNodeDTO) {
+  if(node.kind!=="api")return;
+  const current=node.source==="online" ? online.sessions[online.activeWorkspaceId??""]?.buffers[node.id]?.api
+    : editor.sessions[apiSessionKey(workspace.root,node.locator)]?.api;
+  if(!current)return node.responseSummaries;
+  const components=node.source==="online"?online.execution.project?.components:assets.components;
+  return current.contract.responses.map(r=>responseSummary(r,components??[]));
+}
+function selectContract(id?:string) {
+  const owner=responseOwner.value, p=position.value;
+  const asset=onlineMode.value ? online.editorApi : editor.api;
+  if(!owner||!asset)return false;
+  const items=asset.contract.responses;
+  const selected=id??p.responseSelection.get(owner);
+  if(id && !items.some(r=>r.id===id))return false;
+  const response=items.find(r=>r.id===selected)?.id??items[0]?.id??"";
+  p.responseSelection.set(owner,response);
+  p.contractFocus={owner,response};
+  return true;
+}
+const responseVersions = new WeakMap<object, number>();
+let nextResponseVersion = 0;
+function responseVersion(owner:string, id?:string) {
+  const tab = requestTabs.tabs[owner];
+  const asset = onlineMode.value ? online.sessions[online.activeWorkspaceId??""]?.buffers[owner]?.api :
+    tab?.source.kind === "asset" ? editor.sessions[apiSessionKey(tab.root,tab.source.locator)]?.api : undefined;
+  const binding = id ? asset?.contract.responses.find(r=>r.id===id) : asset;
+  if (!binding) return;
+  if (!responseVersions.has(binding)) responseVersions.set(binding, ++nextResponseVersion);
+  return responseVersions.get(binding);
+}
+function responseAvailable(place:Place) {
+  return !!place.id && place.responseVersion !== undefined && responseVersion(place.id,place.responseId)===place.responseVersion;
+}
+let responseVisit=0;
+async function selectDirectoryResponse(node:TreeNodeDTO,id:string){
+  if(node.kind!=="api"||!responseRows(node)?.some(row=>row.key===id))return;
+  const seq=++responseVisit,p=position.value;
+  if(directoryOverlay.value)directoryOpen.value=false;
+  await navigation.visit(async valid=>{
+    await onSelect(node);
+    if(!valid() || seq!==responseVisit || position.value!==p || view.value!=="api")return false;
+    const same=node.source==="online" ? online.editorPath===node.id : editor.activeKey===apiSessionKey(workspace.root,node.locator);
+    return same && selectContract(id);
+  });
+}
+async function selectDirectoryEntry(node:TreeNodeDTO|NodeCreatedDTO){
+  responseVisit++;
+  if(node.kind==="api")navigation.interrupt();
+  const p=position.value,seq=responseVisit;
+  await onSelect(node);
+  if(node.kind==="api" && p===position.value && seq===responseVisit &&
+    (node.source==="online" ? online.editorPath===node.id : editor.activeKey===apiSessionKey(workspace.root,node.locator)))p.contractFocus=null;
+}
+const apiSubView = computed<ApiSubView>({ get: () => position.value.apiSubView, set: value => { position.value.contractFocus=null; position.value.apiSubView = value; } });
 const workbenchBody = ref<HTMLElement>();
 const workbenchWidth = ref(window.innerWidth);
 const workbenchHeight = ref(window.innerHeight - 46);
@@ -2804,6 +2872,10 @@ const responseSection = ref<HTMLElement>();
 const responseToggle = ref<HTMLButtonElement>();
 const legacyResponseExpanded = ref(false);
 const responseState = computed(() => activeRequestTab.value ? debug.requestTabState(activeRequestTab.value) : null);
+const localExampleTarget = computed(() => localCaptureOwner.value && editor.api && !editor.readOnly ? {
+  subject: localCaptureOwner.value, api: editor.api, components: assets.components,
+  disabled: responseState.value?.sending || workspace.hasPendingDiskRefresh(),
+} : undefined);
 const responseStale = computed(() => {
   const state = responseState.value, tab = activeRequestTab.value;
   if (!state?.result || !tab || state.sentVersion === undefined) return false;
@@ -3245,7 +3317,9 @@ const currentPlace = computed<Place | null>(() => {
       const id = onlineHere ? p.apiPath : tab?.tabId;
       const api = onlineHere ? findOnlineDirectoryNode(onlineDirectoryRoot.value, n => n.kind === "api" && n.id === id)?.label :
         tab?.source.kind === "asset" ? editor.sessions[apiSessionKey(ctx.root, tab.source.locator)]?.api.contract.metadata.name : tab ? t("nav.request") : "";
-      return { view, title: api || title, id: id || undefined, apiSubView: p.apiSubView, section: p.requestSection };
+      const focus=responseFocus.value;
+      return { view, title: focus ? (api||title)+" · "+t("requestWorkbench.responseContract") : api || title, id: id || undefined,
+        ...(focus?{pane:"responses",responseId:focus.response,responseVersion:responseVersion(focus.owner,focus.response)}:{}), apiSubView: p.apiSubView, section: p.requestSection };
     }
     case "test": {
       const pane = onlineHere ? p.onlineTestPane === "cases" ? "api-cases" : p.onlineTestPane : p.localStressOpen ? "stress" : moduleMemory.test.pane;
@@ -3360,6 +3434,7 @@ async function restorePlace(target: Place, valid: () => boolean) {
   const ctx = navContext.value, p = position.value;
   if (!ctx || !valid() || projectTransitionPending.value) return false;
   const { view: dest, pane, id } = target;
+  if(pane==="responses" && !responseAvailable(target))return false;
   if(pane!=="assets") {
     if (localTool.value==="assets") closeLocalTool();
     onlineAssetsOpen.value=false;
@@ -3412,6 +3487,9 @@ async function restorePlace(target: Place, valid: () => boolean) {
     }
     view.value = dest;
     p.containerPath = "";
+    if(pane==="responses"){
+      if(!responseAvailable(target)||!selectContract(target.responseId))return false;
+    }else p.contractFocus=null;
     p.apiSubView = target.apiSubView ?? "debug";
     p.requestSection = target.section ?? "params";
   } else if (dest === "test") {
@@ -3872,7 +3950,8 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             :tree-root="onlineMode ? (onlineProjectContextAvailable && !onlineProjectAccessLost ? online.onlineTree : null) : undefined"
             :readonly="onlineMode"
             :empty-text="onlineMode ? t(online.execution.busy ? 'onlineExecution.loading' : 'online.treeEmpty') : undefined"
-            @select="onSelect"
+            :response-rows="responseRows" :active-response="responseFocus?.response"
+            @response="selectDirectoryResponse" @select="selectDirectoryEntry"
             @container-settings="openContainerSettings"
             @import-interfaces="openDirectoryImport"
             @new-interface="openFreeRequestTab"
@@ -3983,7 +4062,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
           <!-- 接口模块（M8）：头部（子视图页签 + AI 入口）+ 调试/设计/用例子视图 -->
           <template v-else-if="view === 'api'">
             <div ref="apiHead" class="api-head" data-testid="api-head">
-              <a-radio-group v-model:value="apiSubView" size="small" class="sub-tabs" data-testid="api-sub-tabs">
+              <a-radio-group :value="responseFocus?'responses':apiSubView" @update:value="v=>v==='responses'?selectContract():apiSubView=v as ApiSubView" size="small" class="sub-tabs" data-testid="api-sub-tabs">
                 <a-radio-button
                   v-for="s in SUB_VIEWS"
                   :key="s"
@@ -3993,9 +4072,13 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
                 >
                   {{ t(`nav.${s}`) }}
                 </a-radio-button>
+                <a-radio-button value="responses" data-testid="view-responses" :disabled="isApiSubViewDisabled(subGate) || !editor.api || !!editor.activeFreeId">
+                  {{ t('requestWorkbench.responseContract') }} · {{ editor.api?.contract.responses.length??0 }}
+                </a-radio-button>
               </a-radio-group>
               <span class="head-spacer"></span>
-              <a-button v-if="apiSubView === 'design'" size="small" data-testid="debug-history-open"
+              <a-button v-if="responseFocus" type="primary" size="small" data-testid="contract-save" :loading="savingContract" :disabled="workspace.readOnly||design.hasInvalidControls" @click="saveContract">{{t('common.save')}}</a-button>
+              <a-button v-else-if="apiSubView === 'design'" size="small" data-testid="debug-history-open"
                 @click="openDebugHistory($event.currentTarget as HTMLElement)">{{ t("debugLoop.historyTitle") }}</a-button>
             </div>
             <a-modal v-if="moduleImportTarget && moduleImportTargetCurrent" :open="true" :footer="null"
@@ -4006,13 +4089,13 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
                 :target-collection-name="moduleImportTarget.collectionName" :import-w="moduleImportW"
                 :plugins="plugins" :report-error="reportError" @close="closeDirectoryImport()" />
             </a-modal>
-            <div v-if="apiSubView === 'debug'" ref="debugSplit" class="debug-split" data-testid="debug-split"
+            <div v-if="apiSubView === 'debug'||responseFocus" v-show="!responseFocus" ref="debugSplit" class="debug-split" data-testid="debug-split"
               :class="{ 'short-debug': shortDebug && responseExpanded, 'response-collapsed': !responseExpanded }">
               <div ref="requestSection" class="editor-pane" data-testid="editor-pane" tabindex="-1">
                 <button v-if="shortDebug && responseExpanded" type="button" class="debug-jump" @click="focusDebugSection(responseSection)">{{ t("responseWorkbench.goToResponse") }}</button>
                 <RequestEditor
                   :cases="cases"
-                  @clear-parameter-draft="design.clearControlDrafts"
+                  @clear-parameter-draft="design.clearControlDrafts" :design-controls="design"
                   :refresh-disk="refreshLocalWorkspaceFromDisk"
                   :refreshing-disk="workspace.hasPendingDiskRefresh()"
                   :disk-refresh-epoch="diskRefreshEpoch"
@@ -4065,12 +4148,12 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
               <div ref="responseSection" class="viewer-pane" data-testid="viewer-pane" tabindex="-1"
                 :style="responseExpanded && !shortDebug ? { height: responseHeight } : undefined">
                 <button v-if="shortDebug && responseExpanded" type="button" class="debug-jump" @click="focusDebugSection(requestSection)">{{ t("responseWorkbench.backToRequest") }}</button>
-                <ResponseViewer
+                <ResponseViewer ref="responseViewer"
                   :result="responseState ? responseState.result : debug.result"
                   :sending="responseState ? responseState.sending : debug.sending"
                   :error="responseState ? responseState.error : debug.error"
                   :tab-state="responseState" :stale="responseStale"
-                  :example-target="localCaptureOwner && editor.api && !editor.readOnly ? { subject:localCaptureOwner, api:editor.api, components:assets.components, disabled:responseState?.sending || workspace.hasPendingDiskRefresh() } : undefined"
+                  :example-target="localExampleTarget"
                   :expanded="responseExpanded"
                   :api="apicc"
                 >
@@ -4091,7 +4174,16 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
                 </ResponseViewer>
               </div>
             </div>
-            <DesignPanel v-else class="panel-view" :editor="editor" :design="design" :workspace="workspace" :assets="assets"
+            <section v-if="responseFocus && editor.api" class="panel-view response-contract" data-testid="response-contract-page">
+              <p role="alert" v-if="design.hasInvalidControls">{{t("design.fixInvalidContract")}}</p>
+              <ResponseEditor :key="responseFocus.owner" :selected-response-id="responseFocus.response" @select-response="selectContract"
+                :responses="editor.api.contract.responses" :assets="assets" :read-only="workspace.readOnly || savingContract"
+                :context-key="responseFocus.owner" :actual-response="responseViewer?.actualResponse"
+                :view-model="localProjectTools ? viewProjectModel : undefined"
+                draft-scope="contract.responses" :drafts="design.activeControlDrafts"
+                @update:control-draft="design.setControlDraft" @clear:control-drafts="design.clearControlDrafts" @move:control-drafts="design.moveControlDrafts" />
+            </section>
+            <DesignPanel v-else-if="apiSubView==='design'" separate-responses class="panel-view" :editor="editor" :design="design" :workspace="workspace" :assets="assets"
               :view-model="localProjectTools ? viewProjectModel : undefined" :suggest-cases="onAiSuggest"
               :suggesting-cases="ai.suggestLoading" :report-error="reportError" :read-only="workspace.readOnly" />
           </template>
@@ -4370,6 +4462,7 @@ html, body, #app { height: 100%; margin: 0; }
 .split-divider:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-xs, 4px); }
 .viewer-pane { flex: none; box-sizing: border-box; }
 .viewer-pane > .viewer { flex: 1; }
+.response-contract { overflow:auto; padding:12px 16px; background:var(--panel) }
 .response-collapsed .viewer-pane { height: 40px; }
 .response-header-action {
   min-height: 26px; flex: none; padding: 0 9px;

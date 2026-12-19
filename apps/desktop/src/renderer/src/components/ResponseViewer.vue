@@ -461,6 +461,10 @@ function prettyXml(source: string): string | null {
   }
   return stack.length === 0 && rootCount === 1 ? lines.join("\n") : null;
 }
+const actualResponse = computed(() => props.exampleTarget && debugResult.value && selectedExchange.value
+  && !props.error && !busyLabel.value && !props.cancelled
+  ? { target:props.exampleTarget, result:debugResult.value, exchange:selectedExchange.value, stale:props.stale } : undefined);
+defineExpose({actualResponse});
 </script>
 
 <template>

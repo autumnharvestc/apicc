@@ -39,19 +39,19 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FIELDUI-1 | 本地 | 待实施 | — | — | — | 待核对请求头与路径、查询的交互一致性 |
-| FIELDUI-1 | 在线 | 待实施 | — | — | — | 待核对请求头与路径、查询的交互一致性 |
-| FIELDUI-2 | 本地 | 待实施 | — | — | — | 待核对 Cookie 的入口与状态隔离 |
-| FIELDUI-2 | 在线 | 待实施 | — | — | — | 待核对 Cookie 的入口与状态隔离 |
-| FIELDUI-3 | 本地 | 待实施 | — | — | — | 待核对请求头和 Cookie 实际传输 |
-| FIELDUI-3 | 本机 | 待实施 | — | — | — | 待核对请求头和 Cookie 实际传输 |
-| FIELDUI-3 | 代理 | 待实施 | — | — | — | 待核对请求头和 Cookie 实际传输 |
-| FIELDUI-4 | 本地 | 待实施 | — | — | — | 当前表单行无约束入口 |
-| FIELDUI-4 | 在线 | 待实施 | — | — | — | 当前表单行无约束入口 |
-| FIELDUI-5 | 本地 | 待实施 | — | — | — | 当前文本分段无逐项约束入口 |
-| FIELDUI-5 | 在线 | 待实施 | — | — | — | 当前文本分段无逐项约束入口 |
-| FIELDUI-6 | 本地 | 待实施 | — | — | — | 待实际窗口核对 |
-| FIELDUI-6 | 在线 | 待实施 | — | — | — | 待实际窗口核对 |
+| FIELDUI-1 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-1 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-2 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-2 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-3 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-3 | 本机 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-3 | 代理 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-4 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-4 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-5 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-5 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-6 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| FIELDUI-6 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
 | FORMRUN-1 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
 | FORMRUN-1 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
 | FORMRUN-1 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
@@ -71,23 +71,23 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| JSONUI-1 | 本地 | 待实施 | — | — | — | 待优化现有 JSON 编辑体验 |
-| JSONUI-1 | 在线 | 待实施 | — | — | — | 待优化现有 JSON 编辑体验 |
-| JSONUI-2 | 本地 | 待实施 | — | — | — | 待核对推断、确认和取消 |
-| JSONUI-2 | 在线 | 待实施 | — | — | — | 待核对推断、确认和取消 |
-| JSONUI-3 | 本地 | 待实施 | — | — | — | 待核对字段定位和实际 JSON 值 |
-| JSONUI-3 | 本机 | 待实施 | — | — | — | 待核对字段定位和实际 JSON 值 |
-| JSONUI-3 | 代理 | 待实施 | — | — | — | 待核对字段定位和实际 JSON 值 |
+| JSONUI-1 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| JSONUI-1 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| JSONUI-2 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| JSONUI-2 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| JSONUI-3 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| JSONUI-3 | 本机 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| JSONUI-3 | 代理 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
 
 ## P2 · 文本、文件及 GraphQL
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| PLAIN-1 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| PLAIN-1 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| PLAIN-2 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| PLAIN-2 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| PLAIN-2 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| PLAIN-1 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| PLAIN-1 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| PLAIN-2 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| PLAIN-2 | 本机 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| PLAIN-2 | 代理 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
 | UPLOAD-1 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
 | UPLOAD-1 | 在线 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
 | UPLOAD-2 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |

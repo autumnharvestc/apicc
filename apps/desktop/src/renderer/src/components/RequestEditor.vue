@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import BodyExamples from "./BodyExamples.vue";
+import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+import HttpBodyEditor from "./HttpBodyEditor.vue";
 import { directoryModuleLabel, distinguishDestinations, destinationPath } from "../directoryLabels.js";
 import { formatRequestAddress as requestUrl, parseRequestAddress } from "@apicc/core/request/address";
 import { addressError, applyAddress, splitPath, protocolBaseUrl } from "../lib/requestAddress.js";
@@ -7,15 +8,16 @@ import RequestAddressIssue from "./RequestAddressIssue.vue";
 import ParameterBatchEditor from "./ParameterBatchEditor.vue";
 import { applyParameterBatch, type ParameterBatch } from "../lib/parameterBatch.js";
 import { switchProtocolDraft } from "../stores/assetDrafts.js";
+import { invalidRequestDraft } from "../stores/design.js";
 import { computed, inject, nextTick, ref, toRaw, watch } from "vue";
 import CopyTargetImpact from "./CopyTargetImpact.vue";
 import EffectiveSettings from "./EffectiveSettings.vue";
 import { authSelection, commonOverrides, settingsKey } from "../stores/containerSettings.js";
 import { useI18n } from "vue-i18n";
-import { DeleteOutlined, DownOutlined, EllipsisOutlined, PlusOutlined, SlidersOutlined } from "@ant-design/icons-vue";
+import { DownOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import { Alert as AAlert, Button as AButton, Checkbox as ACheckbox, Input as AInput, Modal as AModal, RadioButton as ARadioButton, RadioGroup as ARadioGroup, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Textarea as ATextarea, Tooltip as ATooltip } from "ant-design-vue";
 import { InfoCircleOutlined } from "@ant-design/icons-vue";
-import type { ApiRequest, ComponentAsset, DebugFieldState, ModelAsset, MultipartEntry, ParameterBinding, RequestBody } from "@apicc/core";
+import type { ApiRequest, ComponentAsset, DebugFieldState, ModelAsset, ParameterBinding } from "@apicc/core";
 import { CollectionLocatorSchema, FolderLocatorSchema } from "../../../shared/locations.js";
 import type { SchemaNode } from "@apicc/core/schema";
 import type { ApiccApi, CreateComponentInput, CreateModelInput } from "../../../shared/types.js";
@@ -30,7 +32,7 @@ import { apiSessionKey } from "../stores/localIdentity.js";
 import type { DeleteAssetResult } from "../stores/assets.js";
 import type { ProjectAssetTarget } from "../projectAssetTarget.js";
 import EmptyState from "./EmptyState.vue";
-import SchemaEditor from "./SchemaEditor.vue";
+import ParameterField from "./ParameterField.vue";
 import ResponseEditor from "./ResponseEditor.vue";
 import RequestLinkedCases from "./RequestLinkedCases.vue";
 import CredentialEditor from "./CredentialEditor.vue";
@@ -79,6 +81,7 @@ const props = defineProps<{
   models?: ModelAsset[];
   projectTools?: boolean;
   hasDrafts?: boolean;
+  designControls?: Pick<ReturnType<typeof import("../stores/design.js").useDesignStore>,"activeControlDrafts"|"setControlDraft"|"clearControlDrafts"|"moveControlDrafts">;
   projectNode?: LocalProjectTreeNodeDTO | null;
   createFreeModule?: (tab: RequestTab, name: string) => Promise<ApiParentLocator>;
   saveFreeRequest?: (tab: RequestTab, targetParent: RequestSaveTarget, name: string, request: ApiRequest, fields: DebugFieldState[]) => Promise<{ tabId: string; generation: number } | undefined>;
@@ -121,18 +124,6 @@ const currentRestoreMatches = computed(() => {
 });
 const pendingRestoreFields = computed(() => currentRestoreMatches.value
   ? (tabDebugState.value?.fields ?? props.debug.restoredFields).filter((field) => field.needsInput) : []);
-const bodyText = computed(() => {
-  const body = request.value?.protocol === "http" ? request.value.body : undefined;
-  return body && (body.kind === "json" || body.kind === "xml" || body.kind === "text") ? body : null;
-});
-const urlencodedFields = computed(() => {
-  const body = request.value?.protocol === "http" ? request.value.body : undefined;
-  return body?.kind === "urlencoded" ? body.fields : [];
-});
-const multipartEntries = computed(() => {
-  const body = request.value?.protocol === "http" ? request.value.body : undefined;
-  return body?.kind === "multipart" ? body.entries : [];
-});
 const metadata = computed(() => isFreeRequest.value ? null : props.editor.api?.contract.metadata ?? null);
 const credentialContextKey = computed(() => {
   const tab = props.requestTab;
@@ -173,13 +164,11 @@ const settingsOpen = ref(false);
 const previewOpen = ref(false);
 const metadataOpen = ref(false);
 const linkedCasesOpen = ref(false);
-const parameterDetails = ref<string[]>([]);
 const cancelError = ref("");
 let saveOperation = 0;
 const savingKeys = ref(new Set<string>());
 const savingCurrent = computed(() => savingKeys.value.has(credentialContextKey.value));
 const invalidAddress = computed(() => !!addressError(request.value));
-const chosenFileInfo = ref<Record<string, { name: string; size: number }>>({});
 const editorElement = ref<HTMLElement | null>(null);
 let renderedRequestScroll: { element: HTMLElement; owner: string } | undefined;
 const localRequestPanel = ref("path");
@@ -192,7 +181,6 @@ const requestPanel = computed({
 });
 const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 const authKinds = ["none", "bearer", "basic", "apikey"];
-import { bodyKinds, editBodyKind, changePartKind } from "../lib/requestBody.js";
 const parameterLocations = ["path", "query", "header", "cookie"] as const;
 type ParameterLocation = (typeof parameterLocations)[number];
 const parameterKeys: Record<ParameterLocation, ParameterListKey> = {
@@ -237,6 +225,11 @@ const bodyKindLabel = computed(() => {
   if (!current || current.protocol !== "http") return "";
   return t(`contract.body.${current.body.kind}`);
 });
+const invalidRequest = computed(() => !isFreeRequest.value && invalidRequestDraft(props.designControls?.activeControlDrafts));
+const hasUnsaved = computed(() => props.hasDrafts || props.editor.dirty);
+watch([invalidRequest, invalidAddress, hasUnsaved], ([rules, address, dirty]) => {
+  if (rules || address || (dirty && saveFeedback.value === "editor.saved")) saveFeedback.value = "";
+});
 const protocolItems = computed(() => (["http", "websocket", "soap"] as const).map((key) => ({
   key, label: t(`protocol.${key}`), checked: request.value?.protocol === key, testId: `request-protocol-${key}`,
 })));
@@ -244,7 +237,7 @@ const moreItems = computed(() => [
   ...(props.suggestCases && props.compactSuggest && !isFreeRequest.value ? [{ key: "suggest-cases", label: t("ai.suggestBtn"),
     disabled: props.editor.readOnly || props.suggestingCases, testId: "ai-suggest-btn" }] : []),
   ...(!isFreeRequest.value ? [{ key: "save-request", label: t("requestWorkbench.saveRequestOnly"),
-    disabled: savingCurrent.value || invalidAddress.value || props.editor.readOnly || props.refreshingDisk || !!diskConflict.value?.request || pendingRestoreFields.value.length > 0, testId: "save-request-btn" }] : []),
+    disabled: savingCurrent.value || invalidAddress.value || invalidRequest.value || props.editor.readOnly || props.refreshingDisk || !!diskConflict.value?.request || pendingRestoreFields.value.length > 0, testId: "save-request-btn" }] : []),
   { key: "preview", label: t("requestPreview.title"), disabled: !props.api || !props.projectNode || !props.projectLocator || !!freeSession.value?.urlDraftInvalid, testId:"request-preview-open" },
   { key: "settings", label: t("debugLoop.settings"), disabled: !props.api, testId: "debug-settings-open" },
   { key: "history", label: t("collaboration.chooseDebugHistory"), testId: "collaboration-open-history" },
@@ -283,10 +276,6 @@ function selectRequestAction(key: string) {
   else if (key === "history") emit("collaboration-history", document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
 }
 
-function toggleParameterDetails(id: string) {
-  parameterDetails.value = parameterDetails.value.includes(id)
-    ? parameterDetails.value.filter((key) => key !== id) : [...parameterDetails.value, id];
-}
 
 const freeSaveParents = computed(() => {
   const project = props.projectNode;
@@ -338,7 +327,6 @@ watch(credentialContextKey, () => {
   freeModuleName.value = "";
   metadataOpen.value = false;
   linkedCasesOpen.value = false;
-  parameterDetails.value = [];
   previewOpen.value = false;
   settingsOpen.value = false;
   cancelError.value = "";
@@ -449,6 +437,7 @@ async function submitFreeSave() {
 }
 
 watch(() => request.value, (value) => {
+  saveFeedback.value = "";
   const session = freeSession.value;
   if (!session || !value) return;
   session.draftRevision += 1;
@@ -485,7 +474,7 @@ function secretRef() {
 function switchProtocol(next: ApiRequest["protocol"]) {
   const current = request.value;
   const session = freeSession.value ?? (props.editor.activeKey ? props.editor.sessions[props.editor.activeKey] : undefined);
-  if (!session || !current || current.protocol === next || props.editor.readOnly || freeSession.value?.urlDraftInvalid) return;
+  if (invalidRequest.value || !session || !current || current.protocol === next || props.editor.readOnly || freeSession.value?.urlDraftInvalid) return;
   const saved = JSON.parse(session.snapshot);
   const common = {
     ...commonOverrides(current),
@@ -669,7 +658,17 @@ function parameterComponents(location: ParameterLocation): Extract<ComponentAsse
 function bindParameter(location: ParameterLocation, index: number, componentId: string) {
   const list = parameterList(location);
   const previous = list[index];
-  if (props.editor.readOnly || !previous || !componentId) return;
+  if (props.editor.readOnly || !previous) return;
+  if (!componentId && previous.kind === "componentRef") {
+    const current = parameterComponents(location).find(item => item.id === previous.componentId);
+    if (!current) return;
+    const { name, schema, required, description } = current.definition;
+    list.splice(index, 1, {
+      kind: "inline", id: previous.id, enabled: previous.enabled !== false, name, required, description,
+      schema: structuredClone(toRaw(schema)), ...(previous.value === undefined ? {} : { value: previous.value }),
+    });
+    return;
+  }
   const component = parameterComponents(location).find((entry) => entry.id === componentId);
   if (!component) return;
   list.splice(index, 1, {
@@ -691,69 +690,12 @@ function setAuthKind(kind: string) {
   else if (kind.startsWith("component:")) current.auth = { kind: "componentRef", componentId: kind.slice("component:".length), expectedKind: "auth" };
 }
 
-function setBodyKind(kind: string) {
-  const current = request.value;
-  if (!current || current.protocol !== "http") return;
-  current.body = editBodyKind(current.body,kind);
-}
-
-function setBodyText(value: string) {
-  if (bodyText.value) bodyText.value.content = value;
-}
-
-function bodySchema(): SchemaNode | undefined {
-  const body = request.value?.protocol === "http" ? request.value.body : undefined;
-  return body && (body.kind === "json" || body.kind === "xml" || body.kind === "text") ? body.schema : undefined;
-}
-
-function updateBodySchema(schema: SchemaNode | undefined) {
-  const body = request.value?.protocol === "http" ? request.value.body : undefined;
-  if (!body || (body.kind !== "json" && body.kind !== "xml" && body.kind !== "text")) return;
-  if (schema === undefined) delete body.schema;
-  else body.schema = schema;
-}
-
-function addBodyEntry(body: Extract<RequestBody, { kind: "multipart" | "urlencoded" }>) {
-  if (body.kind === "urlencoded") body.fields.push({ id: crypto.randomUUID(), name: "", value: "", enabled: true });
-  else body.entries.push({ kind: "text", id: crypto.randomUUID(), name: "", value: "", enabled: true });
-}
-
-function removeBodyEntry(body: Extract<RequestBody, { kind: "multipart" | "urlencoded" }>, index: number) {
-  if (body.kind === "urlencoded") body.fields.splice(index, 1);
-  else body.entries.splice(index, 1);
-}
-
-function setMultipartEntryKind(index: number, kind: "text" | "file") {
-  const body = request.value?.protocol === "http" ? request.value.body : undefined;
-  const previous = body?.kind === "multipart" ? body.entries[index] : undefined;
-  if (body?.kind !== "multipart" || !previous || previous.kind === kind) return;
-  body.entries.splice(index, 1, changePartKind(previous, kind));
-}
-
-async function chooseBinaryFile(target: { file: { path: string } }, key: string) {
-  if (!props.api || props.editor.readOnly) return;
-  try {
-    const selected = await props.api.debugPickFile();
-    if (!selected) return;
-    target.file.path = selected.path;
-    chosenFileInfo.value[key] = { name: selected.name, size: selected.size };
-  } catch (error) {
-    saveError.value = error instanceof Error ? error.message : String(error);
-  }
-}
-
-function localFileName(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
-}
-
 const linkedCasesTitle = computed(() => locale.value === "en" ? "Linked cases" : "关联用例");
 const linkedCasesTrigger = ref<HTMLButtonElement>();
 function closeLinkedCases(loaded: boolean) {
   linkedCasesOpen.value = false;
   if (loaded) {
-    chosenFileInfo.value = {};
     saveFeedback.value = "";
-    parameterDetails.value = [];
   }
   void nextTick(() => linkedCasesTrigger.value?.focus({ preventScroll: true }));
 }
@@ -790,7 +732,7 @@ async function saveRequest(requestOnly: boolean) {
     if (requestOnly) {
       await props.editor.saveRequestDraft(currentRestoreMatches.value ? tabDebugState.value?.fields ?? props.debug.restoredFields : []);
     } else await props.editor.save();
-    if (operation === saveOperation && (before === JSON.stringify(request.value) || !props.editor.dirty)) saveFeedback.value = requestOnly ? "debugLoop.requestSaved" : "editor.saved";
+    if (operation === saveOperation && (sameProjectSaveValue(JSON.parse(before),request.value) || !props.editor.dirty)) saveFeedback.value = requestOnly ? "debugLoop.requestSaved" : "editor.saved";
   } catch (error) {
     if (operation === saveOperation) {
       saveDiskFailure.value = error instanceof LocalWorkspaceError ? error.failure : null;
@@ -810,7 +752,7 @@ async function saveRequest(requestOnly: boolean) {
           <div v-if="requestPath" class="request-path" :title="requestPath" tabindex="0">{{ requestPath }}</div>
           <h2 :title="editorTitle">{{ editorTitle }}</h2>
         </div>
-        <span v-if="hasDrafts || editor.dirty" class="dirty-pill" data-testid="request-dirty">{{ t("editor.unsaved") }}</span>
+        <span v-if="hasUnsaved" class="dirty-pill" data-testid="request-dirty">{{ t("editor.unsaved") }}</span>
         <button v-if="metadata" type="button" class="editor-detail-button" data-testid="asset-metadata-toggle"
           :aria-expanded="metadataOpen" @click="metadataOpen = !metadataOpen">{{ t("requestWorkbench.details") }}</button>
         <button v-if="metadata" ref="linkedCasesTrigger" type="button" class="editor-detail-button" data-testid="linked-cases-open"
@@ -825,7 +767,7 @@ async function saveRequest(requestOnly: boolean) {
       <div class="request-command" data-testid="request-command">
         <div class="request-address">
           <ActionMenu :key="credentialContextKey" class="protocol-trigger" test-id="editor-protocol" :label="t('requestWorkbench.protocol') + ' · ' + t(`protocol.${request.protocol}`)"
-            :disabled="editor.readOnly || !!freeSession?.urlDraftInvalid" :items="protocolItems" @select="selectProtocol">
+            :disabled="editor.readOnly || !!freeSession?.urlDraftInvalid || invalidRequest" :title="invalidRequest ? (locale==='zh-CN'?'请先修正或取消请求参数和正文中的修改':'Resolve pending edits in the request parameters or body first') : undefined" :items="protocolItems" @select="selectProtocol">
             {{ t(`protocol.${request.protocol}`) }} <DownOutlined />
           </ActionMenu>
           <a-select v-if="request.protocol === 'http'" v-model:value="request.method" class="method-select" :class="methodTone" data-testid="editor-method" :aria-label="t('requestWorkbench.method')" :disabled="editor.readOnly" :options="methods.map((value) => ({ label: value, value }))" />
@@ -873,7 +815,7 @@ async function saveRequest(requestOnly: boolean) {
         </div>
       </section>
       <p v-if="cancelError" class="request-feedback error" role="alert">{{ cancelError }}</p>
-      <span v-if="saveFeedback" class="request-feedback" role="status" data-testid="save-feedback">{{ saveFeedback === "debugLoop.requestSaved" && editor.dirty ? (locale.startsWith("zh") ? "请求已保存，其他修改未保存" : "Request saved. Other edits are unsaved.") : t(saveFeedback) }}</span>
+      <span v-if="saveFeedback" class="request-feedback" role="status" data-testid="save-feedback">{{ hasUnsaved && saveFeedback !== "debugLoop.freeSavedInherited" ? (locale.startsWith("zh") ? "请求已保存，其他修改未保存" : "Request saved. Other edits are unsaved.") : t(saveFeedback) }}</span>
       <span v-if="saveError" class="request-feedback error" role="alert" data-testid="save-error">{{ saveDiskFailure ? t(`diskRefresh.error.${saveDiskFailure.reason}`) : saveError }}</span>
       <a-button v-if="saveError && saveDiskFailure && refreshDisk && isRefreshableFailure(saveDiskFailure)" class="disk-retry" size="small" data-testid="request-refresh-disk"
         :disabled="refreshingDisk" @click="refreshDisk">{{ t("diskRefresh.action") }}</a-button>
@@ -938,40 +880,16 @@ async function saveRequest(requestOnly: boolean) {
               <ParameterBatchEditor :location="location" :bindings="parameterList(location)" :disabled="editor.readOnly"
                 @apply="batch => applyParameters(location, batch)" />
             </div>
-            <div v-if="parameterList(location).length" class="parameter-grid parameter-labels" aria-hidden="true">
-              <span>{{ t("requestWorkbench.enabled") }}</span><span>{{ t("requestWorkbench.field") }}</span><span>{{ t("requestWorkbench.value") }}</span><span>{{ t("contract.description") }}</span><span>{{ t("requestWorkbench.actions") }}</span>
-            </div>
-            <div v-for="(binding, index) in parameterList(location)" :key="binding.id" class="parameter-entry">
-              <div class="parameter-grid">
-                <a-checkbox v-model:checked="binding.enabled" data-testid="kv-enabled" :aria-label="t('requestWorkbench.enabled')" :disabled="editor.readOnly" />
-                <a-input v-if="binding.kind === 'inline'" v-model:value="binding.name" class="kv-key" size="small" data-testid="kv-key" :aria-label="t('requestWorkbench.field')" :disabled="editor.readOnly" />
-                <span v-else class="component-name" :title="parameterComponents(location).find((item) => item.id === binding.componentId)?.name ?? t('contract.missingComponent')">
-                  {{ parameterComponents(location).find((item) => item.id === binding.componentId)?.name ?? t("contract.missingComponent") }}
-                </span>
-                <a-input :value="binding.value ?? ''" class="kv-value" size="small" data-testid="kv-value" :aria-label="t('requestWorkbench.value')" :disabled="editor.readOnly"
-                  @update:value="editParameterValue(location, binding, $event)" />
-                <a-input v-if="binding.kind === 'inline'" v-model:value="binding.description" class="kv-description" size="small" :aria-label="t('contract.description')" :disabled="editor.readOnly" />
-                <span v-else class="component-name">{{ t("requestWorkbench.componentReference") }}</span>
-                <div class="parameter-actions">
-                  <button type="button" class="editor-detail-button" :data-testid="`parameter-details-${location}-${index}`"
-                    :title="t('requestWorkbench.parameterDetails')" :aria-label="t('requestWorkbench.parameterDetails')"
-                    :aria-expanded="parameterDetails.includes(binding.id)" @click="toggleParameterDetails(binding.id)"><SlidersOutlined /></button>
-                  <a-button danger type="text" size="small" data-testid="kv-remove" :aria-label="t('tree.delete')" :disabled="editor.readOnly" @click="removeParameter(location, index)"><DeleteOutlined /></a-button>
-                </div>
-              </div>
-              <div v-if="parameterDetails.includes(binding.id)" class="parameter-details">
-                <label v-if="assets">
-                  <span>{{ t("requestWorkbench.componentReference") }}</span>
-                  <a-select :value="binding.kind === 'componentRef' ? binding.componentId : ''" :data-testid="`parameter-component-${location}-${index}`" :disabled="editor.readOnly" :options="[{ label: t('contract.inlineParameter'), value: '' }, ...parameterComponents(location).map((item) => ({ label: item.name, value: item.id }))]" @update:value="(value) => bindParameter(location, index, value as string)" />
-                </label>
-                <template v-if="binding.kind === 'inline'">
-                  <a-checkbox v-model:checked="binding.required" :data-testid="`parameter-required-${location}-${index}`" :disabled="editor.readOnly">{{ t('contract.required') }}</a-checkbox>
-                  <div :data-testid="`parameter-schema-${location}-${index}`">
-                    <SchemaEditor :model-value="binding.schema" :models="assets?.models ?? []" :read-only="editor.readOnly" @update:model-value="(value) => { if (value) binding.schema = value; }" />
-                  </div>
-                </template>
-              </div>
-            </div>
+            <ParameterField v-for="(binding, index) in parameterList(location)" :key="binding.id" :binding="binding" :index="index"
+              :location="location" :models="models ?? assets?.models ?? []" :components="parameterComponents(location)"
+              :read-only="editor.readOnly" :view-model="viewModel"
+              :draft-scope="'contract.request.' + parameterKeys[location] + '.' + binding.id + '.schema'"
+              :drafts="isFreeRequest ? undefined : designControls?.activeControlDrafts"
+              @update:value="editParameterValue(location, binding, $event)" @bind="bindParameter(location, index, $event)"
+              @remove="removeParameter(location, index)"
+              @update:control-draft="(p,v,e) => !isFreeRequest && designControls?.setControlDraft(p,v,e)"
+              @clear:control-drafts="p => !isFreeRequest && designControls?.clearControlDrafts(p)"
+              @move:control-drafts="(a,b) => !isFreeRequest && designControls?.moveControlDrafts(a,b)" />
             <button type="button" class="add-row" :class="{ 'add-row-empty': !parameterList(location).length }" :disabled="editor.readOnly" :data-testid="`add-${location}`" @click="addParameter(location)"><PlusOutlined /> {{ t('editor.addRow') }}</button>
           </div>
         </div>
@@ -1032,56 +950,12 @@ async function saveRequest(requestOnly: boolean) {
               <h3 class="group-title">{{ t('editor.body') }}</h3>
               <span class="group-meta">{{ bodyKindLabel }}</span>
             </div>
-            <a-radio-group class="body-kinds" :value="request.body.kind" data-testid="body-kind" :disabled="editor.readOnly" @update:value="(value) => setBodyKind(value as string)">
-              <a-radio-button v-for="kind in bodyKinds" :key="kind" :value="kind">{{ t(`contract.body.${kind}`) }}</a-radio-button>
-            </a-radio-group>
-            <a-textarea v-if="bodyText" :value="bodyText.content" @update:value="setBodyText" class="body-text" data-testid="body-content" :disabled="editor.readOnly" :rows="8" />
-            <template v-else-if="request.body.kind === 'graphql'">
-              <a-textarea v-model:value="request.body.query" data-testid="body-graphql-query" :disabled="editor.readOnly" :rows="5" />
-              <a-textarea v-model:value="request.body.variables" data-testid="body-graphql-variables" :disabled="editor.readOnly" :rows="4" />
-              <a-input v-model:value="request.body.operationName" data-testid="body-graphql-operation" :disabled="editor.readOnly" />
-            </template>
-            <template v-else-if="request.body.kind === 'urlencoded'">
-              <div v-for="(field, index) in urlencodedFields" :key="field.id" class="kv-row">
-                <a-input v-model:value="field.name" data-testid="body-field-name" :disabled="editor.readOnly" />
-                <a-input v-model:value="field.value" data-testid="body-field-value" :disabled="editor.readOnly" />
-                <a-checkbox v-model:checked="field.enabled" :disabled="editor.readOnly" />
-                <a-button :data-testid="`body-remove-field-${index}`" :disabled="editor.readOnly" @click="removeBodyEntry(request.body, index)">×</a-button>
-              </div>
-              <a-button data-testid="body-add-field" :disabled="editor.readOnly" @click="addBodyEntry(request.body)">{{ t('editor.addRow') }}</a-button>
-            </template>
-            <template v-else-if="request.body.kind === 'multipart'">
-              <div v-for="(field, index) in multipartEntries" :key="field.id" class="kv-row">
-                <a-input v-model:value="field.name" data-testid="body-field-name" :disabled="editor.readOnly" />
-                <select :value="field.kind" :data-testid="`body-field-kind-${index}`" :disabled="editor.readOnly" @change="setMultipartEntryKind(index, ($event.target as HTMLSelectElement).value as 'text' | 'file')">
-                  <option value="text">text</option>
-                  <option value="file">file</option>
-                </select>
-                <template v-if="field.kind === 'text'">
-                  <a-input v-model:value="field.value" data-testid="body-field-value" :disabled="editor.readOnly" />
-                </template>
-                <template v-else>
-                  <span :data-testid="`body-file-path-${index}`">{{ chosenFileInfo[`multipart-${field.id}`]?.name ?? (field.file.path ? localFileName(field.file.path) : t('debugLoop.noFileSelected')) }}</span>
-                  <a-button size="small" :disabled="editor.readOnly" :data-testid="`body-file-pick-${index}`" @click="chooseBinaryFile(field, `multipart-${field.id}`)">{{ t('debugLoop.chooseFile') }}</a-button>
-                  <span v-if="chosenFileInfo[`multipart-${field.id}`]">{{ chosenFileInfo[`multipart-${field.id}`].size }} B</span>
-                  <a-input v-model:value="field.filename" :placeholder="t('debugLoop.filename')" :disabled="editor.readOnly" />
-                  <a-input v-model:value="field.contentType" :data-testid="`body-file-content-type-${index}`" :disabled="editor.readOnly" />
-                </template>
-                <a-checkbox v-model:checked="field.enabled" :disabled="editor.readOnly" />
-                <a-button :data-testid="`body-remove-field-${index}`" :disabled="editor.readOnly" @click="removeBodyEntry(request.body, index)">×</a-button>
-              </div>
-              <a-button data-testid="body-add-field" :disabled="editor.readOnly" @click="addBodyEntry(request.body)">{{ t('editor.addRow') }}</a-button>
-            </template>
-            <template v-else-if="request.body.kind === 'binary'">
-              <span data-testid="body-binary-path">{{ chosenFileInfo.binary?.name ?? (request.body.file.path ? localFileName(request.body.file.path) : t('debugLoop.noFileSelected')) }}</span>
-              <a-button size="small" :disabled="editor.readOnly" data-testid="body-binary-pick" @click="chooseBinaryFile(request.body, 'binary')">{{ t('debugLoop.chooseFile') }}</a-button>
-              <span v-if="chosenFileInfo.binary">{{ chosenFileInfo.binary.size }} B</span>
-              <a-input v-model:value="request.body.contentType" data-testid="body-binary-content-type" :disabled="editor.readOnly" />
-            </template>
-            <section v-if="['json', 'xml', 'text'].includes(request.body.kind)" class="body-schema">
-              <SchemaEditor :model-value="bodySchema()" :models="models ?? assets?.models ?? []" :read-only="editor.readOnly" :view-model="viewModel" @update:model-value="updateBodySchema($event as SchemaNode | undefined)" />
-              <BodyExamples v-if="bodyText" :body="bodyText" :read-only="editor.readOnly" />
-            </section>
+            <HttpBodyEditor :request="request" :models="models ?? assets?.models ?? []" :read-only="editor.readOnly" :view-model="viewModel"
+              :api="api" :context-key="credentialContextKey" draft-scope="contract.request.body"
+              :drafts="isFreeRequest ? undefined : designControls?.activeControlDrafts"
+              @update:control-draft="(p,v,e)=>!isFreeRequest && designControls?.setControlDraft(p,v,e)"
+              @clear:control-drafts="p=>!isFreeRequest && designControls?.clearControlDrafts(p)"
+              @move:control-drafts="(a,b)=>!isFreeRequest && designControls?.moveControlDrafts(a,b)" />
           </div>
         </div>
       </a-tab-pane>
@@ -1117,7 +991,7 @@ async function saveRequest(requestOnly: boolean) {
         </div>
       </a-tab-pane>
     </a-tabs>
-    <details v-if="assets && !isFreeRequest && metadata && editor.api" class="request-extra">
+    <details v-if="!designControls && assets && !isFreeRequest && metadata && editor.api" class="request-extra">
       <summary>{{ t("requestWorkbench.responseContract") }}</summary>
       <ResponseEditor :responses="editor.api.contract.responses" :assets="assets" :context-key="credentialContextKey" :read-only="editor.readOnly" :view-model="viewModel" />
     </details>
@@ -1297,23 +1171,6 @@ async function saveRequest(requestOnly: boolean) {
 
 /* —— 键值表 —— */
 .parameter-panel { gap: 0; }
-.parameter-grid { display: grid; grid-template-columns: 34px minmax(52px, 1fr) minmax(64px, 1.2fr) minmax(56px, 1.3fr) 58px; align-items: center; gap: 6px; min-height: 30px; }
-.parameter-labels { min-height: 24px; padding-inline: 4px; border-radius: var(--radius-xs); background: var(--workbench-form-table-head); color: var(--text-muted); font-size: 12px; font-weight: 600; }
-.parameter-entry { border-bottom: 1px solid var(--divider); }
-.parameter-entry:last-of-type { border-bottom: 0; }
-.parameter-grid :deep(.ant-input) { font-family: var(--font-mono); font-size: 12px; }
-.parameter-grid :deep(.kv-description) { font-family: var(--font-sans); }
-.parameter-grid :deep(.ant-checkbox-wrapper) { margin-inline-end: 0; }
-.parameter-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-std); }
-.parameter-entry:hover .parameter-actions,
-.parameter-entry:focus-within .parameter-actions { opacity: 1; }
-@media (hover: none) { .parameter-actions { opacity: 1; } }
-.parameter-actions :deep(.ant-btn) { width: 26px; height: 26px; padding: 0; color: var(--text-muted); }
-.parameter-actions :deep(.ant-btn-dangerous:hover) { color: var(--fail); background: var(--fail-weak); }
-.parameter-details { display: grid; gap: 8px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
-.parameter-details label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
-.parameter-details :deep(.ant-select) { min-width: 140px; }
-.component-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-muted); }
 
 /* —— 新增行 —— */
 .add-row {
@@ -1334,12 +1191,7 @@ async function saveRequest(requestOnly: boolean) {
 .auth-kind :deep(.ant-select) { min-width: 160px; }
 .auth-reference { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
 .auth-reference code { font-family: var(--font-mono); font-size: 11.5px; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--subtle); }
-.body-kinds { display: flex; flex-wrap: wrap; gap: 4px; }
-.body-kinds :deep(.ant-radio-button-wrapper) { height: 26px; line-height: 24px; padding-inline: 10px; border-color: var(--border); background: var(--bg); color: var(--text-muted); font-size: 12px; }
-.body-kinds :deep(.ant-radio-button-wrapper::before) { background-color: var(--border); }
-.body-kinds :deep(.ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled)) { background: var(--accent-weak); border-color: var(--accent-border); color: var(--accent); font-weight: 600; box-shadow: none; }
 .body-text { font-family: var(--font-mono); font-size: 12.5px; resize: vertical; }
-.body-schema { display: grid; gap: 10px; }
 .examples { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--text-muted); }
 .metadata { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 8px; align-items: center; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--subtle); box-shadow: var(--shadow-xs); }
 
@@ -1362,7 +1214,5 @@ async function saveRequest(requestOnly: boolean) {
   .request-heading-text { flex-basis: 100%; }
   .request-address { flex-wrap: wrap; }
   .request-address .url-path { flex-basis: 100%; border-inline-start: 0; border-top: 1px solid var(--border); }
-  .parameter-grid { grid-template-columns: 30px minmax(44px, 1fr) minmax(52px, 1fr) minmax(56px, 1fr) 52px; gap: 4px; }
-  .parameter-labels { font-size: 11px; }
 }
 </style>

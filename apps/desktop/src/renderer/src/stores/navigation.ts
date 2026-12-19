@@ -1,4 +1,4 @@
-import { computed, shallowReactive, ref, watch, type ComputedRef } from "vue";
+import { computed, shallowReactive, nextTick, ref, watch, type ComputedRef } from "vue";
 import type { ApiLocator } from "../../../shared/locations.js";
 import type { SwitchView } from "../viewSwitch.js";
 import type { WorkbenchPosition } from "./workbenchPosition.js";
@@ -19,6 +19,8 @@ export interface Place {
   viewport?: { x: number; y: number; zoom: number };
   search?: string;
   workflowList?: Pick<WorkbenchPosition, "workflowSearch" | "workflowUsages" | "workflowListScroll">;
+  responseId?: string;
+  responseVersion?: number;
   apiSubView?: WorkbenchPosition["apiSubView"];
   section?: WorkbenchPosition["requestSection"];
   settingsSection?: string;
@@ -26,7 +28,7 @@ export interface Place {
 }
 export function placeKey(p: Place) {
   const api = p.locator;
-  return JSON.stringify([p.view, p.pane, p.id, p.report, p.debugReading?.id, p.debugReading?.exchange, api && [api.collectionId,api.folderIds,api.apiId], p.item?.caseId, p.item?.scope]);
+  return JSON.stringify([p.view, p.pane, p.id, p.responseId, p.report, p.debugReading?.id, p.debugReading?.exchange, api && [api.collectionId,api.folderIds,api.apiId], p.item?.caseId, p.item?.scope]);
 }
 
 export function trail(limit = 60) {
@@ -56,7 +58,7 @@ export function trail(limit = 60) {
   // A confirmed directory move changes the address of a visit, not the visit itself.
   function relocateApis(destination: (path: string) => string | undefined) {
     entries.forEach((entry, at) => {
-      if (entry.view !== "api" || entry.pane || !entry.id) return;
+      if (entry.view !== "api" || entry.pane && entry.pane !== "responses" || !entry.id) return;
       const id = destination(entry.id);
       if (!id || id === entry.id) return;
       const updated = { ...entry, id };
@@ -97,7 +99,21 @@ export function useNavigation(owner: ComputedRef<WorkbenchPosition>, here: Compu
     } catch { if (valid()) unavailable(); }
     finally { if (valid()) busy.value = false; }
   }
-  return { active, go, busy, interrupt };
+  // Resolving an API and opening one of its responses is a single visit.
+  async function visit(resolve: (valid: () => boolean) => Promise<boolean>) {
+    const list = active.value, ticket = ++version;
+    const valid = () => ticket === version && list === active.value;
+    busy.value = true;
+    try {
+      const ok = await resolve(valid);
+      await nextTick();
+      if (!valid()) return;
+      if (ok && here.value) list.observe(here.value);
+      else unavailable();
+    } catch { if (valid()) unavailable(); }
+    finally { if (valid()) busy.value = false; }
+  }
+  return { active, go, busy, interrupt, visit };
 }
 
 export type DraftLink = {

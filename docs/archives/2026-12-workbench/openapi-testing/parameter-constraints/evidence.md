@@ -10,39 +10,39 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| ROW-1 | 本地 | 待实施 | — | — | — | 待实现参数行摘要 |
-| ROW-1 | 在线 | 待实施 | — | — | — | 待实现参数行摘要 |
-| ROW-2 | 本地 | 待实施 | — | — | — | 待实现摘要入口和只读状态 |
-| ROW-2 | 在线 | 待实施 | — | — | — | 待实现摘要入口和只读状态 |
-| ROW-3 | 本地 | 待实施 | — | — | — | 待对照双端布局与键盘操作 |
-| ROW-3 | 在线 | 待实施 | — | — | — | 待对照双端布局与键盘操作 |
-| EDIT-1 | 本地 | 待实施 | — | — | — | 待实现数值编辑和错误反馈 |
-| EDIT-1 | 在线 | 待实施 | — | — | — | 待实现数值编辑和错误反馈 |
-| EDIT-2 | 本地 | 待实施 | — | — | — | 待实现字符串简易编辑 |
-| EDIT-2 | 在线 | 待实施 | — | — | — | 待实现字符串简易编辑 |
-| EDIT-3 | 本地 | 待实施 | — | — | — | 待实现类型明确的枚举编辑 |
-| EDIT-3 | 在线 | 待实施 | — | — | — | 待实现类型明确的枚举编辑 |
-| EDIT-4 | 本地 | 待实施 | — | — | — | 待衔接简易编辑与高级设置 |
-| EDIT-4 | 在线 | 待实施 | — | — | — | 待衔接简易编辑与高级设置 |
-| EDIT-5 | 本地 | 待实施 | — | — | — | 待核对草稿和保存边界 |
-| EDIT-5 | 在线 | 待实施 | — | — | — | 待核对草稿和保存边界 |
-| EDIT-6 | 本地 | 待实施 | — | — | — | 待核对新入口与既有契约链路 |
-| EDIT-6 | 在线 | 待实施 | — | — | — | 待核对新入口与既有契约链路 |
-| WARN-1 | 本地 | 待实施 | — | — | — | 待实现字段旁的非阻断提示 |
-| WARN-1 | 在线 | 待实施 | — | — | — | 待实现字段旁的非阻断提示 |
-| WARN-2 | 本地 | 待实施 | — | — | — | 待实发越界请求并回看历史 |
-| WARN-2 | 本机 | 待实施 | — | — | — | 待实发越界请求并回看历史 |
-| WARN-2 | 代理 | 待实施 | — | — | — | 待实发越界请求并回看历史 |
-| WARN-3 | 本地 | 待实施 | — | — | — | 待核对变量和发送限制 |
-| WARN-3 | 本机 | 待实施 | — | — | — | 待核对变量和发送限制 |
-| WARN-3 | 代理 | 待实施 | — | — | — | 待核对变量和发送限制 |
-| PICK-1 | 本地 | 待实施 | — | — | — | 待实现合法值快捷选择 |
-| PICK-1 | 在线 | 待实施 | — | — | — | 待实现合法值快捷选择 |
-| PICK-2 | 本地 | 待实施 | — | — | — | 待实现负向边界候选 |
-| PICK-2 | 在线 | 待实施 | — | — | — | 待实现负向边界候选 |
-| PICK-3 | 本地 | 待实施 | — | — | — | 待核对空值和枚举外取值的实际传输 |
-| PICK-3 | 本机 | 待实施 | — | — | — | 待核对空值和枚举外取值的实际传输 |
-| PICK-3 | 代理 | 待实施 | — | — | — | 待核对空值和枚举外取值的实际传输 |
-| PICK-4 | 本地 | 待实施 | — | — | — | 待核对选择、发送和保存的独立性 |
-| PICK-4 | 本机 | 待实施 | — | — | — | 待核对选择、发送和保存的独立性 |
-| PICK-4 | 代理 | 待实施 | — | — | — | 待核对选择、发送和保存的独立性 |
+| ROW-1 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| ROW-1 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| ROW-2 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| ROW-2 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| ROW-3 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| ROW-3 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-1 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-1 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-2 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-2 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-3 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-3 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-4 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-4 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-5 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-5 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-6 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| EDIT-6 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| WARN-1 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| WARN-1 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| WARN-2 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| WARN-2 | 本机 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| WARN-2 | 代理 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| WARN-3 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| WARN-3 | 本机 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| WARN-3 | 代理 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| PICK-1 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| PICK-1 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| PICK-2 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| PICK-2 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| PICK-3 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| PICK-3 | 本机 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| PICK-3 | 代理 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| PICK-4 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| PICK-4 | 本机 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| PICK-4 | 代理 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |

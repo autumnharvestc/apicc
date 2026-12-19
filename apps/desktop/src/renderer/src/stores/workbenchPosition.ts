@@ -9,6 +9,8 @@ export function newWorkbenchPosition() {
   return reactive({
     view: "api" as SwitchView,
     apiSubView: "debug" as ApiSubView,
+    contractFocus: null as { owner:string; response:string } | null,
+    responseSelection: new Map<string,string>(),
     requestSection: "params" as "params" | "headers" | "body" | "auth" | "effective",
     containerPath: "",
     localStressOpen: false,

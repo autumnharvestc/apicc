@@ -24,7 +24,7 @@ function revert() {
 </script>
 <template>
   <div v-if="body.schema?.examples?.length || undo" class="example-bar" data-testid="body-examples">
-    <span>{{t('contract.schemaExamples')}}</span>
+    <span>{{t(body.kind==='json'?'contract.schemaExamples':'contract.bodyExamples')}}</span>
     <button v-for="(example,i) in body.schema?.examples" :key="i" type="button" :disabled="readOnly"
       :data-testid="'body-example-use-'+i" @click="apply(example)">{{ t('contract.useExample',{index:i+1}) }}</button>
     <button v-if="undo" type="button" :disabled="readOnly" data-testid="body-example-undo" @click="revert">{{locale==='zh-CN'?'撤回替换':'Undo replacement'}}</button>

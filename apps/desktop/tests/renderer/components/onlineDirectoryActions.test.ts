@@ -13,6 +13,22 @@ enableAutoUnmount(afterEach);
 const node = (kind: OnlineTreeNodeDTO["kind"], id: string, children: OnlineTreeNodeDTO[] = []): OnlineTreeNodeDTO => ({ source: "online", kind, id, key: id, label: `${kind}节点`, children });
 
 describe("online directory action menus", () => {
+  it("keeps responses collapsed and navigates by identity without selecting on expansion",async()=>{
+    const api=createMemoryApi(),workspace=useWorkspaceStore(api),tree=useTreeStore(api,workspace),workflowDesign=useWorkflowDesignStore(api);
+    const entry=node("api","p/apis/a/api.yaml"),empty=node("api","p/apis/b/api.yaml");
+    entry.responseSummaries=[{key:"one",status:"200",description:"订单",missing:false},{key:"two",status:"404",description:"已移除",missing:false}];
+    const root=node("project","p",[entry,empty]);
+    const w=mount(SideTree,{props:{api,workspace,tree,workflowDesign,reportError:()=>{},treeRoot:root,onlineProject:root,readonly:true},global:{plugins:[createI18nInstance().i18n]}});
+    expect(w.findAll('[data-testid="tree-response-toggle"]')).toHaveLength(1);
+    expect(w.find('[data-testid="tree-response"]').exists()).toBe(false);
+    await w.get('[data-testid="tree-response-toggle"]').trigger("click");
+    expect(w.emitted("select")).toBeUndefined();
+    const rows=w.findAll('[data-testid="tree-response"]');
+    expect(rows.map(row=>row.text())).toEqual(["200订单","404已移除"]);
+    await rows[1]!.trigger("click");
+    expect(w.emitted("response")?.[0]?.[1]).toBe("two");
+    expect(w.emitted("select")).toBeUndefined();
+  });
   it("exposes folder creation and rename/delete for exact module, folder and API nodes, and hides writes for a viewer", async () => {
     const api = createMemoryApi(), workspace = useWorkspaceStore(api), tree = useTreeStore(api, workspace), workflowDesign = useWorkflowDesignStore(api);
     const request = node("api", "33/collections/module/folders/folder/apis/api/api.yaml");

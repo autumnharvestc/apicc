@@ -22,6 +22,7 @@ const ARadioGroup = ARadio.Group;
  * identity, then delegates the native save dialog and atomic write to the main process.
  */
 const props = defineProps<{
+  separateResponses?:boolean;
   editor: ReturnType<typeof useEditorStore>;
   design: ReturnType<typeof useDesignStore>;
   workspace: ReturnType<typeof useWorkspaceStore>;
@@ -298,7 +299,7 @@ function treeOptions(root: LocalTreeNodeDTO | null, kind: "collection" | "api"):
 
       <div class="panel-content">
         <div v-show="activeView === 'contract'" class="content-view" data-testid="design-contract-view">
-          <ContractDesigner
+          <ContractDesigner :separate-responses="separateResponses"
             :key="design.sessionIdentity ?? 'no-session'"
             :editor="editor"
             :assets="assets"

@@ -28,33 +28,33 @@
 | SCH-11 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
 | SCH-12 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
 | SCH-12 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| NAVRESP-1 | 本地 | 待实施 | — | — | — | 待接入目录响应节点 |
-| NAVRESP-1 | 在线 | 待实施 | — | — | — | 待接入目录响应节点 |
-| NAVRESP-2 | 本地 | 待实施 | — | — | — | 待接入双向定位 |
-| NAVRESP-2 | 在线 | 待实施 | — | — | — | 待接入双向定位 |
-| NAVRESP-3 | 本地 | 待实施 | — | — | — | 待实现独立视图 |
-| NAVRESP-3 | 在线 | 待实施 | — | — | — | 待实现独立视图 |
-| NAVRESP-4 | 本地 | 待实施 | — | — | — | 待验证接口草稿与导航 |
-| NAVRESP-4 | 在线 | 待实施 | — | — | — | 待验证接口草稿与导航 |
-| NAVRESP-5 | 本地 | 待实施 | — | — | — | 待对照实际收件与记录 |
-| NAVRESP-5 | 本机 | 待实施 | — | — | — | 待对照实际收件与记录 |
-| NAVRESP-5 | 代理 | 待实施 | — | — | — | 待对照实际收件与记录 |
+| NAVRESP-1 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| NAVRESP-1 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| NAVRESP-2 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| NAVRESP-2 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| NAVRESP-3 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| NAVRESP-3 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| NAVRESP-4 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| NAVRESP-4 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| NAVRESP-5 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| NAVRESP-5 | 本机 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| NAVRESP-5 | 代理 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
 | RESPFIX-1 | 本地 | 待实施 | — | — | — | 新增响应固定使用 200 |
 | RESPFIX-1 | 在线 | 待实施 | — | — | — | 新增响应固定使用 200 |
 | RESPFIX-2 | 本地 | 待实施 | — | — | — | 多个响应共用输入状态 |
 | RESPFIX-2 | 在线 | 待实施 | — | — | — | 多个响应共用输入状态 |
 | RESPFIX-3 | 本地 | 待实施 | — | — | — | 现有转换会初始化空定义 |
 | RESPFIX-3 | 在线 | 待实施 | — | — | — | 现有转换会初始化空定义 |
-| EXAMPLE-1 | 本地 | 待实施 | — | — | — | 缺少单条删除入口 |
-| EXAMPLE-1 | 在线 | 待实施 | — | — | — | 缺少单条删除入口 |
-| EXAMPLE-2 | 本地 | 待实施 | — | — | — | 待完善示例列表及编辑 |
-| EXAMPLE-2 | 在线 | 待实施 | — | — | — | 待完善示例列表及编辑 |
-| EXAMPLE-3 | 本地 | 待实施 | — | — | — | 待核对解除与移除语义 |
-| EXAMPLE-3 | 在线 | 待实施 | — | — | — | 待核对解除与移除语义 |
-| EXAMPLE-4 | 本地 | 待实施 | — | — | — | 待验证真实响应来源与保存 |
-| EXAMPLE-4 | 本机 | 待实施 | — | — | — | 待验证真实响应来源与保存 |
-| EXAMPLE-4 | 代理 | 待实施 | — | — | — | 待验证真实响应来源与保存 |
-| EXAMPLE-5 | 本地 | 待实施 | — | — | — | 待支持响应示例推断 |
-| EXAMPLE-5 | 在线 | 待实施 | — | — | — | 待支持响应示例推断 |
-| EXAMPLE-6 | 本地 | 待实施 | — | — | — | 待支持示例一致性校验 |
-| EXAMPLE-6 | 在线 | 待实施 | — | — | — | 待支持示例一致性校验 |
+| EXAMPLE-1 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-1 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-2 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-2 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-3 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-3 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-4 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-4 | 本机 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-4 | 代理 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-5 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-5 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-6 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| EXAMPLE-6 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |

@@ -593,10 +593,18 @@ const debugError = computed(() => {
   const output = debugSubmission.value?.result?.output ?? debugSubmission.value?.localReport?.output ?? agentReport.value?.output;
   return responseError.value || debugSubmission.value?.error || (output?.kind === "failure" ? output.error : debugSubmission.value?.localReport?.reasonCode ?? "");
 });
-const debugOutput = computed(() => {
+const liveDebugOutput = computed(() => {
   const output = debugSubmission.value?.result?.output ?? debugSubmission.value?.localReport?.output ?? agentReport.value?.output;
-  return output?.kind === "debug" ? output.result : selectedHistoryRecord.value ? historicalResult(selectedHistoryRecord.value) : null;
+  return output?.kind === "debug" ? output.result : null;
 });
+// The parent reads the viewer's computed exchange. A new target on each parent
+// render would invalidate that exchange and immediately schedule another render.
+const onlineExampleTarget = computed(() => liveDebugOutput.value && !draft.value && selectedEntry.value &&
+  props.online.editorApi && !readOnly.value ? {
+    subject:debugPathKey.value, api:props.online.editorApi, components:execution.value.project?.components,
+    disabled:debugPending.value || props.online.saving || execution.value.saveFeedback?.status === "unknown",
+  } : undefined);
+const debugOutput = computed(() => liveDebugOutput.value ?? (selectedHistoryRecord.value ? historicalResult(selectedHistoryRecord.value) : null));
 const staleResult = computed(() => {
   const record = debugSubmission.value;
   if (!record || record.target.sentVersion === undefined) return false;
@@ -884,6 +892,11 @@ const auth = computed(() => {
 });
 const credentialRef = computed(() => auth.value?.kind === "bearer" ? auth.value.token : auth.value?.kind === "basic" ? auth.value.password : auth.value?.kind === "apikey" ? auth.value.value : null);
 function localOnly(checked: boolean) { const id = credentialRef.value?.id; if (!id) return; execution.value.localOnlyRefIds = checked ? [...new Set([...execution.value.localOnlyRefIds, id])] : execution.value.localOnlyRefIds.filter(ref => ref !== id); }
+import { useWorkbenchPosition as currentProjectPosition } from "../../stores/workbenchPosition.js";
+const projectPosition=currentProjectPosition();
+const contractOwner=computed(()=>projectPosition.value.contractFocus?.owner);
+const responseViewer = ref<InstanceType<typeof ResponseViewer>>();
+const viewingContract = computed(()=>!!props.online.editorPath && !draft.value && contractOwner.value===props.online.editorPath);
 const emit = defineEmits<{ "locate-owner": [key: string]; "history-origin":[id:string]; "new-workflow":[]; usage:[kind:"suite"|"stress",id:string,source:string,index?:number|string,phase?:string]; 'save-draft': []; 'verify-draft': []; 'cancel-draft': []; 'restore-request': [source: RequestSource]; published: [projectId: string]; 'update:view': [view: SwitchView]; 'close-materials': []; 'close-assets': []; 'create-api': []; 'select-api': [path: string]; 'collaboration-result': [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationLocalSource }] }>();
 async function publish() { const item = props.localProjects.find(item => item.project.id === publishSource.value); const context = execution.value.context; if (!item || !context) return; const captured = JSON.stringify(context); const result = await props.adapter.bridge.onlineExecution({ operation: "publishNew", context, name: item.project.name, project: item.project }); if (captured !== JSON.stringify(execution.value.context)) return; if (typeof result === 'object' && result !== null && 'scope' in result && 'view' in result) { await props.online.refreshTreeView(); if (captured === contextKey.value) emit('published', result.scope.projectId); } }
 
@@ -931,7 +944,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           </div>
         </div>
         <template v-else>
-          <OnlineApiEditor :key="requestKey ?? undefined" :online="online" :api="adapter.bridge" :title-path="draft ? undefined : titlePath" class="api-editor"
+          <OnlineApiEditor :actual-response="viewingContract ? responseViewer?.actualResponse : undefined" :key="requestKey ?? undefined" :online="online" :api="adapter.bridge" :title-path="draft ? undefined : titlePath" class="api-editor"
             :draft="draft" :draft-writable="directoryWritable" :targets="draftTargets"
             @save-draft="emit('save-draft')" @verify-draft="emit('verify-draft')" @cancel-draft="emit('cancel-draft')">
             <template #send>
@@ -966,9 +979,9 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             :environment-name="execution.project?.environments.find(env => env.id === execution.environmentId)?.name"
             @select="item => linkedCase = { caseId: item.id, scope: item.scope }" @load="loadLinkedCase" @close="linkedCasesOpen = false" />
           <DebugSettings v-if="debugSettingsOpen" :api="adapter.bridge" :protocol="request?.protocol" :agent="execution.location.kind === 'agent'" :open="debugSettingsOpen" v-model:overrides="debugSettings" @close="debugSettingsOpen = false" />
-          <section v-if="selectedEntry || draft" class="api-response" :class="{ expanded: responseOpen }" data-testid="online-debug-response">
-            <ResponseViewer :api="adapter.bridge"
-              :example-target="!draft && selectedEntry && online.editorApi && !readOnly ? { subject:debugPathKey, api:online.editorApi, components:execution.project?.components, disabled:debugPending || online.saving || execution.saveFeedback?.status === 'unknown' } : undefined" :stale="staleResult" :cancelling="debugJob?.cancelState === 'requested'" :cancelled="debugJob?.cancelState === 'confirmed' || localCancelled(debugError)"
+          <section v-if="selectedEntry || draft" v-show="!viewingContract" class="api-response" :class="{ expanded: responseOpen }" data-testid="online-debug-response">
+            <ResponseViewer ref="responseViewer" :api="adapter.bridge"
+              :example-target="onlineExampleTarget" :stale="staleResult" :cancelling="debugJob?.cancelState === 'requested'" :cancelled="debugJob?.cancelState === 'confirmed' || localCancelled(debugError)"
               :execution-location="debugSubmission?.locationName || (debugSubmission ? t(debugSubmission.location.kind === 'local' ? 'onlineExecution.local' : 'onlineExecution.agent') : undefined)"
               :expanded="responseOpen" :sending="debugPending" :result="debugOutput" :error="debugError && !localCancelled(debugError) ? issueText(debugError) : null">
               <template #actions>
@@ -1031,7 +1044,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
         </template>
       </section>
       <template v-if="execution.project && !blank">
-        <a-modal :open="!!assetsOpen" :footer="null" :width="920" :title="t('contract.projectAssets')"
+        <a-modal :open="!!assetsOpen" :mask-closable="false" :footer="null" :width="920" :title="t('contract.projectAssets')"
           @cancel="closeAssets">
           <ProjectAssetsPanel :key="contextKey" direct :asset-directory="assetDirectory" @locate-owner="emit('locate-owner', $event)" :assets="adapter.assets" :drafts="adapter.assetDrafts" :api="adapter.bridge" :read-only="readOnly" :credential-context-key="contextKey" />
         </a-modal>

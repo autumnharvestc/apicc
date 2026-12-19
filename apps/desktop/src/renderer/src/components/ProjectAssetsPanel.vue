@@ -639,7 +639,7 @@ function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(dr
           <div class="asset-fields">
             <p v-if="componentConflict" class="alert" role="alert">{{ t('projectTools.assetChanged') }}</p>
             <p v-if="componentValidation" class="alert" role="alert" data-testid="asset-component-validation">{{ componentValidation }}</p>
-            <p v-else-if="invalidComponentControls" class="alert" role="alert">{{ t('design.fixInvalidJson') }}</p>
+            <p v-else-if="invalidComponentControls" class="alert" role="alert">{{ t('design.fixInvalidContract') }}</p>
             <button v-if="persistedComponent && (componentConflict || !!componentValidation)" type="button" class="ghost-button" data-testid="asset-component-use-saved" @click="resetComponentDraft">{{ t('projectTools.useSavedAsset') }}</button>
             <template v-if="componentWorking">
               <div class="asset-metadata">

@@ -70,7 +70,9 @@ export interface LocalFolderTreeNodeDTO extends LocalBase<"folder", FolderLocato
   children: LocalTreeNodeDTO[];
 }
 
+export interface ResponseSummary { key:string; status:string; description:string; missing:boolean }
 export interface LocalApiTreeNodeDTO extends LocalBase<"api", ApiLocator> {
+  responseSummaries?: ResponseSummary[];
   protocol: "http" | "websocket" | "soap";
   method?: string;
 }
@@ -99,6 +101,7 @@ export type LocalTreeIdentity =
   | { source: "local"; kind: "workflow"; locator: WorkflowLocator };
 
 export interface OnlineTreeNodeDTO {
+  responseSummaries?: ResponseSummary[];
   source: "online";
   kind: OnlineTreeKind;
   id: string;

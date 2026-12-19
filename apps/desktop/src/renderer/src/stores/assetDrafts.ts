@@ -1,5 +1,5 @@
-import { hasAssetBodyEdits } from "../lib/requestBody.js";
-import { reactive, shallowReactive } from "vue";
+import { hasAssetBodyEdits, hasHiddenBodyEdits } from "../lib/requestBody.js";
+import { reactive, shallowReactive, toRaw } from "vue";
 import type { ApiRequest, ComponentAsset, ModelAsset } from "@apicc/core";
 
 export interface ModelDraft { baseline: string; value: ModelAsset }
@@ -11,6 +11,7 @@ export interface ProtocolDraftOwner {
   inactiveProtocols?: Partial<Record<ApiRequest["protocol"], { request: string; baseline: string }>>;
 }
 
+const protocolBodies = new WeakMap<object, Extract<ApiRequest,{protocol:"http"}>["body"]>();
 // Snapshot only the protocol being left. A generated protocol starts clean
 // and the last saved request takes precedence over a generated baseline.
 export function switchProtocolDraft(owner: ProtocolDraftOwner, current: ApiRequest, persisted: ApiRequest | undefined, template: ApiRequest): ApiRequest {
@@ -18,14 +19,23 @@ export function switchProtocolDraft(owner: ProtocolDraftOwner, current: ApiReque
   const request = JSON.stringify(current);
   drafts[current.protocol] = { request, baseline: persisted?.protocol === current.protocol
     ? JSON.stringify(persisted) : owner.protocolBaseline ?? request };
+  if(current.protocol==="http")protocolBodies.set(toRaw(drafts.http!),toRaw(current.body));
   const previous = drafts[template.protocol];
   delete drafts[template.protocol];
   owner.protocolBaseline = previous?.baseline ?? JSON.stringify(template);
-  return previous ? JSON.parse(previous.request) : template;
+  if(!previous)return template;
+  const next=JSON.parse(previous.request) as ApiRequest;
+  const body=protocolBodies.get(toRaw(previous));
+  if(next.protocol==="http" && body && JSON.stringify(next.body)===JSON.stringify(body))next.body=body;
+  return next;
 }
 
 export function hasInactiveProtocolEdits(owner: ProtocolDraftOwner) {
-  return Object.values(owner.inactiveProtocols ?? {}).some(draft => draft.request !== draft.baseline);
+  return Object.values(owner.inactiveProtocols ?? {}).some(draft => {
+    if(draft.request !== draft.baseline)return true;
+    const body=protocolBodies.get(toRaw(draft));
+    return body && hasHiddenBodyEdits(body);
+  });
 }
 
 export function hasOnlineEditorDrafts(owner: AssetControlDraftOwner & ProtocolDraftOwner & { api: unknown; snapshot: string }) {

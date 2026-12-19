@@ -63,8 +63,11 @@ const props = defineProps<{
   onlineWritable?: boolean;
   onlineExpanded?: string[];
   onlineSelectedKey?: string;
+  responseRows?:(node:TreeNodeDTO)=>import("../../../shared/tree-dto.js").ResponseSummary[]|undefined;
+  activeResponse?:string;
 }>();
 const emit = defineEmits<{
+  response:[node:TreeNodeDTO,id:string];
   select: [node: TreeNodeDTO | NodeCreatedDTO]; "import-interfaces": [targetKey: string];
   "new-interface": [parent: ApiParentLocator | null];
   "container-settings": [node: TreeNodeDTO];
@@ -81,6 +84,15 @@ const { t } = useI18n();
 const expanded = ref(new Set<string>(props.moduleMemory?.apiTree.expanded ?? []));
 const isReadOnly = computed(() => !!props.readonly || (props.treeRoot === undefined && props.workspace.readOnly));
 const selectedKeys = ref<string[]>([]);
+const expandedResponses = ref(new Set<string>());
+watch(()=>props.scopeKey,()=>expandedResponses.value.clear());
+function responsesFor(node:TreeNodeDTO) {
+  return node.kind==="api" ? props.responseRows?.(node) ?? node.responseSummaries ?? [] : [];
+}
+function responseToggle(node:TreeNodeDTO) {
+  const open=expandedResponses.value;
+  if(open.has(node.key))open.delete(node.key);else open.add(node.key);
+}
 const directory = ref<HTMLElement>();
 let returnFocus: HTMLElement | null = null;
 watch(() => props.tree.selected?.key ?? null, (key) => { selectedKeys.value = key ? [key] : []; }, { immediate: true });
@@ -702,6 +714,9 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
                 :title="t('workbench.toggleNode', { name: dto.label })" :aria-label="t('workbench.toggleNode', { name: dto.label })" @click.stop="toggle(dto)">
                 {{ effectiveExpandedKeys.includes(dto.key) ? "▾" : "▸" }}
               </button>
+              <button v-else-if="responsesFor(dto).length" type="button" class="toggle" data-testid="tree-response-toggle"
+                :aria-expanded="expandedResponses.has(dto.key)" :aria-label="t('requestWorkbench.responseContract')+' · '+dto.label"
+                @keydown.stop @click.stop="responseToggle(dto)">{{expandedResponses.has(dto.key)?'▾':'▸'}}</button>
               <span v-else class="toggle-spacer" aria-hidden="true"></span>
               <AppstoreOutlined v-if="dto.kind === 'collection'" class="kind-icon mod" />
               <FolderOutlined v-else-if="dto.kind === 'folder'" class="kind-icon" />
@@ -731,6 +746,13 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
                   <button type="button" class="icon-action danger" data-testid="node-delete" :aria-label="t('tree.deleteTooltip')" :title="t('tree.deleteTooltip')" @click.stop="runNodeAction(dto, 'delete')"><DeleteOutlined /></button>
                 </template>
               </span>
+            </div>
+            <div v-if="expandedResponses.has(dto.key) && responsesFor(dto).length" class="response-rows" @click.stop @keydown.stop>
+              <button type="button" v-for="row in responsesFor(dto)" :key="row.key" data-testid="tree-response"
+                :class="{active:row.key===activeResponse && (onlineProject ? onlineSelectedKey === dto.key : selectedKeys.includes(dto.key))}"
+                :title="row.description" @click.stop="emit('response',dto,row.key)">
+                <b>{{row.status||'—'}}</b><span>{{row.missing?t('workbenchPosition.unavailable'):row.description}}</span>
+              </button>
             </div>
           </template>
         </a-tree>
@@ -909,6 +931,11 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
   transition: background-color var(--dur-fast) var(--ease-std);
 }
 .node:hover, .node:focus-within { background: var(--hover); }
+.response-rows{margin:1px 0 4px 12px;border-inline-start:1px solid var(--divider);padding-inline-start:5px}
+.response-rows button{background:transparent;border:0;color:var(--text-muted);display:flex;gap:7px;align-items:center;text-align:start;border-radius:5px;padding:3px 6px;line-height:21px;width:100%;cursor:pointer;font:inherit}
+.response-rows button.active,.response-rows button:hover{background:var(--workbench-directory-selected);color:var(--accent)}
+.response-rows span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.response-rows b{font:600 11px var(--font-mono)}
 .node.selected { background: var(--workbench-directory-selected); }
 .node.selected::before {
   content: "";

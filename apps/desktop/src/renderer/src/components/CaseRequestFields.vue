@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { bodyKinds, editBodyKind, changePartKind } from "../lib/requestBody.js";
+import { hasAlternateBody, bodyKinds, editBodyKind, changePartKind } from "../lib/requestBody.js";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ApiRequest, ParameterBinding } from "@apicc/core";
@@ -18,6 +18,7 @@ const list=computed(()=>location.value ? props.request[fields[location.value]]:[
 const key=(name:typeof tabs[number])=> name==="auth"||name==="body"?name:fields[name];
 function changed(name:typeof tabs[number]){
   if(name==="auth" && props.request.disableInheritedAuth!==props.original?.disableInheritedAuth) return true;
+  if(name==="body" && hasAlternateBody(props.request))return true;
   const k=key(name);
   return !sameDiskValue(Reflect.get(props.request,k),props.original && Reflect.get(props.original,k));
 }
@@ -110,10 +111,12 @@ function toggleFile(i:number){
       <template v-else-if="body.kind==='graphql'">
         <input v-model="body.operationName" placeholder="operationName" aria-label="operationName"/>
         <textarea v-model="body.query" rows="5" placeholder="GraphQL" aria-label="GraphQL" data-testid="case-graphql-query"/>
-        <textarea v-model="body.variables" rows="3" placeholder="variables (JSON)" aria-label="variables"/>
+        <label>{{t('design.graphqlOperationName')}}<input v-model="body.operationName" data-testid="case-graphql-operation"></label>
+        <label>{{t('design.graphqlVariables')}}<textarea v-model="body.variables" rows="3" placeholder="variables (JSON)" aria-label="variables"/></label>
       </template>
       <div v-else-if="body.kind==='binary'" class="row">
-        <input v-model="body.file.path" data-testid="case-file-path" :placeholder="t(online?'quality.boundFile':'quality.caseMaterial')" :aria-label="t(online?'quality.boundFile':'quality.caseMaterial')" />
+        <span v-if="body.file.sampleBytes!==undefined">{{locale==='zh-CN'?'受控样例':'Controlled sample'}} · {{body.file.sampleBytes}} B</span>
+        <input :value="body.file.path" @input="body.file={path:($event.target as HTMLInputElement).value}" data-testid="case-file-path" :placeholder="t(online?'quality.boundFile':'quality.caseMaterial')" :aria-label="t(online?'quality.boundFile':'quality.caseMaterial')" />
         <input v-model="body.contentType" placeholder="Content-Type" aria-label="Content-Type" />
       </div>
       <template v-else-if="body.kind==='urlencoded'||body.kind==='multipart'">
@@ -124,7 +127,8 @@ function toggleFile(i:number){
             <option value="text">{{t("quality.partText")}}</option><option value="file">{{t("quality.partFile")}}</option>
           </select>
           <template v-if="'file' in item">
-            <input v-model="item.file.path" data-testid="case-file-path" :placeholder="t(online?'quality.boundFile':'quality.caseMaterial')" :aria-label="t(online?'quality.boundFile':'quality.caseMaterial')" />
+            <span v-if="item.file.sampleBytes!==undefined">{{locale==='zh-CN'?'受控样例':'Controlled sample'}} · {{item.file.sampleBytes}} B</span>
+            <input :value="item.file.path" @input="item.file={path:($event.target as HTMLInputElement).value}" data-testid="case-file-path" :placeholder="t(online?'quality.boundFile':'quality.caseMaterial')" :aria-label="t(online?'quality.boundFile':'quality.caseMaterial')" />
             <input v-model="item.filename" :placeholder="t('quality.fileName')" :aria-label="t('quality.fileName')" />
             <input v-model="item.contentType" placeholder="Content-Type" aria-label="Content-Type" />
           </template>

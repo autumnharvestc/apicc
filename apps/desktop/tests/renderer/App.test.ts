@@ -470,6 +470,8 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       if (request.protocol !== "http") throw new Error("Expected HTTP fixture");
       request.body = { kind: "json", content: '{"edited":true}', schema: { kind: "array", items: { kind: "modelRef", modelId: model.id } } };
       await wrapper.get('[data-testid="tab-body"]').trigger("click");
+      await wrapper.get('[data-testid="body-structure"]').trigger("click");
+      expect(wrapper.get('[data-testid="schema-view-model"]').isVisible()).toBe(true);
       await flushPromises();
       const scroll = wrapper.get<HTMLElement>('[data-testid="request-editor-scroll"]');
       scroll.element.scrollTop = 61;
@@ -498,6 +500,8 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       free.request.body = { kind: "json", content: "{}", schema: { kind: "modelRef", modelId: model.id } };
       await vi.waitFor(() => expect(wrapper.find('[data-testid="tab-body"]').exists()).toBe(true));
       await wrapper.get('[data-testid="tab-body"]').trigger("click");
+      await wrapper.get('[data-testid="body-structure"]').trigger("click");
+      expect(wrapper.get('[data-testid="schema-view-model"]').isVisible()).toBe(true);
       await wrapper.get('[data-testid="schema-view-model"]').trigger("click");
       await vi.waitFor(() => expect(expectBody(`asset-model-select-${model.id}`).attributes("aria-pressed")).toBe("true"));
     } finally {
@@ -1299,6 +1303,51 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(tabs.selectedPage.kind).toBe("home");
       expect(dirty()).toBe(false);
     } finally { finish?.(); ask.mockRestore(); fixture.dispose(); }
+  });
+  it('returns to the same online response contract without sending, losing edits or duplicating the tab', async()=>{
+    const fixture=await mountOnlineRequestApp();
+    const {wrapper,online,firstPath}=fixture;
+    const click=async (id:string)=>{await wrapper.get('[data-testid="'+id+'"]').trigger('click');await flushPromises()};
+    try {
+      await click("online-response-tab");
+      await click("response-add");await click("response-add");
+      const responses=online.editorApi!.contract.responses;
+      expect(responses).toHaveLength(2);
+      const selected=()=> (wrapper.get('[data-testid="response-select"]').element as HTMLSelectElement).value;
+      expect(selected()).toBe(responses[1]!.id);
+      await click("tree-response-toggle");
+      const rows=wrapper.findAll('[data-testid="tree-response"]');
+      expect(rows).toHaveLength(2);
+      await rows[0]!.trigger("click");await flushPromises();
+      expect(selected()).toBe(responses[0]!.id);
+      await click("tree-api");
+      expect(wrapper.find('[data-testid="response-select"]').exists()).toBe(false);
+      await click("nav-back");
+      await vi.waitFor(()=>expect(selected()).toBe(responses[0]!.id));
+      await click("nav-forward");
+      await vi.waitFor(()=>expect(wrapper.find('[data-testid="response-select"]').exists()).toBe(false));
+      expect(online.editorPath).toBe(firstPath);
+      expect(online.editorApi!.contract.responses).toEqual(responses);
+      expect(online.editorDirty).toBe(true);
+      expect(wrapper.findAll('[data-testid="online-request-tabs"] [role="tab"]')).toHaveLength(1);
+      const openSecond = async () => {
+        await wrapper.get('[data-testid="tree-api"][data-node-id="'+fixture.secondPath+'"]').trigger("click");
+        await vi.waitFor(()=>expect(online.editorPath).toBe(fixture.secondPath));
+        await flushPromises();
+      };
+      await openSecond();
+      await click("tree-response");
+      await vi.waitFor(()=>expect(selected()).toBe(responses[0]!.id));
+      await click("nav-back");
+      await vi.waitFor(()=>expect(online.editorPath).toBe(fixture.secondPath));
+      await click("nav-forward");
+      await vi.waitFor(()=>expect(selected()).toBe(responses[0]!.id));
+      await openSecond();
+      responses.shift();
+      await click("nav-back");
+      expect(online.editorPath).toBe(fixture.secondPath);
+      expect(wrapper.find('[data-testid="response-select"]').exists()).toBe(false);
+    }finally{fixture.dispose()}
   });
   it('online request activation selects the first API once, preserves the closed-tab empty state and wires the directory picker', async () => {
     const fixture = await mountOnlineRequestApp();

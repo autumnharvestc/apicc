@@ -205,6 +205,34 @@ describe("共享资产可读编辑", () => {
     expect(f.wrapper.get('[data-testid="component-parameter-name"]').element).toBeDefined();
   });
 
+  it("删除响应组件最后一个非法示例后独立保存，保留头、结构、其他媒体和引用来源", async () => {
+    const f = fixture(), body = new DOMWrapper(document.body);
+    const response = f.assets.components.find(c => c.kind === "response")!;
+    const example = f.assets.components.find(c => c.kind === "example")!;
+    const before = structuredClone(example);
+    const reference = { kind: "componentRef" as const, id: crypto.randomUUID(), componentId: example.id, expectedKind: "example" as const };
+    response.definition.headers = { "X-Token-Policy": "ok" };
+    response.definition.content["application/json"]!.schema = {kind:"scalar", type:"string"};
+    response.definition.content["text/plain"] = {examples:[reference]};
+    const original = structuredClone(response);
+    await f.select("response");
+    await f.wrapper.get('[data-testid="response-pane-examples"]').trigger("click");
+    await f.wrapper.get('[data-testid="response-example-add-0-application-json"]').trigger("click");
+    await f.wrapper.get('[data-testid="response-example-0-0"]').setValue("{oops");
+    expect(f.wrapper.get('[data-testid="response-example-error"]').text()).toBeTruthy();
+    await f.wrapper.get('[data-testid="response-example-remove"]').trigger("click");
+    await body.get('[data-testid="dialog-cancel"]').trigger("click");
+    expect((f.wrapper.get('[data-testid="response-example-0-0"]').element as HTMLTextAreaElement).value).toBe("{oops");
+    await f.wrapper.get('[data-testid="response-example-remove"]').trigger("click");
+    await body.get('[data-testid="dialog-confirm"]').trigger("click");
+    await f.wrapper.get('[data-testid="response-description-0"]').setValue("修改后的说明");
+    await f.wrapper.get('[data-testid="asset-component-save"]').trigger("click"); await flushPromises();
+    expect(f.assets.saveComponent).toHaveBeenCalledOnce();
+    expect(f.assets.saveComponent.mock.calls[0]![1]).toEqual({...original,definition:{...original.definition,description:"修改后的说明"}});
+    expect(f.assets.components.find(c => c.id === example.id)).toEqual(before);
+    expect(f.drafts.controlDrafts).toEqual({});
+    expect(f.assets.deleteAsset).not.toHaveBeenCalled();
+  });
   it.each(["parameter", "auth", "response", "example"] as const)("%s 表单真实修改definition并经既有saveComponent保存", async kind => {
     const f = fixture(); await f.select(kind);
     await f.wrapper.get('[data-testid="asset-component-name"]').setValue("修改后的组件");
@@ -225,6 +253,7 @@ describe("共享资产可读编辑", () => {
       expect(f.wrapper.get('[data-testid="component-definition-editor"]').find('[data-testid="response-add"]').exists()).toBe(false);
       await f.wrapper.get('[data-testid="response-status-0"]').setValue("503");
       await f.wrapper.get('[data-testid="response-description-0"]').setValue("维护中");
+      await f.wrapper.get('[data-testid="response-pane-examples"]').trigger("click");
       await f.wrapper.get('[data-testid="response-example-add-0-application-json"]').trigger("click");
       await f.wrapper.get('[data-testid="response-example-0-0"]').setValue('{"message":"retry"}');
     }

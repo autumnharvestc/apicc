@@ -1,424 +1,352 @@
 <script setup lang="ts">
-import { ref, toRaw, watch } from "vue";
+import { computed, reactive, shallowRef, toRaw, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ComponentAsset, ExampleBinding, JsonValue, ModelAsset, ResponseBinding, ResponseContent, ResponseDefinition } from "@apicc/core";
+import type { ComponentAsset, ModelAsset, ResponseBinding, ResponseDefinition } from "@apicc/core";
 import type { SchemaNode } from "@apicc/core/schema";
+import { clearAssetControlDrafts, moveAssetControlDrafts, setAssetControlDraft } from "../stores/assetDrafts.js";
 import SchemaEditor from "./SchemaEditor.vue";
+import ConfirmDialog from "./ConfirmDialog.vue";
+import ResponseExamples from "./ResponseExamples.vue";
+import { availableStatus, mediaIdentity, ownerSegment, responseDefinition, responseSummary, responseView, validMediaType, type ActualResponse } from "./responseContract.js";
+import { within, type Drafts } from "./schemaTree.js";
 
 const props = defineProps<{
   responses: ResponseBinding[];
   assets: { components: ComponentAsset[]; models: ModelAsset[] };
   readOnly?: boolean;
-  /** Component definitions edit exactly one inline response. */
   singleDefinition?: boolean;
   contextKey?: string;
+  selectedResponseId?: string;
+  actualResponse?: ActualResponse;
   viewModel?: (modelId: string, trigger: HTMLElement) => void;
-  /** Optional identity-scoped JSON value drafts used by the formal Design view. */
   draftScope?: string;
-  drafts?: Record<string, { value: string; error: string }>;
+  drafts?: Drafts;
 }>();
 const emit = defineEmits<{
+  "select-response": [id: string];
   "update:controlDraft": [path: string, value: string, error: string | null];
   "clear:control-drafts": [prefix: string];
   "move:control-drafts": [fromPrefix: string, toPrefix: string];
 }>();
-const { t } = useI18n();
-const newMediaType = ref("application/json");
-const headerError = ref("");
-const headerNameDrafts = ref(new Map<string, string>());
-const exampleDrafts = ref(new Map<string, string>());
-const exampleErrors = ref(new Map<string, string>());
-function forwardControlDraft(path: string, value: string, error: string | null) {
-  emit("update:controlDraft", path, value, error);
+const { t, locale } = useI18n();
+const zh = computed(() => locale.value.startsWith("zh"));
+const local = reactive({ controlDrafts: {} as Drafts });
+const controls = computed(() => props.draftScope && props.drafts ? props.drafts : local.controlDrafts);
+function stage(path: string, value: string, error: string | null) {
+  if (props.readOnly) return;
+  if (controls.value === local.controlDrafts) setAssetControlDraft(local, path, value, error);
+  if (props.draftScope) emit("update:controlDraft", path, value, error);
+}
+function clear(prefix: string) {
+  if (controls.value === local.controlDrafts) clearAssetControlDrafts(local, prefix);
+  if (props.draftScope) emit("clear:control-drafts", prefix);
+}
+function move(from: string, to: string) {
+  if (controls.value === local.controlDrafts) moveAssetControlDrafts(local, from, to);
+  if (props.draftScope) emit("move:control-drafts", from, to);
+}
+const prefix = (id: string) => (props.draftScope || "$") + ".response." + id;
+const hasErrors = (path: string) => Object.entries(controls.value).some(([key,d]) => within(key,path) && d.error);
+const choices = computed(() => props.responses.map(binding => responseSummary(binding, props.assets.components)));
+const components = computed(() => props.assets.components.filter(c => c.kind === "response"));
+const nextStatus = computed(() => availableStatus(choices.value.map(c => c.status)));
+const view = computed(() => responseView(props.responses, props.contextKey, props.draftScope));
+const selected = computed(() => view.value.selected);
+const index = computed(() => selected.value ? props.responses.findIndex(r => r.id === selected.value) : 0);
+const response = computed(() => props.responses[index.value]);
+const definition = computed(() => response.value && responseDefinition(response.value, props.assets.components));
+const locked = computed(() => !!props.readOnly || response.value?.kind !== "inline");
+const scope = computed(() => prefix(response.value?.id ?? ""));
+const mediaKeys = computed(() => Object.keys(definition.value?.content ?? {}));
+const pane = computed(() => view.value.panes.get(scope.value) ?? "body");
+const media = computed(() => {
+  const key = view.value.selectedMedia.get(scope.value);
+  return key && mediaKeys.value.includes(key) ? key : mediaKeys.value[0] ?? "";
+});
+const mediaScope = computed(() => scope.value + "." + ownerSegment(media.value));
+const content = computed(() => definition.value?.content[media.value]);
+const headerScope = computed(() => scope.value + ".header");
+const headerKey = (name: string) => headerScope.value + "." + ownerSegment(name);
+const conflicting = computed(() => choices.value.find(c => c.status && c.status === definition.value?.status && c.key !== response.value?.id));
+const statusError = computed(() => definition.value && !/^(?:[1-5](?:\d{2}|XX)|default)$/.test(definition.value.status));
+
+watch(view, () => { local.controlDrafts = {}; });
+watch([view, () => props.selectedResponseId], ([state,id]) => {
+  if (id) state.selected = id;
+}, { immediate: true });
+watch(() => props.responses.map(r => [r.id, r] as const), (next, old) => {
+  for (const [id, binding] of old) {
+    if (!next.some(([,r]) => r === binding)) clearAssetControlDrafts(local, prefix(id));
+  }
+});
+function select(id: string) {
+  if (id && !props.responses.some(item => item.id === id)) return;
+  view.value.selected = id;
+  emit("select-response", id);
+}
+function label(choice: ReturnType<typeof responseSummary>) {
+  return [choice.status, choice.missing ? t("contract.missingComponent") : choice.description].filter(Boolean).join(" · ");
+}
+function updateStatus(value: string) {
+  if (!props.readOnly && response.value?.kind === "inline") {
+    response.value.status = value;
+    checkDuplicates();
+  }
+}
+function checkDuplicates() {
+  if (props.singleDefinition) return;
+  const seen = new Set<string>();
+  for (const item of choices.value) {
+    const path = prefix(item.key) + ".status";
+    if (item.status && seen.has(item.status)) stage(path, item.status, zh.value ? "响应状态重复" : "Duplicate status");
+    else if (controls.value[path]) clear(path);
+    seen.add(item.status);
+  }
 }
 
-function clearControlDrafts(prefix: string) {
-  if (props.draftScope && prefix) emit("clear:control-drafts", prefix);
+const confirm = shallowRef<{ label: string; text: string; run: () => void; valid: () => boolean }>();
+function ask(label: string, text: string, run: () => void) {
+  const owner = response.value, context = props.contextKey;
+  const version = () => JSON.stringify([props.readOnly, scope.value, media.value, pane.value, response.value, controls.value, components.value]);
+  const before = version();
+  confirm.value = { label, text, run, valid: () => context === props.contextKey && response.value === owner && version() === before };
 }
-
-function forwardMoveControlDrafts(fromPrefix: string, toPrefix: string) {
-  emit("move:control-drafts", fromPrefix, toPrefix);
-}
-
-// Track binding/session boundaries, without observing header edits that must retain focus.
-watch(() => [props.contextKey, props.readOnly, props.responses.map((response) => [
-  response, response.kind, response.kind === "componentRef" ? response.componentId : null,
-])], () => {
-  headerNameDrafts.value.clear();
-  exampleDrafts.value.clear();
-  exampleErrors.value.clear();
-  headerError.value = "";
-}, { flush: "sync" });
-
-function responseDraftPrefix(response: ResponseBinding): string {
-  return `${props.draftScope}.response.${response.id}`;
-}
-
-function ownerSegment(value: string): string {
-  return encodeURIComponent(value).replace(/\./g, "%2E");
-}
-
-function emptyResponse(): ResponseBinding {
-  return {
-    kind: "inline", id: crypto.randomUUID(), status: "200", description: "",
-    headers: {}, content: { "application/json": { examples: [] } },
-  };
+watchEffect(() => { if (confirm.value && !confirm.value.valid()) confirm.value = undefined; });
+function confirmed() {
+  const action = confirm.value;
+  confirm.value = undefined;
+  if (!props.readOnly && action?.valid()) action.run();
 }
 
 function addResponse() {
-  if (props.readOnly) return;
-  props.responses.push(emptyResponse());
+  if (props.readOnly || props.singleDefinition || !nextStatus.value) return;
+  const id = crypto.randomUUID();
+  props.responses.push({ kind: "inline", id, status: nextStatus.value, description: "", headers: {}, content: { "application/json": { examples: [] } } });
+  select(id);
 }
-
-function removeResponse(index: number) {
-  if (props.readOnly) return;
-  const response = props.responses[index];
-  if (response) clearControlDrafts(responseDraftPrefix(response));
-  props.responses.splice(index, 1);
+function removeResponse() {
+  if (props.readOnly || props.singleDefinition || !response.value) return;
+  const current = response.value;
+  const action = current.kind === "componentRef" ? (zh.value ? "移除响应引用" : "Remove response reference") : (zh.value ? "删除响应" : "Delete response");
+  const impact = current.kind === "componentRef" ? (zh.value ? "保留项目公共响应。" : "The shared response will be kept.")
+    : (zh.value ? "一并移除响应头、所有媒体及其示例和结构。" : "Includes headers, all media, examples and schemas.");
+  ask(action, label(choices.value[index.value]!) + " · " + impact, () => {
+    const i = index.value;
+    clear(scope.value);
+    for (const key of view.value.selectedExamples.keys()) if (within(key, scope.value)) view.value.selectedExamples.delete(key);
+    for (const map of [view.value.panes, view.value.selectedMedia, view.value.newMedia, view.value.mediaErrors]) map.delete(scope.value);
+    props.responses.splice(i, 1);
+    checkDuplicates();
+    select((props.responses[i] ?? props.responses[i-1])?.id ?? "");
+  });
 }
-
-function responseComponents(): Extract<ComponentAsset, { kind: "response" }>[] {
-  return props.assets.components.filter((asset): asset is Extract<ComponentAsset, { kind: "response" }> => asset.kind === "response");
+function useComponent(input: HTMLSelectElement) {
+  const current = response.value;
+  if (!current || props.readOnly || props.singleDefinition) return;
+  const id = input.value;
+  input.value = current.kind === "componentRef" ? current.componentId : "";
+  if (id === input.value) return;
+  if (!id) { detach(); return; }
+  const asset = components.value.find(c => c.id === id);
+  if (!asset) return;
+  const replace = () => {
+    clear(scope.value);
+    props.responses.splice(index.value, 1, {kind:"componentRef", id:current.id, expectedKind:"response", componentId:id});
+    checkDuplicates();
+  };
+  const pristine = current.kind === "inline" && current.status === "200" && !current.description && !Object.keys(current.headers).length
+    && mediaKeys.value.length === 1 && media.value === "application/json" && !content.value?.schema && !content.value?.examples.length
+    && !Object.keys(controls.value).some(key => within(key,scope.value));
+  if (pristine) replace();
+  else ask(zh.value ? "替换响应" : "Replace response", zh.value
+    ? "将当前响应及其编辑草稿替换为公共引用「" + asset.name + "」，原公共资产不受影响。"
+    : "Replace this response and its drafts with a reference to “" + asset.name + "”. Shared assets will be kept.", replace);
 }
-
-function exampleComponents(): Extract<ComponentAsset, { kind: "example" }>[] {
-  return props.assets.components.filter((asset): asset is Extract<ComponentAsset, { kind: "example" }> => asset.kind === "example");
+function detach() {
+  if (props.readOnly || props.singleDefinition || response.value?.kind !== "componentRef" || !definition.value) return;
+  const { status, description, headers, content } = definition.value;
+  const copy: ResponseDefinition = {status, description, headers: structuredClone(toRaw(headers)), content: structuredClone(toRaw(content))};
+  props.responses.splice(index.value, 1, { ...copy, kind: "inline", id: response.value.id });
+  checkDuplicates();
 }
-
-function useResponseComponent(index: number, componentId: string) {
-  if (props.readOnly) return;
-  const current = props.responses[index];
-  if (!current || !componentId) return;
-  const priorId = current.id;
-  if (!responseComponents().some((item) => item.id === componentId)) return;
-  clearControlDrafts(responseDraftPrefix(current));
-  props.responses.splice(index, 1, { kind: "componentRef", id: priorId, componentId, expectedKind: "response" });
-}
-
-function editAsInline(index: number) {
-  if (props.readOnly) return;
-  const current = props.responses[index];
-  if (!current || current.kind !== "componentRef") return;
-  clearControlDrafts(responseDraftPrefix(current));
-  props.responses.splice(index, 1, { ...emptyResponse(), id: current.id });
-}
-
-function definition(response: ResponseBinding): ResponseDefinition | undefined {
-  if (response.kind === "inline") return response;
-  return responseComponents().find((item) => item.id === response.componentId)?.definition;
-}
-
-function addHeader(response: ResponseBinding) {
-  if (props.readOnly || response.kind !== "inline") return;
-  const current = response;
-  let index = Object.keys(current.headers).length + 1;
-  while (`X-Header-${index}` in current.headers) index += 1;
-  current.headers[`X-Header-${index}`] = "";
-}
-
-function headerRowId(response: ResponseBinding, name: string): string {
-  return `${response.id}:${name}`;
-}
-
-function headerDraftPath(response: ResponseBinding, name: string): string {
-  return `${responseDraftPrefix(response)}.header.${ownerSegment(name)}`;
-}
-
-function displayedHeaderName(response: ResponseBinding, name: string): string {
-  if (props.readOnly || response.kind !== "inline") return name;
-  return props.drafts?.[headerDraftPath(response, name)]?.value
-    ?? headerNameDrafts.value.get(headerRowId(response, name)) ?? name;
-}
-
-function headerDraftError(response: ResponseBinding, name: string): string | undefined {
-  return props.drafts?.[headerDraftPath(response, name)]?.error || undefined;
-}
-
-function localHeaderDraftError(response: ResponseBinding, name: string): string | undefined {
-  if (response.kind !== "inline") return undefined;
-  const rawName = headerNameDrafts.value.get(headerRowId(response, name));
-  return rawName === undefined ? undefined : headerNameError(response, name, rawName) ?? undefined;
-}
-
-function headerNameError(response: Extract<ResponseBinding, { kind: "inline" }>, previousName: string, rawName: string): string | null {
-  const nextName = rawName.trim();
-  if (!nextName) return t("design.headerNameInvalid");
-  const duplicate = Object.keys(response.headers).some((name) =>
-    name !== previousName && name.toLowerCase() === nextName.toLowerCase());
-  return duplicate ? t("design.headerNameInvalid") : null;
-}
-
-function updateHeaderNameDraft(response: ResponseBinding, previousName: string, rawName: string) {
-  if (props.readOnly || response.kind !== "inline") return;
-  headerNameDrafts.value.set(headerRowId(response, previousName), rawName);
-  const error = headerNameError(response, previousName, rawName);
-  headerError.value = error ?? "";
-  if (props.draftScope) emit("update:controlDraft", headerDraftPath(response, previousName), rawName, error);
-}
-
-function commitHeaderName(response: ResponseBinding, previousName: string) {
-  if (props.readOnly || response.kind !== "inline") return;
-  const rowId = headerRowId(response, previousName);
-  const rawName = headerNameDrafts.value.get(rowId);
-  if (rawName === undefined) return;
-  const validationError = headerNameError(response, previousName, rawName);
-  if (validationError) {
-    headerError.value = validationError;
+function addMedia() {
+  if (locked.value || !definition.value) return;
+  const value = (view.value.newMedia.get(scope.value) ?? "").trim();
+  if (!validMediaType(value)) {
+    view.value.mediaErrors.set(scope.value, zh.value ? "请填写有效的媒体类型，如 application/json。" : "Enter a media type such as application/json.");
     return;
   }
-  const nextName = rawName.trim();
-  headerError.value = "";
-  if (nextName !== previousName) {
-    response.headers = Object.fromEntries(Object.entries(response.headers).map(([name, value]) =>
-      name === previousName ? [nextName, value] : [name, value]));
+  if (mediaKeys.value.some(key => mediaIdentity(key) === mediaIdentity(value))) {
+    view.value.mediaErrors.set(scope.value, zh.value ? "该媒体已存在，请在列表中选择。" : "Media already exists. Select it in the list.");
+    return;
   }
-  headerNameDrafts.value.delete(rowId);
-  if (props.draftScope) emit("update:controlDraft", headerDraftPath(response, previousName), "", null);
+  definition.value.content[value] = {examples: []};
+  view.value.selectedMedia.set(scope.value, value);
+  view.value.newMedia.delete(scope.value);
+  view.value.mediaErrors.delete(scope.value);
 }
-
-function removeHeader(response: ResponseBinding, name: string) {
-  if (props.readOnly || response.kind !== "inline") return;
-  const rowId = headerRowId(response, name);
-  delete response.headers[name];
-  headerNameDrafts.value.delete(rowId);
-  clearControlDrafts(headerDraftPath(response, name));
+function removeMedia() {
+  if (locked.value || !media.value) return;
+  const key = media.value;
+  ask(zh.value ? "删除媒体" : "Delete media", key + (zh.value ? " · 将删除该媒体的结构及示例，保留响应头及其他媒体。" : " · Removes its schema and examples. Other media and headers will be kept."), () => {
+    const i = mediaKeys.value.indexOf(key);
+    view.value.selectedExamples.delete(mediaScope.value);
+    clear(mediaScope.value);
+    delete definition.value!.content[key];
+    view.value.selectedMedia.set(scope.value, mediaKeys.value[i] ?? mediaKeys.value[i-1] ?? "");
+    view.value.mediaErrors.delete(scope.value);
+  });
 }
-
-function addMedia(response: ResponseBinding) {
-  if (props.readOnly || response.kind !== "inline") return;
-  const current = response;
-  const media = newMediaType.value.trim();
-  if (current && media && !(media in current.content)) current.content[media] = { examples: [] };
-}
-
-function removeMedia(response: ResponseBinding, media: string) {
-  if (props.readOnly || response.kind !== "inline") return;
-  const current = response;
-  if (current) {
-    clearControlDrafts(`${responseDraftPrefix(response)}.${ownerSegment(media)}`);
-    delete current.content[media];
-  }
-}
-
-function setSchema(response: ResponseBinding, content: ResponseContent, media: string, value: SchemaNode | undefined) {
-  if (props.readOnly || response.kind !== "inline") return;
+function setSchema(value: SchemaNode | undefined) {
+  if (locked.value || !content.value) return;
   if (value === undefined) {
-    clearControlDrafts(`${responseDraftPrefix(response)}.${ownerSegment(media)}.schema`);
-    delete content.schema;
+    clear(mediaScope.value + ".schema");
+    delete content.value.schema;
+  } else content.value.schema = value;
+}
+// Keep focus when the preceding name input commits during a Tab or pointer transition.
+const headerRowKeys = new Map<string, symbol>();
+function headerRowKey(name:string) {
+  const key=headerKey(name);
+  if(!headerRowKeys.has(key))headerRowKeys.set(key,Symbol());
+  return headerRowKeys.get(key)!;
+}
+function addHeader() {
+  if (locked.value || !definition.value) return;
+  const headers = definition.value.headers;
+  const names = new Set(Object.keys(headers).map(n => n.toLowerCase()));
+  let i = names.size + 1;
+  while (names.has("x-header-" + i)) i++;
+  headers["X-Header-" + i] = "";
+}
+function updateHeader(name: string, raw: string, commit = false) {
+  const owner = response.value;
+  if (props.readOnly || owner?.kind !== "inline") return;
+  const next = raw.trim(), path = headerKey(name);
+  const duplicate = Object.keys(owner.headers).some(n => n !== name && n.toLowerCase() === next.toLowerCase());
+  if (!next || duplicate) { stage(path, raw, t("design.headerNameInvalid")); return; }
+  if (!commit) { stage(path, raw, null); return; }
+  if (next !== name) {
+    headerRowKeys.set(headerKey(next),headerRowKey(name));
+    headerRowKeys.delete(path);
+    owner.headers = Object.fromEntries(Object.entries(owner.headers).map(([key, v]) => [key === name ? next : key, v]));
   }
-  else content.schema = value;
+  stage(path, "", null);
 }
-
-function addExample(response: ResponseBinding, content: ResponseContent) {
-  if (props.readOnly || response.kind !== "inline") return;
-  content.examples.push({ kind: "inline", id: crypto.randomUUID(), name: "", value: {} });
-}
-
-function useExampleComponent(response: ResponseBinding, content: ResponseContent, media: string, index: number, componentId: string) {
-  if (props.readOnly || response.kind !== "inline") return;
-  const previous = content.examples[index];
-  if (!previous) return;
-  const path = exampleDraftPath(response, previous, media);
-  if (!componentId) {
-    if (previous.kind !== "componentRef") return;
-    const component = exampleComponents().find((item) => item.id === previous.componentId);
-    const inlineExample: ExampleBinding = {
-      kind: "inline", id: previous.id, name: component?.name ?? "",
-      value: component ? structuredClone(toRaw(component.definition.value)) : {},
-    };
-    clearControlDrafts(path);
-    content.examples.splice(index, 1, inlineExample);
-    return;
-  }
-  const component = exampleComponents().find((item) => item.id === componentId);
-  if (!component || (previous.kind === "componentRef" && previous.componentId === componentId)) return;
-  clearControlDrafts(path);
-  content.examples.splice(index, 1, { kind: "componentRef", id: previous.id, componentId, expectedKind: "example" });
-}
-
-function setExampleName(response: ResponseBinding, binding: ExampleBinding, name: string) {
-  if (props.readOnly || response.kind !== "inline" || binding.kind !== "inline") return;
-  binding.name = name;
-}
-
-function setExampleValue(response: ResponseBinding, binding: ExampleBinding, media: string, raw: string) {
-  if (props.readOnly || response.kind !== "inline" || binding.kind !== "inline") return;
-  try {
-    binding.value = JSON.parse(raw) as JsonValue;
-    exampleDrafts.value.delete(binding.id);
-    exampleErrors.value.delete(binding.id);
-    if (props.draftScope) emit("update:controlDraft", exampleDraftPath(response, binding, media), "", null);
-  } catch {
-    const error = t("design.invalidJson");
-    exampleErrors.value.set(binding.id, error);
-    if (props.draftScope) emit("update:controlDraft", exampleDraftPath(response, binding, media), raw, error);
-  }
-}
-
-function exampleDraftPath(response: ResponseBinding, binding: ExampleBinding, media: string): string {
-  return `${responseDraftPrefix(response)}.${ownerSegment(media)}.example.${binding.id}`;
-}
-
-function updateExampleDraft(response: ResponseBinding, binding: ExampleBinding, media: string, raw: string) {
-  if (props.readOnly || binding.kind !== "inline") return;
-  exampleDrafts.value.set(binding.id, raw);
-  if (props.draftScope) {
-    let error: string | null = null;
-    try { JSON.parse(raw); } catch { error = t("design.invalidJson"); }
-    emit("update:controlDraft", exampleDraftPath(response, binding, media), raw, error);
-  }
-}
-
-function exampleError(response: ResponseBinding, binding: ExampleBinding, media: string): string | undefined {
-  const external = props.draftScope ? props.drafts?.[exampleDraftPath(response, binding, media)] : undefined;
-  return external ? external.error || undefined : exampleErrors.value.get(binding.id);
-}
-
-function displayExample(response: ResponseBinding, binding: ExampleBinding, media: string): string {
-  if (binding.kind === "inline") {
-    const external = props.draftScope ? props.drafts?.[exampleDraftPath(response, binding, media)] : undefined;
-    return external?.value ?? exampleDrafts.value.get(binding.id) ?? JSON.stringify(binding.value, null, 2);
-  }
-  return JSON.stringify(exampleComponents().find((item) => item.id === binding.componentId)?.definition.value ?? {}, null, 2);
-}
-
-function responseLabel(response: ResponseBinding, index: number): string {
-  const current = definition(response);
-  return current ? `${current.status} · ${current.description}` : t("contract.missingComponent");
-}
-
-function exampleRefName(binding: ExampleBinding): string {
-  return binding.kind === "componentRef"
-    ? exampleComponents().find((item) => item.id === binding.componentId)?.name ?? t("contract.missingComponent")
-    : binding.name;
-}
-
-function exampleAddTestId(index: number, media: string): string {
-  const safeMedia = media.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return `response-example-add-${index}-${safeMedia}`;
+function removeHeader(name: string) {
+  if (locked.value || !definition.value) return;
+  headerRowKeys.delete(headerKey(name));
+  clear(headerKey(name));
+  delete definition.value.headers[name];
 }
 </script>
 
 <template>
-  <section class="responses" :class="{ single: singleDefinition }" data-testid="response-editor">
-    <header v-if="!singleDefinition" class="responses-head">
-      <h3>{{ t('contract.responses') }}</h3>
-      <span class="count">{{ responses.length }}</span>
-      <button type="button" class="add-row" data-testid="response-add" :disabled="readOnly" @click="addResponse">{{ t('contract.responseAdd') }}</button>
+  <section class="responses" data-testid="response-editor">
+    <header v-if="!singleDefinition" class="bar">
+      <strong>{{ t("contract.responses") }} ({{ responses.length }})</strong>
+      <select v-if="responses.length" data-testid="response-select" class="grow" :aria-label="t('contract.responses')" :value="response?.id ?? ''" @change="select(($event.target as HTMLSelectElement).value)">
+        <option v-if="!response" disabled value="">{{ zh ? '选择响应' : 'Select response' }}</option>
+        <option v-for="item in choices" :key="item.key" :value="item.key">{{ label(item) }}{{ hasErrors(prefix(item.key)) ? ' · !' : '' }}</option>
+      </select>
+      <button type="button" data-testid="response-add" :disabled="readOnly || !nextStatus" @click="addResponse">{{ t("contract.responseAdd") }}</button>
+      <button v-if="response" type="button" class="danger" data-testid="response-remove" :disabled="readOnly" @click="removeResponse">
+        {{ response.kind === 'componentRef' ? (zh ? '移除引用' : 'Remove reference') : t('common.delete') }}
+      </button>
     </header>
-    <p v-if="responses.length === 0" class="empty-state">{{ t('contract.noResponses') }}</p>
-    <article v-for="(response, index) in responses" :key="response.id" class="response">
-      <header v-if="!singleDefinition" class="response-head">
-        <strong class="response-title">{{ responseLabel(response, index) }}</strong>
-        <select v-if="responseComponents().length" :value="response.kind === 'componentRef' ? response.componentId : ''" :data-testid="'response-component-' + index" :disabled="readOnly" :aria-label="t('contract.responseReference')" @change="useResponseComponent(index, ($event.target as HTMLSelectElement).value)">
-          <option value="">{{ t('contract.inlineResponse') }}</option>
-          <option v-for="asset in responseComponents()" :key="asset.id" :value="asset.id">{{ asset.name }}</option>
-        </select>
-        <button v-if="response.kind === 'componentRef'" type="button" class="ghost-button" :disabled="readOnly" @click="editAsInline(index)">{{ t('contract.editInline') }}</button>
-        <button type="button" class="danger icon-button" data-testid="response-remove" :aria-label="t('common.delete')" :title="t('common.delete')" :disabled="readOnly" @click="removeResponse(index)">×</button>
-      </header>
-      <template v-if="definition(response)">
-        <div class="field-row">
-          <label v-if="singleDefinition" :for="'response-definition-status-' + response.id">{{ t('assetEditor.responseStatus') }}</label>
-          <input v-if="response.kind === 'inline'" :id="singleDefinition ? 'response-definition-status-' + response.id : undefined" v-model="response.status" :data-testid="'response-status-' + index" :disabled="readOnly" :aria-label="t('assetEditor.responseStatus')" />
-          <span v-else class="readonly-value">{{ definition(response)!.status }}</span>
-          <input v-if="response.kind === 'inline'" v-model="response.description" :data-testid="'response-description-' + index" :disabled="readOnly" :placeholder="t('contract.description')" />
-          <span v-else class="readonly-value">{{ definition(response)!.description }}</span>
+    <p v-if="selected && !response" role="alert" data-testid="response-unavailable">{{ zh ? '找不到该响应，请重新选择。' : 'Response unavailable. Select another response.' }}</p>
+    <p v-else-if="!response" class="empty">{{ t("contract.noResponses") }}</p>
+    <article v-if="response" class="response" :key="response.id">
+      <div class="bar">
+        <template v-if="definition">
+          <label>{{ t('assetEditor.responseStatus') }}
+            <input v-if="response.kind === 'inline'" class="status" :value="response.status" :data-testid="'response-status-' + index" :disabled="readOnly"
+              :aria-invalid="statusError || !!conflicting" @input="updateStatus(($event.target as HTMLInputElement).value)" />
+            <strong v-else>{{ definition.status }}</strong>
+          </label>
+          <label class="grow">{{ t('contract.description') }}
+            <input v-if="response.kind === 'inline'" v-model="response.description" class="grow" :data-testid="'response-description-' + index" :disabled="readOnly" />
+            <span v-else>{{ definition.description }}</span>
+          </label>
+        </template>
+        <template v-if="!singleDefinition && (components.length || response.kind === 'componentRef')">
+          <select :value="response.kind === 'componentRef' ? response.componentId : ''" :data-testid="'response-component-' + index" :disabled="readOnly" :aria-label="t('contract.responseReference')" @change="useComponent($event.target as HTMLSelectElement)">
+            <option value="" :disabled="!definition">{{ t('contract.inlineResponse') }}</option>
+            <option v-if="response.kind === 'componentRef' && !definition" :value="response.componentId" disabled>{{ t("contract.missingComponent") }}</option>
+            <option v-for="asset in components" :key="asset.id" :value="asset.id">{{ asset.name }}</option>
+          </select>
+          <button v-if="response.kind === 'componentRef'" type="button" data-testid="response-detach" :disabled="readOnly || !definition" @click="detach">{{ t('contract.editInline') }}</button>
+        </template>
+      </div>
+      <p v-if="!definition" role="alert">{{ t('contract.missingComponent') }}</p>
+      <p v-if="statusError" role="alert">{{ zh ? '状态码请填写 100–599、1XX–5XX 或 default。' : 'Use status 100–599, 1XX–5XX or default.' }}</p>
+      <div v-if="conflicting" role="alert">
+        <button type="button" class="danger" data-testid="response-duplicate" @click="select(conflicting.key)">
+          {{ zh ? '状态重复，定位另一个响应' : 'Duplicate status. Go to response' }} · {{ label(conflicting) }}
+        </button>
+      </div>
+      <template v-if="definition">
+        <div class="bar">
+          <label class="grow" v-if="mediaKeys.length">{{ t('contract.mediaType') }}
+            <select data-testid="response-media-select" class="grow" :value="media" @change="view.selectedMedia.set(scope, ($event.target as HTMLSelectElement).value)">
+              <option v-for="key in mediaKeys" :key="key" :value="key">{{ key }}{{ hasErrors(scope + '.' + ownerSegment(key)) ? ' · !' : '' }}</option>
+            </select>
+          </label>
+          <button v-if="media" type="button" data-testid="response-media-remove" class="danger" :disabled="locked" @click="removeMedia">{{ zh ? '删除媒体' : 'Delete media' }}</button>
+          <input v-if="!locked" data-testid="response-media-input" class="new-media" :value="view.newMedia.get(scope) ?? ''" placeholder="application/json" :aria-label="t('contract.mediaAdd')"
+            @input="view.newMedia.set(scope, ($event.target as HTMLInputElement).value); view.mediaErrors.delete(scope)" @keydown.enter.prevent="addMedia" />
+          <button v-if="!locked" type="button" data-testid="response-media-add" @click="addMedia">{{ t('contract.mediaAdd') }}</button>
         </div>
-        <section class="block">
-          <header class="block-head">
-            <h4>{{ t('contract.responseHeaders') }}</h4>
-            <span class="count">{{ Object.keys(definition(response)!.headers).length }}</span>
-          </header>
-          <div v-if="Object.keys(definition(response)!.headers).length" class="header-rows">
-            <div v-for="(value, name) in definition(response)!.headers" :key="headerRowId(response, name)" class="header-row">
-              <input :value="displayedHeaderName(response, name)" :data-testid="'response-header-name-' + index + '-' + Object.keys(definition(response)!.headers).indexOf(name)" :disabled="readOnly || response.kind !== 'inline'" :aria-invalid="headerDraftError(response, name) || localHeaderDraftError(response, name) ? 'true' : undefined" @input="updateHeaderNameDraft(response, name, ($event.target as HTMLInputElement).value)" @change="commitHeaderName(response, name)" />
-              <input :value="value" :data-testid="'response-header-value-' + index + '-' + Object.keys(definition(response)!.headers).indexOf(name)" :disabled="readOnly || response.kind !== 'inline'" @input="(event) => { if (!readOnly && response.kind === 'inline') response.headers[name] = (event.target as HTMLInputElement).value; }" />
-              <button type="button" class="danger icon-button" :data-testid="'response-header-remove-' + index + '-' + Object.keys(definition(response)!.headers).indexOf(name)" :aria-label="t('common.delete')" :title="t('common.delete')" :disabled="readOnly || response.kind !== 'inline'" @click="removeHeader(response, name)">×</button>
-              <span v-if="headerDraftError(response, name)" class="row-error" role="alert" data-testid="response-header-error">{{ headerDraftError(response, name) }}</span>
-            </div>
-          </div>
-          <p v-else class="block-empty">{{ t('desktopPresentation.empty') }}</p>
-          <span v-if="!draftScope && headerError" class="row-error" role="alert" data-testid="response-header-error">{{ headerError }}</span>
-          <button type="button" class="add-row" data-testid="response-header-add" :disabled="readOnly || response.kind !== 'inline'" @click="addHeader(response)">{{ t('contract.responseHeaderAdd') }}</button>
-        </section>
-        <section v-for="(content, media) in definition(response)!.content" :key="media" class="media">
-          <header class="media-head">
-            <span class="media-type">{{ media }}</span>
-            <button type="button" class="danger icon-button" :aria-label="t('common.delete')" :title="t('common.delete')" :disabled="readOnly || response.kind !== 'inline'" @click="removeMedia(response, media)">×</button>
-          </header>
-          <SchemaEditor :model-value="content.schema" :models="assets.models" :read-only="readOnly || response.kind !== 'inline'" :view-model="viewModel" :draft-scope="draftScope ? draftScope + '.response.' + response.id + '.' + ownerSegment(media) + '.schema' : undefined" :drafts="drafts" @update:model-value="setSchema(response, content, media, $event as SchemaNode | undefined)" @update:control-draft="forwardControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="forwardMoveControlDrafts" />
-          <div class="examples">
-            <header class="block-head">
-              <h4>{{ t('design.example') }}</h4>
-              <span class="count">{{ content.examples.length }}</span>
-            </header>
-            <div v-for="(example, exampleIndex) in content.examples" :key="example.id" class="example">
-              <div class="example-head">
-                <input v-if="example.kind === 'inline'" :value="example.name" :disabled="readOnly || response.kind !== 'inline'" :placeholder="t('contract.exampleName')" @input="setExampleName(response, example, ($event.target as HTMLInputElement).value)" />
-                <span v-else class="readonly-value">{{ exampleRefName(example) }}</span>
-                <select v-if="exampleComponents().length" :value="example.kind === 'componentRef' ? example.componentId : ''" :disabled="readOnly || response.kind !== 'inline'" @change="useExampleComponent(response, content, media, exampleIndex, ($event.target as HTMLSelectElement).value)">
-                  <option value="">{{ t('contract.inlineExample') }}</option>
-                  <option v-for="asset in exampleComponents()" :key="asset.id" :value="asset.id">{{ asset.name }}</option>
-                </select>
-              </div>
-              <textarea class="json-editor" :value="displayExample(response, example, media)" :disabled="readOnly || response.kind !== 'inline' || example.kind === 'componentRef'" :aria-invalid="exampleError(response, example, media) ? 'true' : undefined" :data-testid="'response-example-' + index + '-' + exampleIndex" @input="updateExampleDraft(response, example, media, ($event.target as HTMLTextAreaElement).value)" @change="setExampleValue(response, example, media, ($event.target as HTMLTextAreaElement).value)" />
-              <span v-if="exampleError(response, example, media)" class="row-error" role="alert" data-testid="response-example-error">{{ exampleError(response, example, media) }}</span>
-            </div>
-            <button type="button" class="add-row" :data-testid="exampleAddTestId(index, media)" :disabled="readOnly || response.kind !== 'inline'" @click="addExample(response, content)">{{ t('contract.exampleAdd') }}</button>
-          </div>
-        </section>
-        <div class="media-add">
-          <input v-model="newMediaType" :disabled="readOnly || response.kind !== 'inline'" :placeholder="t('contract.mediaType')" />
-          <button type="button" class="add-row" data-testid="response-media-add" :disabled="readOnly || response.kind !== 'inline'" @click="addMedia(response)">{{ t('contract.mediaAdd') }}</button>
+        <p v-if="view.mediaErrors.has(scope)" data-testid="response-media-error" role="alert">{{ view.mediaErrors.get(scope) }}</p>
+        <div class="bar panes" role="group" :aria-label="t('contract.responses')">
+          <button type="button" data-testid="response-pane-body" :aria-pressed="pane === 'body'" @click="view.panes.set(scope,'body')">{{ zh ? '响应体' : 'Body' }}{{ hasErrors(mediaScope + '.schema') ? ' · !' : '' }}</button>
+          <button type="button" data-testid="response-pane-headers" :aria-pressed="pane === 'headers'" @click="view.panes.set(scope,'headers')">{{ t('contract.responseHeaders') }} ({{ Object.keys(definition.headers).length }}){{ hasErrors(headerScope) ? ' · !' : '' }}</button>
+          <button type="button" data-testid="response-pane-examples" :aria-pressed="pane === 'examples'" @click="view.panes.set(scope,'examples')">{{ t('design.example') }} ({{ content?.examples.length ?? 0 }}){{ hasErrors(mediaScope + '.example') ? ' · !' : '' }}</button>
         </div>
+        <div v-show="pane === 'headers'" class="headers">
+          <p v-if="!Object.keys(definition.headers).length" class="empty">{{ t('desktopPresentation.empty') }}</p>
+          <div v-for="(value,name,i) in definition.headers" :key="headerRowKey(name)" class="header-row">
+            <input :value="controls[headerKey(name)]?.value ?? name" :data-testid="'response-header-name-' + index + '-' + i" :disabled="locked" :aria-label="zh ? '响应头名称' : 'Header name'" :aria-invalid="!!controls[headerKey(name)]?.error"
+              @input="updateHeader(name, ($event.target as HTMLInputElement).value)" @change="updateHeader(name, ($event.target as HTMLInputElement).value, true)" />
+            <input :value="value" :data-testid="'response-header-value-' + index + '-' + i" :disabled="locked" :aria-label="zh ? '响应头值' : 'Header value'"
+              @input="!locked && (definition.headers[name] = ($event.target as HTMLInputElement).value)" />
+            <button type="button" class="danger" :data-testid="'response-header-remove-' + index + '-' + i" :disabled="locked" @click="removeHeader(name)">{{ t('common.delete') }}</button>
+            <span v-if="controls[headerKey(name)]?.error" role="alert" data-testid="response-header-error">{{ controls[headerKey(name)]?.error }}</span>
+          </div>
+          <button type="button" data-testid="response-header-add" :disabled="locked" @click="addHeader">{{ t("contract.responseHeaderAdd") }}</button>
+        </div>
+        <p v-if="!content && pane !== 'headers'" class="empty">{{ zh ? '该响应暂无正文媒体。' : 'No response media.' }}</p>
+        <template v-if="content">
+          <SchemaEditor v-show="pane === 'body'" :key="mediaScope" :model-value="content.schema" :models="assets.models" removable :read-only="locked" :view-model="viewModel"
+            :draft-scope="mediaScope + '.schema'" :drafts="controls" @update:model-value="setSchema" @update:control-draft="stage" @clear:control-drafts="clear" @move:control-drafts="move" />
+          <ResponseExamples v-show="pane === 'examples'" :key="mediaScope + '.example'" :content="content" :media="media" :response-index="index" :status="definition.status"
+            :scope="mediaScope" :drafts="controls" :read-only="locked" :assets="assets" :selected-id="view.selectedExamples.get(mediaScope)"
+            :actual="singleDefinition ? undefined : actualResponse" :binding="response" :active="pane === 'examples'"
+            @select="id => view.selectedExamples.set(mediaScope,id)" @stage="stage" @clear="clear" @schema="setSchema" />
+        </template>
       </template>
-      <div v-else-if="response.kind === 'componentRef'" class="missing">{{ t('contract.missingComponent') }}</div>
     </article>
+    <ConfirmDialog :open="!!confirm" danger :title="confirm?.label ?? ''" :confirm-text="confirm?.label" @confirm="confirmed" @cancel="confirm = undefined">{{ confirm?.text }}</ConfirmDialog>
   </section>
 </template>
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.responses { display: grid; gap: 10px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--divider); font-size: var(--font-size-md); }
-.responses-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.responses-head h3 { margin: 0; font-size: var(--font-size-md); font-weight: 600; }
-.count { color: var(--text-muted); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
-.response { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow-xs); }
-.responses.single .response { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.response-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.response-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.field-row { display: grid; grid-template-columns: minmax(0, 120px) minmax(0, 1fr); gap: 8px; align-items: center; min-width: 0; }
-.field-row label { color: var(--text-muted); font-size: var(--font-size-sm); }
-.readonly-value { min-width: 0; color: var(--text-muted); overflow-wrap: anywhere; }
-.block { display: grid; gap: 6px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--divider); }
-.block-head { display: flex; align-items: center; gap: 8px; }
-.block-head h4 { margin: 0; color: var(--text-secondary); font-size: var(--font-size-sm); font-weight: 600; }
-.block-empty { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
-.header-rows { display: grid; gap: 4px; min-width: 0; }
-.header-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 6px; align-items: center; min-width: 0; }
-.header-row input { min-width: 0; }
-.header-row .row-error { grid-column: 1 / -1; }
-.row-error { color: var(--fail); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
-.media { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--subtle); }
-.media-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.media-type { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--font-size-sm); font-weight: 600; overflow-wrap: anywhere; }
-.examples { display: grid; gap: 8px; min-width: 0; }
-.example { display: grid; gap: 6px; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); }
-.example-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.example-head input { flex: 1 1 140px; min-width: 0; }
-.example-head select { flex: 0 1 160px; min-width: 0; }
-textarea.json-editor { width: 100%; min-height: 96px; max-height: 240px; overflow: auto; font-family: var(--font-mono); font-size: var(--font-size-sm); line-height: 1.5; resize: vertical; }
-textarea.json-editor[aria-invalid=true] { border-color: var(--fail); }
-.media-add { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.media-add input { flex: 1 1 160px; min-width: 0; }
-.missing { padding: 8px 10px; border: 1px solid var(--fail-border); border-radius: var(--radius-sm); background: var(--fail-weak); color: var(--fail); font-size: var(--font-size-sm); }
-.empty-state { margin: 0; padding: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--subtle); color: var(--text-muted); font-size: var(--font-size-sm); text-align: center; }
-.responses button.add-row { justify-self: start; min-height: 28px; padding: 3px 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); background: transparent; box-shadow: none; color: var(--accent); font-size: var(--font-size-sm); }
-.responses button.add-row:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-weak); color: var(--accent); }
-.responses button.ghost-button { min-height: 28px; padding: 3px 10px; background: transparent; box-shadow: none; font-size: var(--font-size-sm); }
-.responses button.icon-button { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; min-height: 26px; padding: 0 6px; box-shadow: none; }
-.responses button.danger { border-color: var(--fail-border); color: var(--fail); }
-.responses button.danger:hover:not(:disabled) { border-color: var(--fail); background: var(--fail-weak); color: var(--fail); }
-@media (max-width: 520px) { .field-row { grid-template-columns: minmax(0, 1fr); } }
+.responses, .response, .headers { display: grid; gap: 8px; min-width: 0; grid-template-columns: minmax(0, 1fr); font-size: var(--font-size-md); }
+.bar, label { display: flex; gap: 6px; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.bar { flex-wrap: wrap; }
+label, .empty { color: var(--text-secondary); }
+.grow { flex: 1 1 140px; min-width: 0; }
+.status { width: 84px; }
+.new-media { width: 170px; }
+.responses :is(button,input,select) { min-height: 28px; padding: 3px 8px; }
+.responses button.danger, [role=alert] { color: var(--fail); }
+.responses button.danger:hover:not(:disabled) { background: var(--fail-weak); }
+.responses p { margin: 0; }
+.panes { gap: 0; border-bottom: 1px solid var(--divider); }
+.panes button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; box-shadow: none; background: transparent; color: var(--text-secondary); padding-block: 5px; }
+.panes button[aria-pressed=true] { color: var(--accent); border-bottom-color: currentColor; }
+.headers > button { justify-self: start; }
+.header-row { display: grid; gap: 6px; grid-template-columns: minmax(0,1fr) minmax(0,1.4fr) auto; align-items: center; }
+.header-row [role=alert] { grid-column: 1 / -1; }
 </style>

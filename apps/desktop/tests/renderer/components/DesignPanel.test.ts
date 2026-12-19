@@ -4,7 +4,7 @@
 // document.body，导出成功文案用 body 级文本断言。
 import { openSchema, applySchema, removeVariant } from "./schemaActions.js";
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
-import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
+import { DOMWrapper, mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
 import { Input as AInput } from "ant-design-vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
@@ -93,6 +93,39 @@ describe("DesignPanel", () => {
     const wrapper = mount(DesignPanel, { props: { editor, design, workspace }, global: { plugins: [i18n] } });
     expect(wrapper.find('[data-testid="empty-state"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="design-content"]').exists()).toBe(false);
+  });
+
+  it("keeps a pending request parameter draft on its protocol without blocking unrelated response edits", async () => {
+    const { wrapper, editor, design } = await mountDesignPanel();
+    const protocol = wrapper.get('[data-testid="design-protocol"]');
+    design.setControlDraft("contract.request.query.current.schema.enum", "[", "invalid");
+    await flushPromises();
+    expect(protocol.attributes("disabled")).toBeDefined();
+    await protocol.setValue("soap");
+    expect(editor.api!.contract.request.protocol).toBe("http");
+    design.clearControlDrafts("contract.request.query.current");
+    design.setControlDraft("contract.responses.response.1.header.foo", "", "invalid");
+    await flushPromises();
+    expect(protocol.attributes("disabled")).toBeUndefined();
+    await protocol.setValue("soap");
+    expect(editor.api!.contract.request.protocol).toBe("soap");
+    expect(design.hasInvalidControls).toBe(true);
+  });
+
+  it("preserves the HTTP body and blocks hiding an invalid body draft across protocol changes",async()=>{
+    const {wrapper,editor,design}=await mountDesignPanel();
+    const current=editor.api!.contract.request;
+    if(current.protocol!=="http")throw Error();
+    current.body={kind:"text",content:"QA-stashed"};
+    const protocol=wrapper.get('[data-testid="design-protocol"]');
+    await protocol.setValue("soap");
+    expect(editor.api!.contract.request.protocol).toBe("soap");
+    await protocol.setValue("http");
+    expect(editor.api!.contract.request).toMatchObject({body:{kind:"text",content:"QA-stashed"}});
+    design.setControlDraft("contract.request.body.schema.enum","{","invalid");
+    await flushPromises();
+    expect(protocol.attributes("disabled")).toBeDefined();
+    expect(design.hasInvalidControls).toBe(true);
   });
 
   it("挂载即水合当前接口设计；编辑置 dirty；保存写回并持久化", async () => {
@@ -271,6 +304,7 @@ describe("DesignPanel", () => {
     await wrapper.get('[data-testid="schema-default"]').setValue("not-json");
     expect(wrapper.get('[data-testid="schema-default"]').attributes("aria-invalid")).toBe("true");
     expect(wrapper.find('[data-testid="schema-annotation-error-default"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="response-pane-examples"]').trigger("click");
     await wrapper.get('[data-testid="response-example-0-0"]').setValue("not-response-json");
     expect(wrapper.get('[data-testid="response-example-0-0"]').attributes("aria-invalid")).toBe("true");
 
@@ -283,6 +317,7 @@ describe("DesignPanel", () => {
     await openSchema(wrapper);
     expect((wrapper.get('[data-testid="schema-default"]').element as HTMLTextAreaElement).value).toBe("not-json");
     expect(wrapper.find('[data-testid="schema-annotation-error-default"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="response-pane-examples"]').trigger("click");
     expect((wrapper.get('[data-testid="response-example-0-0"]').element as HTMLTextAreaElement).value).toBe("not-response-json");
     expect(wrapper.get('[data-testid="response-example-0-0"]').attributes("aria-invalid")).toBe("true");
     await wrapper.get('[data-testid="design-save"]').trigger("click");
@@ -445,15 +480,23 @@ describe("DesignPanel", () => {
     api.apiSave = (...args) => { saves += 1; return originalSave(...args); };
 
     await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
-    const schemas = wrapper.findAll('[data-testid="schema-row"]');
-    expect(schemas).toHaveLength(2);
-    await schemas[1]!.get('[data-testid="schema-details"]').trigger("click");
+    const responses = wrapper.get('[data-testid="response-editor"]');
+    const media = responses.get('[data-testid="response-media-select"]');
+    expect(media.findAll("option")).toHaveLength(2);
+    await media.setValue("application/json.foo");
+    expect(responses.findAll('[data-testid="schema-row"]')).toHaveLength(1);
+    await openSchema(responses);
     await wrapper.get('[data-testid="schema-default"]').setValue("invalid-media-json");
     expect(design.hasInvalidControls).toBe(true);
-    await wrapper.findAll(".media header button")[0]!.trigger("click");
+    await media.setValue("application/json");
+    await responses.get('[data-testid="response-media-remove"]').trigger("click");
+    await new DOMWrapper(document.body).get('[data-testid="dialog-confirm"]').trigger("click");
+    expect((media.element as HTMLSelectElement).value).toBe("application/json.foo");
+    await openSchema(responses);
     expect(design.hasInvalidControls).toBe(true);
     expect(wrapper.get('[data-testid="schema-default"]').attributes("aria-invalid")).toBe("true");
 
+    await responses.get('[data-testid="response-pane-headers"]').trigger("click");
     await wrapper.get('[data-testid="response-header-name-0-1"]').setValue(" ");
     expect(wrapper.find('[data-testid="response-header-error"]').exists()).toBe(true);
     await wrapper.get('[data-testid="response-header-remove-0-0"]').trigger("click");
@@ -479,10 +522,12 @@ describe("DesignPanel", () => {
     await editor.load(firstLocator);
     await flushPromises();
 
+    await wrapper.get('[data-testid="response-pane-headers"]').trigger("click");
     const restoredHeader = wrapper.get('[data-testid="response-header-name-0-0"]');
     expect((restoredHeader.element as HTMLInputElement).value).toBe(" ");
     expect(restoredHeader.attributes("aria-invalid")).toBe("true");
-    await openSchema(wrapper);
+    await wrapper.get('[data-testid="response-pane-body"]').trigger("click");
+    await openSchema(wrapper.get('[data-testid="response-editor"]'));
     expect((wrapper.get('[data-testid="schema-default"]').element as HTMLTextAreaElement).value).toBe("invalid-media-json");
     expect(wrapper.get('[data-testid="schema-default"]').attributes("aria-invalid")).toBe("true");
     expect(design.hasInvalidControls).toBe(true);
@@ -529,6 +574,7 @@ describe("DesignPanel", () => {
 
     await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
     await wrapper.get('[data-testid="design-add-parameter-query"]').trigger("click");
+    await wrapper.get('[data-testid="parameter-details-query-0"]').trigger("click");
     const componentBinding = wrapper.get('[data-testid="design-parameter-component-query-0"]');
     const offeredComponents = componentBinding.findAll("option").map((option) => option.text());
     expect(offeredComponents).toContain("Query cursor");

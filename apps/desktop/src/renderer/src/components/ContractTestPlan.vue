@@ -19,6 +19,16 @@ const emit = defineEmits<{ saved: [item: ApiTestCase] }>();
 const { locale } = useI18n();
 const tr = (zh: string, en: string) => locale.value === "zh-CN" ? zh : en;
 const labels: Record<string, [string,string]> = {
+  preserved:["保留原值，未变更此字段","Kept original value"], duplicate:["重复字段，按原顺序保留","Repeated field kept in order"],
+  fileMissing:["请绑定可读文件","Bind a readable file"], default:["默认值","Default"], emptyFile:["空文件","Empty file"],
+  minBytes:["最小文件大小","Minimum file size"],maxBytes:["最大文件大小","Maximum file size"],
+  belowBytes:["文件小于下限","Below minimum size"],aboveBytes:["文件超过上限","Above maximum size"],
+  mediaType:["媒体类型不符","Unexpected media type"],extension:["扩展名不符","Unexpected extension"],
+  minFiles:["最少文件数","Minimum file count"],maxFiles:["最多文件数","Maximum file count"],
+  belowFiles:["文件数量不足","Too few files"],aboveFiles:["文件数量超限","Too many files"],
+  sample:["受控小文件样例","Controlled file sample"],mixedFiles:["样例与真实文件不能混用","Cannot combine sample and real files"],
+  graphqlChanged:["操作变量或类型已变化，请重新确认变量结构","Variables or types changed. Review the variable schema."],
+  uploadRules:["文件约束冲突或超过样例上限","Conflicting file rules or sample limit exceeded"],
   baseline: ["合法基准","Valid sample"], normal: ["正常值","Normal"], minimum: ["下界","Lower bound"], maximum: ["上界","Upper bound"],
   below: ["低于下界","Below minimum"], above: ["高于上界","Above maximum"], negative: ["负数","Negative"], fraction: ["非整数","Fraction"],
   kind: ["类型不符","Wrong type"], additionalProperties: ["包含未允许的字段","Unexpected property"],

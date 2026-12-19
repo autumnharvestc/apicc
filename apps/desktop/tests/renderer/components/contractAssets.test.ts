@@ -148,6 +148,28 @@ describe("Contract asset editor", () => {
     expect((await current.api.apiGet(current.apiLocator)).api.contract.request.query).toEqual(request.query);
   });
 
+  it("keeps the original parameter draft while editing rules and fills an explicit empty query value", async () => {
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-rule-field-${randomUUID()}`));
+    const editor = await createEditor(current);
+    const request = editor.api!.contract.request;
+    request.query = [{ kind: "inline", name: "qty", id: randomUUID(), required: false, enabled: true, description: "quantity",
+      schema: { kind: "scalar", type: "integer", minimum: 1, maximum: 5 } }];
+    const wrapper = await mountRequestEditor(editor, current);
+    await wrapper.get('[data-testid="tab-query"]').trigger("click");
+    await wrapper.get('[data-testid="field-constraints"]').trigger("click");
+    await wrapper.get('[data-testid="rule-max"]').setValue("9");
+    expect(request.query[0]).toMatchObject({ schema: { maximum: 5 } });
+    await wrapper.get('[data-testid="rule-apply"]').trigger("click");
+    expect(request.query[0]).toMatchObject({ schema: { maximum: 9 } });
+    await wrapper.get('[data-testid="field-values"]').trigger("click");
+    await wrapper.get('[data-testid="sample-above"]').trigger("click");
+    expect(request.query[0]?.value).toBe("10");
+    expect(wrapper.get('[data-testid="field-warning"]').text()).toContain("1～9");
+    await wrapper.get('[data-testid="field-values"]').trigger("click");
+    await wrapper.get('[data-testid="sample-empty"]').trigger("click");
+    expect(request.query[0]?.value).toBe("");
+  });
+
   it("批量编辑查询保留引用、停用项和同名参数的详情，删除前确认并可取消", async () => {
     const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-bulk-${randomUUID()}`));
     const editor = await createEditor(current);
@@ -361,6 +383,55 @@ describe("Contract asset editor", () => {
     await saveDraft.mock.results[0]!.value;
   });
 
+  it("retires full and request-only save feedback on the next multipart edit", async () => {
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-save-feedback-${randomUUID()}`));
+    const editor = await createEditor(current);
+    const wrapper = await mountRequestEditor(editor, current, document.body);
+    await wrapper.get('[data-testid="tab-body"]').trigger("click");
+    await wrapper.get('input[value="multipart"]').setValue(true);
+    await wrapper.get('[data-testid="body-add-field"]').trigger("click");
+    const value = () => wrapper.get('[data-testid="body-field-value"]');
+    const feedback = () => wrapper.find('[data-testid="save-feedback"]');
+    await wrapper.get('[data-testid="body-field-name"]').setValue("note");
+    await value().setValue("first");
+    await saveEditorFromUi(wrapper, editor);
+    expect(feedback().text()).toContain("已保存");
+    expect(editor.dirty).toBe(false);
+    await value().setValue("second");
+    expect(wrapper.find('[data-testid="request-dirty"]').exists()).toBe(true);
+    expect(feedback().exists()).toBe(false);
+
+    editor.api!.contract.metadata.description = "pending description";
+    await wrapper.get('[data-testid="request-more"]').trigger("click");
+    await requestMenuOption("save-request-btn").trigger("click");
+    await vi.waitFor(() => expect(feedback().text()).toContain("请求已保存，其他修改未保存"));
+    expect(editor.dirty).toBe(true);
+    await value().setValue("third");
+    expect(editor.dirty).toBe(true);
+    expect(feedback().exists()).toBe(false);
+    expect((await current.api.apiGet(current.apiLocator)).api.contract.request).toMatchObject({
+      body: { kind: "multipart", entries: [expect.objectContaining({ name: "note", value: "second" })] },
+    });
+  });
+
+  it("blocks protocol changes and request-only actions for pending request rules, not response drafts", async () => {
+    const editor = await createEditor();
+    const design = useDesignStore(fixture.api, editor);
+    design.load();
+    const wrapper = await mountRequestEditor(editor, fixture, document.body);
+    await wrapper.setProps({ designControls: design });
+    design.setControlDraft("contract.request.headers.current.schema.enum", "[", "invalid");
+    await flushPromises();
+    expect(wrapper.get('[data-testid="editor-protocol"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="request-more"]').trigger("click");
+    expect(requestMenuOption("save-request-btn").element.disabled).toBe(true);
+    design.setControlDraft("contract.responses.response.current.example.first", "{", "invalid");
+    design.clearControlDrafts("contract.request");
+    await flushPromises();
+    expect(wrapper.get('[data-testid="editor-protocol"]').attributes("disabled")).toBeUndefined();
+    expect(requestMenuOption("save-request-btn").element.disabled).toBe(false);
+  });
+
   it("edits inline parameter schema and required at all four locations and persists them", async () => {
     const current = await contractAssetEditorFixture(undefined, join(tmpdir(), `apicc-task10b-parameters-${randomUUID()}`));
     const editor = await createEditor(current);
@@ -533,6 +604,7 @@ describe("Contract asset editor", () => {
       content: { "application/json": { examples: [] } },
     }];
     const wrapper = await mountRequestEditor(editor, current, document.body);
+    await wrapper.get('[data-testid="response-pane-headers"]').trigger("click");
     const firstName = wrapper.get('[data-testid="response-header-name-0-0"]');
     expect((firstName.element as HTMLInputElement).disabled).toBe(false);
     await firstName.setValue("");
@@ -564,10 +636,12 @@ describe("Contract asset editor", () => {
     await secondName.trigger("change");
     expect(secondInput.value).toBe("1A");
     await wrapper.get('[data-testid="response-header-value-0-0"]').setValue("application/json");
-    await secondName.setValue("content-type");
+    // Committing a new key replaces the row. Keep typing in the live control.
+    const renamed = wrapper.get('[data-testid="response-header-name-0-1"]');
+    await renamed.setValue("content-type");
     expect(wrapper.find('[data-testid="response-header-error"]').exists()).toBe(true);
-    await secondName.setValue("1A");
-    await secondName.trigger("change");
+    await renamed.setValue("1A");
+    await renamed.trigger("change");
     const inline = editor.api!.contract.responses[0];
     if (!inline || inline.kind !== "inline") throw new Error("Expected inline response");
     expect(inline.headers).toEqual({ "Content-Type": "application/json", "1A": "two" });
@@ -587,6 +661,7 @@ describe("Contract asset editor", () => {
     await wrapper.get('[data-testid="response-header-name-0-0"]').setValue("");
     expect(wrapper.find('[data-testid="response-header-error"]').exists()).toBe(true);
     await wrapper.get('[data-testid="response-component-0"]').setValue(responseAsset.id);
+    await new DOMWrapper(document.body).get('[data-testid="dialog-confirm"]').trigger('click');
     const referencedName = wrapper.get('[data-testid="response-header-name-0-0"]').element as HTMLInputElement;
     const ownerObservations = [{
       name: referencedName.value,
@@ -659,6 +734,7 @@ describe("Contract asset editor", () => {
     const editor = await createEditor(current);
     const wrapper = await mountRequestEditor(editor, current);
     expect(editor.api!.contract.responses[0]).toMatchObject({ kind: "componentRef", componentId: responseAsset.id });
+    await wrapper.get('[data-testid="response-pane-examples"]').trigger("click");
     const exampleRow = wrapper.get('.example');
     expect((exampleRow.get("input").element as HTMLInputElement).disabled).toBe(true);
     expect((exampleRow.get("select").element as HTMLSelectElement).disabled).toBe(true);
@@ -810,8 +886,10 @@ describe("Contract asset editor", () => {
     body.body = { kind: "json", content: "", schema: { kind: "modelRef", modelId: fixture.model.id } };
     await wrapper.get('[data-testid="tab-body"]').trigger("click");
     await flushPromises();
-    await openSchema(wrapper);
-    const modelEditor = wrapper.find('[data-testid="schema-model-ref"]');
+    await wrapper.get('[data-testid="body-structure"]').trigger("click");
+    const bodySchema = wrapper.get('[data-testid="body-schema"]');
+    await openSchema(bodySchema);
+    const modelEditor = bodySchema.find('[data-testid="schema-model-ref"]');
     expect(modelEditor.exists()).toBe(true);
     expect((modelEditor.element as HTMLSelectElement).value).toBe(fixture.model.id);
   });
@@ -1213,7 +1291,7 @@ describe("Contract asset editor", () => {
     expect(restoredHttp.query.find((item) => item.kind === "inline" && item.name === "q")?.value).toBe("kept-query");
     expect(restoredHttp.body).toMatchObject({ kind: "urlencoded", fields: [{ name: "form", value: "kept-form" }] });
     await saveEditorFromUi(wrapper, editor);
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true));
+    expect(wrapper.get('[data-testid="save-feedback"]').text()).toContain("请求已保存，其他修改未保存");
     await reopen("http");
     expect(currentRequest()).toMatchObject({ protocol: "http", method: "POST", path: "/task10b/http", body: { kind: "urlencoded", fields: [{ name: "form", value: "kept-form" }] } });
     if (currentRequest().protocol !== "http") throw new Error("Reopened request is not HTTP");
@@ -1288,6 +1366,7 @@ describe("Contract asset editor", () => {
       content: { "application/json": { examples: [] } },
     }];
     const wrapper = await mountRequestEditor(editor);
+    await wrapper.get('[data-testid="response-pane-headers"]').trigger("click");
     const headerName = wrapper.get('[data-testid="response-header-name-0-0"]');
     await headerName.setValue(" ");
     expect(headerName.attributes("aria-invalid")).toBe("true");
@@ -1306,6 +1385,7 @@ describe("Contract asset editor", () => {
       content: { "application/json": { schema: { kind: "scalar", type: "string" }, examples: [{ kind: "componentRef", id: exampleId, componentId: exampleComponent.id, expectedKind: "example" }] } },
     }];
     const wrapper = await mountRequestEditor(editor);
+    await wrapper.get('[data-testid="response-pane-examples"]').trigger("click");
     await wrapper.get(".example select").setValue("");
     expect(editor.api!.contract.responses[0]).toMatchObject({
       kind: "inline",

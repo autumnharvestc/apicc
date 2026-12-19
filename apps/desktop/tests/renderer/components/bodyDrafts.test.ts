@@ -1,3 +1,4 @@
+import {switchProtocolDraft,hasInactiveProtocolEdits} from "../../../src/renderer/src/stores/assetDrafts.js";
 import { describe, expect, it } from 'vitest';
 import { shallowReactive } from 'vue';
 import type { MultipartEntry, RequestBody } from '@apicc/core';
@@ -56,6 +57,22 @@ describe('HTTP body draft roundtrip', () => {
     const back=editBodyKind(draft,'none');
     expect(back).toEqual(orig);
     expect(bodyRevision(back)).not.toBe(submitted);
+  });
+  it('preserves a nested body draft across a protocol switch without serializing it',()=>{
+    const session={};
+    const first:RequestBody={kind:"none"};
+    const other=editBodyKind(first,"text");
+    if(other.kind!=="text")throw Error();
+    other.content="unsaved hidden value";
+    const common={baseUrl:"",path:"/",pathParams:[],headers:[],cookies:[],query:[],auth:{kind:"none" as const}};
+    const current={...common,protocol:"http" as const,method:"GET" as const,body:editBodyKind(other,"none")};
+    const soap={...common,protocol:"soap" as const,envelope:"",soapAction:"",method:"POST" as const};
+    switchProtocolDraft(session,current,current,soap);
+    expect(hasInactiveProtocolEdits(session)).toBe(true);
+    expect(JSON.stringify(session)).not.toContain(other.content);
+    const back=switchProtocolDraft(session,soap,current,structuredClone(current));
+    if(back.protocol!=="http")throw Error();
+    expect(editBodyKind(back.body,"text")).toEqual(other);
   });
   it('applies raw XML and plain strings with no additional quotes or lossy coercion',()=>{
     for(const kind of ['text','xml'] as const){

@@ -1316,6 +1316,7 @@
     "lossyMarker": " · semantic loss"
   },
   "design": {
+    "fixInvalidContract": "Fix the highlighted fields before previewing or saving.",
     "fixInvalidJson": "Fix the invalid JSON input before previewing or saving.",
     "empty": "Select an API on the left to edit the design",
     "save": "Save",
@@ -1570,6 +1571,7 @@
     "schemaAddProperty": "Add property",
     "propertyName": "Property name",
     "schemaDefault": "Default (JSON)",
+    "bodyExamples": "Examples",
     "schemaExamples": "Examples (JSON)",
     "schemaEnum": "Enum (JSON array)",
     "responses": "Responses",
@@ -2847,6 +2849,7 @@
       "SYNC_CANDIDATE_REQUIRED": "Check and select a fixed candidate first",
       "SYNC_CANDIDATE_STALE": "Candidate is stale; check again",
       "candidate-expired": "Candidate expired; check again",
+      "SYNC_FORM_DEFINITION_MISMATCH": "Form fields conflict with their contract. Check field names and rules before choosing again.",
       "SYNC_CANDIDATE_SUPERSEDED": "A newer check result is available; this candidate has been superseded. Its fixed content and decisions are unchanged. Use Refresh above to review the new result.",
       "project-assets-changed": "Project assets changed; check again",
       "source-revision-changed": "Source configuration changed; check again",

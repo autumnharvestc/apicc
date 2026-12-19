@@ -111,6 +111,17 @@ describe('response ownership and failures', () => {
     expect(wrapper.get('[data-testid="response-terminal-error"]').find('button').exists()).toBe(false);
     await wrapper.setProps({ result: { ...failed, outcomes: [], error: 'credential-unavailable', errorName: 'CredentialError' } });
     expect(wrapper.get('[data-testid="response-terminal-error"]').text()).toContain('凭据不可用，请检查绑定');
+    for (const [error, label] of [
+      ['请求失败（unknown）: Invalid upload media type.', '上传文件的媒体类型无效'],
+      ['A request file path is empty.', '请选择上传文件'],
+      ['A request file source changed while it was being captured.', '文件已变更'],
+      ['The request exceeds the configured total upload limit.', '超出总上传限制'],
+    ] as const) {
+      await wrapper.setProps({ result: { ...failed, outcomes: [], error } });
+      const reason = wrapper.get('[data-testid="response-terminal-error"]').text();
+      expect(reason).toContain(label);
+      expect(reason).not.toContain('unknown');
+    }
   });
 
   it('links assertion failures to failed assertions while preserving the HTTP response and user case name', async () => {

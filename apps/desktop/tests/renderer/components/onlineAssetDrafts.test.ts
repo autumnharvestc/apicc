@@ -200,6 +200,10 @@ describe("online project asset draft lifetime", () => {
     const panel = mount(OnlineProjectAssets, { attachTo: document.body, props: { online: f.online, adapter: f.adapter, localProjects: [], assetsOpen: true }, global: { plugins: [f.i18n] } });
     try {
       await flushPromises();
+      const mask=document.querySelector(".ant-modal-wrap:has([data-testid=asset-model-name])");
+      if(!mask)throw Error("Asset dialog not mounted");
+      await new DOMWrapper(mask).trigger("click");await flushPromises();
+      expect(panel.emitted("close-assets")).toBeUndefined();
       const input = () => new DOMWrapper(document.body).get('[data-testid="asset-model-name"]');
       await input().setValue("保留的模型");
       const root = new DOMWrapper(document.body);

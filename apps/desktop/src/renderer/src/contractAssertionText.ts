@@ -45,8 +45,33 @@ export function recordedAssertions(outcome: RecordedOutcome, locale: string) {
   return rows.map(row => ({ ...row, unknown: !row.pass && inconclusive(row.code) }));
 }
 
+// Some hosts wrap preparation errors in a transport diagnostic. Translate only known messages.
+function uploadFailure(message: string) {
+  const cause = message.replace(/^请求失败（unknown）[:：]\s*/, "");
+  switch (cause) {
+    case "Invalid upload media type.": return "上传文件的媒体类型无效，请检查文件类型。";
+    case "A request file path is empty.": return "请选择上传文件。";
+    case "A request file must be a regular file.": return "请选择普通文件。";
+    case "A workspace root is required to send local request files.": return "发送本地文件需要工作区目录。";
+    case "The request exceeds the configured total upload limit.": return "文件合计大小超出总上传限制。";
+    case "A request file exceeds the configured upload limit.": return "文件大小超出上传限制。";
+    case "A request file source could not be captured.":
+    case "A captured request file could not be read or replayed.": return "无法读取请求文件，请检查路径和访问权限。";
+    case "A request file was not captured before scripts ran.":
+    case "A captured request file cannot be replayed after it is closed.":
+    case "A borrowed request file cannot be replayed after it is closed.":
+    case "Prepared request files are closed.": return "上传文件已失效，请重新选择。";
+    case "A request file source changed while it was being captured.":
+    case "A request file changed while it was being captured.":
+    case "A captured request file source changed or disappeared.":
+    case "A request file changed after it was captured.":
+    case "A request file selection changed after it was captured.":
+    case "A request file path changed after it was captured.": return "上传文件已变更，请重新选择。";
+  }
+}
+
 export function debugFailureText(message: string, locale: string) {
   if (locale === "zh-CN" && message === "The request address is invalid for this protocol.") return "请求地址与当前协议不匹配，请检查地址和协议。";
   if (locale === "zh-CN" && message === "Response is unavailable") return "没有可供断言的响应";
-  return message;
+  return locale === "zh-CN" ? uploadFailure(message) ?? message : message;
 }

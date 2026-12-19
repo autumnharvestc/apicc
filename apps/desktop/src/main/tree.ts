@@ -1,3 +1,4 @@
+import { responseSummary } from "../shared/responseSummary.js";
 import { displayCollections } from "../shared/directoryOrder.js";
 import type { ApiAsset, ContractCollection, ContractFolder, ContractProject, ContractWorkspace } from "@apicc/core";
 import { isDefaultCollectionId } from "@apicc/core/schema";
@@ -6,7 +7,7 @@ import { localTreeNodeKey, type LocalRootTreeNodeDTO, type LocalTreeNodeDTO, typ
 
 export type { TreeNodeDTO };
 
-function apiNode(locator: ApiLocator, asset: ApiAsset): LocalTreeNodeDTO {
+function apiNode(locator: ApiLocator, asset: ApiAsset, project: ContractProject): LocalTreeNodeDTO {
   const identity = { source: "local" as const, kind: "api" as const, locator };
   const protocol = asset.contract.request.protocol;
   const method = protocol === "soap" ? "POST" : protocol === "http" ? asset.contract.request.method : undefined;
@@ -15,6 +16,7 @@ function apiNode(locator: ApiLocator, asset: ApiAsset): LocalTreeNodeDTO {
     id: asset.contract.id,
     key: localTreeNodeKey(identity),
     label: asset.contract.metadata.name,
+    ...(asset.contract.responses?.length ? {responseSummaries:asset.contract.responses.map(r=>responseSummary(r,project.components??[]))} : {}),
     protocol,
     ...(method === undefined ? {} : { method }),
   };
@@ -22,7 +24,7 @@ function apiNode(locator: ApiLocator, asset: ApiAsset): LocalTreeNodeDTO {
 
 function folderNode(
   locator: Omit<FolderLocator, "folderIds"> & { folderIds: string[] },
-  folder: ContractFolder,
+  folder: ContractFolder, project: ContractProject,
 ): LocalTreeNodeDTO {
   const typedLocator: FolderLocator = { ...locator, folderIds: [...locator.folderIds] };
   const identity = { source: "local" as const, kind: "folder" as const, locator: typedLocator };
@@ -32,13 +34,13 @@ function folderNode(
     key: localTreeNodeKey(identity),
     label: folder.name,
     children: [
-      ...folder.folders.map((child) => folderNode({ ...typedLocator, folderIds: [...typedLocator.folderIds, child.id] }, child)),
-      ...folder.apis.map((asset) => apiNode({ ...typedLocator, apiId: asset.contract.id }, asset)),
+      ...folder.folders.map((child) => folderNode({ ...typedLocator, folderIds: [...typedLocator.folderIds, child.id] }, child, project)),
+      ...folder.apis.map((asset) => apiNode({ ...typedLocator, apiId: asset.contract.id }, asset, project)),
     ],
   };
 }
 
-function collectionNode(locator: ProjectLocator, collection: ContractCollection): LocalTreeNodeDTO {
+function collectionNode(locator: ProjectLocator, collection: ContractCollection, project: ContractProject): LocalTreeNodeDTO {
   const typedLocator: CollectionLocator = { ...locator, collectionId: collection.id };
   const identity = { source: "local" as const, kind: "collection" as const, locator: typedLocator };
   return {
@@ -48,15 +50,15 @@ function collectionNode(locator: ProjectLocator, collection: ContractCollection)
     label: collection.name,
     ...(isDefaultCollectionId(locator.projectId, collection.id) ? { isDefault: true } : {}),
     children: [
-      ...collection.folders.map((folder) => folderNode({ ...typedLocator, folderIds: [folder.id] }, folder)),
-      ...collection.apis.map((asset) => apiNode({ ...typedLocator, folderIds: [], apiId: asset.contract.id }, asset)),
+      ...collection.folders.map((folder) => folderNode({ ...typedLocator, folderIds: [folder.id] }, folder, project)),
+      ...collection.apis.map((asset) => apiNode({ ...typedLocator, folderIds: [], apiId: asset.contract.id }, asset, project)),
     ],
   };
 }
 
 function projectNode(locator: ProjectLocator, project: ContractProject): LocalTreeNodeDTO {
   const identity = { source: "local" as const, kind: "project" as const, locator };
-  const collections = displayCollections(project).map((collection) => collectionNode(locator, collection));
+  const collections = displayCollections(project).map((collection) => collectionNode(locator, collection, project));
   return {
     ...identity,
     id: project.id,
