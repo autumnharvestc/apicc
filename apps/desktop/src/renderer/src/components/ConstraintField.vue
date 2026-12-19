@@ -80,11 +80,19 @@ const showValues = ref(false);
 const advanced = ref(false);
 const trigger = ref<HTMLButtonElement>();
 const picker = ref<HTMLButtonElement>();
+function closeValues() {
+  showValues.value = false;
+  void nextTick(() => picker.value?.focus());
+}
+function dismissValues(event: KeyboardEvent) {
+  if (!showValues.value) return;
+  event.stopPropagation();
+  closeValues();
+}
 function close() {
-  const target = showValues.value ? picker.value : trigger.value;
   showValues.value = false;
   rules.value = undefined;
-  void nextTick(() => target?.focus());
+  void nextTick(() => trigger.value?.focus());
 }
 watch(() => [props.draftScope, props.schema, props.readOnly, props.reference, props.file, props.location], () => {
   rules.value = undefined;
@@ -133,7 +141,7 @@ function pick(value: string) {
   emit("update:value", value);
   // Typing an empty value can restore a missing field. An explicit choice means to send it.
   if (value === "") emit("select-empty");
-  close();
+  closeValues();
 }
 function testId(key: string, fallback: string) {
   return props.designKey ? "design-parameter-" + key + "-" + props.designKey + "-" + props.index : fallback;
@@ -182,7 +190,7 @@ function toggleAdvanced() {
         <slot name="value"><input class="kv-value" :data-testid="testId('value','kv-value')" :value="value ?? ''" :disabled="readOnly" :aria-label="t('requestWorkbench.value')"
           :placeholder="t('requestWorkbench.value')" @input="emit('update:value', ($event.target as HTMLInputElement).value)" /></slot>
         <button v-if="!file && !sensitive && !readOnly && (!reference || schema)" ref="picker" type="button" data-testid="field-values"
-          :aria-label="zh ? '快捷值' : 'Quick values'" :title="zh ? '快捷值' : 'Quick values'" :aria-expanded="showValues" @click="showValues = !showValues"><DownOutlined /></button>
+          :aria-label="zh ? '快捷值' : 'Quick values'" :title="zh ? '快捷值' : 'Quick values'" :aria-expanded="showValues" @keydown.esc="dismissValues" @click="showValues = !showValues"><DownOutlined /></button>
       </div>
       <div v-if="!file" class="summary">
         <button ref="trigger" type="button" data-testid="field-constraints" :title="summary" :aria-expanded="!!rules"
@@ -199,12 +207,12 @@ function toggleAdvanced() {
       </div>
     </div>
     <div v-if="warning" class="warning" role="status" data-testid="field-warning">{{ warning }}</div>
-    <div v-if="showValues && !file && !sensitive && !readOnly" class="candidates" @keydown.esc.stop="close">
+    <div v-if="showValues && !file && !sensitive && !readOnly" class="candidates" @keydown.esc="dismissValues">
       <button v-for="(sample,i) in candidates" :key="i" type="button" :data-testid="'sample-' + sample.rule" @click="pick(String(sample.value))">
         {{ candidateLabel(sample.rule, zh) }} · <code>{{ sample.value === "" ? '""' : sample.value }}</code>
       </button>
       <span v-if="!candidates.length">{{ zh ? '没有可直接填入的值' : 'No values can be filled directly' }}</span>
-      <button type="button" data-testid="sample-cancel" @click="close">{{ zh ? '取消' : 'Cancel' }}</button>
+      <button type="button" data-testid="sample-cancel" @click="closeValues">{{ zh ? '取消' : 'Cancel' }}</button>
     </div>
     <template v-if="rules && !file">
       <label class="rule-title">{{ name }} · {{ zh ? '类型' : 'Type' }}

@@ -2194,19 +2194,20 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       if (child.kind !== "folder") throw Error("Expected child");
       await workspace.refresh();
       await expandAllCollapsedTreeContainers(wrapper);
-      async function openFolder(id: string) {
+      async function openFolder(id: string, expectedTabs: number) {
         const node = wrapper.findAll('[data-testid="tree-container-row"]').find(row => row.get(".row-title").attributes("data-node-id") === id)!;
         await node.get('[data-testid="tree-more"]').trigger("click");
         expect(expectBody("container-manage").text()).toBe("文件夹设置");
         await expectBody("container-manage").trigger("click");
-        await flushPromises();
+        await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
+        await vi.waitFor(() => expect(wrapper.findAll('[data-testid="container-tab"]')).toHaveLength(expectedTabs));
         expect(wrapper.findAll('[data-container-section]')).toHaveLength(6);
         expect(wrapper.find('[data-container-section="variables"]').exists()).toBe(false);
         expect(wrapper.find('[data-container-section="urls"]').exists()).toBe(false);
       }
-      await openFolder(parent.id);
+      await openFolder(parent.id, 1);
       await wrapper.get('[data-testid="container-description"]').setValue("保留父级草稿");
-      await openFolder(child.id);
+      await openFolder(child.id, 2);
       expect(wrapper.findAll('[data-testid="container-tab"]')).toHaveLength(2);
       await wrapper.get('[data-testid="container-description"]').setValue("子目录描述");
       await wrapper.get('[data-container-section="pre"]').trigger("click");
@@ -2257,7 +2258,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await workspace.refresh();
       await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
       await expectBody("container-manage").trigger("click");
-      await flushPromises();
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
       await wrapper.get('[data-container-section="urls"]').trigger("click");
       const url = () => wrapper.get('[data-environment="' + child.id + '"]');
       expect(url().attributes("placeholder")).toBe("https://parent.invalid");
@@ -2339,7 +2340,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await workspace.refresh();
       await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
       await expectBody("container-manage").trigger("click");
-      await flushPromises();
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
       await wrapper.get('[data-testid="container-description"]').setValue("保留修改");
       await wrapper.get('[data-testid="topbar-home"]').trigger("click");
       await wrapper.get('[data-testid="project-card-' + other.id + '"]').trigger("click");
@@ -2381,7 +2382,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       };
       await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
       await expectBody("container-manage").trigger("click");
-      await flushPromises();
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
       await wrapper.get('[data-container-section="urls"]').trigger("click");
       const input = wrapper.get('[data-testid="container-base-url"]');
       const environment = input.attributes("data-environment")!;
@@ -2424,7 +2425,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       };
       await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
       await expectBody("container-manage").trigger("click");
-      await flushPromises();
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
       await wrapper.get('[data-container-section="auth"]').trigger("click");
       await wrapper.get('[data-testid="container-auth"]').setValue("bearer");
       await wrapper.get('[data-testid="container-reference"]').setValue("reference-only");
@@ -2458,7 +2459,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await wrapper.get('[data-testid="container-close"]').trigger("click");
       await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
       await expectBody("container-manage").trigger("click");
-      await flushPromises();
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
       await wrapper.get('[data-container-section="post"]').trigger("click");
       expect(wrapper.findAll('[data-testid="container-op-content"]').at(-1)!.attributes("data-source-field")).toBe(saved.postOperations.at(-1)!.id);
       await wrapper.get('[data-testid="container-close"]').trigger("click");
@@ -2559,7 +2560,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         ? JSON.parse(JSON.stringify(online.execution.view)) : initial(input);
       await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
       await expectBody("container-manage").trigger("click");
-      await flushPromises();
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
       await wrapper.get('[data-testid="container-description"]').setValue("旧收据不可清空草稿");
       await wrapper.get('[data-testid="container-save"]').trigger("click");
       await flushPromises();
@@ -3083,14 +3084,25 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(requestEditor.props("requestTab")).toMatchObject({ ...originalFreeTab, tabId: session.tabId, source: { kind: "free" } });
 
       expect(bodyFind("free-save-name")).not.toBeNull();
-      await vi.waitFor(() => expect((expectBody("free-save-submit").element as HTMLButtonElement).disabled,
-        `${expectBody("free-save-target").text()} ${bodyFind("free-save-target-missing")?.text() ?? ""}`).toBe(false));
-      await expectBody("free-save-submit").trigger("click");
-      await flushPromises();
-      await flushPromises();
-      const finalFreeSaveError = bodyFind("free-save-error");
-      if (finalFreeSaveError) throw new Error(`有效 URL 保存被拒绝：${finalFreeSaveError.text()}`);
-      await vi.waitFor(() => expect(wrapper.findComponent(RequestEditor).attributes("data-source-kind")).toBe("asset"));
+      await vi.waitFor(() => {
+        const submit = expectBody("free-save-submit");
+        expect((submit.element as HTMLButtonElement).disabled,
+          `${expectBody("free-save-target").text()} ${bodyFind("free-save-target-missing")?.text() ?? ""}`).toBe(false);
+        expect(submit.classes()).not.toContain("ant-btn-loading");
+      });
+      const saveDraft = vi.spyOn(failingApi, "apiCreateFromRequestDraft");
+      try {
+        await expectBody("free-save-submit").trigger("click");
+        expect(saveDraft).toHaveBeenCalledTimes(1);
+        const persisted = await saveDraft.mock.results[0]!.value;
+        expect(persisted.locator).toMatchObject({ ...createdModule.locator, apiId: expect.any(String) });
+      } finally {
+        saveDraft.mockRestore();
+      }
+      await vi.waitFor(() => {
+        expect(bodyFind("free-save-error")?.text()).toBeUndefined();
+        expect(wrapper.findComponent(RequestEditor).attributes("data-source-kind")).toBe("asset");
+      });
 
       const convertedRequestEditor = wrapper.findComponent(RequestEditor);
       expect(convertedRequestEditor.attributes("data-source-kind")).toBe("asset");

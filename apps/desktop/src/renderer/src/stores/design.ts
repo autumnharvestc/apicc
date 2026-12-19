@@ -1,11 +1,13 @@
 import { createPinia, defineStore } from "pinia";
 import { watch } from "vue";
+import { IpcChannel } from "../../../shared/channels.js";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { DesignPreviewResult } from "../../../shared/design.js";
 import type { useEditorStore } from "./editor.js";
 import type { DocumentScope } from "@apicc/core";
 
 type Editor = ReturnType<typeof useEditorStore>;
+const exportErrorPrefix = `Error invoking remote method '${IpcChannel.DesignExport}': Error: `;
 interface DesignDraft { content: string; snapshot: string; generation: number; editorGeneration: number }
 export interface DesignControlDraft { value: string; error: string }
 
@@ -304,6 +306,12 @@ export function useDesignStore(api: ApiccApi, editor: Editor) {
           format,
           ...options,
           scope,
+        }).catch((error: unknown) => {
+          if (error instanceof Error && error.message.startsWith(exportErrorPrefix)) {
+            const detail = error.message.slice(exportErrorPrefix.length);
+            if (detail.trim()) throw new Error(detail);
+          }
+          throw error;
         });
       },
     },

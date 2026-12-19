@@ -117,6 +117,38 @@ describe("contract field rules", () => {
     expect(wrapper.find(byId("sample-empty")).exists()).toBe(false);
   });
 
+  it("dismisses quick values from the focused trigger and only consumes Escape while open", async () => {
+    const { wrapper, click } = setup();
+    const trigger = wrapper.get<HTMLButtonElement>(byId("field-values"));
+    trigger.element.focus();
+    await click("field-values");
+    expect(trigger.attributes("aria-expanded")).toBe("true");
+    const bubbled: string[] = [];
+    wrapper.element.addEventListener("keydown", (event: Event) => bubbled.push((event as KeyboardEvent).key));
+    await trigger.trigger("keydown", { key: "Escape" });
+    expect(wrapper.find(byId("sample-cancel")).exists()).toBe(false);
+    expect(trigger.attributes("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger.element);
+    expect(wrapper.emitted("update:value")).toBeUndefined();
+    expect(bubbled).toEqual([]);
+    await trigger.trigger("keydown", { key: "Escape" });
+    expect(bubbled).toEqual(["Escape"]);
+  });
+
+  it("keeps the pending rule edits when cancelling or choosing quick values", async () => {
+    const { wrapper, click, set } = setup();
+    await click("field-constraints");
+    await set("rule-min", "-1");
+    for (const action of ["sample-cancel", "sample-maximum"]) {
+      await click("field-values");
+      await click(action);
+      expect(wrapper.get<HTMLInputElement>(byId("rule-min")).element.value).toBe("-1");
+      expect(document.activeElement).toBe(wrapper.get(byId("field-values")).element);
+    }
+    expect(wrapper.emitted("update:value")).toEqual([["5"]]);
+    expect(wrapper.emitted("update:schema")).toBeUndefined();
+  });
+
   it("keeps the schema type visible next to the multipart part kind", () => {
     const { i18n } = createI18nInstance();
     i18n.global.locale.value = "zh-CN";

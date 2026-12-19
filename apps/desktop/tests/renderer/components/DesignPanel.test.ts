@@ -899,19 +899,33 @@ describe("DesignPanel", () => {
     expect(sends).toBe(0);
   });
 
-  it("导出链路拒绝时经 reportError 上报（不静默吞没）", async () => {
+  const exportPrefix = "Error invoking remote method 'design:export': Error: ";
+  const responseRequired = "无法导出 OpenAPI，未写入文件。contract.responses · 每个操作至少需要一个响应。 (OPENAPI_RESPONSES_REQUIRED)";
+  it.each([
+    ["", "导出失败（测试注入）"],
+    [exportPrefix, responseRequired],
+    [exportPrefix, "OpenAPI export failed. No file was written.\ncontract.responses · Each operation requires a response. (OPENAPI_RESPONSES_REQUIRED)"],
+    ["", "导出提示：" + exportPrefix + "示例原文"],
+    ["", "Error invoking remote method 'another:export': Error: 保留其他错误"],
+    ["", exportPrefix],
+  ])("导出链路拒绝时经 reportError 保留业务说明 %#", async (prefix, reason) => {
     const errors: unknown[] = [];
     const { wrapper, api, design } = await mountDesignPanel({ reportError: (e: unknown) => { errors.push(e); } });
-    api.designExport = async () => { throw new Error("导出失败（测试注入）"); };
+    api.designExport = async () => { throw new Error(prefix + reason); };
     let exportPromise: Promise<string> | undefined;
     const originalExport = design.exportDocument.bind(design);
     design.exportDocument = (...args) => (exportPromise = originalExport(...args));
     await wrapper.find('[data-testid="design-export"]').trigger("click");
     await flushPromises();
+    if (prefix) {
+      document.querySelector<HTMLInputElement>('[data-testid="design-export-format"] input[value="openapi-3.1"]')!.click();
+      await flushPromises();
+    }
     await clickTeleported("design-export-saved");
     await exportPromise?.catch(() => "");
     expect(errors).toHaveLength(1);
-    expect((errors[0] as Error).message).toBe("导出失败（测试注入）");
+    expect((errors[0] as Error).message).toBe(reason);
+    expect(api.designExportCalls).toHaveLength(0);
   });
 });
 
