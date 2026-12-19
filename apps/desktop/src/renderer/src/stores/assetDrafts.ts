@@ -1,3 +1,4 @@
+import { hasAssetBodyEdits } from "../lib/requestBody.js";
 import { reactive, shallowReactive } from "vue";
 import type { ApiRequest, ComponentAsset, ModelAsset } from "@apicc/core";
 
@@ -28,7 +29,8 @@ export function hasInactiveProtocolEdits(owner: ProtocolDraftOwner) {
 }
 
 export function hasOnlineEditorDrafts(owner: AssetControlDraftOwner & ProtocolDraftOwner & { api: unknown; snapshot: string }) {
-  return (owner.api !== null && JSON.stringify(owner.api) !== owner.snapshot) || hasAssetControlDrafts(owner) || hasInactiveProtocolEdits(owner);
+  return (owner.api !== null && JSON.stringify(owner.api) !== owner.snapshot) || hasAssetControlDrafts(owner) || hasInactiveProtocolEdits(owner)
+    || hasAssetBodyEdits(owner.api as import("@apicc/core").ApiAsset | null);
 }
 export interface ProjectAssetDrafts {
   models: Map<string, ModelDraft>;

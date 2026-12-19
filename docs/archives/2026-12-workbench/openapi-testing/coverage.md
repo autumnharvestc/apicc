@@ -1,6 +1,6 @@
 # CI159 后接口改进归档核对
 
-2026-12-19 · `feature/improve-261213` · 基线 ef2abf56 · **四轮共 114 项、251 条分模式路径，均待实施**。P1 有 91 项，P2 有 20 项，P3 有 3 项。按专题和编号计数，同一问题可能需要多个入口分别验收。
+2026-12-19 · `feature/improve-261213` · 基线 ef2abf56 · **四轮共 114 项、251 条分模式路径，[分批实施中](implementation.md)**。P1 有 91 项，P2 有 20 项，P3 有 3 项。按专题和编号计数，同一问题可能需要多个入口分别验收。
 
 [工作台索引](../README.md) · [原契约专题](README.md) · [逐项追踪方法](../../../requirements-tracking.md) · [接口四证](../../../api-workbench-verification.md)
 
@@ -10,10 +10,10 @@
 
 | 原问题和建议 | 需求 | 证据 | 状态 |
 | --- | --- | --- | --- |
-| [找不到路径和查询参数的范围](parameter-constraints/README.md) | [16 项](parameter-constraints/requirements.md) | [36 条](parameter-constraints/evidence.md) | P1 待实施 |
-| [表单缺约束入口及其他请求体的契约问题](request-body-constraints/README.md) | [36 项](request-body-constraints/requirements.md) | [86 条](request-body-constraints/evidence.md) | P1～P3 待实施 |
-| [JSON 多屏、嵌套不清、响应删除缺口及方案 C](schema-responses/README.md) | [26 项](schema-responses/requirements.md) | [54 条](schema-responses/evidence.md) | P1～P2 待实施 |
-| [项目工具中的项目资产和八种 HTTP 请求体实机复查](asset-body-editing/README.md) | [36 项](asset-body-editing/requirements.md) | [75 条](asset-body-editing/evidence.md) | P1～P2 待实施 |
+| [找不到路径和查询参数的范围](parameter-constraints/README.md) | [16 项](parameter-constraints/requirements.md) | [36 条](parameter-constraints/evidence.md) | P1 见分模式表 |
+| [表单缺约束入口及其他请求体的契约问题](request-body-constraints/README.md) | [36 项](request-body-constraints/requirements.md) | [86 条](request-body-constraints/evidence.md) | P1～P3 见分模式表 |
+| [JSON 多屏、嵌套不清、响应删除缺口及方案 C](schema-responses/README.md) | [26 项](schema-responses/requirements.md) | [54 条](schema-responses/evidence.md) | P1～P2 见分模式表 |
+| [项目工具中的项目资产和八种 HTTP 请求体实机复查](asset-body-editing/README.md) | [36 项](asset-body-editing/requirements.md) | [75 条](asset-body-editing/evidence.md) | P1～P2 见分模式表 |
 
 ## 从原问题反查到验收项
 
@@ -41,7 +41,7 @@
 | 三 | 多屏长表单改为紧凑树表，行内编辑、父子层级和错误定位。悬停或键盘聚焦可操作新增子项、复制和删除 | SCH-1～4 |
 | 三 | 字段详情按需打开，可移除可选结构。JSON 数据与结构分区，本地和在线请求、参数、响应及资产复用 | SCH-5～8 |
 | 三 | 粘贴或导入 Schema、批量与键盘、搜索展开、放大、模型及组合引用 | SCH-9～12 |
-| 三 | 方案 C。目录只展开状态和说明，子项定位契约、父项返回请求。原接口内的响应选择器、添加和保存，按媒体切换响应体、头及示例，无第二份常驻列表 | NAVRESP-1～3 |
+| 三 | 方案 C。目录只展开状态和说明，子项定位契约、父项返回请求。原接口内选择、添加和保存响应。响应头由同一响应的各媒体共享，结构与示例按媒体切换，无第二份常驻列表 | NAVRESP-1～3 |
 | 三 | 同一接口草稿、未保存项和前进后退。实际响应与预期契约分离，导航不重发 | NAVRESP-4～5 |
 | 三 | 连加出现两个 200、媒体输入串值或重复静默、引用转内联重置为空白 200 | RESPFIX-1～3 |
 | 三 | 单独删除每个示例、列表和编辑、复制重命名、引用和解除引用 | EXAMPLE-1～3 |
@@ -64,6 +64,10 @@
 4. 表单改名与导出、字段切换与草稿恢复、实际执行分别查 FORMDEF、BODYDRAFT 和 FORMRUN。文件选择与材料来源另查 BODYFILE，文件业务约束和异常用例继续查 UPLOAD。
 5. 先处理误写、丢失、正文失真和文件风险，再做共用结构、响应契约及双端交互，最后处理搜索、引用与各类型扩展。完整顺序保留在[本轮交互边界](asset-body-editing/README.md)和[原分级建议](request-body-constraints/README.md)。没有因分批取消 P2、P3。
 
+### 2026-12-19 独审补充
+
+按原有编号加强验收。NAVRESP-3 对照同一响应切换媒体时头不变、切换响应时头不串用。GENBODY-1、GENBODY-3 与 FIELDUI-1～3 除路径及查询外，固定合成的非敏感头和 Cookie，在非 JSON 正文下分别核对预览、选择采用、重开及本地、在线本机、代理收件和历史。已认证或被保护字段仍不得生成敏感内容。
+
 ## 更早轮次
 
 按原清单和分模式记录核对，五份历史清单的关闭检查均返回 0。这里只复核归档，未重新执行历史用例。
@@ -80,6 +84,6 @@
 
 ## 复核方法
 
-2026-12-19 本次核对结果。按轮次展开上表的编号范围，与四份需求逐项双向比对，114 个编号各有一处主要归属，无漏列、重复或额外编号。原复查八个编号全部保留。按每项适用模式展开后与分模式表逐行比对，251 条均为待实施，无缺行。前三份范围摘要与补登前一致。更早五份清单与 `ef2abf56` 中的各自范围摘要相符。
+2026-12-19 本次核对结果。按轮次展开上表的编号范围，与四份需求逐项双向比对，114 个编号各有一处主要归属，无漏列、重复或额外编号。原复查八个编号全部保留。按每项适用模式展开后与分模式表逐行比对，开工前 251 条均为待实施，无缺行。前三份范围摘要与补登前一致。更早五份清单与 `ef2abf56` 中的各自范围摘要相符。
 
-从原问题和建议反查本表，包含正文、表格、示意、风险及附带操作。依次展开编号、比对需求集合和各模式证据行，再逐目录执行 `node scripts/check-requirements.mjs <清单目录>`。历史关闭检查另加 `--close`。CI159 后四份清单目前关闭检查应返回 2，原因均为待实施。脚本能检查结构和范围摘要，无法识别一开始没被抄入清单的建议，后续补项须保留原始问题和对应关系。
+从原问题和建议反查本表，包含正文、表格、示意、风险及附带操作。依次展开编号、比对需求集合和各模式证据行，再逐目录执行 `node scripts/check-requirements.mjs <清单目录>`。历史关闭检查另加 `--close`。CI159 后四份清单在开工前的关闭检查应返回 2，原因均为待实施。脚本能检查结构和范围摘要，无法识别一开始没被抄入清单的建议，后续补项须保留原始问题和对应关系。

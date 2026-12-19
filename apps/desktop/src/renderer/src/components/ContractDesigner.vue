@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { changePartKind, editBodyKind, bodyKinds } from "../lib/requestBody.js";
 import { computed, toRaw } from "vue";
 import { useI18n } from "vue-i18n";
 import { DeleteOutlined, PlusOutlined, WarningOutlined } from "@ant-design/icons-vue";
@@ -32,7 +33,6 @@ const parameterGroups = [
   { key: "headers", name: "header", location: "header" }, { key: "cookies", name: "cookie", location: "cookie" },
 ] as const;
 const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
-const bodyKinds = ["none", "json", "xml", "text", "graphql", "urlencoded", "multipart", "binary"] as const;
 const protocols = ["http", "websocket", "soap"] as const;
 function forwardControlDraft(path: string, value: string, error: string | null) {
   emit("update:controlDraft", path, value, error);
@@ -103,15 +103,9 @@ function setBodyKind(kind: string) {
   if (props.readOnly || request.value?.protocol !== "http") return;
   const bodyKind = kind as (typeof bodyKinds)[number];
   if (!bodyKinds.includes(bodyKind) || request.value.body.kind === bodyKind) return;
-  clearControlDrafts(`${props.draftScope}.request.body`);
-  switch (bodyKind) {
-    case "none": request.value.body = { kind: bodyKind }; break;
-    case "json": case "xml": case "text": request.value.body = { kind: bodyKind, content: "" }; break;
-    case "graphql": request.value.body = { kind: bodyKind, query: "", variables: "" }; break;
-    case "urlencoded": request.value.body = { kind: bodyKind, fields: [] }; break;
-    case "multipart": request.value.body = { kind: bodyKind, entries: [] }; break;
-    case "binary": request.value.body = { kind: bodyKind, file: { path: "" }, contentType: "application/octet-stream" }; break;
-  }
+  request.value.body = editBodyKind(request.value.body, bodyKind, {
+    prefix: props.draftScope + ".request.body", drafts: props.drafts, clear: clearControlDrafts, restore: forwardControlDraft,
+  });
 }
 
 function setBodySchema(value: SchemaNode | undefined) {
@@ -189,10 +183,7 @@ function setMultipartEntryKind(index: number, kind: string) {
   if (kind !== "text" && kind !== "file") return;
   const previous = request.value.body.entries[index];
   if (!previous || previous.kind === kind) return;
-  const next: MultipartEntry = kind === "file"
-    ? { kind, id: previous.id, name: previous.name, file: { path: "" }, filename: "", contentType: "application/octet-stream", enabled: previous.enabled }
-    : { kind, id: previous.id, name: previous.name, value: "", enabled: previous.enabled };
-  request.value.body.entries.splice(index, 1, next);
+  request.value.body.entries.splice(index, 1, changePartKind(previous,kind));
 }
 
 function addBodyEntry(body: Extract<ApiRequest, { protocol: "http" }>['body']): void {

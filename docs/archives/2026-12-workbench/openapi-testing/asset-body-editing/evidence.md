@@ -40,28 +40,28 @@
 | ASSETUI-4 | 在线 | 待实施 | — | — | — | 认证字段、引用与凭据操作堆叠，切换需复验 |
 | ASSETUI-5 | 本地 | 待实施 | — | — | — | 待消除名称歧义并保留原校验行为 |
 | ASSETUI-5 | 在线 | 待实施 | — | — | — | 待消除名称歧义并保留原校验行为 |
-| BODYUX-01 | 本地 | 待实施 | — | — | — | 切回原类型会重建空内容 |
-| BODYUX-01 | 在线 | 待实施 | — | — | — | 切回原类型会重建空内容 |
-| BODYDRAFT-1 | 本地 | 待实施 | — | — | — | JSON 切无后再切回为空 |
-| BODYDRAFT-1 | 在线 | 待实施 | — | — | — | JSON 切无后再切回为空 |
-| BODYDRAFT-2 | 本地 | 待实施 | — | — | — | XML 正文与结构同时消失 |
-| BODYDRAFT-2 | 在线 | 待实施 | — | — | — | XML 正文与结构同时消失 |
-| BODYDRAFT-3 | 本地 | 待实施 | — | — | — | 切回后操作名为空 |
-| BODYDRAFT-3 | 在线 | 待实施 | — | — | — | 切回后操作名为空 |
-| BODYDRAFT-4 | 本地 | 待实施 | — | — | — | 两类表单丢行，分段切换丢文本 |
-| BODYDRAFT-4 | 在线 | 待实施 | — | — | — | 两类表单丢行，分段切换丢文本 |
-| BODYDRAFT-5 | 本地 | 待实施 | — | — | — | 待核对仅活动类型被持久化与发送 |
-| BODYDRAFT-5 | 本机 | 待实施 | — | — | — | 待核对仅活动类型被持久化与发送 |
-| BODYDRAFT-5 | 代理 | 待实施 | — | — | — | 待核对仅活动类型被持久化与发送 |
-| BODYDRAFT-6 | 本地 | 待实施 | — | — | — | 待明确草稿清理时机 |
-| BODYDRAFT-6 | 在线 | 待实施 | — | — | — | 待明确草稿清理时机 |
-| BODYUX-02 | 本地 | 待实施 | — | — | — | 两端文本变成 7 字符，XML 首尾字符码为 34 |
-| BODYUX-02 | 在线 | 待实施 | — | — | — | 两端文本变成 7 字符，XML 首尾字符码为 34 |
-| BODYEXP-1 | 本地 | 待实施 | — | — | — | 待补类型检查和替换撤回 |
-| BODYEXP-1 | 在线 | 待实施 | — | — | — | 待补类型检查和替换撤回 |
-| BODYEXP-2 | 本地 | 待实施 | — | — | — | 基线只查了编辑区，待核对实际收件和历史 |
-| BODYEXP-2 | 本机 | 待实施 | — | — | — | 基线只查了编辑区，待核对实际收件和历史 |
-| BODYEXP-2 | 代理 | 待实施 | — | — | — | 基线只查了编辑区，待核对实际收件和历史 |
+| BODYUX-01 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYUX-01 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-1 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-1 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-2 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-2 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-3 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-3 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-4 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-4 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-5 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-5 | 本机 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-5 | 代理 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-6 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYDRAFT-6 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
+| BODYUX-02 | 本地 | 部分 | ef2abf56 → B1 按正文类型应用与撤回 | bodyDrafts、OnlineApiEditor | — | 待核对传输字节、落盘与历史 |
+| BODYUX-02 | 在线 | 部分 | ef2abf56 → B1 按正文类型应用与撤回 | bodyDrafts、OnlineApiEditor | — | 待核对传输字节、落盘与历史 |
+| BODYEXP-1 | 本地 | 部分 | ef2abf56 → B1 按正文类型应用与撤回 | bodyDrafts、OnlineApiEditor | — | 待核对传输字节、落盘与历史 |
+| BODYEXP-1 | 在线 | 部分 | ef2abf56 → B1 按正文类型应用与撤回 | bodyDrafts、OnlineApiEditor | — | 待核对传输字节、落盘与历史 |
+| BODYEXP-2 | 本地 | 部分 | ef2abf56 → B1 按正文类型应用与撤回 | bodyDrafts、OnlineApiEditor | — | 待核对传输字节、落盘与历史 |
+| BODYEXP-2 | 本机 | 部分 | ef2abf56 → B1 按正文类型应用与撤回 | bodyDrafts、OnlineApiEditor | — | 待核对传输字节、落盘与历史 |
+| BODYEXP-2 | 代理 | 部分 | ef2abf56 → B1 按正文类型应用与撤回 | bodyDrafts、OnlineApiEditor | — | 待核对传输字节、落盘与历史 |
 | BODYUX-03 | 本地 | 待实施 | — | — | — | 本地分段按钮和在线下拉的操作不一致 |
 | BODYUX-03 | 在线 | 待实施 | — | — | — | 本地分段按钮和在线下拉的操作不一致 |
 | BODYUI-1 | 本地 | 待实施 | — | — | — | 基线十行本地 1068 px、在线 374 px |

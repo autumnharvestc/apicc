@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BodyExamples from "./BodyExamples.vue";
 import { directoryModuleLabel, distinguishDestinations, destinationPath } from "../directoryLabels.js";
 import { formatRequestAddress as requestUrl, parseRequestAddress } from "@apicc/core/request/address";
 import { addressError, applyAddress, splitPath, protocolBaseUrl } from "../lib/requestAddress.js";
@@ -191,7 +192,7 @@ const requestPanel = computed({
 });
 const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 const authKinds = ["none", "bearer", "basic", "apikey"];
-import { bodyKinds, editBodyKind } from "../lib/requestBody.js";
+import { bodyKinds, editBodyKind, changePartKind } from "../lib/requestBody.js";
 const parameterLocations = ["path", "query", "header", "cookie"] as const;
 type ParameterLocation = (typeof parameterLocations)[number];
 const parameterKeys: Record<ParameterLocation, ParameterListKey> = {
@@ -712,18 +713,6 @@ function updateBodySchema(schema: SchemaNode | undefined) {
   else body.schema = schema;
 }
 
-function bodyExamples(): unknown[] {
-  const schema = bodySchema();
-  return schema?.examples ?? [];
-}
-
-function useBodyExample(index: number) {
-  const body = request.value?.protocol === "http" ? request.value.body : undefined;
-  const example = bodyExamples()[index];
-  if (!body || (body.kind !== "json" && body.kind !== "xml" && body.kind !== "text") || example === undefined) return;
-  body.content = JSON.stringify(example, null, 2);
-}
-
 function addBodyEntry(body: Extract<RequestBody, { kind: "multipart" | "urlencoded" }>) {
   if (body.kind === "urlencoded") body.fields.push({ id: crypto.randomUUID(), name: "", value: "", enabled: true });
   else body.entries.push({ kind: "text", id: crypto.randomUUID(), name: "", value: "", enabled: true });
@@ -738,10 +727,7 @@ function setMultipartEntryKind(index: number, kind: "text" | "file") {
   const body = request.value?.protocol === "http" ? request.value.body : undefined;
   const previous = body?.kind === "multipart" ? body.entries[index] : undefined;
   if (body?.kind !== "multipart" || !previous || previous.kind === kind) return;
-  const next: MultipartEntry = kind === "file"
-    ? { kind, id: previous.id, name: previous.name, file: { path: "" }, enabled: previous.enabled }
-    : { kind, id: previous.id, name: previous.name, value: "", enabled: previous.enabled };
-  body.entries.splice(index, 1, next);
+  body.entries.splice(index, 1, changePartKind(previous, kind));
 }
 
 async function chooseBinaryFile(target: { file: { path: string } }, key: string) {
@@ -1094,10 +1080,7 @@ async function saveRequest(requestOnly: boolean) {
             </template>
             <section v-if="['json', 'xml', 'text'].includes(request.body.kind)" class="body-schema">
               <SchemaEditor :model-value="bodySchema()" :models="models ?? assets?.models ?? []" :read-only="editor.readOnly" :view-model="viewModel" @update:model-value="updateBodySchema($event as SchemaNode | undefined)" />
-              <div v-if="bodyExamples().length" class="examples" data-testid="body-examples">
-                <span>{{ t('contract.schemaExamples') }}</span>
-                <button v-for="(example, index) in bodyExamples()" :key="index" type="button" :data-testid="`body-example-use-${index}`" :disabled="editor.readOnly" @click="useBodyExample(index)">{{ t('contract.useExample', { index: index + 1 }) }}</button>
-              </div>
+              <BodyExamples v-if="bodyText" :body="bodyText" :read-only="editor.readOnly" />
             </section>
           </div>
         </div>

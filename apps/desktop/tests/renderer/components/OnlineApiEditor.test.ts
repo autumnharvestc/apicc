@@ -51,6 +51,37 @@ async function fixture() {
 }
 
 describe("在线接口真实契约编辑", () => {
+  it.each(["xml","text"] as const)("按原文应用 %s 示例，可撤回且不覆盖其他正文",async kind=>{
+    const f=await fixture();await f.tab("body");await f.choose("body-kind",kind);
+    const body=f.online.editorApi!.contract.request;
+    if(body.protocol!=="http" || (body.body.kind!=="xml" && body.body.kind!=="text"))throw Error("body expected");
+    const raw=kind==="text"?'hello\\name\n"ok"':'<item id="1">ok</item>';
+    body.body.content='before';
+    body.body.schema={kind:"scalar",type:"string",examples:[raw, {a:1}]};await flushPromises();
+    await f.wrapper.get('[data-testid=body-example-use-0]').trigger('click');
+    expect(body.body.content).toBe(raw);
+    await f.wrapper.get('[data-testid=body-example-undo]').trigger('click');
+    expect(body.body.content).toBe("before");
+    await f.wrapper.get('[data-testid=body-example-use-1]').trigger('click');
+    expect(body.body.content).toBe("before");
+    expect(f.wrapper.get('[data-testid=body-example-error]').text()).toContain("字符串");
+  });
+  it("保留正文类型草稿和错误，保存仅提交当前正文并清理旧值", async () => {
+    const f=await fixture(); await f.tab("body");await f.choose("body-kind","json");
+    await f.wrapper.get('[data-testid=body-content]').setValue('{"original":1}');
+    await f.wrapper.get('[data-testid=schema-add]').trigger('click');
+    await f.wrapper.get('[data-testid=schema-examples]').setValue('["bad');
+    await f.choose("body-kind","text");
+    expect(f.wrapper.find('[data-testid=online-invalid-contract]').exists()).toBe(false);
+    await f.wrapper.get('[data-testid=body-content]').setValue('new');
+    await f.choose("body-kind","json");
+    expect((f.wrapper.get('[data-testid=body-content]').element as HTMLTextAreaElement).value).toBe('{"original":1}');
+    expect((f.wrapper.get('[data-testid=schema-examples]').element as HTMLTextAreaElement).value).toBe('["bad');
+    await f.choose("body-kind","text");
+    expect((await f.saved()).contract.request).toMatchObject({body:{kind:'text',content:'new'}});
+    await f.choose("body-kind","json");
+    expect((f.wrapper.get('[data-testid=body-content]').element as HTMLTextAreaElement).value).toBe('');
+  });
   it("online draft authentication distinguishes explicit opt-out from inheritance after saving", async () => {
     const f = await fixture();
     const draft = reactive({ name: "Login", request: asset().contract.request, target: null, busy: false, error: "", pending: null, needsTarget: true });

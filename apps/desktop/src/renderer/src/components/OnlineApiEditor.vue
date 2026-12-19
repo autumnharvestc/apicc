@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import BodyExamples from "./BodyExamples.vue";
+import { changePartKind, editBodyKind } from "../lib/requestBody.js";
 import { addressError, protocolBaseUrl, splitPath } from "../lib/requestAddress.js";
 import RequestAddressIssue from "./RequestAddressIssue.vue";
 import { inject } from "vue";
@@ -158,20 +160,9 @@ const bodyKind = computed<RequestBody["kind"]>({
   get: () => request.value?.protocol === "http" ? request.value.body.kind : "none",
   set: (kind) => {
     if (!writable.value || request.value?.protocol !== "http") return;
-    const previous = request.value.body;
-    if (previous.kind !== kind) clearControlDrafts("request.http.body");
-    if (kind === "none") request.value.body = { kind };
-    else if (kind === "json" || kind === "xml" || kind === "text") {
-      request.value.body = previous.kind === kind ? previous : { kind, content: "" };
-    } else if (kind === "graphql") {
-      request.value.body = previous.kind === kind ? previous : { kind, query: "", variables: "" };
-    } else if (kind === "urlencoded") {
-      request.value.body = previous.kind === kind ? previous : { kind, fields: [] };
-    } else if (kind === "multipart") {
-      request.value.body = previous.kind === kind ? previous : { kind, entries: [] };
-    } else {
-      request.value.body = previous.kind === kind ? previous : { kind, file: { path: "" }, contentType: "application/octet-stream" };
-    }
+    request.value.body = editBodyKind(request.value.body, kind, {
+      prefix: "request.http.body", drafts: controlDrafts.value, clear: clearControlDrafts, restore: updateControlDraft,
+    });
   },
 });
 
@@ -321,8 +312,7 @@ function setMultipartKind(index: number, kind: string) {
   const body = request.value?.protocol === "http" ? request.value.body : null;
   const previous = body?.kind === "multipart" ? body.entries[index] : null;
   if (!writable.value || body?.kind !== "multipart" || !previous || previous.kind === kind) return;
-  const common = { id: previous.id, name: previous.name, enabled: previous.enabled };
-  body.entries.splice(index, 1, kind === "file" ? { ...common, kind: "file", file: { path: "" } } : { ...common, kind: "text", value: "" });
+  if (kind === 'text' || kind === 'file') body.entries.splice(index, 1, changePartKind(previous, kind));
 }
 async function chooseFile(target: { file: { path: string } }) {
   if (!writable.value || !props.api) return;
@@ -547,7 +537,7 @@ async function chooseFile(target: { file: { path: string } }) {
               <section v-if="request.body.kind === 'json' || request.body.kind === 'xml' || request.body.kind === 'text'" class="body-schema" data-testid="online-body-schema">
                 <h3 class="section-title">{{ t('design.bodySchema') }}</h3><SchemaEditor :key="contextKey" :model-value="bodySchema" :models="assets.models" :read-only="!writable" @update:model-value="updateBodySchema"
                   draft-scope="request.http.body.schema" :drafts="controlDrafts" @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
-                <div v-if="bodySchema?.examples?.length" class="body-examples"><span>{{ t('contract.schemaExamples') }}</span><a-button v-for="(example, index) in bodySchema.examples" :key="index" :disabled="!writable" :data-testid="`body-example-use-${index}`" @click="writable && (request.body.content = JSON.stringify(example, null, 2))">{{ t('contract.useExample', { index: index + 1 }) }}</a-button></div>
+                <BodyExamples :body="request.body" :read-only="!writable" />
               </section>
               <p v-if="fileError" role="alert" class="field-error">{{ fileError }}</p>
             </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { bodyKinds, editBodyKind } from "../lib/requestBody.js";
+import { bodyKinds, editBodyKind, changePartKind } from "../lib/requestBody.js";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ApiRequest, ParameterBinding } from "@apicc/core";
@@ -60,8 +60,7 @@ function toggleFile(i:number){
   if(props.disabled||body.value?.kind!=="multipart")return;
   const current=body.value.entries[i];
   if(!current)return;
-  const {id,enabled,name}=current;
-  body.value.entries[i]=current.kind==="text"?{kind:"file",file:{path:""},id,enabled,name}:{kind:"text",value:"",id,enabled,name};
+  body.value.entries[i]=changePartKind(current,current.kind==="text"?"file":"text");
 }
 </script>
 <template>

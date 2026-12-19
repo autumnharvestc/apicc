@@ -1,3 +1,4 @@
+import { finishBodyEdit, hasAlternateBody, hasAssetBodyEdits, assetBodyRevision, requestRevision } from "../lib/requestBody.js";
 import { sameDiskValue } from "./diskDrafts.js";
 import { contractPreview, type ContractPreview } from "../../../shared/contractPreview.js";
 import { formatRequestAddress as requestUrl, validateRequestAddress } from "@apicc/core/request/address";
@@ -68,7 +69,7 @@ function activeSession(state: { sessions: Record<string, EditorSession>; activeK
 }
 
 export function hasLocalEditorDrafts(session: EditorSession | FreeRequestSession) {
-  if (hasInactiveProtocolEdits(session.protocolDrafts)) return true;
+  if (hasInactiveProtocolEdits(session.protocolDrafts) || ("api" in session ? hasAssetBodyEdits(session.api) : hasAlternateBody(session.request))) return true;
   return "api" in session ? JSON.stringify(session.api) !== session.snapshot
     : !!session.copy || session.urlDraftInvalid || JSON.stringify(session.request) !== session.snapshot;
 }
@@ -400,11 +401,12 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         const expectedSourceApiRevision = current.sourceApiRevision;
         const submitted = copy(current.api);
         const submittedSnapshot = JSON.stringify(submitted);
+        const bodyVersion = assetBodyRevision(current.api);
         const saved = await api.apiSave(fixedLocator, submitted, expectedSourceApiRevision);
         const original = this.sessions[key];
         if (original?.generation === generation && original.diskEpoch === diskEpoch) {
           original.snapshot = JSON.stringify(saved.api);
-          if (JSON.stringify(original.api) === submittedSnapshot) original.api = copy(saved.api);
+          if (JSON.stringify(original.api) === submittedSnapshot && bodyVersion === assetBodyRevision(original.api)) original.api = copy(saved.api);
           original.sourceApiRevision = saved.sourceApiRevision;
           original.sourceProjectRevision = saved.sourceProjectRevision;
         }
@@ -424,6 +426,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         const generation = current.generation;
         const diskEpoch = current.diskEpoch;
         const fixedLocator = locatorCopy(current.locator);
+        const bodyVersion = requestRevision(current.api.contract.request);
         const submitted = copy(current.api.contract.request);
         const baseline = copy(JSON.parse(current.snapshot) as ApiAsset);
         baseline.contract.request = copy(submitted);
@@ -432,6 +435,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         if (original?.generation === generation && original.diskEpoch === diskEpoch) {
           original.sourceApiRevision = saved.sourceApiRevision;
           original.snapshot = JSON.stringify(baseline);
+          if (JSON.stringify(original.api.contract.request) === JSON.stringify(submitted) && bodyVersion === requestRevision(original.api.contract.request)) finishBodyEdit(original.api.contract.request);
         }
         return copy(current.api);
       },
@@ -453,6 +457,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         const diskEpoch = current.diskEpoch;
         const fixedLocator = locatorCopy(current.locator);
         const caseLocator = { ...fixedLocator, caseId: identity.caseId, scope: identity.scope };
+        const bodyVersion = requestRevision(testCase.requestOverride);
         const submitted = copy(testCase);
         const saved = await api.caseDraftSave(caseLocator, submitted, current.sourceApiRevision, deletedCases.map((item) => ({ ...item })), fields.map((field) => ({ ...field })));
         const original = this.sessions[key];
@@ -461,7 +466,9 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
           const deletedKeys = new Set(deletedCases.map((item) => `${item.caseId}\0${item.scope}`));
           baseline.cases = baseline.cases.filter((item) => !deletedKeys.has(`${item.id}\0${item.scope}`));
           const previousIndex = baseline.cases.findIndex((item) => item.id === identity.caseId && item.scope === identity.scope);
-          if (newCase && !original.api.cases.some(item => item.id === submitted.id)) original.api.cases.push(copy(submitted));
+          const active = original.api.cases.find(item=>item.id===submitted.id && item.scope===submitted.scope)?.requestOverride;
+          if(active && requestRevision(active)===bodyVersion && JSON.stringify(active)===JSON.stringify(submitted.requestOverride)) finishBodyEdit(active);
+          if (newCase && !original.api.cases.some(item => item.id === submitted.id && item.scope === submitted.scope)) original.api.cases.push(copy(submitted));
           if (previousIndex < 0) baseline.cases.push(copy(submitted));
           else baseline.cases[previousIndex] = copy(submitted);
           original.sourceApiRevision = saved.sourceApiRevision;

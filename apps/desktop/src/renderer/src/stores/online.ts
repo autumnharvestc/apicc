@@ -1,3 +1,4 @@
+import { hasAssetBodyEdits, assetBodyRevision, carryBodyDrafts } from "../lib/requestBody.js";
 import { addressError } from "../lib/requestAddress.js";
 import { createPinia, defineStore } from "pinia";
 import { watch } from 'vue';
@@ -323,7 +324,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
        */
       editorDirty(state): boolean {
         const buffer = activeBufferOf(state);
-        return buffer !== null && buffer.api !== null && (JSON.stringify(buffer.api) !== buffer.snapshot || hasAssetControlDrafts(buffer));
+        return buffer !== null && buffer.api !== null && (JSON.stringify(buffer.api) !== buffer.snapshot || hasAssetControlDrafts(buffer) || hasAssetBodyEdits(buffer.api));
       },
 
       /**
@@ -970,12 +971,13 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         if (!apiDef || !path || buffer.loading || buffer.problems.length > 0 || !this.canEdit(path)) return;
         if (addressError(apiDef.contract.request)) return;
         if (invalidApiControlDrafts(buffer, apiDef.contract.request.protocol)) { this.error = "design-invalid-json"; return; }
+        const bodyVersion = assetBodyRevision(apiDef);
         const submitted = JSON.stringify(apiDef);
         const capture = captureMigration(this);
         const isCurrent = () => capture?.isCurrent() && session.buffers[path] === buffer;
         const accept = (value: ApiAsset) => {
           buffer.snapshot = JSON.stringify(value);
-          if (JSON.stringify(buffer.api) === submitted) buffer.api = value;
+          if (buffer.api && JSON.stringify(buffer.api) === submitted && bodyVersion === assetBodyRevision(buffer.api)) buffer.api = value;
         };
         this.saving = true;
         this.error = null;
@@ -1002,7 +1004,10 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
                 const actual=receipt.project&&locateOnlineApi(receipt.project,path.slice(context.scope.projectId.length+1))?.asset;
                 if(!actual||!receipt.project)throw new Error('online-project-unavailable');
                 const draft=buffer.api;
-                if(draft)buffer.api=rebaseOnlineApiDraft(receipt.project,destination.target,parsed.data,draft);
+                if(draft) {
+                  const merged=rebaseOnlineApiDraft(receipt.project,destination.target,parsed.data,draft);
+                  buffer.api=bodyVersion===assetBodyRevision(draft) ? merged : carryBodyDrafts(draft,merged);
+                }
                 buffer.snapshot=JSON.stringify(actual);
                 formalBaselines.set(buffer, { context, project:acceptOnlineApiBaseline(project,destination.target,actual), version: receipt.assets.version });
               }, captured?.version);
