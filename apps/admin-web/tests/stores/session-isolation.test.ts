@@ -1,5 +1,6 @@
 import {describe,expect,it,vi} from 'vitest';
 import {createAdminClient,type AdminClient} from '../../src/api/client.js';
+import type {AdminAccountPage} from '../../src/api/contract.js';
 import {createOrgStore} from '../../src/stores/org.js';
 import {createUsersStore} from '../../src/stores/users.js';
 import {createWorkspacesStore} from '../../src/stores/workspaces.js';
@@ -31,8 +32,15 @@ describe('admin scope/session isolation regressions',()=>{
   await store.refresh('A');const action=store.createGroup('A','new');await store.refresh('B');groups.mockClear();write.resolve();expect(await action).toBe(false);expect(groups).not.toHaveBeenCalled();
  });
  it('users: reset invalidates delayed reads and delayed creation refresh',async()=>{
-  const list=gate<unknown[]>(),create=gate<void>();const load=vi.fn(()=>list.promise);const store=createUsersStore({client:asClient({adminPageUsers:load,adminCreateUser:()=>create.promise})});
-  const reading=store.refresh();const writing=store.create({username:'synthetic',password:'synthetic-password',displayName:'S'});store.reset();list.resolve([{id:'old'}]);await reading;create.resolve();expect(await writing).toBe(false);expect(store.items).toEqual([]);expect(load).toHaveBeenCalledTimes(1);
+  const list=gate<AdminAccountPage>(),create=gate<void>();const load=vi.fn(()=>list.promise);const store=createUsersStore({client:asClient({adminPageUsers:load,adminCreateUser:()=>create.promise})});
+  const reading=store.refresh();const writing=store.create({username:'synthetic',password:'synthetic-password',displayName:'S'});store.reset();
+  list.resolve({items:[{id:'7',username:'previous',displayName:'Old user',role:'USER',disabled:false,createdAt:'2026-01-01T00:00:00Z',revision:1}],offset:50,total:100,matched:51,pageSize:50});
+  await reading;
+  create.resolve();
+  expect(await writing).toBe(false);
+  expect(store.items).toEqual([]);
+  expect([store.offset,store.total,store.matched]).toEqual([0,0,0]);
+  expect(load).toHaveBeenCalledTimes(1);
  });
  it('users: only the latest refresh owns its error and list',async()=>{
   const a=gate<unknown>();let count=0;const store=createUsersStore({client:asClient({adminPageUsers:()=>++count===1?a.promise:Promise.resolve({items:[{id:'new'}],offset:50,total:51,matched:51,pageSize:50})})});const old=store.refresh();await store.refresh();a.reject(Error('old'));await old;expect(store.error).toBeNull();expect(store.items[0]!.id).toBe('new');expect(store.offset).toBe(50);
