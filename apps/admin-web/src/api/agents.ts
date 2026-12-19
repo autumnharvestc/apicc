@@ -43,6 +43,13 @@ export type ProjectUpdate = { agentIds: string[]; defaultAgentId: string | null;
 const e = encodeURIComponent;
 const ws = (id: string) => `/workspaces/${e(id)}`;
 const project = (w: string, p: string) => `${ws(w)}/projects/${e(p)}`;
+const impactCount = z.number().int().nonnegative().safe();
+const AgentImpactSchema = z.object({
+  associated:impactCount, defaults:impactCount, schedules:impactCount, enabled:impactCount,
+  inFlight:impactCount, unknown:impactCount, workspaceIds:z.array(EntityIdSchema),
+}).strict();
+export type AgentImpact = z.infer<typeof AgentImpactSchema>;
+
 export function createAgentsApi(client: AdminClient) {
   const call = async <T>(method: string, path: string, schema: z.ZodType<T>, body?: unknown, query?: Record<string, string>) =>
     await client.request({ method, path, schema, body, query }) as T;
@@ -54,6 +61,7 @@ export function createAgentsApi(client: AdminClient) {
     get: (id: string) => call("GET", `/agents/${e(id)}`, AgentDetailSchema),
     save: (id: string, expectedVersion: string, config: AgentPatch, extra: { name?: string; acceptingJobs?: boolean; expectedPolicyVersion?: string; policy?: { maxQueuedJobs: number } } = {}) =>
       call("PATCH", `/agents/${e(id)}`, AgentDetailSchema, { expectedVersion, config: AgentConfigPatchSchema.parse(config), ...extra }),
+    impact: (id:string) => call("GET", `/agents/${e(id)}/impact`, AgentImpactSchema),
     revoke: (id: string) => empty("POST", `/agents/${e(id)}/revoke`),
     enrollment: (id: string) => call("POST", `/agents/${e(id)}/enrollments`, z.object({ agentId: EntityIdSchema, enrollmentToken: z.string(), expiresAt: z.string().datetime() }).strict()),
     grants: (id: string) => call("GET", `/agents/${e(id)}/workspace-grants`, z.object({ workspaceIds: z.array(EntityIdSchema) }).strict()),

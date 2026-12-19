@@ -56,6 +56,8 @@ test('CI160: governance HTTP, SQL, identity lifecycle and AI cross-process consu
     ['admin/AccountTransitionService', 'admin/AccountTransition', serverTests + 'access/AccessAtomicityTest.java'],
     ['admin/GovernanceDirectory', 'access/PlatformDirectory', 'apps/admin-web/tests/views/UsersView.test.ts'],
     ['workspace/ProjectMappingService', 'access/ConfidentialDirectory', 'apps/admin-web/tests/views/ProjectAclView.test.ts'],
+    ['access/MemberExecutionAccess', 'access/MemberExecutionAccess', 'apps/admin-web/tests/views/MemberExecutionAccess.test.ts'],
+    ['execution/agent/AgentImpact', 'execution/AgentImpact', 'apps/admin-web/tests/views/AgentsView.test.ts'],
     ['execution/notifications/NotificationProbeController', 'execution/NotificationProbe', 'apps/admin-web/tests/views/NotificationChannelsView.test.ts'],
   ]) {
     const file = change.endsWith('.sql') ? 'server/src/main/resources/' + change : base + change + '.java';

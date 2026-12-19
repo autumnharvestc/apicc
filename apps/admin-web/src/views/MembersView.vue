@@ -10,7 +10,7 @@ import AccessGuard from '../components/AccessGuard.vue';
  * popconfirm；添加成员解析 username 为 userId 并带 CAS 修订；403 直达弹回列表。组件内零工厂调用：
  * workspaces 经路由 props 注入。
  */
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { Alert as AAlert, AutoComplete as AAutoComplete, Button as AButton, Input as AInput, Modal as AModal, Popconfirm as APopconfirm, Select as ASelect, Table as ATable } from "ant-design-vue";
@@ -18,6 +18,7 @@ import { CloseCircleOutlined, DeleteOutlined, InboxOutlined, ReloadOutlined, Saf
 import type { AdminMember, AdminRole } from "../api/contract.js";
 import { createUserPicker } from "../composables/userPicker.js";
 import type { WorkspacesStore } from "../stores/workspaces.js";
+import MemberExecutionAccess from '../components/MemberExecutionAccess.vue';
 import CollaborationAccessTable from '../components/CollaborationAccessTable.vue';
 import type {CapabilityMode,AccessMember} from '../api/collaboration.js';
 
@@ -40,11 +41,19 @@ const pending=ref<{id:string;name:string;revision:number}[]>([]);
 const template=ref('viewer');
 const projectFilter=ref('');
 const preview=ref<Awaited<ReturnType<WorkspacesStore['previewTeam']>>>(null);
+const assigned=ref<{id:string;username:string}[]>([]);
 const preparing=ref(false);
 let proposal=0;
 watch([template,pending],()=>{proposal++;preview.value=null;preparing.value=false},{deep:true,flush:'sync'});
 const recipients=()=>pending.value.map(({id,revision})=>({id,revision}));
 const capabilityLabel=(code:string)=>t('collaboration.accessCodes.'+code.replaceAll('.','_'));
+const capabilityList=(codes:string[])=>codes.length?codes.map(capabilityLabel).join(' · '):t('team.noExtra');
+const sameCodes=(a:string[],b:string[])=>a.length===b.length && a.every(code=>b.includes(code));
+const nonMemberLabel=(revision?:number)=>t(revision===0?'team.notYetMember':'collaboration.noMembership');
+const queuedRevision=(id:string)=>pending.value.find(person=>person.id===id)?.revision;
+const canQueue=(id:string)=>id!==props.workspaces.teamPage?.actorId && pending.value.length<50
+  && !props.workspaces.teamPage?.items.some(item=>item.userId===id && item.managed)
+  && queuedRevision(id)===undefined && !props.workspaces.memberSubmitting;
 async function prepareAssignment(){
  const ws=workspaceId.value, sequence=++proposal;
  if(!await accessGuard.value?.check() || sequence!==proposal || ws!==workspaceId.value)return;
@@ -52,23 +61,43 @@ async function prepareAssignment(){
  preparing.value=true;
  try{
    const rows=await props.workspaces.previewTeam(ws,template.value,recipients());
-   if(sequence===proposal && ws===workspaceId.value)preview.value=rows;
+   if(sequence!==proposal || ws!==workspaceId.value || !rows)return;
+   if(rows.length!==pending.value.length || !pending.value.every(person=>rows.some(row=>row.id===person.id))){
+     props.workspaces.membersError=t('team.reselect');
+     return;
+   }
+   preview.value=rows;
  }finally{if(sequence===proposal)preparing.value=false}
 }
 function queue(id:string,name:string,revision:number) {
-  if(props.workspaces.memberSubmitting)return;
-  if(!pending.value.some(item=>item.id===id)&&pending.value.length<50)pending.value.push({id,name,revision});
-  preview.value=null;
+  if(!canQueue(id))return;
+  assigned.value=[];
+  pending.value.push({id,name,revision});
 }
 async function assign(){
  const ws=workspaceId.value;
  const checked=preview.value;
  if(!checked || !await accessGuard.value?.check() || preview.value!==checked || ws!==workspaceId.value)return;
  subjectRead++;capabilityTarget.value=null;
- const ok=await props.workspaces.assignTeam(ws,template.value,recipients());
- if(ws!==workspaceId.value)return;
+ const people=recipients().map(person=>({...person,review:checked.find(row=>row.id===person.id)!.review}));
+ const ok=await props.workspaces.assignTeam(ws,template.value,people);
+ if(ws!==workspaceId.value || preview.value!==checked)return;
  preview.value=null;
- if(ok){pending.value=[];resetPicker()}
+ if(ok){
+   assigned.value=checked.map(({id,username})=>({id,username}));
+   pending.value=[];resetPicker();
+   if(assigned.value[0])await locateAssigned(assigned.value[0]);
+ }
+}
+async function locateAssigned(person:{id:string;username:string}){
+  const ws=workspaceId.value;
+  if(!await accessGuard.value?.check() || ws!==workspaceId.value)return;
+  capabilityTarget.value=null;subjectRead++;
+  keyword.value=person.username;
+  const result=await props.workspaces.loadMembers(ws,{offset:0,search:person.username,project:projectFilter.value});
+  if(!result.ok || ws!==workspaceId.value)return;
+  await nextTick();
+  document.querySelector<HTMLElement>('[data-testid="members-capabilities-'+person.id+'"]')?.focus();
 }
 async function changePage(offset:number, project=projectFilter.value){
   if(!await accessGuard.value?.check())return;
@@ -126,7 +155,7 @@ watch(
     capabilityTarget.value=null;capabilityDraft.value={};
     resetPicker();
     props.workspaces.clearCandidates();
-    pending.value=[];preview.value=null;subjectRead++;
+    pending.value=[];preview.value=null;assigned.value=[];subjectRead++;
     const res = await props.workspaces.loadMembers(id,{offset:0,search:''});
     if(workspaceId.value!==id)return;
     if(res.ok&&props.workspaces.teamPage)void props.workspaces.loadManagementProjects(id);
@@ -292,7 +321,9 @@ async function onAdd(): Promise<void> {
           data-testid="members-add-role"
           :options="ADD_ROLE_OPTIONS.map((r) => ({ value: r, label: roleLabel(r) }))"
         />
-        <a-button v-if="workspaces.teamPage" data-testid="invite-queue" :disabled="!addSubject || addReading || workspaces.memberSubmitting" @click="addSubject && queue(addSubject.userId,addUserName,addSubject.revision)">{{t("team.queue")}}</a-button>
+        <a-button v-if="workspaces.teamPage" data-testid="invite-queue"
+          :disabled="!addSubject || addReading || !addSubject.accountEnabled || addSubject.workspaceRole==='OWNER' || !canQueue(addSubject.userId)"
+          @click="addSubject && queue(addSubject.userId,addUserName,addSubject.revision)">{{t("team.queue")}}</a-button>
         <a-button type="primary" :disabled="!!resolveId()&&!addSubject||addReading" :loading="workspaces.memberSubmitting" data-testid="members-add-submit" @click="onAdd">
           {{ t("members.addSubmit") }}
         </a-button>
@@ -301,7 +332,8 @@ async function onAdd(): Promise<void> {
           <span>{{ t('collaboration.refreshMember') }}</span>
         </button>
       </div>
-      <p v-if="addSubject" class="scope-line" data-testid="members-add-scope">{{t('collaboration.currentRevision')}}: {{addSubject.revision}} · {{addSubject.member?roleLabel(addSubject.workspaceRole??t('collaboration.noMembership')):t('collaboration.noMembership')}} · {{addSubject.projectOverride??t('collaboration.inherit')}} · {{overrideLabel(addSubject.overrideState)}}</p>
+      <p v-if="addSubject" class="scope-line" data-testid="members-add-scope">{{t('collaboration.currentRevision')}}: {{addSubject.revision}} · {{addSubject.member&&addSubject.workspaceRole?roleLabel(addSubject.workspaceRole):nonMemberLabel(addSubject.revision)}} · {{addSubject.projectOverride??t('collaboration.inherit')}} · {{overrideLabel(addSubject.overrideState)}}</p>
+      <p v-if="workspaces.teamPage" class="scope-line">{{t('team.inviteHelp')}}</p>
       <div v-if="addError" class="form-error" data-testid="members-add-error">{{ addError }}</div>
       <!-- 候选搜索失败就地上屏（与顶部 membersError 分通道，互不覆盖） -->
       <div v-if="workspaces.candidatesError" class="form-error" data-testid="members-candidates-error">{{ workspaces.candidatesError }}</div>
@@ -335,26 +367,48 @@ async function onAdd(): Promise<void> {
       {{workspaces.members.length?workspaces.teamPage.offset+1:0}}–{{workspaces.teamPage.offset+workspaces.members.length}} / {{workspaces.teamPage.total}}
       <button :disabled="workspaces.teamPage.offset+50>=workspaces.teamPage.total" @click="changePage(workspaces.teamPage.offset+50)">{{t('team.next')}} ›</button>
     </div>
+    <section v-if="assigned.length" class="team-tools" data-testid="assignment-result">
+      <strong role="status">{{t('team.confirmed',{count:assigned.length})}}</strong>
+      <button type="button" v-for="person in assigned" :key="person.id" @click="locateAssigned(person)">{{person.username}}</button>
+    </section>
     <section v-if="pending.length" class="section" data-testid="team-preview">
       <fieldset :disabled="workspaces.memberSubmitting" class="team-tools">
+        <legend>{{t('team.template')}} · {{pending.length}} / 50</legend>
         <select v-model="template" :aria-label="t('team.template')">
           <option v-for="key in ['viewer','editor','runner']" :key="key" :value="key">{{t('team.'+key)}}</option>
         </select>
         <button v-for="person in pending" :key="person.id" @click="pending=pending.filter(x=>x!==person)">{{person.name}} ×</button>
         <button @click="pending=[]">{{t('common.cancel')}}</button>
+        <div class="team-scope">{{t('team.effects')}} {{t('team.'+template+'Help')}}</div>
         <a-button v-if="!preview" :loading="preparing" data-testid="preview-team" @click="prepareAssignment">{{t('team.preview')}}</a-button>
         <template v-else>
           <strong>{{ workspaces.current?.name }} · {{ pending.length }} · {{ t('team.'+template) }}</strong>
-          <span>{{t('team.effects')}}</span>
+          <div class="team-scope">{{t('team.visible')}}</div>
           <ul class="team-review" data-testid="assignment-review">
             <li v-for="entry in preview" :key="entry.id">
               <b>{{entry.displayName}} · {{entry.username}}</b>
-              {{entry.role?roleLabel(entry.role):t('collaboration.noMembership')}} → {{roleLabel(template==='viewer'?'VIEWER':'EDITOR')}}
-              · {{t('team.exceptions',{count:entry.overrides})}}
-              <strong v-if="entry.restrictions.length">{{t('team.retained')}} · {{ entry.restrictions.map(capabilityLabel).join(' · ') }}</strong>
+              {{entry.role?roleLabel(entry.role):nonMemberLabel(queuedRevision(entry.id))}} → {{roleLabel(template==='viewer'?'VIEWER':'EDITOR')}}
+              <div>{{t('team.wsAllowed')}} · {{capabilityList(entry.allowed)}}</div>
+              <div v-if="entry.removed.length && sameCodes(entry.removed,entry.denied)" class="team-loss">{{t('team.wsLoss')}} · {{capabilityList(entry.removed)}}</div>
+              <template v-else>
+                <div>{{t('team.wsDenied')}} · {{capabilityList(entry.denied)}}</div>
+                <div v-if="entry.removed.length" class="team-loss">{{t('team.loss')}} · {{capabilityList(entry.removed)}}</div>
+              </template>
+              <strong v-if="entry.restrictions.length">{{t('team.retained')}} · {{capabilityList(entry.restrictions)}}</strong>
+              <details v-if="entry.projects.length" :open="preview.length===1">
+                <summary>{{t('team.projects',{count:entry.projects.length})}} · {{t('team.exceptions',{count:entry.overrides})}}</summary>
+                <ul>
+                  <li v-for="project in entry.projects" :key="project.id">
+                    <b>{{project.name}}</b> #{{project.id}} · {{overrideLabel(project.state)}} · {{project.role?roleLabel(project.role):t('team.denied')}}
+                    <div v-if="project.role">{{t('team.'+project.role)}} · {{capabilityList(project.allowed)}}</div>
+                    <div v-if="project.removed.length" class="team-loss">{{t('team.loss')}} · {{sameCodes(entry.removed,project.removed)?t('team.sameLoss'):capabilityList(project.removed)}}</div>
+                  </li>
+                </ul>
+              </details>
+              <div v-else>{{t('team.noProjects')}}</div>
             </li>
           </ul>
-          <a-button type="primary" :loading="workspaces.memberSubmitting" data-testid="assign-team" @click="assign">{{t('governance.save')}}</a-button>
+          <a-button type="primary" :loading="workspaces.memberSubmitting" data-testid="assign-team" @click="assign">{{t('team.confirm',{count:pending.length})}}</a-button>
         </template>
       </fieldset>
     </section>
@@ -402,7 +456,7 @@ async function onAdd(): Promise<void> {
           <div class="row-actions">
 
             <div class="row-actions--reveal">
-              <a-button v-if="workspaces.teamPage && !record.managed && !record.disabled && record.role!=='OWNER'" size="small" :data-testid="`queue-${record.userId}`" :disabled="workspaces.memberSubmitting" @click="queue(record.userId,record.username,record.revision)">{{t('team.queue')}}</a-button>
+              <a-button v-if="workspaces.teamPage && !record.managed && !record.disabled && record.role!=='OWNER' && record.userId!==workspaces.teamPage.actorId" size="small" :data-testid="`queue-${record.userId}`" :disabled="!canQueue(record.userId)" @click="queue(record.userId,record.username,record.revision)">{{t('team.queue')}}</a-button>
               <a-button size="small" :data-testid="`members-capabilities-${record.userId}`" @click="chooseSubject(record.userId)">
                 <template #icon><SafetyCertificateOutlined /></template>
                 {{t('collaboration.capability')}}
@@ -447,15 +501,15 @@ async function onAdd(): Promise<void> {
           <span>{{t('collaboration.reload')}}</span>
         </button>
       </div>
-      <button type="button" class="row-action" data-testid="close-capabilities" @click="chooseSubject(null)">{{ t('common.cancel') }}</button>
-      <button type="button" data-testid="member-revert" :disabled="!Object.keys(capabilityDraft).length" @click="resetChanges">{{ t('team.revert') }}</button>
+      <div class="row-actions">
+        <button type="button" class="row-action" data-testid="close-capabilities" @click="chooseSubject(null)">{{ t('common.cancel') }}</button>
+        <button type="button" data-testid="member-revert" :disabled="!Object.keys(capabilityDraft).length" @click="resetChanges">{{ t('team.revert') }}</button>
+      </div>
       <RevisionNotice v-if="outdated" kind="member" @rebase="rebase" @discard="resetChanges"/>
-      <details class="access-help">
-        <summary>{{t('team.execution')}}</summary>
-        <ul><li v-for="item in workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]!.capabilities.filter(row=>!row.effective)" :key="item.code">{{capabilityLabel(item.code)}} · {{t('team.blocked')}}</li></ul>
-        <p>{{ t('team.scopeHelp') }}</p>
-        <button type="button" @click="router.push({name:'workspace-org',params:{id:workspaceId},query:projectFilter?{projectId:projectFilter}:{}})">{{t('team.scopeLink')}}</button>
-      </details>
+      <MemberExecutionAccess v-if="workspaces.managementWorkspaceId===workspaceId && workspaces.managementProjects.length"
+        :key="capabilityKey" :workspace-id="workspaceId" :user-id="capabilityTarget" :project-id="projectFilter"
+        :revision="workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]?.revision"
+        :projects="workspaces.managementProjects" :read="workspaces.memberExecutionAccess" />
       <CollaborationAccessTable :rows="workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]!.capabilities" :draft="capabilityDraft" :saving="savingCapabilities" @save="saveCapabilities"/>
     </section>
 
@@ -649,9 +703,14 @@ async function onAdd(): Promise<void> {
   font-size: var(--font-size-md);
   color: var(--text-secondary);
 }
-.team-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 0;border:0}
-.team-review{flex-basis:100%;padding-left:20px;line-height:1.9;margin:0}
-.access-help{padding:10px 0;line-height:1.6}.access-help summary{cursor:pointer}
+.team-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 0;border:0;margin:0;min-width:0;overflow-wrap:anywhere}
+.team-tools>*{min-width:0;max-width:100%}
+.team-scope,.team-review{flex-basis:100%;line-height:1.6}
+.team-review,.team-review ul{list-style:none;padding:0;margin:0}
+.team-review li{padding:10px 0;border-top:1px solid var(--border)}
+.team-review li li{margin-left:12px}
+.team-review summary{cursor:pointer;font-weight:600;padding:6px 0}
+.team-loss{font-weight:600}
 .team-side.capability-editor{position:fixed;z-index:850;top:0;right:0;width:min(90vw,880px);height:100dvh;margin:0;overflow:auto;background:var(--bg);padding:20px;box-shadow:-6px 0 24px #14213425}
 .team-side .section-head{position:sticky;top:-20px;z-index:2;background:var(--bg);padding:12px 0;flex-wrap:wrap}
 .team-side :deep(.access-table){overflow-x:auto}

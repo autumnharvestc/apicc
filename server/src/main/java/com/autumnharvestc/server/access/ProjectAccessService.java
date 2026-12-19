@@ -63,8 +63,16 @@ public class ProjectAccessService {
                 .orElse(new CapabilityRow(capability.code(), local.getOrDefault(capability.code(), "inherit"), false, "unavailable", floor(capability), "unavailable"))).toList();
     }
 
-    private record Inputs(java.util.Map<String,String> workspace,java.util.Map<String,String> project,
-                          java.util.Map<String,String> wsDefaults,java.util.Map<String,String> projectDefaults) {}
+    record Inputs(java.util.Map<String,String> workspace,java.util.Map<String,String> project,
+                  java.util.Map<String,String> wsDefaults,java.util.Map<String,String> projectDefaults) {}
+
+    /** The team template endpoint excludes directory-managed assignments before running this projection. */
+    java.util.List<String> manualCapabilities(Inputs input,Long projectId,Role role) {
+        if(role==null)return java.util.List.of();
+        return java.util.Arrays.stream(Capability.values())
+                .filter(capability->evaluate(input,projectId,role,capability,null).effective())
+                .map(Capability::code).toList();
+    }
     private Inputs inputs(Long user,Long ws,Long project){
         return new Inputs(records.capabilities(ws,0,user),project==null?java.util.Map.of():records.capabilities(ws,project,user),
             records.defaults(ws,0),project==null?java.util.Map.of():records.defaults(ws,project));

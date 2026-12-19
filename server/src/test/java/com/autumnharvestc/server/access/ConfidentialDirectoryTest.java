@@ -7,6 +7,34 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @TestPropertySource(properties={"apicc.governance.confidential-workspaces=*"})
 class ConfidentialDirectoryTest extends AccessHttpFixture {
+    @Test void executionDiagnosticsDoNotRevealHiddenProjectExistence() throws Exception {
+        var f=scope();
+        member(f,"ADMIN",0).andExpect(status().isOk());
+        acl(f,"NONE",0).andExpect(status().isOk());
+        mvc.perform(get(f.projectUrl()+"/execution-access/"+f.owner().id())
+                .header("Authorization","Bearer "+f.target().token()))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.role").doesNotExist());
+    }
+
+    @Test void teamPreviewDoesNotDiscloseEvenTheCountOfAnInaccessibleProjectOverride() throws Exception {
+        var f=scope();
+        member(f,"ADMIN",0).andExpect(status().isOk());
+        acl(f,"NONE",0).andExpect(status().isOk());
+        var target=new Scope(f.owner(),newActor(),f.workspace(),f.project());
+        member(target,"EDITOR",0).andExpect(status().isOk());
+        acl(target,"ADMIN",0).andExpect(status().isOk());
+        var request=json.writeValueAsString(java.util.Map.of("template","viewer","people",
+                java.util.List.of(java.util.Map.of("id",target.target().id(),"revision",1))));
+        var path=f.workspaceUrl()+"/team-preview";
+        mvc.perform(post(path).header("Authorization","Bearer "+f.owner().token()).contentType("application/json").content(request))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].projects[0].name").value("T2 project"))
+                .andExpect(jsonPath("$[0].overrides").value(1));
+        mvc.perform(post(path).header("Authorization","Bearer "+f.target().token()).contentType("application/json").content(request))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].projects").isEmpty())
+                .andExpect(jsonPath("$[0].overrides").value(0))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("T2 project"))));
+    }
+
     @Test void aWorkspaceAdminCannotQueryHiddenProjectMembershipOrOverrides() throws Exception {
         var f=scope();
         member(f,"ADMIN",0).andExpect(status().isOk());

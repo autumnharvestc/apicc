@@ -17,7 +17,7 @@ function setup(platform = true, initialConfig:AgentPatch={}) {
   const detail=():AgentDetail=>({ ...node,name, configVersion: saved ? "1" : "0", appliedConfigVersion: "0", explicit: saved ? patches.at(-1)!.config : initialConfig, config, sources: { maxConcurrentJobs: saved ? "agent" : "default" }, restrictions:[],deployment:{...defaultDeploymentConfig}, pendingFields: saved ? ["maxConcurrentJobs"] : [], restartRequiredFields: [], status: saved ? "pending" : "applied", agentPolicy: { version: "0", maxQueuedJobs: 100, explicit: {} }, availability: "runtime-missing", lastSeenAt: null });
   const client = createAdminClient({ token: "member", fetch: async (url, init) => {
     if (init?.method === "PATCH") { const input = JSON.parse(String(init.body));patches.push(input);config={...config,...input.config};name=input.name??name;saved=true; }
-    const result=String(url).endsWith('/agents')?[node]:String(url).endsWith('/workspace-directory')?[]:String(url).endsWith('/workspace-grants')?{workspaceIds:[]}:detail();
+    const result=String(url).endsWith('/impact')?{associated:7,defaults:3,schedules:2,enabled:1,inFlight:4,unknown:0,workspaceIds:['99']}:String(url).endsWith('/agents')?[node]:String(url).endsWith('/workspace-directory')?[]:String(url).endsWith('/workspace-grants')?{workspaceIds:[]}:detail();
     return new Response(JSON.stringify(result));
   } });
   const agents = createAgentsStore({ client });
@@ -35,6 +35,12 @@ describe("平台节点管理", () => {
     const issue = wrapper.get('[data-testid="agent-issue"]');
     expect(issue.attributes("disabled")).toBeDefined();
     expect(wrapper.get('[data-testid="agent-impact"]').text()).toMatch(/2.*工作区/);
+    expect(wrapper.get('[data-testid="agent-rotation-confirm"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="agent-check-impact"]').trigger("click");await flushPromises();
+    const impact=wrapper.get('[data-testid="agent-impact"]').text();
+    expect(impact).toContain('#99');
+    expect(agents.workspaceIds).toEqual(["33","41"]);
+    expect(impact).toMatch(/关联项目.*7.*默认代理.*3.*计划.*2.*启用.*1.*在途.*4/);
     await wrapper.get('[data-testid="agent-rotation-confirm"]').setValue(true);
     expect(issue.attributes("disabled")).toBeUndefined();
     agents.node = { ...agents.node!, id: "4", name: "另一台" };

@@ -82,7 +82,15 @@ it('loads bounded roles, previews independent project overrides, and resets conf
    if(req.url.includes('/team?'))return json(200,{total:3,ownerId:'u-1',ownerRevision:3,
      items:MEMBERS.map(row=>({...row,revision:3,managed:false,disabled:false,effectiveRole:req.url.includes('project=42')?null:row.role}))});
    if(req.url.endsWith('/access-projects'))return json(200,[{id:'42',name:'Orders',contentReadable:true}]);
-   if(req.url.endsWith('/team-preview'))return json(200,[{id:'u-2',username:'bob',displayName:'Bob',role:'EDITOR',overrides:2,restrictions:['task.execute']}]);
+   if(req.url.endsWith('/team-preview'))return json(200,[{
+     id:'u-2',username:'bob',displayName:'Bob',role:'EDITOR',overrides:2,restrictions:['task.execute'],
+     review:'bob-scope',allowed:['history.read'],denied:['task.execute','audit.read'],removed:['script.edit'],
+     projects:[
+       {id:'42',name:'Orders',role:null,state:'explicit-none',allowed:[],removed:[]},
+       {id:'43',name:'Billing',role:'ADMIN',state:'active',allowed:['history.read'],removed:['credential.manage','audit.read']},
+       {id:'44',name:'Receipts',role:'EDITOR',state:'inherited',allowed:['history.read'],removed:['sync.apply']}
+     ]
+   }]);
    if(req.url.endsWith('/team-batch'))return noContent();
    return base(req);
  });
@@ -91,14 +99,36 @@ it('loads bounded roles, previews independent project overrides, and resets conf
  expect(wrapper.get('[data-testid=members-table]').text()).toContain('已拒绝');
  await wrapper.get('[data-testid=queue-u-2]').trigger('click');
  await wrapper.get('[data-testid=preview-team]').trigger('click');await flushPromises();
- expect(wrapper.get('[data-testid=assignment-review]').text()).toContain('保留 2 项独立项目配置');
+ const review=wrapper.get('[data-testid=assignment-review]').text();
+ for(const message of ['Orders','显式无项目权限','Billing','管理员 (ADMIN)','Receipts','继承工作区角色','历史读取','读取审计','管理凭据','应用与回滚同步','保留拒绝','执行任务','编辑脚本']){
+   expect(review).toContain(message);
+ }
+ expect(review).not.toContain('task.execute');
  await wrapper.get('[data-testid=team-preview] select').setValue('runner');
  expect(wrapper.find('[data-testid=assign-team]').exists()).toBe(false);
  expect(calls.filter(r=>r.url.endsWith('/team-batch'))).toHaveLength(0);
  await wrapper.get('[data-testid=preview-team]').trigger('click');await flushPromises();
  await wrapper.get('[data-testid=assign-team]').trigger('click');await flushPromises();
- expect(calls.filter(r=>r.url.endsWith('/team-batch')).map(r=>r.body)).toEqual([{template:'runner',people:[{id:'u-2',revision:3}]}]);
+ expect(calls.filter(r=>r.url.endsWith('/team-batch')).map(r=>r.body)).toEqual([{template:'runner',people:[{id:'u-2',revision:3,review:'bob-scope'}]}]);
  expect(wrapper.find('[data-testid=team-preview]').exists()).toBe(false);
+ expect(wrapper.get('[data-testid=assignment-result]').text()).toContain('bob');
+ expect(calls.filter(r=>r.url.includes('/team?')).at(-1)?.url).toContain('search=bob');
+});
+
+it('prevents confirmation when the server preview did not cover exactly the queued members',async()=>{
+ const base=memberHandler();
+ const {wrapper,calls}=await mountMembers(req=>{
+   if(req.url.includes('/team?'))return json(200,{total:3,ownerId:'u-1',ownerRevision:3,
+     items:MEMBERS.map(row=>({...row,revision:3,managed:false,disabled:false,effectiveRole:row.role}))});
+   if(req.url.endsWith('/access-projects'))return json(200,[]);
+   if(req.url.endsWith('/team-preview'))return json(200,[{id:'u-3',username:'carol',displayName:'Carol',role:'VIEWER',
+     overrides:0,restrictions:[],review:'other',allowed:[],denied:[],removed:[],projects:[]}]);
+   return base(req);
+ });
+ await wrapper.get('[data-testid=queue-u-2]').trigger('click');
+ await wrapper.get('[data-testid=preview-team]').trigger('click');await flushPromises();
+ expect(wrapper.find('[data-testid=assign-team]').exists()).toBe(false);
+ expect(calls.filter(r=>r.url.endsWith('/team-batch'))).toHaveLength(0);
 });
 
 enableAutoUnmount(afterEach);
@@ -188,6 +218,13 @@ function memberHandler(opts?: { onPut?: (req: CapturedRequest) => Response | Pro
 }
 
 describe('T10 member recovery editing',()=>{
+  it('distinguishes a first invitation from a previously removed member',async()=>{
+    const {wrapper,workspaces}=await mountMembers(memberHandler(),req=>json(200,member(req.url.split('/').at(-1),{revision:0,member:false,workspaceRole:null})));
+    workspaces.candidates=[{id:'u-9',username:'dave',displayName:'Dave'}];
+    await wrapper.get('[data-testid=members-add-user] input').setValue('dave');await flushPromises();
+    expect(wrapper.get('[data-testid=members-add-scope]').text()).toContain('尚未加入');
+    expect(wrapper.get('[data-testid=members-add-scope]').text()).not.toContain('已移除成员');
+  });
   it.each([['inherited','继承工作区角色'],['explicit-none','显式无项目权限'],['future-state','future-state']])('T12 candidate status %s is readable and unknown values are retained',async(state,label)=>{
     const {wrapper,workspaces}=await mountMembers(memberHandler(),req=>json(200,member(req.url.split('/').at(-1),{overrideState:state})));
     workspaces.candidates=[{id:'u-9',username:'dave',displayName:'Dave'}];await wrapper.get('[data-testid=members-add-user] input').setValue('dave');await flushPromises();

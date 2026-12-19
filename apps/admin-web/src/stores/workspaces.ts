@@ -1,13 +1,23 @@
+import { MemberExecutionSchema, type MemberExecution } from "../api/memberExecution.js";
 import {z} from "zod";
 import {AdminRoleSchema,AdminAclRoleSchema} from "../api/contract.js";
+import { CollaborationCapabilitySchema } from "@apicc/execution/client/collaboration";
 const OverridePage=z.object({total:z.number().int().nonnegative(),items:z.array(z.object({
   userId:z.string(), username:z.string(), displayName:z.string(), role:AdminAclRoleSchema,
   overrideState:z.string(), revision:z.number().int().nonnegative()
 }))});
-const TeamPreview=z.array(z.object({id:z.string(),username:z.string(),displayName:z.string(),role:AdminRoleSchema.nullable(),
-  overrides:z.number().int().nonnegative(),restrictions:z.array(z.string())}));
+const TeamCodes=z.array(CollaborationCapabilitySchema);
+const TeamPreview=z.array(z.object({
+  id:z.string(),username:z.string(),displayName:z.string(),role:AdminRoleSchema.nullable(),
+  overrides:z.number().int().nonnegative(),restrictions:TeamCodes,review:z.string().min(1),
+  allowed:TeamCodes,denied:TeamCodes,removed:TeamCodes,
+  projects:z.array(z.object({
+    id:z.string(),name:z.string(),role:AdminRoleSchema.nullable(),
+    state:z.enum(['active','explicit-none','pending-confirmation','inherited']),allowed:TeamCodes,removed:TeamCodes
+  }))
+})).min(1).max(50);
 const TeamPage=z.object({
-  total:z.number().int().nonnegative(),ownerId:z.string().nullable(),ownerRevision:z.number(),
+  total:z.number().int().nonnegative(),ownerId:z.string().nullable(),ownerRevision:z.number(),actorId:z.string().optional(),
   items:z.array(z.object({userId:z.string(),username:z.string(),displayName:z.string(),role:AdminRoleSchema,
     effectiveRole:AdminRoleSchema.nullable(),disabled:z.boolean(),managed:z.boolean(),revision:z.number()}))
 });
@@ -273,7 +283,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
           return null;
         }
       },
-      async assignTeam(workspaceId:string,template:string,people:{id:string;revision:number}[]){
+      async assignTeam(workspaceId:string,template:string,people:{id:string;revision:number;review:string}[]){
         if(this.memberSubmitting||memberScope!==workspaceId)return false;
         const generation=accessGeneration,activation=memberActivation;
         this.memberSubmitting=true;
@@ -282,11 +292,15 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
           if(!memberCurrent(workspaceId,generation,activation))return false;
           for(const row of people)delete this.accessMembers[workspaceId+'//'+row.id];
           await this.refreshMembersAndCurrent(workspaceId);
-          return true;
+          return memberCurrent(workspaceId,generation,activation);
         }catch(e){
           if(memberCurrent(workspaceId,generation,activation))this.membersError=errorMessage(e);
           return false;
         }finally{if(memberCurrent(workspaceId,generation,activation))this.memberSubmitting=false}
+      },
+      async memberExecutionAccess(workspace:string,project:string,user:string):Promise<MemberExecution> {
+        const path = `/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(project)}/execution-access/${encodeURIComponent(user)}`;
+        return MemberExecutionSchema.parse(await client.request({method:"GET",path,schema:MemberExecutionSchema}));
       },
       async loadMembers(workspaceId: string, page?:{offset:number;search:string;project?:string}): Promise<{ ok: boolean; forbidden: boolean }> {
         if(memberScope!==null&&memberScope!==workspaceId)memberActivation++;

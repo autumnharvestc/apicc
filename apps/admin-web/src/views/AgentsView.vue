@@ -5,9 +5,9 @@
  * 运行身份折叠区、配置表、授权与登记）或工作区分支（分配代理 + 工作区执行策略表）。业务行为与请求契约
  * 不变：草稿、锁定条件、保存/撤销时序、错误与校验文案通道全部沿用既有 store 与 api 辅助。
  */
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { defaultAgentConfig, defaultPolicyConfig, displayValue, wireValue, fieldUnit, readableTime, validationMessage, type AgentPatch, type PolicyPatch } from "../api/agents.js";
+import { defaultAgentConfig, defaultPolicyConfig, displayValue, wireValue, fieldUnit, readableTime, validationMessage, type AgentImpact, type AgentPatch, type PolicyPatch } from "../api/agents.js";
 import type { AgentsStore } from "../stores/agents.js";
 import { useAdminFormNavigation } from "../composables/adminFormNavigation.js";
 import StressCapacityView from '../components/StressCapacityView.vue';
@@ -20,15 +20,35 @@ const nodeName = ref(""), accepting = ref(true), queue = ref(100), createName = 
 const grantIds = ref<string[]>([]), allocationAgent = ref(""), allocationIds = ref<string[]>([]);
 const revokeConfirmed = ref(false);
 const rotationConfirmed = ref(false);
-const affectedWorkspaces = computed(()=>props.agents.workspaceIds.map(id=>{
+const impact=ref<AgentImpact>(), impactPending=ref(false), impactFailed=ref(false);
+const affectedWorkspaces = computed(()=>(impact.value?.workspaceIds ?? props.agents.workspaceIds).map(id=>{
   const name=props.agents.directory.find(row=>row.id===id)?.name;
   return name ? name+' · '+id : '#'+id;
 }));
+let impactRead=0;
+function clearImpact(){
+  impactRead++;
+  rotationConfirmed.value=revokeConfirmed.value=false;
+  impact.value=undefined;
+  impactFailed.value=impactPending.value=false;
+}
+onBeforeUnmount(clearImpact);
+async function inspectImpact(){
+  const node=props.agents.node;
+  if (!node || locked.value || impactPending.value) return;
+  clearImpact();
+  const ticket=impactRead;
+  impactPending.value=true;
+  try {
+    const result=await props.agents.readImpact(node.id);
+    if(ticket===impactRead && props.agents.node===node) impact.value=result;
+  } catch { if(ticket===impactRead) impactFailed.value=true; }
+  finally { if(ticket===impactRead) impactPending.value=false; }
+}
 async function changeIdentity(action:'issue'|'revoke'){
   const node=props.agents.node;
-  if (!node || node.revoked || locked.value || !(action==='issue'?rotationConfirmed.value:revokeConfirmed.value) || !mayLeave()) return;
-  rotationConfirmed.value=false;
-  revokeConfirmed.value=false;
+  if (!node || !impact.value || node.revoked || locked.value || !(action==='issue'?rotationConfirmed.value:revokeConfirmed.value) || !mayLeave()) return;
+  clearImpact();
   props.agents.enrollment=null;
   if(action==='issue') await props.agents.issueEnrollment(node.id);
   else await props.agents.revoke(node.id);
@@ -70,10 +90,7 @@ watch(()=>props.agents.node, node=>{
   nodeName.value=node?.name??""; accepting.value=node?.acceptingJobs??true;queue.value=node?.agentPolicy.maxQueuedJobs??100;revokeConfirmed.value=false;
 },{immediate:true});
 watch(()=>props.agents.workspaceIds,ids=>{grantIds.value=[...ids];},{immediate:true});
-watch(()=>[props.agents.node,props.agents.workspaceIds],()=>{
-  rotationConfirmed.value=false;
-  revokeConfirmed.value=false;
-});
+watch(()=>[props.agents.node,props.agents.workspaceIds],clearImpact,{flush:"sync"});
 watch(()=>props.agents.allocation,ids=>{allocationIds.value=[...ids];},{immediate:true});
 watch(()=>props.agents.workspace,()=>{policyDraft.value={};queueNever.value=false;});
 watch(()=>[props.platform,props.workspaceId] as const,([platform,ws])=>{
@@ -245,14 +262,27 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
               <div data-testid="agent-impact" class="identity-impact">
                 <strong>{{ agents.node.name }} · #{{ agents.node.id }} · {{ affectedWorkspaces.length }} {{ tr('个已授权工作区','authorized workspaces') }}</strong>
                 <p v-if="affectedWorkspaces.length">{{ affectedWorkspaces.join(' · ') }}</p>
-                <p>{{ tr('先暂停接单，核对在途任务、计划和默认代理。请联系受影响的项目负责人确认迁移，工作区授权数不代表在途任务数。','Pause new jobs. Check running jobs, schedules and project defaults with each project owner before migration. Workspace grants do not count active jobs.') }}</p>
+                <button type="button" data-testid="agent-check-impact" :disabled="locked||impactPending" @click="inspectImpact">
+                  {{ impactPending ? tr("正在核对…","Checking…") : impact ? tr("刷新影响","Refresh impact") : tr("核对影响","Check impact") }}
+                </button>
+                <span v-if="impactFailed" role="alert">{{tr("无法核对，请重试。","Check failed. Retry.")}}</span>
+                <template v-if="impact">
+                  <div class="impact-counts" role="status">
+                    <span>{{tr("关联项目","Linked projects")}} {{impact.associated}}</span>
+                    <span>{{tr("作为默认代理","Project defaults")}} {{impact.defaults}}</span>
+                    <span>{{tr("计划","Schedules")}} {{impact.schedules}} · {{tr("启用","Enabled")}} {{impact.enabled}}</span>
+                    <span>{{tr("在途（含排队）","In flight incl. queued")}} {{impact.inFlight}}</span>
+                  </div>
+                  <p v-if="impact.unknown" role="status">{{tr("全平台无法判断代理归属的计划","Schedules with unknown agent across the platform")}} {{impact.unknown}}</p>
+                  <p>{{tr("以上为本次核对结果。迁移前请暂停接单并联系项目负责人。","Snapshot only. Pause new jobs and contact project owners before migration.")}}</p>
+                </template>
                 <p>{{ tr('用新码登记后，旧身份将失效。请核对新心跳和脚本授权后再接单。退役将撤销节点身份，依赖它的计划可能无法执行。','Enrolling with the new code replaces the old identity. Verify heartbeat and script grants before resuming. Retirement revokes this identity and can interrupt dependent schedules.') }}</p>
               </div>
-              <label class="switch"><input type="checkbox" data-testid="agent-rotation-confirm" v-model="rotationConfirmed" :disabled="locked||agents.node.revoked" /><span>{{ tr('我已核对影响，确认签发新登记码','I have reviewed the impact and want to issue a new enrollment code') }}</span></label>
-              <div class="form-actions"><button data-testid="agent-issue" :disabled="!rotationConfirmed||locked||agents.node.revoked" @click="changeIdentity('issue')">{{ t("agents.issueEnrollment") }}</button></div>
+              <label class="switch"><input type="checkbox" data-testid="agent-rotation-confirm" v-model="rotationConfirmed" :disabled="!impact||locked||agents.node.revoked" /><span>{{ tr('我已核对影响，确认签发新登记码','I have reviewed the impact and want to issue a new enrollment code') }}</span></label>
+              <div class="form-actions"><button data-testid="agent-issue" :disabled="!impact||!rotationConfirmed||locked||agents.node.revoked" @click="changeIdentity('issue')">{{ t("agents.issueEnrollment") }}</button></div>
               <div v-if="agents.enrollment" class="enrollment"><p class="hint">{{ t("agents.enrollmentHint") }} · {{ t("agents.expires") }} {{ readableTime(agents.enrollment.expiresAt) }}</p><output class="token mono">{{ agents.enrollment.enrollmentToken }}</output><button type="button" @click="agents.enrollment=null">{{ t('agents.hideEnrollment') }}</button></div>
-              <label class="switch"><input type="checkbox" v-model="revokeConfirmed" :disabled="locked||agents.node.revoked" /><span>{{ t("agents.revokeConfirm") }}</span></label>
-              <div class="form-actions"><button class="danger-action" :disabled="!revokeConfirmed||locked||agents.node.revoked" @click="changeIdentity('revoke')">{{ t("agents.revoke") }}</button></div>
+              <label class="switch"><input type="checkbox" v-model="revokeConfirmed" :disabled="!impact||locked||agents.node.revoked" /><span>{{ t("agents.revokeConfirm") }}</span></label>
+              <div class="form-actions"><button class="danger-action" :disabled="!impact||!revokeConfirmed||locked||agents.node.revoked" @click="changeIdentity('revoke')">{{ t("agents.revoke") }}</button></div>
             </section>
           </template>
         </div>
@@ -270,6 +300,7 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
   min-width: 0;
 }
 .identity-impact { overflow-wrap:anywhere; line-height:1.6; margin-bottom:12px; }
+.impact-counts { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:8px; font-variant-numeric:tabular-nums; }
 .identity-impact p { margin:4px 0; }
 
 .page-head-text {

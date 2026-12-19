@@ -52,6 +52,7 @@ export function createAgentsStore({ client }: { client: AdminClient }) {
       try { const [node, grants]=await Promise.all([api.get(id),api.grants(id)]); if(session===epoch&&seq===nodeSeq){state.node=node;state.workspaceIds=grants.workspaceIds;} }
       catch(error) {if(session===epoch&&seq===nodeSeq)fail(error);}
     },
+    readImpact(id:string) { return api.impact(id); },
     async saveNode(id: string, config: AgentPatch, extra: { name?: string; acceptingJobs?: boolean; expectedPolicyVersion?: string; policy?: {maxQueuedJobs: number} } = {}) {
       const current=state.node;if(!current||current.id!==id)return false;
       const seq=nodeSeq;return action(async valid=>{const result=await api.save(id,current.configVersion,config,extra);if(valid()){state.node=result;state.nodes=state.nodes.map(n=>n.id===id?result:n);} },()=>seq===nodeSeq&&state.node?.id===id);
