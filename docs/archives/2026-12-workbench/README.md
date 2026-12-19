@@ -4,6 +4,10 @@
 
 | 专题 | 可追溯的变更 | 状态 |
 | --- | --- | --- |
+| [CI159 后四轮问题与建议对照](openapi-testing/coverage.md) · [项目资产与请求体交互](openapi-testing/asset-body-editing/README.md) · [逐项需求](openapi-testing/asset-body-editing/requirements.md) · [分模式进度](openapi-testing/asset-body-editing/evidence.md) | 2026-12-19，基线 `ef2abf56` | 本次补登 36 项、75 条路径。与下方三轮合计 114 项、251 条路径，全部待实施 |
+| [紧凑 Schema 与响应契约](openapi-testing/schema-responses/README.md) · [逐项需求](openapi-testing/schema-responses/requirements.md) · [分模式进度](openapi-testing/schema-responses/evidence.md) | 2026-12-19，CI159，基线 `ef2abf56` | 已选方案 C，26 项、54 条路径待实施。另附[项目资产和请求体复查](openapi-testing/schema-responses/review.md) |
+| [请求参数与请求体契约完善](openapi-testing/request-body-constraints/README.md) · [新增需求](openapi-testing/request-body-constraints/requirements.md) · [分模式进度](openapi-testing/request-body-constraints/evidence.md) | 2026-12-19，CI159，基线 `ef2abf56` | P1～P3 待实施。八种请求体对照、四个问题和扩展建议，共新增 36 项、86 条路径。下方路径与查询参数清单另计 |
+| [路径参数与查询参数的取值约束](openapi-testing/parameter-constraints/README.md) · [逐项需求](openapi-testing/parameter-constraints/requirements.md) · [分模式进度](openapi-testing/parameter-constraints/evidence.md) | 2026-12-19，CI159，基线 `ef2abf56` | P1 已确认，待实施。参数摘要、按类型编辑、越界提示和快捷取值，独立于前轮契约验收 |
 | [目录管理及本轮实施计划](directory/README.md) · [排序移动需求](directory/requirements.md) · [验收记录](directory/evidence.md) · [集成结论](directory/verification.md) | 2026-12-18，基线 `d334fa7` | 2026-12-19 四个专题共 132 项、290 条验收路径已核对，限制和增量状态见集成结论 |
 | [接口与用例复制](api-copy/README.md) · [逐项需求](api-copy/requirements.md) · [分模式验收](api-copy/evidence.md) | 2026-12-18，基线 `d334fa7` · P1 三项、P2 三项 | 六项方向共 33 项、72 条路径已核对，跨项目仅同工作区或同一在线会话。移动与排序另按目录管理专题验收 |
 | [OpenAPI 契约、用例与断言](openapi-testing/README.md) · [逐项需求](openapi-testing/requirements.md) · [分模式验收](openapi-testing/evidence.md) | 2026-12-18，基线 `d334fa7` · [可复核的导入样例](openapi-testing/baseline.openapi.json) | 五项方向已接入，38 项、85 条路径已核对。含生成、响应断言、三版本同步、导出和人工采用 |
