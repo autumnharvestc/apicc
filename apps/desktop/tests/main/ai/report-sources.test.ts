@@ -11,6 +11,8 @@ import { aiReportDigest } from "../../../src/shared/ai/reportDigest.js";
 import { createOnlineSession } from "../../../src/main/online/session.js";
 import { createOnlineClient } from "../../../src/main/online/client.js";
 import { createOnlineExecutionHost } from "../../../src/main/online/execution.js";
+import { createDesktopDebugHistoryStore } from "../../../src/main/debugHistory.js";
+import { createOnlineDebugHistory } from "../../../src/main/online/debugHistory.js";
 import { IDS, makeWorkspace, persistWorkspace } from "../helpers/contract-assets.js";
 import { stressV2Report } from "../../helpers/stressV2.js";
 import type { AiPrepareInput, AiReportRef } from "../../../src/shared/ai/contract.js";
@@ -113,9 +115,23 @@ it("online native report uses the same authorized member handle, checks scope/ex
   };
   const online = createOnlineSession({ createClient: (baseUrl, hooks) => createOnlineClient({ baseUrl, fetch: transport, onUnauthorized: hooks.onUnauthorized }), tokenStore: { save() {}, load() { return null; }, clear() {} } });
   await online.login({ baseUrl: "https://control.test", username: "member", password: "synthetic" }); online.openWorkspace({ workspaceId: "11", name: "Workspace", myRole: "EDITOR" });
-  const host = createOnlineExecutionHost({ session: online, fetch: transport }), sources = createDesktopAiSources({ session: createSession(), online, onlineExecution: host });
+  const historyStore = createDesktopDebugHistoryStore({ privateRoot: directory() });
+  const history = createOnlineDebugHistory(() => historyStore);
+  const host = createOnlineExecutionHost({ session: online, fetch: transport, debugHistory: () => historyStore }), sources = createDesktopAiSources({ session: createSession(), online, onlineExecution: host });
   const request: AiPrepareInput = { selection: { source: { kind: "online", context }, editGeneration: 1, business: { purpose: "report-analysis", report: { kind: "online", runId: "99", location: { kind: "agent", agentId: "5" } } } }, bodySelection: [] };
   try {
+    const where = { ...locator, workspaceId: "11", groupId: "22" };
+    const snapshot = createProjectSnapshot(assetProject);
+    const plan = prepareDebugExecution(snapshot, { mode: "request", locator: where, request: structuredClone(assetProject.collections[0]!.apis[0]!.contract.request), parameters: {}, fields: [] });
+    await history.remember(context, failedDebugResult(plan, crypto.randomUUID(), "2026-10-31T00:00:00Z", new Error("fixture issue"), { failureKind: "config", projectionReliable: true }));
+    const row = (await history.list(context, where)).items[0]!;
+    const debug = (apiId: string): AiPrepareInput => ({ ...request, selection: { ...request.selection, business: { purpose: "report-analysis",
+      report: { kind: "debug", historyId: row.historyId, owner: { sourceKind: "asset", mode: "request", locator: { ...where, apiId } } } } } });
+    const prior = await sources.capture(debug(where.apiId), signal());
+    expect(view(prior).evidence.some(item => item.kind === "debug-failure")).toBe(true);
+    await expect(sources.capture(debug(crypto.randomUUID()), signal())).rejects.toThrow();
+    await historyStore.delete(row.historyId);
+    await expect(prior.assertCurrent(signal())).rejects.toThrow();
     const captured = await sources.capture(request, signal()); expect(view(captured).source.report?.summary).toMatchObject({ total: 0 });
     executionId = "101"; await expect(captured.assertCurrent(signal())).rejects.toThrow(); executionId = "100";
     badScope = true; await expect(sources.capture(request, signal())).rejects.toThrow(); badScope = false;

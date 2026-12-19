@@ -7,8 +7,10 @@ import AiOutboundPreview from "./ai/AiOutboundPreview.vue";
 import AiAssertionSuggestions from './ai/AiAssertionSuggestions.vue';
 import AiReportAnalysis from './ai/AiReportAnalysis.vue';
 import AiAssertionDetails from './ai/AiAssertionDetails.vue';
+import AiCaseImpact from './ai/AiCaseImpact.vue';
 import { computed } from 'vue';
 import { aiFactTitle } from '../ai/presentation.js';
+import { scriptKey } from '../ai/adoption.js';
 import '../styles/ai-presentation.css';
 
 /**
@@ -22,13 +24,15 @@ import '../styles/ai-presentation.css';
 const emit=defineEmits<{evidence:[id:string]}>();
 const props = defineProps<{ ai: ReturnType<typeof createAiStore>; openCaseSettings?: () => void }>();
 const { t, te, locale } = useI18n();
-const missingCaseModel = computed(() => !!props.openCaseSettings && props.ai.businessPurpose === "case-suggestion"
-  && props.ai.businessError === "missing-model");
+const missingCaseModel = computed(() => !!props.openCaseSettings && props.ai.businessError === "missing-model");
+function reviewScript(event: Event, key: string) {
+  if ((event.target as HTMLDetailsElement).open && !props.ai.reviewedScripts.includes(key)) props.ai.reviewedScripts.push(key);
+}
 const errorMessage = computed(() => {
   const code = props.ai.businessError;
   return code ? te(`ai.errors.${code}`) ? t(`ai.errors.${code}`) : te(`aiSettings.errorCodes.${code}`) ? t(`aiSettings.errorCodes.${code}`) : t('ai.operationFailed') : '';
 });
-const adoptable = computed(() => props.ai.businessResult?.purpose !== 'report-analysis');
+const adoptable = computed(() => props.ai.businessPurpose !== 'report-analysis' && props.ai.businessResult?.purpose !== 'report-analysis');
 function downloadAnalysis() {
   const file = props.ai.exportAnalysis(); if (!file) return;
   const url = URL.createObjectURL(new Blob([file.content], { type: 'text/plain;charset=utf-8' }));
@@ -41,6 +45,7 @@ function downloadAnalysis() {
 <template>
   <a-drawer
     :open="ai.drawerOpen"
+    :z-index="1200"
     :title="t(`ai.drawerTitles.${ai.businessPurpose}`)"
     width="min(680px, 100vw)"
     data-testid="ai-suggestions-drawer"
@@ -52,7 +57,7 @@ function downloadAnalysis() {
     </template>
     <div class="ai-assistance">
     <div v-if="missingCaseModel" class="ai-model-required">
-      <div class="ai-alert is-warn"><ExclamationCircleOutlined /><p role="alert">{{ t("requestAi.configureModel") }}</p></div>
+      <div class="ai-alert is-warn"><ExclamationCircleOutlined /><p role="alert">{{ t("aiReview.configure", { purpose: t('aiSettings.purposes.' + ai.businessPurpose) }) }}</p></div>
       <a-button data-testid="ai-open-case-settings" @click="openCaseSettings?.()"><SettingOutlined />{{ t("requestAi.openSettings") }}</a-button>
     </div>
     <div v-else-if="errorMessage" class="ai-alert is-fail"><ExclamationCircleOutlined /><p role="alert">{{ errorMessage }}</p></div>
@@ -96,7 +101,7 @@ function downloadAnalysis() {
     <AiOutboundPreview v-else-if="ai.outboundPreview" :preview="ai.outboundPreview.preview" :connection="ai.outboundConnection" @confirm="ai.confirmAssistance()" />
     <AiAssertionSuggestions v-else-if="ai.businessResult?.purpose === 'assertion-suggestion'" :ai="ai" />
     <AiReportAnalysis v-else-if="ai.businessResult?.purpose === 'report-analysis'" :result="ai.businessResult" :can-locate="ai.canLocateEvidence" @locate="id=>{emit('evidence',id);ai.locateEvidence(id)}" @export="downloadAnalysis" />
-    <div v-else-if="!missingCaseModel && (!ai.suggestions || ai.suggestions.length === 0)" class="ai-empty" data-testid="ai-suggestions-empty">
+    <div v-else-if="!missingCaseModel && !errorMessage && (!ai.suggestions || ai.suggestions.length === 0)" class="ai-empty" data-testid="ai-suggestions-empty">
       <InboxOutlined class="ai-empty-icon" />
       <p>{{ t("ai.empty") }}</p>
       <a-button v-if="openCaseSettings" data-testid="ai-empty-open-settings" @click="openCaseSettings?.()"><SettingOutlined />{{ t("requestAi.openSettings") }}</a-button>
@@ -127,8 +132,15 @@ function downloadAnalysis() {
           <span class="ai-suggest-meta">
             <span data-testid="ai-suggest-scope">{{ t("ai.colScope") }}: {{ row.scope }}</span>
             <span data-testid="ai-suggest-assertions">{{ t("ai.colAssertions") }}: {{ row.assertions.length }}</span>
+            <span>{{ t("ai.preOperations") }}: {{ row.preOperations.length }}</span>
             <span data-testid="ai-suggest-postoperations">{{ t("ai.colPostOperations") }}: {{ row.postOperations.length }}</span>
+            <span>{{ t("aiReview.request", { count: Object.keys(row.parameters).length }) }}</span>
           </span>
+          <AiCaseImpact :parameters="row.parameters" :scripts="[...row.preOperations, ...row.postOperations].map(op => op.content)" />
+          <p class="ai-hint">{{ t("aiReview.draft") }}</p>
+          <p v-if="row.preOperations.length || row.postOperations.length" class="ai-note is-warn ai-script-warning">
+            <WarningOutlined />{{ t(ai.scriptsAllowed ? 'aiReview.scriptRisk' : 'aiReview.noScripts') }}
+          </p>
           <details class="ai-details">
             <summary>{{ t('ai.details') }}</summary>
             <h4>{{ t('ai.parameters') }}</h4>
@@ -143,13 +155,18 @@ function downloadAnalysis() {
               <dt>{{ t('ai.evidence') }}</dt><dd>{{ explanation.evidenceIds.join(' · ') }}</dd>
             </dl>
             <p v-if="!row.assertions.length" class="ai-hint">{{ t('ai.none') }}</p>
-            <section v-for="group in [{ label: 'ai.preOperations', items: row.preOperations }, { label: 'ai.postOperations', items: row.postOperations }]" :key="group.label">
+            <section v-for="group in [{ key: 'preOperations', label: 'ai.preOperations', items: row.preOperations }, { key: 'postOperations', label: 'ai.postOperations', items: row.postOperations }] as const" :key="group.label">
               <h4>{{ t(group.label) }}</h4>
               <p v-if="!group.items.length" class="ai-hint">{{ t('ai.none') }}</p>
-              <p v-else class="ai-note is-warn ai-script-warning"><WarningOutlined />{{ t('ai.scriptTrustWarning') }}</p>
-              <details v-for="(operation, index) in group.items" :key="operation.id" class="ai-operation">
+              <details v-for="(operation, index) in group.items" :key="operation.id" class="ai-operation"
+                @toggle="reviewScript($event, scriptKey(row, group.key, index))">
                 <summary>{{ t('ai.script') }} {{ index + 1 }}</summary>
                 <pre class="ai-script-source">{{ operation.content }}</pre>
+                <label v-if="ai.scriptsAllowed && ai.reviewedScripts.includes(scriptKey(row, group.key, index))">
+                  <input type="checkbox" :data-testid="'ai-include-' + operation.id"
+                    v-model="ai.includedScripts" :value="scriptKey(row, group.key, index)" />
+                  {{ t('aiReview.include') }}
+                </label>
               </details>
             </section>
           </details>
@@ -166,7 +183,7 @@ function downloadAnalysis() {
           type="primary"
           :disabled="!ai.canAdopt"
           data-testid="ai-adopt-btn"
-          @click="ai.adopt()"
+          @click="ai.adoptReviewed()"
         >
           {{ t("ai.adopt") }}
         </a-button>

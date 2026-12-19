@@ -10,7 +10,7 @@ const props = defineProps<{ ai: AiStore; caseBinding?: boolean }>();
 const { t } = useI18n();
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 const modelId = ref(props.ai.settings?.models[0]?.id ?? "");
-const purpose = ref<AiPurpose>("case-suggestion");
+const purpose = ref<AiPurpose>(props.caseBinding ? props.ai.businessPurpose : "case-suggestion");
 const layer = ref<"model" | "modelPurpose" | "application" | "binding">(props.caseBinding ? "binding" : "model");
 const draft = ref<AiBudgetOverrides>({});
 const protection = ref<AiApplicationProtection>(clone(props.ai.settings!.application.protection));
@@ -50,7 +50,12 @@ watch(() => props.ai.settings, settings => {
     if (layer.value === 'binding') modelId.value = settings.bindings.find(b => b.purpose === purpose.value)?.modelProfileId ?? modelId.value;
     loadBudget(); protection.value = clone(settings.application.protection); protectionBaseline.value = clone(protection.value); return;
   }
-  if (!budgetDirty.value && !budgetSaving.value) loadBudget();
+  if (!budgetDirty.value && !budgetSaving.value) {
+    const binding = layer.value === 'binding' && settings.bindings.find(b => b.purpose === purpose.value);
+    if (binding) modelId.value = binding.modelProfileId;
+    else if (!settings.models.some(model => model.id === modelId.value)) modelId.value = settings.models.length === 1 ? settings.models[0]!.id : '';
+    loadBudget();
+  }
   if (!protectionDirty.value && !protectionSaving.value) { protection.value = clone(settings.application.protection); protectionBaseline.value = clone(protection.value); }
 }, { immediate: true });
 const resolved = computed(() => { try { return props.ai.resolveSettings(modelId.value, purpose.value); } catch { return null; } });
@@ -61,7 +66,7 @@ const isLimited = (key: keyof AiBudgetOverrides) => Boolean(resolved.value?.sour
 const isOverridden = (key: keyof AiBudgetOverrides) => draft.value[key] !== undefined;
 function change(event: Event, key: keyof AiBudgetOverrides) { const raw = (event.target as HTMLInputElement).value; if (raw === "") delete draft.value[key]; else draft.value[key] = Number(raw); }
 async function save() {
-  const settings = props.ai.settings; if (!settings || props.ai.savingConfig) return;
+  const settings = props.ai.settings; if (!settings || props.ai.savingConfig || layer.value !== "application" && !settings.models.some(m => m.id === modelId.value)) return;
   const submitted = clone(currentBudget()), budgets = submitted.budgets;
   budgetSaving.value = true;
   try {
@@ -125,7 +130,8 @@ async function saveProtection() {
       </div>
       <p v-for="warning in resolved?.warnings" :key="warning" role="note" class="ai-note is-warn"><WarningOutlined />{{ t('aiSettings.requestCostWarning') }}</p>
       <div class="ai-btn-row">
-        <button type="button" class="ai-btn-primary" data-testid="budget-save" :disabled="ai.savingConfig" @click="save">{{ t('aiSettings.saveBudgets') }}</button>
+        <p v-if="!modelId && layer !== 'application'" role="alert">{{ t('aiReview.selectModel') }}</p>
+        <button type="button" class="ai-btn-primary" data-testid="budget-save" :disabled="ai.savingConfig || (!modelId && layer !== 'application')" @click="save">{{ t('aiSettings.saveBudgets') }}</button>
         <button type="button" data-testid="budget-cancel" :disabled="ai.savingConfig" @click="discardBudget">{{ t('common.cancel') }}</button>
       </div>
     </div>

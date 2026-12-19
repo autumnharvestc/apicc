@@ -264,6 +264,17 @@ async function submitNewApiDraft(wrapper: VueWrapper, name: string) {
   await expectBody("free-save-submit").trigger("click");
 }
 
+// Wait for the real write before polling for the UI change. File I/O can outlive the
+// DOM polling window, especially while another worker is writing the same fixture.
+async function saveNewDirectoryApi(wrapper: VueWrapper, name: string) {
+  const create = vi.spyOn(failingApi, "apiCreateFromRequestDraft");
+  try {
+    await submitNewApiDraft(wrapper, name);
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    return await create.mock.results[0]!.value;
+  } finally { create.mockRestore(); }
+}
+
 async function openProjectTool(wrapper: VueWrapper, item: string) {
   await wrapper.get('[data-testid="project-tools"]').trigger("click");
   await expectBody(item).trigger("click");
@@ -722,7 +733,12 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(expectBody("import-done").text()).toContain("已新建模块「目录新建模块」");
       expect(plan).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "module", target: project.locator, name: "目录新建模块" }));
       expect(projectByLabel(await failingApi.treeGet(), "示例项目").children.some((node) => node.label === "目录新建模块")).toBe(true);
-      await expectBody("import-undo").trigger("click");
+      const undo = vi.spyOn(failingApi, "importUndo");
+      try {
+        await expectBody("import-undo").trigger("click");
+        await vi.waitFor(() => expect(undo).toHaveBeenCalledOnce());
+        await undo.mock.results[0]!.value;
+      } finally { undo.mockRestore(); }
       await vi.waitFor(async () => expect(projectByLabel(await failingApi.treeGet(), "示例项目").children.some((node) => node.label === "目录新建模块")).toBe(false));
       await expectBody("import-finish").trigger("click");
 
@@ -2216,7 +2232,12 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         await wrapper.findAll('[data-testid="container-op-content"]').at(-1)!.setValue(script);
       }
       await wrapper.get('[aria-label="上移操作 2"]').trigger("click");
-      await wrapper.get('[data-testid="container-save"]').trigger("click");
+      const save = vi.spyOn(failingApi, "containerSettingsSave");
+      try {
+        await wrapper.get('[data-testid="container-save"]').trigger("click");
+        await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+        await save.mock.results[0]!.value;
+      } finally { save.mockRestore(); }
       await vi.waitFor(() => expect(wrapper.find('[data-testid="container-saved"]').exists()).toBe(true));
       const restored = await failingApi.directoryInspect({ root, locator });
       const folders = restored.project.collections.find(module => module.id === collectionId)!.folders;
@@ -2826,9 +2847,9 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       chooseAppSelect(wrapper, "free-save-target", JSON.stringify(container.locator));
       await flushPromises();
       await expectBody("free-save-submit").trigger("click");
+      await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+      saved = await save.mock.results[1]!.value;
       await vi.waitFor(() => expect(wrapper.find('[data-testid="request-editor"]').attributes("data-source-kind")).toBe("asset"));
-      expect(save).toHaveBeenCalledTimes(2);
-      saved = await save.mock.results[1]?.value;
       expect(saved?.locator).toMatchObject({ ...container.locator, folderIds: [] });
       expect(wrapper.get(".request-path").text()).toBe(container.label);
     } finally {
@@ -2887,7 +2908,13 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         await openProjectMenu();
         await expectBody("directory-project-rename").trigger("click");
         await expectBody("dialog-input").setValue("Directory project renamed");
-        await expectBody("dialog-confirm").trigger("click");
+        const rename = vi.spyOn(failingApi, "nodeRename");
+        try {
+          await expectBody("dialog-confirm").trigger("click");
+          expect(rename).toHaveBeenCalledOnce();
+          // Do not let teardown delete the second collection while a project write is still running.
+          await rename.mock.results[0]!.value;
+        } finally { rename.mockRestore(); }
         await vi.waitFor(() => expect(wrapper.get('[data-testid="project-tab-1"]').text()).toContain("Directory project renamed"));
         await vi.waitFor(() => expect(wrapper.get('[data-testid="app-error"]').text()).toContain("项目更改已保存"));
         await openProjectMenu();
@@ -2896,7 +2923,12 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         expect(wrapper.find('[data-testid="project-tab-1"]').exists()).toBe(true);
         await openProjectMenu();
         await expectBody("directory-project-delete").trigger("click");
-        await expectBody("dialog-confirm").trigger("click");
+        const remove = vi.spyOn(failingApi, "nodeDelete");
+        try {
+          await expectBody("dialog-confirm").trigger("click");
+          expect(remove).toHaveBeenCalledOnce();
+          await remove.mock.results[0]!.value;
+        } finally { remove.mockRestore(); }
         await vi.waitFor(() => expect(wrapper.find('[data-testid="project-tab-1"]').exists()).toBe(false));
         removed = true;
       } finally { refresh.mockRestore(); }
@@ -4223,7 +4255,7 @@ describe("App 工作流绑定索引随树刷新（审查 I2）", () => {
 
       // 项目内经目录创建并保存请求草稿，刷新目录的绑定索引。
       await openNewApiFromContainer(wrapper, "示例集合");
-      await submitNewApiDraft(wrapper, "联动新接口");
+      await saveNewDirectoryApi(wrapper, "联动新接口");
       await vi.waitFor(() => expect(wrapper.find('[data-testid="request-editor"]').attributes("data-source-kind")).toBe("asset"));
       await wrapper.get('[data-testid="rail-wf"]').trigger("click");
       await flushPromises();
@@ -5496,7 +5528,7 @@ describe("App 测试模块装配（M9-D）", () => {
       expect(wrapper.find('[data-testid="case-panel"]').exists()).toBe(true);
       // 切接口：压测会话清空（clear 裁定）——新建第二接口并选中
       await openNewApiFromContainer(wrapper, "示例集合");
-      await submitNewApiDraft(wrapper, "第二接口");
+      await saveNewDirectoryApi(wrapper, "第二接口");
       await vi.waitFor(() => expect(wrapper.find('[data-testid="request-editor"]').attributes("data-source-kind")).toBe("asset"));
       await flushPromises();
       // 新接口在测试模块：进入压测上下文前报告已清空

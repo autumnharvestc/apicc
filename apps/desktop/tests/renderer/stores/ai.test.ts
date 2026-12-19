@@ -619,9 +619,8 @@ describe("ai store：勾选采用与丢弃（裁定③④，沿用任务 1 语�
       expect(c.assertions.length).toBeGreaterThan(0);
       for (const a of c.assertions) expect(a.id).toBeTruthy();
     }
-    // 正式 AiSuggestedCase 的 pre/post operations 与断言完整进入新用例。
-    expect(adopted.map((c) => c.preOperations)).toEqual(AI_FIXTURE_SUGGESTIONS.map((s) => s.preOperations));
-    expect(adopted.map((c) => c.postOperations)).toEqual(AI_FIXTURE_SUGGESTIONS.map((s) => s.postOperations));
+    // A02：脚本默认排除，只有单独审阅并选择的脚本可写入草稿。
+    expect(adopted.flatMap(c => [...c.preOperations, ...c.postOperations])).toEqual([]);
     // 列表清空 + 抽屉关闭
     expect(ctx.ai.suggestions).toBeNull();
     expect(ctx.ai.selectedIds).toEqual([]);

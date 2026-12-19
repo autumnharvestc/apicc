@@ -6,6 +6,8 @@ import { ApiTestCaseSchema, ContractWorkspaceSchema, DebugHistoryPageSchema, Deb
 import type { ApiRequest, DebugHistoryPage, DebugHistoryReadResult, DebugHistoryRecord, DebugHistorySummary } from "@apicc/core";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
+import { createAiBusinessFixture } from "../fixtures/aiBusiness.js";
+import { createAiStore } from "../../../src/renderer/src/stores/ai.js";
 import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";
 import { createOnlineProjectAdapter } from "../../../src/renderer/src/stores/onlineProjectAdapter.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
@@ -98,6 +100,55 @@ async function fixture(linked = false) {
 }
 
 describe("saved online API debug history", () => {
+  it("A06 prepares the exact selected saved debug history entry and rejects confirmation after closing history", async () => {
+    const f = await fixture();
+    try {
+      const { api, prepared, started } = createAiBusinessFixture();
+      const ai = createAiStore({ api, editor: f.adapter.editor, getContext: () => ({ root: "online", readOnly: false }),
+        getSource: () => ({ kind: "online", context }) });
+      await ai.init();
+      await f.wrapper().setProps({ ai });
+      const value = captured(f.locator(), 500, "failure");
+      f.records.set(value.historyId, value);
+      await f.open();
+      const analyze = drawer().find('[data-testid="ai-analyze-history"]');
+      expect(analyze.exists()).toBe(true);
+      await analyze.trigger("click"); await flushPromises();
+      expect(prepared.at(-1)?.selection.business).toMatchObject({ purpose: "report-analysis",
+        report: { kind: "debug", historyId: value.historyId, owner: { locator: f.locator() } } });
+      expect(ai.drawerOpen).toBe(true);
+      expect(drawer().find(".debug-history-list").exists()).toBe(false);
+      ai.drawerOpen = false; await flushPromises();
+      expect(drawer().find('[data-testid="ai-analyze-history"]').exists()).toBe(true);
+      await drawer().get(".ant-drawer-close").trigger("click"); await flushPromises();
+      await ai.confirmAssistance();
+      expect(started).toEqual([]);
+      expect(ai.businessError).toBe("ai-source-changed");
+    } finally { f.clean(); }
+  });
+  it("A06 prepares the selected online API draft from the shared debug/design header and keeps business execution idle", async () => {
+    const f = await fixture(true);
+    try {
+      const { api, prepared, started } = createAiBusinessFixture();
+      const ai = createAiStore({ api, editor: f.adapter.editor, getSource: () => ({ kind: "online", context }) });
+      await ai.init();
+      await f.wrapper().setProps({ ai });
+      const active = f.online.editorApi!.contract;
+      active.request.path = "/not-saved";
+      for (const tab of ["online-debug-tab", "online-design-tab"]) {
+        await f.wrapper().get(`[data-testid="${tab}"]`).trigger("click");
+        const trigger = f.wrapper().find('.request-heading [data-testid="ai-suggest-btn"]');
+        expect(trigger.exists()).toBe(true);
+        expect(trigger.text()).toBe("AI 建议用例");
+        await trigger.trigger("click"); await flushPromises();
+        expect(prepared.at(-1)?.currentDraft?.contract.request.path).toBe("/not-saved");
+        expect(prepared.at(-1)?.selection.business).toMatchObject({ purpose: "case-suggestion", target: { apiId: active.id } });
+        ai.dismissSuggestions();
+      }
+      expect(started).toEqual([]);
+      expect(f.calls.some(item => item.operation === "run")).toBe(false);
+    } finally { f.clean(); }
+  });
   it.each(["prefix", "query"])("loads an override differing only by %s inheritance", async kind => {
     const f = await fixture(true);
     try {

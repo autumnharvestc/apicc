@@ -441,8 +441,9 @@ async function savePreferences() {
 
 <template>
   <a-modal :open="open" centered :title="t('debugLoop.historyTitle')" :footer="null" width="min(1120px, calc(100vw - 32px))"
+    :keyboard="!ai?.drawerOpen && !ai?.configDialogOpen" :mask-closable="!ai?.drawerOpen && !ai?.configDialogOpen"
     :focus-trigger-after-close="false" :after-close="() => emit('after-close')" @cancel="emit('close')">
-    <div class="history" data-testid="debug-history">
+    <div class="history" data-testid="debug-history" :inert="!!ai?.drawerOpen || !!ai?.configDialogOpen">
       <section class="toolbar" data-testid="debug-history-toolbar">
         <div class="toolbar-filters">
           <a-input v-model:value="searchText" allow-clear :placeholder="t('debugLoop.searchHistory')" data-testid="debug-history-search" @press-enter="applyFilters" />

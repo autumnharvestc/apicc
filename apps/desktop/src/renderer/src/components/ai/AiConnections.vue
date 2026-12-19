@@ -202,7 +202,7 @@ async function bind() {
     </div>
     <div class="ai-card">
       <div class="ai-card-head">
-        <h4>{{ t('aiSettings.groups.credential') }}</h4>
+        <h4 id="ai-credential-title" tabindex="-1">{{ t('aiSettings.groups.credential') }}</h4>
         <span class="ai-head-spacer"></span>
         <span v-if="credentialState" class="ai-capsule" :class="credentialClass(credentialState)">{{ t(`aiSettings.credential.${credentialState}`) }}</span>
       </div>

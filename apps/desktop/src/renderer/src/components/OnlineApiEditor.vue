@@ -315,6 +315,7 @@ function switchProtocol(protocol: string) {
           <span v-if="!draft && online.editorDirty" class="dirty" :title="t('wf.unsaved')">●</span>
           <a-tag v-if="draft ? !draftWritable : !writable" data-testid="online-readonly-badge">{{ t("online.readonlyBadge") }}</a-tag>
           <span v-if="savedTip" class="saved-tip" data-testid="online-saved-tip">{{ t("online.savedTip") }}</span>
+          <slot name="suggest" />
         </div>
       </header>
       <div class="top-row">

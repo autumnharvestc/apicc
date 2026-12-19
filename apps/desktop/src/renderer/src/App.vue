@@ -334,6 +334,7 @@ const onlineProjectAdapter = createOnlineProjectAdapter(online.execution, apicc,
 // —— AI store（M6-C 任务 1 装配）：同一组合根一次性创建；挂载后读持久化配置与 key
 // 状态（init 全程不抛）。对话框/抽屉本体在组合根渲染，接口头部入口按钮只置显隐/拉取。 ——
 const ai = createAiStore({ api: apicc, editor,
+  onAdoptCases: item => { void revealAdoptedCase(item).catch(reportError); },
   getEditor: () => onlineMode.value ? onlineProjectAdapter.editor : editor,
   getContext: () => onlineMode.value ? { root: onlineProjectAdapter.editorRoot(), readOnly: onlineProjectAdapter.workspace.readOnly } : localContext(),
   getSource: () => {
@@ -1614,7 +1615,7 @@ watch(() => ai.configDialogOpen, (open) => {
 });
 
 function openSuggestionSettings() {
-  if (!suggestionEntry?.isCurrent() || !ai.drawerOpen || ai.businessPurpose !== "case-suggestion" || ai.businessError !== "missing-model") return;
+  if (suggestionEntry && !suggestionEntry.isCurrent() || !ai.drawerOpen) return;
   aiSettingsForSuggestion.value = true;
   ai.dismissSuggestions();
   ai.configDialogOpen = true;
@@ -2603,6 +2604,30 @@ const testApiReady = computed(() => {
   return !!locator && editor.activeKey === apiSessionKey(workspace.root, locator) && editor.activeFreeId === null;
 });
 const canOperateTestCase = () => testApiReady.value;
+async function revealAdoptedCase(item: { caseId: string; scope: string }) {
+  const owner = position.value;
+  if (onlineMode.value) {
+    const target = onlineProjectAdapter.editor;
+    const key = target.activeKey, where = target.locator;
+    if (!where || !key) return;
+    onlineProjectAdapter.cases.select(item.caseId, item.scope);
+    await onlineAssetsView.value?.restoreCase(where, item, () => position.value === owner && target.activeKey === key);
+    return;
+  }
+  const key = editor.activeKey, where = editor.locator;
+  if (!where || !key) return;
+  cases.select(item.caseId, item.scope);
+  const tab = debug.requestTabForSession(key);
+  if (tab) debug.requestTabState(tab).selectedCase = { ...item };
+  if (moduleMemory.test.pane !== "api-cases" && !(await testing.leave())) return;
+  if (position.value !== owner || editor.activeKey !== key) return;
+  moduleMemory.test.apiLocator = { ...where, folderIds: [...where.folderIds] };
+  moduleMemory.test.pane = "api-cases";
+  moduleMemory.touch();
+  testStressOpen.value = false;
+  position.value.testReveal++;
+  view.value = "test";
+}
 watch([testApiTarget, view, () => moduleMemory.test.pane], () => {
   testStressIntent++;
   const target = testApiTarget.value;
@@ -4269,6 +4294,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
               :interface-ready="testApiReady"
               :project-environment="projectEnvironment"
               :can-operate="canOperateTestCase"
+              :suggest-cases="() => ai.fetchSuggestions()"
               :interface-loading="!!testApiTarget && testApiLoad?.key === apiSessionKey(workspace.root, testApiTarget) && testApiLoad.loading"
               :interface-error="testApiTarget && testApiLoad?.key === apiSessionKey(workspace.root, testApiTarget) ? testApiLoad.error : ''"
               :interface-path="testApiTarget ? apiParentPath(testApiTarget) : undefined"

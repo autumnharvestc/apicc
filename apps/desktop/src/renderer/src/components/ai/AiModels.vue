@@ -24,6 +24,13 @@ function edit(id: string) { if (props.ai.savingConfig || (id && id === selected.
 function discard() { if (!props.ai.savingConfig) load(selected.value); }
 defineExpose({ hasDraft, discard });
 watch(() => props.ai.settings, settings => { if (!settings || initialized) return; initialized = true; load(settings.models[0]?.id ?? ''); }, { immediate: true });
+watch(() => props.ai.settings?.connections, connections => {
+  if (!selected.value && !draft.value.connectionId && connections?.length === 1) {
+    const pristine = !modelDirty.value;
+    draft.value.connectionId = connections[0]!.id;
+    if (pristine) baseline.value = editable(draft.value);
+  }
+});
 const connection = computed(() => props.ai.settings?.connections.find(c => c.id === draft.value.connectionId));
 const audienceDirty = computed(() => props.ai.pendingConnectionAudienceId === draft.value.connectionId);
 watch([selected, modelDirty, audienceDirty], () => { void props.ai.cancelAuxiliary(); props.ai.testResult = null; props.ai.discovery = null; });
@@ -129,7 +136,7 @@ async function save() {
         <button type="button" class="ai-btn-primary" data-testid="model-save" :disabled="ai.savingConfig" @click="save">{{ t('aiSettings.saveModel') }}</button>
         <button type="button" data-testid="model-cancel" :disabled="ai.savingConfig" @click="discard">{{ t('common.cancel') }}</button>
       </div>
-      <div class="ai-note is-warn">
+      <div id="ai-probe-title" tabindex="-1" class="ai-note is-warn">
         <p class="ai-hint">{{ t('aiSettings.networkWarning') }}</p>
         <div class="ai-btn-row">
           <button type="button" data-testid="model-probe" :disabled="ai.testing || !selected || modelDirty || audienceDirty" @click="ai.testConnection(selected)">{{ t('aiSettings.probe') }}</button>

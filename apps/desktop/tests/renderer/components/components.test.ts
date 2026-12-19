@@ -786,12 +786,16 @@ describe("SideTree", () => {
     const rename = api.wfRename.bind(api);
     let finishRename!: () => void;
     const held = new Promise<void>((resolve) => { finishRename = resolve; });
-    api.wfRename = async (...args) => { const saved = await rename(...args); await held; return saved; };
+    const write = vi.fn(rename);
+    api.wfRename = async (...args) => { const saved = await write(...args); await held; return saved; };
     await wrapper.get('[data-testid="tree-workflow-row"]').get('[data-testid="node-rename"]').trigger("click");
     await expectBody("dialog-input").setValue("新工作流名称");
     await expectBody("dialog-confirm").trigger("click");
     workflowDesign.update({ ...workflowDesign.workflow!, status: "published" });
     await (wrapper as unknown as VueWrapper<InstanceType<typeof SideTree>>).setProps({ scopeKey: "new project surface" });
+    // Keep the late result under test, but wait for the actual disk operation before measuring the UI update.
+    expect(write).toHaveBeenCalledOnce();
+    await write.mock.results[0]!.value;
     finishRename();
     await vi.waitFor(() => expect(wrapper.get('[data-testid="tree-workflow"]').text()).toContain("新工作流名称"));
     expect(workflowDesign.workflow).toMatchObject({ name: "新工作流名称", status: "published" });

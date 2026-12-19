@@ -69,6 +69,21 @@ export function createDesktopAiSources(options: DesktopAiSourceOptions) {
         return ref.kind === 'run' ? readScopedRun(root, sourceRef.project, ref.file, createEvidenceBudget().reportBytes)
           : readScopedStressRun(root, sourceRef.project, ref.file, { maxBytes: createEvidenceBudget().reportBytes });
       }
+      if (sourceRef.kind === "online" && ref.kind === "debug" && options.online && options.onlineExecution) {
+        if (ref.owner.sourceKind !== "asset" || ref.owner.mode !== "request") throw new Error("ai-debug-report-unowned");
+        const { locator } = ref.owner;
+        const binding = options.online.captureExecution(sourceRef.context);
+        // Reuse the authenticated account, server, project and API partition on every recapture.
+        const read = await options.onlineExecution.handle({ operation: "debugHistoryGet", context: sourceRef.context,
+          historyId: ref.historyId, locator }, { signal: s }) as DebugHistoryReadResult;
+        s.throwIfAborted(); binding.assertCurrent();
+        if (read.record?.formatVersion !== 2 || read.record.historyId !== ref.historyId) throw new Error("ai-debug-report-unavailable");
+        const { source } = read.record.result;
+        if (source.sourceKind !== "asset" || !("locator" in source) || source.locator.apiId !== locator.apiId ||
+            source.locator.projectId !== locator.projectId || source.locator.workspaceId !== locator.workspaceId ||
+            source.locator.groupId !== locator.groupId) throw new Error("ai-debug-report-unowned");
+        return read.record.result;
+      }
       if (sourceRef.kind === "online" && ref.kind === "online" && options.online && options.onlineExecution) {
         const binding = options.online.captureExecution(sourceRef.context);
         const value = await options.onlineExecution.handle({ operation: "report", context: sourceRef.context, runId: ref.runId, location: ref.location }, { signal: s }) as OnlineLocalResult | OnlineReport;

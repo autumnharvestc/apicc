@@ -513,6 +513,27 @@ function restoreHistoryRequest(source: RequestSource,runId=historyRepair.value?.
   debugHistoryOpen.value = false;
   emit("restore-request", source);
 }
+function analysisRef(row: typeof debugHistory.value[number]): import("../../../../shared/ai/contract.js").AiReportRef | null {
+  if (row.pending) return null;
+  const locator = selectedEntry.value;
+  if (row.historyId && locator) return { kind: "debug", historyId: row.historyId, owner: { sourceKind: "asset", mode: "request", locator } };
+  const item = sessionDebugHistory.value.find(entry => entry.runId === row.submissionId);
+  if (item?.location.kind === "agent" && item.job && isFullOnlineJob(item.job) && item.job.reportState === "archived") {
+    return { kind: "online", runId: item.job.jobId, location: { kind: "agent", agentId: item.job.agentId } };
+  }
+  if (item?.location.kind === "local" && (item.result?.output?.kind === "debug" || item.localReport?.output?.kind === "debug")) {
+    return { kind: "online", runId: item.runId, location: { kind: "local" } };
+  }
+  return null;
+}
+function analyzeHistory(row: typeof debugHistory.value[number]) {
+  const context = execution.value.context, report = analysisRef(row), path = debugPathKey.value;
+  if (!props.ai || !context || !report) return;
+  const selection = JSON.stringify(report);
+  void props.ai.prepareReportAnalysis({ source: { kind: 'online', context }, report, displayed: row,
+    isCurrent: () => historyMounted && debugHistoryOpen.value && moduleView.value === "api" && path === debugPathKey.value
+      && debugHistory.value.some(item => item.runId === row.runId && JSON.stringify(analysisRef(item)) === selection) });
+}
 async function selectDebugHistory(runId: string, restore = false) {
   const row = debugHistory.value.find(item => item.runId === runId);
   if (!row || restore && restoreDisabled.value) return;
@@ -646,6 +667,20 @@ async function showDebugRecord() {
   if (!id) return;
   await execution.value.selectSubmission(id);
   if (owner === debugPathKey.value && moduleView.value === "api" && debugSelection.value === id) openRecords();
+}
+async function suggestOnlineCases() {
+  const where = selectedEntry.value, api = props.online.editorApi, owner = debugPathKey.value;
+  const entry = where && entries.value.find(item => apiSessionKey("", item.locator) === apiSessionKey("", where));
+  const version = execution.value.view?.assets.manifestHash;
+  if (!entry || !api || !props.ai || props.ai.suggestLoading || readOnly.value || !version) return;
+  const key = JSON.stringify(entry.locator);
+  const draft = JSON.stringify({ contract: api.contract, documentation: api.documentation });
+  const current = () => moduleView.value === "api" && owner === debugPathKey.value && !props.directoryDraft
+    && props.online.editorApi === api && !readOnly.value && version === execution.value.view?.assets.manifestHash
+    && JSON.stringify({ contract: api.contract, documentation: api.documentation }) === draft;
+  await pickApi(key);
+  if (!current() || selectedApi.value !== key || JSON.stringify(props.adapter.editor.locator) !== key) return;
+  await props.ai.fetchSuggestions(undefined, undefined, current, undefined, { ...JSON.parse(draft), sourceApiRevision: version });
 }
 async function captureOnlineCase(name: string, source: RequestSource) {
   const where = selectedEntry.value, owner = debugPathKey.value;
@@ -965,6 +1000,12 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <OnlineApiEditor :view-model="viewModel" :actual-response="viewingContract ? responseViewer?.actualResponse : undefined" :key="requestKey ?? undefined" :online="online" :api="adapter.bridge" :title-path="draft ? undefined : titlePath" class="api-editor"
             :draft="draft" :draft-writable="directoryWritable" :targets="draftTargets"
             @save-draft="emit('save-draft')" @verify-draft="emit('verify-draft')" @cancel-draft="emit('cancel-draft')">
+            <template #suggest v-if="ai">
+              <a-button size="small" data-testid="ai-suggest-btn" :loading="ai.suggestLoading"
+                :disabled="readOnly || !!draft || !selectedEntry || !!pendingApi"
+                @click="action(suggestOnlineCases)">{{ t('ai.suggestBtn') }}</a-button>
+              <span v-if="readOnly || draft || !selectedEntry" class="feedback">{{ t(readOnly ? "aiReview.readOnly" : "aiReview.saveFirst") }}</span>
+            </template>
             <template #send>
               <button v-if="canCancelDebug" type="button" class="debug-send" data-testid="online-debug-cancel" @click="action(cancelDebug)">{{ t('onlineExecution.cancel') }}</button>
               <button v-else type="button" class="debug-send" :disabled="!!businessRunIssue || (draft ? (!directoryWritable || draft.busy || !!draft.pending) : !selectedEntry) || !!addressError(request)" data-testid="online-debug-run" @click="action(debugRequest)">{{ t('editor.send') }}</button>
@@ -1016,7 +1057,8 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             </ResponseViewer>
             <p v-if="debugJob" class="job-state" role="status"><span class="dot" :data-state="debugJob.state" aria-hidden="true"></span><span>{{ t('onlineExecution.state') }} · {{ t('onlineExecution.states.' + debugJob.state) }}</span></p>
           </section>
-          <a-drawer :open="debugHistoryOpen" :title="t('debugLoop.historyTitle')" :width="480" @close="debugHistoryOpen = false">
+          <!-- Keep the selected source live, while only one portalled drawer owns focus and pointer events. -->
+          <a-drawer v-if="!ai?.drawerOpen" :open="debugHistoryOpen" :title="t('debugLoop.historyTitle')" :width="480" @close="debugHistoryOpen = false">
             <div class="history">
               <div class="history-head">
                 <button v-if="!draft" class="ghost" data-testid="online-debug-history-refresh" :disabled="historyListLoading" @click="loadDebugHistory()">{{ t('debugLoop.refresh') }}</button>
@@ -1044,6 +1086,9 @@ async function publish() { const item = props.localProjects.find(item => item.pr
                       <div v-if="record.submissionId">{{ t('onlineDebugHistory.submissionId') }} · {{ record.submissionId }}</div>
                       <div v-if="record.resultId">{{ t('onlineDebugHistory.resultId') }} · {{ record.resultId }}</div>
                     </details>
+                    <button v-if="ai && analysisRef(record)" type="button" class="ghost" data-testid="ai-analyze-history"
+                      :disabled="ai.suggestLoading" @click="analyzeHistory(record)">{{ t('ai.analyzeReport') }}</button>
+                    <span v-else-if="ai" class="state-note">{{ t("ai.errors.ai-online-report-unavailable") }}</span>
                     <button v-if="!readOnly && selectedEntry && (record.resultId || record.historyId) && historyRepair?.runId !== record.runId" type="button" class="ghost"
                       data-testid="online-debug-history-restore" :disabled="restoreDisabled || record.pending || historyReadLoading"
                       @click="selectDebugHistory(record.runId, true)">{{ t('debugLoop.restoreFreeRequest') }}</button>

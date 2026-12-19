@@ -94,7 +94,7 @@ const saving = ref(new Set<string>());
 const saveError = ref("");
 const diskFailure = ref<LocalWorkspaceFailure | null>(null);
 const contextKey = computed(() => JSON.stringify([props.editor.activeKey, session.value?.generation]));
-const savingCurrent = computed(() => saving.value.has(contextKey.value));
+const savingCurrent = computed(() => saving.value.has(contextKey.value) || !!props.ai?.savingAdoption);
 function overrideKey(identity: CaseIdentity) {
   return JSON.stringify([contextKey.value, identity.caseId, identity.scope]);
 }
@@ -177,6 +177,30 @@ function scopeLabel(scope: string) {
 function selectCase(caseId: string, scope: string) {
   props.cases.select(caseId, scope);
   if (requestTabState.value) requestTabState.value.selectedCase = { caseId, scope };
+}
+
+const batchPending = computed(() => props.ai?.adoption.filter(row => !row.previous && ["pending", "failed"].includes(row.state)) ?? []);
+function batchAvailable() {
+  return !props.readOnly && !props.refreshingDisk && !saving.value.has(contextKey.value)
+    && props.canOperate?.() !== false && !props.cases.savingKeys.includes(props.editor.activeKey ?? "")
+    && !batchPending.value.some(item => overrideBuffers.has(overrideKey(item)) || !!session.value?.diskConflicts?.[caseUnit(item)]);
+}
+async function saveAdoption() {
+  const owner = contextKey.value;
+  await props.ai?.saveAdoption(() => owner === contextKey.value && batchAvailable());
+  if (owner === contextKey.value) await props.refreshCases?.().catch(props.reportError);
+}
+function undoAdoption() {
+  if (!props.ai?.canUndo || !batchAvailable()) return;
+  const current = selected.value;
+  if (!window.confirm(t("aiReview.undoConfirm", { names: props.ai.adoption.map(row => row.name).join(", ") }))) return;
+  if (!props.ai.undoAdoption() || !current || visibleCases.value.includes(current)) return;
+  const first = visibleCases.value[0];
+  if (first) selectCase(first.id, first.scope);
+  else {
+    props.cases.selectedCase = null;
+    if (requestTabState.value) requestTabState.value.selectedCase = null;
+  }
 }
 
 watch(() => [contextKey.value, selected.value?.id, selected.value?.scope, session.value?.diskEpoch], () => {
@@ -587,6 +611,25 @@ function removeOp(kind: "pre" | "post", index: number) {
       </div>
 
       <div class="case-editor">
+      <section v-if="ai?.adoption?.length" class="ai-adoption" data-testid="ai-adoption">
+        <div class="toolbar">
+          <strong>{{ t(ai.adoption[0]?.previous ? "aiReview.assertions" : "aiReview.cases") }}</strong>
+          <a-button size="small" v-if="ai.adoption.length > 1 && batchPending.length" data-testid="ai-save-adopted"
+            :aria-label="t('aiReview.saveBatch', { count: batchPending.length })"
+            :disabled="savingCurrent || !batchAvailable()" @click="saveAdoption">{{ t(ai.savingAdoption ? "aiReview.saving" : "case.save") }}</a-button>
+          <a-button size="small" v-if="ai.canUndo" data-testid="ai-undo-adoption"
+            :disabled="savingCurrent || !batchAvailable()" @click="undoAdoption">{{ t("aiReview.undo") }}</a-button>
+        </div>
+        <p v-if="ai.adoption.length > 1 && batchPending.length">{{ t("aiReview.saveBatch", { count: batchPending.length }) }}</p>
+        <ul aria-live="polite">
+          <li v-for="row in ai.adoption" :key="row.caseId">
+            <button type="button" :disabled="row.state === 'removed' || savingCurrent" @click="selectCase(row.caseId, row.scope)">
+              {{ row.name }} · {{ scopeLabel(row.scope) }}
+            </button>
+            {{ t("aiReview." + row.state) }}
+          </li>
+        </ul>
+      </section>
       <ContractTestPlan v-if="editor.api.contract.request.protocol === 'http' && !caseUnavailable" :key="contextKey"
         :editor="editor" :selected="selected" :ai="ai" :read-only="readOnly || savingCurrent || refreshingDisk || diskCaseBlocked"
         :report-error="reportError" :can-operate="canOperate" @saved="item => { selectCase(item.id, item.scope); refreshCases?.().catch(reportError); }" />
@@ -770,6 +813,11 @@ function removeOp(kind: "pre" | "post", index: number) {
 <style scoped>
 .case-panel { padding: 16px; font-size: 13px; display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box; }
 .case-layout, .case-editor { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ai-adoption { padding: 0 12px 8px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.ai-adoption ul { margin: 4px 0 0; padding: 0; list-style: none; max-height: 120px; overflow: auto; }
+.ai-adoption li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ai-adoption li button { background: none; border: none; padding: 3px 0; color: var(--accent); cursor: pointer; overflow-wrap: anywhere; }
+.ai-adoption p { margin: 6px 0; color: var(--text-muted); }
 .toolbar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; background: var(--bg); border-bottom: 1px solid var(--border); }
 .case-list { display: flex; flex-direction: column; gap: 6px; }
 .case-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }

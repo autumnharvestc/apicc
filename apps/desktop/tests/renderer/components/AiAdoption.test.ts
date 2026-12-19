@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import type { Assertion } from "@apicc/core";
+import { seedAiBusinessFixture } from "../fixtures/aiBusiness.js";
+import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
+import { createAiStore } from "../../../src/renderer/src/stores/ai.js";
+import { useCasesStore } from "../../../src/renderer/src/stores/cases.js";
+import AiSuggestionsDrawer from "../../../src/renderer/src/components/AiSuggestionsDrawer.vue";
+import AiConfigDialog from "../../../src/renderer/src/components/AiConfigDialog.vue";
+import CasePanel from "../../../src/renderer/src/components/CasePanel.vue";
+
+beforeAll(() => {
+  Object.defineProperty(window, "matchMedia", { configurable: true, value: (media: string) =>
+    ({ media, matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }) });
+  localStorage.setItem("apicc.locale", "zh-CN");
+});
+enableAutoUnmount(afterEach);
+const global = () => ({ plugins: [createI18nInstance().i18n] });
+const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const control = (id: string) => new DOMWrapper(find(id)!);
+
+it("A01 keeps a readable stale report notice when the original history entry disappears, without sending", async () => {
+  const { ai, editor, started } = await seedAiBusinessFixture();
+  const { workspaceId, groupId, projectId } = editor.locator!;
+  let current = true;
+  await ai.prepareReportAnalysis({ source: { kind: "local", project: { workspaceId, groupId, projectId } },
+    report: { kind: "current", expectedReportDigest: "a".repeat(64) }, isCurrent: () => current });
+  expect(ai.outboundPreview).not.toBeNull();
+  current = false;
+  await ai.confirmAssistance();
+  expect(started).toEqual([]);
+  expect(ai.outboundPreview).toBeNull();
+  expect(ai.drawerOpen).toBe(true);
+  expect(ai.businessError).toBe("ai-source-changed");
+});
+
+it.each(["skip", "review", "revoke"] as const)("A02 requires viewing and explicitly including each script (%s)", async mode => {
+  const { api, editor } = await seedAiBusinessFixture();
+  let allowed = true;
+  const ai = createAiStore({ api, editor, canEditScripts: () => allowed });
+  await ai.init();
+  await ai.fetchSuggestions();
+  await ai.confirmAssistance();
+  const candidate = ai.suggestions![1]!;
+  candidate.preOperations = [{ type: "script", id: "pre", content: "throw 42" }];
+  candidate.parameters = { key: "ordinary" };
+  ai.toggleSelect(candidate.id);
+  mount(AiSuggestionsDrawer, { props: { ai }, global: global() });
+  await flushPromises();
+  expect.soft(document.body.querySelectorAll(".ai-suggest-meta")[1]?.textContent).toContain("前置");
+  if (mode !== "skip") {
+    expect(find("ai-include-pre")).toBeNull();
+    const review = [...document.querySelectorAll<HTMLDetailsElement>(".ai-operation")].find(item => item.textContent?.includes("throw 42"))!;
+    review.open = true;
+    await new DOMWrapper(review).trigger("toggle");
+    expect((find("ai-include-pre") as HTMLInputElement | null)?.checked).toBe(false);
+    await control("ai-include-pre").setValue(true);
+    if (mode === "revoke") allowed = false;
+  }
+  expect(ai.adopt()).toBe(1);
+  const row = editor.api!.cases.at(-1)!;
+  expect(row.parameters).toEqual({ key: "ordinary" });
+  expect(row.assertions.length).toBe(2);
+  expect(row.preOperations.map(op => op.content)).toEqual(mode === "review" ? ["throw 42"] : []);
+  expect(row.postOperations).toEqual([]);
+});
+
+async function assertions(existing: Assertion[], suggestions: Assertion[]) {
+  const { ai, editor } = await seedAiBusinessFixture();
+  const row = editor.api!.cases[0]!;
+  row.name = "edited before";
+  row.assertions = existing;
+  await ai.prepareAssertions({ caseId: row.id, scope: row.scope });
+  await ai.confirmAssistance();
+  const result = ai.businessResult;
+  if (result?.purpose !== "assertion-suggestion") throw new Error("fixture");
+  result.assertions = suggestions.map(assertion => ({ ...result.assertions[0]!, assertion }));
+  return { ai, row };
+}
+const status = (id: string, expected: string, op = "eq"): Assertion => ({ id, target: "status", expected, op });
+
+it("A03 skips equivalent assertions and never silently appends mutually exclusive ones", async () => {
+  const { ai, row } = await assertions([status("old", "201")], [status("same", "201.0"), status("change", "200")]);
+  ai.toggleSelect("same");
+  ai.toggleSelect("change");
+  expect(ai.adopt()).toBe(0);
+  expect(row.assertions.map(rule => rule.id)).toEqual(["old"]);
+});
+it("A03 replaces only confirmed conflicts, undo restores original edits", async () => {
+  const { ai, row } = await assertions([status("old", "201"), status("range", "100", "gt")], [status("change", "200")]);
+  mount(AiSuggestionsDrawer, { props: { ai }, global: global() });
+  await flushPromises();
+  expect(document.body.textContent).toMatch(/替换.*冲突|冲突.*替换/);
+  await control("ai-replace-change").setValue(true);
+  expect(ai.adopt()).toBe(1);
+  expect(row.assertions.map(rule => rule.id).sort()).toEqual(["change", "range"]);
+  row.name = "edited later";
+  expect(ai.undoAdoption()).toBe(true);
+  expect(row.name).toBe("edited later");
+  expect(row.assertions.map(rule => rule.id)).toEqual(["old", "range"]);
+});
+it("A03 detects conflicts within a selection and respects intersecting ranges and distinct matches", async () => {
+  const first: Assertion = { id: "a", target: "bodyJson", path: "$.items[*]", op: "contains", expected: "a" };
+  const { ai, row } = await assertions([status("floor", "100", "gt"), first], [
+    status("ceil", "400", "lt"), status("inside", "200"), status("outside", "300"),
+    { ...first, id: "b", match: "all", expected: "b" }, { ...first, id: "copy", match: "first" },
+  ]);
+  for (const id of ["ceil", "inside", "outside", "b", "copy"]) ai.toggleSelect(id);
+  expect(ai.adopt()).toBe(3);
+  expect(row.assertions.map(rule => rule.id)).toEqual(["floor", "a", "ceil", "inside", "b"]);
+});
+
+it("A04 selects new drafts and saves their identities only, preserving a failed row for retry", async () => {
+  const { api, editor } = await seedAiBusinessFixture();
+  const cases = useCasesStore(api, editor);
+  const ai = createAiStore({ api, editor, onAdoptCases: item => cases.select(item.caseId, item.scope) });
+  await ai.init();
+  const previous = editor.api!.cases[0]!;
+  const savedName = previous.name;
+  previous.name = "other unsaved draft";
+  await ai.fetchSuggestions();
+  await ai.confirmAssistance();
+  const [one, two] = ai.suggestions!;
+  for (const item of [one!, two!]) ai.toggleSelect(item.id);
+  expect(ai.adopt()).toBe(2);
+  expect(cases.selectedCaseId).toBe(one!.id);
+  const save = api.caseDraftSave;
+  const written: string[] = [];
+  api.caseDraftSave = async (...args) => {
+    written.push(args[0].caseId);
+    if (written.length === 2) throw new Error("online-save-feedback");
+    return save(...args);
+  };
+  const panel = mount(CasePanel, { props: { editor, cases, ai, workbench: true }, global: global() });
+  await panel.get('[data-testid="ai-save-adopted"]').trigger("click");
+  await vi.waitFor(() => expect(ai.savingAdoption).toBe(false), { timeout: 5000 });
+  expect(written).toEqual([one!.id, two!.id]);
+  expect(panel.get('[data-testid="ai-adoption"]').text()).toMatch(/已保存.*失败/s);
+  expect(JSON.parse(editor.snapshot).cases[0].name).toBe(savedName);
+  expect(previous.name).toBe("other unsaved draft");
+  await panel.get('[data-testid="ai-save-adopted"]').trigger("click");
+  await vi.waitFor(() => expect(ai.savingAdoption).toBe(false), { timeout: 5000 });
+  expect(written).toEqual([one!.id, two!.id, two!.id]);
+  expect(JSON.parse(editor.snapshot).cases.slice(-2).map((item: {id: string}) => item.id)).toEqual([one!.id, two!.id]);
+  expect(editor.dirty).toBe(true);
+});
+
+it("A05 binds the first newly-added model without reopening settings or editing advanced budgets", async () => {
+  const { ai, read, networkActions } = await seedAiBusinessFixture();
+  const model = read().models[0]!;
+  await ai.writeSettings({ operation: "preferences", expectedRevision: read().revision, models: [], bindings: [] });
+  ai.configDialogOpen = true;
+  mount(AiConfigDialog, { props: { ai }, global: global() });
+  await flushPromises();
+  expect(find("budget-save")?.hasAttribute("disabled")).toBe(true);
+  await ai.writeSettings({ operation: "preferences", expectedRevision: read().revision, models: [model] });
+  await flushPromises();
+  expect((find("budget-model") as HTMLSelectElement).value).toBe("model-a");
+  for (const purpose of ["case-suggestion", "assertion-suggestion", "report-analysis"]) {
+    expect((find("ai-binding-" + purpose) as HTMLSelectElement).value).toBe("model-a");
+    await control("ai-bind-" + purpose).trigger("click");
+    await flushPromises();
+  }
+  expect(read().bindings.map(item => item.modelProfileId)).toEqual(["model-a", "model-a", "model-a"]);
+  expect(networkActions).toEqual([]);
+});
