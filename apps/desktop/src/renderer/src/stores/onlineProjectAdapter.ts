@@ -8,7 +8,7 @@ import { guardPublishedWorkflows, transitionWorkflowStatus, validateEnablement, 
 import { createProjectAssetContext } from "@apicc/core/assets/context";
 import type { ContractWorkspace, ContractProject, ContractCollection, ContractFolder, ApiAsset, Workflow } from "@apicc/core";
 import { findProjectSaveApi, sameProjectSaveValue, type ProjectApiTarget } from "@apicc/core/collaboration/project-save";
-import type { ApiccApi, ApiDetail } from "../../../shared/types.js";
+import type { ApiccApi, ApiDetail, CreateComponentInput, CreateModelInput } from "../../../shared/types.js";
 import type { TestingAssets, TestingContext } from "../../../shared/testing.js";
 import type { OnlineExecutionContext } from "../../../shared/online/execution.js";
 import { environmentDraftsFor, evictEnvironmentDrafts, hasEnvironmentDrafts } from "./environmentDrafts.js";
@@ -116,6 +116,26 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       cases: suiteCaseChoices(applied, locator()), stressLinks:stressLinks(applied),
     };
   }
+  // Reuse the draft identity across retries. A write may have succeeded even
+  // if the user switched projects before its acknowledgement arrived.
+  async function createModel(where: ProjectLocator, input: CreateModelInput, id: string = crypto.randomUUID()) {
+    assertProjectScope(where);
+    const asset = ModelAssetSchema.parse({ ...clone(input), formatVersion: 1, id });
+    const saved = confirmed().models.find(row => row.id === id);
+    if (saved && sameProjectSaveValue(saved, asset)) return clone(saved);
+    if (project().models.some(row => row.id === id)) throw new Error("version_conflict");
+    await change(draft => { draft.models.push(asset); });
+    return clone(asset);
+  }
+  async function createComponent(where: ProjectLocator, input: CreateComponentInput, id: string = crypto.randomUUID()) {
+    assertProjectScope(where);
+    const asset = ComponentAssetSchema.parse({ ...clone(input), formatVersion: 1, id });
+    const saved = confirmed().components.find(row => row.id === id);
+    if (saved && sameProjectSaveValue(saved, asset)) return clone(saved);
+    if (project().components.some(row => row.id === id)) throw new Error("version_conflict");
+    await change(draft => { draft.components.push(asset); });
+    return clone(asset);
+  }
   const operations: Partial<ApiccApi> = {
     onlineExecution: input => api.onlineExecution(input),
     debugPickFile: () => api.debugPickFile(),
@@ -123,12 +143,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     modelList: async where => { assertProjectScope(where); return clone(project().models); },
     componentList: async where => { assertProjectScope(where); return clone(project().components); },
     assetReferences: async (where, id) => { assertProjectScope(where); return clone(assetReferences(id)); },
-    modelCreate: async (where, input) => {
-      assertProjectScope(where);
-      const asset = ModelAssetSchema.parse({ ...clone(input), formatVersion: 1, id: crypto.randomUUID() });
-      await change(draft => { draft.models.push(asset); });
-      return clone(asset);
-    },
+    modelCreate: createModel,
     modelSave: async (where, input) => {
       const { modelId, ...owner } = where;
       assertProjectScope(owner);
@@ -141,12 +156,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       });
       return clone(asset);
     },
-    componentCreate: async (where, input) => {
-      assertProjectScope(where);
-      const asset = ComponentAssetSchema.parse({ ...clone(input), formatVersion: 1, id: crypto.randomUUID() });
-      await change(draft => { draft.components.push(asset); });
-      return clone(asset);
-    },
+    componentCreate: createComponent,
     componentSave: async (where, input) => {
       const { componentId, componentKind, ...owner } = where;
       assertProjectScope(owner);
@@ -370,7 +380,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   });
   const workspace = useWorkspaceStore(bridge);
   const getContext = () => ({ root: editorRoot(), readOnly: readOnly() });
-  const assets = useAssetsStore(bridge, getContext);
+  const assets = useAssetsStore(bridge, getContext, { model: createModel, component: createComponent });
   const projectAssetDrafts = shallowReactive(new Map<string, ProjectAssetDrafts>());
   const inactiveAssetDrafts = createProjectAssetDrafts();
   function activeAssetDrafts() {
@@ -392,6 +402,9 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   }
   function stressEditor(tab: TabOwner) {
     return tabScopes(tab).some(([root]) => root === editorRoot()) ? stressState?.() : undefined;
+  }
+  function assetSaving(tab: TabOwner) {
+    return tabScopes(tab).some(([root]) => !!projectAssetDrafts.get(root)?.pending.size);
   }
   function hasAssetDrafts(tab:TabOwner) {
     return tabScopes(tab).some(([root])=>hasProjectAssetDrafts(projectAssetDrafts.get(root)));
@@ -466,6 +479,6 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   return { bridge, workspace, envs, testing, workflowDesign, wfList, editor, cases, assets,
     get assetDrafts() { return activeAssetDrafts(); },
     discardAssetDrafts: () => discardProjectAssetDrafts(activeAssetDrafts()),
-    locator, editorRoot, apiEntries, readBindingApi, hasAssetDrafts, hasDrafts, stressEditor, evictTab, validatePosition,
+    locator, editorRoot, apiEntries, readBindingApi, assetSaving, hasAssetDrafts, hasDrafts, stressEditor, evictTab, validatePosition,
     stop: () => { stop(); stopRebase(); projectAssetDrafts.clear(); } };
 }

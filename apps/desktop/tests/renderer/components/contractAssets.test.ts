@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openSchema, applySchema } from "./schemaActions.js";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -384,7 +385,7 @@ describe("Contract asset editor", () => {
       await key.setValue(`required_${name}`);
       await wrapper.get(`[data-testid="parameter-details-${name}-${index}"]`).trigger("click");
       await wrapper.get(`[data-testid="parameter-required-${name}-${index}"]`).setValue(true);
-      await wrapper.get(`[data-testid="parameter-schema-${name}-${index}"] [data-testid="schema-scalar-type"]`).setValue("integer");
+      await wrapper.get(`[data-testid="parameter-schema-${name}-${index}"] [data-testid="schema-kind"]`).setValue("integer");
       const binding = list[index];
       expect(binding).toMatchObject({
         kind: "inline", name: `required_${name}`, required: true,
@@ -720,29 +721,36 @@ describe("Contract asset editor", () => {
     const wrapper = await mountRequestEditor(editor, current);
     await wrapper.get('[data-testid="tab-body"]').trigger("click");
     await flushPromises();
+    await openSchema(wrapper);
     const defaultEditor = wrapper.get('[data-testid="schema-default"]');
     expect((defaultEditor.element as HTMLTextAreaElement).value).toBe("false");
     await defaultEditor.setValue('""');
-    await defaultEditor.trigger("change");
+    await applySchema(wrapper);
     expect(request.body).toMatchObject({ kind: "json", schema: { kind: "object", default: "" } });
-    await defaultEditor.setValue("");
-    await defaultEditor.trigger("change");
+    await openSchema(wrapper);
+    await wrapper.get('[data-testid="schema-default"]').setValue("");
+    await applySchema(wrapper);
     if (request.body.kind !== "json" || request.body.schema?.kind !== "object") throw new Error("Edited object schema was not retained");
     expect(Object.hasOwn(request.body.schema, "default")).toBe(false);
-    await defaultEditor.setValue('""');
-    await defaultEditor.trigger("change");
+    await openSchema(wrapper);
+    await wrapper.get('[data-testid="schema-default"]').setValue('""');
+    await applySchema(wrapper);
 
+    await wrapper.get('[data-testid="schema-add-child"]').trigger("click");
     await wrapper.get('[data-testid="schema-property-name"]').setValue("__proto__");
     await wrapper.get('[data-testid="schema-property-add"]').trigger("click");
     if (request.body.kind !== "json" || request.body.schema?.kind !== "object") throw new Error("Edited object schema was not retained");
     expect(Object.hasOwn(request.body.schema.properties, "__proto__")).toBe(true);
     expect(request.body.schema.properties["__proto__"]).toEqual({ kind: "scalar", type: "string" });
 
-    const mode = wrapper.get('[data-testid="schema-additional-mode"]');
-    await mode.setValue("true");
+    await openSchema(wrapper);
+    await wrapper.get('[data-testid="schema-additional-mode"]').setValue("true");
+    await applySchema(wrapper);
     expect(request.body).toMatchObject({ kind: "json", schema: { kind: "object", additionalProperties: true } });
-    await mode.setValue("schema");
-    await wrapper.get('[data-testid="schema-additional-schema"] [data-testid="schema-scalar-type"]').setValue("integer");
+    await openSchema(wrapper);
+    await wrapper.get('[data-testid="schema-additional-mode"]').setValue("schema");
+    await applySchema(wrapper);
+    await wrapper.get('[data-path="$.*"] [data-testid="schema-kind"]').setValue("integer");
     expect(request.body).toMatchObject({ kind: "json", schema: { kind: "object", additionalProperties: { kind: "scalar", type: "integer" } } });
 
     await wrapper.get('[data-testid="save-btn"]').trigger("click");
@@ -790,8 +798,8 @@ describe("Contract asset editor", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("201 · ok");
     expect(await fixture.api.assetReferences(fixture.projectLocator, response.id)).toEqual(expect.arrayContaining([expect.objectContaining({ ownerId: fixture.apiLocator.apiId })]));
-    const confirmDeletion = vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
-    await wrapper.get('[data-testid="asset-component-delete"]').trigger("click"); confirmDeletion.mockRestore();
+    await wrapper.get('[data-testid="asset-component-delete"]').trigger("click");
+    await new DOMWrapper(document.body).get('[data-testid="dialog-confirm"]').trigger("click");
     await flushPromises();
     await vi.waitFor(() => expect(wrapper.find('[data-testid="asset-error"]').exists()).toBe(true));
     expect(wrapper.get('[data-testid="asset-error"]').text()).toContain("资产仍被");
@@ -802,6 +810,7 @@ describe("Contract asset editor", () => {
     body.body = { kind: "json", content: "", schema: { kind: "modelRef", modelId: fixture.model.id } };
     await wrapper.get('[data-testid="tab-body"]').trigger("click");
     await flushPromises();
+    await openSchema(wrapper);
     const modelEditor = wrapper.find('[data-testid="schema-model-ref"]');
     expect(modelEditor.exists()).toBe(true);
     expect((modelEditor.element as HTMLSelectElement).value).toBe(fixture.model.id);
@@ -877,7 +886,7 @@ describe("Contract asset editor", () => {
     const modelSaveApi = vi.spyOn(current.api, "modelSave");
     const modelName = wrapper.get('[data-testid="asset-model-name"]');
     await modelName.setValue("UI edited shared model");
-    await wrapper.get('[data-testid="assets-panel"] [data-testid="schema-scalar-type"]').setValue("integer");
+    await wrapper.get('[data-testid="assets-panel"] [data-path="$.id"] [data-testid="schema-kind"]').setValue("integer");
     await wrapper.get('[data-testid="asset-model-save"]').trigger("click");
     const firstModelSave = modelSaveApi.mock.results[0]?.value as Promise<unknown> | undefined;
     if (!firstModelSave) throw new Error("Model editor did not invoke the real modelSave API");
@@ -891,12 +900,15 @@ describe("Contract asset editor", () => {
       expect.objectContaining({ ownerId: current.secondApiLocator.apiId }),
     ]));
 
+    const createModel = vi.spyOn(current.api, "modelCreate");
     await wrapper.get('[data-testid="asset-model-add"]').trigger("click");
+    expect(createModel).not.toHaveBeenCalled();
     await wrapper.get('[data-testid="asset-model-name"]').setValue("UI saved model");
     modelSaveApi.mockClear();
     await wrapper.get('[data-testid="asset-model-save"]').trigger("click");
-    const secondModelSave = modelSaveApi.mock.results[0]?.value as Promise<unknown> | undefined;
-    if (!secondModelSave) throw new Error("New model save did not invoke the real modelSave API");
+    expect(modelSaveApi).not.toHaveBeenCalled();
+    const secondModelSave = createModel.mock.results[0]?.value as Promise<unknown> | undefined;
+    if (!secondModelSave) throw new Error("New model save did not invoke the real modelCreate API");
     await secondModelSave;
     await vi.waitFor(() => expect(wrapper.find('[data-testid="asset-feedback"]').text()).toBe("资产已保存"));
 
@@ -910,15 +922,7 @@ describe("Contract asset editor", () => {
       expect(addButton.attributes("disabled"), `${kind}: add should be writable`).toBeUndefined();
       createComponent.mockClear();
       await addButton.trigger("click");
-      expect(createComponent).toHaveBeenCalledWith(current.projectLocator, expect.objectContaining({ kind }));
-      const createResult = createComponent.mock.results[0]?.value;
-      expect(createResult).toBeInstanceOf(Promise);
-      const created = await createResult as Awaited<ReturnType<typeof current.api.componentCreate>>;
-      expect(created.kind).toBe(kind);
-      await flushPromises();
-      expect(createComponent, `${kind}: click should reach the API`).toHaveBeenCalledOnce();
-      expect(wrapper.find('[data-testid="asset-error"]').exists() ? wrapper.get('[data-testid="asset-error"]').text() : "", kind).toBe("");
-      expect(wrapper.find('[data-testid="asset-feedback"]').text(), kind).toBe("资产已创建");
+      expect(createComponent).not.toHaveBeenCalled();
       const choices = wrapper.findAll(`button[data-testid^="asset-component-select-${kind}-"]`);
       expect(choices, `${kind}: created component should appear in the list`).toHaveLength(existing.length + 1);
       await choices[choices.length - 1]!.trigger("click");
@@ -936,13 +940,14 @@ describe("Contract asset editor", () => {
       await definition.setValue(JSON.stringify(asset, null, 2));
       saveComponent.mockClear();
       await wrapper.get('[data-testid="asset-component-save"]').trigger("click");
-      const saveTask = saveComponent.mock.results[0]?.value as Promise<unknown> | undefined;
-      if (!saveTask) throw new Error(`${kind}: component save did not reach the real API`);
-      await saveTask;
+      expect(saveComponent).not.toHaveBeenCalled();
+      expect(createComponent).toHaveBeenCalledOnce();
+      expect(createComponent).toHaveBeenCalledWith(current.projectLocator, expect.objectContaining({ kind, name: asset.name }));
+      const created = await createComponent.mock.results[0]!.value;
       await flushPromises();
       expect(wrapper.find('[data-testid="asset-error"]').exists() ? wrapper.get('[data-testid="asset-error"]').text() : "", kind).toBe("");
       await vi.waitFor(() => expect(wrapper.find('[data-testid="asset-feedback"]').text()).toBe("资产已保存"));
-      const saved = await current.api.componentGet({ ...current.projectLocator, componentKind: kind, componentId: asset.id });
+      const saved = await current.api.componentGet({ ...current.projectLocator, componentKind: kind, componentId: created.id });
       expect(saved).toMatchObject({ kind, name: `UI ${kind} edited` });
       if (saved.kind === "parameter") expect(saved.definition.name).toBe("ui-query");
       if (saved.kind === "response") expect(saved.definition.status).toBe("202");
@@ -969,6 +974,9 @@ describe("Contract asset editor", () => {
     await wrapper.get('[data-testid="asset-component-kind"]').setValue("auth");
     const create = vi.spyOn(current.api, "componentCreate");
     await wrapper.get('[data-testid="asset-component-add"]').trigger("click");
+    expect(create).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-testid="credential-save"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="asset-component-save"]').trigger("click");
     const createdPromise = create.mock.results[0]?.value as Promise<Awaited<ReturnType<typeof current.api.componentCreate>>> | undefined;
     if (!createdPromise) throw new Error("Auth component creation did not reach the API");
     const created = await createdPromise;
@@ -1251,16 +1259,18 @@ describe("Contract asset editor", () => {
     await flushPromises();
     expect(request.body.content).toBe("");
     expect(wrapper.find('[data-testid="schema-editor"]').exists()).toBe(true);
-    await wrapper.get('.body-schema [data-testid="schema-scalar-type"]').setValue("number");
+    await wrapper.get('.body-schema [data-path="$.title"] [data-testid="schema-kind"]').setValue("number");
     expect(request.body.schema?.kind).toBe("object");
     if (request.body.schema?.kind !== "object") throw new Error("Expected editable object schema");
     const rootSchema = wrapper.get('.body-schema > [data-testid="schema-editor"]');
-    const schemaExamples = rootSchema.get(':scope > label.row > textarea[data-testid="schema-examples"]');
+    await openSchema(rootSchema);
+    const schemaExamples = rootSchema.get('[data-testid="schema-examples"]');
     await schemaExamples.setValue("[{broken json]");
-    expect(rootSchema.get(':scope > label.row [data-testid="schema-annotation-error-examples"]').attributes("role")).toBe("alert");
+    expect(rootSchema.get('[data-testid="schema-annotation-error-examples"]').attributes("role")).toBe("alert");
     expect(schemaExamples.element).toHaveProperty("value", "[{broken json]");
     expect(request.body.schema.examples).toEqual([{ title: "示例标题" }]);
-    await rootSchema.get(':scope > label.row > textarea[data-testid="schema-examples"]').setValue('[{"title":"valid recovery"}]');
+    await schemaExamples.setValue('[{"title":"valid recovery"}]');
+    await applySchema(rootSchema);
     await flushPromises();
     expect(rootSchema.find('[data-testid="schema-annotation-error-examples"]').exists()).toBe(false);
     expect(request.body.schema.examples).toEqual([{ title: "valid recovery" }]);

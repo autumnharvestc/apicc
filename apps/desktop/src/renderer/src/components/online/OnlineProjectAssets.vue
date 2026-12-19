@@ -51,8 +51,9 @@ import { prepareHistoryRestore, type HistoryRestore } from "../../stores/onlineH
 import OnlineHistoryRepair from "./OnlineHistoryRepair.vue";
 import { locateOnlineApi } from "../../stores/online.js";
 import { collaborationTime } from "./collaborationPresentation.js";
-import { hasAssetControlDrafts, hasInactiveProtocolEdits, hasProjectAssetDrafts } from "../../stores/assetDrafts.js";
+import { hasAssetControlDrafts, hasInactiveProtocolEdits } from "../../stores/assetDrafts.js";
 const props = defineProps<{
+  assetDirectory?: InstanceType<typeof ProjectAssetsPanel>["$props"]["assetDirectory"];
   activeEnvironment?:import("../../debugEnvironment.js").DebugEnvironmentSelection; online: ReturnType<typeof createOnlineStore>; adapter: ReturnType<typeof createOnlineProjectAdapter>; localProjects: Array<{ label: string; project: ContractProject }>; ai?: import('../../stores/ai.js').AiStore;
   view?: SwitchView; apiActivating?: boolean; materialsOpen?: boolean; assetsOpen?: boolean; titlePath?: string;
   openProject?: (workspaceId: string, projectId: string) => Promise<boolean>;
@@ -81,7 +82,6 @@ const selectedApi = computed({ get: () => position.value.onlineCaseApi, set: val
 const stressVisited = ref(pane.value === "stress" || !!position.value.onlineStressPlanId);
 const stressShortcut = ref<StressTarget>();
 const stressPanel = ref<InstanceType<typeof OnlineStressPanel>>();
-const assetsPanel = ref<InstanceType<typeof ProjectAssetsPanel>>();
 const stressState = computed(() => ({ dirty: !!stressPanel.value?.dirtyStressPlanId || hasOnlinePlanEdits(position.value), saving: !!stressPanel.value?.saving }));
 const recordsHost = ref<InstanceType<typeof OnlineRunRecordsHost>>();
 defineExpose({ reopenHistory, stressDraft:computed(() => stressPanel.value?.stressDraft),discardStress:() => stressPanel.value?.cancelPlan(), canReturn:computed(() => !!recordsHost.value?.canReturn), backToNotification: () => recordsHost.value?.backToNotification(), restoreCase, restoreStress: async (id:string) => {
@@ -91,8 +91,6 @@ defineExpose({ reopenHistory, stressDraft:computed(() => stressPanel.value?.stre
   return position.value === owner && stressPanel.value?.restorePlan(id);
 }, confirmLeave: () => stressPanel.value?.confirmLeave() ?? true, stressState });
 function closeAssets() {
-  if (hasProjectAssetDrafts(props.adapter.assetDrafts) && !window.confirm(t('testing.discardConfirm'))) return;
-  if (assetsPanel.value) assetsPanel.value.discardDrafts(); else props.adapter.discardAssetDrafts();
   emit('close-assets');
 }
 watch(pane, tab => { if (tab === "stress") stressVisited.value = true; });
@@ -886,7 +884,7 @@ const auth = computed(() => {
 });
 const credentialRef = computed(() => auth.value?.kind === "bearer" ? auth.value.token : auth.value?.kind === "basic" ? auth.value.password : auth.value?.kind === "apikey" ? auth.value.value : null);
 function localOnly(checked: boolean) { const id = credentialRef.value?.id; if (!id) return; execution.value.localOnlyRefIds = checked ? [...new Set([...execution.value.localOnlyRefIds, id])] : execution.value.localOnlyRefIds.filter(ref => ref !== id); }
-const emit = defineEmits<{ "history-origin":[id:string]; "new-workflow":[]; usage:[kind:"suite"|"stress",id:string,source:string,index?:number|string,phase?:string]; 'save-draft': []; 'verify-draft': []; 'cancel-draft': []; 'restore-request': [source: RequestSource]; published: [projectId: string]; 'update:view': [view: SwitchView]; 'close-materials': []; 'close-assets': []; 'create-api': []; 'select-api': [path: string]; 'collaboration-result': [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationLocalSource }] }>();
+const emit = defineEmits<{ "locate-owner": [key: string]; "history-origin":[id:string]; "new-workflow":[]; usage:[kind:"suite"|"stress",id:string,source:string,index?:number|string,phase?:string]; 'save-draft': []; 'verify-draft': []; 'cancel-draft': []; 'restore-request': [source: RequestSource]; published: [projectId: string]; 'update:view': [view: SwitchView]; 'close-materials': []; 'close-assets': []; 'create-api': []; 'select-api': [path: string]; 'collaboration-result': [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationLocalSource }] }>();
 async function publish() { const item = props.localProjects.find(item => item.project.id === publishSource.value); const context = execution.value.context; if (!item || !context) return; const captured = JSON.stringify(context); const result = await props.adapter.bridge.onlineExecution({ operation: "publishNew", context, name: item.project.name, project: item.project }); if (captured !== JSON.stringify(execution.value.context)) return; if (typeof result === 'object' && result !== null && 'scope' in result && 'view' in result) { await props.online.refreshTreeView(); if (captured === contextKey.value) emit('published', result.scope.projectId); } }
 
 </script>
@@ -1035,7 +1033,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
       <template v-if="execution.project && !blank">
         <a-modal :open="!!assetsOpen" :footer="null" :width="920" :title="t('contract.projectAssets')"
           @cancel="closeAssets">
-          <ProjectAssetsPanel :key="contextKey" ref="assetsPanel" direct :assets="adapter.assets" :drafts="adapter.assetDrafts" :api="adapter.bridge" :read-only="readOnly" :credential-context-key="contextKey" />
+          <ProjectAssetsPanel :key="contextKey" direct :asset-directory="assetDirectory" @locate-owner="emit('locate-owner', $event)" :assets="adapter.assets" :drafts="adapter.assetDrafts" :api="adapter.bridge" :read-only="readOnly" :credential-context-key="contextKey" />
         </a-modal>
         <EnvPanel :private-api="adapter.bridge" :private-ids="execution.localOnlyRefIds??[]" :active-environment="activeEnvironment" v-if="moduleView === 'envs'" class="asset-scroll" :envs="adapter.envs" :workspace="adapter.workspace" :project-locator="adapter.locator()" :report-error="reportError" />
         <WfDesigner v-if="moduleView === 'wf'" class="asset-scroll" :ai="ai" :workflow-design="adapter.workflowDesign" :wf-list="adapter.wfList" :workspace="adapter.workspace" :project-locator="adapter.locator()" :bind-index="bindIndex" :project-environment="activeEnvironment" :environment-chains="adapter.testing.view?.environments" :report-error="reportError" @locate-evidence="(identity,_project,_root,done)=>action(async()=>{let ok=false;try{ok=!!(await visitWorkflowCase(identity))}finally{done?.(ok)}})" :external-run="workflowRun" :external-scope="JSON.stringify([contextKey,execution.location,execution.environmentId,execution.view?.assets.version])" :external-state="workflowRunView" :external-stop="stopWorkflow" @usage="(kind,id,source,index,phase)=>emit('usage',kind,id,source,index,phase)" @online-record="id=>action(()=>showBusinessRecord(id))" :external-run-issue="businessRunIssue" @stress-workflow="loc => openStress({ kind: 'workflow', workflowId: loc.workflowId })" />

@@ -84,6 +84,7 @@ import { createOnlineProjectAdapter } from "./stores/onlineProjectAdapter.js";
 import OnlineConflictDialog from "./components/OnlineConflictDialog.vue";
 import OnlineMigrateDialog from "./components/OnlineMigrateDialog.vue";
 import RequestEditor from "./components/RequestEditor.vue";
+import { createAssetSessions, projectAssetLinks, projectAssetPlace, selectAssetLink } from "./stores/projectAssetSessions.js";
 import ProjectAssetsPanel from "./components/ProjectAssetsPanel.vue";
 import MockPanel from "./components/MockPanel.vue";
 import type { ProjectAssetTarget } from "./projectAssetTarget.js";
@@ -279,6 +280,7 @@ const moduleImportW = useImportWizardStore(localApi, {
 const wfList = useWfListStore(localApi, localContext);
 const workflowDesign = useWorkflowDesignStore(localApi, localContext);
 // 压测由项目持有。切换视图只改变显示的会话，后台完成的任务仍回到原项目。
+const localAssetSessions = createAssetSessions();
 const stressSessions = shallowReactive(new Map<string, ReturnType<typeof createStressStore>>());
 function makeStress(scope: ProjectLocator | null, key = "") {
   return createStressStore({
@@ -370,6 +372,7 @@ const tabs = createTabsStore({
       if (session && !session.evict(tab.workspaceRef.dir, tab.projectLocator, true)) throw new Error(t('localStressDraft.closingBusy'));
       session?.$dispose();
       stressSessions.delete(key);
+      localAssetSessions.evict(key);
     }
     containerTabs.clear(positions.get(tab.tabId)?.owner);
     positions.delete(tab.tabId);
@@ -393,14 +396,14 @@ const tabs = createTabsStore({
   onlineProjectSaving: tab => {
     if (containerTabs.saving(positions.get(tab.tabId)?.owner)) return true;
     const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
-    return online.saving || online.execution.hasUnresolvedAssetWrite(owner) || onlineDirectory.tabHasUnresolvedWrite(owner) || !!onlineProjectAdapter.stressEditor(owner)?.saving;
+    return online.saving || onlineProjectAdapter.assetSaving(owner) || online.execution.hasUnresolvedAssetWrite(owner) || onlineDirectory.tabHasUnresolvedWrite(owner) || !!onlineProjectAdapter.stressEditor(owner)?.saving;
   },
   beginProjectTransition: () => {
     projectTransitionCount.value += 1;
     return () => { projectTransitionCount.value -= 1; };
   },
   localProjectSaving: (root,project) => {
-    if (containerTabs.saving(projectSessionKey(root,project))) return true;
+    if (containerTabs.saving(projectSessionKey(root,project)) || localAssetSessions.saving(projectSessionKey(root,project))) return true;
     // Recheck the owning session even on Home or with another tab in front.
     const plans = stressSessions.get(projectSessionKey(root,project));
     if (plans?.planDeleting || plans?.projectDrafts(root,project).some(draft=>draft.saving)) return true;
@@ -415,7 +418,7 @@ const tabs = createTabsStore({
     })) return true;
     return unsavedEnvironments(envs,root,project).some(row=>row.feedback.pending);
   },
-  testingHasDrafts: (root, project) => testing.hasDraft(root, project) || workflowDesign.hasParkedDraft(root, project) || !!stressSessions.get(projectSessionKey(root, project))?.hasDraft(root, project),
+  testingHasDrafts: (root, project) => localAssetSessions.hasDrafts(projectSessionKey(root,project)) || testing.hasDraft(root, project) || workflowDesign.hasParkedDraft(root, project) || !!stressSessions.get(projectSessionKey(root, project))?.hasDraft(root, project),
   environmentHasDrafts: (root, project, deletedOnly) => hasEnvironmentDrafts(envs, root, project, deletedOnly)
     || (!deletedOnly && containerTabs.dirty(projectSessionKey(root, project))),
   onlineDirectoryHasDraft: (tab) => {
@@ -3190,6 +3193,19 @@ const settings = useContainerSettings(containerTabs, position, computed(() => {
     },
   };
 }), () => reportError(t("workbenchPosition.unavailable")));
+const assetDirectory = computed(() => directoryEntries(onlineMode.value ? onlineDirectoryRoot.value :
+  selectedProjectLocator.value && workspace.findProject(selectedProjectLocator.value), navContext.value?.project.projectId ?? ""));
+async function visitAssetOwner(key:string) {
+  const entry = assetDirectory.value.find(e=>e.key===key);
+  if (!entry || !navContext.value || projectTransitionPending.value) return reportError(t("workbenchPosition.unavailable"));
+  const owner = onlineMode.value ? onlineProjectAdapter.assetDrafts : localAssetSessions.forKey(localProjectToolsKey.value);
+  travel.value.observe(projectAssetPlace(owner,t));
+  if (onlineMode.value) onlineAssetsOpen.value=false;
+  else closeLocalTool();
+  view.value="api";
+  if(entry.type==="api") await onSelect(entry.node);
+  else openContainerSettings(entry.node);
+}
 function openContainerSettings(node: TreeNodeDTO) {
   const root = onlineMode.value ? onlineDirectoryRoot.value : selectedProjectLocator.value && workspace.findProject(selectedProjectLocator.value);
   const target = directoryEntries(root, navContext.value?.project.projectId ?? "").find(entry => entry.key === node.key);
@@ -3344,6 +3360,10 @@ async function restorePlace(target: Place, valid: () => boolean) {
   const ctx = navContext.value, p = position.value;
   if (!ctx || !valid() || projectTransitionPending.value) return false;
   const { view: dest, pane, id } = target;
+  if(pane!=="assets") {
+    if (localTool.value==="assets") closeLocalTool();
+    onlineAssetsOpen.value=false;
+  }
   if (dest === "wf") {
     p.reportJump = false;
     const design = currentDesign.value;
@@ -3358,6 +3378,13 @@ async function restorePlace(target: Place, valid: () => boolean) {
     p.workflowReport = target.report ?? "";
     view.value = dest;
   } else if (dest === "api") {
+    if (pane === "assets") {
+      const owner = onlineMode.value ? onlineProjectAdapter.assetDrafts : localAssetSessions.forKey(localProjectToolsKey.value);
+      if (!selectAssetLink(owner, id)) return false;
+      if (onlineMode.value) onlineAssetsOpen.value = true;
+      else await openLocalTool("assets");
+      return valid();
+    }
     if (pane === "container") return !!id && await settings.open(id, target.settingsSection, undefined, valid);
     if (target.debugReading && !onlineMode.value) {
       const reading=target.debugReading;
@@ -3556,6 +3583,7 @@ const unsaved = computed<DraftLink[]>(() => {
   const ctx = navContext.value;
   if (!ctx || isHome.value) return [];
   const { project, root } = ctx, result: DraftLink[] = [];
+  result.push(...projectAssetLinks(onlineMode.value ? onlineProjectAdapter.assetDrafts : localAssetSessions.forKey(projectSessionKey(root,project)), t));
   const design = currentDesign.value;
   const status = (saving: boolean, conflict: unknown, failure?: unknown) =>
     saving ? t("nav.saving") : conflict ? t("nav.conflict") : failure ? t("nav.failure") : undefined;
@@ -3689,7 +3717,6 @@ function otherDrafts(tab:ProjectTab) {
   const owner={...tab.workspaceRef,projectId:tab.projectId,ownerId:online.sessions[tab.workspaceRef.workspaceId]?.ownerId};
   const names=online.schedules.draftNames(owner).map(name=>[t("nav.schedules"),name].filter(Boolean).join(" · "));
   if (onlineDirectory.tabHasDraft(owner)) names.push(t("nav.request"));
-  if (onlineProjectAdapter.hasAssetDrafts(owner)) names.push(currentLocale()==="zh-CN"?"项目资产":"Project assets");
   const buffers=online.sessions[owner.workspaceId]?.buffers ?? {};
   if (Object.entries(buffers).some(([path,buffer])=>path.startsWith(tab.projectId+"/") && hasOnlineEditorDrafts(buffer))) names.push(t("nav.api"));
   return names;
@@ -3772,6 +3799,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
         <div class="project-tool-content" data-testid="local-project-tool">
           <div v-if="assetsPanelMounted" v-show="lastLocalTool === 'assets'">
             <ProjectAssetsPanel v-if="assetReadyKey === localProjectToolsKey" :key="localProjectToolsKey" direct :target="assetTarget"
+              :drafts="localAssetSessions.forKey(localProjectToolsKey)" :asset-directory="assetDirectory" @locate-owner="visitAssetOwner"
               :assets="assets" :api="apicc" :read-only="workspace.readOnly" :credential-context-key="localProjectToolsKey"
               :refresh-from-disk="async () => { const where = assets.projectLocator; await loadLocalWorkspaceFromDisk(); if (where && assets.projectLocator && JSON.stringify(where) === JSON.stringify(assets.projectLocator)) await assets.load(where); }"
               @credential-changed="refreshSharedCredentialStatus" />
@@ -3931,7 +3959,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
           </div>
           <ContainerSettingsPanel v-else-if="view === 'api' && settings.active.value" :key="settings.active.value.path"
             :tab="settings.active.value" :online="onlineMode" class="panel-view" />
-          <OnlineProjectAssets ref="onlineAssetsView" v-else-if="onlineMode && onlineProjectContextAvailable && online.execution.context" class="panel-view" :ai="ai" :online="online" :adapter="onlineProjectAdapter" :local-projects="onlinePublishProjects"
+          <OnlineProjectAssets :asset-directory="assetDirectory" @locate-owner="visitAssetOwner" ref="onlineAssetsView" v-else-if="onlineMode && onlineProjectContextAvailable && online.execution.context" class="panel-view" :ai="ai" :online="online" :adapter="onlineProjectAdapter" :local-projects="onlinePublishProjects"
             :view="view" :api-activating="onlineRequestActivating" :materials-open="onlineMaterialsOpen" :assets-open="onlineAssetsOpen" :open-project="openRelatedOnlineProject"
             @close-materials="onlineMaterialsOpen = false" @close-assets="onlineAssetsOpen = false" @update:view="view = $event"
             @create-api="onlineDirectoryRoot && startOnlineDirectoryAction('api', onlineDirectoryRoot)"
@@ -4242,6 +4270,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
       <div class="close-review" data-testid="close-review">
         <section v-for="tab in reviewTabs" :key="tab.tabId">
           <strong>{{tab.projectName}}</strong>
+          <span v-if="draftLabels.get(tab.tabId)?.length"> · {{ draftLabels.get(tab.tabId)?.length }} {{currentLocale()==='zh-CN'?'项未保存':'unsaved'}}</span>
           <template v-if="tab.tabId===tabs.activeTabId && unsaved.length">
             <div v-for="row in unsaved" :key="row.key">
               <button @click="reviewItem(tab.tabId,row)">{{row.place.title}}</button>
@@ -4253,7 +4282,8 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
           <div v-else><button @click="reviewItem(tab.tabId)">{{draftLabels.get(tab.tabId)?.join(' · ')||t('tabs.draft')}}</button></div>
           <div v-for="(name,i) in otherDrafts(tab)" :key="i">{{name}}</div>
         </section>
-        <p v-if="closeReview?.tabId">{{currentLocale()==='zh-CN'?'放弃并关闭会清除本项目的全部未保存修改。':'Discard and close removes all unsaved changes in this project.'}}</p>
+        <p v-if="!closeReview?.tabId">{{currentLocale()==='zh-CN'?'放弃并退出将清除以上项目的所有未保存修改。':'Discarding and quitting clears all unsaved changes in these projects.'}}</p>
+        <p v-else>{{currentLocale()==='zh-CN'?'放弃并关闭会清除本项目的全部未保存修改。':'Discard and close removes all unsaved changes in this project.'}}</p>
         <p v-if="!reviewTabs.length">{{t("tabs.closeConfirm")}}</p>
       </div>
     </ConfirmDialog>

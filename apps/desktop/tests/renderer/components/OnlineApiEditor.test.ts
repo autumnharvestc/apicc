@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openSchema, applySchema } from "./schemaActions.js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
 import { Select } from "ant-design-vue";
@@ -70,12 +71,14 @@ describe("在线接口真实契约编辑", () => {
     const f=await fixture(); await f.tab("body");await f.choose("body-kind","json");
     await f.wrapper.get('[data-testid=body-content]').setValue('{"original":1}');
     await f.wrapper.get('[data-testid=schema-add]').trigger('click');
+    await openSchema(f.wrapper);
     await f.wrapper.get('[data-testid=schema-examples]').setValue('["bad');
     await f.choose("body-kind","text");
     expect(f.wrapper.find('[data-testid=online-invalid-contract]').exists()).toBe(false);
     await f.wrapper.get('[data-testid=body-content]').setValue('new');
     await f.choose("body-kind","json");
     expect((f.wrapper.get('[data-testid=body-content]').element as HTMLTextAreaElement).value).toBe('{"original":1}');
+    await openSchema(f.wrapper);
     expect((f.wrapper.get('[data-testid=schema-examples]').element as HTMLTextAreaElement).value).toBe('["bad');
     await f.choose("body-kind","text");
     expect((await f.saved()).contract.request).toMatchObject({body:{kind:'text',content:'new'}});
@@ -160,6 +163,7 @@ describe("在线接口真实契约编辑", () => {
     await f.wrapper.get('[data-testid="add-query"]').trigger("click");
     await f.wrapper.get('[data-testid="kv-key"]').setValue("obsolete");
     await f.wrapper.get('[data-testid="parameter-details-query-0"]').trigger("click");
+    await openSchema(f.wrapper);
     await f.wrapper.get('[data-testid="schema-enum"]').setValue("[");
     expect(f.wrapper.get('[data-testid="online-save-btn"]').attributes("disabled")).toBeDefined();
     await f.wrapper.get('[data-testid="online-editor-url"]').setValue("/orders?fresh=1");
@@ -195,14 +199,17 @@ describe("在线接口真实契约编辑", () => {
     if (section === "response") { await f.wrapper.get('[data-testid="response-add"]').trigger("click"); await f.wrapper.get('[data-testid^="response-example-add-"]').trigger("click"); }
     await f.saved();
     const selector = section === "response" ? '[data-testid="response-example-0-0"]' : '[data-testid="schema-enum"]';
+    if (section !== "response") await openSchema(f.wrapper);
     await f.wrapper.get(selector).setValue('["unfinished');
     expect(f.online.editorDirty).toBe(true); expect(f.wrapper.get('[data-testid="online-save-btn"]').attributes("disabled")).toBeDefined();
     const put = vi.spyOn(f.api, "onlineFilePut"); await f.online.saveApi(); expect(put).not.toHaveBeenCalled();
     await f.online.selectNode("project", ""); await flushPromises(); await f.online.selectNode("api", PATH); await flushPromises();
     if (section === "parameter") { await f.tab("path"); await f.wrapper.get('[data-testid="parameter-details-path-0"]').trigger("click"); }
     if (section === "body") await f.tab("body");
+    if (section !== "response") await openSchema(f.wrapper);
     expect((f.wrapper.get(selector).element as HTMLTextAreaElement).value).toBe('["unfinished');
     await f.wrapper.get(selector).setValue('["fixed"]');
+    if (section !== "response") await applySchema(f.wrapper);
     expect(f.wrapper.get('[data-testid="online-save-btn"]').attributes("disabled")).toBeUndefined();
     const saved = await f.saved(); expect(put).toHaveBeenCalledOnce();
     if (section === "parameter") expect(saved.contract.request.pathParams[0]).toMatchObject({ schema: { enum: ["fixed"] } });
@@ -222,15 +229,19 @@ describe("在线接口真实契约编辑", () => {
     const first = createDraft(), second = createDraft();
     await f.wrapper.setProps({ draft: first, draftWritable: true, targets: [{ target: first.target, label: "模块" }] });
     await f.tab("body"); await f.choose("body-kind", "json"); await f.wrapper.get('[data-testid="online-body-schema"] [data-testid="schema-add"]').trigger("click");
+    await openSchema(f.wrapper);
     await f.wrapper.get('[data-testid="schema-default"]').setValue('{"unfinished');
     await f.wrapper.get('[data-testid="online-save-btn"]').trigger("click"); expect(f.wrapper.emitted("save-draft")).toBeUndefined();
     await f.wrapper.setProps({ draft: second, targets: [{ target: second.target, label: "模块" }] });
     expect(f.wrapper.find('[data-testid="online-invalid-contract"]').exists()).toBe(false);
     await f.wrapper.setProps({ draft: first, targets: [{ target: first.target, label: "模块" }], draftWritable: false });
+    await openSchema(f.wrapper);
     expect((f.wrapper.get('[data-testid="schema-default"]').element as HTMLTextAreaElement).value).toBe('{"unfinished');
-    expect(f.wrapper.get('[data-testid="online-body-schema"] [data-testid="schema-editor"]').attributes("disabled")).toBeDefined();
+    expect(f.wrapper.get('[data-testid="online-body-schema"] [data-testid="schema-kind"]').attributes("disabled")).toBeDefined();
+    expect(f.wrapper.get('[data-testid="schema-default"]').attributes("disabled")).toBeDefined();
     await f.wrapper.setProps({ draftWritable: true });
     await f.wrapper.get('[data-testid="schema-default"]').setValue('{"fixed":true}');
+    await applySchema(f.wrapper);
     await f.wrapper.get('[data-testid="online-save-btn"]').trigger("click");
     expect(f.wrapper.emitted("save-draft")).toHaveLength(1);
     expect(first.request).toMatchObject({ body: { schema: { default: { fixed: true } } } });
@@ -239,12 +250,15 @@ describe("在线接口真实契约编辑", () => {
   it("显式重载丢弃无效Schema原文；删除参数或更换正文不留下保存阻断", async () => {
     const f = await fixture(); await f.tab("body"); await f.choose("body-kind", "json");
     await f.wrapper.get('[data-testid="online-body-schema"] [data-testid="schema-add"]').trigger("click"); await f.saved();
+    await openSchema(f.wrapper);
     await f.wrapper.get('[data-testid="schema-examples"]').setValue('["unfinished');
     await f.online.selectNode("api", PATH, { force: true }); await flushPromises();
+    await openSchema(f.wrapper);
     expect((f.wrapper.get('[data-testid="schema-examples"]').element as HTMLTextAreaElement).value).toBe(""); expect(f.online.editorDirty).toBe(false);
     await f.wrapper.get('[data-testid="schema-examples"]').setValue('["unfinished'); await f.choose("body-kind", "none");
     expect(f.wrapper.find('[data-testid="online-invalid-contract"]').exists()).toBe(false);
     await f.tab("path"); await f.wrapper.get('[data-testid="add-path"]').trigger("click"); await f.wrapper.get('[data-testid="parameter-details-path-0"]').trigger("click");
+    await openSchema(f.wrapper);
     await f.wrapper.get('[data-testid="schema-enum"]').setValue('["unfinished'); await f.wrapper.get('[data-testid="kv-remove"]').trigger("click");
     expect(f.wrapper.find('[data-testid="online-invalid-contract"]').exists()).toBe(false); await f.saved();
   });
@@ -260,7 +274,7 @@ describe("在线接口真实契约编辑", () => {
       await panel.get('[data-testid="parameter-description"]').setValue("业务说明");
       await panel.get(`[data-testid="parameter-details-${location}-0"]`).trigger("click");
       await panel.get(`[data-testid="parameter-required-${location}-0"]`).setValue(true);
-      await panel.get('[data-testid="schema-scalar-type"]').setValue("integer");
+      await panel.get('[data-testid="schema-kind"]').setValue("integer");
       expect(f.online.editorApi!.contract.request[key][0]).toMatchObject({ name: location === "path" ? "id" : location, value: "42", description: "业务说明", required: true, schema: { type: "integer" } });
     }
     const saved = await f.saved();

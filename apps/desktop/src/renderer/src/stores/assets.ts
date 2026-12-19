@@ -36,7 +36,10 @@ function mutableAssetState(value: unknown): AssetStoreState {
 }
 
 /** Renderer cache for project-owned models and reusable components. */
-export function useAssetsStore(api: ApiccApi, getContext: () => LocalWorkspaceContext) {
+export function useAssetsStore(api: ApiccApi, getContext: () => LocalWorkspaceContext, creators?: {
+  model: (where: ProjectLocator, input: CreateModelInput, draftId: string) => Promise<ModelAsset>;
+  component: (where: ProjectLocator, input: CreateComponentInput, draftId: string) => Promise<ComponentAsset>;
+}) {
   return defineStore("assets", {
     state: () => ({
       projectLocator: null as ProjectLocator | null,
@@ -110,10 +113,11 @@ export function useAssetsStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         return clone(model);
       },
 
-      async createModel(input: CreateModelInput): Promise<ModelAsset> {
+      async createModel(input: CreateModelInput, draftId?: string): Promise<ModelAsset> {
         this.assertWritable();
         const active = this.activeProject();
-        const model = await api.modelCreate(active.locator, clone(input));
+        const model = creators && draftId ? await creators.model(active.locator, clone(input), draftId)
+          : await api.modelCreate(active.locator, clone(input));
         if (this.isActive(active.key, active.root, active.revision)) this.replaceModel(model);
         return clone(model);
       },
@@ -133,10 +137,11 @@ export function useAssetsStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         return clone(component);
       },
 
-      async createComponent(input: CreateComponentInput): Promise<ComponentAsset> {
+      async createComponent(input: CreateComponentInput, draftId?: string): Promise<ComponentAsset> {
         this.assertWritable();
         const active = this.activeProject();
-        const component = await api.componentCreate(active.locator, clone(input));
+        const component = creators && draftId ? await creators.component(active.locator, clone(input), draftId)
+          : await api.componentCreate(active.locator, clone(input));
         if (this.isActive(active.key, active.root, active.revision)) this.replaceComponent(component);
         return clone(component);
       },

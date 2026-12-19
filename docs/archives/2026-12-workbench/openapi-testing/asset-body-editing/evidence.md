@@ -6,40 +6,40 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| ASSET-01 | 本地 | 待实施 | — | — | — | 添加会直接写入默认资产 |
-| ASSET-01 | 在线 | 待实施 | — | — | — | 添加会直接写入默认资产 |
-| ASSETFLOW-1 | 本地 | 待实施 | — | — | — | 列表仍沿用保存前名称 |
-| ASSETFLOW-1 | 在线 | 待实施 | — | — | — | 列表仍沿用保存前名称 |
-| ASSETFLOW-2 | 本地 | 待实施 | — | — | — | 待区分首次保存和更新 |
-| ASSETFLOW-2 | 在线 | 待实施 | — | — | — | 待区分首次保存和更新 |
-| ASSETFLOW-3 | 本地 | 待实施 | — | — | — | 待补新建退出路径 |
-| ASSETFLOW-3 | 在线 | 待实施 | — | — | — | 待补新建退出路径 |
-| ASSET-02 | 本地 | 待实施 | — | — | — | 在线关窗放弃与本地保留行为不同 |
-| ASSET-02 | 在线 | 待实施 | — | — | — | 在线关窗放弃与本地保留行为不同 |
-| ASSETFLOW-4 | 本地 | 待实施 | — | — | — | 有效草稿缺少单项放弃入口 |
-| ASSETFLOW-4 | 在线 | 待实施 | — | — | — | 有效草稿缺少单项放弃入口 |
-| ASSETFLOW-5 | 本地 | 待实施 | — | — | — | 待区分关弹窗、切项目和关闭项目 |
-| ASSETFLOW-5 | 在线 | 待实施 | — | — | — | 待区分关弹窗、切项目和关闭项目 |
-| ASSET-03 | 本地 | 待实施 | — | — | — | 删除位于长表单末尾 |
-| ASSET-03 | 在线 | 待实施 | — | — | — | 删除位于长表单末尾 |
-| ASSETFLOW-6 | 本地 | 待实施 | — | — | — | 阻止删除的反馈仍使用内部标识和路径 |
-| ASSETFLOW-6 | 在线 | 待实施 | — | — | — | 阻止删除的反馈仍使用内部标识和路径 |
-| ASSET-04 | 本地 | 待实施 | — | — | — | 缺少搜索及组件分类筛选 |
-| ASSET-04 | 在线 | 待实施 | — | — | — | 缺少搜索及组件分类筛选 |
-| ASSETFLOW-7 | 本地 | 待实施 | — | — | — | 引用摘要缺少完整往返路径 |
-| ASSETFLOW-7 | 在线 | 待实施 | — | — | — | 引用摘要缺少完整往返路径 |
-| ASSETFLOW-8 | 本地 | 待实施 | — | — | — | 待验证窄窗和焦点恢复 |
-| ASSETFLOW-8 | 在线 | 待实施 | — | — | — | 待验证窄窗和焦点恢复 |
-| ASSETUI-1 | 本地 | 待实施 | — | — | — | 基线可见 435 px，结构高 5905 px |
-| ASSETUI-1 | 在线 | 待实施 | — | — | — | 基线可见 435 px，结构高 5905 px |
-| ASSETUI-2 | 本地 | 待实施 | — | — | — | 五属性结构高 3186 px，需区分两套信息 |
-| ASSETUI-2 | 在线 | 待实施 | — | — | — | 五属性结构高 3186 px，需区分两套信息 |
-| ASSETUI-3 | 本地 | 待实施 | — | — | — | 组件内单个示例也无删除入口 |
-| ASSETUI-3 | 在线 | 待实施 | — | — | — | 组件内单个示例也无删除入口 |
-| ASSETUI-4 | 本地 | 待实施 | — | — | — | 认证字段、引用与凭据操作堆叠，切换需复验 |
-| ASSETUI-4 | 在线 | 待实施 | — | — | — | 认证字段、引用与凭据操作堆叠，切换需复验 |
-| ASSETUI-5 | 本地 | 待实施 | — | — | — | 待消除名称歧义并保留原校验行为 |
-| ASSETUI-5 | 在线 | 待实施 | — | — | — | 待消除名称歧义并保留原校验行为 |
+| ASSET-01 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSET-01 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-1 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-1 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-2 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-2 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-3 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-3 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSET-02 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSET-02 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-4 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-4 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-5 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-5 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSET-03 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSET-03 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-6 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-6 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSET-04 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSET-04 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-7 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-7 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-8 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETFLOW-8 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETUI-1 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETUI-1 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETUI-2 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETUI-2 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETUI-3 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETUI-3 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETUI-4 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETUI-4 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETUI-5 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
+| ASSETUI-5 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
 | BODYUX-01 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
 | BODYUX-01 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
 | BODYDRAFT-1 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |

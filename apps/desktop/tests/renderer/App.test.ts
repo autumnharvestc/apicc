@@ -13,6 +13,7 @@
 // TopBar 现代化（计划 2C 任务 2）适配：3. a-dropdown（语言切换）展开的菜单同样
 //    传送门渲染到 body，菜单项用 langOption（data-locale）查询。
 import { describe, expect, it, beforeAll, afterAll, afterEach, vi } from "vitest";
+import { openSchema } from "./components/schemaActions.js";
 import { createStressRunInvoker } from "../../src/shared/types.js";
 import { LocalWorkspaceError } from "../../src/shared/workspace-refresh.js";
 import { readContainerValue } from "../../src/shared/containerSettings.js";
@@ -3403,6 +3404,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     await subRadio(wrapper, "design").setValue(true);
     await flushPromises();
     await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
+    await openSchema(wrapper);
     await wrapper.get('[data-testid="schema-default"]').setValue("invalid-only-raw-draft");
     expect(editor.dirty).toBe(false);
     expect(aggregateHasDrafts()).toBe(true);
@@ -3765,6 +3767,7 @@ describe("App 错误反馈通道（宽审查 I1）", () => {
     request.body = { kind: "json", content: "{}", schema: { kind: "scalar", type: "string" } };
     await subRadio(wrapper, "design").setValue(true); await flushPromises();
     await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
+    await openSchema(wrapper);
     await wrapper.get('[data-testid="schema-default"]').setValue("invalid-raw-value");
     const writes = vi.spyOn(failingApi, "apiSave");
     try {

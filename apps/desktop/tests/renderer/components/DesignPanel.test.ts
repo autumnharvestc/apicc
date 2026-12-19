@@ -2,6 +2,7 @@
 // 注：渲染层组件测试用文件级 pragma 指定 jsdom 环境；store 按组合根约定一次性装配后
 // 经 props 注入被测组件（组件内部禁止重复调用工厂）。antd message 传送门渲染于
 // document.body，导出成功文案用 body 级文本断言。
+import { openSchema, applySchema, removeVariant } from "./schemaActions.js";
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
 import { Input as AInput } from "ant-design-vue";
@@ -171,6 +172,7 @@ describe("DesignPanel", () => {
     api.apiSave = async (...args) => { await gate; return save(...args); };
     const saving = vi.spyOn(design, "save");
     await wrapper.get('[data-testid="design-save"]').trigger("click");
+    await openSchema(wrapper);
     const input = wrapper.get('[data-testid="schema-default"]');
     (input.element as HTMLTextAreaElement).value = '"unsaved raw default"';
     await input.trigger("input");
@@ -192,6 +194,7 @@ describe("DesignPanel", () => {
     request.body = { kind: "json", content: "{}", schema: { kind: "scalar", type: "string" } };
     const save = vi.spyOn(api, "apiSave");
     await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
+    await openSchema(wrapper);
     await wrapper.get('[data-testid="schema-default"]').setValue("invalid-json");
     i18n.global.locale.value = "en";
     await wrapper.get('[data-testid="design-document-tab"]').trigger("click"); await flushPromises();
@@ -264,6 +267,7 @@ describe("DesignPanel", () => {
     };
 
     await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
+    await openSchema(wrapper);
     await wrapper.get('[data-testid="schema-default"]').setValue("not-json");
     expect(wrapper.get('[data-testid="schema-default"]').attributes("aria-invalid")).toBe("true");
     expect(wrapper.find('[data-testid="schema-annotation-error-default"]').exists()).toBe(true);
@@ -276,6 +280,7 @@ describe("DesignPanel", () => {
     expect(previewCalls).toBe(0);
 
     await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
+    await openSchema(wrapper);
     expect((wrapper.get('[data-testid="schema-default"]').element as HTMLTextAreaElement).value).toBe("not-json");
     expect(wrapper.find('[data-testid="schema-annotation-error-default"]').exists()).toBe(true);
     expect((wrapper.get('[data-testid="response-example-0-0"]').element as HTMLTextAreaElement).value).toBe("not-response-json");
@@ -314,22 +319,24 @@ describe("DesignPanel", () => {
     };
 
     await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
-    const defaults = wrapper.findAll('[data-testid="schema-default"]');
-    expect(defaults).toHaveLength(3);
-    await defaults[0]!.setValue("first-invalid");
-    await defaults[1]!.setValue("second-invalid");
-
-    const removeVariant = wrapper.findAll(".schema-editor > .nested > .property > .row > button");
-    expect(removeVariant).toHaveLength(2);
-    await removeVariant[0]!.trigger("click");
-
-    const remainingDefaults = wrapper.findAll('[data-testid="schema-default"]');
-    expect(remainingDefaults).toHaveLength(2);
-    expect((remainingDefaults[0]!.element as HTMLTextAreaElement).value).toBe("second-invalid");
-    expect(remainingDefaults[0]!.attributes("aria-invalid")).toBe("true");
+    expect(wrapper.findAll('[data-testid="schema-row"]')).toHaveLength(3);
+    await openSchema(wrapper, "$<oneOf 1>");
+    await wrapper.get('[data-testid="schema-default"]').setValue("first-invalid");
+    await wrapper.get('[data-testid="schema-back"]').trigger("click");
+    await openSchema(wrapper, "$<oneOf 2>");
+    await wrapper.get('[data-testid="schema-default"]').setValue("second-invalid");
+    await wrapper.get('[data-testid="schema-back"]').trigger("click");
+    expect(wrapper.findAll('[data-testid="schema-variant-remove"]')).toHaveLength(2);
+    await removeVariant(wrapper, "$<oneOf 1>");
+    expect(wrapper.findAll('[data-testid="schema-row"]')).toHaveLength(2);
+    await openSchema(wrapper, "$<oneOf 1>");
+    const remainingDefault = wrapper.get('[data-testid="schema-default"]');
+    expect((remainingDefault.element as HTMLTextAreaElement).value).toBe("second-invalid");
+    expect(remainingDefault.attributes("aria-invalid")).toBe("true");
     expect(design.hasInvalidControls).toBe(true);
 
-    await remainingDefaults[0]!.setValue('"42"');
+    await remainingDefault.setValue('"42"');
+    await applySchema(wrapper);
     expect(design.hasInvalidControls).toBe(false);
     await wrapper.get('[data-testid="design-save"]').trigger("click");
     expect(apiSavePromise).not.toBeNull();
@@ -351,6 +358,7 @@ describe("DesignPanel", () => {
       variants: [{ kind: "scalar", type: "string", default: "42" }],
     });
 
+    await openSchema(wrapper, "$<oneOf 1>");
     const correctedDefault = wrapper.get('[data-testid="schema-default"]');
     const apiSaveGate = (() => {
       let release: (() => void) | null = null;
@@ -390,16 +398,18 @@ describe("DesignPanel", () => {
     };
 
     await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
-    const defaults = wrapper.findAll('[data-testid="schema-default"]');
-    await defaults[0]!.setValue("removed-variant-invalid-json");
-    expect(defaults[0]!.attributes("aria-invalid")).toBe("true");
+    await openSchema(wrapper, "$<oneOf 1>");
+    const invalidDefault = wrapper.get('[data-testid="schema-default"]');
+    await invalidDefault.setValue("removed-variant-invalid-json");
+    expect(invalidDefault.attributes("aria-invalid")).toBe("true");
     expect(design.hasInvalidControls).toBe(true);
-
-    await wrapper.findAll(".schema-editor > .nested > .property > .row > button")[0]!.trigger("click");
-    const remainingDefaults = wrapper.findAll('[data-testid="schema-default"]');
-    expect(remainingDefaults).toHaveLength(2);
-    expect((remainingDefaults[0]!.element as HTMLTextAreaElement).value).toBe("");
-    expect(remainingDefaults[0]!.attributes("aria-invalid")).toBeUndefined();
+    await wrapper.get('[data-testid="schema-back"]').trigger("click");
+    await removeVariant(wrapper, "$<oneOf 1>");
+    expect(wrapper.findAll('[data-testid="schema-row"]')).toHaveLength(2);
+    await openSchema(wrapper, "$<oneOf 1>");
+    const remainingDefault = wrapper.get('[data-testid="schema-default"]');
+    expect((remainingDefault.element as HTMLTextAreaElement).value).toBe("");
+    expect(remainingDefault.attributes("aria-invalid")).toBeUndefined();
     expect(wrapper.find('[data-testid="schema-annotation-error-default"]').exists()).toBe(false);
     expect(design.hasInvalidControls).toBe(false);
 
@@ -435,9 +445,10 @@ describe("DesignPanel", () => {
     api.apiSave = (...args) => { saves += 1; return originalSave(...args); };
 
     await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
-    const schemaDefaults = wrapper.findAll('[data-testid="schema-default"]');
-    expect(schemaDefaults).toHaveLength(2);
-    await schemaDefaults[1]!.setValue("invalid-media-json");
+    const schemas = wrapper.findAll('[data-testid="schema-row"]');
+    expect(schemas).toHaveLength(2);
+    await schemas[1]!.get('[data-testid="schema-details"]').trigger("click");
+    await wrapper.get('[data-testid="schema-default"]').setValue("invalid-media-json");
     expect(design.hasInvalidControls).toBe(true);
     await wrapper.findAll(".media header button")[0]!.trigger("click");
     expect(design.hasInvalidControls).toBe(true);
@@ -471,6 +482,7 @@ describe("DesignPanel", () => {
     const restoredHeader = wrapper.get('[data-testid="response-header-name-0-0"]');
     expect((restoredHeader.element as HTMLInputElement).value).toBe(" ");
     expect(restoredHeader.attributes("aria-invalid")).toBe("true");
+    await openSchema(wrapper);
     expect((wrapper.get('[data-testid="schema-default"]').element as HTMLTextAreaElement).value).toBe("invalid-media-json");
     expect(wrapper.get('[data-testid="schema-default"]').attributes("aria-invalid")).toBe("true");
     expect(design.hasInvalidControls).toBe(true);

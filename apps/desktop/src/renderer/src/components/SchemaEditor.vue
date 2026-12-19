@@ -1,17 +1,26 @@
 <script setup lang="ts">
-import { computed, ref, toRaw } from "vue";
+import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ModelAsset } from "@apicc/core";
-import type { JsonValue, SchemaAnnotations, SchemaNode } from "@apicc/core/schema";
+import { CopyOutlined, DeleteOutlined, PlusOutlined, DownOutlined, RightOutlined, FullscreenOutlined, FullscreenExitOutlined, SearchOutlined } from "@ant-design/icons-vue";
+import type { JsonValue, ModelAsset, SchemaNode } from "@apicc/core/schema";
+import SchemaImportPreview from "./SchemaImportPreview.vue";
+import SchemaBatchEditor from "./SchemaBatchEditor.vue";
+import SchemaFieldDetails from "./SchemaFieldDetails.vue";
+import {
+  changeType, cloneNode, constraintSummary, fieldType, fieldTypes, losesRules, propertyKey, referenceIssues,
+  renameProperty, replaceNode, resolveRow, schemaRows, within, type Drafts, type FieldType, type SchemaRow,
+} from "./schemaTree.js";
 
 const props = withDefaults(defineProps<{
   modelValue?: SchemaNode;
   models?: ModelAsset[];
   readOnly?: boolean;
+  removable?: boolean;
+  exampleJson?: string;
+  ownerModelId?: string;
   viewModel?: (modelId: string, trigger: HTMLElement) => void;
-  /** Optional identity-scoped raw-value bridge used by the formal Design view. */
   draftScope?: string;
-  drafts?: Record<string, { value: string; error: string }>;
+  drafts?: Drafts;
 }>(), { models: () => [], readOnly: false });
 const emit = defineEmits<{
   "update:modelValue": [value: SchemaNode | undefined];
@@ -20,383 +29,461 @@ const emit = defineEmits<{
   "move:control-drafts": [fromPrefix: string, toPrefix: string];
 }>();
 const { t, locale } = useI18n();
-const zh = computed(() => locale.value === "zh-CN");
-const constraints = {
-  minimum: ["下界（含）", "Minimum"], maximum: ["上界（含）", "Maximum"],
-  exclusiveMinimum: ["下界（不含）", "Exclusive minimum"], exclusiveMaximum: ["上界（不含）", "Exclusive maximum"],
-  multipleOf: ["倍数", "Multiple of"], minLength: ["最短字符数", "Minimum length"], maxLength: ["最长字符数", "Maximum length"],
-  minItems: ["最少元素数", "Minimum items"], maxItems: ["最多元素数", "Maximum items"],
-} as const;
-type Bound = keyof typeof constraints;
-const bounds = computed<Bound[]>(() => {
-  const n = props.modelValue;
-  if (n?.kind === "array") return ["minItems","maxItems"];
-  if (n?.kind !== "scalar") return [];
-  if (n.type === "number" || n.type === "integer") return ["minimum","maximum","exclusiveMinimum","exclusiveMaximum","multipleOf"];
-  return n.type === "string" ? ["minLength","maxLength"] : [];
+const zh = computed(() => locale.value.startsWith("zh"));
+const panel = ref<"import" | "infer" | "batch">();
+const local = ref<Drafts>({});
+const raw = computed(() => props.drafts && props.draftScope ? props.drafts : local.value);
+const scope = computed(() => props.draftScope || "$");
+const rows = computed(() => schemaRows(props.modelValue, scope.value));
+const hasDrafts = computed(() => Object.keys(raw.value).some(key => within(key, scope.value)));
+const table = ref<HTMLElement>();
+const folded = ref(new Set<string>());
+const selected = ref(new Set<string>());
+const active = ref("");
+const details = ref("");
+const adding = ref("");
+const search = ref("");
+const name = ref("");
+const addError = ref("");
+const zoom = ref(false);
+const current = computed(() => rows.value.find(row => row.key === details.value));
+const path = computed(() => rows.value.find(row => row.key === active.value)?.path || "$");
+const confirm = shallowRef<{ row: SchemaRow; text: string; label: string; run: () => void }>();
+const visible = computed(() => {
+  const query = search.value.trim().toLocaleLowerCase();
+  if (query) {
+    const show = new Set<string>();
+    for (const row of rows.value) {
+      if (!row.path.toLocaleLowerCase().includes(query) && !row.node.description?.toLocaleLowerCase().includes(query)) continue;
+      for (let p: SchemaRow | undefined = row; p; p = p.parent) show.add(p.key);
+    }
+    return rows.value.filter(row => show.has(row.key));
+  }
+  const hidden = new Set<string>();
+  return rows.value.filter(row => {
+    if (row.parent && (hidden.has(row.parent.key) || folded.value.has(row.parent.key))) {
+      hidden.add(row.key);
+      return false;
+    }
+    return true;
+  });
 });
-const invalid = ref<Partial<Record<Bound, string>>>({});
-function updateBound(key: Bound, input: HTMLInputElement) {
+const issues = computed(() => {
+  const check = referenceIssues(props.models, props.ownerModelId);
+  const result: { row: SchemaRow; key: string; message: string }[] = [];
+  const byKey = new Map(rows.value.map(row => [row.key, row]));
+  for (const [key, draft] of Object.entries(raw.value)) {
+    const row = byKey.get(key.slice(0, key.lastIndexOf(".")));
+    if (row && draft.error) result.push({ row, key, message: draft.error });
+  }
+  for (const row of rows.value) {
+    if (row.node.unsupported?.length) result.push({ row, key: row.key, message: (zh.value ? "无法验证 · " : "Unable to validate · ") + row.node.unsupported.join(", ") });
+    if (row.node.kind !== "modelRef") continue;
+    const issue = check(row.node.modelId);
+    if (issue) result.push({ row, key: row.key, message: issue === "cycle" ? (zh.value ? "循环引用" : "Circular reference") : t("contract.missingModel") });
+  }
+  return result;
+});
+
+function stage(key: string, value: string, error: string) {
   if (props.readOnly) return;
-  const n = input.valueAsNumber;
-  const count = /Length|Items/.test(key);
-  const error = input.validity.badInput || (input.value !== "" && (!Number.isFinite(n) || (count && (!Number.isSafeInteger(n) || n < 0)) || (key === "multipleOf" && n <= 0)));
-  const message = zh.value ? "请检查数值范围" : "Check the numeric range";
-  if (error) invalid.value[key] = message;
-  else delete invalid.value[key];
-  const path = props.draftScope + "." + key;
-  if (props.draftScope) {
-    if (error) emit("update:controlDraft", path, input.value, message);
-    else clearControlDrafts(path);
-  }
-  if (!error) replace(copy => { if (input.value === "") delete copy[key]; else copy[key] = n; });
+  if (props.draftScope) emit("update:controlDraft", key, value, error);
+  if (raw.value === local.value) local.value[key] = { value, error };
 }
-const propertyName = ref("");
-type AnnotationField = "default" | "examples" | "enum";
-const annotationDrafts = ref<Partial<Record<AnnotationField, string>>>({});
-const annotationErrors = ref<Partial<Record<AnnotationField, string>>>({});
-const node = computed(() => props.modelValue);
-const modelRefNode = computed(() => node.value?.kind === "modelRef" ? node.value : null);
-const modelRefExists = computed(() => {
-  const modelRef = modelRefNode.value;
-  return modelRef !== null && props.models.some((model) => model.id === modelRef.modelId);
-});
-const kinds = ["scalar", "object", "array", "allOf", "oneOf", "anyOf", "modelRef"] as const;
-const scalarTypes = ["string", "number", "integer", "boolean", "null"] as const;
-
-/** 统一的类型徽标文案：结构类型（标量额外带上标量类型）。 */
-function typeBadge(value: SchemaNode | undefined): string {
-  if (!value) return "";
-  const kind = t(`contract.schemaKindValue.${value.kind}`);
-  return value.kind === "scalar" ? `${kind} · ${value.type}` : kind;
+function clear(prefix: string) {
+  if (props.draftScope) emit("clear:control-drafts", prefix);
+  for (const key of Object.keys(local.value)) if (within(key, prefix)) delete local.value[key];
 }
-
-function forwardControlDraft(path: string, value: string, error: string | null) {
-  emit("update:controlDraft", path, value, error);
-}
-
-function clearControlDrafts(prefix: string): void {
-  if (props.draftScope && prefix) emit("clear:control-drafts", prefix);
-}
-
-function clearSchemaChildren(): void {
-  if (!props.draftScope) return;
-  for (const child of ["properties", "items", "additionalProperties", "variants"]) {
-    clearControlDrafts(`${props.draftScope}.${child}`);
+function move(from: string, to: string) {
+  if (props.draftScope) emit("move:control-drafts", from, to);
+  for (const key of Object.keys(local.value)) if (within(key, from)) {
+    local.value[to + key.slice(from.length)] = local.value[key]!;
+    delete local.value[key];
   }
 }
-
-function propertyScope(name: string): string | undefined {
-  return props.draftScope ? `${props.draftScope}.properties.${encodeURIComponent(name).replace(/\./g, "%2E")}` : undefined;
+function direct(row: SchemaRow) {
+  return Object.keys(raw.value).filter(key => key.slice(0, key.lastIndexOf(".")) === row.key && !/\.(name|example)$/.test(key));
 }
-
-function replace(mutator: (copy: SchemaNode) => void) {
-  if (!node.value) return;
-  const copy = structuredClone(toRaw(node.value));
-  mutator(copy);
+function stageDetail(row: SchemaRow, key: string, value: string, message: string) {
+  if (props.readOnly) return;
+  if (key === "source") {
+    const baseline = row.key + ".sourceBase";
+    if (!raw.value[baseline]) stage(baseline, JSON.stringify(row.node), "");
+    direct(row).filter(path => path !== row.key + ".source" && path !== baseline).forEach(clear);
+  }
+  stage(row.key + "." + key, value, message);
+}
+function cancelDetails(row: SchemaRow) {
+  if (!props.readOnly) direct(row).forEach(clear);
+  back(row);
+}
+function apply(row: SchemaRow, node: SchemaNode) {
+  if (props.readOnly) return;
+  if (raw.value[row.key + ".source"]) clear(row.key);
+  else {
+    direct(row).forEach(clear);
+    if (node.kind === "object" && typeof node.additionalProperties === "boolean") clear(row.key + ".additionalProperties");
+  }
+  modify(row, target => replaceNode(target, node));
+  back(row);
+}
+function modify(row: SchemaRow, mutator: (node: SchemaNode) => void) {
+  if (props.readOnly || !props.modelValue) return;
+  const copy = cloneNode(props.modelValue);
+  mutator(resolveRow(copy, row));
   emit("update:modelValue", copy);
 }
-
-function createKind(kind: (typeof kinds)[number]): SchemaNode {
-  const annotations: SchemaAnnotations = node.value ? {
-    ...(node.value.description === undefined ? {} : { description: node.value.description }),
-    ...(node.value.default === undefined ? {} : { default: node.value.default }),
-    ...(node.value.examples === undefined ? {} : { examples: node.value.examples }),
-    ...(node.value.enum === undefined ? {} : { enum: node.value.enum }),
-  } : {};
-  if (kind === "scalar") return { ...annotations, kind, type: "string" };
-  if (kind === "object") return { ...annotations, kind, properties: {}, required: [], additionalProperties: false };
-  if (kind === "array") return { ...annotations, kind, items: { kind: "scalar", type: "string" } };
-  if (kind === "modelRef") return { ...annotations, kind, modelId: props.models[0]?.id ?? "" };
-  return { ...annotations, kind, variants: [{ kind: "scalar", type: "string" }] };
+function focusRow(key: string, control = "details") {
+  active.value = key;
+  void nextTick(() => {
+    const match = Array.from(table.value?.querySelectorAll<HTMLElement>("[data-scope]") ?? []).find(el => el.dataset.scope === key);
+    match?.querySelector<HTMLElement>('[data-testid="schema-' + control + '"]')?.focus();
+  });
 }
-
-function setKind(kind: string) {
-  if (!kinds.includes(kind as (typeof kinds)[number])) return;
-  if (node.value?.kind === kind) return;
-  clearSchemaChildren();
-  emit("update:modelValue", createKind(kind as (typeof kinds)[number]));
+function back(row: SchemaRow) {
+  details.value = "";
+  focusRow(row.key);
 }
-
-function setProperty(name: string, value: SchemaNode | undefined) {
-  if (!value) {
-    const scope = propertyScope(name);
-    if (scope) clearControlDrafts(scope);
-    replace((copy) => {
-      if (copy.kind !== "object") return;
-      delete copy.properties[name];
-      copy.required = copy.required.filter((item) => item !== name);
-    });
+function reveal(row: SchemaRow, key = "") {
+  search.value = "";
+  for (let p = row.parent; p; p = p.parent) folded.value.delete(p.key);
+  active.value = row.key;
+  if (key === row.key + ".name" || key === row.key + ".example") {
+    details.value = "";
+    focusRow(row.key, key.slice(row.key.length + 1));
+  } else details.value = row.key;
+}
+function navigate(event: KeyboardEvent, index: number) {
+  if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  const next = visible.value[index + (event.key === "ArrowUp" ? -1 : 1)];
+  if (next) focusRow(next.key, next.name === undefined ? "details" : "name");
+}
+function toggle(set: Set<string>, key: string) {
+  if (set.has(key)) set.delete(key);
+  else set.add(key);
+}
+function foldAll(collapse: boolean) {
+  search.value = "";
+  folded.value = new Set(collapse ? rows.value.filter(r => r.expandable).map(r => r.key) : []);
+}
+function ask(row: SchemaRow, text: string, label: string, run: () => void) {
+  confirm.value = { row, text, label, run };
+}
+function confirmed() {
+  const action = confirm.value;
+  confirm.value = undefined;
+  if (!props.readOnly && action && rows.value.includes(action.row)) action.run();
+}
+function adopt(value: SchemaNode) {
+  if (props.readOnly || !panel.value || hasDrafts.value) return;
+  reset();
+  emit("update:modelValue", value);
+}
+function reset() {
+  panel.value = undefined;
+  local.value = {};
+  active.value = details.value = adding.value = search.value = "";
+  selected.value.clear();
+  folded.value.clear();
+  confirm.value = undefined;
+}
+watch(() => props.draftScope, reset);
+watch(() => [props.modelValue, props.readOnly, props.exampleJson], () => {
+  confirm.value = undefined;
+  panel.value = undefined;
+});
+function setType(row: SchemaRow, input: HTMLSelectElement) {
+  const type = input.value as FieldType;
+  input.value = fieldType(row.node);
+  if (props.readOnly || !fieldTypes.includes(type) || input.value === type || (type === "modelRef" && !props.models.length)) return;
+  const next = changeType(cloneNode(row.node), type, props.models[0]?.id);
+  function commit() {
+    clear(row.key);
+    selected.value.clear();
+    details.value = "";
+    folded.value.delete(row.key);
+    modify(row, node => replaceNode(node, next));
+  }
+  if (losesRules(row.node, next) || Object.keys(raw.value).some(k => within(k, row.key))) {
+    ask(row, zh.value ? "切换类型会移除不兼容的子结构、规则或草稿" : "Changing type removes incompatible children, rules or drafts",
+      zh.value ? "切换类型" : "Change type", commit);
+  } else commit();
+}
+function rename(row: SchemaRow, value: string) {
+  if (props.readOnly || row.name === undefined || row.parent?.node.kind !== "object") return;
+  const key = row.key + ".name";
+  const next = value.trim();
+  if (next === row.name) { clear(key); return; }
+  if (!next || Object.hasOwn(row.parent.node.properties, next)) {
+    stage(key, value, zh.value ? "字段名为空或重名" : "Empty or duplicate field name");
     return;
   }
-  replace((copy) => { if (copy.kind === "object") copy.properties[name] = value; });
+  clear(key);
+  const id = propertyKey(row.parent.key, next);
+  move(row.key, id);
+  if (within(details.value, row.key)) details.value = id + details.value.slice(row.key.length);
+  selected.value.clear();
+  active.value = id;
+  modify(row.parent, parent => renameProperty(parent, row.name!, next));
 }
-
-function addProperty() {
-  const name = propertyName.value.trim();
-  if (!name || !node.value || node.value.kind !== "object" || Object.hasOwn(node.value.properties, name)) return;
-  replace((copy) => {
-    if (copy.kind !== "object") return;
-    Object.defineProperty(copy.properties, name, {
-      value: { kind: "scalar", type: "string" },
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
-    propertyName.value = "";
+function required(row: SchemaRow, checked: boolean) {
+  if (row.name === undefined || !row.parent) return;
+  modify(row.parent, parent => {
+    if (parent.kind !== "object") return;
+    parent.required = checked ? [...new Set([...parent.required, row.name!])] : parent.required.filter(n => n !== row.name);
   });
 }
-
-function removeProperty(name: string) {
-  const scope = propertyScope(name);
-  if (scope) clearControlDrafts(scope);
-  replace((copy) => {
-    if (copy.kind !== "object") return;
-    delete copy.properties[name];
-    copy.required = copy.required.filter((item) => item !== name);
-  });
-}
-
-function setRequired(name: string, required: boolean) {
-  replace((copy) => {
-    if (copy.kind !== "object") return;
-    copy.required = required ? [...new Set([...copy.required, name])] : copy.required.filter((item) => item !== name);
-  });
-}
-
-function additionalMode(): "false" | "true" | "schema" {
-  if (node.value?.kind !== "object") return "false";
-  const value = node.value.additionalProperties;
-  return typeof value === "boolean" ? String(value) as "false" | "true" : "schema";
-}
-
-function setAdditionalMode(mode: string) {
-  if (mode !== "false" && mode !== "true" && mode !== "schema") return;
-  const current = node.value;
-  if (mode !== "schema" && current?.kind === "object" && typeof current.additionalProperties === "object" && props.draftScope) {
-    clearControlDrafts(`${props.draftScope}.additionalProperties`);
-  }
-  replace((copy) => {
-    if (copy.kind !== "object") return;
-    if (mode === "schema") {
-      if (typeof copy.additionalProperties === "boolean") copy.additionalProperties = { kind: "scalar", type: "string" };
-    } else {
-      copy.additionalProperties = mode === "true";
-    }
-  });
-}
-
-function setVariant(index: number, value: SchemaNode) {
-  replace((copy) => { if (copy.kind === "allOf" || copy.kind === "oneOf" || copy.kind === "anyOf") copy.variants[index] = value; });
-}
-
-function addVariant() {
-  replace((copy) => { if (copy.kind === "allOf" || copy.kind === "oneOf" || copy.kind === "anyOf") copy.variants.push({ kind: "scalar", type: "string" }); });
-}
-
-function removeVariant(index: number) {
-  if (node.value?.kind !== "allOf" && node.value?.kind !== "oneOf" && node.value?.kind !== "anyOf") return;
-  if (props.draftScope) {
-    clearControlDrafts(`${props.draftScope}.variants.${index}`);
-    for (let current = index + 1; current < node.value.variants.length; current += 1) {
-      emit("move:control-drafts", `${props.draftScope}.variants.${current}`, `${props.draftScope}.variants.${current - 1}`);
-    }
-  }
-  replace((copy) => { if (copy.kind === "allOf" || copy.kind === "oneOf" || copy.kind === "anyOf") copy.variants.splice(index, 1); });
-}
-
-function setAnnotation<K extends keyof SchemaAnnotations>(key: K, value: SchemaAnnotations[K]) {
-  replace((copy) => {
-    if (value === undefined || (key === "description" && value === "")) Reflect.deleteProperty(copy, key);
-    else Object.assign(copy, { [key]: value });
-  });
-}
-
-function annotationText(value: JsonValue | JsonValue[] | undefined): string {
-  return value === undefined ? "" : JSON.stringify(value, null, 2);
-}
-
-function annotationEditorText(key: AnnotationField, value: JsonValue | JsonValue[] | undefined): string {
-  if (props.draftScope) {
-    return props.drafts?.[`${props.draftScope}.${key}`]?.value ?? annotationText(value);
-  }
-  return annotationDrafts.value[key] ?? annotationText(value);
-}
-
-function annotationError(key: AnnotationField): string | undefined {
-  if (props.draftScope) {
-    const external = props.drafts?.[`${props.draftScope}.${key}`];
-    return external?.error || undefined;
-  }
-  return annotationErrors.value[key];
-}
-
-function annotationValidation(key: AnnotationField, value: string): string | null {
-  if (!value.trim()) return null;
+function example(row: SchemaRow, value: string) {
+  if (props.readOnly) return;
+  const key = row.key + ".example";
+  let parsed: JsonValue;
   try {
-    const parsed: unknown = JSON.parse(value);
-    if (key !== "default" && !Array.isArray(parsed)) return t("design.jsonArrayRequired");
-    return null;
+    parsed = row.node.kind === "scalar" && row.node.type === "string" ? value : value ? JSON.parse(value) : null;
   } catch {
-    return t("design.invalidJson");
-  }
-}
-
-function updateAnnotationDraft(key: AnnotationField, value: string) {
-  annotationDrafts.value = { ...annotationDrafts.value, [key]: value };
-  if (props.draftScope) emit("update:controlDraft", `${props.draftScope}.${key}`, value, annotationValidation(key, value));
-}
-
-function clearAnnotationDraft(key: AnnotationField) {
-  const drafts = { ...annotationDrafts.value };
-  const errors = { ...annotationErrors.value };
-  delete drafts[key];
-  delete errors[key];
-  annotationDrafts.value = drafts;
-  annotationErrors.value = errors;
-  if (props.draftScope) emit("update:controlDraft", `${props.draftScope}.${key}`, "", null);
-}
-
-function parseAnnotation(key: AnnotationField, value: string) {
-  if (!value.trim()) {
-    clearAnnotationDraft(key);
-    setAnnotation(key, undefined);
+    stage(key, value, t("design.invalidJson"));
     return;
   }
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (key === "default") setAnnotation("default", parsed as JsonValue);
-    else if (Array.isArray(parsed)) setAnnotation(key, parsed as JsonValue[]);
-    else {
-      annotationErrors.value = { ...annotationErrors.value, [key]: t("design.jsonArrayRequired") };
-      return;
-    }
-    clearAnnotationDraft(key);
-  } catch {
-    annotationErrors.value = { ...annotationErrors.value, [key]: t("design.invalidJson") };
+  clear(key);
+  modify(row, node => {
+    const rest = node.examples?.slice(1) ?? [];
+    if (value) node.examples = [parsed, ...rest];
+    else if (rest.length) node.examples = rest;
+    else delete node.examples;
+  });
+}
+function startAdd(row: SchemaRow) {
+  if (props.readOnly) return;
+  details.value = search.value = name.value = addError.value = "";
+  folded.value.delete(row.key);
+  if (row.node.kind === "object") {
+    adding.value = row.key;
+    void nextTick(() => table.value?.querySelector<HTMLInputElement>('[data-testid="schema-property-name"]')?.focus());
+  } else modify(row, n => { if ("variants" in n) n.variants.push({ kind: "scalar", type: "string" }); });
+}
+function addProperty(row: SchemaRow, continuous = false) {
+  if (props.readOnly || row.node.kind !== "object") return;
+  const next = name.value.trim();
+  if (!next || Object.hasOwn(row.node.properties, next)) {
+    addError.value = zh.value ? "字段名为空或重名" : "Empty or duplicate field name";
+    return;
   }
+  modify(row, n => {
+    if (n.kind === "object") n.properties = { ...n.properties, [next]: { kind: "scalar", type: "string" } };
+  });
+  name.value = addError.value = "";
+  active.value = propertyKey(row.key, next);
+  if (!continuous) { adding.value = ""; focusRow(active.value, "name"); }
+}
+function copyField(row: SchemaRow) {
+  if (!row.parent) return;
+  modify(row.parent, n => {
+    if (n.kind === "object" && row.name !== undefined) {
+      let i = 2;
+      while (Object.hasOwn(n.properties, row.name + "_" + i)) i++;
+      const next = row.name + "_" + i;
+      n.properties = { ...n.properties, [next]: cloneNode(row.node) };
+      if (n.required.includes(row.name)) n.required.push(next);
+      focusRow(propertyKey(row.parent!.key, next), "name");
+    } else if ("variants" in n) n.variants.push(cloneNode(row.node));
+  });
+}
+function remove(row: SchemaRow) {
+  if (props.readOnly || (!row.parent && !props.removable)) return;
+  const count = rows.value.filter(r => within(r.key, row.key)).length;
+  ask(row, zh.value ? "将删除此结构及下级字段，共 " + count + " 项" : "Remove this schema and descendants (" + count + ")",
+    zh.value ? "确认删除" : "Delete", () => {
+      details.value = adding.value = "";
+      selected.value.clear();
+      clear(row.key);
+      if (!row.parent) { emit("update:modelValue", undefined); return; }
+      modify(row.parent, parent => {
+        if (parent.kind === "object" && row.name !== undefined) {
+          delete parent.properties[row.name];
+          parent.required = parent.required.filter(n => n !== row.name);
+        } else if ("variants" in parent && row.index !== undefined) {
+          parent.variants.splice(row.index, 1);
+          for (let i = row.index; i < parent.variants.length; i++) {
+            const prefix = row.parent!.key + ".variants.";
+            move(prefix + (i + 1), prefix + i);
+          }
+        }
+      });
+      focusRow(row.parent.key);
+    });
+}
+function typeLabel(type: FieldType) {
+  const scalar = { string: "字符串", number: "数值", boolean: "布尔", null: "空值", integer: "整数" };
+  return Object.hasOwn(scalar, type) ? (zh.value ? scalar[type as keyof typeof scalar] : type) : t("contract.schemaKindValue." + type);
+}
+function nodeLabel(row: SchemaRow) {
+  if (!row.parent) return zh.value ? "根节点" : "Root";
+  if (row.index !== undefined) return t("contract.schemaVariant", { index: row.index + 1 });
+  return row.parent.node.kind === "array" ? t("contract.arrayItems") : (zh.value ? "额外属性" : "Extra properties");
+}
+function modelLabel(node: SchemaNode) {
+  return node.kind === "modelRef" ? props.models.find(m => m.id === node.modelId)?.name ?? node.modelId : "";
+}
+function summary(row: SchemaRow) {
+  return [modelLabel(row.node), constraintSummary(row.node, zh.value)].filter(Boolean).join(" · ") || (zh.value ? "设置约束" : "Rules");
 }
 </script>
 
 <template>
-  <fieldset class="schema-editor" data-testid="schema-editor" :disabled="readOnly">
-    <legend>{{ t('contract.schema') }}</legend>
-    <button v-if="!node" type="button" class="schema-add" data-testid="schema-add" @click="setKind('object')">{{ t('contract.schemaAdd') }}</button>
-    <template v-else>
-      <div class="row row-inline">
-        <label>{{ t('contract.schemaKind') }}</label>
-        <select data-testid="schema-kind" :value="node.kind" @change="setKind(($event.target as HTMLSelectElement).value)">
-          <option v-for="kind in kinds" :key="kind" :value="kind">{{ t(`contract.schemaKindValue.${kind}`) }}</option>
-        </select>
-        <span class="type-badge">{{ typeBadge(node) }}</span>
-      </div>
-      <div class="schema-bounds">
-        <label v-if="node.kind === 'scalar' || node.kind === 'object' || node.kind === 'array'">
-          <input :checked="node.nullable" @change="replace(copy => { copy.nullable = ($event.target as HTMLInputElement).checked; })" type="checkbox" data-testid="schema-nullable" :disabled="readOnly" />
-          {{ zh ? '允许空值 null' : 'Allow null' }}
-        </label>
-        <label v-for="key in bounds" :key="key">
-          {{ constraints[key][zh ? 0 : 1] }}
-          <input type="number" :step="/Length|Items/.test(key) ? 1 : 'any'" :disabled="readOnly" :data-testid="'schema-' + key"
-            :value="drafts?.[draftScope + '.' + key]?.value ?? node[key]" @input="updateBound(key, $event.target as HTMLInputElement)" />
-          <span v-if="invalid[key]" role="alert">{{ invalid[key] }}</span>
-        </label>
-        <label v-if="node.kind === 'scalar' && node.type === 'string'">
-          {{ zh ? '正则模式' : 'Pattern' }}
-          <input :disabled="readOnly" data-testid="schema-pattern" :value="node.pattern" @change="replace(copy => { const v = ($event.target as HTMLInputElement).value; if (v) copy.pattern = v; else delete copy.pattern; })" />
-        </label>
-        <label v-if="node.kind === 'array'">
-          <input type="checkbox" data-testid="schema-uniqueItems" :checked="node.uniqueItems" :disabled="readOnly" @change="replace(copy => { copy.uniqueItems = ($event.target as HTMLInputElement).checked; })" />
-          {{ zh ? '元素不可重复' : 'Unique items' }}
-        </label>
-      </div>
-      <p v-if="node.unsupported?.length" role="alert">{{ zh ? '无法验证' : 'Unable to validate' }} · {{ node.unsupported.join(', ') }}</p>
-      <div v-if="node.kind === 'scalar'" class="row row-inline">
-        <label>{{ t('contract.schemaType') }}</label>
-        <select data-testid="schema-scalar-type" :value="node.type" @change="replace((copy) => { if (copy.kind === 'scalar') copy.type = ($event.target as HTMLSelectElement).value as typeof copy.type; })">
-          <option v-for="type in scalarTypes" :key="type" :value="type">{{ type }}</option>
-        </select>
-        <span class="type-badge mono">{{ node.type }}</span>
-      </div>
-      <div v-else-if="modelRefNode" class="row row-inline">
-        <label>{{ t('contract.modelRef') }}</label>
-        <select :value="modelRefNode.modelId" data-testid="schema-model-ref" @change="replace((copy) => { if (copy.kind === 'modelRef') copy.modelId = ($event.target as HTMLSelectElement).value; })">
-          <option v-for="model in models" :key="model.id" :value="model.id">{{ model.name}}</option>
-        </select>
-        <span class="type-badge">{{ typeBadge(modelRefNode) }}</span>
-        <a v-if="viewModel" href="#project-assets" data-testid="schema-view-model"
-          @click.prevent="viewModel(modelRefNode.modelId, $event.currentTarget as HTMLElement)">{{ t('projectTools.viewModel') }}</a>
-      </div>
-      <div v-else-if="node.kind === 'object'" class="nested">
-        <div v-for="(child, name) in node.properties" :key="name" class="property">
-          <div class="row property-row">
-            <strong class="prop-name">{{ name }}</strong>
-            <span class="type-badge">{{ typeBadge(child) }}</span>
-            <label class="check"><input type="checkbox" :checked="node.required.includes(name)" data-testid="schema-required" @change="setRequired(name, ($event.target as HTMLInputElement).checked)" />{{ t('contract.required') }}</label>
-            <button type="button" class="icon-button" data-testid="schema-property-remove" :aria-label="t('contract.removeProperty', { name })" @click="removeProperty(name)">×</button>
+  <section class="schema-editor" data-testid="schema-editor" :class="{ zoom }" :aria-readonly="readOnly" @keydown.esc="zoom = false">
+    <div class="toolbar">
+      <template v-if="modelValue">
+        <label class="search"><SearchOutlined /><input v-model="search" type="search" data-testid="schema-search" :placeholder="zh ? '查找字段' : 'Find field'" :aria-label="zh ? '查找字段' : 'Find field'" /></label>
+        <button type="button" data-testid="schema-expand" @click="foldAll(false)">{{ zh ? '全部展开' : 'Expand all' }}</button>
+        <button type="button" data-testid="schema-collapse" @click="foldAll(true)">{{ zh ? '全部收起' : 'Collapse all' }}</button>
+      </template>
+      <button v-else-if="!readOnly" type="button" data-testid="schema-add" @click="emit('update:modelValue', { kind: 'object', properties: {}, required: [], additionalProperties: false })">
+        <PlusOutlined /> {{ t('contract.schemaAdd') }}
+      </button>
+      <span v-else>{{ zh ? '未定义结构' : 'No schema' }}</span>
+      <template v-if="!readOnly && !panel">
+        <button v-if="selected.size" type="button" data-testid="schema-batch" :disabled="hasDrafts" @click="panel = 'batch'">{{ zh ? '批量编辑' : 'Batch edit' }} ({{ selected.size }})</button>
+        <button type="button" data-testid="schema-import" :disabled="hasDrafts" @click="panel = 'import'">{{ zh ? '导入结构' : 'Import schema' }}</button>
+        <button v-if="exampleJson !== undefined" type="button" data-testid="schema-infer" :disabled="hasDrafts" @click="panel = 'infer'">{{ zh ? '从示例推断' : 'Infer from example' }}</button>
+      </template>
+      <span class="path" :title="path">{{ modelValue ? path : '' }}</span>
+      <button v-if="modelValue && removable && !readOnly" type="button" data-testid="schema-remove" @click="remove(rows[0]!)">{{ zh ? '移除结构' : 'Remove schema' }}</button>
+      <button v-if="modelValue" type="button" data-testid="schema-zoom" :aria-pressed="zoom" :aria-label="zoom ? (zh ? '还原' : 'Restore') : (zh ? '放大' : 'Enlarge')" @click="zoom = !zoom">
+        <FullscreenExitOutlined v-if="zoom" /><FullscreenOutlined v-else />
+      </button>
+    </div>
+    <div v-if="confirm" role="alert" class="notice" data-testid="schema-confirm-panel">
+      <span>{{ confirm.row.path }} · {{ confirm.text }}</span>
+      <button type="button" data-testid="schema-cancel" @click="confirm = undefined">{{ zh ? '取消' : 'Cancel' }}</button>
+      <button type="button" class="danger" data-testid="schema-confirm" @click="confirmed">{{ confirm.label }}</button>
+    </div>
+    <div v-if="issues.length" role="alert" class="notice issues">
+      <button v-for="issue in issues" :key="issue.key" type="button" data-testid="schema-issue" @click="reveal(issue.row, issue.key)">
+        {{ issue.row.path }} · {{ issue.message }}
+      </button>
+    </div>
+    <SchemaImportPreview v-if="panel === 'import' || panel === 'infer'" :existing="modelValue" :example="panel === 'infer' ? exampleJson : undefined"
+      :models="models" :type-label="typeLabel" @adopt="adopt" @cancel="panel = undefined" />
+    <SchemaBatchEditor v-else-if="panel === 'batch' && modelValue" :root="modelValue" :rows="rows.filter(row => selected.has(row.key))"
+      :first-model-id="models[0]?.id" :type-label="typeLabel" @apply="adopt" @cancel="panel = undefined" />
+    <div v-else-if="modelValue" class="workspace" :class="{ split: current }">
+      <div ref="table" class="scroll" role="treegrid" :aria-label="t('contract.schema')" :aria-readonly="readOnly">
+        <div role="row" class="line head">
+          <span role="columnheader">{{ zh ? '字段名' : 'Field' }}</span>
+          <span role="columnheader">{{ zh ? '类型' : 'Type' }}</span>
+          <span role="columnheader">{{ t('contract.required') }}</span>
+          <span role="columnheader">{{ zh ? '示例' : 'Example' }}</span>
+          <span role="columnheader">{{ zh ? '约束与详情' : 'Rules & details' }}</span>
+          <span role="columnheader">{{ zh ? '操作' : 'Actions' }}</span>
+        </div>
+        <p v-if="!visible.length">{{ zh ? '未找到字段' : 'No fields found' }}</p>
+        <template v-for="(row, i) in visible" :key="row.key">
+          <div role="row" class="line field" :class="{ active: row.key === active }" :data-scope="row.key" data-testid="schema-row" :data-path="row.path"
+            :aria-level="row.depth + 1" :aria-expanded="row.expandable ? !folded.has(row.key) || !!search : undefined"
+            @focusin="active = row.key" @click="active = row.key" @keydown="navigate($event, i)">
+            <div role="gridcell" class="field-name" :style="{ paddingLeft: Math.min(6, row.depth) * 13 + 'px' }">
+              <input v-if="row.name !== undefined && !readOnly" type="checkbox" data-testid="schema-select" :checked="selected.has(row.key)"
+                :aria-label="(zh ? '选择 ' : 'Select ') + row.path" @change="toggle(selected, row.key)" />
+              <button v-if="row.expandable" type="button" data-testid="schema-toggle" :aria-label="(folded.has(row.key) ? (zh ? '展开 ' : 'Expand ') : (zh ? '收起 ' : 'Collapse ')) + row.path"
+                @click="search = ''; toggle(folded, row.key)">
+                <RightOutlined v-if="folded.has(row.key) && !search" /><DownOutlined v-else />
+              </button>
+              <span v-else class="branch" />
+              <input v-if="row.name !== undefined" data-testid="schema-name" :disabled="readOnly" :title="row.path" :aria-label="t('contract.propertyName') + ' ' + row.path"
+                :value="raw[row.key + '.name']?.value ?? row.name" @change="rename(row, ($event.target as HTMLInputElement).value)"
+                @keydown.enter.prevent="($event.target as HTMLInputElement).blur()" />
+              <strong v-else :title="row.path">{{ nodeLabel(row) }}</strong>
+            </div>
+            <div role="gridcell">
+              <select data-testid="schema-kind" :aria-label="t('contract.schemaKind') + ' ' + row.path" :disabled="readOnly" :value="fieldType(row.node)" @change="setType(row, $event.target as HTMLSelectElement)">
+                <option v-for="type in fieldTypes" :key="type" :value="type" :disabled="type === 'modelRef' && !models.length">{{ typeLabel(type) }}</option>
+              </select>
+            </div>
+            <div role="gridcell" class="check">
+              <input v-if="row.name !== undefined && row.parent?.node.kind === 'object'" type="checkbox" data-testid="schema-required"
+                :disabled="readOnly" :aria-label="t('contract.required') + ' ' + row.path" :checked="row.parent.node.required.includes(row.name)"
+                @change="required(row, ($event.target as HTMLInputElement).checked)" />
+              <span v-else>—</span>
+            </div>
+            <div role="gridcell">
+              <input data-testid="schema-example" :disabled="readOnly" :aria-label="(zh ? '示例 ' : 'Example ') + row.path" placeholder="—"
+                :value="raw[row.key + '.example']?.value ?? (row.node.kind === 'scalar' && row.node.type === 'string' && typeof row.node.examples?.[0] === 'string' ? row.node.examples[0] : JSON.stringify(row.node.examples?.[0])) ?? ''" @change="example(row, ($event.target as HTMLInputElement).value)" />
+            </div>
+            <div role="gridcell" class="rules">
+              <button type="button" data-testid="schema-details" :title="summary(row)" :aria-label="(zh ? '字段详情 ' : 'Field details ') + row.path" @click="reveal(row)">{{ summary(row) }}</button>
+              <a v-if="row.node.kind === 'modelRef' && viewModel" href="#project-assets" data-testid="schema-view-model"
+                @click.prevent="viewModel(row.node.modelId, $event.currentTarget as HTMLElement)">{{ t('projectTools.viewModel') }}</a>
+            </div>
+            <div role="gridcell" class="actions">
+              <template v-if="!readOnly">
+                <button v-if="row.node.kind === 'object' || 'variants' in row.node" type="button" :data-testid="row.node.kind === 'object' ? 'schema-add-child' : 'schema-variant-add'"
+                  :title="row.node.kind === 'object' ? t('contract.schemaAddProperty') : t('contract.schemaAddVariant')" :aria-label="(row.node.kind === 'object' ? t('contract.schemaAddProperty') : t('contract.schemaAddVariant')) + ' ' + row.path"
+                  @click="startAdd(row)"><PlusOutlined /></button>
+                <template v-if="row.name !== undefined || row.index !== undefined">
+                  <button type="button" data-testid="schema-copy" :title="zh ? '复制' : 'Copy'" :aria-label="(zh ? '复制 ' : 'Copy ') + row.path" @click="copyField(row)"><CopyOutlined /></button>
+                  <button type="button" class="danger" :data-testid="row.index === undefined ? 'schema-property-remove' : 'schema-variant-remove'"
+                    :title="zh ? '删除' : 'Delete'" :aria-label="(zh ? '删除 ' : 'Delete ') + row.path" @click="remove(row)"><DeleteOutlined /></button>
+                </template>
+              </template>
+            </div>
           </div>
-          <SchemaEditor :model-value="child" :models="models" :read-only="readOnly" :view-model="viewModel" :draft-scope="propertyScope(name)" :drafts="drafts" @update:model-value="setProperty(name, $event as SchemaNode | undefined)" @update:control-draft="forwardControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="(from, to) => emit('move:control-drafts', from, to)" />
-        </div>
-        <div class="row row-inline">
-          <input v-model="propertyName" data-testid="schema-property-name" :placeholder="t('contract.propertyName')" />
-          <button type="button" class="add-property" data-testid="schema-property-add" @click="addProperty">{{ t('contract.schemaAddProperty') }}</button>
-        </div>
-        <label class="row row-inline"><span>{{ t('contract.additionalProperties') }}</span><select data-testid="schema-additional-mode" :value="additionalMode()" @change="setAdditionalMode(($event.target as HTMLSelectElement).value)">
-          <option value="false">false</option>
-          <option value="true">true</option>
-          <option value="schema">schema</option>
-        </select></label>
-        <div v-if="typeof node.additionalProperties === 'object'" data-testid="schema-additional-schema">
-          <SchemaEditor :model-value="node.additionalProperties" :models="models" :read-only="readOnly" :view-model="viewModel" :draft-scope="draftScope ? `${draftScope}.additionalProperties` : undefined" :drafts="drafts" @update:model-value="replace((copy) => { if (copy.kind === 'object' && $event) copy.additionalProperties = $event; })" @update:control-draft="forwardControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="(from, to) => emit('move:control-drafts', from, to)" />
-        </div>
+          <div v-if="adding === row.key && !readOnly" class="notice">
+            <input v-model="name" data-testid="schema-property-name" :placeholder="t('contract.propertyName')" :aria-label="t('contract.propertyName')" @keydown.enter.prevent="addProperty(row, true)" @keydown.esc.stop="adding = ''" />
+            <button type="button" data-testid="schema-property-add" @click="addProperty(row)">{{ t('contract.schemaAddProperty') }}</button>
+            <button type="button" @click="adding = ''">{{ zh ? '完成' : 'Done' }}</button>
+            <span v-if="addError" role="alert">{{ addError }}</span>
+          </div>
+        </template>
       </div>
-      <div v-else-if="node.kind === 'array'" class="nested">
-        <label class="row-label">{{ t('contract.arrayItems') }}</label>
-          <SchemaEditor :model-value="node.items" :models="models" :read-only="readOnly" :view-model="viewModel" :draft-scope="draftScope ? `${draftScope}.items` : undefined" :drafts="drafts" @update:model-value="replace((copy) => { if (copy.kind === 'array' && $event) copy.items = $event; })" @update:control-draft="forwardControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="(from, to) => emit('move:control-drafts', from, to)" />
-      </div>
-      <div v-else-if="node.kind === 'allOf' || node.kind === 'oneOf' || node.kind === 'anyOf'" class="nested">
-        <div v-for="(variant, index) in node.variants" :key="index" class="property">
-          <div class="row property-row"><strong class="prop-name">{{ t('contract.schemaVariant', { index: index + 1 }) }}</strong><span class="type-badge">{{ typeBadge(variant) }}</span><button type="button" class="icon-button" :aria-label="t('contract.removeVariant', { index: index + 1 })" @click="removeVariant(index)">×</button></div>
-          <SchemaEditor :model-value="variant" :models="models" :read-only="readOnly" :view-model="viewModel" :draft-scope="draftScope ? `${draftScope}.variants.${index}` : undefined" :drafts="drafts" @update:model-value="setVariant(index, $event as SchemaNode)" @update:control-draft="forwardControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="(from, to) => emit('move:control-drafts', from, to)" />
-        </div>
-        <button type="button" class="add-property" data-testid="schema-variant-add" @click="addVariant">{{ t('contract.schemaAddVariant') }}</button>
-      </div>
-      <p v-if="modelRefNode && !modelRefExists" class="row-error" role="alert">{{ t('contract.missingModel') }}</p>
-      <label class="row"><span>{{ t('contract.description') }}</span><input :value="node.description ?? ''" data-testid="schema-description" @input="setAnnotation('description', ($event.target as HTMLInputElement).value)" /></label>
-      <label class="row"><span>{{ t('contract.schemaDefault') }}</span><textarea :value="annotationEditorText('default', node.default)" data-testid="schema-default" :aria-invalid="annotationError('default') ? 'true' : undefined" @input="updateAnnotationDraft('default', ($event.target as HTMLTextAreaElement).value)" @change="parseAnnotation('default', ($event.target as HTMLTextAreaElement).value)" /><span v-if="annotationError('default')" role="alert" data-testid="schema-annotation-error-default">{{ annotationError('default') }}</span></label>
-      <label class="row"><span>{{ t('contract.schemaExamples') }}</span><textarea :value="annotationEditorText('examples', node.examples)" data-testid="schema-examples" :aria-invalid="annotationError('examples') ? 'true' : undefined" @input="updateAnnotationDraft('examples', ($event.target as HTMLTextAreaElement).value)" @change="parseAnnotation('examples', ($event.target as HTMLTextAreaElement).value)" /><span v-if="annotationError('examples')" role="alert" data-testid="schema-annotation-error-examples">{{ annotationError('examples') }}</span></label>
-      <label class="row"><span>{{ t('contract.schemaEnum') }}</span><textarea :value="annotationEditorText('enum', node.enum)" data-testid="schema-enum" :aria-invalid="annotationError('enum') ? 'true' : undefined" @input="updateAnnotationDraft('enum', ($event.target as HTMLTextAreaElement).value)" @change="parseAnnotation('enum', ($event.target as HTMLTextAreaElement).value)" /><span v-if="annotationError('enum')" role="alert" data-testid="schema-annotation-error-enum">{{ annotationError('enum') }}</span></label>
-    </template>
-  </fieldset>
+      <SchemaFieldDetails v-if="current" :key="current.key" :row="current" :drafts="raw" :models="models" :read-only="readOnly"
+        @stage="(key, value, error) => stageDetail(current!, key, value, error)"
+        @apply="apply(current!, $event)" @cancel="cancelDetails(current!)" @back="back(current!)" />
+    </div>
+  </section>
 </template>
 
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
-.schema-bounds { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; }
-.schema-bounds label { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-.schema-bounds input:not([type=checkbox]) { width:108px; min-width:0; }
-.schema-bounds [role=alert] { color:var(--fail); }
-.schema-editor { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow-xs); min-width: 0; padding: 10px 12px; display: grid; gap: 8px; font-size: 12px; }
-.schema-editor:disabled { background: var(--subtle); box-shadow: none; }
-legend { font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 0 6px; }
-.nested { display: grid; gap: 8px; margin-left: 4px; padding-left: 8px; border-left: 2px solid var(--border); min-width: 0; }
-.property { min-width: 0; display: grid; gap: 6px; }
-.row { display: grid; gap: 4px; min-width: 0; }
-.row.row-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.row > label, .row > span { font-size: 11px; font-weight: 600; color: var(--text-muted); }
-.row-label { font-size: 11px; font-weight: 600; color: var(--text-muted); }
-.property-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 3px 0; }
-.prop-name { font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
-.check { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; color: var(--text-muted); }
-.type-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 8px; border-radius: var(--radius-full); border: 1px solid var(--border); background: var(--subtle); color: var(--text-secondary); font-size: 10px; font-weight: 600; white-space: nowrap; }
-.mono { font-family: var(--font-mono); }
-.row-error { color: var(--fail); font-size: 11px; line-height: 1.5; }
-input, select, textarea { width: 100%; }
-input[type=checkbox] { width: auto; }
-.row.row-inline > input, .row.row-inline > select { width: auto; flex: 1 1 140px; min-width: 0; }
-textarea { min-height: 42px; font-family: var(--font-mono); font-size: 11px; line-height: 1.5; }
-.icon-button { display: inline-flex; align-items: center; justify-content: center; width: 22px; min-height: 22px; padding: 0; margin-inline-start: auto; border-radius: var(--radius-xs); color: var(--text-muted); }
-.icon-button:hover:not(:disabled) { border-color: var(--fail-border); background: var(--fail-weak); color: var(--fail); }
-.add-property, .schema-add { align-self: flex-start; border-style: dashed; color: var(--accent); background: transparent; box-shadow: none; }
-.add-property:hover:not(:disabled), .schema-add:hover:not(:disabled) { border-style: dashed; }
+.schema-editor { min-width: 0; max-width: 100%; display: grid; grid-template-columns: minmax(0,1fr); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); font-size: 12px; }
+.schema-editor.zoom { position: fixed; inset: 12px; z-index: 2000; box-shadow: 0 0 0 150vmax rgb(0 0 0 / .3); align-content: start; overflow: auto; }
+.toolbar, .notice { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px 6px; }
+.toolbar { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+.schema-editor button:not(.ant-btn) { min-height: 26px; padding: 2px 6px; white-space: nowrap; border-color: transparent; box-shadow: none; background: transparent; }
+.schema-editor button:not(.ant-btn):hover:not(:disabled), .schema-editor button:not(.ant-btn):focus-visible { background: var(--accent-weak); color: var(--accent); }
+.schema-editor button.danger:hover:not(:disabled), .schema-editor .notice button.danger, .schema-editor .issues button, .notice [role=alert] { color: var(--fail); }
+.path, .field-name strong { font-family: var(--font-mono); color: var(--text-secondary); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.path { flex: 1 1 36px; min-width: 0; text-align: right; padding-inline: 4px; }
+.notice { color: var(--text-secondary); background: var(--subtle); }
+.notice > span { flex: 1; overflow-wrap: anywhere; }
+.notice.issues { max-height: 72px; overflow: auto; }
+.schema-editor .issues button:not(.ant-btn) { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.search { display: flex; gap: 5px; align-items: center; padding-left: 6px; max-width: 140px; color: var(--text-muted); }
+.workspace { min-width: 0; container-type: inline-size; display: flex; align-items: flex-start; }
+.workspace.split > :last-child { width: min(42%, 380px); flex: none; }
+.scroll { flex: 1; overflow: auto; min-width: 0; max-height: min(65vh, 640px); }
+.zoom .scroll, .zoom .workspace > :last-child { max-height: calc(100vh - 112px); }
+@container (max-width: 880px) {
+  .workspace.split .scroll { display: none; }
+  .workspace.split > :last-child { width: 100%; border: none; }
+}
+.line { display: grid; box-sizing: border-box; grid-template-columns: minmax(175px, 1.4fr) minmax(110px, .8fr) 60px minmax(85px, 1fr) minmax(100px, 1.2fr) 90px; align-items: center; min-width: 620px; border-top: 1px solid var(--border); }
+.line > * { min-width: 0; }
+.head { height: 28px; background: var(--subtle); color: var(--text-muted); font-size: 11px; font-weight: 600; position: sticky; top: 0; z-index: 1; white-space: nowrap; }
+.head span { padding-left: 8px; }
+.head span:nth-child(3), .head span:last-child { text-align: center; padding: 0; }
+.field { height: 34px; background: var(--bg); }
+.field:hover { background: var(--subtle); }
+.field.active, .field:focus-within { background: var(--accent-weak); }
+.field-name, .check, .rules, .actions { display: flex; min-width: 0; align-items: center; }
+.check { justify-content: center; color: var(--text-muted); }
+.actions { justify-content: flex-end; position: sticky; right: 0; background: inherit; }
+.actions button { color: var(--text-muted); }
+.schema-editor .field-name button { width: 22px; padding: 0; flex: none; }
+.branch { width: 22px; flex: none; }
+.field-name input:not([type=checkbox]) { font-family: var(--font-mono); }
+.rules a { flex: none; color: var(--accent); }
+.schema-editor .rules button:not(.ant-btn) { width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; color: var(--accent); }
+.schema-editor .field select, .schema-editor .field input:not([type=checkbox]), .schema-editor .search input { height: 26px; width: 100%; padding-block: 2px; padding-left: 5px; border-color: transparent; background-color: transparent; text-overflow: ellipsis; }
+.schema-editor .field input:not([type=checkbox]):hover, .schema-editor .search input:hover, .schema-editor .field select:hover { border-color: var(--border); }
+.schema-editor .field input:not([type=checkbox]):focus, .schema-editor .search input:focus, .schema-editor .field select:focus { border-color: var(--accent); background-color: var(--control-bg); }
 </style>

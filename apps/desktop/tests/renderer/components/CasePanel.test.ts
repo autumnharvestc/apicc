@@ -3,6 +3,7 @@
 // 独立 Pinia 实例，这里按组合根约定一次性装配 editor/cases 后经 props 注入被测组件。
 // 本文件补任务 5 待办：CasePanel 组件测试（挂载后添加用例、保存成功路径），
 // 并钉住任务 8 新增的可选 reportError 通道（case-save 拒绝不再静默吞没）。
+import { openSchema, applySchema } from "./schemaActions.js";
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
 import { Input as AInput } from "ant-design-vue";
@@ -141,10 +142,14 @@ describe("CasePanel", () => {
   });
   it("keeps decimal constraints and nullable edits in the design schema", async () => {
     const panel = mount(SchemaEditor, { props: { modelValue: { kind: "scalar", type: "number", minimum: 0 } }, global: { plugins: [createI18nInstance().i18n] } });
+    await openSchema(panel);
     expect(panel.text()).toContain("倍数");
     await panel.get('[data-testid="schema-multipleOf"]').setValue("0.25");
+    await applySchema(panel);
     expect(panel.emitted("update:modelValue")?.[0]?.[0]).toMatchObject({ minimum: 0, multipleOf: 0.25 });
+    await openSchema(panel);
     await panel.get('[data-testid="schema-nullable"]').setValue(true);
+    await applySchema(panel);
     expect(panel.emitted("update:modelValue")?.[1]?.[0]).toMatchObject({ nullable: true });
   });
   it("rejects an outdated contract preview after a model edit and saves the refreshed boundary", async () => {

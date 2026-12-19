@@ -1,0 +1,32 @@
+export function projectAssetText(locale: string) {
+  const zh = locale === "zh-CN";
+  return {
+    more: zh ? "更多" : "More",
+    searchModels: zh ? "查找模型" : "Find models",
+    searchComponents: zh ? "查找组件" : "Find components",
+    clear: zh ? "清除筛选" : "Clear filters",
+    allKinds: zh ? "全部类型" : "All types",
+    newKind: zh ? "新组件类型" : "New component type",
+    showList: zh ? "显示列表" : "Show list",
+    hideList: zh ? "收起列表" : "Hide list",
+    back: zh ? "后退" : "Back",
+    forward: zh ? "前进" : "Forward",
+    usages: zh ? "使用位置" : "Used by",
+    references: zh ? "引用" : "References",
+    missing: zh ? "引用目标不可用" : "Reference unavailable",
+    noUsages: zh ? "没有使用位置" : "No usages",
+    noRefs: zh ? "没有引用其他资产" : "No references",
+    blocked: (count: number) => zh ? `资产仍被 ${count} 处引用，不能删除。` : `Cannot delete this asset. It has ${count} reference(s).`,
+    componentDescription: zh ? "组件说明" : "Component description",
+    parameterDescription: zh ? "参数说明" : "Parameter description",
+    changeAuth: zh ? "切换认证方式" : "Change authentication",
+    authPrompt: (name: string) => zh ? `切换「${name}」的认证方式将替换当前凭据引用，凭据本身会保留。` : `Changing authentication on “${name}” will replace the current credential reference and keep the credential itself.`,
+    source: { api: zh ? "接口" : "API", folder: zh ? "文件夹" : "Folder", collection: zh ? "模块" : "Module" },
+    discard: zh ? "放弃更改" : "Discard changes",
+    saveAuth: zh ? "先保存认证组件，再管理凭据。" : "Save this authentication component to manage its credentials.",
+    discardPrompt: (name: string) => zh ? `放弃「${name}」的更改？该资产将恢复到已保存的版本。` : `Discard changes to “${name}” and restore its saved version?`,
+    deletePrompt: (name: string) => zh ? `删除「${name}」？该资产的定义及未保存的更改将一并移除，无法撤销。` : `Delete “${name}”? Its definition and unsaved changes will be permanently removed.`,
+    dependent: (names: string) => zh ? `请先解除这些草稿中的引用：${names}。` : `Remove references from these drafts first: ${names}.`,
+    pendingRef: zh ? "请先保存所引用的新资产，再重新选择引用。" : "Save the referenced asset first, then select it again.",
+  };
+}

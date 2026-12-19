@@ -38,6 +38,7 @@ export interface ProjectAssetDrafts {
   controlDrafts: Record<string, AssetControlDraft>;
   selectedModelId: string;
   selectedComponentKey: string;
+  pending: Map<string, "save" | "delete">;
   activeSection?: "models" | "components";
 }
 
@@ -52,7 +53,7 @@ export function createProjectAssetDrafts(): ProjectAssetDrafts {
     // The runtime Map still proxies both the draft text and its working copy.
     components: reactive(new Map<string, unknown>()) as Map<string, ComponentDraft>,
     controlDrafts: reactive({} as Record<string, AssetControlDraft>),
-    selectedModelId: "", selectedComponentKey: "",
+    selectedModelId: "", selectedComponentKey: "", pending: shallowReactive(new Map<string, "save" | "delete">()),
   });
 }
 

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openSchema, applySchema, removeVariant } from "./schemaActions.js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { computed } from "vue";
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
@@ -23,7 +24,7 @@ beforeAll(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
-async function fixture() {
+async function fixture(afterWrite?: () => Promise<void>) {
   const api = createMemoryApi(), online = createOnlineStore({ api, storage: sessionStorage });
   online.activeBaseUrl = "https://team.test"; online.activeWorkspaceId = "11";
   online.sessions["11"] = { workspace: { id: "11", name: "Workspace", myRole: "EDITOR" }, baseUrl: "https://team.test", ownerId: "7", projects: [{ id: "33", name: "A", myRole: "EDITOR" }, { id: "34", name: "B", myRole: "EDITOR" }], tree: null, buffers: {}, activeEditorPath: null };
@@ -33,7 +34,7 @@ async function fixture() {
   const projects = new Map<string, ContractProject>([["33", projectA], ["34", projectB]]), versions = new Map([["33", 1], ["34", 1]]);
   const view = (context: OnlineExecutionContext) => ({ assets: { ...context.scope, format: "contract-files-v1" as const, contractProjectId: projects.get(context.scope.projectId)!.id, version: String(versions.get(context.scope.projectId)), manifestHash: "a".repeat(64), files: [] }, project: structuredClone(projects.get(context.scope.projectId)!), problems: [] });
   vi.spyOn(api, "onlineExecution").mockImplementation(async input => {
-    if (input.operation === "saveProject") { projects.set(input.context.scope.projectId, ContractProjectSchema.parse(input.project)); versions.set(input.context.scope.projectId, versions.get(input.context.scope.projectId)! + 1); }
+    if (input.operation === "saveProject") { projects.set(input.context.scope.projectId, ContractProjectSchema.parse(input.project)); versions.set(input.context.scope.projectId, versions.get(input.context.scope.projectId)! + 1); await afterWrite?.(); }
     if (input.operation === "list") return [];
     return view(input.context);
   });
@@ -49,7 +50,7 @@ async function fixture() {
     await flushPromises(); return wrapper;
   }
   await adapter.assets.load(adapter.locator());
-  return { online, adapter, i18n, show, projects, clean: () => { wrapper?.unmount(); adapter.stop(); online.execution.setVisible(false); } };
+  return { online, adapter, i18n, show, projects, versions, clean: () => { wrapper?.unmount(); adapter.stop(); online.execution.setVisible(false); } };
 }
 
 describe("online project asset draft lifetime", () => {
@@ -60,12 +61,14 @@ describe("online project asset draft lifetime", () => {
       await panel.get('[data-testid="asset-tab-components"]').trigger("click");
       await panel.get(`[data-testid="asset-component-select-parameter-${parameter.id}"]`).trigger("click");
       await panel.get('[data-testid="asset-component-name"]').setValue("A component form draft");
+      await openSchema(panel.get('[data-testid="component-definition-editor"]'));
       await panel.get('[data-testid="component-definition-editor"] [data-testid="schema-enum"]').setValue('["unfinished component');
       expect(f.adapter.hasDrafts(owner(A))).toBe(true);
       await f.show(B); expect(f.adapter.hasDrafts(owner(B))).toBe(false);
       const restored = await f.show(A);
       expect(restored.get('[data-testid="asset-tab-components"]').attributes("aria-selected")).toBe("true");
       expect((restored.get('[data-testid="asset-component-name"]').element as HTMLInputElement).value).toBe("A component form draft");
+      await openSchema(restored.get('[data-testid="component-definition-editor"]'));
       expect((restored.get('[data-testid="component-definition-editor"] [data-testid="schema-enum"]').element as HTMLTextAreaElement).value).toBe('["unfinished component');
       expect(restored.get('[data-testid="asset-component-save"]').attributes("disabled")).toBeDefined();
       (restored.vm as unknown as { discardDrafts(): void }).discardDrafts(); await flushPromises();
@@ -79,16 +82,19 @@ describe("online project asset draft lifetime", () => {
     try {
       const panel = await f.show(), raw = field === "default" ? '{"unfinished"' : '["unfinished';
       const writes = vi.spyOn(f.adapter.assets, "saveModel");
+      await openSchema(panel);
       await panel.get(`[data-testid="schema-${field}"]`).setValue(raw);
       expect(f.adapter.hasDrafts(owner(A))).toBe(true);
       expect(panel.get('[data-testid="asset-model-save"]').attributes("disabled")).toBeDefined();
       await panel.get('[data-testid="asset-model-save"]').trigger("click"); await flushPromises(); expect(writes).not.toHaveBeenCalled();
       await f.show(B); expect(f.adapter.hasDrafts(owner(B))).toBe(false);
       const restored = await f.show(A);
+      await openSchema(restored);
       expect((restored.get(`[data-testid="schema-${field}"]`).element as HTMLTextAreaElement).value).toBe(raw);
       expect(restored.get(`[data-testid="schema-${field}"]`).attributes("aria-invalid")).toBe("true");
       expect(restored.get(`[data-testid="schema-annotation-error-${field}"]`).text()).toBe("JSON 格式无效。");
       await restored.get(`[data-testid="schema-${field}"]`).setValue(field === "default" ? "null" : '["restored"]');
+      await applySchema(restored);
       expect(restored.get('[data-testid="asset-model-save"]').attributes("disabled")).toBeUndefined();
       await restored.get('[data-testid="asset-model-save"]').trigger("click"); await flushPromises();
       expect(writes).toHaveBeenCalledOnce(); expect(f.adapter.hasDrafts(owner(A))).toBe(false);
@@ -99,7 +105,8 @@ describe("online project asset draft lifetime", () => {
   it("discarding invalid Schema text clears its dirty state and restores the saved annotation", async () => {
     const f = await fixture();
     try {
-      const panel = await f.show(); await panel.get('[data-testid="schema-enum"]').setValue('["unfinished');
+      const panel = await f.show(); await openSchema(panel);
+      await panel.get('[data-testid="schema-enum"]').setValue('["unfinished');
       expect(f.adapter.hasDrafts(owner(A))).toBe(true);
       (panel.vm as unknown as { discardDrafts(): void }).discardDrafts(); await flushPromises();
       expect((panel.get('[data-testid="schema-enum"]').element as HTMLTextAreaElement).value).toBe("");
@@ -113,14 +120,19 @@ describe("online project asset draft lifetime", () => {
     try {
       const first = f.projects.get("33")!.models[0]!;
       const second = await f.adapter.bridge.modelCreate(f.adapter.locator(), { name: "Second model", description: "", schema: structuredClone(first.schema) });
-      const panel = await f.show(); await panel.get('[data-testid="schema-enum"]').setValue('["unfinished');
+      const panel = await f.show(); await openSchema(panel);
+      await panel.get('[data-testid="schema-enum"]').setValue('["unfinished');
       await panel.get(`[data-testid="asset-model-select-${second.id}"]`).trigger("click");
+      await openSchema(panel);
       expect((panel.get('[data-testid="schema-enum"]').element as HTMLTextAreaElement).value).toBe("");
       expect(panel.get('[data-testid="asset-model-save"]').attributes("disabled")).toBeUndefined();
-      await panel.get('[data-testid="schema-enum"]').setValue('["second"]'); await panel.get('[data-testid="asset-model-save"]').trigger("click"); await flushPromises();
+      await panel.get('[data-testid="schema-enum"]').setValue('["second"]');
+      await applySchema(panel);
+      await panel.get('[data-testid="asset-model-save"]').trigger("click"); await flushPromises();
       expect(f.projects.get("33")!.models.find(model => model.id === second.id)!.schema.enum).toEqual(["second"]);
       expect(f.adapter.hasDrafts(owner(A))).toBe(true);
       await panel.get(`[data-testid="asset-model-select-${first.id}"]`).trigger("click");
+      await openSchema(panel);
       expect((panel.get('[data-testid="schema-enum"]').element as HTMLTextAreaElement).value).toBe('["unfinished');
       expect(panel.get('[data-testid="asset-model-save"]').attributes("disabled")).toBeDefined();
     } finally { f.clean(); }
@@ -131,12 +143,17 @@ describe("online project asset draft lifetime", () => {
     try {
       const panel = await f.show(); await panel.get('[data-testid="schema-kind"]').setValue("allOf");
       await panel.get('[data-testid="schema-variant-add"]').trigger("click");
-      await panel.findAll('[data-testid="schema-enum"]')[1]!.setValue('["second unfinished');
+      await openSchema(panel, "$<allOf 2>");
+      await panel.get('[data-testid="schema-enum"]').setValue('["second unfinished');
       expect(panel.get('[data-testid="asset-model-save"]').attributes("disabled")).toBeDefined();
-      await panel.findAll('.property > .row button')[0]!.trigger("click");
-      expect((panel.findAll('[data-testid="schema-enum"]')[0]!.element as HTMLTextAreaElement).value).toBe('["second unfinished');
+      await panel.get('[data-testid="schema-back"]').trigger("click");
+      await removeVariant(panel, "$<allOf 1>");
+      await openSchema(panel, "$<allOf 1>");
+      expect((panel.get('[data-testid="schema-enum"]').element as HTMLTextAreaElement).value).toBe('["second unfinished');
       expect(Object.keys(f.adapter.assetDrafts.controlDrafts)).toEqual([`model.${f.projects.get("33")!.models[0]!.id}.schema.variants.0.enum`]);
-      await panel.get('[data-testid="schema-kind"]').setValue("scalar");
+      await panel.get('[data-testid="schema-back"]').trigger("click");
+      await panel.get('[data-testid="schema-kind"]').setValue("string");
+      await panel.get('[data-testid="schema-confirm"]').trigger("click");
       expect(Object.keys(f.adapter.assetDrafts.controlDrafts)).toHaveLength(0);
       expect(panel.get('[data-testid="asset-model-save"]').attributes("disabled")).toBeUndefined();
       await panel.get('[data-testid="asset-model-save"]').trigger("click"); await flushPromises(); expect(f.adapter.hasDrafts(owner(A))).toBe(false);
@@ -165,6 +182,7 @@ describe("online project asset draft lifetime", () => {
       const panel = await f.show(), dirty = computed(() => f.adapter.hasDrafts(owner(A)));
       expect(dirty.value).toBe(false);
       await panel.get('[data-testid="schema-kind"]').setValue("object");
+      await panel.get('[data-testid="schema-add-child"]').trigger("click");
       await panel.get('[data-testid="schema-property-name"]').setValue("orderId"); await panel.get('[data-testid="schema-property-add"]').trigger("click");
       expect(dirty.value).toBe(true); expect(panel.text()).toContain("orderId");
       await panel.get('[data-testid="asset-model-save"]').trigger("click"); await flushPromises(); expect(dirty.value).toBe(false);
@@ -176,24 +194,168 @@ describe("online project asset draft lifetime", () => {
     } finally { f.clean(); }
   });
 
-  it("confirming discard when closing the asset dialog actually removes the edit before reopening", async () => {
+  it("closing the online asset dialog keeps all drafts without a testing discard prompt", async () => {
     const f = await fixture();
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const panel = mount(OnlineProjectAssets, { attachTo: document.body, props: { online: f.online, adapter: f.adapter, localProjects: [], assetsOpen: true }, global: { plugins: [f.i18n] } });
     try {
       await flushPromises();
       const input = () => new DOMWrapper(document.body).get('[data-testid="asset-model-name"]');
-      const savedName = (input().element as HTMLInputElement).value;
-      await input().setValue("Must be discarded");
+      await input().setValue("保留的模型");
+      const root = new DOMWrapper(document.body);
+      await root.get('[data-testid="asset-tab-components"]').trigger("click");
+      await root.get('[data-testid="asset-component-kind"]').setValue("example");
+      await root.get('[data-testid="asset-component-add"]').trigger("click");
+      await root.get('[data-testid="asset-component-name"]').setValue("未存的示例");
+      await root.get('[data-testid="component-example-value"]').setValue('{"unfinished');
       const modal = Array.from(document.body.querySelectorAll('.ant-modal')).find(item => item.querySelector('[data-testid="asset-model-name"]'))!;
-      confirm.mockReturnValueOnce(false);
       await new DOMWrapper(modal).get('.ant-modal-close').trigger("click"); await flushPromises();
-      expect(panel.emitted("close-assets")).toBeUndefined(); expect(f.adapter.hasDrafts(owner(A))).toBe(true);
-      await new DOMWrapper(modal).get('.ant-modal-close').trigger("click"); await flushPromises();
-      expect(confirm).toHaveBeenCalledTimes(2); expect(panel.emitted("close-assets")).toHaveLength(1);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(panel.emitted("close-assets")).toHaveLength(1);
       await panel.setProps({ assetsOpen: false }); await panel.setProps({ assetsOpen: true }); await flushPromises();
-      expect((input().element as HTMLInputElement).value).toBe(savedName); expect(f.adapter.hasDrafts(owner(A))).toBe(false);
+      expect(root.get('[data-testid="asset-tab-components"]').attributes("aria-selected")).toBe("true");
+      expect((root.get('[data-testid="asset-component-name"]').element as HTMLInputElement).value).toBe("未存的示例");
+      expect((root.get('[data-testid="component-example-value"]').element as HTMLTextAreaElement).value).toBe('{"unfinished');
+      expect(root.get('[data-testid="asset-component-save"]').attributes("disabled")).toBeDefined();
+      expect((input().element as HTMLInputElement).value).toBe("保留的模型");
+      expect(f.adapter.hasDrafts(owner(A))).toBe(true);
     } finally { panel.unmount(); f.clean(); }
+  });
+
+  it("keeps same-name creations distinct, then writes only the selected draft once", async () => {
+    const f = await fixture();
+    try {
+      const panel = await f.show(), drafts = f.adapter.assetDrafts;
+      const before = f.projects.get("33")!.models.length;
+      await panel.get('[data-testid="asset-model-add"]').trigger("click"); await flushPromises();
+      const first = drafts.selectedModelId;
+      await panel.get('[data-testid="asset-model-add"]').trigger("click"); await flushPromises();
+      const second = drafts.selectedModelId;
+      expect(first).not.toBe(second);
+      expect(f.versions.get("33")).toBe(1);
+      expect(f.adapter.assets.models).toHaveLength(before);
+      await panel.get('[data-testid="asset-model-name"]').setValue("订单");
+      expect(panel.get('[data-testid="asset-model-select-' + second + '"]').text()).toContain("订单");
+      await panel.get('[data-testid="asset-model-select-' + first + '"]').trigger("click");
+      await panel.get('[data-testid="asset-model-name"]').setValue("订单");
+      await panel.get('[data-testid="asset-model-name"]').setValue("第二次改名");
+      await panel.get('[data-testid="asset-model-discard"]').trigger("click");
+      expect(panel.find('[data-testid="asset-model-select-' + first + '"]').exists()).toBe(false);
+      expect(f.versions.get("33")).toBe(1);
+      const other = await f.show(B);
+      expect(other.find('[data-testid="asset-model-select-' + second + '"]').exists()).toBe(false);
+      const restored = await f.show(A);
+      expect((restored.get('[data-testid="asset-model-name"]').element as HTMLInputElement).value).toBe("订单");
+      const save = restored.get('[data-testid="asset-model-save"]');
+      await Promise.all([save.trigger("click"), save.trigger("click")]); await flushPromises();
+      expect(f.versions.get("33")).toBe(2);
+      expect(f.projects.get("33")!.models).toHaveLength(before + 1);
+      expect(f.projects.get("33")!.models.at(-1)).toMatchObject({ id: drafts.selectedModelId, name: "订单" });
+      expect(f.adapter.hasDrafts(owner(A))).toBe(false);
+    } finally { f.clean(); }
+  });
+
+  it("discards only one persisted component and its invalid fields after confirmation", async () => {
+    const f = await fixture(), root = new DOMWrapper(document.body);
+    try {
+      const panel = await f.show();
+      await panel.get('[data-testid="asset-model-name"]').setValue("保留的模型");
+      await panel.get('[data-testid="asset-tab-components"]').trigger("click");
+      await panel.get('[data-testid="asset-component-kind"]').setValue("example");
+      await panel.get('[data-testid="asset-component-add"]').trigger("click"); await flushPromises();
+      await panel.get('[data-testid="asset-component-name"]').setValue("订单示例");
+      await panel.get('[data-testid="asset-component-save"]').trigger("click"); await flushPromises();
+      await panel.get('[data-testid="component-example-value"]').setValue('{');
+      await panel.get('[data-testid="asset-component-name"]').setValue("临时名称");
+      const discard = panel.find('[data-testid="asset-component-toolbar"] [data-testid="asset-component-discard"]');
+      expect(discard.exists()).toBe(true);
+      await discard.trigger("click");
+      expect(root.get('[role="dialog"]').text()).toContain("临时名称");
+      await root.get('[data-testid="dialog-cancel"]').trigger("click");
+      expect((panel.get('[data-testid="component-example-value"]').element as HTMLTextAreaElement).value).toBe('{');
+      await discard.trigger("click");
+      await root.get('[data-testid="dialog-confirm"]').trigger("click");
+      expect((panel.get('[data-testid="asset-component-name"]').element as HTMLInputElement).value).toBe("订单示例");
+      expect(panel.get('[data-testid="asset-component-save"]').attributes("disabled")).toBeUndefined();
+      expect((panel.get('[data-testid="asset-model-name"]').element as HTMLInputElement).value).toBe("保留的模型");
+      expect(f.versions.get("33")).toBe(2);
+      expect(f.adapter.hasDrafts(owner(A))).toBe(true);
+    } finally { f.clean(); }
+  });
+
+  it("deletes only the middle asset via the row menu and selects the next one", async () => {
+    const f = await fixture();
+    try {
+      const input = (name: string) => ({ name, description: "", schema: { kind: "scalar" as const, type: "string" as const } });
+      const target = await f.adapter.bridge.modelCreate(f.adapter.locator(), input("删除此模型"));
+      const next = await f.adapter.bridge.modelCreate(f.adapter.locator(), input("下一个模型"));
+      const panel = await f.show();
+      await panel.get('[data-testid="asset-model-name"]').setValue("保留首项");
+      await panel.get(`[data-testid="asset-row-delete-${target.id}"]`).trigger("click");
+      await new DOMWrapper(document.body).get('[data-testid="dialog-confirm"]').trigger("click"); await flushPromises();
+      expect(f.versions.get("33")).toBe(4);
+      expect(f.projects.get("33")!.models.some(item => item.id === target.id)).toBe(false);
+      expect(f.adapter.assetDrafts.selectedModelId).toBe(next.id);
+      expect((panel.get('[data-testid="asset-model-name"]').element as HTMLInputElement).value).toBe("下一个模型");
+      expect(panel.text()).toContain("保留首项");
+    } finally { f.clean(); }
+  });
+
+  it("retains a new model while a component draft references it, and refuses to publish a temporary ID", async () => {
+    const f = await fixture();
+    try {
+      const panel = await f.show();
+      await panel.get('[data-testid="asset-model-add"]').trigger("click");
+      const modelId = f.adapter.assetDrafts.selectedModelId;
+      await panel.get('[data-testid="asset-tab-components"]').trigger("click");
+      await panel.get('[data-testid="asset-component-add"]').trigger("click");
+      const field = panel.get('[data-testid="asset-component-definition"]');
+      const raw = JSON.parse((field.element as HTMLTextAreaElement).value);
+      raw.name = "引用草稿"; raw.definition.schema = { kind: "modelRef", modelId };
+      await field.setValue(JSON.stringify(raw));
+      await panel.get('[data-testid="asset-component-save"]').trigger("click"); await flushPromises();
+      expect(f.versions.get("33")).toBe(1);
+      await panel.get('[data-testid="asset-tab-models"]').trigger("click");
+      await panel.get('[data-testid="asset-model-discard"]').trigger("click");
+      expect(panel.get('[data-testid="asset-error"]').text()).toContain("引用草稿");
+      expect(panel.find(`[data-testid="asset-model-select-${modelId}"]`).exists()).toBe(true);
+      await panel.get('[data-testid="asset-model-save"]').trigger("click"); await flushPromises();
+      expect(f.versions.get("33")).toBe(1);
+      await panel.get('[data-testid="asset-tab-components"]').trigger("click");
+      await panel.get('[data-testid="asset-component-discard"]').trigger("click");
+      await panel.get('[data-testid="asset-tab-models"]').trigger("click");
+      await panel.get('[data-testid="asset-model-discard"]').trigger("click");
+      expect(f.adapter.hasDrafts(owner(A))).toBe(false);
+      expect(f.versions.get("33")).toBe(1);
+    } finally { f.clean(); }
+  });
+
+  it.each(["model", "component"] as const)("recognizes a committed %s after switching projects before the create reply", async kind => {
+    let resume!: () => void;
+    const f = await fixture(() => new Promise<void>(resolve => { resume = resolve; }));
+    try {
+      const panel = await f.show();
+      await panel.get(`[data-testid="asset-tab-${kind}s"]`).trigger("click");
+      await panel.get(`[data-testid="asset-${kind}-add"]`).trigger("click");
+      await panel.get(`[data-testid="asset-${kind}-name"]`).setValue("回执待定");
+      const drafts = f.adapter.assetDrafts;
+      const selected = kind === "model" ? drafts.selectedModelId : drafts.selectedComponentKey.split(":")[1];
+      await panel.get(`[data-testid="asset-${kind}-save"]`).trigger("click"); await flushPromises();
+      expect(f.versions.get("33")).toBe(2);
+      await f.show(B);
+      expect(drafts.pending.size).toBe(1);
+      const committed = kind === "model" ? f.projects.get("33")!.models : f.projects.get("33")!.components;
+      expect(committed.find(row => row.name === "回执待定")?.id).toBe(selected);
+      expect(f.adapter.assetSaving(owner(A))).toBe(true);
+      expect(f.adapter.assetSaving(owner(B))).toBe(false);
+      resume(); await flushPromises();
+      expect(f.adapter.assetSaving(owner(A))).toBe(false);
+      const restored = await f.show(A);
+      expect(f.adapter.hasDrafts(owner(A))).toBe(false);
+      expect(restored.findAll(".asset-choice").filter(row => row.text().includes("回执待定"))).toHaveLength(1);
+      expect(restored.find(`[data-testid="asset-${kind}-discard"]`).exists()).toBe(false);
+      expect(f.versions.get("33")).toBe(2);
+    } finally { resume?.(); f.clean(); }
   });
 
   it("closing a project tab asks the existing dirty confirmation and evicts asset drafts only after confirmation", async () => {
