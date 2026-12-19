@@ -55,6 +55,7 @@ type CachedContext = { context: OnlineExecutionContext; lastUsed: number; payloa
   pending: Set<string>; uncertain: Map<string, RunRecord>; jobs: Map<string, { jobId: string; executionId: string; agentId: string }>; jobCursor: number };
 export interface OnlineExecutionCacheOptions { storage?: ExecutionCacheStorage | null; now?: () => number; preferences?: OnlineExecutionCachePreferences; confirmNewSubmission?: (runId: string) => boolean }
 export type OnlineAssetSaveFeedback = { status: "saving" | OnlineAssetEditResult["status"]; target: string; conflict?: ProjectSaveConflict;
+  retryKind?: "api" | "case";
   reason?: OnlineAssetSaveRejection; disposition?: "written" | "converged" | "recovered";
   details?: { baseline?: unknown; submitted?: unknown; current?: unknown } };
 type SaveRecord = { input: OnlineAssetEditWrite; feedback: OnlineAssetSaveFeedback;
@@ -201,7 +202,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
   }
   async function performAssetEdit(record: SaveRecord, verifyOnly: boolean): Promise<OnlineProjectView | null> {
     const { context } = record.input;
-    record.feedback = { status: "saving", target: record.feedback.target };
+    record.feedback = { status: "saving", target: record.feedback.target, retryKind: record.feedback.retryKind };
     retain(context).payloadBytes = undefined;
     setFeedback(record);
     let result: OnlineAssetEditResult;
@@ -217,7 +218,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       result = { status: "unknown" };
     }
     record.result = result;
-    const feedback: OnlineAssetSaveFeedback = { status: result.status, target: record.feedback.target };
+    const feedback: OnlineAssetSaveFeedback = { status: result.status, target: record.feedback.target, retryKind: record.feedback.retryKind };
     if (result.status === "saved") feedback.disposition = result.disposition;
     if (result.status === "rejected" || result.status === "unknown") feedback.reason = result.reason;
     if (result.status === "conflict") {
@@ -473,12 +474,18 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         if (record.feedback.status !== "saving" && record.feedback.status !== "unknown") return false;
         if (owner === subject) return true;
         const previous = record.input.change;
+        // A full API write carries the entire case list. It cannot overlap a
+        // case write to that API, even while the first receipt needs verification.
+        if ((previous.kind === "api" && change.kind === "case") || (previous.kind === "case" && change.kind === "api"))
+          return sameProjectSaveValue(previous.target, change.target);
         if (previous.kind !== "case" || change.kind !== "case" || !sameProjectSaveValue(previous.target, change.target)) return false;
         if (!previous.baseline && !change.baseline) return true;
         const ids = new Set([change.submitted.id, ...change.deletes.map(row => row.caseId)]);
         return ids.has(previous.submitted.id) || previous.deletes.some(row => ids.has(row.caseId));
       })?.[1];
       if (pending) {
+        if ((change.kind === "api" || change.kind === "case") && pending.input.change.kind !== change.kind)
+          pending.feedback = { ...pending.feedback, retryKind: change.kind };
         setFeedback(pending);
         return null;
       }

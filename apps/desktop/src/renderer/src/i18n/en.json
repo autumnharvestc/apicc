@@ -783,6 +783,10 @@
     "test": "Test"
   },
   "onlineProjectUpdate": {
+    "retry": {
+      "api": "The API edit was not submitted because a case save was pending. Check the case save result, then return to the API and save it again.",
+      "case": "The case was not submitted because an API save was pending. Check the API save result, then return to the case and save it again."
+    },
     "available": "Remote project updates are available.",
     "review": "Review",
     "title": "Remote project updates",

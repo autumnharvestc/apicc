@@ -25,6 +25,7 @@ import HomeView from "../../../src/renderer/src/components/HomeView.vue";
 import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";
 import OnlineApiEditor from "../../../src/renderer/src/components/OnlineApiEditor.vue";
 import OnlineExecutionPanel from "../../../src/renderer/src/components/online/OnlineExecutionPanel.vue";
+import OnlineProjectUpdates from "../../../src/renderer/src/components/online/OnlineProjectUpdates.vue";
 import OnlineStressPanel from "../../../src/renderer/src/components/online/OnlineStressPanel.vue";
 import OnlineProjectAssets from "../../../src/renderer/src/components/online/OnlineProjectAssets.vue";
 import { createOnlineProjectAdapter } from "../../../src/renderer/src/stores/onlineProjectAdapter.js";
@@ -727,6 +728,72 @@ describe('online execution readable projection', () => {
       await adapter.editor.saveCaseDraft({ caseId: first.id, scope: first.scope });
       expect(bases).toEqual(["1", "1", "3"]);
     } finally { release(); adapter.stop(); execution.setVisible(false); }
+  });
+  it.each([["api",false], ["case",false], ["api",true], ["case",true]] as const)(
+    "A12 refuses an overlapping API and case write after starting %s, then retries on the acknowledged version (recovered %s)", async (first, recovered) => {
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const api = createMemoryApi();
+    const { execution } = createOnlineStore({ api });
+    let remote = { project, problems: [], assets: { ...EXECUTION_CONTEXT.scope, format: "contract-files-v1" as const,
+      contractProjectId: project.id, version: "1", manifestHash: "a".repeat(64), files: [] } };
+    const writes: string[] = [];
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    api.onlineExecution = async input => {
+      if (input.operation === "assets") return remote;
+      if (input.operation !== "saveAssetEdit") throw new Error("Unexpected operation");
+      if (input.verifyOnly) return { status: "saved", disposition: "recovered", view: remote };
+      writes.push(input.change.kind + "/" + input.baseVersion);
+      const merged = applyProjectSave(remote.project, input.change);
+      if (merged.status === "conflict") return { ...merged, view: remote };
+      remote = { ...remote, project: merged.project, assets: { ...remote.assets, version: String(writes.length + 1),
+        manifestHash: (writes.length === 1 ? "b" : "c").repeat(64) } };
+      const view = remote;
+      if (writes.length === 1 && recovered) return { status: "unknown" };
+      if (writes.length === 1) await delay;
+      return { status: "saved", disposition: "written", view };
+    };
+    execution.activate(EXECUTION_CONTEXT); execution.setVisible(true);
+    execution.acceptDirectoryView(EXECUTION_CONTEXT, remote);
+    const adapter = createOnlineProjectAdapter(execution, api, () => false, () => false);
+    const { i18n } = createI18nInstance();
+    i18n.global.locale.value = "zh-CN";
+    const banner = mount(OnlineProjectUpdates, { props: { execution }, global: { plugins: [i18n] } });
+    try {
+      const { editor } = adapter;
+      await editor.load(adapter.apiEntries()[0]!.locator);
+      const session = editor.sessions[editor.activeKey!]!;
+      const { id: caseId, scope } = session.api.cases[0]!;
+      const saveApi = () => editor.save();
+      const saveCase = () => editor.saveCaseDraft({ caseId, scope });
+      const retry = first === "api" ? saveCase : saveApi;
+      if (first === "api") session.api.documentation = "Saved docs";
+      else session.api.cases[0]!.name = "Saved case";
+      const delayed = first === "api" ? saveApi() : saveCase();
+      if (recovered) await expect(delayed).rejects.toThrow("online-save-feedback");
+      session.api.documentation = "Saved docs";
+      session.api.cases[0]!.name = "Saved case";
+      const blocked = await retry().catch(error => error);
+      const before = [...writes];
+      release();
+      if (recovered) await execution.verifyAssetSave();
+      else await delayed;
+      await flushPromises();
+      expect.soft(before).toEqual([first + "/1"]);
+      expect.soft(blocked).toMatchObject({ message: "online-save-feedback" });
+      expect.soft(banner.text()).toContain("请重新保存");
+      i18n.global.locale.value = "en";
+      await flushPromises();
+      expect.soft(banner.text()).toContain("save it again");
+      expect(session.api.documentation).toBe("Saved docs");
+      expect(session.api.cases[0]!.name).toBe("Saved case");
+      await retry();
+      expect(writes).toEqual([first + "/1", (first === "api" ? "case" : "api") + "/2"]);
+      expect(session.sourceProjectRevision).toBe("c".repeat(64));
+      expect(session.sourceApiRevision).toBe("c".repeat(64));
+      expect(JSON.parse(session.snapshot)).toEqual(remote.project.collections[0]!.apis[0]);
+      expect(banner.text()).not.toContain("save it again");
+    } finally { release(); banner.unmount(); adapter.stop(); execution.setVisible(false); }
   });
   it('defers a case scope migration while its original save requires verification', async () => {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;

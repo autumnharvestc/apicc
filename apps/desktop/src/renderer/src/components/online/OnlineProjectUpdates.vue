@@ -61,8 +61,9 @@ function describeValue(value: unknown) {
 /** 保存结论的语义色：成功 / 失败 / 需要注意 / 进行中。 */
 const feedbackTone = computed<"pass" | "fail" | "warn" | "info">(() => {
   const key = String(feedback.value?.disposition ?? feedback.value?.status ?? "");
-  if (["saved", "written", "converged", "recovered"].includes(key)) return "pass";
   if (key === "rejected") return "fail";
+  if (feedback.value?.retryKind) return "warn";
+  if (["saved", "written", "converged", "recovered"].includes(key)) return "pass";
   if (key === "conflict" || key === "unknown") return "warn";
   return "info";
 });
@@ -107,6 +108,7 @@ const changeTone = (kind: string) => kind === "added" ? "pass" : kind === "remov
         <span class="update-title">{{ t(`onlineProjectUpdate.save.${feedback.disposition ?? feedback.status}`, { name: feedback.target }) }}</span>
         <span v-if="conflict" class="update-detail">{{ t(`onlineProjectUpdate.conflict.${conflict.reason}`, { field: conflictField }) }}</span>
         <span v-else-if="feedback.reason" class="update-detail">{{ t(`onlineProjectUpdate.rejected.${feedback.reason}`) }}</span>
+        <span v-if="feedback.retryKind" class="update-detail">{{ t(`onlineProjectUpdate.retry.${feedback.retryKind}`) }}</span>
       </span>
       <a-button v-if="feedback.status === 'unknown'" size="small" class="update-action" data-testid="online-verify-save" @click="execution.verifyAssetSave()">{{ t("onlineProjectUpdate.verify") }}</a-button>
       <a-button v-else-if="feedback.status !== 'saving'" size="small" type="text" class="update-action" @click="execution.dismissSaveFeedback()">{{ t("onlineProjectUpdate.dismiss") }}</a-button>
