@@ -1,4 +1,5 @@
 import type { Assertion, DebugResult } from "@apicc/core";
+import { isCredentialFieldName } from "@apicc/core/import/schema-mapping";
 
 export function responseSelection(row: Assertion, locale: string) {
   const list = row.options?.allowedResponses;
@@ -70,7 +71,39 @@ function uploadFailure(message: string) {
   }
 }
 
+// A transport diagnostic can contain arbitrary user input. Only echo a short, non-sensitive field name.
+export function requestHeaderFailure(message: string, locale: string): string | undefined {
+  const cause = message.replace(/^请求失败（unknown）[:：]\s*/, "");
+  const zh = locale.startsWith("zh");
+  if (cause === "invalid header key") return zh ? "请求头名称无效，请检查空格或特殊字符。" : "Invalid request header name. Check for spaces or special characters.";
+  if (!cause.startsWith("invalid ") || !/ header(?:$|[:：\s])/.test(cause)) return;
+  const name = /^invalid ([A-Za-z0-9_-]{1,64}) header$/.exec(cause)?.[1];
+  const field = name && !isCredentialFieldName(name) ? " " + name : "";
+  return zh
+    ? `请求头${field} 无法发送，请检查值中是否有换行或不支持的字符。`
+    : `Cannot send request header${field}. Check the value for line breaks or unsupported characters.`;
+}
+
+type FailureDetails = { failureKind?: string | undefined; error?: string | undefined };
+export function debugHeaderFailure(
+  result: (FailureDetails & { outcomes?: readonly FailureDetails[] | undefined }) | undefined,
+  locale: string,
+): string | undefined {
+  if (!result) return;
+  if (result.failureKind === "transport") {
+    const main = requestHeaderFailure(result.error ?? "", locale);
+    if (main) return main;
+  }
+  for (const outcome of result.outcomes ?? []) {
+    if (outcome.failureKind !== "transport") continue;
+    const detail = requestHeaderFailure(outcome.error ?? "", locale);
+    if (detail) return detail;
+  }
+}
+
 export function debugFailureText(message: string, locale: string) {
+  const header = requestHeaderFailure(message, locale);
+  if (header) return header;
   if (locale !== "zh-CN") return message;
   switch (message) {
     case "The request address is invalid for this protocol.": return "请求地址与当前协议不匹配，请检查地址和协议。";

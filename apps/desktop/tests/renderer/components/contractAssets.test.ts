@@ -108,6 +108,18 @@ afterEach(() => {
 });
 
 describe("Contract asset editor", () => {
+  it("只读工作区在请求标题旁标明只读，仍能查看参数，不能改写定义", async () => {
+    const editor = useEditorStore(fixture.api, () => ({ root: fixture.root, readOnly: true }));
+    await editor.load(fixture.apiLocator);
+    const wrapper = await mountRequestEditor(editor);
+    expect(wrapper.get('[data-testid="request-readonly-badge"]').text()).toBe("只读");
+    expect(wrapper.get('[data-testid="save-btn"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="tab-query"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[data-testid="add-query"]').attributes("disabled")).toBeDefined();
+    expect(editor.dirty).toBe(false);
+  });
+
   it("clears only removed parameter schema drafts on single, batch, component and query replacement and allows a local save", async () => {
     const current = await contractAssetEditorFixture(undefined, join(tmpdir(), "apicc-parameter-draft-" + randomUUID()));
     const editor = await createEditor(current), design = useDesignStore(current.api, editor);
@@ -880,10 +892,16 @@ describe("Contract asset editor", () => {
     await wrapper.get('[data-testid="asset-component-select-response-' + response.id + '"]').trigger("click");
     const definitionField = wrapper.get('[data-testid="asset-component-definition"]');
     const componentDefinition = JSON.parse((definitionField.element as HTMLTextAreaElement).value) as { definition: { status: string } };
+    const store = wrapper.props("assets") as ReturnType<typeof useAssetsStore>;
+    const saveResponse = vi.spyOn(store, "saveComponent");
+    const deleteResponse = vi.spyOn(store, "deleteAsset");
     componentDefinition.definition.status = "201";
     await definitionField.setValue(JSON.stringify(componentDefinition, null, 2));
     await wrapper.get('[data-testid="asset-component-save"]').trigger("click");
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="asset-feedback"]').text()).toBe("资产已保存"));
+    await vi.waitFor(() => expect(saveResponse).toHaveBeenCalledOnce());
+    await saveResponse.mock.results[0]!.value;
+    await flushPromises();
+    expect(wrapper.get('[data-testid="asset-feedback"]').text()).toBe("资产已保存");
     const savedResponse = await fixture.api.componentGet({ ...fixture.projectLocator, componentKind: "response", componentId: response.id });
     expect(savedResponse.kind === "response" ? savedResponse.definition.status : "").toBe("201");
     await flushPromises();
@@ -891,8 +909,9 @@ describe("Contract asset editor", () => {
     expect(await fixture.api.assetReferences(fixture.projectLocator, response.id)).toEqual(expect.arrayContaining([expect.objectContaining({ ownerId: fixture.apiLocator.apiId })]));
     await wrapper.get('[data-testid="asset-component-delete"]').trigger("click");
     await new DOMWrapper(document.body).get('[data-testid="dialog-confirm"]').trigger("click");
+    await vi.waitFor(() => expect(deleteResponse).toHaveBeenCalledOnce());
+    await deleteResponse.mock.results[0]!.value;
     await flushPromises();
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="asset-error"]').exists()).toBe(true));
     expect(wrapper.get('[data-testid="asset-error"]').text()).toContain("资产仍被");
     expect(wrapper.get('[data-testid="asset-error"]').text()).toContain(fixture.apiLocator.apiId);
 
@@ -1083,13 +1102,15 @@ describe("Contract asset editor", () => {
     await wrapper.get('[data-testid="credential-value"]').setValue(secretValue);
     const failedCredentialPut = vi.spyOn(current.api, "credentialPut").mockResolvedValueOnce({
       ok: false,
-      error: { code: "CREDENTIAL_SAVE_FAILED", refId: created.definition.token.id, message: "Credential vault write failed" },
+      error: { code: "CREDENTIAL_SAVE_FAILED", refId: created.definition.token.id, message: "Credential vault write failed: " + secretValue },
     });
     await wrapper.get('[data-testid="credential-save"]').trigger("click");
     const failedPutTask = failedCredentialPut.mock.results[0]?.value as Promise<unknown> | undefined;
     if (!failedPutTask) throw new Error("Credential save did not invoke credentialPut for the failed-write case");
     await failedPutTask;
-    await vi.waitFor(() => expect(wrapper.get('[data-testid="credential-error"]').text()).toContain("Credential vault write failed"));
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="credential-error"]').text()).toContain("无法保存凭据"));
+    expect(wrapper.text()).not.toContain(secretValue);
+    expect(wrapper.text()).not.toContain("Credential vault write failed");
     expect(wrapper.find('[data-testid="credential-saved"]').exists()).toBe(false);
     expect((wrapper.get('[data-testid="credential-value"]').element as HTMLInputElement).value).toBe(secretValue);
     expect(await current.api.credentialStatus({ locator: current.projectLocator, ref: created.definition.token })).toEqual({ ok: true, status: "missing" });

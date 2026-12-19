@@ -25,9 +25,25 @@ const schemaReasons = new Map([
   ["The enum value is not a JSON array and was omitted.", "枚举取值需要 JSON 数组，已跳过。"],
 ]);
 
+const requestReasons = new Map([
+  ["FORM_ENCODING_UNSUPPORTED", "仅支持为多部分表单中的文件指定单一、完整的媒体类型，其他编码设置未导入。"],
+  ["REQUEST_FILE_NOT_BOUND", "导入的文件字段未绑定文件。请在发送前重新选择文件或绑定项目材料。"],
+  ["REQUEST_BODY_MEDIA_TYPE_UNSUPPORTED", "该媒体类型已按二进制正文导入，请在发送前选择文件或绑定项目材料。"],
+  ["REQUEST_BODY_SCHEMA_UNREPRESENTED", "此媒体类型的正文结构无法保留。"],
+  ["REQUEST_BODY_MEDIA_TYPE_UNREPRESENTED", "请求体只能保留一种媒体类型，未导入此项。"],
+  ["REQUEST_BODY_MEDIA_FIELD_UNSUPPORTED", "此请求体媒体字段不受支持，已跳过。"],
+  ["REQUEST_BODY_PARAMETER_DUPLICATE", "Swagger 2.0 只能保留一个正文参数，此参数已覆盖先前的正文参数。"],
+  ["REQUEST_BODY_FIELD_UNSUPPORTED", "此请求正文字段不受支持，已跳过。"],
+  ["REQUEST_BODY_REFERENCE_UNSUPPORTED", "未展开请求体引用，未导入此正文。"],
+  ["REQUEST_BODY_UNSUPPORTED", "请求体定义需要对象，已跳过此正文。"],
+  ["PARAMETER_FIELD_UNSUPPORTED", "此参数字段不受支持，已跳过。"],
+]);
+
 export function schemaDiagnosticText(issue: { code: string; message: string }, locale: string): string | undefined {
-  if (issue.code === "FORM_ENCODING_UNSUPPORTED") {
-    return locale.startsWith("zh") ? "仅支持为多部分表单中的文件指定单一、完整的媒体类型，其他编码设置未导入。" : issue.message;
+  const reason = requestReasons.get(issue.code);
+  if (reason) return locale.startsWith("zh") ? reason : issue.message;
+  if (issue.code === "OPENAPI_EXTERNAL_REFERENCE_UNSUPPORTED" && issue.message === "Request body references are not expanded or fetched.") {
+    return locale.startsWith("zh") ? "未读取或展开外部请求体引用，未导入此正文。" : issue.message;
   }
   if (!issue.code.startsWith("SCHEMA_") || !schemaReasons.has(issue.message)) return undefined;
   return locale.startsWith("zh") ? schemaReasons.get(issue.message) : issue.message;

@@ -5,6 +5,7 @@ import { EyeInvisibleOutlined, EyeOutlined } from "@ant-design/icons-vue";
 import type { ApiRequest, SecretRef } from "@apicc/core";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { ProjectLocator } from "../../../shared/locations.js";
+import { projectAssetError } from "../i18n/projectAssetErrors.js";
 
 const props = withDefaults(defineProps<{
   api: ApiccApi;
@@ -19,7 +20,7 @@ const props = withDefaults(defineProps<{
   statusRevision?: number;
 }>(), { manageOpen: true });
 const emit = defineEmits<{ changed: [] }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const value = ref("");
 const status = ref("");
 const error = ref("");
@@ -77,9 +78,9 @@ async function refreshStatus(context: CapturedContext) {
     const result = await context.api.credentialStatus({ locator: context.locator, ref: context.ref });
     if (!isCurrent(context) || operation !== statusEpoch) return;
     if (result.ok) status.value = result.status;
-    else error.value = result.error.message;
+    else error.value = projectAssetError(result.error, "credentialStatus", locale.value, t);
   } catch (cause) {
-    if (isCurrent(context) && operation === statusEpoch) error.value = cause instanceof Error ? cause.message : String(cause);
+    if (isCurrent(context) && operation === statusEpoch) error.value = projectAssetError(cause, "credentialStatus", locale.value, t);
   }
 }
 
@@ -111,7 +112,7 @@ async function saveCredential() {
     const result = await context.api.credentialPut({ locator: context.locator, ref: context.ref, value: submittedValue });
     if (!isCurrent(context)) return;
     if (!result.ok) {
-      error.value = result.error.message;
+      error.value = projectAssetError(result.error, "credentialSave", locale.value, t);
       return;
     }
     mutationFeedback.value = "saved";
@@ -120,7 +121,7 @@ async function saveCredential() {
     emit("changed");
     await refreshStatus(context);
   } catch (cause) {
-    if (isCurrent(context)) error.value = cause instanceof Error ? cause.message : String(cause);
+    if (isCurrent(context)) error.value = projectAssetError(cause, "credentialSave", locale.value, t);
   } finally {
     if (isCurrent(context)) saving.value = false;
   }
@@ -136,14 +137,14 @@ async function removeCredential() {
   try {
     const result = await context.api.credentialRemove({ locator: context.locator, ref: context.ref });
     if (!isCurrent(context)) return;
-    if (!result.ok) error.value = result.error.message;
+    if (!result.ok) error.value = projectAssetError(result.error, "credentialRemove", locale.value, t);
     else {
       mutationFeedback.value = "removed";
       emit("changed");
       await refreshStatus(context);
     }
   } catch (cause) {
-    if (isCurrent(context)) error.value = cause instanceof Error ? cause.message : String(cause);
+    if (isCurrent(context)) error.value = projectAssetError(cause, "credentialRemove", locale.value, t);
   } finally {
     if (isCurrent(context)) saving.value = false;
   }

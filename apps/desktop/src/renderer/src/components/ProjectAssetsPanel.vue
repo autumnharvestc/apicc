@@ -22,7 +22,7 @@ import CredentialEditor from "./CredentialEditor.vue";
 import ComponentDefinitionEditor from "./ComponentDefinitionEditor.vue";
 import type { ProjectAssetTarget } from "../projectAssetTarget.js";
 import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
-import { diskErrorMessage } from "../diskRefreshPresentation.js";
+import { projectAssetError } from "../i18n/projectAssetErrors.js";
 import { assetDraftText, createProjectAssetDrafts, discardProjectAssetDrafts, hasProjectAssetDrafts, hasAssetControlDrafts, setAssetControlDraft, clearAssetControlDrafts, moveAssetControlDrafts, type ProjectAssetDrafts } from "../stores/assetDrafts.js";
 
 const props = defineProps<{
@@ -261,13 +261,13 @@ async function toggleRelations(mode: "incoming" | "outgoing") {
     const rows = draftGraph().referencesTo(item.id);
     usages.value = [...saved, ...rows.filter(row => !saved.some(ref => ref.ownerId === row.ownerId && ref.path === row.path))];
   } catch (cause) {
-    if (token === lookup && mounted) { hideRelations(); showError(cause); }
+    if (token === lookup && mounted) { hideRelations(); showError(cause, "usages"); }
   } finally { if (token === lookup) loadingUsages.value = false; }
 }
 
-function showError(cause: unknown) {
+function showError(cause: unknown, action: "save" | "remove" | "usages" | "refresh" = "save") {
   diskFailure.value = cause instanceof LocalWorkspaceError;
-  error.value = diskErrorMessage(cause, t);
+  error.value = projectAssetError(cause, action, locale.value, t);
 }
 
 async function refreshAfterFailure() {
@@ -277,7 +277,7 @@ async function refreshAfterFailure() {
     await props.refreshFromDisk();
     error.value = "";
     diskFailure.value = false;
-  } catch (cause) { showError(cause); }
+  } catch (cause) { showError(cause, "refresh"); }
   finally { refreshingDisk.value = false; }
 }
 
@@ -506,7 +506,7 @@ async function confirmAction() {
     const showResult = current();
     forget(owner, item, next);
     if (showResult) feedback.value = t("contract.assetDeleted");
-  } catch (cause) { if (current()) showError(cause); }
+  } catch (cause) { if (current()) showError(cause, "remove"); }
   finally { owner.pending.delete(key); }
 }
 

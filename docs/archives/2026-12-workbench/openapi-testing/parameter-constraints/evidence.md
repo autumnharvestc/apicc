@@ -6,43 +6,43 @@
 
 - 从[本地请求编辑器](../../../../../apps/desktop/src/renderer/src/components/RequestEditor.vue)、[在线编辑器](../../../../../apps/desktop/src/renderer/src/components/OnlineApiEditor.vue)、[契约设计](../../../../../apps/desktop/src/renderer/src/components/ContractDesigner.vue)和[结构编辑器](../../../../../apps/desktop/src/renderer/src/components/SchemaEditor.vue)确认现有入口及按类型显示规则的条件。
 - 用 CI159 随包的 OpenAPI 导入器和[用例生成器](../../../../../packages/core/src/testing/contractPlan.ts)检查整数闭区间。路径 orderId 的合法边界为 1、999，越界候选为 0、1000。查询 pageSize 的合法边界为 1、100，越界候选为 0、101。两者均提示文本传输限制。
-- 上述核对只说明原有能力。未操作新界面、实发请求或取得完整四证。本轮没有实施版本，未作功能验收。后续按编号、模式及实际提交更新，分别记录定向验证、实机、完整门禁和远端 CI。
+- 上述两点为原版核对。下表另记 B5 实机结果。见[构建、分组和订单执行标识](b5-verification.md)，包含保存内容、运行位置、收件及历史。
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| ROW-1 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| ROW-1 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| ROW-2 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| ROW-2 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| ROW-3 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| ROW-3 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-1 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-1 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-2 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-2 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-3 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-3 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-4 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-4 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-5 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-5 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-6 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| EDIT-6 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| WARN-1 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| WARN-1 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| WARN-2 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| WARN-2 | 本机 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| WARN-2 | 代理 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| WARN-3 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| WARN-3 | 本机 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| WARN-3 | 代理 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| PICK-1 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| PICK-1 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| PICK-2 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| PICK-2 | 在线 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| PICK-3 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| PICK-3 | 本机 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| PICK-3 | 代理 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| PICK-4 | 本地 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| PICK-4 | 本机 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
-| PICK-4 | 代理 | 部分 | ef2abf56 → B5 双端参数行、规则与临时值 | ConstraintField、requestContractRules、DesignPanel | — | 待分模式复核编辑及真实负向发送 |
+| ROW-1 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=路径 orderId 与查询 pageSize 各显示名称、类型、值、范围和说明。价格显示 > -1.5、< 0、倍数 0.25，数组显示 1～3 项及去重；收件=0 次；定义=查询编辑后保存重开，数字两端均为开边界，数组和字符串各自保留原规则；历史=0 条 | — |
+| ROW-1 | 在线 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=路径 orderId 与查询 pageSize 各显示名称、类型、值、范围和说明。价格显示 > -1.5、< 0、倍数 0.25，数组显示 1～3 项及去重；收件=0 次；定义=查询编辑后保存重开，数字两端均为开边界，数组和字符串各自保留原规则；历史=0 条 | — |
+| ROW-2 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=点击摘要或添加入口，引用页显示 QA-PageField、page、1～9，范围锁定；收件=0 次；定义=引用绑定及模型身份不变，查看和取消均未写入；历史=0 条 | — |
+| ROW-2 | 在线 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=点击摘要或添加入口，引用页显示 QA-PageField、page、1～9，范围锁定。查看者能检查 1～100 和默认 20，保存入口不可用；收件=0 次；定义=引用绑定及模型身份不变，查看和取消均未写入；历史=0 条 | — |
+| ROW-3 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=调试输入 6，设计页同名字段显示 6、范围 1～5。修改上限后取消。英文 920×700 分行，键盘可选型；收件=0 次；定义=切回调试仍为 6，丢弃并重开回到零查询行；历史=0 条 | — |
+| ROW-3 | 在线 | 已验 | ef2abf56 → B8 index-CO7N2Nur.js | OnlineApiEditor 等四文件 72 项通过 | 选择=调试输入未应用上限 50，设计页保留，取消恢复 1～100。设计改成 1～10，英文 920×700 可见中英文长名称、默认状态及越界提示，填入 10 后切回调试保留；收件=0 次；定义=文档同步显示值 10、上限 10，响应页无参数行。线上 77 份文件仍为版本 1；历史=0 条 | — |
+| EDIT-1 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=整数下限 1、上限 0 就地报错，取消保留原值 001。数值开区间 -1.5 到 0、步长 0.25，以及单下界 -5；收件=0 次；定义=开区间保存为 exclusiveMinimum -1.5、exclusiveMaximum 0、multipleOf 0.25；历史=0 条 | — |
+| EDIT-1 | 在线 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=整数下限 1、上限 0 就地报错，取消保留原值 001。数值开区间 -1.5 到 0、步长 0.25，以及单下界 -5；收件=0 次；定义=开区间保存为 exclusiveMinimum -1.5、exclusiveMaximum 0、multipleOf 0.25；历史=0 条 | — |
+| EDIT-2 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=限定 2～4 字符、中文正则。非法表达式禁止应用，输入“订”提示，改回“订单”清除；收件=0 次；定义=保存重开保留 2、4 及原正则，见对照表；历史=0 条 | — |
+| EDIT-2 | 在线 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=限定 2～4 字符、中文正则。非法表达式禁止应用，输入“订”提示，改回“订单”清除；收件=0 次；定义=保存重开保留 2、4 及原正则，见对照表；历史=0 条 | — |
+| EDIT-3 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=移除临时枚举值，逐项输入“订单”“收货”。分别录入数值 -4 和布尔 true；收件=0 次；定义=字符串枚举 2 项，默认“订单”、示例“收货”，数值与布尔均保留类型；历史=0 条 | — |
+| EDIT-3 | 在线 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=移除临时枚举值，逐项输入“订单”“收货”。分别录入数值 -4 和布尔 true；收件=0 次；定义=字符串枚举 2 项，默认“订单”、示例“收货”，数值与布尔均保留类型；历史=0 条 | — |
+| EDIT-4 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=数组限定 1～3 项及去重，进入结构指定元素最短 2。改字符串须另确认，取消后仍为数组；收件=0 次；定义=重读 minItems 1、maxItems 3、uniqueItems 为真、items.minLength 2，另查模型引用不变；历史=0 条 | — |
+| EDIT-4 | 在线 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=数组限定 1～3 项及去重，进入结构指定元素最短 2。改字符串须另确认，取消后仍为数组；收件=0 次；定义=重读 minItems 1、maxItems 3、uniqueItems 为真、items.minLength 2，另查模型引用不变；历史=0 条 | — |
+| EDIT-5 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=取消及放弃不写。保存重开可见，非法枚举切页保留。外部改磁盘后保存提示保留草稿，继续改查询 6→3、正文上限 5→7；收件=0 次；定义=正常保存仅写当前定义。冲突后 66 份文件与外部修改后逐一相同；历史=0 条 | — |
+| EDIT-5 | 在线 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=取消及放弃不写。保存重开可见，非法枚举切页保留。同改请求体时显示冲突及比较入口，继续改查询 6→3、正文上限 5→7；收件=0 次；定义=冲突后 77 份线上文件与远端版本 2 一致，远端上限 19 未被覆盖。本端仍能修改；历史=0 条 | — |
+| EDIT-6 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=Core 导入 OpenAPI 3.1 整数 -2～10，界面改为下界 -5、倍数 2、枚举 -4，生成预览后取消；收件=0 次；定义=下界 -5、无上界、倍数 2、枚举 -4。生成预览为低于下界 -6、倍数反例 -3、枚举外 987，取消后未写用例；历史=0 条 | — |
+| EDIT-6 | 在线 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=Core 导入 OpenAPI 3.1 整数 -2～10，界面改为下界 -5、倍数 2、枚举 -4，生成预览后取消；收件=0 次；定义=下界 -5、无上界、倍数 2、枚举 -4。生成预览为低于下界 -6、倍数反例 -3、枚举外 987，取消后未写用例；历史=0 条 | — |
+| WARN-1 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=填 7 提示允许 1～5，改成 1 清除，选 6 再现。停用、换接口或切到对照项目均无此提示，返回原项目恢复 6 及提示；收件=0 次；定义=切换后保存文件内容与版本均未变，放弃请求重开没有新增查询行；历史=0 条 | — |
+| WARN-1 | 在线 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=填 7 提示允许 1～5，改成 1 清除，选 6 再现。停用、换接口或切到对照项目均无此提示，返回原项目恢复 6 及提示；收件=0 次；定义=切换后保存文件内容与版本均未变，放弃请求重开没有新增查询行；历史=0 条 | — |
+| WARN-2 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=路径和查询分别选取越界值 1000、101，显示允许范围后主动发送；收件=GET /orders/1000?pageSize=20 及 /orders/100?pageSize=101 各一次；定义=默认 100、20 与用例 1、1 均未变，本地 66 份 YAML 一致；历史=各一条成功，执行 d066ce45、78442cec | — |
+| WARN-2 | 本机 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=路径和查询分别选取越界值 1000、101，显示允许范围后主动发送；收件=GET /orders/1000?pageSize=20 及 /orders/100?pageSize=101 各一次；定义=默认 100、20 与用例 1、1 均未变，线上 77 份文件仍为版本 1；历史=各一条成功，执行 d0302bcc、e810ae2d | — |
+| WARN-2 | 代理 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=路径和查询分别选取越界值 1000、101，显示允许范围后主动发送；收件=GET /orders/1000?pageSize=20 及 /orders/100?pageSize=101 各一次；定义=默认 100、20 与用例 1、1 均未变，线上 77 份文件仍为版本 1；历史=各一条成功，执行 18c66426、fcf73044 | — |
+| WARN-3 | 本地 | 已验 | ef2abf56 → a521489b，B7 复验 | contractDiagnostics 等四文件 72 项通过 | 选择=变量提示须解析后判断，合成敏感值未出现在界面或输入控件。查询变量取 10，缺失路径变量提示检查变量名和当前环境；收件=pageSize=10 一次，缺失变量 0 次；定义=默认 100、20 与用例 1、1 均未变，本地 66 份 YAML 一致；历史=成功 d29c1c3f，配置失败 1e6eb3b3 | — |
+| WARN-3 | 本机 | 已验 | ef2abf56 → a521489b，B7 复验 | contractDiagnostics 等四文件 72 项通过 | 选择=变量提示须解析后判断，合成敏感值未出现在界面或输入控件。查询变量取 10，缺失路径变量提示检查变量名和当前环境；收件=pageSize=10 一次，缺失变量 0 次；定义=默认 100、20 与用例 1、1 均未变，线上 77 份文件仍为版本 1；历史=成功 c1fa21fd，配置失败 eef860aa | — |
+| WARN-3 | 代理 | 已验 | ef2abf56 → a521489b，B7 复验 | contractDiagnostics 等四文件 72 项通过 | 选择=变量提示须解析后判断，合成敏感值未出现在界面或输入控件。查询变量取 10，缺失路径变量提示检查变量名和当前环境；收件=pageSize=10 一次，缺失变量 0 次；定义=默认 100、20 与用例 1、1 均未变，线上 77 份文件仍为版本 1；历史=成功 403d7c7e，配置失败 00b53fd9 | — |
+| PICK-1 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=整数 1～5 依次填默认 3、最小 1、最大 5。开区间合法值 -1.25 与 -0.25；收件=0 次；定义=无默认值的价格行不提供默认项，未写入已存定义；历史=0 条 | — |
+| PICK-1 | 在线 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=整数 1～5 依次填默认 3、最小 1、最大 5。开区间合法值 -1.25 与 -0.25；收件=0 次；定义=无默认值的价格行不提供默认项，未写入已存定义；历史=0 条 | — |
+| PICK-2 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=闭区间 1～5 显示 0 和 6，开区间 -1.5 到 0 的越界候选为 -1.5 和 0，单下界无上界候选；收件=0 次；定义=选值或取消后再次读取定义，原范围不变；历史=0 条 | — |
+| PICK-2 | 在线 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=闭区间 1～5 显示 0 和 6，开区间 -1.5 到 0 的越界候选为 -1.5 和 0，单下界无上界候选；收件=0 次；定义=选值或取消后再次读取定义，原范围不变；历史=0 条 | — |
+| PICK-3 | 本地 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=枚举 allowed 外填入 other 并提示，再选空串和关闭。路径没有空串候选；收件=pageSize=20&keyword= 及仅 pageSize=20 各一次；定义=默认 100、20 与用例 1、1 均未变，本地 66 份 YAML 一致；历史=成功两条，执行 d08e0ae3、668af085 | — |
+| PICK-3 | 本机 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=枚举 allowed 外填入 other 并提示，再选空串和关闭。路径没有空串候选；收件=pageSize=20&keyword= 及仅 pageSize=20 各一次；定义=默认 100、20 与用例 1、1 均未变，线上 77 份文件仍为版本 1；历史=成功两条，执行 7f8e0361、2c539a6f | — |
+| PICK-3 | 代理 | 已验 | ef2abf56 → B5 客户端 a8f9be42 | ConstraintField 等四文件 41 项通过 | 选择=枚举 allowed 外填入 other 并提示，再选空串和关闭。路径没有空串候选；收件=pageSize=20&keyword= 及仅 pageSize=20 各一次；定义=默认 100、20 与用例 1、1 均未变，线上 77 份文件仍为版本 1；历史=成功两条，执行 823d1702、9ca09ce4 | — |
+| PICK-4 | 本地 | 已验 | ef2abf56 → B5，B7 补验 | ConstraintField 等四文件 41 项通过 | 选择=选值或取消无副作用。按顺序发送默认、查询越界草稿，保留未保存的草稿并从测试页直接运行 QA-order-override；收件=选值及取消 0 次，100/20、100/101、1/1 各一次；定义=默认 100、20 与用例 1、1 均未变，本地 66 份 YAML 一致；历史=选值 0 条，调试 4c7ae400、ad29712e 与用例运行 894a0ad1 均通过 | — |
+| PICK-4 | 本机 | 已验 | ef2abf56 → B5，B7 补验 | ConstraintField 等四文件 41 项通过 | 选择=选值或取消无副作用。按顺序发送默认、查询越界草稿，保留未保存的草稿并从测试页直接运行 QA-order-override；收件=选值及取消 0 次，100/20、100/101、1/1 各一次；定义=默认 100、20 与用例 1、1 均未变，线上 77 份文件仍为版本 1；历史=选值 0 条，调试 fde58541、4ac07da6 与用例提交 fe82c983 均通过 | — |
+| PICK-4 | 代理 | 已验 | ef2abf56 → B5，B7 补验 | ConstraintField 等四文件 41 项通过 | 选择=选值或取消无副作用。按顺序发送默认、查询越界草稿，保留未保存的草稿并从测试页直接运行 QA-order-override；收件=选值及取消 0 次，100/20、100/101、1/1 各一次；定义=默认 100、20 与用例 1、1 均未变，线上 77 份文件仍为版本 1；历史=选值 0 条，调试 6e2e5134、c3c105e3 与用例任务 1/7/8 均通过 | — |

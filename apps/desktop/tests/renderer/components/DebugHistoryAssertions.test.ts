@@ -10,6 +10,8 @@ import { useDebugStore } from "../../../src/renderer/src/stores/debug.js";
 import { useDebugHistoryStore } from "../../../src/renderer/src/stores/debugHistory.js";
 import { debugVerdict } from "../../../src/renderer/src/execution/debugVerdict.js";
 import DebugHistory from "../../../src/renderer/src/components/DebugHistory.vue";
+import ResponseViewer from "../../../src/renderer/src/components/ResponseViewer.vue";
+import { debugFailureText } from "../../../src/renderer/src/contractAssertionText.js";
 import OnlineExecutionPanel from "../../../src/renderer/src/components/online/OnlineExecutionPanel.vue";
 import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onlineExecution.js";
 
@@ -45,6 +47,58 @@ async function showHistory() {
   await flushPromises();
   return { history, setLocale, detail: () => document.querySelector('[data-testid="debug-history-detail"]')!.textContent! };
 }
+
+it("本地、在线响应和历史使用同一条可读的请求头失败提示，保留原始记录", async () => {
+  const { history, detail, setLocale } = await showHistory();
+  const record = recordWithAssertions();
+  const { result } = record;
+  const raw = "请求失败（unknown）: invalid X-QA-Header header";
+  const outcome = result.outcomes[0]!;
+  Object.assign(outcome, { passed: false, failureKind: "transport", error: raw, assertions: [] });
+  delete outcome.evidence;
+  result.failureKind = "transport";
+  result.exchanges = [];
+  result.exchangeTotal = 0;
+  Object.assign(history, { selected: { record, diagnostics: [] } });
+  const execution = createOnlineExecutionStore({ onlineExecution: async () => [] });
+  const runId = crypto.randomUUID();
+  execution.resultSelection = { kind: "local", runId };
+  execution.report = { executionId: runId, verdict: "failed", executionFact: "started", output: { kind: "debug", result } };
+  const { i18n } = createI18nInstance();
+  i18n.global.locale.value = "zh-CN";
+  const viewer = mount(ResponseViewer, { props: { result }, global: { plugins: [i18n] } });
+  const panel = mount(OnlineExecutionPanel, { props: { execution, reportOnly: true }, global: { plugins: [i18n] } });
+  expect(panel.get(".record-failure").text()).toContain("请求头 X-QA-Header");
+  await panel.get('[data-testid="record-open-report"]').trigger("click");
+  await flushPromises();
+  const surfaces = () => [viewer.get('[data-testid="response-terminal-error"]').text(), detail(), panel.get('[data-testid="online-execution-report"]').text()];
+  for (const text of surfaces()) {
+    expect(text).toContain("请求头 X-QA-Header");
+    expect(text).toContain("不支持的字符");
+    expect(text).not.toMatch(/unknown|invalid X-QA-Header/);
+  }
+  setLocale("en");
+  i18n.global.locale.value = "en";
+  await flushPromises();
+  for (const text of surfaces()) expect(text).toContain("request header X-QA-Header");
+  expect(outcome.error).toBe(raw);
+  Object.assign(history, { selected: { record: { ...record, result: { ...result, error: "Request failed" } }, diagnostics: [] } });
+  await flushPromises();
+  expect(detail()).toContain("request header X-QA-Header");
+  await viewer.setProps({ result: { ...result, error: "Request failed" } });
+  expect(viewer.get('[data-testid="response-terminal-error"]').text()).toContain("request header X-QA-Header");
+});
+
+it.each(["zh-CN", "en"])("请求头诊断不回显凭据名称、值、异常或超长输入（%s）", locale => {
+  for (const detail of ["Authorization", "X-Api-Key", "X-QA: sample-private", "X\r\nprivate", "private".repeat(64)]) {
+    const label = debugFailureText("请求失败（unknown）：invalid " + detail + " header", locale);
+    expect(label).toContain(locale === "en" ? "request header" : "请求头");
+    expect(label).not.toMatch(/unknown|private|Authorization|X-Api-Key|[\r\n]/);
+  }
+  expect(debugFailureText("invalid header key", locale)).not.toBe("invalid header key");
+  expect(debugFailureText("invalid X-QA header: private", locale)).not.toContain("private");
+  expect(debugFailureText("user invalid X-QA header", locale)).toBe("user invalid X-QA header");
+});
 
 it("shows the saved assertion verdicts even if exchange details are unavailable", async () => {
   const { detail, setLocale } = await showHistory();

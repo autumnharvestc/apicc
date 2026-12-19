@@ -4,7 +4,7 @@ import { recordTime, useRecordMessages } from "../execution/recordMessages.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Table as ATable, Tag as ATag } from "ant-design-vue";
-import { recordedAssertions, debugFailureText } from "../contractAssertionText.js";
+import { recordedAssertions, debugFailureText, debugHeaderFailure } from "../contractAssertionText.js";
 import type { DebugResult } from "@apicc/core";
 import type { ApiccApi, DebugOutput } from "../../../shared/types.js";
 import type { RequestTabDebugState } from "../stores/debug.js";
@@ -185,7 +185,8 @@ const terminalError = computed(() => {
   const kind = failureKind.value;
   const failed = failedOutcome.value && recordedAssertions(failedOutcome.value, locale.value).find(row => !row.pass);
   const assertion = kind === "assertion" ? failed?.message : "";
-  const primary = debugResult.value?.error || failedOutcome.value?.error;
+  const header = kind === "transport" ? debugHeaderFailure(debugResult.value ?? undefined, locale.value) : undefined;
+  const primary = header || debugResult.value?.error || failedOutcome.value?.error;
   if (props.contractFailuresShown && failed && /^(SCHEMA|RESPONSE)_/.test(failed.code)
     && (!primary || primary === "声明式断言配置无效") && (kind === "config" || kind === "assertion")) return "";
   if (failed?.unknown && (!primary || primary === "声明式断言配置无效") && (kind === "config" || kind === "assertion")) {

@@ -367,7 +367,7 @@ function switchProtocol(protocol: string) {
         <p v-if="draft.error" role="alert">{{ t(`onlineDirectory.errors.${draft.error}`) }}</p>
         <p v-else-if="draft.needsTarget || (!!draft.target && !activeTarget)" role="status">{{ t('projectDirectory.targetMissing') }}</p>
       </div>
-      <a-tabs v-show="!designing && !contractVisible" v-model:active-key="activeTab">
+      <a-tabs v-show="!contractVisible" v-model:active-key="activeTab">
         <a-tab-pane v-for="location in parameterLocations" :key="location">
           <template #tab><span :data-testid="`online-tab-${location}`"><span :data-testid="location === 'query' ? 'online-tab-params' : location === 'header' ? 'online-tab-headers' : undefined">{{ t(`contract.location.${location}`) }}</span></span></template>
           <div class="panel parameter-panel" :data-testid="`online-parameters-${location}`">

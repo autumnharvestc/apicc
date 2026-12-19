@@ -15,7 +15,7 @@ import EffectiveSettings from "./EffectiveSettings.vue";
 import { authSelection, commonOverrides, settingsKey } from "../stores/containerSettings.js";
 import { useI18n } from "vue-i18n";
 import { DownOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
-import { Alert as AAlert, Button as AButton, Checkbox as ACheckbox, Input as AInput, Modal as AModal, RadioButton as ARadioButton, RadioGroup as ARadioGroup, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Textarea as ATextarea, Tooltip as ATooltip } from "ant-design-vue";
+import { Alert as AAlert, Button as AButton, Checkbox as ACheckbox, Input as AInput, Modal as AModal, RadioButton as ARadioButton, RadioGroup as ARadioGroup, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Tag as ATag, Textarea as ATextarea, Tooltip as ATooltip } from "ant-design-vue";
 import { InfoCircleOutlined } from "@ant-design/icons-vue";
 import type { ApiRequest, ComponentAsset, DebugFieldState, ModelAsset, ParameterBinding } from "@apicc/core";
 import { CollectionLocatorSchema, FolderLocatorSchema } from "../../../shared/locations.js";
@@ -756,6 +756,7 @@ async function saveRequest(requestOnly: boolean) {
           <div v-if="requestPath" class="request-path" :title="requestPath" tabindex="0">{{ requestPath }}</div>
           <h2 :title="editorTitle">{{ editorTitle }}</h2>
         </div>
+        <a-tag v-if="editor.readOnly" data-testid="request-readonly-badge">{{ t("workspace.readonlyBadge") }}</a-tag>
         <span v-if="hasUnsaved" class="dirty-pill" data-testid="request-dirty">{{ t("editor.unsaved") }}</span>
         <button v-if="metadata" type="button" class="editor-detail-button" data-testid="asset-metadata-toggle"
           :aria-expanded="metadataOpen" @click="metadataOpen = !metadataOpen">{{ t("requestWorkbench.details") }}</button>

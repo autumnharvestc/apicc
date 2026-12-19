@@ -9,6 +9,7 @@ import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { guardLocalDiskWrites } from "../../../src/renderer/src/diskRefreshPresentation.js";
 import { useAssetsStore } from "../../../src/renderer/src/stores/assets.js";
 import ProjectAssetsPanel from "../../../src/renderer/src/components/ProjectAssetsPanel.vue";
+import CredentialEditor from "../../../src/renderer/src/components/CredentialEditor.vue";
 import { IDS } from "../../main/helpers/contract-assets.js";
 
 const project = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
@@ -16,6 +17,78 @@ let wrapper: VueWrapper | undefined;
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); });
 
 describe("project asset disk recovery", () => {
+  it.each([
+    ["zh-CN", "OnlineApiError: 权限不足 / Permission denied（forbidden）", "权限不允许此操作"],
+    ["zh-CN", "Error: version_conflict", "项目版本已变化"],
+    ["en", "Error: version_conflict", "The project version changed"],
+    ["en", "Error: online-session-changed", "online session changed"],
+    ["zh-CN", "Error: model-not-found", "资产已不存在"],
+    ["zh-CN", "Error: private-detail slot=forbidden-argument", "无法保存资产"],
+  ] as const)("presents %s asset failures without exposing IPC or server details: %s", async (locale, failure, hint) => {
+    const modelCreate = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'online:execution': " + failure));
+    const assets = useAssetsStore({ modelList: async () => [], componentList: async () => [], modelCreate } as unknown as ApiccApi, () => ({ root: "fixture", readOnly: false }));
+    await assets.load(project);
+    const { i18n } = createI18nInstance(); i18n.global.locale.value = locale;
+    wrapper = mount(ProjectAssetsPanel, { props: { direct: true, assets }, global: { plugins: [i18n] } });
+    await wrapper.get('[data-testid="asset-model-add"]').trigger("click");
+    await wrapper.get('[data-testid="asset-model-name"]').setValue("Pending");
+    await wrapper.get('[data-testid="asset-model-save"]').trigger("click");
+    await flushPromises();
+    expect(modelCreate).toHaveBeenCalledOnce();
+    const message = wrapper.get('[data-testid="asset-error"]').text();
+    expect(message).toContain(hint);
+    expect(message).not.toMatch(/invoking|online:|OnlineApiError|forbidden|version_conflict|private-detail/);
+    expect((wrapper.get('[data-testid="asset-model-name"]').element as HTMLInputElement).value).toBe("Pending");
+    expect(wrapper.find('[data-testid="asset-refresh-disk"]').exists()).toBe(false);
+  });
+
+  it.each([
+    ["zh-CN", "credential_version_conflict", "凭据版本已变化"],
+    ["en", "credential_version_conflict", "The credential version changed"],
+    ["zh-CN", "credential_missing", "未找到凭据"],
+    ["en", "credential_missing", "Credential not found"],
+    ["zh-CN", "credential_unavailable", "凭据存储不可用"],
+    ["en", "credential_unavailable", "The credential store is unavailable"],
+  ] as const)("localizes %s credential IPC failures for %s", async (locale, code, hint) => {
+    const { i18n } = createI18nInstance(); i18n.global.locale.value = locale;
+    const detail = code === "credential_version_conflict" ? "固定凭据版本已变化 / Captured credential version changed" : "private-detail";
+    const failure = new Error("Error invoking remote method 'online:execution': OnlineApiError: " + detail + "（" + code + "）");
+    const api = {
+      credentialStatus: vi.fn().mockRejectedValue(failure),
+      credentialRemove: vi.fn().mockResolvedValue({ ok: false, error: { code: code.toUpperCase(), refId: "private-ref", message: "private-detail" } }),
+    };
+    wrapper = mount(CredentialEditor, { props: { api: api as unknown as ApiccApi, locator: project,
+      auth: { kind: "bearer", token: { id: "private-ref", policy: "local" } } }, global: { plugins: [i18n] } });
+    await flushPromises();
+    const message = () => wrapper!.get('[data-testid="credential-error"]').text();
+    const fromIpc = message();
+    expect(fromIpc).toContain(hint);
+    expect(fromIpc).not.toMatch(/invoking|private-|credential_|OnlineApiError/);
+    await wrapper.get('[data-testid="credential-remove"]').trigger("click");
+    await flushPromises();
+    expect(api.credentialRemove).toHaveBeenCalledOnce();
+    expect(message()).toBe(fromIpc);
+  });
+
+  it("identifies credential status and removal failures without showing internal details or references", async () => {
+    const { i18n } = createI18nInstance(); i18n.global.locale.value = "zh-CN";
+    const api = {
+      credentialStatus: vi.fn().mockRejectedValue(new Error("Error invoking remote method 'online:execution': Error: private-detail")),
+      credentialRemove: vi.fn().mockResolvedValue({ ok: false, error: { code: "CREDENTIAL_VERSION_CONFLICT", refId: "private-ref", message: "private-detail" } }),
+    };
+    wrapper = mount(CredentialEditor, { props: { api: api as unknown as ApiccApi, locator: project,
+      auth: { kind: "bearer", token: { id: "private-ref", policy: "local" } } }, global: { plugins: [i18n] } });
+    await flushPromises();
+    const message = () => wrapper!.get('[data-testid="credential-error"]').text();
+    expect(message()).toContain("无法读取凭据状态");
+    expect(message()).not.toMatch(/invoking|private-/);
+    await wrapper.get('[data-testid="credential-remove"]').trigger("click");
+    await flushPromises();
+    expect(api.credentialRemove).toHaveBeenCalledOnce();
+    expect(message()).toContain("凭据版本已变化");
+    expect(message()).not.toMatch(/private-/);
+  });
+
   it("protects invalid model annotations in the local panel without an external draft owner", async () => {
     const model = { formatVersion: 1 as const, id: IDS.model, name: "本地模型", description: "", schema: { kind: "scalar" as const, type: "string" as const } };
     const save = vi.fn(async (_where, value) => value);

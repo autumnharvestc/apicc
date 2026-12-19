@@ -12,6 +12,7 @@ import type { useDebugHistoryStore } from "../stores/debugHistory.js";
 import type { useEditorStore } from "../stores/editor.js";
 import ExecutionConsole from "./ExecutionConsole.vue";
 import HistoryAssertions from "./HistoryAssertions.vue";
+import { debugHeaderFailure } from "../contractAssertionText.js";
 
 const props = defineProps<{
   open: boolean;
@@ -98,6 +99,7 @@ const currentProject = computed(() => props.projectLocator ?? (activeSession.val
 const currentProjectId = computed(() => currentProject.value?.projectId ?? "");
 const currentApiId = computed(() => activeSession.value?.locator.apiId ?? "");
 const record = computed(() => props.history.selected?.record ?? null);
+const headerFailure = computed(() => debugHeaderFailure(record.value?.result, locale.value));
 function shareRecord() {
   const selected = record.value!, replay = selected.result.replay;
   const owner = DebugHistoryOwnerIdentitySchema.parse(replay.mode === 'free' ? { sourceKind: 'free', project: replay.project, draftId: replay.draftId } : replay.mode === 'case' ? { sourceKind: 'asset', mode: 'case', case: replay.case } : { sourceKind: 'asset', mode: 'request', locator: replay.locator });
@@ -502,6 +504,7 @@ async function savePreferences() {
             <a-alert v-if="record.result.replay.mode === 'free' && !freeSourceMatchesCurrentProject" type="warning" :message="t('debugLoop.switchToSourceProject')" data-testid="debug-history-switch-project" />
             <a-alert v-if="record.result.errorName === 'CredentialError' && record.result.error === 'credential-unavailable'"
               type="error" :message="t('onlineExecution.reasons.credential-unavailable')" />
+            <a-alert v-else-if="headerFailure" type="error" :message="headerFailure" />
             <HistoryAssertions v-if="record.result.outcomes?.length" :outcomes="record.result.outcomes" />
             <div class="exchange-select">
               <label>{{ t("debugLoop.exchange") }}</label>

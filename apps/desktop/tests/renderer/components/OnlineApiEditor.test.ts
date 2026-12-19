@@ -447,6 +447,50 @@ describe("在线接口真实契约编辑", () => {
     expect((await f.saved()).contract.request.query[0]).toMatchObject({ value: "6", schema: { maximum: 5 } });
   });
 
+  it("设计与调试共享可见的参数行、未应用范围和只读权限，响应页独立", async () => {
+    const f = await fixture();
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    project.collections[0]!.apis = [f.online.editorApi!];
+    f.online.execution.project = project;
+    const request = f.online.editorApi!.contract.request;
+    request.query = [{ kind: "inline", id: crypto.randomUUID(), name: "pageSize", enabled: true, description: "每页条数", value: "20",
+      required: false, schema: { kind: "scalar", type: "integer", minimum: 1, maximum: 100 } }];
+    const put = vi.spyOn(f.api, "onlineFilePut");
+    const get = (id: string) => f.wrapper.get(`[data-testid="${id}"]`);
+    const click = async (id: string) => { await get(id).trigger("click"); await flushPromises(); };
+    await f.tab("query");
+    await click("field-constraints");
+    await get("rule-max").setValue("50");
+    await click("online-design-tab");
+    expect(get("rule-max").isVisible()).toBe(true);
+    expect((get("rule-max").element as HTMLInputElement).value).toBe("50");
+    await click("rule-cancel");
+    expect(get("field-constraints").text()).toContain("1～100");
+    await click("field-constraints");
+    await get("rule-max").setValue("10");
+    await click("rule-apply");
+    expect(get("field-warning").text()).toContain("1～10");
+    await click("field-values");
+    await click("sample-maximum");
+    expect(get("design-readable-document").text()).toContain("pageSize");
+    expect(get("document-parameter-schema").text()).toMatch(/"maximum":\s*10/);
+    await click("online-response-tab");
+    expect(get("online-response-tab").attributes("aria-pressed")).toBe("true");
+    expect(get("online-parameters-query").element.closest<HTMLElement>(".ant-tabs")?.style.display).toBe("none");
+    await click("online-debug-tab");
+    expect((get("kv-value").element as HTMLInputElement).value).toBe("10");
+    expect(f.wrapper.find('[data-testid="field-warning"]').exists()).toBe(false);
+    expect(put).not.toHaveBeenCalled();
+    expect((await f.saved()).contract.request.query[0]).toMatchObject({ value: "10", schema: { maximum: 10 } });
+    f.online.projects.find(item => item.id === ONLINE_SEED_PROJECT_ID)!.myRole = "VIEWER";
+    await click("online-design-tab");
+    await click("field-constraints");
+    expect(get("rule-max").isVisible()).toBe(true);
+    expect(get("rule-max").attributes("disabled")).toBeDefined();
+    expect(f.wrapper.find('[data-testid="rule-apply"]').exists()).toBe(false);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
   it("共享参数、认证与响应按业务名称解析，可绑定、解除和保存", async () => {
     const f = await fixture();
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
