@@ -8,6 +8,23 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class RunnerControlTest extends StressJobsFixture {
+    @Test void endedStressWithoutStartPermitCannotAcknowledgeLateProgress() throws Exception {
+        var f = configured();
+        String job = claimStress(f, "cancel-before-permit");
+        send(f, message(job, "accepted", "accept-before-cancel")).andExpect(status().isOk());
+        member(f, post("/api/v1/jobs/" + job + "/cancel"), Map.of()).andExpect(status().isOk());
+        var cancel = message(job, "cancel-confirmed", "cancel-before-start");
+        cancel.putAll(Map.of("finishedAt", "2030-01-01T00:00:00Z", "executionReleased", true, "evidenceComplete", true));
+        send(f, cancel).andExpect(status().isOk());
+        var ended = jobRepo.require(Long.parseLong(job), false);
+        assertThat(ended.state()).isEqualTo("ended");
+        assertThat(ended.permitId()).isNull();
+        var late = stressProgress(job, 1, 1);
+        send(f, late).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("state_conflict"));
+        assertThat(jobRepo.receipt(ended.agent(), (String) late.get("messageId"))).isNull();
+        assertThat(jobRepo.require(ended.id(), false).progress()).isNull();
+    }
+
     @Test void acknowledgesLateStressProgressWithoutReopeningOrRewritingTerminalFacts() throws Exception {
         var f = configured();
         String job = claimStress(f, "late-progress");
