@@ -28,6 +28,55 @@ async function createSecondApi(api: ReturnType<typeof createMemoryApi>, fixture:
 }
 
 describe("editor store", () => {
+  it("A12 tracks both saved revisions across two adopted cases and a request draft without saving unrelated edits", async () => {
+    const { api, fixture, editor } = await seeded();
+    await editor.load(fixture.apiLocator);
+    const session = editor.sessions[editor.activeKey!]!;
+    const original = await api.apiGet(fixture.apiLocator);
+    const savedRevisions = [original.sourceProjectRevision];
+    const verify = async () => {
+      const saved = await api.apiGet(fixture.apiLocator);
+      expect(saved.api.documentation).toBe(original.api.documentation);
+      expect(editor.api!.documentation).toBe("draft only");
+      expect(savedRevisions).not.toContain(saved.sourceProjectRevision);
+      savedRevisions.push(saved.sourceProjectRevision);
+      expect(session.sourceApiRevision).toBe(saved.sourceApiRevision);
+      expect.soft(session.sourceProjectRevision).toBe(saved.sourceProjectRevision);
+    };
+    editor.api!.documentation = "draft only";
+    for (const id of ["candidate-a", "candidate-b"]) {
+      const row = { ...structuredClone(original.api.cases[0]!), id, name: id };
+      await editor.saveCaseDraft({ caseId: id, scope: row.scope }, [], [], row);
+      await verify();
+    }
+    editor.api!.contract.request.path = "/updated-request";
+    await editor.saveRequestDraft();
+    await verify();
+  });
+
+  it("A12 ignores a late request acknowledgement after another save advanced the same session", async () => {
+    const { api, fixture, editor } = await seeded();
+    await editor.load(fixture.apiLocator);
+    const session = editor.sessions[editor.activeKey!]!;
+    type Receipt = Awaited<ReturnType<typeof api.apiRequestDraftSave>>;
+    let resolve!: (receipt: Receipt) => void;
+    const acknowledged = new Promise<Receipt>(done => { resolve = done; });
+    const original = await api.apiGet(fixture.apiLocator);
+    api.apiRequestDraftSave = async () => acknowledged;
+    const unchanged = editor.saveRequestDraft();
+    const current = editor.api!.cases[0]!;
+    current.name = "saved later";
+    await editor.saveCaseDraft({ caseId: current.id, scope: current.scope });
+    current.name = "local edit";
+    const latest = await api.apiGet(fixture.apiLocator);
+    resolve({ ...original, request: original.api.contract.request });
+    await unchanged;
+    expect(session.sourceApiRevision).toBe(latest.sourceApiRevision);
+    expect(session.sourceProjectRevision).toBe(latest.sourceProjectRevision);
+    expect(JSON.parse(session.snapshot).cases[0].name).toBe("saved later");
+    expect(current.name).toBe("local edit");
+  });
+
   it("loads a complete ApiAsset and tracks edits against its saved snapshot", async () => {
     const { editor, fixture } = await seeded();
     await editor.load(fixture.apiLocator);

@@ -32,7 +32,7 @@ function editorFixture(before = makeWorkspace()) {
   let revision = "r1";
   const detail = (): ApiDetail => ({ api: copy(asset(disk)), locator, sourceApiRevision: revision, sourceProjectRevision: revision, envs: [] });
   const apiSave = vi.fn(async (_location, value) => ({ ...detail(), api: copy(value) }));
-  const caseDraftSave = vi.fn(async (_location, value) => ({ testCase: copy(value), sourceApiRevision: revision }));
+  const caseDraftSave = vi.fn(async (_location, value) => ({ testCase: copy(value), sourceApiRevision: revision, sourceProjectRevision: revision }));
   const api = { apiGet: async () => detail(), apiSave, caseDraftSave } as unknown as ApiccApi;
   const editor = useEditorStore(api, localContext);
   return {

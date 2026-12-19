@@ -4,7 +4,7 @@ import { revisionCheck } from "../../execution/resultVersion.js";
 import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
 import StressOverlay from "../StressOverlay.vue";
 import { debugVerdict } from "../../execution/debugVerdict.js";
-import { computed, nextTick, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useId, watch } from "vue";
 import { LoadingOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
@@ -138,7 +138,16 @@ function evidenceAction(evidence: AiEvidence, allowed: readonly AiEvidence[],ind
   if (identity) return () => { emit("locate", identity); return false; };
 }
 const guardReport = useReportGuard([selectionKey, () => local.value ?? report.value, () => props.reportVisible, () => !props.reportOnly || reportExpanded.value, () => stressReport.value ? baseline.value : null]);
+const analysisReasonId=useId();
+const analysisReason=computed(()=>{
+  const value=output.value;
+  if(!value || value.kind==="stress-failure" || (value.kind==="workflow" && !value.result.report))
+    return t("ai.errors.ai-online-report-unavailable");
+  if(!props.execution.context)return t("ai.errors.online-ai-source-unavailable");
+  return reportIdentity() ? "" : t("ai.errors.ai-report-unattributable");
+});
 function analyzeReport() {
+  if(analysisReason.value || props.ai?.suggestLoading)return;
   const context = props.execution.context, displayed = local.value ?? report.value, key = selectionKey.value;
   const current=reportIdentity();
   if (!context || !displayed || !current || !props.ai) return;
@@ -369,7 +378,11 @@ const recordedEnvironment = computed(() => {
           <button v-if="reportOnly && reportExpanded && stressReport && !ai?.drawerOpen && ai?.businessResult?.purpose==='report-analysis'" class="exec-button" type="button"
             data-testid="ai-return-analysis" @click="ai.returnToAnalysis()">{{ locale.startsWith('en') ? 'Return to analysis' : '返回 AI 分析' }}</button>
           <button v-if="stressReport" class="exec-button" data-testid="online-stress-export" @click="exportStressHtml">{{ t('stressPresentation.export') }}</button>
-          <button v-if="ai && execution.context && output && output.kind !== 'stress-failure'" class="exec-button" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
+          <template v-if="ai">
+            <button class="exec-button" data-testid="ai-analyze-report" :disabled="ai.suggestLoading || !!analysisReason"
+              :aria-describedby="analysisReason ? analysisReasonId : undefined" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
+            <span v-if="analysisReason" :id="analysisReasonId" class="hint" data-testid="ai-report-unavailable">{{ analysisReason }}</span>
+          </template>
           <button v-if="reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.previewPublication') }}</button>
         </div>
         <section v-if="!stressReport || report?.reasonCode || (report?.processObservation && !stressSummary)" class="report-block">

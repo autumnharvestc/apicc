@@ -51,6 +51,16 @@ export type FullAssetSaveGuard = (session: EditorSession) => void;
 export type RequestDraftSaveGuard = (session: EditorSession) => void;
 export type ParameterListKey = "pathParams" | "query" | "headers" | "cookies";
 
+function draftReceiptGuard(session: EditorSession) {
+  const { generation, diskEpoch, sourceApiRevision, sourceProjectRevision } = session;
+  // Online confirmation can install this exact receipt before the bridge resolves.
+  // A later save or a different session owns its own snapshot and revision pair.
+  return (slot: EditorSession | undefined, receipt: Pick<EditorSession, "sourceApiRevision" | "sourceProjectRevision">): slot is EditorSession =>
+    !!slot && slot.generation === generation && slot.diskEpoch === diskEpoch &&
+    ((slot.sourceApiRevision === sourceApiRevision && slot.sourceProjectRevision === sourceProjectRevision) ||
+     (slot.sourceApiRevision === receipt.sourceApiRevision && slot.sourceProjectRevision === receipt.sourceProjectRevision));
+}
+
 function copy<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -423,8 +433,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         if (validateRequestAddress(current.api.contract.request)) throw new Error("request-address");
         for (const guard of requestDraftSaveGuards) guard(current);
         const key = this.activeKey!;
-        const generation = current.generation;
-        const diskEpoch = current.diskEpoch;
+        const accepts = draftReceiptGuard(current);
         const fixedLocator = locatorCopy(current.locator);
         const bodyVersion = requestRevision(current.api.contract.request);
         const submitted = copy(current.api.contract.request);
@@ -432,8 +441,9 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         baseline.contract.request = copy(submitted);
         const saved = await api.apiRequestDraftSave(fixedLocator, submitted, current.sourceApiRevision, fields);
         const original = this.sessions[key];
-        if (original?.generation === generation && original.diskEpoch === diskEpoch) {
+        if (accepts(original, saved)) {
           original.sourceApiRevision = saved.sourceApiRevision;
+          original.sourceProjectRevision = saved.sourceProjectRevision;
           original.snapshot = JSON.stringify(baseline);
           if (JSON.stringify(original.api.contract.request) === JSON.stringify(submitted) && bodyVersion === requestRevision(original.api.contract.request)) finishBodyEdit(original.api.contract.request);
         }
@@ -453,15 +463,14 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         const testCase = newCase ?? existing;
         if (!testCase) throw new Error(`Case not found at complete API locator: ${JSON.stringify({ ...current.locator, ...identity })}`);
         const key = this.activeKey!;
-        const generation = current.generation;
-        const diskEpoch = current.diskEpoch;
+        const accepts = draftReceiptGuard(current);
         const fixedLocator = locatorCopy(current.locator);
         const caseLocator = { ...fixedLocator, caseId: identity.caseId, scope: identity.scope };
         const bodyVersion = requestRevision(testCase.requestOverride);
         const submitted = copy(testCase);
         const saved = await api.caseDraftSave(caseLocator, submitted, current.sourceApiRevision, deletedCases.map((item) => ({ ...item })), fields.map((field) => ({ ...field })));
         const original = this.sessions[key];
-        if (original?.generation === generation && original.diskEpoch === diskEpoch) {
+        if (accepts(original, saved)) {
           const baseline = JSON.parse(original.snapshot) as ApiAsset;
           const deletedKeys = new Set(deletedCases.map((item) => `${item.caseId}\0${item.scope}`));
           baseline.cases = baseline.cases.filter((item) => !deletedKeys.has(`${item.id}\0${item.scope}`));
@@ -472,6 +481,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
           if (previousIndex < 0) baseline.cases.push(copy(submitted));
           else baseline.cases[previousIndex] = copy(submitted);
           original.sourceApiRevision = saved.sourceApiRevision;
+          original.sourceProjectRevision = saved.sourceProjectRevision;
           original.snapshot = JSON.stringify(baseline);
         }
         return copy(current.api);

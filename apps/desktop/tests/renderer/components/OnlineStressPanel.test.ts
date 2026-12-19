@@ -292,6 +292,39 @@ describe('online stress plan entry', () => {
       expect(submitted[0]!.target.plan.environmentId).toBeUndefined();
     }finally{f.store.setVisible(false);}
   });
+  it("A06 explains unsupported output and missing report identity only when a report exists",async()=>{
+    const f=panelFixture({onlineExecution:async()=>[]});
+    f.i18n.global.locale.value='zh-CN';
+    const prepareReportAnalysis=vi.fn();
+    const view=mount(OnlineExecutionPanel,{props:{execution:f.store,ai:{prepareReportAnalysis} as never},global:{plugins:[f.i18n]}});
+    const button='[data-testid="ai-analyze-report"]',hint='[data-testid="ai-report-unavailable"]';
+    try{
+      expect(view.find(button).exists()).toBe(false);
+      expect(view.find(hint).exists()).toBe(false);
+      f.store.report={executionId:'100',verdict:'passed',executionFact:'started',reasonCode:'result-capacity-exceeded'};
+      await flushPromises();
+      expect(view.get(button).attributes("disabled")).toBeDefined();
+      expect(view.get(hint).text()).toBe(f.i18n.global.t("ai.errors.ai-online-report-unavailable"));
+      f.store.report={executionId:'100',verdict:'passed',executionFact:'started',output:{kind:'stress',result:stressV2Report()}};
+      await flushPromises();
+      expect(view.get(button).attributes("disabled")).toBeDefined();
+      expect(view.get(hint).text()).toBe(f.i18n.global.t("ai.errors.ai-report-unattributable"));
+      f.store.report={executionId:'100',verdict:'failed',output:{kind:'workflow',result:{
+        workflowId:'wf',workflowName:'No report',status:'enabled',startedAt:'2035-01-02T03:04:05.678Z',
+        finishedAt:'2035-01-02T03:04:06.789Z',total:1,passed:0,failed:1,skipped:0,warnings:[],nodeResults:[],
+      }}};
+      await flushPromises();
+      expect(view.get(button).attributes("disabled")).toBeDefined();
+      expect(view.get(hint).text()).toBe(f.i18n.global.t("ai.errors.ai-online-report-unavailable"));
+      f.store.report=null;
+      f.store.localResult=OnlineLocalResultSchema.parse({location:{kind:'local'},runId:'10000000-0000-4000-8000-000000000001',snapshotId:'66',manifestHash:'a'.repeat(64),runtimeCompatibilityId:'compatible',scriptTimeoutMs:3000,output:{kind:'stress-failure',started:false,error:'worker-failed',requests:{started:0,completed:0}}});
+      await flushPromises();
+      expect(view.get(button).attributes("disabled")).toBeDefined();
+      expect(view.get(hint).text()).toBe(f.i18n.global.t("ai.errors.ai-online-report-unavailable"));
+      await view.get(button).trigger("click");
+      expect(prepareReportAnalysis).not.toHaveBeenCalled();
+    } finally {view.unmount();f.store.setVisible(false);}
+  });
   it("A14 passes a comparable pinned report to online analysis and expires it on unpin",async()=>{
     const f=panelFixture({onlineExecution:async()=>[]}); f.i18n.global.locale.value="zh-CN";
     const base=stressV2Report(), candidate=stressV2Report();

@@ -5,7 +5,7 @@ import { loadSyncState } from "@apicc/core/sync";
 import { guardPublishedWorkflows } from "@apicc/core/schema";
 import { guardWorkflowRemoval as guardWorkflowCallers } from "@apicc/core/workflow/references";
 import { createStressPlanRepository, localWorkflowUsages } from "./stressPlans.js";
-import type { WorkflowSummary } from "../shared/types.js";
+import type { ApiRequestDraftSaveResult, CaseDraftSaveResult, WorkflowSummary } from "../shared/types.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -1455,7 +1455,7 @@ function setContainerOperations(
     knownCredentialLiterals: readonly string[] = [],
     draftWriteContext?: DraftWriteContext,
     fields: readonly DebugFieldState[] = [],
-  ): Promise<{ testCase: ApiTestCase; sourceApiRevision: string }> {
+  ): Promise<CaseDraftSaveResult> {
     const locator = parseLocator(CaseLocatorSchema, locatorValue, "case");
     const input = ApiTestCaseSchema.parse(clone(inputValue));
     if (!expectedSourceApiRevision) throw new Error("API source revision is required to save a case");
@@ -1481,7 +1481,8 @@ function setContainerOperations(
       const index = located.api.cases.findIndex((testCase) => testCase.id === locator.caseId && testCase.scope === locator.scope);
       if (index < 0) located.api.cases.push(input);
       else located.api.cases[index] = input;
-      return { value: { testCase: input, sourceApiRevision: getSourceApiRevision(located.api) } };
+      return { value: { testCase: input, sourceApiRevision: getSourceApiRevision(located.api),
+        sourceProjectRevision: createProjectSnapshot(located.project).definitionRevision } };
     }, { kind: "case", locator, case: { id: locator.caseId, scope: locator.scope } });
   }
 
@@ -1492,7 +1493,7 @@ function setContainerOperations(
     fields: readonly DebugFieldState[] = [],
     knownCredentialLiterals: readonly string[] = [],
     draftWriteContext?: DraftWriteContext,
-  ): Promise<{ request: ApiRequest; sourceApiRevision: string }> {
+  ): Promise<ApiRequestDraftSaveResult> {
     const locator = parseLocator(ApiLocatorSchema, locatorValue, "API");
     const request = ApiRequestSchema.parse(clone(requestValue));
     if (!expectedSourceApiRevision) throw new Error("API source revision is required to save a request draft");
@@ -1525,7 +1526,8 @@ function setContainerOperations(
       const index = container.apis.findIndex((item) => item.contract.id === locator.apiId);
       if (index < 0) throw new Error(`API not found at complete locator: ${JSON.stringify(locator)}`);
       container.apis[index] = updated;
-      return { value: { request: updated.contract.request, sourceApiRevision: getSourceApiRevision(updated) } };
+      return { value: { request: updated.contract.request, sourceApiRevision: getSourceApiRevision(updated),
+        sourceProjectRevision: createProjectSnapshot(located.project).definitionRevision } };
     }, { kind: "api", locator });
   }
 
@@ -1537,7 +1539,7 @@ function setContainerOperations(
     knownCredentialLiterals: readonly string[] = [],
     draftWriteContext?: DraftWriteContext,
     fields: readonly DebugFieldState[] = [],
-  ): Promise<{ testCase: ApiTestCase; sourceApiRevision: string }> {
+  ): Promise<CaseDraftSaveResult> {
     const locator = parseLocator(CaseLocatorSchema, locatorValue, "case");
     const input = ApiTestCaseSchema.parse(clone(inputValue));
     const deletedCases = deletedCasesValue.map((identity) => ({ caseId: identity.caseId, scope: identity.scope }));
@@ -1589,7 +1591,8 @@ function setContainerOperations(
       if (index < 0) throw new Error(`API not found at complete locator: ${JSON.stringify(locator)}`);
       container.apis[index] = updated;
       const deletions = removalTargets.flatMap((target) => knownExactFile(current.workspace, casePath(locator, target)));
-      return { value: { testCase: input, sourceApiRevision: getSourceApiRevision(updated) }, ...(deletions.length ? { deletions } : {}) };
+      return { value: { testCase: input, sourceApiRevision: getSourceApiRevision(updated),
+        sourceProjectRevision: createProjectSnapshot(located.project).definitionRevision }, ...(deletions.length ? { deletions } : {}) };
     }, { kind: "case", locator, case: { id: locator.caseId, scope: locator.scope }, deletes: deletedCases });
   }
 

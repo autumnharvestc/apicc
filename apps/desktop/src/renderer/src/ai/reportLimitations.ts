@@ -44,7 +44,9 @@ export function reportLimitations(notes: readonly string[], evidence: readonly A
     const [, path, state, shortened] = code;
     const location = locationLabel(path!, orders, t);
     const reason = reasons.get(state!);
-    if (!location && !reason && !/[.\[\]-]/.test(path!)) return note;
+    // Unrecognized paths are codes only when they have a structured location.
+    // A hyphen alone is common in ordinary model prose such as "rate-limit: exceeded".
+    if (!location && !reason && !/[.\[\]]/.test(path!)) return note;
     const label = location ?? t("ai.reportLimits.other");
     const status = reason ? t("ai." + reason) : t("ai.reportLimits.unknown");
     return label + " · " + status + (shortened ? t("ai.reportLimits.truncatedSuffix") : "");

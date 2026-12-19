@@ -187,9 +187,9 @@ export interface CreateApiFromRequestDraftInput {
 }
 export interface CreateApiFromRequestDraftResult { locator: ApiLocator; detail: ApiDetail }
 export interface DebugProjectContext { project: ProjectLocator; sourceProjectRevision: string; envs: Array<{ id: string; name: string; locator: EnvironmentLocator }> }
-export interface ApiRequestDraftSaveResult { request: import("@apicc/core").ApiRequest; sourceApiRevision: string }
+export interface ApiRequestDraftSaveResult { request: import("@apicc/core").ApiRequest; sourceApiRevision: string; sourceProjectRevision: string }
 export interface ApiSaveResult { api: ApiAsset; sourceApiRevision: string; sourceProjectRevision: string }
-export interface CaseDraftSaveResult { testCase: ApiTestCase; sourceApiRevision: string }
+export interface CaseDraftSaveResult { testCase: ApiTestCase; sourceApiRevision: string; sourceProjectRevision: string }
 export interface CaseDraftDeletion { caseId: string; scope: string }
 export type DebugHistoryReplayResult = DebugStartResult & (
   | { sourceKind: "asset"; locator: ApiLocator }

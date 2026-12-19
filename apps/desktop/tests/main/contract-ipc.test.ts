@@ -157,7 +157,7 @@ describe("complete-locator IPC bridge", () => {
       expect(detail.sourceProjectRevision).toEqual(expect.any(String));
       const draftRequest = { ...detail.api.contract.request, path: "/ipc-request-draft" };
       const savedDraft = await deps.handle(IpcChannel.ApiRequestDraftSave, null, locator, draftRequest, detail.sourceApiRevision, []);
-      expect(savedDraft).toMatchObject({ request: draftRequest, sourceApiRevision: expect.any(String) });
+      expect(savedDraft).toMatchObject({ request: draftRequest, sourceApiRevision: expect.any(String), sourceProjectRevision: expect.any(String) });
       expect(session.locateApi(locator)?.api.contract.request.path).toBe("/ipc-request-draft");
       detail.api.contract.metadata.name = "mutated result view";
       expect(session.locateApi(locator)?.api.contract.metadata.name).toBe("project one API");
@@ -276,6 +276,7 @@ describe("complete-locator IPC bridge", () => {
       const legacySaved = await deps.handle(IpcChannel.CaseSave, null,
         { ...locators().api, caseId: selectedCase.id, scope: selectedCase.scope }, validLegacyCase, detail.sourceApiRevision, []) as { testCase: typeof selectedCase; sourceApiRevision: string };
       expect(legacySaved.testCase.name).toBe("legacy case save");
+      expect(legacySaved).toMatchObject({ sourceProjectRevision: expect.any(String) });
       expect(legacySaved.sourceApiRevision).not.toBe(detail.sourceApiRevision);
       counted.calls.length = 0;
       await expect(deps.handle(IpcChannel.CaseSave, null,

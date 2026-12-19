@@ -656,7 +656,8 @@ describe('online execution readable projection', () => {
       writes.push(input);
       const merged = applyProjectSave(remote.project, input.change);
       if (merged.status === "conflict") return { ...merged, view: remote };
-      remote = { ...remote, project: merged.project, assets: { ...remote.assets, version: String(writes.length + 1) } };
+      remote = { ...remote, project: merged.project, assets: { ...remote.assets, version: String(writes.length + 1),
+        manifestHash: (writes.length === 1 ? 'b' : 'c').repeat(64) } };
       return writes.length === 1 ? { status: "unknown" } : { status: "saved", disposition: "written", view: remote };
     };
     execution.activate(EXECUTION_CONTEXT); execution.setVisible(true);
@@ -666,16 +667,66 @@ describe('online execution readable projection', () => {
       await adapter.editor.load(adapter.apiEntries()[0]!.locator);
       const { saveNewRequestCase } = await import('../../../src/renderer/src/stores/requestCapture.js');
       const source = { request: adapter.editor.api!.contract.request, parameters: {} };
+      const session = adapter.editor.sessions[adapter.editor.activeKey!]!;
       await expect(saveNewRequestCase(adapter.editor, 'Captured', source)).rejects.toThrow('online-save-feedback');
       await expect(saveNewRequestCase(adapter.editor, 'Captured', source)).rejects.toThrow('online-save-feedback');
       expect(writes).toHaveLength(1);
+      expect(session.sourceProjectRevision).toBe('a'.repeat(64));
       await execution.verifyAssetSave();
+      expect.soft(session.sourceProjectRevision).toBe('b'.repeat(64));
       expect(adapter.cases.pendingDeletes).toEqual({});
       expect(adapter.editor.api!.cases.filter(row => row.name === 'Captured')).toHaveLength(1);
       await saveNewRequestCase(adapter.editor, 'Another', source);
+      expect.soft(session.sourceProjectRevision).toBe('c'.repeat(64));
       expect(adapter.editor.api!.cases.filter(row => row.name === 'Another')).toHaveLength(1);
       expect(remote.project.collections[0]!.apis[0]!.cases.map(row => row.name)).toEqual(expect.arrayContaining(['Captured','Another']));
     } finally { adapter.stop(); execution.setVisible(false); }
+  });
+  it('A12 preserves the newest online version when independent case receipts arrive out of order', async () => {
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const cases = project.collections[0]!.apis[0]!.cases;
+    cases.push({ ...structuredClone(cases[0]!), id: crypto.randomUUID(), name: "Other" });
+    const api = createMemoryApi();
+    const { execution } = createOnlineStore({ api });
+    let remote = { project, problems: [], assets: { ...EXECUTION_CONTEXT.scope, format: "contract-files-v1" as const,
+      contractProjectId: project.id, version: "1", manifestHash: "a".repeat(64), files: [] } };
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    const bases: string[] = [];
+    api.onlineExecution = async input => {
+      if (input.operation === "assets") return remote;
+      if (input.operation !== "saveAssetEdit") throw new Error("Unexpected operation");
+      bases.push(input.baseVersion);
+      const merged = applyProjectSave(remote.project, input.change);
+      if (merged.status === "conflict") return { ...merged, view: remote };
+      remote = { ...remote, project: merged.project, assets: { ...remote.assets, version: String(bases.length + 1),
+        manifestHash: "bcd"[bases.length - 1]!.repeat(64) } };
+      const view = remote;
+      if (bases.length === 1) await delay;
+      return { status: "saved", disposition: "written", view };
+    };
+    execution.activate(EXECUTION_CONTEXT); execution.setVisible(true);
+    execution.acceptDirectoryView(EXECUTION_CONTEXT, remote);
+    const adapter = createOnlineProjectAdapter(execution, api, () => false, () => false);
+    try {
+      await adapter.editor.load(adapter.apiEntries()[0]!.locator);
+      const session = adapter.editor.sessions[adapter.editor.activeKey!]!;
+      const first = session.api.cases[0]!;
+      const other = session.api.cases.at(-1)!;
+      first.name = "First save";
+      const delayed = adapter.editor.saveCaseDraft({ caseId: first.id, scope: first.scope });
+      other.name = "Next save";
+      await adapter.editor.saveCaseDraft({ caseId: other.id, scope: other.scope });
+      first.name = "New local edit";
+      release();
+      await delayed;
+      expect.soft(session.sourceProjectRevision).toBe("c".repeat(64));
+      expect.soft(session.sourceApiRevision).toBe("c".repeat(64));
+      expect(JSON.parse(session.snapshot).cases.map((item: { name: string }) => item.name)).toEqual(expect.arrayContaining(["First save", "Next save"]));
+      expect(first.name).toBe("New local edit");
+      await adapter.editor.saveCaseDraft({ caseId: first.id, scope: first.scope });
+      expect(bases).toEqual(["1", "1", "3"]);
+    } finally { release(); adapter.stop(); execution.setVisible(false); }
   });
   it('defers a case scope migration while its original save requires verification', async () => {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;

@@ -350,16 +350,22 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
         const index = asset.cases.findIndex(item => matches(item, where));
         if (index < 0) asset.cases.push(submitted); else asset.cases[index] = submitted;
         original.snapshot = JSON.stringify(asset);
-        original.sourceApiRevision = receipt.assets.manifestHash;
+        // Independent case saves can complete out of order. Acknowledge this case,
+        // but keep the newest project version for history and the next write.
+        const latest = apiBaselines.get(fixed.key);
+        if (!latest || BigInt(receipt.assets.version) >= BigInt(latest.version)) {
+          original.sourceApiRevision = receipt.assets.manifestHash;
+          original.sourceProjectRevision = receipt.assets.manifestHash;
+          apiBaselines.set(fixed.key, { project: fixed.project, version: receipt.assets.version });
+        }
         // Capturing from a request writes directly, without first inserting an editable case.
         // Install it on acknowledgement (including a recovered write) before reconciling deletes.
         if (!baseline && !previousScopes.length && !original.api.cases.some(item => item.id === submitted.id))
           original.api.cases.push(clone(submitted));
         cases.preserveEditsAfterCaseConfirmation(fixed.key, original.generation, { caseId: where.caseId, scope: where.scope }, previousScopes);
-        apiBaselines.set(fixed.key, { project: fixed.project, version: receipt.assets.version });
       }, fixed.version);
       if (!saved) throw new Error("online-save-feedback");
-      return { testCase: submitted, sourceApiRevision: saved.assets.manifestHash };
+      return { testCase: submitted, sourceApiRevision: saved.assets.manifestHash, sourceProjectRevision: saved.assets.manifestHash };
     },
     credentialStatus: async input => CredentialStatusResultSchema.parse(await credentialAction("status", input.ref)),
     privateVariables: async input=>{

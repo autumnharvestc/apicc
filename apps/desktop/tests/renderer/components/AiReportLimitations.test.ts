@@ -51,13 +51,14 @@ it("A12 translates the summary and report limits, preserving exchange order and 
 it("A12 gives unrecognized evidence and reason codes a safe label without hiding prose", async () => {
   const { locale, view, items } = render([
     "futureRows[2].internalHint: not-collected", "cases[4].evidence.futureMeta: future-state",
-    "constructor: not-collected", "模型说明：上游服务未提供关联标识。",
+    "constructor: not-collected", "rate-limit: exceeded", "模型说明：上游服务未提供关联标识。",
   ]);
   try {
     expect(view.get('[data-testid="ai-findings"]').text()).toContain("其他证据 · 未采集");
-    expect(items()).toEqual(["其他证据 · 未采集", "其他证据 · 原因未知", "其他证据 · 未采集", "模型说明：上游服务未提供关联标识。"]);
+    expect(items()).toEqual(["其他证据 · 未采集", "其他证据 · 原因未知", "其他证据 · 未采集", "rate-limit: exceeded", "模型说明：上游服务未提供关联标识。"]);
     locale.setLocale("en");
     await nextTick();
+    expect(items()).toContain("rate-limit: exceeded");
     expect(items().slice(0, 3)).toEqual(["Other evidence · Not collected", "Other evidence · Unknown reason", "Other evidence · Not collected"]);
   } finally { view.unmount(); }
 });
