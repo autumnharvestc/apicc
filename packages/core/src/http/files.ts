@@ -5,6 +5,7 @@ import type { LocalFileReference } from "../contract/request.js";
 import type { DeepReadonly } from "../assets/context.js";
 import type { RequestBody } from "../contract/request.js";
 import type { RuntimeBody } from "../request/body.js";
+import { inspectUploadFiles, isUploadSample } from "../contract/upload.js";
 
 export class HttpFileError extends Error {
   constructor(message: string, readonly code: string, cause?: unknown) {
@@ -55,6 +56,31 @@ function assertUploadLimit(size: number, limit: number): void {
   if (size > limit) throw new HttpFileError("A request file exceeds the configured upload limit.", "UPLOAD_LIMIT_EXCEEDED");
 }
 
+function referenceKey(reference: LocalFileReference): string {
+  if ("sampleBytes" in reference) return isUploadSample(reference) ? "sample:" + reference.sampleBytes : "invalid";
+  return "file:" + reference.path;
+}
+
+function sampleFile(size: number, sourceId: string): CapturedFile {
+  let closed = false;
+  function check(signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    if (closed) throw new HttpFileError("A closed sample cannot be replayed.", "FILE_SOURCE_NOT_REPLAYABLE");
+  }
+  return {
+    sourceId, size, filename: "sample.bin",
+    async *openStream(signal) {
+      check(signal);
+      for (let left = size; left > 0; left -= 65536) {
+        check(signal);
+        yield new Uint8Array(Math.min(left, 65536));
+      }
+    },
+    async assertUnchanged() { check(); },
+    async close() { closed = true; },
+  };
+}
+
 function sameFingerprint(a: Awaited<ReturnType<FileHandle["stat"]>>, b: Awaited<ReturnType<FileHandle["stat"]>>): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
 }
@@ -64,17 +90,28 @@ export async function captureRequestFiles(
   request: RequestFileSource,
   options: CaptureRequestFilesOptions,
 ): Promise<CapturedRequestFileOwner> {
-  const uses = requestFiles(request);
-  if (uses.length > 0 && !options.workspaceRoot) {
+  const uses = requestFiles(request).map(({ reference }) => ({ reference, source: { ...reference } }));
+  const samples = inspectUploadFiles(uses.map(use => use.source), options.uploadLimitBytes);
+  if (samples.error === "limit") throw new HttpFileError("The upload sample budget is exceeded.", "UPLOAD_LIMIT_EXCEEDED");
+  if (samples.error) throw new HttpFileError("Upload samples require isolated, path-free files.", "UPLOAD_FILE_PATH_INVALID");
+  const localFiles = uses.length > 0 && samples.count === 0;
+  if (localFiles && !options.workspaceRoot) {
     throw new HttpFileError("A workspace root is required to send local request files.", "UPLOAD_WORKSPACE_ROOT_REQUIRED");
   }
   const bindings = new WeakMap<object, CapturedFile>();
   const expectedPaths = new WeakMap<object, string>();
   const captured: CapturedFile[] = [];
-  const root = uses.length > 0 ? await realpath(options.workspaceRoot!) : undefined;
+  const root = localFiles ? await realpath(options.workspaceRoot!) : undefined;
   try {
     for (const use of uses) {
-      const requestedPath = use.reference.path;
+      expectedPaths.set(use.reference, referenceKey(use.source));
+      if (isUploadSample(use.source)) {
+        const file = sampleFile(use.source.sampleBytes, "sample-" + (captured.length + 1));
+        bindings.set(use.reference, file);
+        captured.push(file);
+        continue;
+      }
+      const requestedPath = use.source.path;
       if (!requestedPath) throw new HttpFileError("A request file path is empty.", "UPLOAD_FILE_PATH_INVALID");
       const isExplicitAbsolutePath = isAbsolute(requestedPath);
       const candidate = isExplicitAbsolutePath ? resolve(requestedPath) : resolve(root!, requestedPath);
@@ -153,7 +190,6 @@ export async function captureRequestFiles(
           },
         };
         bindings.set(use.reference, capturedFile);
-        expectedPaths.set(use.reference, requestedPath);
         captured.push(capturedFile);
       } catch (error) {
         await handle.close().catch(() => undefined);
@@ -174,6 +210,7 @@ export async function captureRequestFiles(
     async borrow(runtime, uploadLimitBytes) {
       if (closed) throw new HttpFileError("A captured request cannot be replayed after it is closed.", "FILE_SOURCE_NOT_REPLAYABLE");
       const next = requestFiles(runtime);
+      assertUploadLimit(samples.bytes, uploadLimitBytes);
       if (runtime.protocol !== request.protocol || next.length !== uses.length
         || uses.length > 0 && request.protocol === "http" && runtime.protocol === "http" && request.body?.kind !== runtime.body?.kind) {
         throw new HttpFileError("A request file selection changed after it was captured.", "FILE_SOURCE_CHANGED");
@@ -185,7 +222,7 @@ export async function captureRequestFiles(
       for (let index = 0; index < uses.length; index++) {
         const original = uses[index]!.reference, reference = next[index]!.reference;
         const path = expectedPaths.get(original)!;
-        if (reference.path !== path) throw new HttpFileError("A request file path changed after it was captured.", "FILE_SOURCE_CHANGED");
+        if (referenceKey(original) !== path || referenceKey(reference) !== path) throw new HttpFileError("A request file path changed after it was captured.", "FILE_SOURCE_CHANGED");
         const file = bindings.get(original)!;
         assertUploadLimit(file.size, uploadLimitBytes);
         await file.assertUnchanged();
@@ -204,7 +241,7 @@ export async function captureRequestFiles(
         get(reference) {
           if (released || closed) return undefined;
           const file = borrowed.get(reference);
-          if (file && reference.path !== paths.get(reference)) throw new HttpFileError("A request file path changed after it was captured.", "FILE_SOURCE_CHANGED");
+          if (file && referenceKey(reference) !== paths.get(reference)) throw new HttpFileError("A request file path changed after it was captured.", "FILE_SOURCE_CHANGED");
           return file;
         },
         async close() { released = true; lease.abort(); borrowed = new WeakMap(); },
@@ -212,7 +249,7 @@ export async function captureRequestFiles(
     },
     get(reference) {
       const file = bindings.get(reference as object);
-      if (file && reference.path !== expectedPaths.get(reference as object)) {
+      if (file && referenceKey(reference) !== expectedPaths.get(reference as object)) {
         throw new HttpFileError("A request file path changed after it was captured.", "FILE_SOURCE_CHANGED");
       }
       return file;

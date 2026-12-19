@@ -3,8 +3,8 @@ import { createServer, type Server } from "node:http";
 import { createHash } from "node:crypto";
 import { CredentialError, createProjectSnapshot, prepareTestData, testDataSelectionsForRequests, type SecretRef } from "@apicc/core";
 import { createContractExecutionProject, contractExecutionIds as ids } from "../../core/tests/helpers/contractExecutionFixtures.js";
-import { createOnlineProjectSecretStore, prepareRunCredentials, createDeclaredAttachmentReader, withDeclaredInputFiles, type OnlineMaterialBinding } from "../src/host/credentials.js";
-import { prepareExecution, invokeExecution } from "../src/host/index.js";
+import { createOnlineProjectSecretStore, prepareRunCredentials, createDeclaredAttachmentReader, withDeclaredInputFiles, selectedUploadInputs, type OnlineMaterialBinding } from "../src/host/credentials.js";
+import { prepareExecution, invokeExecution, createInputBudget } from "../src/host/index.js";
 import type { ProjectRunMaterials } from "../src/contract/index.js";
 import { createMemberMaterialsClient } from "../src/client/materials.js";
 import { existsSync } from "node:fs";
@@ -28,6 +28,34 @@ function prepared(fileData = false) {
 function batch(version = "1", value = "project-secret"): ProjectRunMaterials {
   return { snapshotId: "10", scope: { ...binding.scope }, credentials: [{ refId: ref.id, version, value }], attachments: [] };
 }
+
+it("combines upload samples with snapshot, network, staged aliases and unique UTF-8 credential values", () => {
+  const limits = { totalInputBytes: 1024 * 1024, singleAttachmentBytes: 1024 * 1024, snapshotBytes: 1024 * 1024 };
+  const assets = { files: [{ size: 800 * 1024 }] };
+  const materials = batch("1", "中");
+  const paths = { a: { refId: "x" }, b: { refId: "x" } };
+  const network = { revision: "1" };
+  const networkBytes = Buffer.byteLength(JSON.stringify(network));
+  materials.attachments = [{ refId: "x", kind: "file", hash: "0".repeat(64), version: "1", size: 5, contentBase64: "AAAAAAA=" }];
+  const create = (sampleBytes: number) => createInputBudget({ assets, materials, sampleBytes, paths, network }, limits);
+  expect(() => create(400 * 1024)).toThrow("input-capacity-exceeded");
+  const budget = create(224 * 1024 - 13 - networkBytes);
+  budget.remember(materials.credentials);
+  expect(budget.check()).toBe(limits.totalInputBytes);
+  budget.remember([{ refId: "another", value: "a" }]);
+  expect(() => budget.check()).toThrow("input-capacity-exceeded");
+});
+
+it("charges isolated upload samples to both host budgets and retains all real attachment checks", () => {
+  const policy = { totalInputBytes: 8, singleAttachmentBytes: 5 };
+  const inspect = (...files: { path: string; sampleBytes?: number }[]) => selectedUploadInputs(files.map(file => ({
+    request: { protocol: "http", body: { kind: "binary", file, contentType: "application/octet-stream" } },
+  })), policy);
+  expect(inspect({ path: "", sampleBytes: 4 }, { path: "real.bin" })).toEqual({ paths: ["real.bin"], sampleBytes: 4 });
+  expect(() => inspect({ path: "real.bin", sampleBytes: 0 })).toThrow();
+  expect(() => inspect({ path: "", sampleBytes: 6 })).toThrow("input-capacity-exceeded");
+  expect(() => inspect({ path: "", sampleBytes: 5 }, { path: "", sampleBytes: 4 })).toThrow("input-capacity-exceeded");
+});
 
 it("redacts malformed successful material JSON instead of exposing response fragments", async () => {
   const client = createMemberMaterialsClient({ baseUrl: binding.serverId, token: () => 'member-token', fetch: async () => new Response('private-material-response-marker', { status: 200 }) });
@@ -113,6 +141,8 @@ it("loads member materials using the dedicated snapshot endpoint and validates t
 it("supplies a declared attachment to Core data preparation and cleans its per-call directory", async () => {
   const bytes = Buffer.from("region\nfixed\n"); const hash = createHash("sha256").update(bytes).digest("hex");
   const materials = batch(); materials.credentials = []; materials.attachments = [{ refId: "rows", version: "1", hash, size: bytes.length, kind: "file", contentBase64: bytes.toString("base64") }];
+  await expect(withDeclaredInputFiles(materials, { "data/rows.csv": { refId: "rows", version: "1", hash } },
+    { totalInputBytes: bytes.length, minFreeDiskBytes: 1, sampleBytes: 1 }, async () => "unreachable")).rejects.toThrow("total input bytes");
   const plan = prepared(true); let root = "";
   const result = await withDeclaredInputFiles(materials, { "data/rows.csv": { refId: "rows", version: "1", hash } }, { totalInputBytes: 1024, minFreeDiskBytes: 1 }, async files => {
     root = files.workspaceRoot; expect(existsSync(files.pathFor("data/rows.csv"))).toBe(true);

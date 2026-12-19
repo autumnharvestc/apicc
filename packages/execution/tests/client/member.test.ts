@@ -370,6 +370,38 @@ describe('member execution client', () => {
     const f=fixture(project=>{project.collections[0]!.apis[0]!.cases[0]!.dataDriver={sourcePath:'missing.csv',format:'csv'};});
     try{await expect(f.client.prepare(savedCaseInput(f),signal())).rejects.toThrow('Declared input file is unavailable');expect(f.requests.some(row=>row.url.endsWith('/jobs'))).toBe(false);}finally{await f.client.close();}
   });
+  it('rejects upload samples when the snapshot and sample cross the input budget before sending or submitting',async()=>{
+    const limit=1024*1024;
+    const policy={ ...defaultPolicyConfig, totalInputBytes:limit, singleAttachmentBytes:limit, snapshotBytes:limit };
+    let hits=0;
+    const target=createServer((_request,response)=>{ hits++; response.end("unexpected"); });
+    await new Promise<void>(resolve=>target.listen(0,'127.0.0.1',resolve));
+    const address=target.address(); if(!address||typeof address==='string')throw Error('Missing receiver');
+    const f=fixture(project=>{
+      const request=project.collections[0]!.apis[0]!.contract.request;
+      request.baseUrl='http://127.0.0.1:'+address.port; request.auth={kind:'none'};
+      if(request.protocol==='http') request.body={kind:'binary',file:{path:'',sampleBytes:limit},contentType:'application/octet-stream'};
+    },{response:url=>url.endsWith('/execution-agents')?Response.json({agents:[],defaultAgentId:null,canManageScripts:false,policyVersion:'0',policy}):undefined});
+    try{
+      await expect(f.client.prepare(savedCaseInput(f),signal())).rejects.toThrow('input-capacity-exceeded');
+      expect(f.requests.some(row=>row.url.endsWith('/jobs'))).toBe(false);
+      expect(hits).toBe(0);
+    }finally{await f.client.close();await new Promise<void>(resolve=>target.close(()=>resolve()));}
+  });
+  it('prepares isolated upload samples without any declared attachment and rejects real undeclared paths',async()=>{
+    for (const file of [{path:'',sampleBytes:4},{path:'missing.bin'}]) {
+      const f=fixture(project=>{
+        const request=project.collections[0]!.apis[0]!.contract.request;
+        if(request.protocol==='http') request.body={kind:'binary',file,contentType:'application/octet-stream'};
+      });
+      try{
+        const run=f.client.prepare(savedCaseInput(f),signal());
+        if(file.path) await expect(run).rejects.toThrow('Declared input file is unavailable');
+        else await f.client.discardPrepared(await run);
+        expect(f.requests.some(row=>row.url.endsWith('/jobs'))).toBe(false);
+      }finally{await f.client.close();}
+    }
+  });
   it('discards only an unused preparation and releases its declared files while another local run stays active',async()=>{
     let release!:()=>void,entered!:()=>void;const active=new Promise<void>(resolve=>{entered=resolve;});let traffic=0;
     const target=createServer((_request,response)=>{traffic++;release=()=>response.end('other-run');entered();});

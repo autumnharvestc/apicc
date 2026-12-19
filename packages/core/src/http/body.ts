@@ -1,3 +1,4 @@
+import { isFormFileMediaType } from "../contract/formBody.js";
 import { Readable } from "node:stream";
 import { randomUUID } from "node:crypto";
 import type { ExecutableRequest } from "../plugin/types.js";
@@ -110,6 +111,13 @@ export function prepareHttpBody(
     const params = new URLSearchParams();
     for (const pair of body.form ?? []) if (pair.enabled) params.append(pair.key, pair.value);
     return { body: params.toString(), contentType: "application/x-www-form-urlencoded" };
+  }
+  const explicit = header(request, "content-type");
+  if ((body.kind === "binary" && (!isFormFileMediaType(body.contentType) ||
+        explicit !== undefined && !isFormFileMediaType(explicit))) ||
+      (body.kind === "multipart" && body.entries.some(entry => entry.kind === "file" &&
+        entry.enabled !== false && !isFormFileMediaType(entry.contentType)))) {
+    throw new HttpBodyError("Invalid upload media type.", "INVALID_UPLOAD_MEDIA_TYPE");
   }
   if (body.kind === "binary") {
     const file = getFile(options.files, body.file);

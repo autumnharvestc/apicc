@@ -74,6 +74,9 @@ export function referencesFromApiRequest(
   if (request.protocol === "http") {
     const body = request.body;
     if ("schema" in body && body.schema) collectSchemaReferences(body.schema, `${path}.body.schema`, ownerId, references);
+    if (body.kind === "graphql") for (const [name, schema] of Object.entries(body.variableSchemas ?? {})) {
+      collectSchemaReferences(schema, `${path}.body.variableSchemas[${JSON.stringify(name)}]`, ownerId, references);
+    }
   }
   return references;
 }

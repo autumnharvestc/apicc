@@ -370,7 +370,10 @@ function requestBodyToOpenapi(
     case "text": {
       const mediaType = body.mediaType ?? (body.kind === "json" ? "application/json" : body.kind === "xml" ? "application/xml" : "text/plain");
       const item: OasRecord = {};
-      if (body.schema) item.schema = schemaToOpenapi(body.schema, {
+      if (body.kind === "xml" && body.schema?.kind === "object" && Object.keys(body.schema.properties).some(key => key.startsWith("/"))) {
+        addDiagnostic(diagnostics, "warning", "OPENAPI_XML_PATHS_OMITTED", "request.body.schema",
+          "XML paths, attributes and namespace rules cannot be exported as JSON properties.", true, context.contract.id);
+      } else if (body.schema) item.schema = schemaToOpenapi(body.schema, {
         version, modelNames, secretRefIds: context.secretRefIds, diagnostics,
         ownerId: context.contract.id, path: "request.body.schema",
       });
@@ -407,6 +410,7 @@ function requestBodyToOpenapi(
         }
         const property = mapped?.[entry.name] ?? { type: "string" };
         if ("file" in entry) {
+          if (entry.upload) addDiagnostic(diagnostics, "warning", "OPENAPI_UPLOAD_RULES_OMITTED", `${path}[${index}].upload`, "Local upload constraints are not represented in OpenAPI.", true, context.contract.id);
           setSafe(properties, entry.name, { ...property, format: "binary" });
           addDiagnostic(diagnostics, "warning", "OPENAPI_LOCAL_FILE_REFERENCE_OMITTED", `${path}[${index}].file`, "The local file path is not part of the OpenAPI document.", false, context.contract.id);
           if (entry.contentType) {
@@ -425,6 +429,7 @@ function requestBodyToOpenapi(
       break;
     }
     case "binary":
+      if (body.upload) addDiagnostic(diagnostics, "warning", "OPENAPI_UPLOAD_RULES_OMITTED", "request.body.upload", "Local upload constraints are not represented in OpenAPI.", true, context.contract.id);
       setSafe(media, body.contentType || "application/octet-stream", { schema: { type: "string", format: "binary" } });
       addDiagnostic(diagnostics, "warning", "OPENAPI_LOCAL_FILE_REFERENCE_OMITTED", "request.body.file", "The local file path is not part of the OpenAPI document.", false, context.contract.id);
       break;

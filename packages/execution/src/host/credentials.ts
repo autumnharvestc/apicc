@@ -1,4 +1,5 @@
 import { prepareCredentialBindings, collectCredentialRefsForRequests, selectCredentialRequests, CredentialError, type CredentialBindings, type CredentialScope, type SecretStore } from "@apicc/core";
+import { inspectUploadFiles } from "@apicc/core/schema";
 import { EntityIdSchema, ServerProjectScopeSchema, ProjectRunMaterialsSchema, ProjectRelativePathSchema, MaterialRefSchema, type MaterialSelection, type ProjectRunMaterials, type ServerProjectScope } from "../contract/index.js";
 import { assertPreparedExecution, type PreparedExecution } from "./prepare.js";
 import { createHash } from "node:crypto";
@@ -105,14 +106,78 @@ export function createDeclaredAttachmentReader(input: ProjectRunMaterials, decla
 }
 
 export interface DeclaredInputFiles { readonly workspaceRoot: string; pathFor(path: string): string }
+
+interface FixedInputMaterials {
+  assets: { files: readonly { size: number }[] };
+  materials: ProjectRunMaterials;
+  paths: Readonly<Record<string, { refId: string }>>;
+  network?: unknown;
+  sampleBytes: number;
+}
+
+/** Charge the same fixed inputs on the local host and the agent. Keep only credential byte counts. */
+export function createInputBudget(
+  { assets, materials, paths, network, sampleBytes }: FixedInputMaterials,
+  limits: { totalInputBytes: number; snapshotBytes: number; singleAttachmentBytes: number },
+) {
+  const snapshotBytes = assets.files.reduce((sum, file) => sum + file.size, 0);
+  const aliases = new Map<string, number>();
+  for (const { refId } of Object.values(paths)) aliases.set(refId, 1 + (aliases.get(refId) ?? 0));
+  const attachments = materials.attachments.reduce((sum, item) => sum + item.size * (aliases.get(item.refId) ?? 1), 0);
+  const fixed = snapshotBytes + sampleBytes + attachments + (network ? Buffer.byteLength(JSON.stringify(network)) : 0);
+  const sizes = new Map<string, number>();
+  function remember(credentials: readonly { refId: string; value: string }[]) {
+    for (const { refId, value } of credentials) sizes.set(refId, Buffer.byteLength(value));
+  }
+  function check() {
+    const bytes = fixed + [...sizes.values()].reduce((sum, size) => sum + size, 0);
+    if (!Number.isSafeInteger(bytes) || bytes > limits.totalInputBytes || snapshotBytes > limits.snapshotBytes ||
+      materials.attachments.some(item => item.size > limits.singleAttachmentBytes)) throw new Error("input-capacity-exceeded");
+    return bytes;
+  }
+  function track(store: SecretStore): SecretStore {
+    return Object.freeze({ ...store, async resolve(scope: CredentialScope, ref: import("@apicc/core").SecretRef, expected?: string) {
+      const value = await store.resolve(scope, ref, expected);
+      remember([{ refId: ref.id, value }]);
+      return value;
+    } });
+  }
+  remember(materials.credentials);
+  check();
+  return { remember, check, track };
+}
+
+type SelectedRequest = ReturnType<typeof selectCredentialRequests>[number]["request"];
+type UploadSelection = { readonly request: { readonly protocol: "websocket" | "soap" } | Pick<Extract<SelectedRequest, { protocol: "http" }>, "protocol" | "body"> };
+
+/** Only isolated zero-filled samples are path-free. Every real upload still requires a declared attachment. */
+export function selectedUploadInputs(selections: readonly UploadSelection[], limits: { singleAttachmentBytes: number; totalInputBytes: number }) {
+  const paths: string[] = [];
+  let sampleBytes = 0;
+  for (const { request } of selections) {
+    if (request.protocol !== "http") continue;
+    const body = request.body;
+    const files = body.kind === "binary" ? [body.file] : body.kind === "multipart"
+      ? body.entries.flatMap(entry => entry.enabled && entry.kind === "file" ? [entry.file] : []) : [];
+    const inspected = inspectUploadFiles(files, limits.totalInputBytes - sampleBytes);
+    if (inspected.error === "limit" || files.some(file => (file.sampleBytes ?? 0) > limits.singleAttachmentBytes)) throw new Error("input-capacity-exceeded");
+    if (inspected.error) throw new Error("Invalid upload sample");
+    sampleBytes += inspected.bytes;
+    if (!inspected.count) for (const file of files) paths.push(file.path);
+  }
+  return { paths, sampleBytes };
+}
+
 /** Keep this callback alive until every Core consumer has finished with its ordinary files. */
-export async function withDeclaredInputFiles<T>(materials: ProjectRunMaterials, declared: Readonly<Record<string, { refId: string; version: string; hash: string }>>, limits: { totalInputBytes: number; minFreeDiskBytes: number }, action: (files: DeclaredInputFiles) => Promise<T>): Promise<T> {
+export async function withDeclaredInputFiles<T>(materials: ProjectRunMaterials, declared: Readonly<Record<string, { refId: string; version: string; hash: string }>>, limits: { totalInputBytes: number; minFreeDiskBytes: number; sampleBytes?: number }, action: (files: DeclaredInputFiles) => Promise<T>): Promise<T> {
   if (![limits.totalInputBytes, limits.minFreeDiskBytes].every(value => Number.isSafeInteger(value) && value > 0)) throw new Error("Invalid input material byte limits");
+  const sampleBytes = limits.sampleBytes ?? 0;
+  if (!Number.isSafeInteger(sampleBytes) || sampleBytes < 0 || sampleBytes > limits.totalInputBytes) throw new Error("Invalid input material byte limits");
   const read = createDeclaredAttachmentReader(materials, declared);
   const checked: Array<{ path: string; bytes: Uint8Array }> = []; let total = 0;
   for (const path of Object.keys(declared)) {
     const bytes = await read(path);
-    if (bytes.length > limits.totalInputBytes - total) throw new Error("Declared input materials exceed total input bytes");
+    if (bytes.length > limits.totalInputBytes - sampleBytes - total) throw new Error("Declared input materials exceed total input bytes");
     total += bytes.length; checked.push({ path, bytes });
   }
   // A fresh directory owns all staged paths; no developer-machine root or path is read.

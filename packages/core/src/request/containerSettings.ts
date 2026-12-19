@@ -111,6 +111,7 @@ function declaredMediaType(request: Request) {
   if (request.protocol !== "http") return;
   const { body } = request;
   if (body.kind === "json") return jsonMediaType(body.mediaType);
+  if (body.kind === "graphql") return "application/json";
   if ((body.kind === "text" || body.kind === "xml") && (body.schema || body.mediaType !== undefined)) {
     return textMediaType(body.kind, body.mediaType);
   }

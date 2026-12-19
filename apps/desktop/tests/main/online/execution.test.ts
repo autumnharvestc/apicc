@@ -712,6 +712,45 @@ describe("online execution main boundary", () => {
       expect(error?.message).toBe('invalid-core-output');
     } finally { await f.host.close(); }
   });
+  it("sends only the selected isolated upload sample through the online local host", async () => {
+    const received: Buffer[] = [];
+    const target = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      received.push(Buffer.concat(chunks)); res.end("ok");
+    });
+    await new Promise<void>(resolve => target.listen(0, "127.0.0.1", resolve));
+    const address = target.address(); if (!address || typeof address === "string") throw Error("Expected test receiver");
+    const { project, assets } = assetsFixture(project => {
+      const request = project.collections[0]!.apis[0]!.contract.request;
+      request.baseUrl = "http://127.0.0.1:" + address.port; request.path = "/";
+      if (request.protocol === "http") { request.method = "POST"; request.body = { kind: "none" }; }
+    });
+    const limit = 1024 * 1024;
+    const policy = { ...defaultPolicyConfig, totalInputBytes: limit, snapshotBytes: limit, singleAttachmentBytes: limit };
+    const f = await fixture(url => url.endsWith("/execution-agents") ? Response.json({ agents: [], defaultAgentId: null, canManageScripts: false, policyVersion: "0", policy })
+      : url.endsWith("/execution-snapshots") ? Response.json({ snapshotId: "66", createdByUserId: "7", assets })
+      : url.endsWith("/local-materials") ? Response.json({ snapshotId: "66", scope: context.scope, credentials: [], attachments: [] }) : undefined);
+    const asset = project.collections[0]!.apis[0]!;
+    const request = structuredClone(asset.contract.request);
+    if (request.protocol !== "http") throw Error("Expected HTTP fixture");
+    request.body = { kind: "binary", file: { path: "", sampleBytes: 5 }, contentType: "application/octet-stream" };
+    try {
+      const result = await f.host.handle({ context, operation: "run", runId: "00000000-0000-4000-8000-000000001701",
+        location: { kind: "local" }, expectedVersion: "1", target: { kind: "debug", invocation: { mode: "request",
+          locator: { workspaceId: "11", groupId: "22", projectId: project.id, collectionId: project.collections[0]!.id, folderIds: [], apiId: asset.contract.id },
+          request, parameters: {}, fields: [] } }, runConfig: {}, materials: { projectId: "33", credentials: [], attachments: [] }, localOnlyRefIds: [] });
+      expect(result).toMatchObject({ output: { kind: "debug", result: { run: { failed: 0 } } } });
+      expect(received).toEqual([Buffer.alloc(5)]);
+      request.body.file.sampleBytes = limit;
+      await expect(f.host.handle({ context, operation: "run", runId: "00000000-0000-4000-8000-000000001702",
+        location: { kind: "local" }, expectedVersion: "1", target: { kind: "debug", invocation: { mode: "request",
+          locator: { workspaceId: "11", groupId: "22", projectId: project.id, collectionId: project.collections[0]!.id, folderIds: [], apiId: asset.contract.id },
+          request, parameters: {}, fields: [] } }, runConfig: {}, materials: { projectId: "33", credentials: [], attachments: [] }, localOnlyRefIds: [] }))
+        .rejects.toThrow("input-capacity-exceeded");
+      expect(received).toEqual([Buffer.alloc(5)]);
+    } finally { await f.host.close(); target.closeAllConnections(); await new Promise<void>(resolve => target.close(() => resolve())); }
+  });
   it("keeps active debug sessions alive across the idle horizon and starts idle expiry after the final release", async () => {
     let releaseTarget!: () => void; let entered!: () => void; let requests = 0; let materialReads = 0; let now = 0;
     const enteredTarget = new Promise<void>(resolve => { entered = resolve; });

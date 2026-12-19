@@ -6,7 +6,7 @@ import { fleetApproval, prepareFleet } from "../../shared/online/stressFleet.js"
 import { createHash } from "node:crypto";
 import { createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, testDataSelectionsForRequests, prepareNetworkRun, selectCredentialRequests, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
 import { ProjectAssetsSchema, ExecutionSnapshotSchema, ProjectExecutionAgentsSchema, SubmitJobSchema, PolicyConfigSchema, StressRunConfigSchema, runtimeCompatibilityIdForRuntime, logicalNetworkPath, resolveEffectiveConfig, defaultAgentConfig } from "@apicc/execution/contract";
-import { prepareProjectFiles, assertStressExecutionDeadline, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles } from "@apicc/execution/host";
+import { prepareProjectFiles, assertStressExecutionDeadline, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectedUploadInputs, createInputBudget } from "@apicc/execution/host";
 import { createMemberExecutionClient, createMemberMaterialsClient, ExecutionHttpError } from "@apicc/execution/client";
 import { readBuildIdentity } from "@apicc/execution/buildIdentity";
 import { OnlineExecutionInputSchema, OnlineJobSchema, OnlineLocalResultSchema, OnlineReportSchema, type OnlineExecutionInput, type OnlineLocalResult, type OnlineReport } from "../../shared/online/execution.js";
@@ -129,19 +129,18 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
             const location = { workspaceId: input.context.scope.workspaceId, groupId: input.context.scope.groupId, projectId: snapshot.assets.contractProjectId! };
             const contractScope = { workspaceId: location.workspaceId, groupId: location.groupId, projectId: location.projectId };
             const materialBinding = { serverId: binding.serverId, userId: binding.userId, scope: input.context.scope, contractScope, snapshotId: snapshot.snapshotId };
-            const projectStore = createOnlineProjectSecretStore(materialBinding, async (_binding, selection) => { binding.assertCurrent(); const result = await materialsClient.loadLocal(snapshot.snapshotId, selection, abort.signal); binding.assertCurrent(); return result; });
             // Request/transport credentials are selected by actual Core preparation, not by an
             // empty or overbroad renderer list. This bundle stages only declared ordinary files.
             const remoteMaterials = await materialsClient.loadLocal(snapshot.snapshotId, { ...input.materials, credentials: [] }, abort.signal);
             checkAlive();
             binding.assertCurrent();
-            const store = createOnlineLocalCredentialStore({ contractScope, projectStore, localStore: input.localOnlyRefIds.length ? getLocalStore() : projectStore, localOnlyRefIds: input.localOnlyRefIds, localScope: localScope(input, contractScope.projectId) });
-            const result = await withDeclaredInputFiles(remoteMaterials, input.materials.attachmentPaths ?? {}, { totalInputBytes: policy.totalInputBytes, minFreeDiskBytes: defaultAgentConfig.minFreeDiskBytes }, async files => {
+            const uploads = selectedUploadInputs(selectCredentialRequests(prepared.prepared.snapshot, prepared.prepared.selections), policy);
+            const budget = createInputBudget({ assets: snapshot.assets, materials: remoteMaterials, paths: input.materials.attachmentPaths ?? {}, network: input.network, sampleBytes: uploads.sampleBytes }, policy);
+            const projectStore = createOnlineProjectSecretStore(materialBinding, async (_binding, selection) => { binding.assertCurrent(); const result = await materialsClient.loadLocal(snapshot.snapshotId, selection, abort.signal); binding.assertCurrent(); budget.remember(result.credentials); return result; });
+            const store = budget.track(createOnlineLocalCredentialStore({ contractScope, projectStore, localStore: input.localOnlyRefIds.length ? getLocalStore() : projectStore, localOnlyRefIds: input.localOnlyRefIds, localScope: localScope(input, contractScope.projectId) }));
+            const result = await withDeclaredInputFiles(remoteMaterials, input.materials.attachmentPaths ?? {}, { totalInputBytes: policy.totalInputBytes, minFreeDiskBytes: defaultAgentConfig.minFreeDiskBytes, sampleBytes: uploads.sampleBytes }, async files => {
               checkAlive();
-              for (const { request: selected } of selectCredentialRequests(prepared.prepared.snapshot, prepared.prepared.selections)) {
-                if ('body' in selected && selected.body.kind === 'binary') files.pathFor(selected.body.file.path);
-                if ('body' in selected && selected.body.kind === 'multipart') for (const entry of selected.body.entries) if (entry.kind === 'file' && entry.enabled) files.pathFor(entry.file.path);
-              }
+              for (const path of uploads.paths) files.pathFor(path);
               for (const selected of prepared.prepared.selections) { const driver = selected.testCase?.dataDriver; if (driver && !('kind' in driver)) files.pathFor(driver.sourcePath); }
               const data = await prepareTestData(prepared.prepared.snapshot, prepared.prepared.suitePlan?.selections ?? testDataSelectionsForRequests(prepared.prepared.snapshot, prepared.prepared.selections, prepared.prepared.environmentId), { workspaceRoot: files.workspaceRoot });
               checkAlive();
@@ -158,7 +157,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
                 }
               }
               const credentials = await prepareRunCredentials(prepared.prepared, materialBinding, store);
-              try { checkAlive(); } catch (error) { credentials.dispose(); throw error; }
+              try { checkAlive(); budget.check(); } catch (error) { credentials.dispose(); throw error; }
               for (const [refId, version] of Object.entries(network?.credentialVersions ?? {})) if (credentials.versions[refId] && credentials.versions[refId] !== version) { credentials.dispose(); throw new Error('CREDENTIAL_VERSION_CONFLICT'); }
               const versions = { ...credentials.versions, ...network?.credentialVersions };
               if (agent) {
@@ -173,6 +172,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
               }
               for (const [refId, version] of Object.entries(network?.credentialVersions ?? {})) if (await store.version(contractScope, { id: refId, policy: 'test-auto' }) !== version) { credentials.dispose(); throw new Error('CREDENTIAL_VERSION_CONFLICT'); }
               return withRunCredentials(credentials, async credentialBindings => {
+                budget.check();
                 const pluginSnapshot = await deps.plugins?.snapshot();
                 binding.assertCurrent(); checkAlive();
                   const remainingMs = deadline! - performance.now(); assertStressExecutionDeadline(prepared.prepared, remainingMs);

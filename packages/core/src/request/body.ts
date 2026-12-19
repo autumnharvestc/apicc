@@ -60,12 +60,12 @@ export function materializeBody(
         entries: body.entries.filter((entry) => entry.enabled).map((entry) => entry.kind === "text"
           ? { kind: "text", name: entry.name, value: resolve(entry.value) }
           : {
-              kind: "file", name: entry.name, file: { path: entry.file.path },
+              kind: "file", name: entry.name, file: { ...entry.file },
               ...(entry.filename === undefined ? {} : { filename: entry.filename }),
               contentType: entry.contentType ?? "application/octet-stream",
             }),
       };
     case "binary":
-      return { kind: "binary", file: { path: body.file.path }, contentType: body.contentType };
+      return { kind: "binary", file: { ...body.file }, contentType: body.contentType };
   }
 }

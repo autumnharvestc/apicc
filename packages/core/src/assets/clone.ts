@@ -397,6 +397,7 @@ function rewriteRequest(source: ApiRequest, target: ApiRequest, contractId: stri
   rewriteAuth(source.auth, target.auth, projectId, mapper);
   if (source.protocol === "http" && target.protocol === "http") {
     if ("schema" in target.body && target.body.schema) rewriteSchema(target.body.schema, projectId, mapper);
+    if (target.body.kind === "graphql") for (const schema of Object.values(target.body.variableSchemas ?? {})) rewriteSchema(schema, projectId, mapper);
     if (source.body.kind === "urlencoded" && target.body.kind === "urlencoded") {
       target.body.fields.forEach((field, index) => {
         field.id = mapper.reference("requestEntry", source.body.kind === "urlencoded" ? source.body.fields[index].id : field.id, contractId);

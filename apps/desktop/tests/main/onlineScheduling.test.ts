@@ -57,6 +57,16 @@ it('rejects missing workflow inputs during schedule preparation and fixes suppli
   const prepared=await prepareOnlineSchedule({session:f.session,fetch:f.fetcher},{...f.input,target});
   expect(prepared.execution.target).toEqual(target);
 });
+it('keeps upload samples out of the scheduled attachment map and still refuses real undeclared paths',async()=>{
+  const f=await fixture();
+  const request=f.project.collections[0]!.apis[0]!.contract.request;
+  if(request.protocol!=='http') throw new Error('Expected HTTP fixture');
+  request.body={kind:'binary',file:{path:'',sampleBytes:4},contentType:'application/octet-stream'};
+  const result=await prepareOnlineSchedule({session:f.session,fetch:f.fetcher},f.input);
+  expect(result.execution.materials.attachmentPaths).toEqual({'rows.csv':f.attachment});
+  request.body.file={path:'real.bin'};
+  await expect(prepareOnlineSchedule({session:f.session,fetch:f.fetcher},f.input)).rejects.toThrow('undeclared-input-file');
+});
 it('uses actual saved scripts, request and network credential closure with zero target requests or secret loads',async()=>{
   let targetRequests=0;const target=createServer((_req,res)=>{targetRequests++;res.end('unexpected');});await new Promise<void>(r=>target.listen(0,'127.0.0.1',r));const a=target.address();if(!a||typeof a==='string')throw new Error('missing owned target');
   try{const f=await fixture(`http://127.0.0.1:${a.port}`);const result=await prepareOnlineSchedule({session:f.session,fetch:f.fetcher},f.input);

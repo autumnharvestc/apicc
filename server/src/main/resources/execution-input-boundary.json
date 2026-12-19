@@ -352,7 +352,7 @@
                   "fields": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/$defs/__schema59"
+                      "$ref": "#/$defs/__schema64"
                     }
                   }
                 },
@@ -493,7 +493,7 @@
                   "fields": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/$defs/__schema59"
+                      "$ref": "#/$defs/__schema64"
                     }
                   }
                 },
@@ -1049,6 +1049,15 @@
                       },
                       "operationName": {
                         "type": "string"
+                      },
+                      "variableSchemas": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "$ref": "#/$defs/__schema29"
+                        }
                       }
                     },
                     "required": [
@@ -1169,6 +1178,32 @@
                                   "type": "string",
                                   "const": "file"
                                 },
+                                "upload": {
+                                  "type": "object",
+                                  "properties": {
+                                    "minBytes": {
+                                      "$ref": "#/$defs/__schema58"
+                                    },
+                                    "maxBytes": {
+                                      "$ref": "#/$defs/__schema60"
+                                    },
+                                    "mediaTypes": {
+                                      "$ref": "#/$defs/__schema61"
+                                    },
+                                    "extensions": {
+                                      "$ref": "#/$defs/__schema62"
+                                    },
+                                    "minFiles": {
+                                      "$ref": "#/$defs/__schema59"
+                                    },
+                                    "maxFiles": {
+                                      "type": "integer",
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                },
                                 "id": {
                                   "$ref": "#/$defs/__schema28"
                                 },
@@ -1176,7 +1211,7 @@
                                   "type": "string"
                                 },
                                 "file": {
-                                  "$ref": "#/$defs/__schema58"
+                                  "$ref": "#/$defs/__schema63"
                                 },
                                 "filename": {
                                   "type": "string"
@@ -1214,8 +1249,26 @@
                         "type": "string",
                         "const": "binary"
                       },
+                      "upload": {
+                        "type": "object",
+                        "properties": {
+                          "minBytes": {
+                            "$ref": "#/$defs/__schema58"
+                          },
+                          "maxBytes": {
+                            "$ref": "#/$defs/__schema60"
+                          },
+                          "mediaTypes": {
+                            "$ref": "#/$defs/__schema61"
+                          },
+                          "extensions": {
+                            "$ref": "#/$defs/__schema62"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "file": {
-                        "$ref": "#/$defs/__schema58"
+                        "$ref": "#/$defs/__schema63"
                       },
                       "contentType": {
                         "type": "string"
@@ -2122,18 +2175,68 @@
         "$ref": "#/$defs/__schema43"
       },
       "__schema58": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "path"
-        ],
-        "additionalProperties": false
+        "$ref": "#/$defs/__schema59"
       },
       "__schema59": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "__schema60": {
+        "$ref": "#/$defs/__schema59"
+      },
+      "__schema61": {
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[\\w!#$%&'+.^|~-]+\\/[\\w!#$%&'+.^|~-]+$"
+        }
+      },
+      "__schema62": {
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^\\.[a-zA-Z0-9][a-zA-Z0-9_+-]*(?:\\.[a-zA-Z0-9][a-zA-Z0-9_+-]*)*$"
+        }
+      },
+      "__schema63": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "const": ""
+              },
+              "sampleBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1048576
+              }
+            },
+            "required": [
+              "path",
+              "sampleBytes"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "__schema64": {
         "type": "object",
         "properties": {
           "path": {

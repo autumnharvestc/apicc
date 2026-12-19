@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { StringRecordSchema, TestCaseSchema } from "../../src/schema.js";
+import { StringRecordSchema, TestCaseSchema, validateSchemaValue } from "../../src/schema.js";
 
 describe("renderer-safe schema entry", () => {
+  it("locates response example violations with the shared contract validator", () => {
+    const result = validateSchemaValue({ qty: 6 }, { kind: "object", additionalProperties: false,
+      required: ["qty"], properties: { qty: { kind: "scalar", type: "integer", maximum: 5 } } }, { getModel: () => undefined });
+    expect(result).toMatchObject({ pass: false, differencePath: '$["qty"]' });
+  });
   it("exports shared operation and dictionary schemas without the Core runtime entry", async () => {
     const testCase = TestCaseSchema.parse({ id: "case-1", name: "case" });
     expect(testCase.preOperations).toEqual([]);

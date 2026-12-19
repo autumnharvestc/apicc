@@ -126,7 +126,7 @@ export function generateRequestSnippet(api: DocumentApi, language: RequestSnippe
   const fetchBodyUnsupported = body.kind !== "none" && (request.method === "GET" || request.method === "HEAD");
   const hasContentType = headers.some((header) => header.name.toLowerCase() === "content-type");
   if (!hasContentType && body.kind !== "none" && body.kind !== "multipart") {
-    const disabled = ["json", "text", "xml"].includes(request.body.kind) && request.headers.some(header =>
+    const disabled = ["json", "text", "xml", "graphql"].includes(request.body.kind) && request.headers.some(header =>
       header.kind !== "unresolved" && !header.enabled && header.name.toLowerCase() === "content-type");
     const contentType = disabled ? undefined : inferredContentType(request.body);
     if (contentType) headers.push({ name: "Content-Type", value: contentType });

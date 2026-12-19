@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { prepareTestData, testDataSelectionsForRequests, selectCredentialRequests, prepareNetworkRun, type HttpSession, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
-import { prepareProjectFiles, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, type ExecutionMaterials, type InvocationOutput, invokeExecution, type DebugSessionScope, type PreparedProjectFiles, type NodeStressRunOptions } from "@apicc/execution/host";
+import { prepareProjectFiles, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectedUploadInputs, createInputBudget, type ExecutionMaterials, type InvocationOutput, invokeExecution, type DebugSessionScope, type PreparedProjectFiles, type NodeStressRunOptions } from "@apicc/execution/host";
 import { ExecutionInputsSchema, ProjectRunMaterialsSchema, executionInputsDigestText, logicalNetworkPath, runtimeCompatibilityIdForRuntime, resolveEffectiveConfig, type AgentConfig, type ConfigSource, type ExecutionInputs, type ProjectRunMaterials, type TaskEnvelopeV1, type PolicyConfig, type AgentCommandV1 } from "@apicc/execution/contract";
 import type { BuildIdentity } from "@apicc/execution/buildIdentity";
 export type StartPermit = Extract<AgentCommandV1, { kind: "start-permit" }>;
@@ -68,14 +68,15 @@ export async function withInvocation<T>(raw: InvocationDTO, signal: AbortSignal,
   const store = createOnlineProjectSecretStore(binding, async () => materials);
   if (materials.attachments.length !== inputs.materials.attachments.length || inputs.materials.attachments.some(selected => materials.attachments.filter(item => item.refId === selected.refId && item.version === selected.version && item.hash === selected.hash).length !== 1)) rejectPreparation("fixed-input-mismatch");
   const paths = inputs.materials.attachmentPaths ?? {};
-  const inputBytes = inputs.snapshot.assets.files.reduce((sum, file) => sum + file.size, 0) + materials.credentials.reduce((sum, item) => sum + Buffer.byteLength(item.value), 0) + materials.attachments.reduce((sum, item) => sum + item.size * Math.max(1, Object.values(paths).filter(ref => ref.refId === item.refId).length), 0) + (inputs.network ? Buffer.byteLength(JSON.stringify(inputs.network)) : 0);
-  if (inputBytes > policy.totalInputBytes || inputs.snapshot.assets.files.reduce((sum, file) => sum + file.size, 0) > policy.snapshotBytes || materials.attachments.some(item => item.size > policy.singleAttachmentBytes)) rejectPreparation("input-capacity-exceeded");
+  let uploads: ReturnType<typeof selectedUploadInputs>;
+  try { uploads = selectedUploadInputs(selectCredentialRequests(project.prepared.snapshot, project.prepared.selections), policy); }
+  catch (error) { rejectPreparation(error instanceof Error && error.message === "input-capacity-exceeded" ? "input-capacity-exceeded" : "fixed-input-mismatch"); }
+  let inputBytes: number;
+  try { inputBytes = createInputBudget({ assets: inputs.snapshot.assets, materials, paths, network: inputs.network, sampleBytes: uploads.sampleBytes }, policy).check(); }
+  catch { rejectPreparation("input-capacity-exceeded"); }
   const promised = reserveInput?.(inputBytes) ?? 0;
   return withDeclaredInputFiles(materials, paths, { totalInputBytes: policy.totalInputBytes, minFreeDiskBytes: minFreeDiskBytes + promised }, async files => {
-    for (const { request } of selectCredentialRequests(project.prepared.snapshot, project.prepared.selections)) {
-      if ("body" in request && request.body.kind === "binary") files.pathFor(request.body.file.path);
-      if ("body" in request && request.body.kind === "multipart") for (const entry of request.body.entries) if (entry.kind === "file" && entry.enabled) files.pathFor(entry.file.path);
-    }
+    for (const path of uploads.paths) files.pathFor(path);
     for (const selection of project.prepared.selections) { const driver = selection.testCase?.dataDriver; if (driver && !("kind" in driver)) files.pathFor(driver.sourcePath); }
     const data = await prepareTestData(project.prepared.snapshot, project.prepared.suitePlan?.selections ?? testDataSelectionsForRequests(project.prepared.snapshot, project.prepared.selections, project.prepared.environmentId), { workspaceRoot: files.workspaceRoot });
     let network: PreparedNetworkRun | undefined;

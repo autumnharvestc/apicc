@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
 import {collectCredentialRefsForRequests,selectCredentialRequests,collectNetworkDependencies,compileWorkflowPlan,validateWorkflowRunOptions,type CompiledWorkflowPlan} from '@apicc/core';
-import {prepareProjectFiles,type PreparedProjectFiles} from '@apicc/execution/host';
+import {prepareProjectFiles,selectedUploadInputs,type PreparedProjectFiles} from '@apicc/execution/host';
 import {readBuildIdentity} from '@apicc/execution/buildIdentity';
 import {ConfigVersionSchema,EntityIdSchema,TaskTargetSchema,RunConfigSchema,AttachmentSelectionSchema,AttachmentPathsSchema,ScheduleCredentialBindingSchema,ScheduleExecutionSchema,ScheduleMaterialOptionsSchema,ExecutionSnapshotSchema,ProjectExecutionAgentsSchema,FixedNetworkInputSchema,resolveEffectiveConfig,logicalNetworkPath,type ScheduleExecution} from '@apicc/execution/contract';
 import { OnlineSchedulePreparationInputSchema as InputSchema, type OnlineSchedulePreparation, type OnlineSchedulePreparationInput } from '../../shared/online/scheduling.js';
@@ -117,7 +117,8 @@ export async function prepareOnlineSchedule(deps:{session:OnlineSession;fetch?:t
   const unique=new Map<string,{id:string;policy:string}>();for(const ref of refs){if(ref.policy!=='test-auto')throw new Error('credential-policy-unsupported');unique.set(ref.id,ref);}
   const declared=input.materials.attachmentPaths??{};
   const requirePath=(path:string)=>{const ref=declared[path];if(!ref||!input.materials.attachments.some(a=>isDeepStrictEqual(a,ref)))throw new Error('undeclared-input-file');};
-  for(const {request:selected} of selections){if('body'in selected&&selected.body.kind==='binary')requirePath(selected.body.file.path);if('body'in selected&&selected.body.kind==='multipart')for(const entry of selected.body.entries)if(entry.kind==='file'&&entry.enabled)requirePath(entry.file.path);}
+  const uploads=selectedUploadInputs(selections,agent.policy);
+  for(const path of uploads.paths)requirePath(path);
   for(const selected of prepared.prepared.selections){const driver=selected.testCase?.dataDriver;if(driver&&!('kind'in driver))requirePath(driver.sourcePath);}
   // All saved network paths must be logical declarations, even in an inactive profile.
   if(input.network)for(const profile of input.network.configuration.profiles){for(const tls of [...profile.targetTlsBindings.map(b=>b.tls),...(profile.kind==='proxy'&&profile.proxyTLS?[profile.proxyTLS]:[])])for(const encoded of [...tls.caCertificatePaths??[],...tls.clientCertificatePaths??[]])requirePath(logicalNetworkPath(encoded));}

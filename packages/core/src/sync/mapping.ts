@@ -81,6 +81,7 @@ export function applySyncCorrespondence(project: ContractProject,current: Contra
       if(r.body.kind === "urlencoded") r.body.fields = selected(r.body.fields,"parameter",parentId,applyChoices);
       if(r.body.kind === "multipart") r.body.entries = selected(r.body.entries,"parameter",parentId,applyChoices);
       if("schema" in r.body && r.body.schema) schema(r.body.schema);
+      if(r.body.kind === "graphql") Object.values(r.body.variableSchemas ?? {}).forEach(schema);
     }
   };
   for(const a of projectApis(project)) {

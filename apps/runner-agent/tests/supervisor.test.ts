@@ -296,6 +296,36 @@ it("preserves an explicit authorized Cookie session across shared, dedicated and
   } finally { await supervisor.close(); }
 });
 
+it("runs an isolated upload sample through the agent without declaring a synthetic path", async () => {
+  const item = await task(741, "/upload-sample", "debug", "", true, baseUrl, project => {
+    const request = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.contract.request;
+    if (request.protocol !== "http" || request.body.kind !== "binary") throw Error("Unexpected upload fixture");
+    request.body.file = { path: "", sampleBytes: 5 };
+  });
+  const { supervisor, completed } = harness([item]); const start = seen.length;
+  try {
+    supervisor.receive(item.delivery); await wait(() => expect(completed).toHaveLength(1));
+    expect(seen.slice(start).map(row => row.body)).toEqual(["\0".repeat(5)]);
+    expect(completed[0]!.verdict).toBe("passed");
+  } finally { await supervisor.close(); }
+});
+it("rejects an upload sample that fits alone but exceeds the agent input budget with its snapshot", async () => {
+  const limit = 1024 * 1024;
+  const item = await task(742, "/upload-sample-over-budget", "debug", "", true, baseUrl, project => {
+    const request = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.contract.request;
+    if (request.protocol !== "http" || request.body.kind !== "binary") throw Error("Unexpected upload fixture");
+    request.body.file = { path: "", sampleBytes: limit };
+  });
+  Object.assign(item.inputs.policy, { totalInputBytes: limit, singleAttachmentBytes: limit, snapshotBytes: limit });
+  refix(item);
+  const { supervisor, completed, messages } = harness([item]); const start = seen.length;
+  try {
+    supervisor.receive(item.delivery); await wait(() => expect(completed).toHaveLength(1));
+    expect(completed[0]).toMatchObject({ reasonCode: "input-capacity-exceeded", executionFact: "not-started" });
+    expect(messages.some(message => message.kind === "start-request")).toBe(false);
+    expect(seen).toHaveLength(start);
+  } finally { await supervisor.close(); }
+});
 it("keeps explicitly declared upload files alive through the real Core HTTP consumer", async () => {
   const item = await task(41, "/upload", "debug", "", true); const bytes = Buffer.from("ordinary-upload-from-fixed-attachment"); const fileHash = hash(bytes);
   item.inputs.materials.attachments = [{ refId: "upload", version: "1", hash: fileHash }];

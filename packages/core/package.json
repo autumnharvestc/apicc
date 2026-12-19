@@ -138,6 +138,7 @@
     "@xmldom/xmldom": "^0.9.12",
     "better-sqlite3": "^13.0.3",
     "csv-parse": "^7.0.2",
+    "graphql": "16.11.0",
     "jsonpath-plus": "^10.4.0",
     "re2js": "2.8.8",
     "semver": "7.8.5",

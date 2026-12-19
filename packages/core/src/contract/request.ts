@@ -2,7 +2,8 @@ import { z } from "zod";
 
 import { HttpMethodSchema, type HttpMethod } from "../domain/primitives.js";
 import { RequestSettingsOverrideSchema, type RequestSettingsOverride } from "../request/settings.js";
-import { NamedExamplesSchema, SchemaNodeSchema, type SchemaNode } from "./schemaNode.js";
+import { NamedExamplesSchema, SchemaNodeSchema, StringRecordSchema, type SchemaNode } from "./schemaNode.js";
+import { BinaryUploadWireSchema, UploadWireSchema, uploadSampleLimits, type UploadConstraints } from "./upload.js";
 
 const AssetIdSchema = z.string().uuid();
 
@@ -121,11 +122,13 @@ const parameterListsShape = {
 
 export interface LocalFileReference {
   path: string;
+  /** Explicit isolated, zero-filled example. No local path may be supplied with it. */
+  sampleBytes?: number;
 }
 
 export type MultipartEntry =
   | { kind: "text"; id: string; name: string; value: string; enabled: boolean }
-  | { kind: "file"; id: string; name: string; file: LocalFileReference; filename?: string; contentType?: string; enabled: boolean };
+  | { kind: "file"; id: string; name: string; file: LocalFileReference; filename?: string; contentType?: string; enabled: boolean; upload?: UploadConstraints };
 
 export const BodyContractShape = {
   schema: SchemaNodeSchema.optional(),
@@ -139,12 +142,15 @@ type BodyContract = z.infer<typeof bodyContract>;
 export type RequestBody =
   | { kind: "none" }
   | ({ kind: "json" | "xml" | "text"; content: string } & BodyContract)
-  | { kind: "graphql"; query: string; variables?: string; operationName?: string }
+  | { kind: "graphql"; query: string; variables?: string; operationName?: string; variableSchemas?: Record<string, SchemaNode> }
   | ({ kind: "urlencoded"; fields: Array<{ id: string; name: string; value: string; enabled: boolean }> } & BodyContract)
   | ({ kind: "multipart"; entries: MultipartEntry[] } & BodyContract)
-  | { kind: "binary"; file: LocalFileReference; contentType: string };
+  | { kind: "binary"; file: LocalFileReference; contentType: string; upload?: z.infer<typeof BinaryUploadWireSchema> };
 
-const LocalFileReferenceSchema: z.ZodType<LocalFileReference> = z.object({ path: z.string() }).strict();
+const LocalFileReferenceSchema: z.ZodType<LocalFileReference> = z.union([
+  z.object({ path: z.string() }).strict(),
+  z.object({ path: z.literal(""), sampleBytes: z.number().int().nonnegative().max(uploadSampleLimits.bytes) }).strict(),
+]);
 
 const noBodySchema = z.object({ kind: z.literal("none") }).strict();
 const templatedBodySchema = z.object({
@@ -157,6 +163,7 @@ const graphqlBodySchema = z.object({
   query: z.string(),
   variables: z.string().optional(),
   operationName: z.string().optional(),
+  variableSchemas: StringRecordSchema(SchemaNodeSchema).optional(),
 }).strict();
 const UrlEncodedFieldSchema = z.object({
   id: AssetIdSchema,
@@ -178,6 +185,7 @@ const multipartTextEntrySchema = z.object({
 }).strict();
 const multipartFileEntrySchema = z.object({
   kind: z.literal("file"),
+  upload: UploadWireSchema.optional(),
   id: AssetIdSchema,
   name: z.string(),
   file: LocalFileReferenceSchema,
@@ -192,6 +200,7 @@ const multipartBodySchema = z.object({
 }).strict();
 const binaryBodySchema = z.object({
   kind: z.literal("binary"),
+  upload: BinaryUploadWireSchema.optional(),
   file: LocalFileReferenceSchema,
   contentType: z.string(),
 }).strict();

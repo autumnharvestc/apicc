@@ -2,6 +2,10 @@ import type { ApiAsset, ApiTestCase, ComponentAsset, HttpRequest, JsonValue, Mod
 import { stableJson, validateSchemaValue, type ResponseChoice } from "../assert/schemaValue.js";
 import { isCredentialFieldName } from "../import/schemaMapping.js";
 import { isFormFileMediaType } from "../contract/formBody.js";
+import { graphqlOperationKey, hasProtectedInput, matchesGraphqlVariables, protectedInputKey } from "../contract/graphql.js";
+import { xmlCandidates } from "./xmlPlan.js";
+import { uploadCandidates } from "./uploadPlan.js";
+import { inspectUploadFiles, isUploadSample } from "../contract/upload.js";
 import { jsonMediaType, textMediaType } from "../request/containerSettings.js";
 import { hasUnsafeNumber, samples, scalarSeeds, textInput, type Sample, type ConstraintOptions, canTransmit } from "./constraintSamples.js";
 export { checkConstraintInput, constraintSamples, hasUnsafeNumber, numericBounds,
@@ -32,6 +36,7 @@ type Root = {
   field: string;
   value: JsonValue;
   required: boolean;
+  optionalOmission?: boolean;
   location?: ConstraintOptions["location"];
   apply: (candidate: HttpRequest, next: JsonValue | undefined) => void;
 };
@@ -113,7 +118,7 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
       if (hasUnsafeNumber(v)) { note(field, "unsupported"); return false; }
       const text = JSON.stringify(v);
       if (text.length > 65536) { note(field, "limit"); return false; }
-      if (text.includes("{{")) { note(field, "protected"); return false; }
+      if (hasProtectedInput(v)) { note(field, "protected"); return false; }
       return check(v, original).pass;
     };
     const explicit = [...preferred, ...(original.parameterExamples ?? []).map(e => e.value), ...(original.examples ?? [])];
@@ -131,6 +136,7 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
       const entries: [string, JsonValue][] = [];
       for (const [key, child] of Object.entries(node.properties)) {
         if (visits > 512) break;
+        if (protectedInputKey(key)) { note(contractChildPath(field, key), "protected"); continue; }
         const next = seed(child, contractChildPath(field, key), [], depth + 1);
         if (next !== undefined) entries.push([key, next]);
       }
@@ -153,8 +159,22 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
     return;
   }
 
+  // Never rebuild an object containing protected siblings from a generated seed.
+  // Only its non-sensitive leaves may change, keeping the source values intact.
+  function bodySeed(schema: SchemaNode, field: string, preferred: JsonValue[], examples: JsonValue[] = []) {
+    const current = preferred[0];
+    if (current !== undefined && hasProtectedInput(current)) {
+      note(field, "protected");
+      if (check(current, schema).pass) return current;
+      return;
+    }
+    return seed(schema, field, [...preferred, ...examples]);
+  }
+
   const roots: Root[] = [];
+  let xml: { content: string; schema: SchemaNode } | undefined;
   let blocked = false;
+  let unboundFile = false;
   const cookieHeader = [...request.headers].reverse().find(binding =>
     parameterDefinition(binding, resources)?.name.toLowerCase() === "cookie");
   for (const group of parameterGroups) request[group].forEach((binding, index) => {
@@ -208,7 +228,7 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
         try { preferred.push(JSON.parse(content)); } catch { note("body", "invalidSeed"); }
         if (preferred.some(hasUnsafeNumber)) { note("body", "unsupported"); return plan; }
       }
-      const value = seed(schema, "body", [...preferred, ...mediaExamples?.map(e => e.value) ?? []]);
+      const value = bodySeed(schema, "body", preferred, mediaExamples?.map(e => e.value));
       if (value === undefined) return plan;
       if (preferred[0] !== value) request.body.content = JSON.stringify(value);
       roots.push({ schema, field: "body", value, required: required ?? false, apply(candidate, next) {
@@ -232,9 +252,10 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
     fields.forEach((row, index) => {
       const field = contractChildPath("body", row.name);
       if ("file" in row) {
-        if (row.enabled && !row.file.path.trim()) { note(field, "fileMissing"); blocked = true; }
-        else if (row.enabled && row.contentType !== undefined && !isFormFileMediaType(row.contentType)) { note(field, "transport"); blocked = true; }
-        else note(field, "preserved");
+        const missing = row.enabled && !row.file.path.trim() && !isUploadSample(row.file);
+        if (missing) { note(field, "fileMissing"); unboundFile = true; }
+        if (row.enabled && row.contentType !== undefined && !isFormFileMediaType(row.contentType)) { note(field, "transport"); blocked = true; }
+        else if (!missing) note(field, "preserved");
         return;
       }
       if (repeated.has(row.name)) { note(field, "duplicate"); return; }
@@ -257,17 +278,35 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
       note(field, "wireText");
     });
   } else if (request.body.kind === "binary") {
-    if (!request.body.file.path.trim()) { note("body", "fileMissing"); blocked = true; }
-    else if (!isFormFileMediaType(request.body.contentType)) { note("body", "transport"); blocked = true; }
+    if (!request.body.file.path.trim() && !isUploadSample(request.body.file)) { note("body", "fileMissing"); unboundFile = true; }
+    if (!isFormFileMediaType(request.body.contentType)) { note("body", "transport"); blocked = true; }
     else note(request.body.contentType, "preserved");
   } else if (request.body.kind === "graphql") {
-    const { query, operationName, variables } = request.body;
+    const { query, operationName, variables, variableSchemas } = request.body;
     if ([query, operationName, variables].some(value => value?.includes("{{"))) note("GraphQL", "protected");
     else {
       try {
-        const value = variables?.trim() ? JSON.parse(variables) : {};
-        if (!value || typeof value !== "object" || Array.isArray(value) || hasUnsafeNumber(value)) {
+        const data = variables?.trim() ? JSON.parse(variables) as JsonValue : {};
+        const key = graphqlOperationKey(request.body);
+        const source = variableSchemas && key !== undefined && Object.hasOwn(variableSchemas, key) ? variableSchemas[key] : undefined;
+        const schema = source && resolve(source, "body.variables");
+        if (!data || typeof data !== "object" || Array.isArray(data) || hasUnsafeNumber(data)) {
           note("GraphQL", "transport"); blocked = true;
+        } else if (schema?.kind === "object" && !matchesGraphqlVariables(request.body, schema, node => resolve(node, "body.variables"))) {
+          note("GraphQL", "graphqlChanged");
+        } else if (schema?.kind === "object") {
+          for (const [name, child] of Object.entries(schema.properties)) {
+            const field = contractChildPath("body.variables", name);
+            if (protectedInputKey(name)) { note(field, "protected"); continue; }
+            const current = Object.hasOwn(data, name) ? [data[name]] : [];
+            const value = bodySeed(child, field, current);
+            if (value === undefined) continue;
+            roots.push({ schema: child, field, value, required: schema.required.includes(name), optionalOmission: true, apply(candidate, next) {
+              if (candidate.body.kind !== "graphql") return;
+              const payload = { ...data, [name]: next };
+              candidate.body.variables = JSON.stringify(payload);
+            } });
+          }
         } else note("GraphQL", "preserved");
       } catch { note("GraphQL", "transport"); blocked = true; }
     }
@@ -276,6 +315,7 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
     const media = textMediaType(kind, mediaType);
     if (!media) { note("body", "transport"); blocked = true; }
     else if (content.includes("{{")) note(media, "protected");
+    else if (kind === "xml" && schema) xml = { content, schema };
     else if (kind === "text" && schema) {
       const node = resolve(schema, "body");
       if (node?.kind === "scalar" && node.type === "string") {
@@ -287,7 +327,13 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
       } else note(media, "unsupported");
     } else note(media, "preserved");
   }
-  if (blocked || !roots.length) { note("request", "seed"); return plan; }
+  const upload = request.body.kind === "binary" || request.body.kind === "multipart" ? request.body : undefined;
+  if (upload) {
+    const files = upload.kind === "binary" ? [upload.file] : upload.entries.flatMap(entry => entry.enabled && entry.kind === "file" ? [entry.file] : []);
+    const inspection = inspectUploadFiles(files);
+    if (inspection.error) { note("body", inspection.error === "limit" ? "limit" : "mixedFiles"); blocked = true; }
+  }
+  if (blocked || !roots.length && !xml && !upload) { note("request", "seed"); return plan; }
   if (JSON.stringify(request).length > 131072) { note("request","limit"); return plan; }
   const previous = new Set(api.cases.flatMap(c => {
     const r = c.requestOverride ?? api.contract.request;
@@ -308,6 +354,7 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
     if (!node) return;
     if (node.kind === "object" && value && typeof value === "object" && !Array.isArray(value)) {
       for (const [k, child] of Object.entries(node.properties)) {
+        if (protectedInputKey(k)) { note(contractChildPath(field, k), "protected"); continue; }
         if (Object.hasOwn(value, k)) visit(root, child, value[k]!, [...path, k], contractChildPath(field, k), node.required.includes(k));
       }
     }
@@ -317,18 +364,20 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
         visit(root, node.items, item, [...path, index], field + "[" + index + "]", false);
       }
     }
+    if (hasProtectedInput(value)) { note(field, "protected"); return; }
     const origin = schema.kind === "modelRef" ? context.getModel(schema.modelId)?.name ?? field : field;
     const examples = schema.parameterExamples ?? (!path.length && !root.location && request.protocol === "http" && request.body.kind === "json" ? request.body.mediaExamples : undefined);
     const entries: Sample[] = [
+      ...(root.optionalOmission && node.default !== undefined ? [["default", node.default] as Sample] : []),
       ...(examples ?? []).slice(0,10).map(e => ["sample:" + e.name, e.value] as Sample),
-      ...samples(node, value, required, () => node.kind === "array" ? seed(node.items, field + "[0]") : undefined),
+      ...samples(node, value, required || !path.length && !!root.optionalOmission, () => node.kind === "array" ? seed(node.items, field + "[0]") : undefined),
     ];
     if (root.location && typeof value !== "string") entries.push(["empty", ""]);
     for (const [rule, input] of entries) {
       if (rows.length >= limit) { note(field, "limit"); break; }
       if (input !== undefined && hasUnsafeNumber(input)) { note(field, "unsupported"); continue; }
       if (input !== undefined && JSON.stringify(input).length > 65536) { note(field, "limit"); continue; }
-      if (input !== undefined && JSON.stringify(input).includes("{{")) { note(field, "protected"); continue; }
+      if (input !== undefined && hasProtectedInput(input)) { note(field, "protected"); continue; }
       if (root.location && (!canTransmit(input, root.location) || rule === "type" && typeof value === "string")) continue;
       const candidate = copy(request) as HttpRequest;
       let next: JsonValue | undefined = input;
@@ -340,7 +389,7 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
         else parent[path.at(-1)!] = input;
       }
       const result = next === undefined ? undefined : check(next, root.schema);
-      const reason = next === undefined ? "required" : result?.pass ? undefined : result?.schemaPath?.split(".").at(-1) ?? "unsupported";
+      const reason = next === undefined ? required ? "required" : undefined : result?.pass ? undefined : result?.schemaPath?.split(".").at(-1) ?? "unsupported";
       if (node.kind === "array" && Array.isArray(input)) {
         if ((rule === "minimum" || rule === "maximum") && reason) { note(field, "unsupported"); continue; }
         if (rule === "minItems" || rule === "maxItems" || rule === "uniqueItems") {
@@ -356,12 +405,35 @@ export function planContractTests(api: ApiAsset, resources: ContractResources = 
       add(field, rule, origin, input, reason, candidate);
     }
   }
-  const first = roots.find(r => !r.location) ?? roots[0]!;
-  const baseline = first.value && typeof first.value === "object" && !Array.isArray(first.value) ?
-    Object.entries(first.value).find(([,v]) => typeof v === "number") : undefined;
-  const initial = copy(request);
-  if (first.location) first.apply(initial, first.value);
-  add(baseline ? contractChildPath(first.field, baseline[0]) : first.field, "baseline", first.field, baseline ? baseline[1] : first.value, undefined, initial);
+  if (upload) {
+    if (request.headers.some(binding => binding.enabled !== false && parameterDefinition(binding, resources)?.name.toLowerCase() === "content-type")) {
+      note("body", "transport");
+    } else uploadCandidates(upload, key => contractChildPath("body", key), note, (field, rule, input, reason, body) => {
+      const candidate = copy(request);
+      candidate.body = copy(body);
+      add(field, rule, field, input, reason, candidate);
+      if (rows.length >= (roots.length && !unboundFile ? limit / 2 : limit)) { note(field, "limit"); return false; }
+      return true;
+    });
+    if (unboundFile || !roots.length) { if (!rows.length) note("request", "seed"); return plan; }
+  }
+  if (xml) xmlCandidates(xml.content, xml.schema, resources, note, (field, rule, input, reason, content) => {
+    if (rows.length >= (roots.length ? limit / 2 : limit)) { note(field, "limit"); return false; }
+    if (content.length > 131072) { note(field, "limit"); return true; }
+    const candidate = copy(request) as HttpRequest;
+    if (candidate.body.kind === "xml") candidate.body.content = content;
+    add(field, rule, field, input, reason, candidate);
+    return true;
+  });
+  if (!roots.length) return plan;
+  const first = roots.find(r => !r.location && !hasProtectedInput(r.value)) ?? roots.find(r => r.location);
+  if (first) {
+    const baseline = first.value && typeof first.value === "object" && !Array.isArray(first.value) ?
+      Object.entries(first.value).find(([,v]) => typeof v === "number") : undefined;
+    const initial = copy(request);
+    if (first.location || first.optionalOmission) first.apply(initial, first.value);
+    add(baseline ? contractChildPath(first.field, baseline[0]) : first.field, "baseline", first.field, baseline ? baseline[1] : first.value, undefined, initial);
+  }
   for (const root of roots) visit(root, root.schema, root.value, [], root.field, root.required);
   return plan;
 }

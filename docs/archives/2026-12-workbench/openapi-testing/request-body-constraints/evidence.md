@@ -88,33 +88,33 @@
 | PLAIN-2 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
 | PLAIN-2 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
 | PLAIN-2 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| UPLOAD-1 | 本地 | 待实施 | — | — | — | 待补文件约束配置 |
-| UPLOAD-1 | 在线 | 待实施 | — | — | — | 待补文件约束配置 |
-| UPLOAD-2 | 本地 | 待实施 | — | — | — | 待补单文件约束配置 |
-| UPLOAD-2 | 在线 | 待实施 | — | — | — | 待补单文件约束配置 |
-| UPLOAD-3 | 本地 | 待实施 | — | — | — | 待验证多部分文件样例 |
-| UPLOAD-3 | 本机 | 待实施 | — | — | — | 待验证多部分文件样例 |
-| UPLOAD-3 | 代理 | 待实施 | — | — | — | 待验证多部分文件样例 |
-| UPLOAD-4 | 本地 | 待实施 | — | — | — | 待验证二进制异常样例 |
-| UPLOAD-4 | 本机 | 待实施 | — | — | — | 待验证二进制异常样例 |
-| UPLOAD-4 | 代理 | 待实施 | — | — | — | 待验证二进制异常样例 |
-| UPLOAD-5 | 本地 | 待实施 | — | — | — | 待核对业务负例与平台限制 |
-| UPLOAD-5 | 本机 | 待实施 | — | — | — | 待核对业务负例与平台限制 |
-| UPLOAD-5 | 代理 | 待实施 | — | — | — | 待核对业务负例与平台限制 |
-| GQL-1 | 本地 | 待实施 | — | — | — | 待补变量契约 |
-| GQL-1 | 在线 | 待实施 | — | — | — | 待补变量契约 |
-| GQL-2 | 本地 | 待实施 | — | — | — | 待核对变量用例与传输 |
-| GQL-2 | 本机 | 待实施 | — | — | — | 待核对变量用例与传输 |
-| GQL-2 | 代理 | 待实施 | — | — | — | 待核对变量用例与传输 |
+| UPLOAD-1 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-1 | 在线 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-2 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-2 | 在线 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-3 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-3 | 本机 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-3 | 代理 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-4 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-4 | 本机 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-4 | 代理 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-5 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-5 | 本机 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| UPLOAD-5 | 代理 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
+| GQL-1 | 本地 | 部分 | ef2abf56 → B4 操作变量声明、输入结构及候选 | graphqlContracts 定向通过，含声明失配、嵌套敏感值 | — | 待客户端按当前操作采用及收件 |
+| GQL-1 | 在线 | 部分 | ef2abf56 → B4 操作变量声明、输入结构及候选 | graphqlContracts 定向通过，含声明失配、嵌套敏感值 | — | 待客户端按当前操作采用及收件 |
+| GQL-2 | 本地 | 部分 | ef2abf56 → B4 操作变量声明、输入结构及候选 | graphqlContracts 定向通过，含声明失配、嵌套敏感值 | — | 待客户端按当前操作采用及收件 |
+| GQL-2 | 本机 | 部分 | ef2abf56 → B4 操作变量声明、输入结构及候选 | graphqlContracts 定向通过，含声明失配、嵌套敏感值 | — | 待客户端按当前操作采用及收件 |
+| GQL-2 | 代理 | 部分 | ef2abf56 → B4 操作变量声明、输入结构及候选 | graphqlContracts 定向通过，含声明失配、嵌套敏感值 | — | 待客户端按当前操作采用及收件 |
 
 ## P3 · XML 结构与用例
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| XMLBODY-1 | 本地 | 待实施 | — | — | — | 现有通用 Schema 入口不表达完整 XML 语义 |
-| XMLBODY-1 | 在线 | 待实施 | — | — | — | 现有通用 Schema 入口不表达完整 XML 语义 |
-| XMLBODY-2 | 本地 | 待实施 | — | — | — | 待支持 XSD 对照 |
-| XMLBODY-2 | 在线 | 待实施 | — | — | — | 待支持 XSD 对照 |
-| XMLBODY-3 | 本地 | 待实施 | — | — | — | 待支持 XML 用例生成与实发 |
-| XMLBODY-3 | 本机 | 待实施 | — | — | — | 待支持 XML 用例生成与实发 |
-| XMLBODY-3 | 代理 | 待实施 | — | — | — | 待支持 XML 用例生成与实发 |
+| XMLBODY-1 | 本地 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
+| XMLBODY-1 | 在线 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
+| XMLBODY-2 | 本地 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
+| XMLBODY-2 | 在线 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
+| XMLBODY-3 | 本地 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
+| XMLBODY-3 | 本机 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
+| XMLBODY-3 | 代理 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
