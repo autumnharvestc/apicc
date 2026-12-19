@@ -84,6 +84,16 @@ test('CI158: the readiness probe and both seeders reach first-login consumers ac
   assert.ok(!commands(analyze([startupTest])).some(s => s.startsWith('docker ')));
 });
 
+test('online execution builds the real Electron stress child before starting the worker tests', () => {
+  const worker = desktop + '/tests/main/online/execution.test.ts';
+  const steps = commands(analyze([worker]));
+  const compile = 'pnpm -C ' + desktop + ' build:electron';
+  const at = steps.indexOf(compile);
+  assert.ok(at >= 0 && at < steps.findIndex(s => s.includes(worker)));
+  assert.equal(steps.filter(s => s === compile).length, 1);
+  assert.ok(!commands(analyze([desktop + '/tests/renderer/App.test.ts'])).includes(compile));
+});
+
 test('CI158: terminal progress changes select real delivery, receipt and ledger maintenance', () => {
   for (const entry of ['RunnerControlService', 'StressResourceReservations']) {
     const p = analyze(['server/src/main/java/com/autumnharvestc/server/execution/jobs/' + entry + '.java']);

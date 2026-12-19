@@ -204,6 +204,8 @@ export function jobs(p) {
     if (boundary && pkg === runtime) step('node', 'apps/collaboration-runtime/scripts/generate-java-boundary.mjs', '--check');
   }
   const selected = Object.keys(p.tests).sort();
+  // The real child is forked from dist-electron, outside Vitest's TS loader.
+  if (selected.includes(desktop + '/tests/main/online/execution.test.ts')) pnpm(desktop, 'build:electron');
   const mvn = ['-s', 'server/.mvn/settings.xml', '-f', 'server/pom.xml'];
   if (touched.has('server')) step('mvn', ...mvn, 'test-compile');
   if (selected.some(f => /(?:gitSsh|f7g-acceptance|SyncCheckFixtureTransportTest)\./.test(f) && !f.startsWith('scripts/'))) {
