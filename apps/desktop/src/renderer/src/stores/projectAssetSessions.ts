@@ -45,7 +45,7 @@ export function projectAssetLinks(owner: ProjectAssetDrafts, t: (key: string) =>
     const busy = owner.pending.has(id);
     items.push({
       key: "asset:" + id, place: { view: "api", pane: "assets", id, title }, blocked: busy,
-      status: busy ? t("nav.saving") : hasAssetControlDrafts(owner, scope, true) ? t("nav.failure") : t("contract.projectAssets"),
+      status: busy ? t("nav.saving") : hasAssetControlDrafts(owner, scope, true) ? t("nav.invalidDraft") : t("contract.projectAssets"),
     });
   }
   for (const [id, draft] of owner.models) {

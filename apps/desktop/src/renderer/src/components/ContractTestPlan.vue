@@ -50,7 +50,7 @@ const labels: Record<string, [string,string]> = {
 function label(key: string) {
   return key.startsWith("sample:") ? tr("示例","Example") + " · " + key.slice(7) : labels[key]?.[locale.value === "zh-CN" ? 0 : 1] ?? key;
 }
-const field = (path: string) => path.replace(/^[^.[]+/, label);
+const field = (path: string) => path.replace(/^[^.[\/]+/, label);
 function value(input?: JsonValue): string {
   if (input === undefined) return tr("省略","Omitted");
   if (Array.isArray(input)) return tr(input.length + " 个元素", input.length + " items");

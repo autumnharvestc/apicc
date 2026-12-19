@@ -29,6 +29,7 @@ it("routes each unsaved link to its own draft across remounts and rejects stale 
   const [model, example] = links.value;
   expect(model!.place.title).toContain("订单模型");
   expect(example!.place.title).toContain("示例");
+  expect(example!.status).toBe("输入有误");
   expect(sessions.hasDrafts("A")).toBe(true);
   expect(sessions.hasDrafts("B")).toBe(false);
   panel.unmount();

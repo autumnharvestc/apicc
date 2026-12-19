@@ -122,10 +122,15 @@ describe("Contract asset editor", () => {
     design.setControlDraft(path(retained), '["preserved"]', null);
     await expect(editor.save()).rejects.toThrow("design-invalid-json");
     const wrapper = await mountRequestEditor(editor,current);
-    await wrapper.setProps({ "onClear-parameter-draft": design.clearControlDrafts });
+    await wrapper.setProps({ "onClear-parameter-draft": design.clearControlDrafts, designControls: design });
+    await wrapper.get('[data-testid="save-btn"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[data-testid="save-error"]').text()).toContain("请先修正");
+    expect(wrapper.text()).not.toContain("design-invalid-json");
     await wrapper.get('[data-testid="tab-query"]').trigger("click");
     await wrapper.get('[data-testid="kv-remove"]').trigger("click");
     expect(design.activeControlDrafts[path(single)]).toBeUndefined();
+    expect(wrapper.find('[data-testid="save-error"]').exists()).toBe(false);
     expect(design.activeControlDrafts[path(batch)]?.error).toBe("invalid");
     await wrapper.get('[data-testid="bulk-edit-query"]').trigger("click"); await flushPromises();
     const body = new DOMWrapper(document.body);
@@ -300,9 +305,13 @@ describe("Contract asset editor", () => {
 
     await queryFields()[0]!.setValue("saved by request");
     const requestSave = vi.spyOn(current.api, "apiRequestDraftSave");
+    const pendingDraft = vi.spyOn(editor, "saveRequestDraft");
     await wrapper.get('[data-testid="request-more"]').trigger("click");
     await requestMenuOption("save-request-btn").trigger("click");
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true));
+    await vi.waitFor(() => expect(pendingDraft).toHaveBeenCalledOnce());
+    await pendingDraft.mock.results[0]!.value;
+    await flushPromises();
+    expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true);
     expect(requestSave.mock.calls[0]?.[1].query[0]?.value).toBe("saved by request");
     await queryFields()[0]!.setValue("");
     expect(activeRequest.query[0]!.value).toBe("");
@@ -346,8 +355,10 @@ describe("Contract asset editor", () => {
     expect(editor.api!.contract.request.path).toBe("/request-draft-only");
     await wrapper.get('[data-testid="request-more"]').trigger("click");
     await requestMenuOption("save-request-btn").trigger("click");
+    await vi.waitFor(() => expect(saveDraft).toHaveBeenCalledOnce());
+    await saveDraft.mock.results[0]!.value;
     await flushPromises();
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true));
+    expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true);
 
     expect(saveDraft).toHaveBeenCalledOnce();
     expect(saveApiDraft).toHaveBeenCalledOnce();
@@ -402,9 +413,13 @@ describe("Contract asset editor", () => {
     expect(feedback().exists()).toBe(false);
 
     editor.api!.contract.metadata.description = "pending description";
+    const requestSave = vi.spyOn(editor, "saveRequestDraft");
     await wrapper.get('[data-testid="request-more"]').trigger("click");
     await requestMenuOption("save-request-btn").trigger("click");
-    await vi.waitFor(() => expect(feedback().text()).toContain("请求已保存，其他修改未保存"));
+    await vi.waitFor(() => expect(requestSave).toHaveBeenCalledOnce());
+    await requestSave.mock.results[0]!.value;
+    await flushPromises();
+    expect(feedback().text()).toContain("请求已保存，其他修改未保存");
     expect(editor.dirty).toBe(true);
     await value().setValue("third");
     expect(editor.dirty).toBe(true);
@@ -464,8 +479,8 @@ describe("Contract asset editor", () => {
       });
     }
 
-    await wrapper.get('[data-testid="save-btn"]').trigger("click");
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true));
+    await saveEditorFromUi(wrapper, editor);
+    expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true);
     editor.evictProject(current.projectLocator, current.root);
     await editor.load(current.apiLocator);
     const reopened = editor.api!.contract.request;
@@ -497,8 +512,8 @@ describe("Contract asset editor", () => {
     await flushPromises();
     await wrapper.get('[data-testid="body-remove-field-0"]').trigger("click");
     expect(request.body).toEqual({ kind: "urlencoded", fields: [expect.objectContaining({ name: "keep-me", value: "kept" })] });
-    await wrapper.get('[data-testid="save-btn"]').trigger("click");
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true));
+    await saveEditorFromUi(wrapper, editor);
+    expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true);
     editor.evictProject(current.projectLocator, current.root);
     await editor.load(current.apiLocator);
     const afterUrlencodedSave = editor.api!.contract.request;
@@ -520,8 +535,8 @@ describe("Contract asset editor", () => {
     expect(entries.entries[index]).toMatchObject({
       kind: "file", file: { path: "C:/fixtures/request.json" }, contentType: "application/json",
     });
-    await wrapper.get('[data-testid="save-btn"]').trigger("click");
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true));
+    await saveEditorFromUi(wrapper, editor);
+    expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true);
     editor.evictProject(current.projectLocator, current.root);
     await editor.load(current.apiLocator);
     const reopened = editor.api!.contract.request;
@@ -646,8 +661,8 @@ describe("Contract asset editor", () => {
     if (!inline || inline.kind !== "inline") throw new Error("Expected inline response");
     expect(inline.headers).toEqual({ "Content-Type": "application/json", "1A": "two" });
 
-    await wrapper.get('[data-testid="save-btn"]').trigger("click");
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true));
+    await saveEditorFromUi(wrapper, editor);
+    expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true);
     editor.evictProject(current.projectLocator, current.root);
     await editor.load(current.apiLocator);
     await flushPromises();
@@ -829,8 +844,8 @@ describe("Contract asset editor", () => {
     await wrapper.get('[data-path="$.*"] [data-testid="schema-kind"]').setValue("integer");
     expect(request.body).toMatchObject({ kind: "json", schema: { kind: "object", additionalProperties: { kind: "scalar", type: "integer" } } });
 
-    await wrapper.get('[data-testid="save-btn"]').trigger("click");
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true));
+    await saveEditorFromUi(wrapper, editor);
+    expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true);
     editor.evictProject(current.projectLocator, current.root);
     await editor.load(current.apiLocator);
     const reopened = editor.api!.contract.request;
@@ -1406,8 +1421,8 @@ describe("Contract asset editor", () => {
       content: { "application/json": { examples: [{ kind: "inline", id: exampleId, value: { ready: false } }] } },
     });
     await wrapper.get('[data-testid="response-status-0"]').setValue("201");
-    await wrapper.get('[data-testid="save-btn"]').trigger("click");
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true));
+    await saveEditorFromUi(wrapper, editor);
+    expect(wrapper.find('[data-testid="save-feedback"]').exists()).toBe(true);
     editor.evictProject(fixture.projectLocator, root);
     await editor.load(fixture.apiLocator);
     expect(editor.api!.contract.responses[0]).toMatchObject({

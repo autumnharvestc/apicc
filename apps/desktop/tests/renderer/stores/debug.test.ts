@@ -147,6 +147,48 @@ describe("debug store", () => {
     expect(debug.sending).toBe(false);
   });
 
+  it.each([false, true])("从测试运行已保存用例时附带项目及当前修订，普通调试不建任务（请求页打开 %s）", async (opened) => {
+    const { api, editor, ws, project, apiNode } = await seeded();
+    const tabs = opened ? requestTabsFor(ws, project.locator) : undefined;
+    tabs?.open({ kind: "asset", locator: apiNode.locator });
+    const debug = useDebugStore(api, editor, () => ({ root: ws.root, readOnly: false }), tabs);
+    const testCase = editor.api!.cases[0]!;
+    const start = vi.spyOn(api, "debugStart");
+    await api.modelCreate(project.locator, { name: "模型新增", description: "", schema: { kind: "scalar", type: "string" } });
+    const { context } = await api.listTestingAssets({ root: ws.root, project: project.locator });
+    expect(context.revision).not.toBe(ws.revision);
+    await debug.runCase(editor, { caseId: testCase.id, scope: testCase.scope });
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ mode: "case" }), context);
+    expect(debug.caseRunFor(editor, { caseId: testCase.id, scope: testCase.scope })?.result).toBeTruthy();
+    expect(start).toHaveBeenCalledTimes(1);
+    await debug.send(editor);
+    expect(start.mock.calls[1]).toEqual([expect.objectContaining({ mode: "request" })]);
+  });
+
+  it("取用例上下文期间切换工作区不得发送或残留运行态", async () => {
+    const { api, editor, ws, project } = await seeded();
+    const owner = { root: ws.root, readOnly: false };
+    const debug = useDebugStore(api, editor, () => owner);
+    const testCase = editor.api!.cases[0]!;
+    const identity = { caseId: testCase.id, scope: testCase.scope };
+    const assets = await api.listTestingAssets({ root: ws.root, project: project.locator });
+    let finish!: () => void;
+    const lookup = vi.spyOn(api, "listTestingAssets").mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve(assets);
+    }));
+    const start = vi.spyOn(api, "debugStart");
+    const result = debug.runCase(editor, identity);
+    expect(lookup).toHaveBeenCalledOnce();
+    owner.root += "-other";
+    finish();
+    await result;
+    expect(start).not.toHaveBeenCalled();
+    owner.root = ws.root;
+    expect(debug.caseRunFor(editor, identity)).toBeUndefined();
+    expect(debug.starting).toBe(false);
+    expect(debug.sending).toBe(false);
+  });
+
   it("case run明确使用已保存identity且不会隐式保存草稿", async () => {
     const { api, editor, debug, project } = await seeded();
     const testCase = editor.api!.cases[0]!;

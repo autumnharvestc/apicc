@@ -676,6 +676,7 @@
     "removed": "Pending deletion",
     "saving": "Saving",
     "conflict": "Conflict",
+    "invalidDraft": "Invalid input",
     "failure": "Save failed",
     "debug": "Debug",
     "cases": "Cases",

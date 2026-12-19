@@ -116,6 +116,18 @@ export function useDebugStore(
   getContext: () => LocalWorkspaceContext = () => ({ root: "", readOnly: false }),
   requestTabs?: RequestTabsStore,
 ) {
+  // A saved case belongs to the same project history whether opened in Test or in a request tab.
+  // An ordinary send or a replay must not be indexed as a new case task.
+  async function startCase(invocation: Extract<DebugInvocation, { mode: "case" }>, valid: () => boolean) {
+    const { root } = getContext();
+    const { workspaceId, groupId, projectId } = invocation.locator;
+    const project = { workspaceId, groupId, projectId };
+    // Other editors may have advanced the active snapshot without refreshing the directory.
+    // Read only the current session; debugStart still checks this revision before dispatch.
+    const { context } = await api.listTestingAssets({ root, project });
+    if (!valid() || getContext().root !== root) return;
+    return api.debugStart(invocation, context);
+  }
   const pendingCancellation = new Map<string, Promise<DebugCancelResult>>();
   function cancelActiveRun(owner: { activeRunId: string | null; cancelRunId: string | null }): Promise<DebugCancelResult> {
     const runId = owner.activeRunId;
@@ -450,7 +462,8 @@ export function useDebugStore(
             if (!invocation) throw new Error("缺少调试调用信息");
             result = await runFn(invocation);
           } else if (invocation) {
-            const started = await api.debugStart(invocation);
+            const started = invocation.mode === "case" ? await startCase(invocation, ownerIsCurrent) : await api.debugStart(invocation);
+            if (!started) return;
             if (!registerRunId(started.runId)) {
               void api.debugCancel({ runId: started.runId });
               return;
@@ -896,7 +909,8 @@ export function useDebugStore(
             if (!invocation) throw new Error("缺少调试调用信息");
             result = await runFn(invocation);
           } else if (invocation) {
-            const started = await api.debugStart(invocation);
+            const started = invocation.mode === "case" ? await startCase(invocation, () => epoch === this.sendEpoch && contextIsCurrent()) : await api.debugStart(invocation);
+            if (!started) return;
             if (!registerRunId(started.runId)) {
               void api.debugCancel({ runId: started.runId });
               return;

@@ -213,6 +213,21 @@ describe("CasePanel", () => {
     expect(editor.api!.cases[0]!.assertions).toHaveLength(before.cases[0]!.assertions.length + 1);
     expect((await api.apiGet(apiLocator)).api).toEqual(before);
   });
+  it("在候选列表按中文正文路径筛选 XML 属性", async () => {
+    const { wrapper, editor } = await mountCasePanel({ workbench:true });
+    const {request} = editor.api!.contract;
+    if (request.protocol !== "http") throw Error("HTTP required");
+    request.body = {kind:"xml",content:'<order qty="2"/>',schema:{
+      kind:"object",properties:{"/order/@qty":{kind:"scalar",type:"integer",minimum:1,maximum:5}},
+      required:["/order/@qty"],additionalProperties:true,
+    }};
+    await editor.save();
+    await wrapper.get('[data-testid="contract-preview"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="contract-filter"]').setValue("正文/order/@qty");
+    expect(wrapper.get('.plan-rows').text()).toContain("正文/order/@qty");
+  });
+
   it("previews, cancels and saves selected contract cases as one batch without saving unrelated drafts", async () => {
     const { wrapper, api, editor, apiLocator } = await mountCasePanel({ workbench: true });
     const contract = editor.api!.contract;

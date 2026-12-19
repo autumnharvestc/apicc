@@ -146,6 +146,10 @@ const credentialContextKey = computed(() => {
 });
 const saveFeedback = ref<"" | "debugLoop.freeSavedInherited" | "debugLoop.requestSaved" | "editor.saved">("");
 const saveError = ref("");
+const contractSaveError = "design-invalid-json";
+watch(() => props.designControls?.activeControlDrafts, () => {
+  if (saveError.value === contractSaveError) saveError.value = "";
+}, { deep: true });
 const saveDiskFailure = ref<LocalWorkspaceFailure | null>(null);
 const diskConflict = computed(() => props.editor.activeKey ? props.editor.sessions[props.editor.activeKey]?.diskConflicts : undefined);
 const blockedAssetSave = computed(() => Object.values(diskConflict.value ?? {}).some(Boolean));
@@ -816,7 +820,7 @@ async function saveRequest(requestOnly: boolean) {
       </section>
       <p v-if="cancelError" class="request-feedback error" role="alert">{{ cancelError }}</p>
       <span v-if="saveFeedback" class="request-feedback" role="status" data-testid="save-feedback">{{ hasUnsaved && saveFeedback !== "debugLoop.freeSavedInherited" ? (locale.startsWith("zh") ? "请求已保存，其他修改未保存" : "Request saved. Other edits are unsaved.") : t(saveFeedback) }}</span>
-      <span v-if="saveError" class="request-feedback error" role="alert" data-testid="save-error">{{ saveDiskFailure ? t(`diskRefresh.error.${saveDiskFailure.reason}`) : saveError }}</span>
+      <span v-if="saveError" class="request-feedback error" role="alert" data-testid="save-error">{{ saveDiskFailure ? t(`diskRefresh.error.${saveDiskFailure.reason}`) : saveError === contractSaveError ? t("design.fixInvalidContract") : saveError }}</span>
       <a-button v-if="saveError && saveDiskFailure && refreshDisk && isRefreshableFailure(saveDiskFailure)" class="disk-retry" size="small" data-testid="request-refresh-disk"
         :disabled="refreshingDisk" @click="refreshDisk">{{ t("diskRefresh.action") }}</a-button>
     </header>

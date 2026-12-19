@@ -5159,10 +5159,14 @@ describe("App 测试模块装配（M9-D）", () => {
       await selectEnvironment(requestEnvironment.id);
       const run = wrapper.get(`[data-testid="case-run-${first.id}"]`);
       expect(run.attributes("disabled")).toBeUndefined();
+      const { context } = await failingApi.listTestingAssets({
+        root: debug.requestTabForSession(editor.activeKey!)!.root,
+        project: project.locator,
+      });
       await run.trigger("click");
-      expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      await vi.waitFor(() => expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         mode: "case", environmentId: requestEnvironment.id, case: expect.objectContaining({ caseId: first.id, scope: first.scope }),
-      }));
+      }), context));
       expect(wrapper.get('[data-testid="test-result"]').text()).toContain(requestEnvironment.name);
       expect(wrapper.get('[data-testid="case-panel"]').text()).toContain("此用例正在运行");
       await wrapper.findAll(".case-choice").find((row) => row.text().includes(other.name))!.trigger("click");

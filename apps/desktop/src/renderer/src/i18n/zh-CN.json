@@ -676,6 +676,7 @@
     "removed": "待删除",
     "saving": "保存中",
     "conflict": "冲突",
+    "invalidDraft": "输入有误",
     "failure": "保存失败",
     "debug": "调试",
     "cases": "用例",
