@@ -358,13 +358,14 @@ export function createMemoryApi(options?: { root?: string; stressClient?: Memory
 
   function openResult(rootPath: string): OpenResult {
     const workspace = currentWorkspace();
+    const revision = session.revision ?? "";
     return {
       workspace,
-      tree: toTreeNode(workspace),
+      tree: toTreeNode(workspace, revision),
       problems: structuredClone(problems),
       root: rootPath,
       readOnly: session.readOnly,
-      revision: session.revision ?? "",
+      revision,
     };
   }
 
@@ -551,7 +552,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
         root = view.root;
         openedRoot = root;
         problems = view.problems;
-        return { ...view, tree: toTreeNode(view.workspace) };
+        return { ...view, tree: toTreeNode(view.workspace, view.revision) };
       }
       // 目标目录不是工作区：内存有工作区时回退为打开内存态（替身以内存为事实源）；
       // 内存也为空时保留与 session 一致的「缺少工作区文件」错误。
@@ -571,7 +572,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
         throw localWorkspaceError("context-changed", "The active workspace changed.", input.root);
       }
       const view = await session.refreshFromDisk({ ...input, root: session.root }, () => stressActive !== null);
-      return { ...view, root: input.root, tree: toTreeNode(view.workspace) };
+      return { ...view, root: input.root, tree: toTreeNode(view.workspace, view.revision) };
     },
     async wsObserve(input: WorkspaceObservationInput) {
       await ensureReady();
@@ -589,7 +590,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       root = view.root;
       openedRoot = root;
       problems = view.problems;
-      return { ...view, tree: toTreeNode(view.workspace) };
+      return { ...view, tree: toTreeNode(view.workspace, view.revision) };
     },
 
     async wsPickDirectory(): Promise<string> {
@@ -604,7 +605,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
 
     async treeGet(): Promise<LocalTreeNodeDTO> {
       await ensureReady();
-      const tree = { ...toTreeNode(currentWorkspace()), revision:session.revision??undefined };
+      const tree = toTreeNode(currentWorkspace(), session.revision ?? undefined);
       if (tree.source !== "local" || tree.kind !== "root") throw new Error("memory tree must be a local workspace root");
       return tree;
     },

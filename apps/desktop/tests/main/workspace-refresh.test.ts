@@ -12,6 +12,21 @@ const project = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: 
 const globals = { variables: { tenant: "main" }, query: [], headers: [], cookies: [], body: [] };
 
 describe("explicit disk refresh IPC", () => {
+  it("returns the committed workspace revision on every created and reused tree", async () => {
+    const temporary = await makeTempRoot("apicc-tree-revision-");
+    const session = createSession();
+    const deps = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "" });
+    try {
+      const created = await deps.handle(IpcChannel.WsCreate, {}, temporary.path, "workspace");
+      expect(created.tree.revision).toBe(created.revision);
+      expect(await deps.handle(IpcChannel.TreeGet, {})).toEqual(created.tree);
+      const reused = await deps.handle(IpcChannel.WsOpen, {}, created.root);
+      expect(reused.disposition).toBe("reused");
+      expect(reused.tree.revision).toBe(created.revision);
+      expect(reused.tree).toEqual(created.tree);
+    } finally { await temporary.dispose(); }
+  });
+
   it("reads the other process's commit while TreeGet uses the old session and returns typed save conflicts", async () => {
     const temporary = await makeTempRoot("apicc-disk-refresh-");
     const session = createSession();
@@ -27,7 +42,10 @@ describe("explicit disk refresh IPC", () => {
         localWorkspaceFailure: true, reason: "revision-conflict", root: opened.root, project,
       });
       const refreshed = await deps.handle(IpcChannel.WsRefresh, {}, { root: opened.root, workspaceId: workspace.id });
+      expect(opened.tree.revision).toBe(opened.revision);
       expect(refreshed.revision).toBe(written.revision);
+      expect(refreshed.tree.revision).toBe(written.revision);
+      expect(refreshed.tree.revision).not.toBe(opened.tree.revision);
       expect(refreshed.tree.children[0]?.children?.[0]?.label).toBe("externally updated");
       expect(await deps.handle(IpcChannel.TreeGet, {})).toEqual(refreshed.tree);
       expect(session.captureDraftWriteContext().generation).toBe(1);

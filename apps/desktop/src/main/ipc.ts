@@ -513,7 +513,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
       case IpcChannel.WsRefresh: {
         const input = a[0] as WorkspaceRefreshInput;
         const refreshed = await session.refreshFromDisk(input, () => localActivities.has(input.root));
-        return { ...refreshed, tree: toTreeNode(refreshed.workspace) } satisfies IpcResultMap[typeof IpcChannel.WsRefresh];
+        return { ...refreshed, tree: toTreeNode(refreshed.workspace, refreshed.revision) } satisfies IpcResultMap[typeof IpcChannel.WsRefresh];
       }
       case IpcChannel.WsObserve: {
         const input = a[0] as WorkspaceObservationInput;
@@ -521,11 +521,11 @@ export function createIpcDeps(options: IpcDepsOptions) {
       }
       case IpcChannel.WsOpen: {
         const opened = await session.open(a[0] as string, (commit, verifyTarget) => switchWorkspace(owner, commit, verifyTarget), a[1] as ProjectLocator | undefined);
-        return { ...opened, tree: toTreeNode(opened.workspace) } satisfies IpcResultMap[typeof IpcChannel.WsOpen];
+        return { ...opened, tree: toTreeNode(opened.workspace, opened.revision) } satisfies IpcResultMap[typeof IpcChannel.WsOpen];
       }
       case IpcChannel.WsCreate: {
         const created = await session.create(a[0] as string, a[1] as string, (commit, verifyTarget) => switchWorkspace(owner, commit, verifyTarget));
-        return { ...created, tree: toTreeNode(created.workspace) } satisfies OpenResult;
+        return { ...created, tree: toTreeNode(created.workspace, created.revision) } satisfies OpenResult;
       }
       case IpcChannel.WsPickDirectory:
         return pickDirectory();
@@ -534,7 +534,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
       case IpcChannel.TreeGet: {
         const ws = session.workspace;
         if (!ws) throw new Error("尚未打开工作区");
-        return { ...toTreeNode(ws),revision:session.revision??undefined } satisfies IpcResultMap[typeof IpcChannel.TreeGet];
+        return toTreeNode(ws, session.revision ?? undefined) satisfies IpcResultMap[typeof IpcChannel.TreeGet];
       }
       case IpcChannel.NodeCreate: {
         return await createNode(a[0] as NodeCreateInput) satisfies IpcResultMap[typeof IpcChannel.NodeCreate];

@@ -4,8 +4,27 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CredentialError, fileStorage, StressReportSchema, WorkflowSchema, type CredentialScope, type ProtocolClient, type SecretRef, type SecretStore, type StorageAdapter } from "@apicc/core";
+import { makeTempRoot } from "../../main/helpers/contract-assets.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { contractAssetFixture, duplicateContractProjectAcrossGroups } from "../helpers/contract-assets.js";
+
+it("keeps the local tree revision consistent across create, write, open, and disk refresh", async () => {
+  const temporary = await makeTempRoot("apicc-memory-tree-revision-");
+  try {
+    const api = createMemoryApi({ root: temporary.path });
+    const created = await api.wsCreate(temporary.path, "initial");
+    expect(created.tree.revision).toBe(created.revision);
+    expect(await api.treeGet()).toEqual(created.tree);
+    await api.nodeCreate({ kind: "project", parent: { workspaceId: created.workspace.id, groupId: created.workspace.groups[0]!.id }, name: "added" });
+    const opened = await api.wsOpen(temporary.path);
+    expect(opened.tree.revision).toBe(opened.revision);
+    expect(opened.revision).not.toBe(created.revision);
+    expect(await api.treeGet()).toEqual(opened.tree);
+    const refreshed = await api.wsRefresh({ root: opened.root, workspaceId: opened.workspace.id });
+    expect(refreshed.tree.revision).toBe(opened.revision);
+    expect(await api.treeGet()).toEqual(refreshed.tree);
+  } finally { await temporary.dispose(); }
+});
 
 type TestManagedClient = ProtocolClient & { close(): Promise<void> };
 

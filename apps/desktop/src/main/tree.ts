@@ -93,11 +93,12 @@ function projectNode(locator: ProjectLocator, project: ContractProject): LocalTr
   };
 }
 
-export function toTreeNode(workspace: ContractWorkspace): LocalRootTreeNodeDTO {
+export function toTreeNode(workspace: ContractWorkspace, revision?: string): LocalRootTreeNodeDTO {
   const workspaceLocator: WorkspaceLocator = { workspaceId: workspace.id };
   const rootIdentity = { source: "local" as const, kind: "root" as const, locator: workspaceLocator };
   return {
     ...rootIdentity,
+    ...(revision !== undefined ? { revision } : {}),
     id: workspace.id,
     key: localTreeNodeKey(rootIdentity),
     label: workspace.name,
