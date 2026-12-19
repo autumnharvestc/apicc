@@ -1,83 +1,83 @@
 # 项目资产与请求体交互分模式验收
 
-2026-12-19 · CI159 · 基线 ef2abf56 · [需求及验收条件](requirements.md) · [改进前的实测与风险](../schema-responses/review.md) · [核对范围](README.md)
+2026-12-19 · CI159 · 基线 ef2abf56 · [需求及验收条件](requirements.md) · [改进前的实测与风险](../schema-responses/review.md) · [核对范围](README.md) · [发送与历史](../request-body-constraints/matrix-verification.md) · [撤回和实际导出](draft-verification.md)
 
 现状复现保留在原复查页。以下只登记改进结果，实际操作按同一场景的选择、收件、定义和历史填写，注明版本、运行方式与限制。只查过代码的风险不当作已复现的故障。
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| ASSET-01 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSET-01 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-1 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-1 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-2 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-2 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-3 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-3 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSET-02 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSET-02 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-4 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-4 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-5 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-5 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSET-03 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSET-03 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-6 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-6 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSET-04 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSET-04 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-7 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-7 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-8 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETFLOW-8 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETUI-1 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETUI-1 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETUI-2 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETUI-2 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETUI-3 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETUI-3 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETUI-4 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETUI-4 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETUI-5 | 本地 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| ASSETUI-5 | 在线 | 部分 | ef2abf56 → B2 按项目保存资产草稿和引用 | projectAssetSessions、ProjectAssetsEditor、onlineAssetDrafts、projectAssetsRecovery | — | 待实机核对导航和不同权限下的版本变化 |
-| BODYUX-01 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUX-01 | 在线 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYDRAFT-1 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-1 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-2 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-2 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-3 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-3 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-4 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-4 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-5 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-5 | 本机 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-5 | 代理 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-6 | 本地 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYDRAFT-6 | 在线 | 部分 | ef2abf56 → B1 正文及分段独立草稿 | bodyDrafts、OnlineApiEditor | — | 待共同编辑器联查错误定位、保存与三路径实机 |
-| BODYUX-02 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUX-02 | 在线 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYEXP-1 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYEXP-1 | 在线 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYEXP-2 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYEXP-2 | 本机 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYEXP-2 | 代理 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUX-03 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUX-03 | 在线 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUI-1 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUI-1 | 在线 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUI-2 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUI-2 | 在线 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUI-3 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUI-3 | 在线 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUI-4 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUI-4 | 在线 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUI-5 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUI-5 | 在线 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUX-04 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYUX-04 | 在线 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYFILE-1 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYFILE-1 | 在线 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYFILE-2 | 本地 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYFILE-2 | 本机 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
-| BODYFILE-2 | 代理 | 部分 | ef2abf56 → B5 正文统一操作与输入保护 | BodyConstraints、bodyFileField、FormBodyEditor | — | 原生对话框及覆盖用例待复测 |
+| ASSET-01 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-CO7N2Nur.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=同时新增模型、认证、参数、206 响应与非法示例。对照项目不出现五项草稿，回切保留 order 参数名、响应状态、认证原引用及示例错误。放弃主项目后仅对照项目模型仍在；收件=回显 0 次；定义=主项目 66 份原文件逐项哈希不变；历史=新建前、回切与关项目重开后均 0 条 | — |
+| ASSET-01 | 在线 | 已验 | ef2abf56 → B5、B8 客户端（668c5f83 后，index-2He-Utqz.js） | projectAssetSessions、ProjectAssetsEditor，B5 七文件 95 项及 B8 两文件 47 项通过 | 选择=同时新增模型、认证、参数、206 响应与非法示例。对照项目不出现五项草稿，回切保留 order 参数名、响应状态、认证原引用及示例错误。放弃主项目后仅对照项目模型仍在；收件=回显 0 次；定义=主项目 77 份原文件逐项哈希不变，始终为版本 1；历史=新建前、回切与关项目重开后均 0 条 | — |
+| ASSETFLOW-1 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=同名 QA-B2Twin 两项改为 TwinA、TwinB，标题跟随选中项，底栏找回 B 后取消，A 仍可选；收件=隔离服务 0 次；定义=66 份 YAML 逐文件哈希不变；历史=调试历史前后 0 条 | — |
+| ASSETFLOW-1 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=同名 QA-B2Twin 两项改为 TwinA、TwinB，标题跟随选中项，底栏找回 B 后取消，A 仍可选；收件=隔离服务 0 次；定义=在线版本 1，77 份文件逐项哈希不变；历史=调试历史前后 0 条 | — |
+| ASSETFLOW-2 | 本地 | 已验 | ef2abf56 → B5、B8 客户端（668c5f83 后，index-mGXHFlvO.js，双击 index-Dbg9WnFt.js，重试 B8 index-DEOp1cKX.js） | projectAssetsRecovery、onlineAssetDrafts，B5 七文件 95 项及 B8 两文件 47 项通过 | 选择=逐项保存重启核对身份。独立接口文件损坏，提示工作区存在未解决的文件或恢复问题，可从磁盘刷新。保留 QA-B2Pending 和说明，恢复后连续两次点击只创建一份；收件=隔离回显 0 次；定义=逐项从 66 增至 71 份。失效场景 68 份拒绝前后哈希不变，修复后重试仅增至 69 份；历史=创建前及重试后均 0 条 | 双击使用同一帧内两次按钮事件 |
+| ASSETFLOW-2 | 在线 | 已验 | ef2abf56 → B5、B8 客户端（668c5f83 后，index-mGXHFlvO.js，双击 index-Dbg9WnFt.js，重试 B8 index-DEOp1cKX.js） | projectAssetsRecovery、onlineAssetDrafts，B5 七文件 95 项及 B8 两文件 47 项通过 | 选择=逐项保存重启核对身份。编辑员降为只读提示“当前项目权限不允许此操作”，保留 QA-B2Pending，恢复后双击仅存一份。外部改版提示“项目版本已变化”，刷新后可重试；收件=隔离回显 0 次；定义=逐项从版本 1 存到 6。失权时停在版本 3，恢复后 4，外部改版至 5，拒绝旧写入，恢复原内容至 6 后重试 7；历史=创建前及重试后均 0 条 | B5 失权和冲突曾显示内部异常，B8 实机确认已移除内部信息 |
+| ASSETFLOW-3 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-CrWyG4-w.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=取消被新建参数引用的模型，提示先解除 QA-B2Parameter 引用。保留模型，先取消参数再取消模型，剩余三项仍可编辑；收件=回显 0 次；定义=拒绝与解除依赖后 66 份原文件哈希一致；历史=操作前及关项目前均 0 条 | — |
+| ASSETFLOW-3 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-Dbg9WnFt.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=取消被新建参数引用的模型，提示先解除 QA-B2Parameter 引用。保留模型，先取消参数再取消模型，剩余三项仍可编辑；收件=回显 0 次；定义=版本 1 和 77 份原文件均未变化；历史=操作前及关项目前均 0 条 | — |
+| ASSET-02 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=同时保留模型、认证与非法示例，关窗及切回找回原选中示例和错误；底栏分别定位模型和示例，未弹测试资产确认；收件=隔离服务 0 次；定义=66 份 YAML 逐文件哈希不变；历史=调试历史前后 0 条 | 旧构建关闭项目清单显示“保存失败”，index-CrWyG4-w.js 底栏复测已显示“输入有误” |
+| ASSET-02 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，项目回切 index-CrWyG4-w.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=同时保留模型、认证与非法示例，关窗及切回找回原选中示例和错误；底栏分别定位模型和示例，未弹测试资产确认；收件=隔离服务 0 次；定义=在线版本 1，77 份文件逐项哈希不变；历史=调试历史前后 0 条 | 重测关闭清单已显示“输入有误” |
+| ASSETFLOW-4 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，错误分支 index-CrWyG4-w.js） | projectAssetsRecovery、ProjectAssetsEditor，7 文件 95 项通过 | 选择=模型与响应同时改说明，确认放弃模型后响应改动仍在。另在已存参数中录入非法结构，取消放弃保留错误，确认放弃清掉错误、恢复保存按钮；收件=隔离回显 0 次；定义=前场 71 份，参数独立场景 67 份，放弃前后两组文件哈希分别一致；历史=两组均为 0 条 | — |
+| ASSETFLOW-4 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，错误分支 index-Dbg9WnFt.js） | projectAssetsRecovery、ProjectAssetsEditor，7 文件 95 项通过 | 选择=模型与响应同时改说明，确认放弃模型后响应改动仍在。另在已存参数中录入非法结构，取消放弃保留错误，确认放弃清掉错误、恢复保存按钮；收件=隔离回显 0 次；定义=前场保持版本 6，参数独立场景保持版本 2，放弃前后两组文件哈希分别一致；历史=两组均为 0 条 | — |
+| ASSETFLOW-5 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，系统关窗 index-CO7N2Nur.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=主项目三项草稿与对照项目模型隔离。关闭非活动项目能取消找回非法原文，确认只清理指定项目。另在系统关窗确认查看模型和认证两项、数量及退出影响，取消后逐项找回；收件=隔离回显 0 次；定义=两场原 66 份文件哈希一致；历史=两场前后均 0 条 | 终止应用的最终原生确认未点击，确认丢弃范围通过关闭项目核对 |
+| ASSETFLOW-5 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-CrWyG4-w.js，系统关窗 index-CO7N2Nur.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=主项目三项草稿与对照项目模型隔离。关闭非活动项目能取消找回非法原文，确认只清理指定项目。另在系统关窗确认查看模型和认证两项、数量及退出影响，取消后逐项找回；收件=隔离回显 0 次；定义=两场原 77 份文件哈希一致，始终版本 1；历史=两场前后均 0 条 | 终止应用的最终原生确认未点击，确认丢弃范围通过关闭项目核对 |
+| ASSET-03 | 本地 | 已验 | ef2abf56 → B5、B8 客户端（668c5f83 后，index-mGXHFlvO.js，列表 index-Dbg9WnFt.js，只读 B8 index-DEOp1cKX.js） | projectAssetSessions、ProjectAssetsEditor，B5 七文件 95 项及 B8 两文件 47 项通过 | 选择=十字段模型和四类组件先标题取消，再列表逐项删除，选中相邻项或进入空态。另场从标题删除。删除确认期间排队切换到示例会撤销旧确认，只读时模型和认证删除均禁用；收件=隔离回显 0 次；定义=标题、列表两场均 71→66 份，原文件哈希一致。只读前后同一 69 份；历史=三场前后均 0 条 | 只读抽查模型与认证，换对象用排队的列表点击事件 |
+| ASSET-03 | 在线 | 已验 | ef2abf56 → B5、B8 客户端（668c5f83 后，index-mGXHFlvO.js，列表 index-Dbg9WnFt.js，只读 B8 index-DEOp1cKX.js） | projectAssetSessions、ProjectAssetsEditor，B5 七文件 95 项及 B8 两文件 47 项通过 | 选择=十字段模型和四类组件先标题取消，再列表逐项删除，选中相邻项或进入空态。另场从标题删除。删除确认期间排队切换到示例会撤销旧确认，只读时模型和认证删除均禁用；收件=隔离回显 0 次；定义=标题删除 9→14，列表 6→11，均恢复 77 份原文件。只读保持版本 3；历史=三场前后均 0 条 | 只读抽查模型与认证，换对象用排队的列表点击事件 |
+| ASSETFLOW-6 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，过期保护 index-Dbg9WnFt.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=在用保护列出 QA-B2Parameter 类型及 QA-B2Response 的 application/json 示例 1，后退恢复。解除引用重验再删。撤销引用方后前进提示“引用目标不可用”，删除确认期间排队切换到示例会关闭旧确认；收件=回显 0 次；定义=在用拒绝及过期确认均保持 71 份，失效导航保持 66 份，解除引用后删除示例至 70 份；历史=三个场景均 0 条 | — |
+| ASSETFLOW-6 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，过期保护 index-Dbg9WnFt.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=在用保护列出 QA-B2Parameter 类型及 QA-B2Response 的 application/json 示例 1，后退恢复。解除引用重验再删。撤销引用方后前进提示“引用目标不可用”，删除确认期间排队切换到示例会关闭旧确认；收件=回显 0 次；定义=在用拒绝及过期确认均保持版本 6，失效导航停在 1，解除引用后删除示例 9→10；历史=三个场景均 0 条 | — |
+| ASSET-04 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，模型 index-Dbg9WnFt.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=四类组件筛选、空结果退出，恢复选中响应。同名模型独立选择，13 条模型中小写查询只返回 QA-B2List2，清空后回原模型；收件=隔离服务 0 次；定义=组件场景 71 份、模型场景 66 份文件哈希不变；历史=两场景前后均 0 条 | — |
+| ASSET-04 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，模型 index-Dbg9WnFt.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=四类组件筛选、空结果退出，恢复选中响应。同名模型独立选择，13 条模型中小写查询只返回 QA-B2List2，清空后回原模型；收件=隔离服务 0 次；定义=组件场景版本 6 共 82 份、模型版本 1 共 77 份，逐项哈希不变；历史=两场景前后均 0 条 | — |
+| ASSETFLOW-7 | 本地 | 已验 | ef2abf56 → B5、B8 客户端（668c5f83 后，index-mGXHFlvO.js，导航 index-Dbg9WnFt.js，只读 B8 index-DEOp1cKX.js） | projectAssetSessions、ProjectAssetsEditor，B5 七文件 95 项及 B8 两文件 47 项通过 | 选择=筛选响应至所引示例往返，从模型使用位置跳参数再后退，保留检索、滚动 86 像素及未存说明。撤销引用方后前进提示“引用目标不可用”。磁盘版本异常时刷新受阻，原稿仍可重试；收件=回显 0 次；定义=组件 71 份、模型 66 份及磁盘异常 68 份，逐场保持哈希不变；历史=三场均 0 条 | 本地禁止载入异常版本，独立重启核对只读状态 |
+| ASSETFLOW-7 | 在线 | 已验 | ef2abf56 → B5、B8 客户端（668c5f83 后，index-mGXHFlvO.js，导航 index-Dbg9WnFt.js，只读 B8 index-DEOp1cKX.js） | projectAssetSessions、ProjectAssetsEditor，B5 七文件 95 项及 B8 两文件 47 项通过 | 选择=筛选响应至所引示例往返，从模型使用位置跳参数再后退，保留检索、滚动 86 像素及未存说明。撤销引用方后前进提示“引用目标不可用”。降为只读再切回后原稿未丢失；收件=回显 0 次；定义=组件版本 6、模型 1、只读 3，逐场保持哈希不变；历史=三场均 0 条 | — |
+| ASSETFLOW-8 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，滚动复测 index-CrWyG4-w.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=930×720 窄窗长标题、草稿和操作按钮同时可见，F6 双向焦点正常。920×640 收起列表再恢复，滚动位置仍为 282 像素；收件=回显 0 次；定义=66 份原文件哈希一致；历史=操作前及关项目前均 0 条 | — |
+| ASSETFLOW-8 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，滚动复测 index-Dbg9WnFt.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=930×720 窄窗长标题、草稿和操作按钮同时可见，F6 双向焦点正常。920×640 收起列表再恢复，滚动位置仍为 282 像素；收件=回显 0 次；定义=在线版本 1，77 份原文件哈希一致；历史=操作前及关项目前均 0 条 | — |
+| ASSETUI-1 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=1280×800 下名称说明同行，十个字符串属性首屏全见，每行 34 像素，含根行总高 374 像素；放大还原后仍定位 field10；收件=隔离服务 0 次；定义=保存后增至 68 份，重启仍为根行加十行；历史=调试历史前后 0 条 | — |
+| ASSETUI-1 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=1280×800 下名称说明同行，十个字符串属性首屏全见，每行 34 像素，含根行总高 374 像素；放大还原后仍定位 field10；收件=隔离服务 0 次；定义=模型保存到版本 3，重启模型身份不变且十字段齐全；历史=调试历史前后 0 条 | — |
+| ASSETUI-2 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-CrWyG4-w.js） | ProjectAssetsEditor、projectAssetsRecovery，7 文件 95 项通过 | 选择=组件 QA-B2Parameter、说明“订单参数组件”，必填 query 参数 order、说明“订单参数说明”。5 个属性 line1 至 line5 与两处说明重启后分别读回，标题取消删除后改从列表删除；收件=隔离回显 0 次；定义=66→67 份，重启身份和 6 行树表保留，列表删除后原 66 份文件哈希一致；历史=创建前及清理后均 0 条 | — |
+| ASSETUI-2 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-CrWyG4-w.js，重启 index-Dbg9WnFt.js） | ProjectAssetsEditor、projectAssetsRecovery，7 文件 95 项通过 | 选择=组件 QA-B2Parameter、说明“订单参数组件”，必填 query 参数 order、说明“订单参数说明”。5 个属性 line1 至 line5 与两处说明重启后分别读回，标题取消删除后改从列表删除；收件=隔离回显 0 次；定义=版本 1→2，重启后同一参数，删除后版本 3，原 77 文件哈希一致；历史=创建前及清理后均 0 条 | — |
+| ASSETUI-3 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=响应组件 202，响应头 X-Batch 值 accepted，text/plain 最后一条非法示例先取消再确认删除，JSON 媒体仍引用公共示例；收件=隔离服务 0 次；定义=响应保存为第 71 份，重启回读两种媒体、头及公共示例值 7；历史=调试历史前后 0 条 | — |
+| ASSETUI-3 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=响应组件 202，响应头 X-Batch 值 accepted，text/plain 最后一条非法示例先取消再确认删除，JSON 媒体仍引用公共示例；收件=隔离服务 0 次；定义=版本 6 新增响应，重启在版本 8 读回双媒体、头及示例值 7；历史=调试历史前后 0 条 | — |
+| ASSETUI-4 | 本地 | 已验 | ef2abf56 → B5、B8 客户端（668c5f83 后，index-Dbg9WnFt.js，只读 B8 index-DEOp1cKX.js） | projectAssetSessions、ProjectAssetsEditor，B5 七文件 95 项及 B8 两文件 47 项通过 | 选择=Bearer 录入合成凭据后输入清空，切换 Basic 先取消再确认，放弃后原绑定恢复并显示“凭据可用”。重选可用，移除不改定义。只读时认证方式、凭据输入及存删均禁用；收件=隔离回显 0 次；定义=存入与放弃保持 67 份，移除凭据时 71 份哈希不变，只读场景 69 份不变；历史=两场前后均 0 条 | 仅合成值，凭据读写失败及不回显原始错误另由组件用例核对 |
+| ASSETUI-4 | 在线 | 已验 | ef2abf56 → B5、B8、B9 客户端（668c5f83 后，index-Dbg9WnFt.js，只读 index-DEOp1cKX.js，凭据拒绝 index-eyqNaYXn.js） | projectAssetSessions、ProjectAssetsEditor、凭据 IPC 大小写对照，B5 七文件 95 项及 B8 两文件 47 项通过 | 选择=Bearer 切换 Basic 先取消再确认，放弃恢复原绑定。只读时认证及凭据存删禁用。另在已录入合成值后降为只读，显示“当前项目权限不允许此操作”，原值仍掩码。恢复权限后重试成功并移除；收件=隔离回显 0 次。控制端凭据元数据从无记录到拒绝后仍无，重试为可用版本 1，删除后为缺失版本 2；定义=切换及放弃保持版本 2，只读场景保持 3。B9 新增认证从 77 到 78 份，凭据拒绝、重试及移除均保持项目版本 2，文件哈希不变；历史=三场前后均 0 条 | 仅合成值。403 按服务权限检查语义核对，未独立抓包。凭据错误与先前的资产保存反馈分区显示 |
+| ASSETUI-5 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=示例资产 QA-B2Example 和示例名“订单样例”，非法原文关窗后找回，修正为数量 7 后保存，移除引用后示例仍可读再单独删除；收件=隔离服务 0 次；定义=先增至 67 份，重启数量 7，移除引用仍为 71 份，删除示例减至 70 份；历史=调试历史前后 0 条 | — |
+| ASSETUI-5 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | projectAssetSessions、ProjectAssetsEditor，7 文件 95 项通过 | 选择=示例资产 QA-B2Example 和示例名“订单样例”，非法原文关窗后找回，修正为数量 7 后保存，移除引用后示例仍可读再单独删除；收件=隔离服务 0 次；定义=版本 2 新增，版本 9 仅移除引用，版本 10 才删除公共示例；历史=调试历史前后 0 条 | — |
+| BODYUX-01 | 本地 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42、B8 | bodyDrafts、testingCenter、labels、rules、extended | 选择=按接口和项目切换，设计 JSON 的 qty 改 4、用例改 33，分别切无返回，留意调试原文和错误；收件=仅切换和编辑 0 次；定义=各自恢复 4 和 33，对照接口仍为原内容，项目切出返回保留原警告，文件清单未变；历史=编辑未新增记录 | — |
+| BODYUX-01 | 在线 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42、B8 | bodyDrafts、testingCenter、labels、rules、extended | 选择=按接口和项目切换，设计 JSON 的 qty 改 4、用例改 33，分别切无返回，留意调试原文和错误；收件=仅切换和编辑 0 次；定义=各自恢复 4 和 33，对照接口仍为原内容，项目切出返回保留原警告，文件清单未变；历史=编辑未新增记录 | — |
+| BODYDRAFT-1 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | bodyDrafts、bodyux、edge | 选择=嵌套 JSON 在结构页切无再切回，恢复结构页。将正文截断至 nested 的冒号，切回后仍可继续输入；收件=0 次；定义=无正文时内容区隐藏，恢复的数据与原文一致。切换不改保存定义；历史=0 条 | — |
+| BODYDRAFT-1 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | bodyDrafts、bodyux、edge | 选择=嵌套 JSON 在结构页切无再切回，恢复结构页。将正文截断至 nested 的冒号，切回后仍可继续输入；收件=0 次；定义=无正文时内容区隐藏，恢复的数据与原文一致。切换不改保存定义；历史=0 条 | — |
+| BODYDRAFT-2 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | bodyDrafts、extended 双端 | 选择=含前缀和无前缀同名 qty 的 XML 与含中文、反斜杠及换行的文本之间往返；收件=0 次；定义=元素上限 3、字符串长度上限 50 各自恢复，原文不变。放弃后恢复保存值；历史=0 条 | — |
+| BODYDRAFT-2 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | bodyDrafts、extended 双端 | 选择=含前缀和无前缀同名 qty 的 XML 与含中文、反斜杠及换行的文本之间往返；收件=0 次；定义=元素上限 3、字符串长度上限 50 各自恢复，原文不变。放弃后恢复保存值；历史=0 条 | — |
+| BODYDRAFT-3 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | GraphQL 解析、extended 双端 | 选择=Lookup 和 Detail 间切换，非法 JSON 指向第 2 行，纠正后采用推断，复核操作与变量；收件=0 次；定义=保留 query、variables 原文、操作名称，sku 和 qty 规则分属不同操作。未持久化临时编辑；历史=0 条 | — |
+| BODYDRAFT-3 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | GraphQL 解析、extended 双端 | 选择=Lookup 和 Detail 间切换，非法 JSON 指向第 2 行，纠正后采用推断，复核操作与变量；收件=0 次；定义=保留 query、variables 原文、操作名称，sku 和 qty 规则分属不同操作。未持久化临时编辑；历史=0 条 | — |
+| BODYDRAFT-4 | 本地 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42 | FormBodyEditor、bodyux | 选择=两类十行表单均切无再切回，多部分文本切为文件再恢复；收件=各 9 个启用项保持原顺序，两行 n0、空 n5 均保留，未发送 n4；定义=按分段身份恢复值和约束，10 行原定义无变化；历史=每类 1 条调试记录 | — |
+| BODYDRAFT-4 | 在线 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42 | FormBodyEditor、bodyux | 选择=两类十行表单均切无再切回，多部分文本切为文件再恢复；收件=各 9 个启用项保持原顺序，两行 n0、空 n5 均保留，未发送 n4；定义=按分段身份恢复值和约束，10 行原定义无变化；历史=每类 1 条调试记录 | — |
+| BODYDRAFT-5 | 本地 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42、B7、B9 | wire、matrix7、triple、draft | 选择=依次发送默认 JSON 与七种草稿，同项目各发文本、XML、JSON 默认值、示例草稿和重启后的用例覆盖。另导出 OpenAPI 3.1 两次；收件=分别 8、9 次，无正文 0 B，二进制另验，导出 0 次；定义=首场保留默认 JSON，同项目三个覆盖仅含选中示例。保存前导出已存 text/custom，保存后为 text/qa-live，均无隐藏 XML 或 JSON 标记；历史=首场调试 8 条，同项目调试 6 条、用例 3 条，导出零增量 | — |
+| BODYDRAFT-5 | 本机 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42、B7、B9 | wire、matrix7、triple、draft | 选择=依次发送默认 JSON 与七种草稿，同项目各发文本、XML、JSON 默认值、示例草稿和重启后的用例覆盖。另导出 OpenAPI 3.1 两次；收件=分别 8、9 次，无正文 0 B，二进制另验，导出 0 次；定义=首场保留默认 JSON，同项目三个覆盖仅含选中示例。保存前导出当前草稿、保存后均为 text/qa-live，均无隐藏 XML 或 JSON 标记；历史=首场调试 8 条，同项目调试 6 条、用例 3 条，导出零增量 | — |
+| BODYDRAFT-5 | 代理 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42、B7、B10 | wire、matrix7、triple、draft | 选择=依次发送默认 JSON 与七种草稿，同项目各发文本、XML、JSON 默认值、示例草稿和重启后的用例覆盖。另导出 OpenAPI 3.1 两次；收件=分别 8、9 次，无正文 0 B，二进制另验，导出 0 次；定义=首场保留默认 JSON，同项目三个覆盖仅含选中示例。保存前导出当前草稿、保存后均为 text/qa-live，均无隐藏 XML 或 JSON 标记；历史=首场调试 8 条，同项目调试 6 条、用例 3 条，导出零增量 | — |
+| BODYDRAFT-6 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | bodyDrafts、extended、rules-conflict | 选择=切栏目、取消关闭、确认放弃，另用版本冲突验证保留，保存时检查相同输入与切换代次；收件=0 次；定义=取消仍显示草稿，确认后恢复原定义。同字段冲突保留草稿与远端版本，不复活已放弃输入；历史=0 条 | — |
+| BODYDRAFT-6 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | bodyDrafts、extended、rules-conflict | 选择=切栏目、取消关闭、确认放弃，另用版本冲突验证保留，保存时检查相同输入与切换代次；收件=0 次；定义=取消仍显示草稿，确认后恢复原定义。同字段冲突保留草稿与远端版本，不复活已放弃输入；历史=0 条 | — |
+| BODYUX-02 | 本地 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42、B8 | bodyDrafts、bodyux、edge | 选择=选择 hello、含换行中文文本、XML 和 JSON 字符串、数组、对象，检查撤回；收件=hello 为 5 B，XML 以尖括号包围，无新增引号，JSON 对象保持 JSON 编码；定义=另存后 XML 和文本覆盖为原文，JSON 类型正确；数组与字符串仅填值后撤回；历史=执行的三个示例各 1 条，撤回无新增 | — |
+| BODYUX-02 | 在线 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42、B8 | bodyDrafts、bodyux、edge | 选择=选择 hello、含换行中文文本、XML 和 JSON 字符串、数组、对象，检查撤回；收件=hello 为 5 B，XML 以尖括号包围，无新增引号，JSON 对象保持 JSON 编码；定义=另存后 XML 和文本覆盖为原文，JSON 类型正确；数组与字符串仅填值后撤回；历史=执行的三个示例各 1 条，撤回无新增 | — |
+| BODYEXP-1 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b、B9 | bodyDrafts、edge、extended、draft | 选择=尝试对文本套用对象示例，查看提示；采用字符串示例、撤回再手工输入，切换类型。撤回可用时切至同文的另一接口或另一类型；收件=0 次；定义=错误示例不替换已有内容。撤回恢复原文，手工输入后不再可撤回。切换后旧撤回入口消失，目标原文未变，此段未保存；历史=0 条 | — |
+| BODYEXP-1 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b、B9 | bodyDrafts、edge、extended、draft | 选择=尝试对文本套用对象示例，查看提示；采用字符串示例、撤回再手工输入，切换类型。撤回可用时切至同文的另一接口或另一类型；收件=0 次；定义=错误示例不替换已有内容。撤回恢复原文，手工输入后不再可撤回。切换后旧撤回入口消失，目标原文未变，此段未保存；历史=0 条 | — |
+| BODYEXP-2 | 本地 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42、B8、B9 | bodyux、edge 及 triple 同项目三种执行方式 | 选择=同项目文本、XML、JSON 默认值及第二个示例作调试，首个示例分别另存用例，重启再运行；收件=调试 6 次，另存后 3 次。逐字节比对正文，text/custom、application/xml、application/json 分别匹配；定义=三份默认定义未改，另存覆盖依次为 hello、含属性的 item、qty 为 1 的对象；历史=6 条调试和 3 条用例任务各有独立标识，应用或撤回无新增 | — |
+| BODYEXP-2 | 本机 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42、B8、B9 | bodyux、edge 及 triple 同项目三种执行方式 | 选择=同项目文本、XML、JSON 默认值及第二个示例作调试，首个示例分别另存用例，重启再运行；收件=调试 6 次，另存后 3 次。逐字节比对正文，text/custom、application/xml、application/json 分别匹配；定义=三份默认定义未改，另存覆盖依次为 hello、含属性的 item、qty 为 1 的对象；历史=6 条调试和 3 条用例任务各有独立标识，应用或撤回无新增 | — |
+| BODYEXP-2 | 代理 | 已验 | ef2abf56 → 53bb0fe2、a8f9be42、B8、B9 | bodyux、edge 及 triple 同项目三种执行方式 | 选择=同项目文本、XML、JSON 默认值及第二个示例作调试，首个示例分别另存用例，重启再运行；收件=调试 6 次，另存后 3 次。逐字节比对正文，text/custom、application/xml、application/json 分别匹配；定义=三份默认定义未改，另存覆盖依次为 hello、含属性的 item、qty 为 1 的对象；历史=6 条调试和 3 条用例任务各有独立标识，应用或撤回无新增 | — |
+| BODYUX-03 | 本地 | 已验 | ef2abf56 → a8f9be42、B8 | labels、rules 实机及中英文键值复核 | 选择=八类按无、JSON、XML、文本、GraphQL、URL 编码、多部分、二进制同序，中英文切换，920×700 核对键盘、返回及只读；收件=编辑和只读查看 0 次；定义=设计和用例各自原值回读，选择器与调试共用业务名称。只读不能改类型；历史=0 条 | — |
+| BODYUX-03 | 在线 | 已验 | ef2abf56 → a8f9be42、B8 | labels、rules 实机及中英文键值复核 | 选择=八类按无、JSON、XML、文本、GraphQL、URL 编码、多部分、二进制同序，中英文切换，920×700 核对键盘、返回及只读；收件=编辑和只读查看 0 次；定义=设计和用例各自原值回读，选择器与调试共用业务名称。只读不能改类型；历史=0 条 | — |
+| BODYUI-1 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | FormBodyEditor、bodyux | 选择=1280×800 和 920×700 对照URL 编码十行，核对表头、行内控件、折行、删除及撤回；收件=1 次 9 个启用值，首尾同名项顺序未变；定义=删除后 9 行，撤回 10 行，原逻辑标识和规则完整，未落盘；历史=显式发送后 1 条 | — |
+| BODYUI-1 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | FormBodyEditor、bodyux | 选择=1280×800 和 920×700 对照URL 编码十行，核对表头、行内控件、折行、删除及撤回；收件=1 次 9 个启用值，首尾同名项顺序未变；定义=删除后 9 行，撤回 10 行，原逻辑标识和规则完整，未落盘；历史=显式发送后 1 条 | — |
+| BODYUI-2 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | FormBodyEditor、bodyux | 选择=1280×800 和 920×700 对照多部分十行，核对表头、行内控件、折行、删除及撤回、文本与文件切换；收件=1 次 9 个启用值，首尾同名项顺序未变；定义=删除后 9 行，撤回 10 行，原逻辑标识和规则完整，未落盘；历史=显式发送后 1 条 | — |
+| BODYUI-2 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | FormBodyEditor、bodyux | 选择=1280×800 和 920×700 对照多部分十行，核对表头、行内控件、折行、删除及撤回、文本与文件切换；收件=1 次 9 个启用值，首尾同名项顺序未变；定义=删除后 9 行，撤回 10 行，原逻辑标识和规则完整，未落盘；历史=显式发送后 1 条 | — |
+| BODYUI-3 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | extended、GraphQL 解析 | 选择=查询优先，复核操作名、变量及标签；非法变量 JSON 在第 2 行，纠正后可提交预览；收件=0 次；定义=操作间切换保留原查询和变量，各自约束独立。关闭放弃后原文件一致；历史=0 条 | — |
+| BODYUI-3 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | extended、GraphQL 解析 | 选择=查询优先，复核操作名、变量及标签；非法变量 JSON 在第 2 行，纠正后可提交预览；收件=0 次；定义=操作间切换保留原查询和变量，各自约束独立。关闭放弃后原文件一致；历史=0 条 | — |
+| BODYUI-4 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | extended、edge | 选择=从 XML 原文推断带命名空间的十属性，查看 @a0 至 @a9 后回到原文，跨栏目核对；收件=0 次；定义=原实体和命名空间保留，确认放弃仅关闭当前草稿。预览与切换未保存；历史=0 条 | — |
+| BODYUI-4 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | extended、edge | 选择=从 XML 原文推断带命名空间的十属性，查看 @a0 至 @a9 后回到原文，跨栏目核对；收件=0 次；定义=原实体和命名空间保留，确认放弃仅关闭当前草稿。预览与切换未保存；历史=0 条 | — |
+| BODYUI-5 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | BodyConstraints、extended 双端 | 选择=原文切规则，输入 3～40、^QA- 及示例，进入高级调整上限为 50 再返回；收件=0 次；定义=保留原文、模式、示例和新增上限；非法高级输入取消不写入。已有模型和手写注解由定向测试复查；历史=0 条 | — |
+| BODYUI-5 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | BodyConstraints、extended 双端 | 选择=原文切规则，输入 3～40、^QA- 及示例，进入高级调整上限为 50 再返回；收件=0 次；定义=保留原文、模式、示例和新增上限；非法高级输入取消不写入。已有模型和手写注解由定向测试复查；历史=0 条 | — |
+| BODYUX-04 | 本地 | 已验 | ef2abf56 → B6 index-CrWyG4-w.js | bodyFileField、FormBodyEditor 与关联控制定向 17 项通过 | 选择=[文件复核](../request-body-constraints/upload-verification.md)，两类文件打开原生选择器、取消、换文件和移除，区分 0 B 与未选择；收件=二进制 14、26、0 B，分段 A/B 和文本均与选择一致，清除后 0 次；定义=两项目重开时分别保留 A 及分段规则；历史=两个隔离项目分别 7、6 条，选择及取消无新增 | — |
+| BODYUX-04 | 在线 | 已验 | ef2abf56 → B6 index-CrWyG4-w.js | bodyFileField、FormBodyEditor 与关联控制定向 17 项通过 | 选择=[文件复核](../request-body-constraints/upload-verification.md)，原生选择、取消、更换、清除，绝对路径提示绑定材料，0 B 与未选择分开；收件=两种正文共 8 次，清除均 0 次；定义=版本 2～5 保留独立路径和规则；历史=本机 10 条，选择与取消无新增 | — |
+| BODYFILE-1 | 本地 | 已验 | ef2abf56 → B6 a521489b、B7 index-Dbg9WnFt.js | bodyFileField、FormBodyEditor 与关联控制定向 17 项通过 | 选择=[文件复核](../request-body-constraints/upload-verification.md)，切到无再让 A 晚到仍保持 B，删除前置分段保留 A，另载入用例 B，跨接口迟到未串值，用例取消、选择与移除均只改草稿；收件=晚到 0 次，保留分段 14 B，用例 26 B；定义=保留单独用例 B 和默认 A，无已删分段；历史=晚到无新增，分段 c47a8d66、用例 e966d3eb | — |
+| BODYFILE-1 | 在线 | 已验 | ef2abf56 → B6 a521489b、B7 index-Dbg9WnFt.js | bodyFileField、FormBodyEditor 与关联控制定向 17 项通过 | 选择=[文件复核](../request-body-constraints/upload-verification.md)，晚到 A 未覆盖 B，删除前置分段仍为 A，先取消再载入用例 B，跨接口迟到未串值，用例取消、选择与移除均只改草稿；收件=晚到 0 次，分段 14 B、用例 26 B；定义=版本 3 保存 A，版本 4 用例 B；历史=晚到无新增，分段 eb28a176、用例 17e48cc0 | — |
+| BODYFILE-2 | 本地 | 已验 | ef2abf56 → B5 a8f9be42 前客户端 | uploadContracts、bodyFileField 与三端实机对照 | 选择=[文件复核](../request-body-constraints/upload-verification.md)，本地路径，同名 A、B 及空文件；收件=二进制 14、26、0 B，分段 A、B 均名 QA-shown.bin 且另有原文本，用例 26 B，清除和不可读路径 0 次；定义=保存 A、用例 B，逐次哈希不变；历史=6 次发送成功，5 次未发记失败历史，载入用例执行 1f0d35df | — |
+| BODYFILE-2 | 本机 | 已验 | ef2abf56 → B5 a8f9be42 前客户端 | uploadContracts、bodyFileField 与三端实机对照 | 选择=[文件复核](../request-body-constraints/upload-verification.md)，项目相对路径，在线执行位置固定为本机，同名 A、B 及空文件；收件=二进制 14、26、0 B，分段 A、B 均名 QA-shown.bin 且另有原文本，用例 26 B，清除和不可读路径 0 次；定义=保存 A、用例 B，逐次哈希不变；历史=6 条已发、2 条配置错误，清除与未绑定均零新增，用例 aa476c0f | — |
+| BODYFILE-2 | 代理 | 已验 | ef2abf56 → B5 a8f9be42 前客户端 | uploadContracts、bodyFileField 与三端实机对照 | 选择=[文件复核](../request-body-constraints/upload-verification.md)，项目相对路径，执行位置固定为合成代理，另试本机绝对路径，同名 A、B 及空文件；收件=二进制 14、26、0 B，分段 A、B 均名 QA-shown.bin 且另有原文本，用例 26 B，清除和不可读路径 0 次；定义=保存 A、用例 B，逐次哈希不变；历史=6 条已发、2 条配置错误，清除、未绑定及本机绝对路径均零新增，用例 466f15e4 | — |

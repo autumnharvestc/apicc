@@ -1,6 +1,6 @@
 # 请求参数与请求体契约完善
 
-2026-12-19 · `feature/improve-261213` · CI159 · 基线 ef2abf56 · **改进建议已归档，待实施**
+2026-12-19 · `feature/improve-261213` · CI159 · 基线 ef2abf56 · **36 项、86 条路径已实施并逐项核验**
 
 [工作台索引](../../README.md) · [OpenAPI 契约专题](../README.md) · [新增需求](requirements.md) · [分模式进度](evidence.md) · [已有路径与查询参数需求](../parameter-constraints/requirements.md)
 

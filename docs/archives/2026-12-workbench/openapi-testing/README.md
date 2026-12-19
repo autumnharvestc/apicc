@@ -4,13 +4,13 @@
 
 [工作台索引](../README.md) · [需求及验收条件](requirements.md) · [分模式验收记录](evidence.md) · [导入样例](baseline.openapi.json)
 
-2026-12-19 归档复核 · [CI159 后四轮对照](coverage.md) · [项目资产与请求体交互](asset-body-editing/README.md) · [逐项需求](asset-body-editing/requirements.md) · [分模式进度](asset-body-editing/evidence.md)。八组复查问题和表格附带建议已登记。以下三份清单保持原编号和范围。
+2026-12-19 归档复核 · [CI159 后四轮对照](coverage.md) · [项目资产与请求体交互](asset-body-editing/README.md) · [逐项需求](asset-body-editing/requirements.md) · [分模式进度](asset-body-editing/evidence.md)。八组复查问题和表格附带建议已按原编号实施，四份清单的 114 项、251 条路径见[实施与验收](implementation.md)。
 
-2026-12-19 后续 · [紧凑 Schema 与响应契约方案 C](schema-responses/README.md) · [逐项需求](schema-responses/requirements.md) · [项目资产和请求体复查](schema-responses/review.md)。待实施，另行追踪。
+2026-12-19 后续 · [紧凑 Schema 与响应契约方案 C](schema-responses/README.md) · [逐项需求](schema-responses/requirements.md) · [项目资产和请求体复查](schema-responses/review.md)。已按方案 C 实施，[分模式验收](schema-responses/evidence.md)。
 
-2026-12-19 后续 P1 · [路径参数与查询参数的取值约束](parameter-constraints/README.md) · [分模式进度](parameter-constraints/evidence.md)。CI159 后单独登记，待实施。前轮 38 项的验收范围保持不变。
+2026-12-19 后续 P1 · [路径参数与查询参数的取值约束](parameter-constraints/README.md) · [分模式进度](parameter-constraints/evidence.md)。CI159 后单独登记，已实施并核验。前轮 38 项的验收范围保持不变。
 
-2026-12-19 范围补充 · [请求参数与请求体契约完善](request-body-constraints/README.md) · [新增需求](request-body-constraints/requirements.md) · [分模式进度](request-body-constraints/evidence.md)。将请求头、Cookie 和各类请求体一并规划。此前对非 JSON 正文生成和表单往返的限制按新增清单跟踪，原有记录保留。
+2026-12-19 范围补充 · [请求参数与请求体契约完善](request-body-constraints/README.md) · [新增需求](request-body-constraints/requirements.md) · [分模式进度](request-body-constraints/evidence.md)。请求头、Cookie 和八类请求体的操作、传输与回读见[实机核对](request-body-constraints/matrix-verification.md)。此前对非 JSON 正文生成和表单往返的限制按新增清单跟踪，原有记录保留。
 
 目标是让用户设计接口或导入规范后，直接利用已有约束建立可解释、可复现的基础测试。规范更新时，用户能判断哪些用例受影响，保留自己编写的业务逻辑。基础生成和断言在未配置 AI、离线或模型不可用时仍应工作。
 

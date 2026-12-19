@@ -1,6 +1,6 @@
 # 项目资产与请求体交互
 
-2026-12-19 · `feature/improve-261213` · CI159 · 基线 ef2abf56 · **全部登记，待实施**。本页替代原复查页的「新增建议待确认」状态。原实测结果、代码风险和未验证范围继续有效。无新增视觉定稿。
+2026-12-19 · `feature/improve-261213` · CI159 · 基线 ef2abf56 · **已实施，36 项、75 条路径核验完毕**。本页保留改进前的问题和确认范围。改进后见[分模式验收](evidence.md)及[正文实测](../request-body-constraints/matrix-verification.md)。本轮没有单独确认的视觉样板。
 
 [工作台索引](../../README.md) · [跨轮核对](../coverage.md) · [复查原文](../schema-responses/review.md) · [逐项需求](requirements.md) · [分模式进度](evidence.md)
 

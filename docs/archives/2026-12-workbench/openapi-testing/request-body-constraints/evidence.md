@@ -1,6 +1,6 @@
 # 请求参数与请求体契约分模式记录
 
-2026-12-19 · CI159 · 基线 ef2abf56 · [问题复现与方案](README.md) · [逐项需求](requirements.md) · [追踪规则](../../../../requirements-tracking.md)
+2026-12-19 · CI159 · 基线 ef2abf56 · [问题复现与方案](README.md) · [逐项需求](requirements.md) · [追踪规则](../../../../requirements-tracking.md) · [执行与历史实测](matrix-verification.md) · [上传实测](upload-verification.md) · [表单进出与同步](form-verification.md) · [设计页、只读与键盘](field-verification.md)
 
 登记时 36 个新增编号共 86 条路径。CI159 的定向实验仅用于复现旧问题，未覆盖新交互和客户端实发。实施时按行更新实际提交、受影响用例、实机结果及限制，增量验证、本地完整门禁和远端 CI 各自记录。
 
@@ -12,109 +12,109 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| GENBODY-1 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| GENBODY-1 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| GENBODY-2 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| GENBODY-2 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| GENBODY-3 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| GENBODY-3 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| GENBODY-3 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-1 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-1 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-2 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-2 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-3 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-3 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-3 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-4 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-4 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-5 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-5 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-6 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-6 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-7 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMDEF-7 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| GENBODY-1 | 本地 | 已验 | ef2abf56 → 945d24e4、fba1b74c、a8f9be42、B9 | contractPlan、matrix7 两端各 56 条、paired | 选择=八类正文共同使用 orderId 和 pageSize，查看 1～5 的边界，各选越界 6。另以 text/custom 逐个选路径、查询、头和普通 Cookie 的 5 与 6；收件=路径 6 和查询 6 各 8 次，另一参数保持 2 或 3，正文类型和内容保持选中定义。补验八次只变目标值，正文摘要相同；定义=重开读取 56 份已采用用例，未改默认请求。补验覆盖重启后保留，默认值仍 3、2、2、2；历史=56 个不同的用例记录，全部通过。补验八个不同任务标识 | — |
+| GENBODY-1 | 在线 | 已验 | ef2abf56 → 945d24e4、fba1b74c、a8f9be42、B9 | contractPlan、matrix7 两端各 56 条、paired | 选择=八类正文共同使用 orderId 和 pageSize，查看 1～5 的边界，各选越界 6。另以 text/custom 逐个选路径、查询、头和普通 Cookie 的 5 与 6；收件=路径 6 和查询 6 各 8 次，另一参数保持 2 或 3，正文类型和内容保持选中定义。补验八次只变目标值，正文摘要相同；定义=重开读取 56 份已采用用例，未改默认请求。补验覆盖重启后保留，默认值仍 3、2、2、2；历史=56 个不同的用例记录，全部通过。补验八个不同任务标识 | — |
+| GENBODY-2 | 本地 | 已验 | ef2abf56 → 945d24e4、a521489b、B8 | requestBodyPlan 与 edge 双端实机 | 选择=预览未选择文件的 binary、multipart 和含 {{InputMissing}} 的表单后取消；收件=三次预览合计 0 次。缺文件提示实际位置，模板跳过受限值，仍可见 pageSize 候选；定义=取消前后文件摘要一致，保留未绑定文件状态及模板原文；历史=预览与取消 0 条，后续另行运行的三条示例有独立任务 | — |
+| GENBODY-2 | 在线 | 已验 | ef2abf56 → 945d24e4、a521489b、B8 | requestBodyPlan 与 edge 双端实机 | 选择=预览未选择文件的 binary、multipart 和含 {{InputMissing}} 的表单后取消；收件=三次预览合计 0 次。缺文件提示实际位置，模板跳过受限值，仍可见 pageSize 候选；定义=取消前后文件摘要一致，保留未绑定文件状态及模板原文；历史=预览与取消 0 条，后续另行运行的三条示例有独立任务 | — |
+| GENBODY-3 | 本地 | 已验 | ef2abf56 → 945d24e4、fba1b74c、a8f9be42、B7、B9 | matrix7 完整重开和逐条执行、paired | 选择=预览取消后重选 56 条，重启再逐条运行。另以 text/custom 逐个选路径、查询、头和普通 Cookie 的 5 与 6；收件=取消与采用均 0 次，执行后 POST 56 次，请求路径、查询、头和正文与保存值一致。补验八次只变目标值，正文摘要相同；定义=新增 56 条，更新 8 份用例索引，默认请求与手写用例保留。运行前后文件逐一一致。补验覆盖重启后保留，默认值仍 3、2、2、2；历史=56 条不同任务标识，无额外请求，原断言保留。补验八个不同任务标识 | — |
+| GENBODY-3 | 本机 | 已验 | ef2abf56 → 945d24e4、fba1b74c、a8f9be42、B7、B9 | matrix7 完整重开和逐条执行、paired | 选择=预览取消后重选 56 条，重启再逐条运行。另以 text/custom 逐个选路径、查询、头和普通 Cookie 的 5 与 6；收件=取消与采用均 0 次，执行后 POST 56 次，请求路径、查询、头和正文与保存值一致。补验八次只变目标值，正文摘要相同；定义=新增 56 条，更新 8 份用例索引，默认请求与手写用例保留。运行前后文件逐一一致。补验覆盖重启后保留，默认值仍 3、2、2、2；历史=56 条不同任务标识，无额外请求，原断言保留。补验八个不同任务标识 | — |
+| GENBODY-3 | 代理 | 已验 | ef2abf56 → 945d24e4、fba1b74c、a8f9be42、B7、B9 | matrix7 完整重开和逐条执行、paired | 选择=预览取消后重选 56 条，重启再逐条运行。另以 text/custom 逐个选路径、查询、头和普通 Cookie 的 5 与 6；收件=取消与采用均 0 次，执行后 POST 56 次，请求路径、查询、头和正文与保存值一致。补验八次只变目标值，正文摘要相同；定义=新增 56 条，更新 8 份用例索引，默认请求与手写用例保留。运行前后文件逐一一致。补验覆盖重启后保留，默认值仍 3、2、2、2；历史=56 条不同任务标识，无额外请求，原断言保留。补验八个不同任务标识 | — |
+| FORMDEF-1 | 本地 | 已验 | ef2abf56 → 945d24e4、a521489b、B7、B8 | formContracts、[表单复核](form-verification.md) | 选择=在本地向导导入三种规范，URL 编码 qty 改 amount，添加后删除 QA-added；收件=业务请求 0 次；定义=保存重读和两版严格往返仅有 amount 与 code，amount 必填整数 1～5，旧名及临时字段清除；历史=调试历史新增 0 条 | — |
+| FORMDEF-1 | 在线 | 已验 | ef2abf56 → 945d24e4、a521489b、B7、B8 | formContracts、[表单复核](form-verification.md) | 选择=在线打开由三种规范导入的定义，URL 编码 qty 改 amount，添加后删除 QA-added；收件=业务请求 0 次；定义=保存重读和两版严格往返仅有 amount 与 code，amount 必填整数 1～5，旧名及临时字段清除；历史=调试历史新增 0 条 | — |
+| FORMDEF-2 | 本地 | 已验 | ef2abf56 → 945d24e4、a8f9be42、a521489b | FormBodyEditor、generate 与 bodyux | 选择=分段改名，删除再撤回，文本和文件来回切换，保留同名 n0 的两个值和行序；收件=编辑时 0 次，显式发送时只有 9 个启用分段且顺序和值不变；定义=原 10 行、类型和约束不变。另存 amount 后无 qty，取消冲突不覆盖已有规则；历史=编辑无新增，主动发送 1 条调试记录 | — |
+| FORMDEF-2 | 在线 | 已验 | ef2abf56 → 945d24e4、a8f9be42、a521489b | FormBodyEditor、generate 与 bodyux | 选择=分段改名，删除再撤回，文本和文件来回切换，保留同名 n0 的两个值和行序；收件=编辑时 0 次，显式发送时只有 9 个启用分段且顺序和值不变；定义=原 10 行、类型和约束不变。另存 amount 后无 qty，取消冲突不覆盖已有规则；历史=编辑无新增，主动发送 1 条调试记录 | — |
+| FORMDEF-3 | 本地 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7、B9 | 两类 generate、bodyux、reform | 选择=两种表单把必填 qty 改为 amount 后保存 3，再填 7，再采用上界用例 5。另将两个表单各七项采用后重启；收件=两类依次收到 3、7、5，memo 原文保留，均无 qty。补验各收 3、1、5、0、6、无键和空串，文件摘要相同；定义=amount 必填、整数 1～5，初始 3 不受草稿、临时禁用或用例覆盖。再次比对已采用的 14 份覆盖与运行后项目文件一致；历史=默认及草稿进入调试历史，选定 5 各新增一条任务。补验 14 个不同任务标识 | — |
+| FORMDEF-3 | 本机 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7、B9 | 两类 generate、bodyux、reform | 选择=两种表单把必填 qty 改为 amount 后保存 3，再填 7，再采用上界用例 5。另将两个表单各七项采用后重启；收件=两类依次收到 3、7、5，memo 原文保留，均无 qty。补验各收 3、1、5、0、6、无键和空串，文件摘要相同；定义=amount 必填、整数 1～5，初始 3 不受草稿、临时禁用或用例覆盖。再次比对已采用的 14 份覆盖与运行后项目文件一致；历史=默认及草稿进入调试历史，选定 5 各新增一条任务。补验 14 个不同任务标识 | — |
+| FORMDEF-3 | 代理 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7、B9 | 两类 generate、bodyux、reform | 选择=两种表单把必填 qty 改为 amount 后保存 3，再填 7，再采用上界用例 5。另将两个表单各七项采用后重启；收件=两类依次收到 3、7、5，memo 原文保留，均无 qty。补验各收 3、1、5、0、6、无键和空串，文件摘要相同；定义=amount 必填、整数 1～5，初始 3 不受草稿、临时禁用或用例覆盖。再次比对已采用的 14 份覆盖与运行后项目文件一致；历史=默认及草稿进入调试历史，选定 5 各新增一条任务。补验 14 个不同任务标识 | — |
+| FORMDEF-4 | 本地 | 已验 | ef2abf56 → a521489b、B8、B9 | FormBodyEditor、sync/resolve、SyncPanel、[表单复核](form-verification.md) | 选择=旧同名分段和重复标识预览后取消再修复，两版严格导出拦截重复名，外部规范两处冲突不作决策并关闭；收件=规范 GET 两次，业务请求 0 次；定义=取消和关闭未覆盖原值，外部磁盘更新后保存失败仍留 localDraft，磁盘上限 7 未动；历史=调试历史新增 0 条 | — |
+| FORMDEF-4 | 在线 | 已验 | ef2abf56 → a521489b、B8、B9 | FormBodyEditor、sync/resolve、SyncPanel、[表单复核](form-verification.md) | 选择=旧同名分段和重复标识预览后取消再修复，两版严格导出拦截重复名，外部规范两处冲突不作决策并关闭；收件=业务请求 0 次；定义=关闭后两份表单仍为版本 4，另测保存冲突保留 localDraft 和远端版本 11 的下限 2；历史=调试历史新增 0 条 | — |
+| FORMDEF-5 | 本地 | 已验 | ef2abf56 → 945d24e4、a521489b、B7、B8 | formContracts、[表单复核](form-verification.md) | 选择=本地向导导入 3.0、3.1 文本与单文件，填入合成路径；收件=业务请求 0 次；定义=保存含引用，严格导出两版无路径，binary 重读仍是必填 upload、image/png，无法表示的分段编码另测拦截；历史=调试历史新增 0 条 | — |
+| FORMDEF-5 | 在线 | 已验 | ef2abf56 → 945d24e4、a521489b、B7、B8 | formContracts、[表单复核](form-verification.md) | 选择=在线打开从 3.0、3.1 导入的文本与单文件分段，填入合成路径；收件=业务请求 0 次；定义=保存含引用，严格导出两版无路径，binary 重读仍是必填 upload、image/png，无法表示的分段编码另测拦截；历史=调试历史新增 0 条 | — |
+| FORMDEF-6 | 本地 | 已验 | ef2abf56 → 945d24e4、a521489b、B7、B8 | contractDiagnostics、formContracts、[表单复核](form-verification.md) | 选择=在本地向导导入两版 OpenAPI 的两类表单，行内核对必填与范围；收件=业务请求 0 次；定义=URL 编码正文必填、多部分正文可选，均保留必填整数 1～5 及可选 code，重读只提示需重新绑定文件，编码损失另定位到 upload/contentType；历史=调试历史新增 0 条 | — |
+| FORMDEF-6 | 在线 | 已验 | ef2abf56 → 945d24e4、a521489b、B7、B8 | contractDiagnostics、formContracts、[表单复核](form-verification.md) | 选择=在线打开从两版 OpenAPI 导入的两类表单，行内核对必填与范围；收件=业务请求 0 次；定义=URL 编码正文必填、多部分正文可选，均保留必填整数 1～5 及可选 code，重读只提示需重新绑定文件，编码损失另定位到 upload/contentType；历史=调试历史新增 0 条 | — |
+| FORMDEF-7 | 本地 | 已验 | ef2abf56 → 945d24e4、a521489b、B7、B8 | formContracts、[表单复核](form-verification.md) | 选择=本地向导导入 Swagger formData 两类表单，改名保存再读；收件=业务请求 0 次；定义=两版严格往返保留必填整数 1～5、code 长度 2～4 与枚举 aa 和 abcd、upload 文件，数组序列化限制另测定位 flags/collectionFormat；历史=调试历史新增 0 条 | — |
+| FORMDEF-7 | 在线 | 已验 | ef2abf56 → 945d24e4、a521489b、B7、B8 | formContracts、[表单复核](form-verification.md) | 选择=在线打开从 Swagger formData 导入的两类表单，改名保存再读；收件=业务请求 0 次；定义=两版严格往返保留必填整数 1～5、code 长度 2～4 与枚举 aa 和 abcd、upload 文件，数组序列化限制另测定位 flags/collectionFormat；历史=调试历史新增 0 条 | — |
 
 ## P1 · 统一参数行及两类表单的测试流程
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FIELDUI-1 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-1 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-2 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-2 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-3 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-3 | 本机 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-3 | 代理 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-4 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-4 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-5 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-5 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-6 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FIELDUI-6 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| FORMRUN-1 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-1 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-1 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-2 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-2 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-2 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-3 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-3 | 在线 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-4 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-4 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-4 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-5 | 本地 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-5 | 本机 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
-| FORMRUN-5 | 代理 | 部分 | ef2abf56 → B3 表单往返、同步、字段候选及文本传输 | formContracts、requestBodyPlan、constraintSamples、jsonContentType | — | Core 定向收件不替代桌面应用操作，待三路径核验 |
+| FIELDUI-1 | 本地 | 已验 | ef2abf56 → a8f9be42、B8、B9 | ConstraintField、quickfields、参数复验、paired | 选择=打开 X-QA-Header 的整数范围 1～5，用快捷值取上界，查看启用及敏感项限制。另以 text/custom 逐个选路径、查询、头和普通 Cookie 的 5 与 6；收件=仅主动发送 1 次，头值 5，受保护的候选不参与自动填值。补验八次只变目标值，正文摘要相同；定义=保存定义仍为 2，认证及组件来源由公共字段组件标明。补验覆盖重启后保留，默认值仍 3、2、2、2；历史=1 条成功，另一次不可传输单记失败。补验八个不同任务标识 | — |
+| FIELDUI-1 | 在线 | 已验 | ef2abf56 → a8f9be42、B8、B9 | ConstraintField、quickfields、参数复验、paired | 选择=打开 X-QA-Header 的整数范围 1～5，用快捷值取上界，查看启用及敏感项限制。另以 text/custom 逐个选路径、查询、头和普通 Cookie 的 5 与 6；收件=仅主动发送 1 次，头值 5，受保护的候选不参与自动填值。补验八次只变目标值，正文摘要相同；定义=保存定义仍为 2，认证及组件来源由公共字段组件标明。补验覆盖重启后保留，默认值仍 3、2、2、2；历史=1 条成功，另一次不可传输单记失败。补验八个不同任务标识 | — |
+| FIELDUI-2 | 本地 | 已验 | ef2abf56 → a8f9be42、B8、B9 | ConstraintField、bodyux、wire、jar | 选择=Cookie 行 QA-count=2 改 7，查看就近提示，另查 QA-cookie 的敏感候选保护。另用独立会话先发 2，再取消候选并保存 3，临时改 7；收件=主动发送时收到 2 和 7，预览与取消不发送。普通值依次 2、3、7，服务认出会话依次否、是、是；定义=编辑请求值不改 Cookie Jar，默认值 2，临时覆盖未保存。补验只存 3，Jar 有独立会话项，无 QA-count；历史=调试分开记录，不把会话值放进候选。补验三条不同调试标识 | — |
+| FIELDUI-2 | 在线 | 已验 | ef2abf56 → a8f9be42、B8、B9 | ConstraintField、bodyux、wire、jar | 选择=Cookie 行 QA-count=2 改 7，查看就近提示，另查 QA-cookie 的敏感候选保护。另用独立会话先发 2，再取消候选并保存 3，临时改 7；收件=主动发送时收到 2 和 7，预览与取消不发送。普通值依次 2、3、7，服务认出会话依次否、是、是；定义=首场仍存默认值 2。补验保存 3 后会话仍可复用，未直接读取在线 Cookie Jar；历史=调试分开记录，不把会话值放进候选。补验三条不同调试标识 | — |
+| FIELDUI-3 | 本地 | 已验 | ef2abf56 → a8f9be42、B8、B9 | bodyux、quickfields、matrix7 三端、paired | 选择=头和 Cookie 从 2 改 7，按头上界 5 填值，并测试不可传输的请求头。另以 text/custom 逐个选路径、查询、头和普通 Cookie 的 5 与 6；收件=默认 2/2、越界 7/2 和 7/7 逐项吻合。另收上界 5，非法头 0 次，保护项不生成。补验八次只变目标值，正文摘要相同；定义=默认 2 与 2 未变，分别保存的头覆盖上界 5 与越界 6 重启有效。补验覆盖重启后保留，默认值仍 3、2、2、2；历史=对应调试成功，非法头新增 1 条失败，覆盖任务分开保留。补验八个不同任务标识 | — |
+| FIELDUI-3 | 本机 | 已验 | ef2abf56 → a8f9be42、B8、B9 | bodyux、quickfields、matrix7 三端、paired | 选择=头和 Cookie 从 2 改 7，按头上界 5 填值，并测试不可传输的请求头。另以 text/custom 逐个选路径、查询、头和普通 Cookie 的 5 与 6；收件=默认 2/2、越界 7/2 和 7/7 逐项吻合。另收上界 5，非法头 0 次，保护项不生成。补验八次只变目标值，正文摘要相同；定义=默认 2 与 2 未变，分别保存的头覆盖上界 5 与越界 6 重启有效。补验覆盖重启后保留，默认值仍 3、2、2、2；历史=对应调试成功，非法头新增 1 条失败，覆盖任务分开保留。补验八个不同任务标识 | — |
+| FIELDUI-3 | 代理 | 已验 | ef2abf56 → a8f9be42、B8、B9 | bodyux、quickfields、matrix7 三端、paired | 选择=头和 Cookie 从 2 改 7，按头上界 5 填值，并测试不可传输的请求头。另以 text/custom 逐个选路径、查询、头和普通 Cookie 的 5 与 6；收件=默认 2/2、越界 7/2 和 7/7 逐项吻合。另收上界 5，非法头 0 次，保护项不生成。补验八次只变目标值，正文摘要相同；定义=默认 2 与 2 未变，分别保存的头覆盖上界 5 与越界 6 重启有效。补验覆盖重启后保留，默认值仍 3、2、2、2；历史=对应调试成功，非法头新增 1 条失败，覆盖任务分开保留。补验八个不同任务标识 | — |
+| FIELDUI-4 | 本地 | 已验 | ef2abf56 → a8f9be42、B8、B10 | ConstraintField、generate、labels 及 DesignPanel、field | 选择=设计和调试查看启用、类型、说明和摘要，修改 qty 的规则和必填，取消候选后改名保存，联查长度、枚举、正则的编辑及清空。另在两种表单设计页把 memo 的默认值选为 QA-one，清除再录入规则；收件=修改与取消 0 次，主动运行后收到 amount=3。编辑场零次；定义=表单只存 amount 及其整数 1～5，旧属性已移除，原说明字段不丢。保存重开保留必填、说明、2～12、^QA- 和两个枚举值；历史=编辑仅保存不新增，调试 3 对应一条历史。编辑场零条 | — |
+| FIELDUI-4 | 在线 | 已验 | ef2abf56 → a8f9be42、B8、B10 | ConstraintField、generate、labels 及 DesignPanel、field | 选择=设计和调试查看启用、类型、说明和摘要，修改 qty 的规则和必填，取消候选后改名保存，联查长度、枚举、正则的编辑及清空。另在两种表单设计页把 memo 的默认值选为 QA-one，清除再录入规则；收件=修改与取消 0 次，主动运行后收到 amount=3。编辑场零次；定义=表单只存 amount 及其整数 1～5，旧属性已移除，原说明字段不丢。保存重开保留必填、说明、2～12、^QA- 和两个枚举值；历史=编辑仅保存不新增，调试 3 对应一条历史。编辑场零条 | — |
+| FIELDUI-5 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | ConstraintField、bodyux、generate | 选择=以多部分文本编辑类型和 1～5，改文件再恢复文本，查看文件选项无数值操作；收件=切换不发送，显式发出的 9 个启用文本值与界面相同；定义=撤回恢复 10 段，另存的 amount 仍为必填整数，文件与文本类型分开；历史=十行表单调试 1 条，临时切换无新增 | — |
+| FIELDUI-5 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | ConstraintField、bodyux、generate | 选择=以多部分文本编辑类型和 1～5，改文件再恢复文本，查看文件选项无数值操作；收件=切换不发送，显式发出的 9 个启用文本值与界面相同；定义=撤回恢复 10 段，另存的 amount 仍为必填整数，文件与文本类型分开；历史=十行表单调试 1 条，临时切换无新增 | — |
+| FIELDUI-6 | 本地 | 已验 | ef2abf56 → a8f9be42、B8、B10 | labels、rules、bodyux、DesignPanel 及 i18n parity、field | 选择=920×700 英文与 1280×800 中文切换，方向键选类型，Tab 到快捷按钮，空格展开，Escape 退出，查看长内容、只读、非法规则后的反馈。另复查两类表单和文本的只读详情及键盘退出；收件=查看、取消及未应用结构输入 0 次。只读与菜单零次；定义=双端采用同一摘要和规则入口，未保存试验前后定义相同。只读前后文件相同，菜单关闭不丢未应用的规则；历史=仅切换 0 条。只读与菜单零条 | — |
+| FIELDUI-6 | 在线 | 已验 | ef2abf56 → a8f9be42、B8、B10 | labels、rules、bodyux、DesignPanel 及 i18n parity、field | 选择=920×700 英文与 1280×800 中文切换，方向键选类型，Tab 到快捷按钮，空格展开，Escape 退出，查看长内容、只读、非法规则后的反馈。另复查两类表单和文本的只读详情及键盘退出；收件=查看、取消及未应用结构输入 0 次。只读与菜单零次；定义=双端采用同一摘要和规则入口，未保存试验前后定义相同。只读前后文件相同，菜单关闭不丢未应用的规则；历史=仅切换 0 条。只读与菜单零条 | — |
+| FORMRUN-1 | 本地 | 已验 | ef2abf56 → 945d24e4、a8f9be42 | 两类 generate 逐项对照 | 选择=amount 从 3 改 001、1.00、7，核对行内提示并分别送出；收件=两类均保留三种原文，memo 均解码为中文 + a&b，次序未变；定义=受影响的默认值始终为 3，范围仍 1～5；历史=每类默认加三次草稿共 4 条调试历史 | — |
+| FORMRUN-1 | 本机 | 已验 | ef2abf56 → 945d24e4、a8f9be42 | 两类 generate 逐项对照 | 选择=amount 从 3 改 001、1.00、7，核对行内提示并分别送出；收件=两类均保留三种原文，memo 均解码为中文 + a&b，次序未变；定义=受影响的默认值始终为 3，范围仍 1～5；历史=每类默认加三次草稿共 4 条调试历史 | — |
+| FORMRUN-1 | 代理 | 已验 | ef2abf56 → 945d24e4、a8f9be42 | 两类 generate 逐项对照 | 选择=amount 从 3 改 001、1.00、7，核对行内提示并分别送出；收件=两类均保留三种原文，memo 均解码为中文 + a&b，次序未变；定义=受影响的默认值始终为 3，范围仍 1～5；历史=每类默认加三次草稿共 4 条调试历史 | — |
+| FORMRUN-2 | 本地 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7 | requestBodyPlan、bodyux 和 special | 选择=两种十行表单分别禁用 n4，空 n5，首尾同名 n0。另给全局正文 amount=999，采用缺失及空串；收件=两次各 9 项顺序一致，URL 编码缺失 amount 不补全，空值是空串，多部分没有全局字段；定义=原 10 行和启用位未写坏，特殊场景仍保留原 amount=3 和全局值；历史=两次调试均有记录，特殊场景两类表单各 14 和 8 条用例通过 | — |
+| FORMRUN-2 | 本机 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7 | requestBodyPlan、bodyux 和 special | 选择=两种十行表单分别禁用 n4，空 n5，首尾同名 n0。另给全局正文 amount=999，采用缺失及空串；收件=两次各 9 项顺序一致，URL 编码缺失 amount 不补全，空值是空串，多部分没有全局字段；定义=原 10 行和启用位未写坏，特殊场景仍保留原 amount=3 和全局值；历史=两次调试均有记录，特殊场景两类表单各 14 和 8 条用例通过 | — |
+| FORMRUN-2 | 代理 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7 | requestBodyPlan、bodyux 和 special | 选择=两种十行表单分别禁用 n4，空 n5，首尾同名 n0。另给全局正文 amount=999，采用缺失及空串；收件=两次各 9 项顺序一致，URL 编码缺失 amount 不补全，空值是空串，多部分没有全局字段；定义=原 10 行和启用位未写坏，特殊场景仍保留原 amount=3 和全局值；历史=两次调试均有记录，特殊场景两类表单各 14 和 8 条用例通过 | — |
+| FORMRUN-3 | 本地 | 已验 | ef2abf56 → a8f9be42、B8、B10 | ConstraintField、quickfields 双端、field | 选择=URL 编码字段从菜单取 1、5、6、空串，多部分文本取枚举外 other 与空串，另查默认值及取消。另在两种表单设计页把 memo 的默认值选为 QA-one，清除再录入规则；收件=两类取值与撤销均 0 次。编辑场零次；定义=文件摘要一致，表单以外字段和规则不变。保存重开保留必填、说明、2～12、^QA- 和两个枚举值；历史=仅表单操作新增 0 条。编辑场零条 | — |
+| FORMRUN-3 | 在线 | 已验 | ef2abf56 → a8f9be42、B8、B10 | ConstraintField、quickfields 双端、field | 选择=URL 编码字段从菜单取 1、5、6、空串，多部分文本取枚举外 other 与空串，另查默认值及取消。另在两种表单设计页把 memo 的默认值选为 QA-one，清除再录入规则；收件=两类取值与撤销均 0 次。编辑场零次；定义=文件摘要一致，表单以外字段和规则不变。保存重开保留必填、说明、2～12、^QA- 和两个枚举值；历史=仅表单操作新增 0 条。编辑场零条 | — |
+| FORMRUN-4 | 本地 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7、B9 | generate、matrix7、special、reform | 选择=把原 qty 改为 amount，按 1～5 选 1、5、0、6、缺失和空值，另选查询 6。首轮保存后直接执行，补验将两个表单各七项采用后重启再执行；收件=每类 7 次，缺失无键，空串有键。仅查询变化时仍为 3，未预置越界返回码。补验各收 3、1、5、0、6、无键和空串，文件摘要相同；定义=原契约与默认值保留，采用前后各做文件比对，重启回读同规则候选。再次比对已采用的 14 份覆盖与运行后项目文件一致；历史=每类 7 项用例执行均通过，无额外断言。补验 14 个不同任务标识 | — |
+| FORMRUN-4 | 本机 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7、B9 | generate、matrix7、special、reform | 选择=把原 qty 改为 amount，按 1～5 选 1、5、0、6、缺失和空值，另选查询 6。首轮保存后直接执行，补验将两个表单各七项采用后重启再执行；收件=每类 7 次，缺失无键，空串有键。仅查询变化时仍为 3，未预置越界返回码。补验各收 3、1、5、0、6、无键和空串，文件摘要相同；定义=原契约与默认值保留，采用前后各做文件比对，重启回读同规则候选。再次比对已采用的 14 份覆盖与运行后项目文件一致；历史=每类 7 项用例执行均通过，无额外断言。补验 14 个不同任务标识 | — |
+| FORMRUN-4 | 代理 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7、B9 | generate、matrix7、special、reform | 选择=把原 qty 改为 amount，按 1～5 选 1、5、0、6、缺失和空值，另选查询 6。首轮保存后直接执行，补验将两个表单各七项采用后重启再执行；收件=每类 7 次，缺失无键，空串有键。仅查询变化时仍为 3，未预置越界返回码。补验各收 3、1、5、0、6、无键和空串，文件摘要相同；定义=原契约与默认值保留，采用前后各做文件比对，重启回读同规则候选。再次比对已采用的 14 份覆盖与运行后项目文件一致；历史=每类 7 项用例执行均通过，无额外断言。补验 14 个不同任务标识 | — |
+| FORMRUN-5 | 本地 | 已验 | ef2abf56 → 945d24e4、fba1b74c、B7 | requestBodyPlan、special、matrix7 | 选择=两类 memo 均选择长度边界及越界、枚举内外、空值和缺失，另选必填整数 amount 的值；收件=各 8 条 memo，逐段比对，文件仍 sample.bin、3 B、application/octet-stream，URL 编码其余字段保持。缺文件单查 GENBODY-2；定义=重启读取对应覆盖，原值 ab 未变，运行未改文件引用；历史=memo 16 条通过，另 6 条整数场景通过 | — |
+| FORMRUN-5 | 本机 | 已验 | ef2abf56 → 945d24e4、fba1b74c、B7 | requestBodyPlan、special、matrix7 | 选择=两类 memo 均选择长度边界及越界、枚举内外、空值和缺失，另选必填整数 amount 的值；收件=各 8 条 memo，逐段比对，文件仍 sample.bin、3 B、application/octet-stream，URL 编码其余字段保持。缺文件单查 GENBODY-2；定义=重启读取对应覆盖，原值 ab 未变，运行未改文件引用；历史=memo 16 条通过，另 6 条整数场景通过 | — |
+| FORMRUN-5 | 代理 | 已验 | ef2abf56 → 945d24e4、fba1b74c、B7 | requestBodyPlan、special、matrix7 | 选择=两类 memo 均选择长度边界及越界、枚举内外、空值和缺失，另选必填整数 amount 的值；收件=各 8 条 memo，逐段比对，文件仍 sample.bin、3 B、application/octet-stream，URL 编码其余字段保持。缺文件单查 GENBODY-2；定义=重启读取对应覆盖，原值 ab 未变，运行未改文件引用；历史=memo 16 条通过，另 6 条整数场景通过 | — |
 
 ## P1 · JSON 编辑与测试
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| JSONUI-1 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| JSONUI-1 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| JSONUI-2 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| JSONUI-2 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| JSONUI-3 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| JSONUI-3 | 本机 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| JSONUI-3 | 代理 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
+| JSONUI-1 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | SchemaEditor、BodyConstraints 与双端树表复验 | 选择=嵌套数组首项 qty，结构与高级编辑往返，八层数组定位 leaf；收件=0 次；定义=同级字段与引用仍在，放弃关闭后恢复原请求，见参数 B5 复验；历史=0 条 | — |
+| JSONUI-1 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | SchemaEditor、BodyConstraints 与双端树表复验 | 选择=嵌套数组首项 qty，结构与高级编辑往返，八层数组定位 leaf；收件=0 次；定义=同级字段与引用仍在，放弃关闭后恢复原请求，见参数 B5 复验；历史=0 条 | — |
+| JSONUI-2 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | SchemaEditor、rules 实机 | 选择=从当前 JSON 推断，先取消再采用，查看 qty 与同级属性；收件=0 次；定义=仅采用基础结构，不增加未声明的必填、枚举或区间。两端原定义未写入；历史=0 条 | — |
+| JSONUI-2 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | SchemaEditor、rules 实机 | 选择=从当前 JSON 推断，先取消再采用，查看 qty 与同级属性；收件=0 次；定义=仅采用基础结构，不增加未声明的必填、枚举或区间。两端原定义未写入；历史=0 条 | — |
+| JSONUI-3 | 本地 | 已验 | ef2abf56 → a8f9be42、B8 | BodyConstraints、quickfields 三端 | 选择=$.nested.qty 依次选择 5、6、null、缺失，再键入字符串 3 及布尔 false，逐次核对类型提示；收件=6 次 POST 原文一致，缺失无键，数字、字符串、布尔、null 互不混用；定义=每次撤回后恢复原文，默认值 3、同级 memo 及契约不变；历史=六次调试六条记录，不因输入越界自动拦截 | — |
+| JSONUI-3 | 本机 | 已验 | ef2abf56 → a8f9be42、B8 | BodyConstraints、quickfields 三端 | 选择=$.nested.qty 依次选择 5、6、null、缺失，再键入字符串 3 及布尔 false，逐次核对类型提示；收件=6 次 POST 原文一致，缺失无键，数字、字符串、布尔、null 互不混用；定义=每次撤回后恢复原文，默认值 3、同级 memo 及契约不变；历史=六次调试六条记录，不因输入越界自动拦截 | — |
+| JSONUI-3 | 代理 | 已验 | ef2abf56 → a8f9be42、B8 | BodyConstraints、quickfields 三端 | 选择=$.nested.qty 依次选择 5、6、null、缺失，再键入字符串 3 及布尔 false，逐次核对类型提示；收件=6 次 POST 原文一致，缺失无键，数字、字符串、布尔、null 互不混用；定义=每次撤回后恢复原文，默认值 3、同级 memo 及契约不变；历史=六次调试六条记录，不因输入越界自动拦截 | — |
 
 ## P2 · 文本、文件及 GraphQL
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| PLAIN-1 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| PLAIN-1 | 在线 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| PLAIN-2 | 本地 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| PLAIN-2 | 本机 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| PLAIN-2 | 代理 | 部分 | ef2abf56 → B5 共用编辑器与约束 | BodyConstraints、FormBodyEditor、OnlineApiEditor | — | 待复核候选及用例覆盖 |
-| UPLOAD-1 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-1 | 在线 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-2 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-2 | 在线 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-3 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-3 | 本机 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-3 | 代理 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-4 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-4 | 本机 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-4 | 代理 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-5 | 本地 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-5 | 本机 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| UPLOAD-5 | 代理 | 部分 | ef2abf56 → B4 上传约束、受控样例与材料预算 | uploadContracts 真实收件、执行材料和两端超限零收件定向通过 | — | 待界面选取、重开与历史联查 |
-| GQL-1 | 本地 | 部分 | ef2abf56 → B4 操作变量声明、输入结构及候选 | graphqlContracts 定向通过，含声明失配、嵌套敏感值 | — | 待客户端按当前操作采用及收件 |
-| GQL-1 | 在线 | 部分 | ef2abf56 → B4 操作变量声明、输入结构及候选 | graphqlContracts 定向通过，含声明失配、嵌套敏感值 | — | 待客户端按当前操作采用及收件 |
-| GQL-2 | 本地 | 部分 | ef2abf56 → B4 操作变量声明、输入结构及候选 | graphqlContracts 定向通过，含声明失配、嵌套敏感值 | — | 待客户端按当前操作采用及收件 |
-| GQL-2 | 本机 | 部分 | ef2abf56 → B4 操作变量声明、输入结构及候选 | graphqlContracts 定向通过，含声明失配、嵌套敏感值 | — | 待客户端按当前操作采用及收件 |
-| GQL-2 | 代理 | 部分 | ef2abf56 → B4 操作变量声明、输入结构及候选 | graphqlContracts 定向通过，含声明失配、嵌套敏感值 | — | 待客户端按当前操作采用及收件 |
+| PLAIN-1 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b、B8、B10 | BodyConstraints 与 extended 双端、field | 选择=正文原文保留，最短 3、最长 40、模式 ^QA-，高级编辑改上限 50，取消非法编辑。另在设计页把文本改为 QA-文本、设置 3～24、^QA- 和三项枚举后保存；收件=0 次。编辑零次；定义=返回时规则、示例与原文一致，放弃不写入。另用有枚举的已保存定义重启并执行，见 PLAIN-2。重启后原文与三项枚举逐项相同，仅该接口文件改变；历史=0 条。编辑零条 | — |
+| PLAIN-1 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b、B8、B10 | BodyConstraints 与 extended 双端、field | 选择=正文原文保留，最短 3、最长 40、模式 ^QA-，高级编辑改上限 50，取消非法编辑。另在设计页把文本改为 QA-文本、设置 3～24、^QA- 和三项枚举后保存；收件=0 次。编辑零次；定义=返回时规则、示例与原文一致，放弃不写入。另用有枚举的已保存定义重启并执行，见 PLAIN-2。重启后原文与三项枚举逐项相同，仅该接口文件改变；历史=0 条。编辑零条 | — |
+| PLAIN-2 | 本地 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7 | requestBodyPlan、matrix7 和 special | 选择=正文长度界值、空串、枚举内外，单独使用 ^[a-z]+$ 生成三种不匹配，另选无正文；收件=9+4 次 text/custom，原有中文换行保留，空串是 0 字节且有媒体，无正文 0 字节且无媒体；定义=合成文本覆盖重开后可选，默认文本及规则未变；历史=文本分别 9 和 4 条通过，无正文另 4 条通过 | — |
+| PLAIN-2 | 本机 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7 | requestBodyPlan、matrix7 和 special | 选择=正文长度界值、空串、枚举内外，单独使用 ^[a-z]+$ 生成三种不匹配，另选无正文；收件=9+4 次 text/custom，原有中文换行保留，空串是 0 字节且有媒体，无正文 0 字节且无媒体；定义=合成文本覆盖重开后可选，默认文本及规则未变；历史=文本分别 9 和 4 条通过，无正文另 4 条通过 | — |
+| PLAIN-2 | 代理 | 已验 | ef2abf56 → 945d24e4、a8f9be42、B7 | requestBodyPlan、matrix7 和 special | 选择=正文长度界值、空串、枚举内外，单独使用 ^[a-z]+$ 生成三种不匹配，另选无正文；收件=9+4 次 text/custom，原有中文换行保留，空串是 0 字节且有媒体，无正文 0 字节且无媒体；定义=合成文本覆盖重开后可选，默认文本及规则未变；历史=文本分别 9 和 4 条通过，无正文另 4 条通过 | — |
+| UPLOAD-1 | 本地 | 已验 | ef2abf56 → B6 index-CrWyG4-w.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，必填、1 B～1 KiB、1～2 个、.bin 与允许媒体类型；收件=单文件 14 B，同名双文件顺序为 14 B、文本、26 B；定义=两次保存重开，大小上限 1024 B，文件路径独立；历史=单文件 c47a8d66、双文件 7ab4e3db | — |
+| UPLOAD-1 | 在线 | 已验 | ef2abf56 → B6 index-CrWyG4-w.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，必填、1 B～1 KiB、1～2 个、.bin 与允许类型；收件=单文件 14 B、双文件 14 B 和 26 B，文本保持顺序；定义=版本 3 和 5 均重开核对，大小上限 1024 B；历史=单文件 eb28a176、双文件 a3a3ebd3 | — |
+| UPLOAD-2 | 本地 | 已验 | ef2abf56 → B6 index-CrWyG4-w.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，14～26 B、.bin 及允许类型，界面无数量，原生选择和移除；收件=14、26、0 B，另以 text/plain 收 26 B，移除 0 次；定义=保存 A 后重开约束保持，草稿不覆盖；历史=4 条已发、3 条失败 | — |
+| UPLOAD-2 | 在线 | 已验 | ef2abf56 → B6 index-CrWyG4-w.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，原生选择与移除、项目绑定 14～26 B、.bin 及允许媒体类型，无文件数；收件=14、26、0 B，另以 text/plain 收 26 B；定义=版本 2 关闭重开保留 A 和规则；历史=4 条成功、1 条非法媒体失败，清除和未绑定未提交 | — |
+| UPLOAD-3 | 本地 | 已验 | ef2abf56 → B4 fba1b74c、B7 index-Dbg9WnFt.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，采用多部分字段 8 项，文件数 1～2，大小 2～5 B；收件=缺失、空、2/5/6 B、类型错、后缀错与同名 3 个，逐项核对文件摘要及分段；定义=保存后重开 8 项，请求默认值不变；历史=B7 独立复核 13 项调试历史标识和任务名 | — |
+| UPLOAD-3 | 本机 | 已验 | ef2abf56 → B4 fba1b74c、B7 index-Dbg9WnFt.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，采用多部分字段 8 项，文件数 1～2，大小 2～5 B；收件=缺失、空、2/5/6 B、类型错、后缀错与同名 3 个，逐项核对文件摘要及分段；定义=保存后重开 8 项，请求默认值不变；历史=逐页核对 13 项任务索引和保存的用例名称 | — |
+| UPLOAD-3 | 代理 | 已验 | ef2abf56 → B4 fba1b74c、B7 index-Dbg9WnFt.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，采用多部分字段 8 项，文件数 1～2，大小 2～5 B；收件=缺失、空、2/5/6 B、类型错、后缀错与同名 3 个，逐项核对文件摘要及分段；定义=保存后重开 8 项，请求默认值不变；历史=逐页核对 13 项任务索引和保存的用例名称 | — |
+| UPLOAD-4 | 本地 | 已验 | ef2abf56 → B4 fba1b74c、B7 index-Dbg9WnFt.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，采用二进制 5 项，另试不可读文件；收件=0、2、5、6 B 及错误类型 2 B，摘要吻合，不可读 0 次；定义=5 条覆盖重开与执行后未变；历史=B7 独立复核 13 项调试历史标识和任务名，不可读单记失败 | — |
+| UPLOAD-4 | 本机 | 已验 | ef2abf56 → B4 fba1b74c、B7 index-Dbg9WnFt.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，采用二进制 5 项，另试不可读文件；收件=0、2、5、6 B 及错误类型 2 B，摘要吻合，不可读 0 次；定义=5 条覆盖重开与执行后未变；历史=逐页核对 13 项任务索引和保存的用例名称，不可读未提交且无新增 | — |
+| UPLOAD-4 | 代理 | 已验 | ef2abf56 → B4 fba1b74c、B7 index-Dbg9WnFt.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，采用二进制 5 项，另试不可读文件；收件=0、2、5、6 B 及错误类型 2 B，摘要吻合，不可读 0 次；定义=5 条覆盖重开与执行后未变；历史=逐页核对 13 项任务索引和保存的用例名称，不可读未提交且无新增 | — |
+| UPLOAD-5 | 本地 | 已验 | ef2abf56 → B4 fba1b74c、B7 index-Dbg9WnFt.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，受控样例与真实文件分开尝试，另填缺失文件，另将页签上限设为 13 B 发送 14 B 的 A；收件=13 个业务候选各 1 次，不可读和超限 0 次；定义=运行前后保留原样例和文件路径；历史=B7 独立复核 13 项调试历史标识和任务名，不可读记失败，超限仅增失败记录 24da547c | — |
+| UPLOAD-5 | 本机 | 已验 | ef2abf56 → B4 fba1b74c、B7 index-Dbg9WnFt.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，受控样例与真实文件分开尝试，另填未绑定路径，另将页签上限设为 13 B 发送 14 B 的 A；收件=13 个业务候选各 1 次，不可读和超限 0 次；定义=运行前后保留原样例和文件路径；历史=逐页核对 13 项任务索引和保存的用例名称，不可读无新增，超限仅增失败记录 d33c3824 | — |
+| UPLOAD-5 | 代理 | 已验 | ef2abf56 → B4 fba1b74c、B7 index-Dbg9WnFt.js | uploadContracts、材料预算与异常候选定向通过 | 选择=[上传复核](upload-verification.md)，受控样例与真实文件分开尝试，另填未绑定及本机绝对路径，另将页签上限设为 13 B 发送 14 B 的 A；收件=13 个业务候选各 1 次，不可读和超限 0 次；定义=运行前后保留原样例和文件路径；历史=逐页核对 13 项任务索引和保存的用例名称，不可读无新增，超限仅增失败记录 6e6e37b6 | — |
+| GQL-1 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | GraphQL 解析、extended 双端、matrix7 重开 | 选择=Lookup 默认 qty=3、范围 1～5，嵌套 filter.size，切 Detail 必填 sku，再切回；收件=0 次；定义=重开前取消关闭保留查询、变量原文、操作名与范围，放弃恢复原定义。已保存 Search 另见 GQL-2；历史=0 条 | — |
+| GQL-1 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | GraphQL 解析、extended 双端、matrix7 重开 | 选择=Lookup 默认 qty=3、范围 1～5，嵌套 filter.size，切 Detail 必填 sku，再切回；收件=0 次；定义=重开前取消关闭保留查询、变量原文、操作名与范围，放弃恢复原定义。已保存 Search 另见 GQL-2；历史=0 条 | — |
+| GQL-2 | 本地 | 已验 | ef2abf56 → fba1b74c、a8f9be42、B7 | graphqlContracts、matrix7 和 special | 选择=Search 中 qty 默认 3、越界 6、错误类型、null 与缺失。另选 input.num 和 input.size 的越界、枚举外和嵌套异常；收件=两组分别 7、11 次 POST，逐项比对 query、operationName、variables，缺失和 null 不混用；定义=原 qty=4 和另一操作 Detail 保留。覆盖用例重启回读后发送；历史=两组各 7、11 条通过 | — |
+| GQL-2 | 本机 | 已验 | ef2abf56 → fba1b74c、a8f9be42、B7 | graphqlContracts、matrix7 和 special | 选择=Search 中 qty 默认 3、越界 6、错误类型、null 与缺失。另选 input.num 和 input.size 的越界、枚举外和嵌套异常；收件=两组分别 7、11 次 POST，逐项比对 query、operationName、variables，缺失和 null 不混用；定义=原 qty=4 和另一操作 Detail 保留。覆盖用例重启回读后发送；历史=两组各 7、11 条通过 | — |
+| GQL-2 | 代理 | 已验 | ef2abf56 → fba1b74c、a8f9be42、B7 | graphqlContracts、matrix7 和 special | 选择=Search 中 qty 默认 3、越界 6、错误类型、null 与缺失。另选 input.num 和 input.size 的越界、枚举外和嵌套异常；收件=两组分别 7、11 次 POST，逐项比对 query、operationName、variables，缺失和 null 不混用；定义=原 qty=4 和另一操作 Detail 保留。覆盖用例重启回读后发送；历史=两组各 7、11 条通过 | — |
 
 ## P3 · XML 结构与用例
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| XMLBODY-1 | 本地 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
-| XMLBODY-1 | 在线 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
-| XMLBODY-2 | 本地 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
-| XMLBODY-2 | 在线 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
-| XMLBODY-3 | 本地 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
-| XMLBODY-3 | 本机 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
-| XMLBODY-3 | 代理 | 部分 | ef2abf56 → B4 XML 路径、XSD 解析及生成 | xmlContracts 和 OpenAPI 导出定向通过 | — | 待编辑界面和实际报文联查 |
+| XMLBODY-1 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | XML 结构与 extended 双端 | 选择=分别定位带命名空间的 qty、无前缀 qty 和 @qty，范围 1～5、出现 1～3，撤回错误上限；收件=0 次；定义=原始命名空间、实体及同名字段保留，放弃不改接口。另见 XMLBODY-3 保存定义重开；历史=0 条 | — |
+| XMLBODY-1 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | XML 结构与 extended 双端 | 选择=分别定位带命名空间的 qty、无前缀 qty 和 @qty，范围 1～5、出现 1～3，撤回错误上限；收件=0 次；定义=原始命名空间、实体及同名字段保留，放弃不改接口。另见 XMLBODY-3 保存定义重开；历史=0 条 | — |
+| XMLBODY-2 | 本地 | 已验 | ef2abf56 → a8f9be42、a521489b | XSD 子集与 extended 双端 | 选择=导入含固定值、未知类型 v:integer 和 nillable 的 XSD，查看不支持项后取消，再应用可支持定义；收件=0 次；定义=取消后 @qty 仍必填，应用后保留元素和属性两条路径。放弃编辑后定义未变；历史=0 条 | — |
+| XMLBODY-2 | 在线 | 已验 | ef2abf56 → a8f9be42、a521489b | XSD 子集与 extended 双端 | 选择=导入含固定值、未知类型 v:integer 和 nillable 的 XSD，查看不支持项后取消，再应用可支持定义；收件=0 次；定义=取消后 @qty 仍必填，应用后保留元素和属性两条路径。放弃编辑后定义未变；历史=0 条 | — |
+| XMLBODY-3 | 本地 | 已验 | ef2abf56 → fba1b74c、B7 | XML 生成与 matrix7 通过 | 选择=选 @qty、带命名空间的子元素边界 1 和 6，子元素重复 3 次，另改路径与查询；收件=7 次 application/xml 原文逐字对照，QA-preserve 未丢；定义=已采用的 7 条覆盖重启可选，默认属性 3、元素 2；历史=7 条任务通过，越界样本不预设响应状态码 | — |
+| XMLBODY-3 | 本机 | 已验 | ef2abf56 → fba1b74c、B7 | XML 生成与 matrix7 通过 | 选择=选 @qty、带命名空间的子元素边界 1 和 6，子元素重复 3 次，另改路径与查询；收件=7 次 application/xml 原文逐字对照，QA-preserve 未丢；定义=已采用的 7 条覆盖重启可选，默认属性 3、元素 2；历史=7 条任务通过，越界样本不预设响应状态码 | — |
+| XMLBODY-3 | 代理 | 已验 | ef2abf56 → fba1b74c、B7 | XML 生成与 matrix7 通过 | 选择=选 @qty、带命名空间的子元素边界 1 和 6，子元素重复 3 次，另改路径与查询；收件=7 次 application/xml 原文逐字对照，QA-preserve 未丢；定义=已采用的 7 条覆盖重启可选，默认属性 3、元素 2；历史=7 条任务通过，越界样本不预设响应状态码 | — |

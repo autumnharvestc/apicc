@@ -1,60 +1,60 @@
 # 分模式实施和验收记录
 
-2026-12-19 · CI159 · 基线 ef2abf56 · 方案 C 已选定，待实施。 原版本复现只用于说明问题。实施后分别补版本、定向验证、实机操作、四证和剩余限制。
+2026-12-19 · CI159 · 基线 ef2abf56 · 方案 C 已实施。原版本复现只用于说明问题，修订后的操作、四项证据及限制按行登记。见[实施版本](../implementation.md)与[结构编辑实测](../parameter-constraints/b5-verification.md)。
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| SCH-1 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-1 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-2 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-2 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-3 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-3 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-4 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-4 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-5 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-5 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-6 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-6 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-7 | 本地 | 待实施 | — | — | — | 待拆分正文与结构编辑 |
-| SCH-7 | 在线 | 待实施 | — | — | — | 待拆分正文与结构编辑 |
-| SCH-8 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-8 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-9 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-9 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-10 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-10 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-11 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-11 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-12 | 本地 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| SCH-12 | 在线 | 部分 | ef2abf56 → B2 嵌套树与详情、批量及导入 | SchemaEditor 14 项及宿主回归 | — | 待联查多入口及真实项目回读 |
-| NAVRESP-1 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| NAVRESP-1 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| NAVRESP-2 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| NAVRESP-2 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| NAVRESP-3 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| NAVRESP-3 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| NAVRESP-4 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| NAVRESP-4 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| NAVRESP-5 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| NAVRESP-5 | 本机 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| NAVRESP-5 | 代理 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| RESPFIX-1 | 本地 | 待实施 | — | — | — | 新增响应固定使用 200 |
-| RESPFIX-1 | 在线 | 待实施 | — | — | — | 新增响应固定使用 200 |
-| RESPFIX-2 | 本地 | 待实施 | — | — | — | 多个响应共用输入状态 |
-| RESPFIX-2 | 在线 | 待实施 | — | — | — | 多个响应共用输入状态 |
-| RESPFIX-3 | 本地 | 待实施 | — | — | — | 现有转换会初始化空定义 |
-| RESPFIX-3 | 在线 | 待实施 | — | — | — | 现有转换会初始化空定义 |
-| EXAMPLE-1 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-1 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-2 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-2 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-3 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-3 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-4 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-4 | 本机 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-4 | 代理 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-5 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-5 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-6 | 本地 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
-| EXAMPLE-6 | 在线 | 部分 | ef2abf56 → B5 响应目录、导航及示例 | responseContract、App、contractAssets | — | 待实机分模式复核导航及定义 |
+| SCH-1 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=请求和响应正文、项目模型、参数及响应组件分别展示十个字符串属性。1280×800 根行及属性行均为 34 px，详情收起；收件=0 次；定义=新建模型及组件取消后无新增，响应未保存，原定义保持不变；历史=0 条 | — |
+| SCH-1 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=请求和响应正文、项目模型、参数及响应组件分别展示十个字符串属性。1280×800 根行及属性行均为 34 px，详情收起；收件=0 次；定义=新建模型及组件取消后无新增，响应未保存，原定义保持不变；历史=0 条 | — |
+| SCH-2 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=把必填 note0 改为重名 note1，报错后改 title 仍必填。Tab 切列改类型，切换根对象类型可取消；收件=0 次；定义=取消保留原有 13 行，示例 001 保留字符串类型；历史=0 条 | — |
+| SCH-2 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=把必填 note0 改为重名 note1，报错后改 title 仍必填。Tab 切列改类型，切换根对象类型可取消；收件=0 次；定义=取消保留原有 13 行，示例 001 保留字符串类型；历史=0 条 | — |
+| SCH-3 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=错误行折叠为根后点击错误定位，重名原输入仍在。根和数组元素下同名 note0 各自独立；收件=0 次；定义=根 note0 为字符串，数组元素下为数值，保存后均保留；历史=0 条 | — |
+| SCH-3 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=错误行折叠为根后点击错误定位，重名原输入仍在。根和数组元素下同名 note0 各自独立；收件=0 次；定义=根 note0 为字符串，数组元素下为数值，保存后均保留；历史=0 条 | — |
+| SCH-4 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=Enter 连续添加两项，复制 qty 后先取消删除再确认。删除 nested 前显示影响路径。键盘空格触发删除后取消；收件=0 次；定义=取消保留原子节点，确认只移除副本，原正文不变；历史=0 条 | — |
+| SCH-4 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=Enter 连续添加两项，复制 qty 后先取消删除再确认。删除 nested 前显示影响路径。键盘空格触发删除后取消；收件=0 次；定义=取消保留原子节点，确认只移除副本，原正文不变；历史=0 条 | — |
+| SCH-5 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=字符串默认 000、示例 001 和 002、数字正则、允许 null。高级编辑最短长度 2 后返回，其余字段未改；收件=0 次；定义=重开保留字符串示例、可空、正则及 oneOf 两支。模型 ID 另验；历史=0 条 | — |
+| SCH-5 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=字符串默认 000、示例 001 和 002、数字正则、允许 null。高级编辑最短长度 2 后返回，其余字段未改；收件=0 次；定义=重开保留字符串示例、可空、正则及 oneOf 两支。模型 ID 另验；历史=0 条 | — |
+| SCH-6 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=请求和响应单独删除结构，模型无移除根结构按钮。响应仍有 JSON 媒体及十字段原示例；收件=0 次；定义=请求原始数据与媒体不变，放弃模型和响应编辑后无新增资产；历史=0 条 | — |
+| SCH-6 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=请求和响应单独删除结构，模型无移除根结构按钮。响应仍有 JSON 媒体及十字段原示例；收件=0 次；定义=请求原始数据与媒体不变，放弃模型和响应编辑后无新增资产；历史=0 条 | — |
+| SCH-7 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=数据和结构切换，非法 JSON 保留原文并提示语法错误，推断取消及采用共用正文，放弃关闭清空草稿；收件=0 次；定义=放弃未保存草稿恢复原文，另查显式保存后重开与保存内容一致；历史=0 条 | — |
+| SCH-7 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=数据和结构切换，非法 JSON 保留原文并提示语法错误，推断取消及采用共用正文，放弃关闭清空草稿。查看者可查十字段树，无法改正文；收件=0 次；定义=放弃未保存草稿恢复原文，另查显式保存后重开与保存内容一致；历史=0 条 | — |
+| SCH-8 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=设计、调试、响应、模型、参数与响应组件均已操作。中英文窄窗与键盘录入另验，响应组件的错误枚举切到响应头再返回仍在。只读库可查，名称、范围和结构控件禁用；收件=0 次；定义=取消组件后无写入，磁盘变化后保存失败，查询值 6→3、正文上限 5→7 可继续编辑，文件与外部修改后相同；历史=0 条 | — |
+| SCH-8 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=设计、调试、响应、模型、参数与响应组件均已操作。中英文窄窗与键盘录入另验，响应组件的错误枚举切到响应头再返回仍在。只读库可查，名称、范围和结构控件禁用；收件=0 次；定义=响应组件取消后无写入。同改请求体时冲突提示可见，继续改查询值 6→3、正文上限 5→7，线上仍为版本 2、上限 19；历史=0 条 | — |
+| SCH-9 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=粘贴一个缺失引用和一个未知关键字，预览列出两处诊断后取消。另导入十字段结构并预览采用；收件=0 次；定义=结构预览取消恢复原行数，正式采用后可继续编辑，保存只改变目标接口；历史=0 条 | — |
+| SCH-9 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=粘贴一个缺失引用和一个未知关键字，预览列出两处诊断后取消。另导入十字段结构并预览采用；收件=0 次；定义=结构预览取消恢复原行数，正式采用后可继续编辑，保存只改变目标接口；历史=0 条 | — |
+| SCH-10 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=Enter 连续添加 first、second，Tab 从名称到类型。选两行批量改成重名被禁止，取消再改为 added；收件=0 次；定义=取消时 first 仍在，应用后只改选择行，note2 类型仍为字符串；历史=0 条 | — |
+| SCH-10 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=Enter 连续添加 first、second，Tab 从名称到类型。选两行批量改成重名被禁止，取消再改为 added；收件=0 次；定义=取消时 first 仍在，应用后只改选择行，note2 类型仍为字符串；历史=0 条 | — |
+| SCH-11 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=搜 qty 展开四级路径，展开全部 13 行。八层数组、长名称下在 920×700 放大再还原，leaf 搜索及原行仍在；收件=0 次；定义=展开和查找没有更改原始数据，放弃后定义一致；历史=0 条 | — |
+| SCH-11 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=搜 qty 展开四级路径，展开全部 13 行。八层数组、长名称下在 920×700 放大再还原，leaf 搜索及原行仍在；收件=0 次；定义=展开和查找没有更改原始数据，放弃后定义一致；历史=0 条 | — |
+| SCH-12 | 本地 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=查看已有模型 QA-PageModel 并返回 page，模型自引用显示循环提示后放弃，另查缺失引用导入诊断；收件=0 次；定义=回到原字段后模型标识不变，保存后再次读回，组合仍有两支；历史=0 条 | — |
+| SCH-12 | 在线 | 已验 | ef2abf56 → [B5 客户端](../parameter-constraints/b5-verification.md) | SchemaEditor、BodyConstraints 等 41 项通过 | 选择=查看已有模型 QA-PageModel 并返回 page，模型自引用显示循环提示后放弃，另查缺失引用导入诊断；收件=0 次；定义=回到原字段后模型标识不变，保存后再次读回，组合仍有两支；历史=0 条 | — |
+| NAVRESP-1 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | navigation、responseContract，7 文件 95 项通过 | 选择=创建订单从空契约新增 200、201，第二项改为 202。目录默认收起，展开仍选中 202，只出现两条状态和说明；收件=编辑和重启阶段隔离服务 0 次；定义=编辑至保存前 66 份 YAML 哈希一致；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| NAVRESP-1 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | navigation、responseContract，7 文件 95 项通过 | 选择=创建订单从空契约新增 200、201，第二项改为 202。目录默认收起，展开仍选中 202，只出现两条状态和说明；收件=编辑和重启阶段隔离服务 0 次；定义=编辑至保存前版本 1、77 份定义哈希一致；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| NAVRESP-2 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | navigation、responseContract，7 文件 95 项通过 | 选择=创建订单目录点 200 直达响应契约，点接口名回原请求路径 /echo/QA-RContract，前进后退仍只有一个标签；收件=编辑和重启阶段隔离服务 0 次；定义=编辑至保存前 66 份 YAML 哈希一致；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| NAVRESP-2 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | navigation、responseContract，7 文件 95 项通过 | 选择=创建订单目录点 200 直达响应契约，点接口名回原请求路径 /echo/QA-RContract，前进后退仍只有一个标签；收件=编辑和重启阶段隔离服务 0 次；定义=编辑至保存前版本 1、77 份定义哈希一致；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| NAVRESP-3 | 本地 | 已验 | ef2abf56 → B5、B9 客户端（668c5f83 后，index-mGXHFlvO.js，响应头复测 index-eyqNaYXn.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=创建订单的调试、设计、响应契约并列，响应数量 0→2，响应体、响应头和示例分栏切换。复测同名响应头 X-QA-Mode 在 200「成功」中为 QA-RFirstHeader，在 202「已受理」中为 QA-RSecondHeader。切换 application/json 与 text/plain 保持各自唯一的头，跨响应往返及重启读回均未串用；收件=隔离回显均 0 次；定义=保存前 66 份文件哈希不变，保存仅改创建订单的 api.yaml，重启读回两个头值且 66 份文件哈希均与保存后相同；历史=创建前、草稿、保存和重启均 0 条 | — |
+| NAVRESP-3 | 在线 | 已验 | ef2abf56 → B5、B9 客户端（668c5f83 后，index-mGXHFlvO.js，响应头复测 index-eyqNaYXn.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=创建订单的调试、设计、响应契约并列，响应数量 0→2，响应体、响应头和示例分栏切换。复测同名响应头 X-QA-Mode 在 200「成功」中为 QA-RFirstHeader，在 202「已受理」中为 QA-RSecondHeader。切换 application/json 与 text/plain 保持各自唯一的头，跨响应往返及重启读回均未串用；收件=隔离回显均 0 次；定义=保存前 77 份文件哈希不变，保存版本 1→2，仅创建订单的 api.yaml 变化，重启读回两个头值且版本与哈希均不变；历史=创建前、草稿、保存和重启均 0 条 | — |
+| NAVRESP-4 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，失效验证 index-CO7N2Nur.js） | navigation、responseContract，7 文件 95 项通过 | 选择=原 200 内联响应替换为同标识 206 公共引用，后退至 201，再向旧版后退收到目标失效提示，保留 text/markdown 输入。删 201 后返回同样提示，仍选 206；收件=隔离回显 0 次；定义=临时响应加入后 67 份哈希不变，前场保存仅改创建订单 api.yaml，66 份重启与保存后一致；历史=保存、重启与失效往返均 0 条 | 同标识换版本通过内联转公共引用实现 |
+| NAVRESP-4 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，失效验证 index-CO7N2Nur.js） | navigation、responseContract，7 文件 95 项通过 | 选择=原 200 内联响应替换为同标识 206 公共引用，后退至 201，再向旧版后退收到目标失效提示，保留 text/markdown 输入。删 201 后返回同样提示，仍选 206；收件=隔离回显 0 次；定义=临时响应加入后版本 2 共 78 份哈希不变，前场保存仅改创建订单 api.yaml，重启保留版本 2；历史=保存、重启与失效往返均 0 条 | 同标识换版本通过内联转公共引用实现 |
+| NAVRESP-5 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=本地无环境，创建订单实际 200，交换与预览执行标识前缀 6e834b7c。切到预期 202 再回调试，实际仍为 200；收件=本地无环境 POST /echo/QA-RActual 仅 1 次，正文 0 字节，200，捕获和放弃零增量；定义=66 份 YAML 在发送、追加和放弃后哈希不变，重开默认 /echo/QA-RContract，202 无示例；历史=19:55:12 执行，记录前缀 7a444498，刷新后仅 1 条通过，切换及追加零增量 | — |
+| NAVRESP-5 | 本机 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-DJjYswG6.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=在线本机无环境，创建订单实际 200，交换与预览执行标识前缀 3209a01c。切到预期 202 再回调试，实际仍为 200；收件=在线本机无环境 POST /echo/QA-RActual 仅 1 次，正文 0 字节，200，捕获和放弃零增量；定义=版本 2 的 77 份定义在发送、追加和放弃后哈希不变，重开默认 /echo/QA-RContract，202 无示例；历史=20:04:40.790 提交，20:04:41.012 执行，记录前缀 a1176ec2，刷新后仅 1 条通过，切换及追加零增量 | — |
+| NAVRESP-5 | 代理 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-DJjYswG6.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=在线 Linux 代理环境，创建订单实际 200，交换与预览执行标识前缀 8588df86。切到预期 202 再回调试，实际仍为 200；收件=在线 Linux 代理环境 POST /echo/QA-RActual 仅 1 次，正文 0 字节，200，捕获和放弃零增量；定义=版本 2 的 77 份定义在发送、追加和放弃后哈希不变，重开默认 /echo/QA-RContract，202 无示例；历史=20:01:06.101 提交，20:01:07.627 执行，记录前缀 954f460a，刷新后仅 1 条通过，切换及追加零增量 | — |
+| RESPFIX-1 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，导出 index-DJjYswG6.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=已有 200 再加得到 201，手填 200 保存禁用并定位原项，改 202 后保存。导出 OpenAPI 3.1.0 读回两状态、双媒体和数量 7、8；收件=隔离服务 0 次；定义=仅一份定义变化，重启及独立导出均保留两条 JSON 示例；历史=保存、重启及独立导出均 0 条 | 导出按夹具警告继续，在线 fixtureOrigin 缺少默认值，响应结构与示例未丢失 |
+| RESPFIX-1 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，导出 index-DJjYswG6.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=已有 200 再加得到 201，手填 200 保存禁用并定位原项，改 202 后保存。导出 OpenAPI 3.1.0 读回两状态、双媒体和数量 7、8；收件=首场保存重启前后 0 次，独立导出沿用 1 次真实调试且无新增；定义=版本 1→2，重启保留双媒体和两个示例；独立导出保持版本 2；历史=首场 0 条，独立导出前后同一条调试记录 | 导出按夹具警告继续，在线 fixtureOrigin 缺少默认值，响应结构与示例未丢失 |
+| RESPFIX-2 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=200 输入 text/plain 后新加的 201 输入为空；重复 APPLICATION/JSON 有提示，202 的 XML 输入不串。text/csv 取消删除后确认删除；收件=编辑和重启阶段隔离服务 0 次；定义=仅创建订单的 api.yaml 改动，重启 66 份文件与保存后相同；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| RESPFIX-2 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=200 输入 text/plain 后新加的 201 输入为空；重复 APPLICATION/JSON 有提示，202 的 XML 输入不串。text/csv 取消删除后确认删除；收件=编辑和重启阶段隔离服务 0 次；定义=保存版本 1→2，77 份仅一个文件变化，重启版本与哈希不变；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| RESPFIX-3 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，失效验证 index-CO7N2Nur.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=取消替换保留 QA-RInitial。206 公共响应转内联，说明、X-Partial、双媒体、结构与数量 5 保留，改 6 不影响公共项。另场公共项失效时提示“组件不存在”，内联禁用，取消移除保留原引用，确认只移除引用；收件=隔离回显 0 次；定义=两场均 66→67→66 份，内联不改公共文件，失效引用操作前后原始文件哈希一致；历史=新增前、解除后与移除后均为 0 条 | 失效通过删除未保存接口草稿所引公共组件复现 |
+| RESPFIX-3 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，失效验证 index-CO7N2Nur.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=取消替换保留 QA-RInitial。206 公共响应转内联，说明、X-Partial、双媒体、结构与数量 5 保留，改 6 不影响公共项。另场公共项失效时提示“组件不存在”，内联禁用，取消移除保留原引用，确认只移除引用；收件=隔离回显 0 次；定义=两场均仅新增及清理组件使版本 1→2→3，内联不改公共文件，失效引用操作保持版本 3 和原 77 份哈希；历史=新增前、解除后与移除后均为 0 条 | 失效通过删除未保存接口草稿所引公共组件复现 |
+| EXAMPLE-1 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=接口 202 最后一条非法示例先取消再删除，200 删除非法第三条后保留两项。响应组件删掉 text/plain 唯一非法项，保留 JSON 公共引用和 X-Batch；收件=编辑和重启阶段隔离服务 0 次；定义=接口只改 1 份并重启验证数量 7、8；资产独立场景 71 份重开保留引用；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| EXAMPLE-1 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=接口 202 最后一条非法示例先取消再删除，200 删除非法第三条后保留两项。响应组件删掉 text/plain 唯一非法项，保留 JSON 公共引用和 X-Batch；收件=编辑和重启阶段隔离服务 0 次；定义=接口保存版本 2 重开保留两项；资产独立场景版本 8 重开，文本媒体空而 JSON 引用仍在；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| EXAMPLE-2 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=创建订单的 200 示例 QA-RFirst 复制成 QA-RSecond，数量从 7 改 8，切换后仍按独立身份显示一个编辑器，保存重启两项俱在；收件=编辑和重启阶段隔离服务 0 次；定义=仅创建订单的 api.yaml 改动，重启 66 份文件与保存后相同；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| EXAMPLE-2 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=创建订单的 200 示例 QA-RFirst 复制成 QA-RSecond，数量从 7 改 8，切换后仍按独立身份显示一个编辑器，保存重启两项俱在；收件=编辑和重启阶段隔离服务 0 次；定义=保存版本 1→2，77 份仅一个文件变化，重启版本与哈希不变；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| EXAMPLE-3 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-CrWyG4-w.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=200 和 201 同引 QA-RDemo，200 解除后改为 QA-RDetached，201 仍为 QA-RDemoText，移除 201 引用后公共示例内容不变；收件=隔离回显 0 次；定义=仅新建公共示例增至 67 份，解除与移除未改变文件，清理后原 66 份哈希一致；历史=创建前、解除后、清理后均 0 条 | — |
+| EXAMPLE-3 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-CrWyG4-w.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=200 和 201 同引 QA-RDemo，200 解除后改为 QA-RDetached，201 仍为 QA-RDemoText，移除 201 引用后公共示例内容不变；收件=隔离回显 0 次；定义=版本 1→2 新增公共示例，解除与移除引用未改动版本，删除后版本 3 及原 77 份定义；历史=创建前、解除后、清理后均 0 条 | — |
+| EXAMPLE-4 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=本地无环境，创建订单实际 200，交换与预览执行标识前缀 6e834b7c。向 202 的 JSON 媒体追加 200 正文，提示目标不同，先取消再确认，合成敏感标记已遮盖；收件=本地无环境 POST /echo/QA-RActual 仅 1 次，正文 0 字节，200，捕获和放弃零增量；定义=66 份 YAML 在发送、追加和放弃后哈希不变，重开默认 /echo/QA-RContract，202 无示例；历史=19:55:12 执行，记录前缀 7a444498，刷新后仅 1 条通过，切换及追加零增量 | 遮盖范围偏宽，普通布尔字段 cookiePresent 也变为掩码字符串 |
+| EXAMPLE-4 | 本机 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-DJjYswG6.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=在线本机无环境，创建订单实际 200，交换与预览执行标识前缀 3209a01c。向 202 的 JSON 媒体追加 200 正文，提示目标不同，先取消再确认，合成敏感标记已遮盖；收件=在线本机无环境 POST /echo/QA-RActual 仅 1 次，正文 0 字节，200，捕获和放弃零增量；定义=版本 2 的 77 份定义在发送、追加和放弃后哈希不变，重开默认 /echo/QA-RContract，202 无示例；历史=20:04:40.790 提交，20:04:41.012 执行，记录前缀 a1176ec2，刷新后仅 1 条通过，切换及追加零增量 | 遮盖范围偏宽，普通布尔字段 cookiePresent 也变为掩码字符串 |
+| EXAMPLE-4 | 代理 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-DJjYswG6.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=在线 Linux 代理环境，创建订单实际 200，交换与预览执行标识前缀 8588df86。向 202 的 JSON 媒体追加 200 正文，提示目标不同，先取消再确认，合成敏感标记已遮盖；收件=在线 Linux 代理环境 POST /echo/QA-RActual 仅 1 次，正文 0 字节，200，捕获和放弃零增量；定义=版本 2 的 77 份定义在发送、追加和放弃后哈希不变，重开默认 /echo/QA-RContract，202 无示例；历史=20:01:06.101 提交，20:01:07.627 执行，记录前缀 954f460a，刷新后仅 1 条通过，切换及追加零增量 | 遮盖范围偏宽，普通布尔字段 cookiePresent 也变为掩码字符串 |
+| EXAMPLE-5 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=从第一项推断数量为整数，取消后仍无结构，再采用。用第二项错误字符串预览整数变字符串，取消后原整数规则仍拦截；收件=编辑和重启阶段隔离服务 0 次；定义=仅创建订单的 api.yaml 改动，重启 66 份文件与保存后相同；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| EXAMPLE-5 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=从第一项推断数量为整数，取消后仍无结构，再采用。用第二项错误字符串预览整数变字符串，取消后原整数规则仍拦截；收件=编辑和重启阶段隔离服务 0 次；定义=保存版本 1→2，77 份仅一个文件变化，重启版本与哈希不变；历史=编辑前、保存后、重启后调试历史均 0 条 | — |
+| EXAMPLE-6 | 本地 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，校验分支 index-CrWyG4-w.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=无结构时有提示，数量 7 校验通过，字符串类型错误定位到 qty，改成 8 通过。另加不支持的 transform 后显示无法校验，示例原文保留；收件=隔离服务 0 次；定义=创建订单只改一份，重启保留数量 7、8，独立场景不支持的规则未写入 67 份文件；历史=校验、重开和清理阶段均 0 条 | — |
+| EXAMPLE-6 | 在线 | 已验 | ef2abf56 → B5 客户端（668c5f83 后，index-mGXHFlvO.js，校验分支 index-CrWyG4-w.js） | responseContract、contractAssets，7 文件 95 项通过 | 选择=无结构时有提示，数量 7 校验通过，字符串类型错误定位到 qty，改成 8 通过。另加不支持的 transform 后显示无法校验，示例原文保留；收件=隔离服务 0 次；定义=创建订单只改一份，到版本 2；独立不支持规则场景保持版本 2；历史=校验、重开和清理阶段均 0 条 | — |

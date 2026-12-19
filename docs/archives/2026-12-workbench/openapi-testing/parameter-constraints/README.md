@@ -1,6 +1,6 @@
 # 路径参数与查询参数的取值约束
 
-2026-12-19 · `feature/improve-261213` · CI159 · 基线 ef2abf56 · **P1 已确认，待实施**
+2026-12-19 · `feature/improve-261213` · CI159 · 基线 ef2abf56 · **P1 已实施，16 项、36 条路径核验完毕**。见[分模式验收](evidence.md)和[实测记录](b5-verification.md)。
 
 [OpenAPI 契约专题](../README.md) · [逐项需求](requirements.md) · [分模式进度](evidence.md) · [工作台索引](../../README.md) · [页面展示规范](../../../../ui-presentation-guidelines.md)
 
