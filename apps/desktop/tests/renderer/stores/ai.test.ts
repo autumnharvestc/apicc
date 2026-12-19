@@ -283,6 +283,56 @@ describe('F7e T11 confirmed operation lifecycle', () => {
 });
 
 describe('F7e T11 remaining source and result guards', () => {
+  it.each(["close", "cancel", "row", "delete", "project", "late-error"] as const)("A01 rejects an in-flight report after %s", async change => {
+    const { api, editor, ws } = await seeded();
+    const source = {kind: "online" as const, context:{ serverId:"https://member.example.test/api/v1", ownerId:"7", scope:{workspaceId:"11",groupId:"22",projectId:"33"} }};
+    const ai = createAiStore({ api,editor,getContext:()=>({root:ws.root,readOnly:false}),getSource:()=>source });
+    await ai.init();
+    let selected: string | undefined = "one";
+    const displayed = {runId:"one",verdict:"failed"};
+    await ai.prepareReportAnalysis({source,report:{kind:"online",runId:"one",location:{kind:"local"}},displayed,isCurrent:()=>selected==="one"});
+    const start = api.aiStart;
+    let release!: () => void, entered!: () => void;
+    const gate = new Promise<void>(resolve => { release=resolve; });
+    const started = new Promise<void>(resolve => { entered=resolve; });
+    api.aiStart = async input => {
+      entered();
+      const result = await start(input);
+      await gate;
+      if (change === "late-error") throw new Error("ai-policy-changed");
+      return result;
+    };
+    expect(ai.outboundPreview).toBeTruthy();
+    const operation=ai.confirmAssistance();
+    await started;
+    if (change === "close") ai.dismissSuggestions();
+    else if (change === "cancel") await ai.cancelAssistance();
+    else if (change === "project") source.context.scope.projectId="88";
+    else selected = change === "delete" ? undefined : "two";
+    release(); await operation;
+    expect(ai.businessResult).toBeNull();
+    expect(ai.outboundPreview).toBeNull();
+    if (change === "close" || change === "cancel") expect(ai.drawerOpen).toBe(false);
+    else expect(ai.businessError).toBe("ai-source-changed");
+  });
+
+  it.each(["page","preview"])("A01 expires stale choices on a late successful %s", async change => {
+    const { api, editor, ws } = await seeded();
+    const source = {kind: "online" as const, context:{ serverId:"https://member.example.test/api/v1", ownerId:"7", scope:{workspaceId:"11",groupId:"22",projectId:"33"} }};
+    const ai = createAiStore({ api,editor,getContext:()=>({root:ws.root,readOnly:false}),getSource:()=>source });
+    await ai.init();
+    let active = true;
+    await ai.prepareReportAnalysis({source,report:{kind:"online",runId:"one",location:{kind:"local"}},displayed:{runId:"one",verdict:"failed"},isCurrent:()=>active});
+    expect(ai.contentChoices).toBeTruthy();
+    const pending = change === "page" ? ai.contentPage("evidence") : ai.repreviewContent();
+    active = false;
+    await pending;
+    expect(ai.businessError).toBe("ai-source-changed");
+    expect(ai.contentChoices).toBeNull();
+    expect(ai.outboundPreview).toBeNull();
+    expect(ai.suggestLoading).toBe(false);
+  });
+
   // Catches real online report source changes bypassing store identity when the visible report itself stays A.
   it.each(['version', 'account', 'address'] as const)('T11 B6 refuses a prepared online report after source %s changes without a manual isCurrent override', async change => {
     const { api, editor, ws } = await seeded();

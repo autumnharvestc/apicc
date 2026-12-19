@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReportGuard } from "../../ai/reportGuard.js";
 import { privateRevision } from "../../execution/privateRevision.js";
 import { debugVerdict } from "../../execution/debugVerdict.js";
 import { debugEvidence } from "../../ai/evidenceNavigation.js";
@@ -527,6 +528,7 @@ function analysisRef(row: typeof debugHistory.value[number]): import("../../../.
   }
   return null;
 }
+const guardReport = useReportGuard([debugPathKey, moduleView]);
 function analyzeHistory(row: typeof debugHistory.value[number]) {
   const context = execution.value.context, report = analysisRef(row), path = debugPathKey.value;
   if (!props.ai || !context || !report) return;
@@ -546,8 +548,8 @@ function analyzeHistory(row: typeof debugHistory.value[number]) {
       await nextTick();
       if (selected() && path === debugPathKey.value && displayed === debugOutput.value) responseViewer.value?.revealEvidence(target);
     },
-    isCurrent: () => historyMounted && (debugHistoryOpen.value || readingEvidence && selected()) && moduleView.value === "api" && path === debugPathKey.value
-      && debugHistory.value.some(item => item.runId === row.runId && JSON.stringify(analysisRef(item)) === selection) });
+    isCurrent: guardReport(() => historyMounted && (debugHistoryOpen.value || readingEvidence && selected()) && moduleView.value === "api" && path === debugPathKey.value
+      && debugHistory.value.some(item => item.runId === row.runId && JSON.stringify(analysisRef(item)) === selection)) });
 }
 async function selectDebugHistory(runId: string, restore = false) {
   const row = debugHistory.value.find(item => item.runId === runId);
@@ -791,7 +793,14 @@ const workflowRunView=computed(()=>{
   const stopped = archive?.verdict === "cancelled";
   const stopStatus = stopped ? "stopped" : receipt.stopRequested && !archive && !output ? pending ? "stopping" : !result ? "stopUnknown" : undefined : undefined;
   const location = receipt.location.kind === "local" ? t("onlineExecution.local") : receipt.locationName || t("onlineExecution.agent");
-  return {runId: receipt.runId, matchesContext:snapshot?.executionKey===JSON.stringify([execution.value.location,execution.value.environmentId]), pending, canStop:canStop && !stopStatus, error:error && !stopStatus ? issueText(error) : "", result,
+  const context = execution.value.context;
+  const archiveId = receipt.location.kind === "local" ? receipt.runId
+    : job && job.executionId === archive?.executionId && job.agentId === receipt.location.agentId ? job.jobId : undefined;
+  const analysis = result && archiveId && context ? {
+    source: { kind: "online" as const, context },
+    report: { kind: "online" as const, runId: archiveId, location: receipt.location }
+  } : undefined;
+  return {runId: receipt.runId, analysis, matchesContext:snapshot?.executionKey===JSON.stringify([execution.value.location,execution.value.environmentId]), pending, canStop:canStop && !stopStatus, error:error && !stopStatus ? issueText(error) : "", result,
     location, stopStatus, uncertain:stopped && archive?.executionFact === "uncertain" };
 });
 async function stopWorkflow() {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReportGuard } from "../ai/reportGuard.js";
 import RunElapsed from "./RunElapsed.vue";
 import { computed, nextTick, provide, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -97,12 +98,13 @@ function locateCase(index: number) {
 function rowClass(_record: unknown, index: number): string {
   return index === locatedCase.value ? "row-located" : "";
 }
+const guardReport = useReportGuard([() => props.run.result, () => props.workspace.root, () => collectionValue(selectedCollectionLocator.value)]);
 function analyzeReport() {
   const displayed = props.run.result, locator = selectedCollectionLocator.value, root = props.workspace.root;
   if (!displayed || !locator || !props.ai) return;
   const key = collectionValue(locator);
   void props.ai.prepareReportAnalysis({ source: { kind: 'local', project: projectOfCollection(locator) }, displayed,
-    isCurrent: () => props.run.result === displayed && props.workspace.root === root && collectionValue(selectedCollectionLocator.value) === key,
+    isCurrent: guardReport(() => props.run.result === displayed && props.workspace.root === root && collectionValue(selectedCollectionLocator.value) === key),
     canLocateEvidence: (evidence, authorised) => !!caseEvidenceIdentity(evidence, authorised, displayed.cases),
     locateEvidence: (evidence, authorised) => {
       const identity = caseEvidenceIdentity(evidence, authorised, displayed.cases);

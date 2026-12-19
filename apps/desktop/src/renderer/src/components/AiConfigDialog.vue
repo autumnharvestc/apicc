@@ -27,7 +27,19 @@ function jumpTo(section: typeof sections[number]) {
   heading?.scrollIntoView?.({ block: 'start' });
   heading?.focus({ preventScroll: true });
 }
-async function reload() { if (!canLeave()) return; await props.ai.init(); formEpoch.value++; }
+const settingsReady = ref(false);
+let refreshGeneration = 0;
+async function refreshSettings() {
+  const ai = props.ai, generation = ++refreshGeneration;
+  const previous = ai.settings;
+  await ai.init();
+  if (generation !== refreshGeneration || ai !== props.ai || !ai.configDialogOpen) return;
+  // A failed settings read leaves the old snapshot in the store. A catalog
+  // error after a successful read still allows manual connection editing.
+  settingsReady.value = !ai.settingsIssue || ai.settings !== previous;
+  formEpoch.value++;
+}
+function reload() { if (canLeave()) void refreshSettings(); }
 const issue = computed(() => {
   const value = props.ai.settingsIssue;
   if (!value) return props.ai.error;
@@ -37,11 +49,15 @@ const issue = computed(() => {
   const allowed = value.allowed === undefined ? '' : typeof value.allowed === 'number' || /^[\d≤≥–. -]+$/.test(value.allowed) ? `${value.allowed} ${unit}` : '';
   return [reason, field, value.file, value.source ? `${t('aiSettings.source')}: ${t(`aiSettings.sourceLabels.${value.source}`)}` : "", allowed].filter(Boolean).join(' · ');
 });
-watch(() => props.ai.configDialogOpen, (open) => {
-  if (open) { props.ai.savedNotice = false; props.ai.testResult = null; if (!props.ai.settings) void props.ai.init(); }
-  else void props.ai.cancelAuxiliary();
+watch([() => props.ai, () => props.ai.configDialogOpen], ([ai, open]) => {
+  settingsReady.value = false;
+  if (open) {
+    ai.savedNotice = false;
+    ai.testResult = null;
+    void refreshSettings();
+  } else void ai.cancelAuxiliary();
 }, { immediate: true });
-watch(() => [props.ai.configDialogOpen, props.forSuggestion, !!props.ai.settings] as const, ([open, suggestion, ready]) => {
+watch(() => [props.ai.configDialogOpen, props.forSuggestion, settingsReady.value && !!props.ai.settings] as const, ([open, suggestion, ready]) => {
   if (open && suggestion && ready) jumpTo(!props.ai.settings?.connections.length ? "connections" : props.ai.settings.models.length ? "bindings" : "models");
 }, { flush: "post" });
 </script>
@@ -50,14 +66,14 @@ watch(() => [props.ai.configDialogOpen, props.forSuggestion, !!props.ai.settings
     <div ref="settingsBody" class="ai-settings" data-testid="ai-config-body">
       <div class="ai-intro"><strong>{{ t('aiSettings.owner') }}</strong><p>{{ t('aiSettings.offline') }}</p></div>
       <div class="ai-toolbar">
-        <nav v-if="ai.settings" class="ai-section-nav" :aria-label="t('aiUi.settingsSections')">
+        <nav v-if="settingsReady && ai.settings" class="ai-section-nav" :aria-label="t('aiUi.settingsSections')">
           <button v-for="(section,index) in sections" :key="section" :data-testid="`ai-jump-${section}`" :aria-controls="`ai-${section}-title`" @click="jumpTo(section)">
             {{ index < 5 ? (index + 1) + ' · ' : '' }}{{ t(section === 'credential' ? 'aiSettings.groups.credential' : section === 'bindings' || section === 'budgets' ? 'aiReview.' + section : 'aiSettings.' + section) }}
           </button>
         </nav>
         <span class="ai-head-spacer"></span>
         <button type="button" class="ai-btn-ghost" data-testid="ai-settings-reload" :disabled="ai.configLoading || ai.savingConfig" @click="reload"><ReloadOutlined />{{ t('aiSettings.reload') }}</button>
-        <button v-if="ai.settings?.legacyAvailable" type="button" data-testid="ai-legacy-migrate" :disabled="ai.savingConfig" @click="ai.writeSettings({ operation: 'migrate-legacy' })">{{ t('aiSettings.migrate') }}</button>
+        <button v-if="settingsReady && ai.settings?.legacyAvailable" type="button" data-testid="ai-legacy-migrate" :disabled="ai.savingConfig || ai.configLoading" @click="ai.writeSettings({ operation: 'migrate-legacy' })">{{ t('aiSettings.migrate') }}</button>
       </div>
       <div class="ai-status-stack">
         <p v-if="forSuggestion" role="status" data-testid="ai-settings-for-suggestion" class="ai-note is-info"><InfoCircleOutlined />{{ t("aiReview.configure", { purpose: t('aiSettings.purposes.' + ai.businessPurpose) }) }}</p>
@@ -72,7 +88,7 @@ watch(() => [props.ai.configDialogOpen, props.forSuggestion, !!props.ai.settings
         <div v-if="ai.discovery?.status === 'available'" class="ai-card"><h4>{{ t('aiSettings.discovered') }}</h4><ul class="ai-chip-list"><li v-for="model in ai.discovery.models" :key="model.id"><span class="ai-chip">{{ model.id }}</span></li></ul></div>
       </div>
       <p v-if="busy" role="status" class="ai-note">{{ t('aiMaintenance.busy') }}</p>
-      <fieldset v-if="ai.settings" :key="formEpoch" :disabled="ai.configLoading || busy" class="ai-config-sections">
+      <fieldset v-if="settingsReady && ai.settings" :key="formEpoch" :disabled="ai.configLoading || busy" class="ai-config-sections">
         <AiConnections ref="connectionsForm" :ai="ai" />
         <AiModels ref="modelsForm" :ai="ai" />
         <AiBindings ref="bindingsForm" :ai="ai" />

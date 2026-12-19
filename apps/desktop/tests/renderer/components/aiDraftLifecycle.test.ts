@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { h, shallowRef } from 'vue';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 import { useEditorStore } from '../../../src/renderer/src/stores/editor.js';
 import { createAiStore } from '../../../src/renderer/src/stores/ai.js';
@@ -109,6 +110,7 @@ it('writeSettings refuses reentry without a second write or prematurely clearing
 it('dialog close and reload ask once for all forms, cancel keeps drafts and accepted close clears secret input', async () => {
   const c = await setup(); c.ai.configDialogOpen = true;
   const w = mount(AiConfigDialog, { props: { ai: c.ai }, global: { ...c.global, stubs: { AModal: { template: '<div><slot /><slot name="footer" /></div>' }, AButton: { template: '<button><slot /></button>' } } } });
+  await flushPromises();
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
   await w.get('[data-testid="connection-name"]').setValue('Unsaved connection'); await w.get('[data-testid="model-id"]').setValue('Unsaved model'); await w.get('[data-testid="connection-key"]').setValue('synthetic-only-key');
   await w.get('[data-testid="ai-config-close"]').trigger('click'); await flushPromises();
@@ -144,6 +146,7 @@ it('purpose and layer switches honor the same dirty budget guard as model switch
 it('protection and credential receipts preserve text entered after submission and pending saves block close/reload', async () => {
   const c = await setup(); c.ai.configDialogOpen = true;
   const w = mount(AiConfigDialog, { props: { ai: c.ai }, global: { ...c.global, stubs: { AModal: { template: '<div><slot /><slot name="footer" /></div>' }, AButton: { template: '<button :disabled="$attrs.disabled"><slot /></button>' } } } });
+  await flushPromises();
   const original = c.api.aiSettingsWrite; let release!: () => void;
   c.api.aiSettingsWrite = async input => { await new Promise<void>(resolve => { release = resolve; }); return original(input); };
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
@@ -160,6 +163,7 @@ it('protection and credential receipts preserve text entered after submission an
 it('freezes all config controls and refuses direct settings writes while a reload snapshot is pending', async () => {
   const c = await setup(); c.ai.configDialogOpen = true;
   const w = mount(AiConfigDialog, { props: { ai: c.ai }, global: { ...c.global, stubs: { AModal: { template: '<div><slot /><slot name="footer" /></div>' }, AButton: { template: '<button :disabled="$attrs.disabled"><slot /></button>' } } } });
+  await flushPromises();
   const read = c.api.aiSettingsRead; let finish!: () => void;
   c.api.aiSettingsRead = async () => { const snapshot = await read(); await new Promise<void>(resolve => { finish = resolve; }); return snapshot; };
   const write = vi.spyOn(c.api, 'aiSettingsWrite');
@@ -167,6 +171,27 @@ it('freezes all config controls and refuses direct settings writes while a reloa
   for (const id of ['connection-name', 'connection-new', 'connection-from-template', 'connection-key', 'model-id', 'model-new', 'budget-model', 'budget-layer', 'budget-maxRequests', 'protection-hostQueueSize']) expect.soft(w.get(`[data-testid="${id}"]`).element.matches(':disabled'), id).toBe(true);
   const result = await c.ai.writeSettings({ operation: 'preferences', expectedRevision: c.read().revision, bindings: [] });
   expect.soft(result).toBe(false); expect.soft(write).not.toHaveBeenCalled(); finish(); await flushPromises(); expect(c.ai.settings?.revision).toBe(c.read().revision);
+});
+
+it('A10 a late opening from a previous settings host cannot replace drafts on its successor', async () => {
+  const previous = await setup(), current = await setup();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const oldRead = vi.spyOn(previous.api, 'aiSettingsRead').mockImplementation(async () => { await gate; return previous.read(); });
+  const newRead = vi.spyOn(current.api, 'aiSettingsRead');
+  previous.ai.configDialogOpen = current.ai.configDialogOpen = true;
+  const active = shallowRef(previous.ai);
+  const w = mount({ render: () => h(AiConfigDialog, { ai: active.value }) }, { global: { ...current.global, stubs: { AModal: { template: '<div><slot /><slot name="footer" /></div>' }, AButton: { template: '<button><slot /></button>' } } } });
+  await flushPromises();
+  expect(oldRead).toHaveBeenCalledTimes(1);
+  active.value = current.ai; await flushPromises();
+  expect(w.getComponent(AiConfigDialog).props('ai')).toBe(current.ai);
+  expect(newRead).toHaveBeenCalledTimes(1);
+  await w.get('[data-testid="connection-name"]').setValue('New draft');
+  await w.get('[data-testid="connection-key"]').setValue('synthetic-current');
+  release(); await flushPromises();
+  expect(value(w, 'connection-name')).toBe('New draft');
+  expect(value(w, 'connection-key')).toBe('synthetic-current');
 });
 
 it('shares startup settings loading with opening the dialog and keeps writes blocked until that read completes', async () => {

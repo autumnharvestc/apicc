@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { vi, afterEach, describe, expect, it } from 'vitest';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { reactive } from "vue";
 import { ContractWorkspaceSchema, StressPlanSchema, StressReportV2Schema } from '@apicc/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import { preflightStressPlan } from '../../../src/main/stressPreflight.js';
@@ -291,6 +292,77 @@ describe('online stress plan entry', () => {
       expect(submitted[0]!.target.plan.environmentId).toBeUndefined();
     }finally{f.store.setVisible(false);}
   });
+  it("A14 passes a comparable pinned report to online analysis and expires it on unpin",async()=>{
+    const f=panelFixture({onlineExecution:async()=>[]}); f.i18n.global.locale.value="zh-CN";
+    const base=stressV2Report(), candidate=stressV2Report();
+    candidate.runId="10000000-0000-4000-8000-000000000002";
+    for(const report of [base,candidate]){
+      report.environmentFingerprint='f'.repeat(64);
+      report.plan.scenarios=[{name:"checkout",weight:60,target:report.target},
+        {name:"browse",weight:40,target:{kind:"workflow",workflowId:"browse"}}];
+      report.scenarios=[{name:"checkout",started:1,passed:1,failed:0,aborted:0,latency:report.latency},
+        {name:"browse",started:0,passed:0,failed:0,aborted:0,latency:{availability:"unavailable",reason:"no-data"}}];
+      StressReportV2Schema.parse(report);
+    }
+    const localStress={workerCount:1,processBudget:1,runtime:{coreBuildId:'a'.repeat(64),scriptApiId:'b'.repeat(64),nodeVersion:'22.19.0',v8Version:'12.4',runtimeCompatibilityId:'compatible'}};
+    function select(report:ReturnType<typeof stressV2Report>){
+      f.store.localResult=OnlineLocalResultSchema.parse(JSON.parse(JSON.stringify({location:{kind:"local"},runId:report.runId,snapshotId:"66",manifestHash:"a".repeat(64),runtimeCompatibilityId:"compatible",scriptTimeoutMs:3000,localStress,output:{kind:"stress",result:report}})));
+      f.store.resultSelection={kind:"local",runId:report.runId};
+    }
+    const prepareReportAnalysis=vi.fn();
+    select(base);
+    const view=mount(OnlineExecutionPanel,{attachTo:document.body,props:{execution:f.store,ai:{prepareReportAnalysis} as never},global:{plugins:[f.i18n]}});
+    try{
+      await view.get('[data-testid="online-stress-baseline-pin"]').trigger("click");
+      select(candidate); await flushPromises();
+      await view.get('[data-testid="ai-analyze-report"]').trigger("click");
+      const input=prepareReportAnalysis.mock.calls[0]![0];
+      expect(structuredClone(input.baseline)).toEqual({kind:"online",runId:base.runId,location:{kind:"local"}});
+      expect(input.report.runId).toBe(candidate.runId);
+      expect(input.isCurrent()).toBe(true);
+      for(const [kind,value,anchor] of [
+        ["stress-plan",candidate.plan,"scenario"],["stress-phases",candidate.phases,"phase"],["stress-timeline",candidate.timeline,"bucket"]
+      ]){
+        const evidence={kind,value,state:"collected",id:"e",purpose:"report-analysis"};
+        expect(input.canLocateEvidence(evidence,[evidence],0),String(kind)).toBe(true);
+        input.locateEvidence(evidence,[evidence],0);
+        expect(document.activeElement?.getAttribute("data-ai-"+anchor),String(kind)).toBe("0");
+        expect(input.canLocateEvidence(evidence,[evidence],1),String(kind)).toBe(anchor==="scenario");
+        expect(input.canLocateEvidence(evidence,[evidence],2),String(kind)).toBe(false);
+      }
+      await view.get('[data-testid="online-stress-comparison"] button').trigger("click");
+      expect(input.isCurrent()).toBe(false);
+    } finally {view.unmount();f.store.setVisible(false);}
+  });
+  it("A14 releases the native modal during analysis and restores the selected interval and return action",async()=>{
+    const f=panelFixture({onlineExecution:async()=>[]}),report=stressV2Report();
+    type Analysis = { isCurrent: () => boolean; locateEvidence:(fact:unknown,all:unknown[],index:number)=>void };
+    const ai=reactive({drawerOpen:false,businessPurpose:"report-analysis",businessResult:{purpose:"report-analysis"},
+      prepareReportAnalysis:vi.fn((_input:Analysis):void=>{ai.drawerOpen=true;}),returnToAnalysis:vi.fn(():void=>{ai.drawerOpen=true;})});
+    f.store.localResult=OnlineLocalResultSchema.parse(JSON.parse(JSON.stringify({location:{kind:"local"},runId:report.runId,snapshotId:"66",
+      manifestHash:"a".repeat(64),runtimeCompatibilityId:"compatible",scriptTimeoutMs:3000,output:{kind:"stress",result:report}})));
+    f.store.resultSelection={kind:"local",runId:report.runId};
+    const view=mount(OnlineExecutionPanel,{attachTo:document.body,props:{execution:f.store,ai:ai as never,reportOnly:true},global:{plugins:[f.i18n]}});
+    try{
+      await view.get('[data-testid="record-open-report"]').trigger("click");
+      expect(view.find("dialog[open]").exists()).toBe(true);
+      await view.get('[data-testid="ai-analyze-report"]').trigger("click");
+      expect(view.find("dialog[open]").exists()).toBe(false);
+      const input=ai.prepareReportAnalysis.mock.calls[0]![0];
+      const evidence={kind:"stress-timeline",value:report.timeline,id:"t",state:"collected",purpose:"report-analysis"};
+      input.locateEvidence(evidence,[evidence],0);await flushPromises();
+      expect(view.find("dialog[open]").exists()).toBe(true);
+      expect(document.activeElement?.getAttribute("data-ai-bucket")).toBe("0");
+      await view.get('dialog[open] [data-testid="ai-return-analysis"]').trigger("click");
+      expect(ai.returnToAnalysis).toHaveBeenCalledOnce();
+      expect(input.isCurrent()).toBe(true);
+      await view.setProps({reportVisible:false});
+      expect(input.isCurrent()).toBe(false);
+      await view.setProps({reportVisible:true});
+      expect(input.isCurrent()).toBe(false);
+      expect(view.find("dialog[open]").exists()).toBe(false);
+    }finally{view.unmount();f.store.setVisible(false);}
+  });
   // I1: rendering only execution-level reasons must lose the Core-only mismatch/notices.
   it('T7 R1 shows Core-only reasons and baseline integrity after a real pin with identical execution metadata',async()=>{
     const f=panelFixture({onlineExecution:async()=>[]});f.i18n.global.locale.value='zh-CN';
@@ -428,9 +500,10 @@ describe('online stress plan entry', () => {
   it('T7 pins a real local baseline, explains agent location differences and preserves fault semantics',async()=>{
     const f=panelFixture({onlineExecution:async()=>[]});f.i18n.global.locale.value='zh-CN';
     const core=stressV2Report(),runtime={coreBuildId:'a'.repeat(64),scriptApiId:'b'.repeat(64),nodeVersion:'22.19.0',v8Version:'12.4',runtimeCompatibilityId:'compatible'};
-    core.plan.maxRps=1000;core.load.effectiveMaxRps=1000;
+    core.plan.maxRps=1000;core.load.effectiveMaxRps=1000;core.environmentFingerprint='f'.repeat(64);
     f.store.localResult=OnlineLocalResultSchema.parse(JSON.parse(JSON.stringify({location:{kind:'local'},runId:core.runId,snapshotId:'66',manifestHash:'a'.repeat(64),runtimeCompatibilityId:'compatible',scriptTimeoutMs:3000,localStress:{workerCount:1,processBudget:1,runtime},output:{kind:'stress',result:core}})));
-    const view=mount(OnlineExecutionPanel,{props:{execution:f.store},global:{plugins:[f.i18n]}});
+    const prepareReportAnalysis=vi.fn();
+    const view=mount(OnlineExecutionPanel,{props:{execution:f.store,ai:{prepareReportAnalysis} as never},global:{plugins:[f.i18n]}});
     expect.soft(view.text()).toContain('执行进程预算: 1');
     const localBaseline = f.store.localResult;
     const pin=view.find('[data-testid="online-stress-baseline-pin"]');expect(pin.exists()).toBe(true);await pin.trigger('click');
@@ -439,8 +512,19 @@ describe('online stress plan entry', () => {
     f.store.jobs=[job];f.store.resultSelection={kind:'agent',job};f.store.report={executionId:'100',verdict:'passed',executionFact:'started',output:{kind:'stress',result:core}};await flushPromises();
     expect(view.get('[data-testid="online-selected-run"] dd[title="5"]').text()).toContain('Actual selected agent');
     expect.soft(view.text()).toContain('执行位置不同');expect.soft(view.text()).toContain('不可直接比较');expect.soft(view.text()).toContain('请求吞吐率');
+    await view.get('[data-testid="ai-analyze-report"]').trigger("click");
+    expect(prepareReportAnalysis.mock.calls[0]![0].baseline).toBeUndefined();
     await view.get('[data-testid="online-stress-baseline-pin"]').trigger('click');
     expect(view.find('[data-testid="online-stress-comparison"]').exists()).toBe(true);
+    const next=OnlineJobSchema.parse({...job,jobId:"101",executionId:"102",task:{...("task" in job?job.task:{}),jobId:"101",executionId:"102"}});
+    f.store.jobs=[job,next];f.store.resultSelection={kind:'agent',job:next};
+    f.store.report={executionId:'102',verdict:'passed',executionFact:'started',output:{kind:'stress',result:{...core,runId:"10000000-0000-4000-8000-000000000002"}}};await flushPromises();
+    await view.get('[data-testid="ai-analyze-report"]').trigger("click");
+    const request=prepareReportAnalysis.mock.calls[1]![0];
+    expect(request.baseline).toEqual({kind:"online",runId:"99",location:{kind:"agent",agentId:"5"}});
+    expect(request.report).toEqual({kind:"online",runId:"101",location:{kind:"agent",agentId:"5"}});
+    f.store.resultSelection={kind:'agent',job};
+    expect(request.isCurrent()).toBe(false);
 
     f.store.report={executionId:'100',verdict:'passed',executionFact:'started',reasonCode:'result-capacity-exceeded'};await flushPromises();
     expect.soft(view.text()).toContain('报告不可用，无法比较');expect.soft(view.text()).toContain('结果超出归档预算，完整输出不可用。');

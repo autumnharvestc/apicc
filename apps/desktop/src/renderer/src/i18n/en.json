@@ -60,7 +60,7 @@
   "aiReview": {
     "request": "Inherits the API request · {count} parameters",
     "draft": "Adopting creates drafts only. Save to write the cases and update the index.",
-    "scriptRisk": "Scripts can change requests or data. They are excluded until you review and trust each script. Runtime approval still applies.",
+    "scriptRisk": "Scripts can change requests or data. They are excluded until you review and trust each script. The current script policy still applies at runtime.",
     "noScripts": "Script editing permission is unavailable. Only parameters and assertions can be adopted.",
     "include": "I reviewed the source. Include this script.",
     "duplicate": "Identical assertion already present. Skipped.",

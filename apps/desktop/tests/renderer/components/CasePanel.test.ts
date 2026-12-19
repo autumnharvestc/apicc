@@ -75,6 +75,27 @@ function deferred<T>() {
 }
 
 describe("CasePanel", () => {
+  it("A04 distinguishes a saved selection from other unsaved case changes", async () => {
+    const { wrapper, api, editor, apiLocator } = await mountCasePanel({ workbench: true });
+    const original = editor.api!.cases[0]!.name;
+    editor.api!.cases[0]!.name = "pending unrelated case";
+    await wrapper.get('[data-testid="case-add"]').trigger("click");
+    await wrapper.get('[data-testid="case-name"]').setValue("single saved case");
+    const state = () => wrapper.get(".test-case-head .status-chip").text();
+    expect(state()).toBe("未保存");
+    await wrapper.get('[data-testid="case-save"]').trigger("click");
+    await vi.waitFor(() => expect(JSON.parse(editor.snapshot).cases).toHaveLength(2));
+    const saved = await api.apiGet(apiLocator);
+    expect(saved.api.cases.map(row => row.name)).toEqual([original, "single saved case"]);
+    expect(editor.api!.cases[0]!.name).toBe("pending unrelated case");
+    expect(editor.dirty).toBe(true);
+    expect(state()).toBe("其他更改未保存");
+    await wrapper.get('[data-testid="case-name"]').setValue("edited again");
+    expect(state()).toBe("未保存");
+    await wrapper.findAll(".case-choice")[0]!.trigger("click");
+    expect(state()).toBe("未保存");
+  });
+
   it("requests AI supplements from the saved contract without including unrelated edits", async () => {
     const fetchSuggestions = vi.fn().mockResolvedValue(undefined);
     const { wrapper, editor } = await mountCasePanel({ workbench: true, ai: { fetchSuggestions } });

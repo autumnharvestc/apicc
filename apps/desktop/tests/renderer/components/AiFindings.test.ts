@@ -34,16 +34,48 @@ it("A12 prioritizes failed assertions and scope before model prose and navigates
   expect(wrapper.emitted("locate")?.[0]).toEqual([fail.id]);
 });
 it("A14 distinguishes workflow branch, attempt and missing extraction or propagation evidence", () => {
-  const wrapper = mountReport([fact("trace-event", { type: "retry", branchId: "yes", attempt: 3, state: "failed", message: "value missing" })]);
+  const wrapper = mountReport([fact("trace-event", { type: "node-failure", branchId: "yes", attempt: 3, message: "value missing" })]);
   const text = wrapper.get('[data-testid="ai-findings"]').text();
   expect(text).toMatch(/分支.*yes.*尝试.*3/);
   expect(text).toMatch(/提取.*下游/);
 });
+it("A14 correlates a failed attempt with its own branch, extraction failure and retry waits", () => {
+  const identity = { nodeVisitId: "visit", invocationId: "call", nodeId: "order" };
+  const wrapper = mountReport([
+    fact("case-outcome", { passed:false, nodeVisitId:"old", invocationId:"old-call", error:"recovered error" }),
+    fact("trace-event", { type:"recovered", nodeVisitId:"old", invocationId:"old-call" }),
+    fact("trace-event", { type: "attempt-end", state: "failed", nodeVisitId: "other", branchId: "foreign", attempt: 1 }),
+    fact("trace-event", { type: "retry-wait", nodeVisitId: "other", attempt: 1 }),
+    fact("trace-event", { ...identity, type: "retry-wait", attempt: 1 }),
+    fact("trace-event", { ...identity, type: "node-failure", attempt: 2, invocationPath: [{branchId:"checkout"}], failureKind:"extraction", message:"order id missing" }),
+    fact("case-outcome", { ...identity, apiName: "订单", passed: false, attempt: 2, failureKind:"extraction", error:"order id missing" }),
+  ]);
+  const text=wrapper.get('[data-testid="ai-findings"]').text();
+  expect(text).toMatch(/checkout.*尝试.*2.*重试.*1/);
+  expect(text).not.toContain("foreign");
+  expect(text).not.toContain("recovered error");
+  expect(text).toContain("提取失败");
+  expect(text).toContain("order id missing");
+});
+it("A12 links individual observed scenarios, phases and time buckets using their own evidence IDs",async()=>{
+  const t=fact("stress-timeline",{buckets:[{startOffsetMs:0,endOffsetMs:120},{startOffsetMs:120,endOffsetMs:250}]});
+  const p=fact("stress-phases",[{phase:"measurement",stageId:"rise",startOffsetMs:0,endOffsetMs:250}]);
+  const s=fact("stress-plan",{scenarios:[{name:"checkout",weight:60},{name:"browse",weight:40}]});
+  const wrapper=mountReport([s,p,t]);
+  for(const id of ["scenario-1","phase-0","bucket-1"])await wrapper.get('[data-testid="ai-locate-'+id+'"]').trigger("click");
+  expect(wrapper.emitted("locate")).toEqual([[s.id,1],[p.id,0],[t.id,1]]);
+});
+it("A14 avoids repeating a generic failure when the selected report contains no more detail", () => {
+  const wrapper = mountReport([fact("case-outcome", { apiName: "回显", passed: false, assertions: [{ pass: false, message: "断言失败" }] })]);
+  expect(wrapper.get('[data-testid="ai-findings"]').text().match(/断言失败/g)).toHaveLength(1);
+});
 it("A14 does not infer trends without a comparable baseline, reports the observed interval", () => {
-  const wrapper = mountReport([fact("stress-timeline", { buckets: [{ startOffsetMs: 250, endOffsetMs: 1750 }] }),
+  const wrapper = mountReport([fact("stress-verdict",{status:"passed"}),
+    fact("stress-timeline", { buckets: [{ startOffsetMs: 250, endOffsetMs: 1750.023981 }] }),
     fact("stress-load", { maxRequestConcurrency: 12, effectiveMaxRps: 8 })]);
   const text = wrapper.get('[data-testid="ai-findings"]').text();
-  expect(text).toMatch(/250.*1750.*ms/);
+  expect(text).toMatch(/通过.*250.*1750\.02 ms/);
+  expect(text).not.toContain("passed");
   expect(text).toMatch(/并发.*12.*限速.*8/);
   expect(text).toMatch(/基线.*趋势/);
 });

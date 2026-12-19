@@ -87,7 +87,7 @@ const props = defineProps<{
   ai?: import('../stores/ai.js').AiStore;
   projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection;
   externalRunIssue?: string;
-  externalState?: {matchesContext?:boolean;runId:string;pending:boolean;canStop:boolean;error:string;location?:string;stopStatus?:string;uncertain?:boolean;result:import("@apicc/core").WorkflowRunResult|null};
+  externalState?: {analysis?: import("./WfResultDrawer.vue").OnlineWorkflowAnalysis;matchesContext?:boolean;runId:string;pending:boolean;canStop:boolean;error:string;location?:string;stopStatus?:string;uncertain?:boolean;result:import("@apicc/core").WorkflowRunResult|null};
   externalScope?: string;
   externalStop?: ()=>Promise<void>;
   externalRun?: (workflow: import("@apicc/core").Workflow, inputs?: Readonly<Record<string, JsonValue>>) => Promise<void>;
@@ -259,6 +259,9 @@ const returnVisit = computed(()=>{
   return item && design.value.root===item.root && sameProjectLocator(designProjectLocator.value,item.project) ? item : null;
 });
 const showReturn = ref(false);
+// A recalled result may belong to another visit. Never substitute the most recent receipt.
+const onlineAnalysis = computed(() => !showReturn.value && props.externalRun && props.externalState?.result === visibleResult.value
+  ? props.externalState?.analysis : undefined);
 const displayed = computed(()=>showReturn.value && returnVisit.value ? returnVisit.value.result : visibleResult.value);
 function restoreReport() {
   const key = workbench.value.workflowReport;
@@ -1282,7 +1285,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
       </div>
 
       <!-- 运行结果抽屉（任务 7）：纯展示，开关状态在本组件（运行完成自动打开） -->
-      <WfResultDrawer :view-scope="design" :ai="externalRun ? undefined : ai" :open="resultOpen" :result="displayed" :location="showReturn && returnVisit ? returnVisit.location : resultLocation" :issue="locateIssue" @after-open="afterDrawer" :project-locator="designProjectLocator" @close="closeReport()" @locate="locate" />
+      <WfResultDrawer :view-scope="design" :ai="!externalRun || onlineAnalysis ? ai : undefined" :online-analysis="onlineAnalysis" :open="resultOpen" :result="displayed" :location="showReturn && returnVisit ? returnVisit.location : resultLocation" :issue="locateIssue" @after-open="afterDrawer" :project-locator="designProjectLocator" @close="closeReport()" @locate="locate" />
     </template>
 
     <ConfirmDialog :open="!!pendingDelete" danger :title="t('wf.canvas.confirm',{n:pendingDelete?.ids.length,m:pendingDelete?.count})" :confirm-text="t('wf.deleteNode')" @confirm="confirmRemove" @cancel="pendingDelete=undefined" />

@@ -38,8 +38,28 @@ export function stressSection(evidence: AiEvidence) {
   }
 }
 
-export function focusReportTarget(target: HTMLElement) {
-  target.tabIndex = -1;
+/** Only the selected program fact can authorize a native report sub-row. */
+export function stressRows(evidence: AiEvidence) {
+  if (!stressSection(evidence)) return [];
+  const value = evidence.value as { scenarios?: unknown; buckets?: unknown } | undefined;
+  const rows = evidence.kind === "stress-plan" ? value?.scenarios :
+    evidence.kind === "stress-phases" ? value : evidence.kind === "stress-timeline" ? value?.buckets : undefined;
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap<{ index:number; kind:"scenario"|"phase"|"bucket"; label:string; value:Record<string,unknown> }>((item: unknown,index) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string,unknown>;
+    if(evidence.kind==="stress-plan"){
+      if(typeof row.name!=="string" || !row.name) return [];
+      return [{ index, kind:"scenario" as const, label:row.name, value:row }];
+    }
+    if(typeof row.startOffsetMs!=="number" || typeof row.endOffsetMs!=="number") return [];
+    return [{index,kind:evidence.kind==="stress-phases"?"phase" as const:"bucket" as const,
+      label:Number(row.startOffsetMs.toFixed(2))+"–"+Number(row.endOffsetMs.toFixed(2))+" ms",value:row}];
+  });
+}
+
+export function focusReportTarget(target: HTMLElement|SVGElement) {
+  if (target.tabIndex < 0) target.tabIndex = -1;
   target.scrollIntoView?.({ block: "center" });
   target.focus({ preventScroll: true });
 }

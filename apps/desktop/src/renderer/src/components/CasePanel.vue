@@ -132,8 +132,11 @@ const runReason = computed(() => selected.value ? unavailableRunReason(selected.
 // 保存状态徽标：未保存 / 保存中，直接呈现在标题行。
 const saveState = computed(() => {
   if (savingCurrent.value) return { tone: "busy", text: t("localStressDraft.saving") };
-  if (props.editor.dirty) return { tone: "warn", text: t("testing.unsaved") };
-  return null;
+  if (!props.editor.dirty) return null;
+  if (props.workbench && selected.value && session.value && isPersistedCase(session.value, identityOf(selected.value))) {
+    return { tone: "warn", text: locale.value === "zh-CN" ? "其他更改未保存" : "Other changes are unsaved" };
+  }
+  return { tone: "warn", text: t("testing.unsaved") };
 });
 // 断言执行结果（只读展示数据）：取自当前用例最近一次运行采集到的证据。
 const assertionResults = computed(() => {

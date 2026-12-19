@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { useReportGuard } from "../../ai/reportGuard.js";
 import { revisionCheck } from "../../execution/resultVersion.js";
 import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
 import StressOverlay from "../StressOverlay.vue";
 import { debugVerdict } from "../../execution/debugVerdict.js";
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { LoadingOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
@@ -60,7 +61,17 @@ const output = computed(() => report.value?.output ?? local.value?.output);
 const stressReport=computed(()=>output.value?.kind==='stress'?output.value.result:undefined);
 const stressSummary=computed(()=>summarizeStressExecution({report:stressReport.value,agent:!local.value && props.execution.resultSelection?.kind!=='local'?fullSelected.value?.stressMetadata:undefined,local:local.value?.localStress}));
 type JobIdentity = Pick<OnlineJob, 'agentId' | 'jobId' | 'executionId'>;
-const baseline=ref<{report:StressReportV2;execution?:StressExecutionSummary;job?:JobIdentity}|null>(null);
+type ReportRef = Extract<import("../../../../shared/ai/contract.js").AiReportRef,{kind:"online"}>;
+// A pin is an immutable snapshot. Keep its references plain for the desktop IPC boundary.
+const baseline=shallowRef<{report:StressReportV2;execution?:StressExecutionSummary;job?:JobIdentity;ref?:ReportRef}|null>(null);
+function reportIdentity():ReportRef|undefined {
+  const selection=props.execution.resultSelection;
+  const localId=local.value?.runId ?? (selection?.kind==="local" && report.value?.executionId===selection.runId ? selection.runId : undefined);
+  if(localId)return {kind:"online",runId:localId,location:{kind:"local"}};
+  const job=selected.value;
+  if(selection?.kind!=="local" && job && report.value?.executionId===job.executionId)
+    return {kind:"online",runId:job.jobId,location:{kind:"agent",agentId:job.agentId}};
+}
 watch(()=>JSON.stringify(props.execution.context),()=>{baseline.value=null;},{flush:'sync'});
 watch(()=>props.execution.historyRestriction, restriction=>{
   const pinned = baseline.value?.job, denied = restriction?.job;
@@ -68,8 +79,9 @@ watch(()=>props.execution.historyRestriction, restriction=>{
 },{flush:'sync'});
 function pinBaseline() {
   if (!stressReport.value) return;
-  const job = report.value && selected.value;
-  baseline.value=JSON.parse(JSON.stringify({report:stressReport.value,execution:stressSummary.value,job:job ? {agentId:job.agentId,jobId:job.jobId,executionId:job.executionId} : undefined}));
+  const ref=reportIdentity();
+  const job = ref?.location.kind==="agent" && selected.value;
+  baseline.value=JSON.parse(JSON.stringify({report:stressReport.value,execution:stressSummary.value,ref,job:job ? {agentId:job.agentId,jobId:job.jobId,executionId:job.executionId} : undefined}));
 }
 function exportStressHtml() {
   const safeReport=stressReport.value;if(!safeReport)return;
@@ -108,11 +120,11 @@ const selectionKey = computed(() => {
 const stressView = ref<InstanceType<typeof StressReportView>>();
 const workflowView = ref<InstanceType<typeof WfResultDrawer>>();
 const debugView = ref<InstanceType<typeof ResponseViewer>>();
-function evidenceAction(evidence: AiEvidence, allowed: readonly AiEvidence[]) {
+function evidenceAction(evidence: AiEvidence, allowed: readonly AiEvidence[],index?:number) {
   const value = output.value;
   if (!value || value.kind === "stress-failure") return;
   if (value.kind === "stress") {
-    if (stressView.value?.evidenceTarget(evidence)) return () => stressView.value?.revealEvidence(evidence);
+    if (stressView.value?.evidenceTarget(evidence,index)) return () => stressView.value?.revealEvidence(evidence,index);
     return;
   }
   if (value.kind === "debug") {
@@ -125,20 +137,29 @@ function evidenceAction(evidence: AiEvidence, allowed: readonly AiEvidence[]) {
   const identity = caseEvidenceIdentity(evidence, allowed, rows);
   if (identity) return () => { emit("locate", identity); return false; };
 }
+const guardReport = useReportGuard([selectionKey, () => local.value ?? report.value, () => props.reportVisible, () => !props.reportOnly || reportExpanded.value, () => stressReport.value ? baseline.value : null]);
 function analyzeReport() {
   const context = props.execution.context, displayed = local.value ?? report.value, key = selectionKey.value;
-  const selection = props.execution.resultSelection;
-  const localId = local.value?.runId ?? (selection?.kind === 'local' && report.value?.executionId === selection.runId ? selection.runId : undefined);
-  const runId = localId ?? selected.value?.jobId;
-  const location = localId ? { kind: 'local' as const } : selected.value ? { kind: 'agent' as const, agentId: selected.value.agentId } : null;
-  if (!context || !displayed || !runId || !location || !props.ai) return;
+  const current=reportIdentity();
+  if (!context || !displayed || !current || !props.ai) return;
+  const pinned=stressReport.value ? baseline.value : null;
+  // Comparison includes the executor, runtime, and resource limits in addition to Core's report checks.
+  const comparable=pinned?.ref && pinned.ref.runId!==current.runId && comparison.value?.directlyComparable ? pinned.ref : undefined;
   const sourceKey = JSON.stringify(context);
-  void props.ai.prepareReportAnalysis({ source: { kind: 'online', context }, report: { kind: 'online', runId, location }, displayed,
-    canLocateEvidence: (evidence, allowed) => !!evidenceAction(evidence, allowed),
-    locateEvidence: (evidence, allowed) => {
-      if (evidenceAction(evidence, allowed)?.() && props.ai) props.ai.drawerOpen = false;
+  void props.ai.prepareReportAnalysis({ source: { kind: 'online', context }, report: current, displayed,
+    ...(comparable?{baseline:comparable}:{}),
+    canLocateEvidence: (evidence, allowed,index) => !!evidenceAction(evidence, allowed,index),
+    locateEvidence: (evidence, allowed,index) => {
+      const reveal=evidenceAction(evidence,allowed,index);
+      if(!reveal || !props.ai)return;
+      if(props.reportOnly && stressReport.value && reportExpanded.value){
+        // Native dialogs make the rest of the document inert. Restore the dialog before moving focus.
+        props.ai.drawerOpen=false;
+        void nextTick(()=>{ if(selectionKey.value===key && (local.value ?? report.value)===displayed && reportExpanded.value)reveal(); });
+      }else if(reveal())props.ai.drawerOpen=false;
     },
-    isCurrent: () => selectionKey.value === key && (local.value ?? report.value) === displayed && JSON.stringify(props.execution.context) === sourceKey });
+    isCurrent: guardReport(() => props.reportVisible && (!props.reportOnly || reportExpanded.value) && selectionKey.value === key && (local.value ?? report.value) === displayed && JSON.stringify(props.execution.context) === sourceKey
+      && (!stressReport.value || baseline.value===pinned && (!comparable || comparison.value?.directlyComparable===true))) });
 }
 const position = useWorkbenchPosition();
 const {container,rememberFocus} = useReportReading(position,computed(() =>
@@ -340,11 +361,13 @@ const recordedEnvironment = computed(() => {
     <section v-if="(report || local) && !(report?.reasonCode === 'local-run-cancelled' && !output)" class="exec-section" data-testid="online-execution-report">
       <header class="report-heading"><h4>{{ t(stressSelected ? "stressProtection.report" : output?.kind === "workflow" ? "wf.report.timeline" : "runRecords.caseResults") }}</h4><button v-if="reportOnly" class="exec-button exec-button-quiet" :aria-expanded="reportExpanded" data-testid="record-open-report" @click="reportExpanded = !reportExpanded">{{ t(reportExpanded ? "runImprovements.hideReport" : "runRecords.openReport") }}</button></header>
       <component :is="reportOnly && stressReport && reportExpanded ? StressOverlay : 'div'"
-        v-bind="reportOnly && stressReport && reportExpanded ? { title: t('stressProtection.report'), wide: true } : {}"
+        v-bind="reportOnly && stressReport && reportExpanded ? { title: t('stressProtection.report'), wide: true, visible: !(ai?.drawerOpen && ai.businessPurpose==='report-analysis') } : {}"
         @close="reportExpanded=false">
       <div ref="container" @click.capture="rememberFocus" v-show="!reportOnly || reportExpanded" class="report-body">
         <div class="exec-actions">
           <button v-if="stressReport" class="exec-button" data-testid="online-stress-baseline-pin" @click="pinBaseline">{{ t('stressPresentation.pin') }}</button>
+          <button v-if="reportOnly && reportExpanded && stressReport && !ai?.drawerOpen && ai?.businessResult?.purpose==='report-analysis'" class="exec-button" type="button"
+            data-testid="ai-return-analysis" @click="ai.returnToAnalysis()">{{ locale.startsWith('en') ? 'Return to analysis' : '返回 AI 分析' }}</button>
           <button v-if="stressReport" class="exec-button" data-testid="online-stress-export" @click="exportStressHtml">{{ t('stressPresentation.export') }}</button>
           <button v-if="ai && execution.context && output && output.kind !== 'stress-failure'" class="exec-button" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
           <button v-if="reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.previewPublication') }}</button>

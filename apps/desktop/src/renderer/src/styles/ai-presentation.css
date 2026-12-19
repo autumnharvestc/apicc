@@ -315,6 +315,30 @@
 .ai-cell-url { max-width: 240px; }
 .ai-empty-cell { padding: 18px 12px; color: var(--text-muted); font-size: var(--font-size-sm); text-align: center; }
 .ai-col-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Keep model identifiers readable when localized capability labels are long. */
+[aria-labelledby="ai-models-title"] :is(th, td) { padding-inline: 7px; }
+[aria-labelledby="ai-models-title"] td .ai-strong {
+  display: block;
+  min-width: 17ch;
+  max-width: 24ch;
+}
+[aria-labelledby="ai-models-title"] th:not(.ai-col-action),
+[aria-labelledby="ai-models-title"] td .ai-capsule,
+[aria-labelledby="ai-models-title"] .ai-col-num {
+  white-space: normal;
+  text-wrap: balance;
+}
+[aria-labelledby="ai-models-title"] td .ai-capsule {
+  overflow-wrap: normal;
+  word-break: keep-all;
+  text-align: center;
+}
+[aria-labelledby="ai-models-title"] .ai-col-num {
+  min-width: 7em;
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+}
+[aria-labelledby="ai-models-title"] .ai-cell-url { max-width: 18ch; }
 .ai-settings tbody tr.is-overridden > :first-child { box-shadow: inset 3px 0 var(--accent-border); }
 .ai-row-action { opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-std); }
 tr:hover .ai-row-action,

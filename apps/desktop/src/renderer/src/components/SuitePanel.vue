@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReportGuard } from "../ai/reportGuard.js";
 import { EllipsisOutlined, FileOutlined, LoadingOutlined, PlusOutlined, PlayCircleOutlined } from "@ant-design/icons-vue";
 import ActionMenu from "./ActionMenu.vue";
 import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
@@ -183,11 +184,12 @@ function sourceName(label: string) {
 function entryEvidence(entry: ResultEntry): import("@apicc/core").SafeExecutionEvidence {
   return reportEntryEvidence(props.testing.result!.result, entry);
 }
+const guardReport = useReportGuard([() => props.testing.result, resourceKey]);
 function analyzeReport() {
   const displayed = props.testing.result, context = props.testing.view?.context, key = resourceKey.value;
   if (!displayed || !context || !props.ai) return;
   void props.ai.prepareReportAnalysis({ source: { kind: 'local', project: context.project }, displayed,
-    isCurrent: () => props.testing.result === displayed && resourceKey.value === key,
+    isCurrent: guardReport(() => props.testing.result === displayed && resourceKey.value === key),
     canLocateEvidence: (evidence, authorised) => !!caseEvidenceIdentity(evidence, authorised, displayed.result.cases),
     locateEvidence: (evidence, authorised) => {
       const identity = caseEvidenceIdentity(evidence, authorised, displayed.result.cases);

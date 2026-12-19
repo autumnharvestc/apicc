@@ -133,8 +133,8 @@ export function createAiStore(deps: {
   let releaseBusinessProgress: (() => void) | null = null;
   let assistanceIsCurrent: (() => boolean) | null = null;
   let authorisedEvidence: readonly AiEvidence[] = [];
-  let locateReportEvidence: ((evidence: AiEvidence, authorised: readonly AiEvidence[]) => void) | undefined;
-  let canLocateReportEvidence: ((evidence: AiEvidence, authorised: readonly AiEvidence[]) => boolean) | undefined;
+  let locateReportEvidence: ((evidence: AiEvidence, authorised: readonly AiEvidence[], index?: number) => void) | undefined;
+  let canLocateReportEvidence: ((evidence: AiEvidence, authorised: readonly AiEvidence[], index?: number) => boolean) | undefined;
   const activeTarget = (settingsRevision: number | null = null): SuggestionTarget | null => {
     const selectedEditor = currentEditor();
     const activeKey = selectedEditor.activeKey;
@@ -486,7 +486,7 @@ export function createAiStore(deps: {
         this.assertionObservation = selection;
       },
 
-      async prepareReportAnalysis(input: { source: AiSourceRef; displayed?: unknown; report?: AiReportRef; baseline?: AiReportRef; isCurrent?: () => boolean; locateEvidence?: (evidence: AiEvidence, authorised: readonly AiEvidence[]) => void; canLocateEvidence?: (evidence: AiEvidence, authorised: readonly AiEvidence[]) => boolean; evidenceSelection?: string[] }): Promise<void> {
+      async prepareReportAnalysis(input: { source: AiSourceRef; displayed?: unknown; report?: AiReportRef; baseline?: AiReportRef; isCurrent?: () => boolean; locateEvidence?: typeof locateReportEvidence; canLocateEvidence?: typeof canLocateReportEvidence; evidenceSelection?: string[] }): Promise<void> {
         const capturedRoot = getContext().root, revision = this.settings?.revision ?? null;
         const source: AiSourceRef = JSON.parse(JSON.stringify(input.source));
         const sourceVersion = deps.getSourceVersion?.() ?? null;
@@ -521,7 +521,12 @@ export function createAiStore(deps: {
           this.outboundPreview = preview; preparedInput = prepared; assistanceIsCurrent = current; suggestionTarget = null; this.drawerOpen = true;
           this.outboundConnection = displayConnection(this.settings, preview.preview);
           authorisedEvidence = JSON.parse(JSON.stringify(preview.preview.evidence));
-        } catch (error) { if (requestGeneration === suggestionGeneration) this.businessFailure(error); }
+        } catch (error) {
+          if (requestGeneration === suggestionGeneration) {
+            if (!current()) this.staleReport();
+            else this.businessFailure(error);
+          }
+        }
         finally { if (requestGeneration === suggestionGeneration) this.suggestLoading = false; }
       },
 
@@ -531,13 +536,23 @@ export function createAiStore(deps: {
         this.businessPurpose = 'report-analysis';
         this.businessError = this.error = 'ai-source-changed';
       },
+      reviewCurrent(generation: number): boolean {
+        if (generation !== suggestionGeneration) return false;
+        if (assistanceIsCurrent?.()) return true;
+        if (this.businessPurpose === "report-analysis") this.staleReport();
+        return false;
+      },
+      reviewFailure(error: unknown) {
+        if (this.businessPurpose === "report-analysis" && !assistanceIsCurrent?.()) this.staleReport();
+        else this.businessFailure(error);
+      },
       async contentPage(section: 'evidence' | 'bodies', next = false): Promise<void> {
         const choices = this.contentChoices!, generation = suggestionGeneration;
         try {
           const page = await api.aiReadChoicesPage({ choicesId: choices.choicesId, section, ...(next ? { cursor: choices[section].nextCursor } : {}) });
-          if (generation !== suggestionGeneration || !assistanceIsCurrent?.()) return;
+          if (!this.reviewCurrent(generation)) return;
           this.contentChoices = { ...choices, [section]: page };
-        } catch (error) { if (generation === suggestionGeneration) this.businessFailure(error); }
+        } catch (error) { if (generation === suggestionGeneration) this.reviewFailure(error); }
       },
       clearContentEvidence(): void {
         suggestionGeneration++;
@@ -551,18 +566,20 @@ export function createAiStore(deps: {
           let ids = this.contentEvidenceIds;
           if (ids === null) {
             let page = await api.aiReadChoicesPage({ choicesId: choices.choicesId, section: 'evidence', limit: 50 }) as Extract<AiChoicesPageDto, { section: 'evidence' }>;
+            if (!this.reviewCurrent(generation)) return;
             ids = page.items.map(item => item.id);
             while (page.nextCursor) {
               page = await api.aiReadChoicesPage({ choicesId: choices.choicesId, section: 'evidence', limit: 50, cursor: page.nextCursor }) as Extract<AiChoicesPageDto, { section: 'evidence' }>;
+              if (!this.reviewCurrent(generation)) return;
               ids.push(...page.items.map(item => item.id));
             }
             const first = await api.aiReadChoicesPage({ choicesId: choices.choicesId, section: 'evidence' }) as Extract<AiChoicesPageDto, { section: 'evidence' }>;
-            if (generation !== suggestionGeneration || !assistanceIsCurrent?.()) return;
+            if (!this.reviewCurrent(generation)) return;
             this.contentChoices = { ...choices, evidence: first };
           }
-          if (generation !== suggestionGeneration || !assistanceIsCurrent?.()) return;
+          if (!this.reviewCurrent(generation)) return;
           this.contentEvidenceIds = ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
-        } catch (error) { if (generation === suggestionGeneration) this.businessFailure(error); }
+        } catch (error) { if (generation === suggestionGeneration) this.reviewFailure(error); }
       },
       async toggleContentBody(location: string): Promise<void> {
         const choices = this.contentChoices!, generation = ++suggestionGeneration;
@@ -570,9 +587,9 @@ export function createAiStore(deps: {
         const bodies = choices.bodySelection.includes(location) ? choices.bodySelection.filter(value => value !== location) : [...choices.bodySelection, location];
         try {
           const changed = await api.aiInspectChoices({ operation: 'bodies', choicesId: choices.choicesId, bodySelection: bodies });
-          if (generation !== suggestionGeneration || !assistanceIsCurrent?.()) return;
+          if (!this.reviewCurrent(generation)) return;
           this.contentChoices = changed; choiceInput = { ...choiceInput!, bodySelection: [...changed.bodySelection], choicesId: changed.choicesId };
-        } catch (error) { if (generation === suggestionGeneration) this.businessFailure(error); }
+        } catch (error) { if (generation === suggestionGeneration) this.reviewFailure(error); }
       },
       async excludeFields(fields: string[]): Promise<void> {
         if (this.businessOperationId || !this.outboundPreview || !choiceInput || !this.contentChoices) return;
@@ -585,11 +602,11 @@ export function createAiStore(deps: {
         const input: AiPrepareInput = { ...choiceInput!, choicesId: choices.choicesId, bodySelection: [...choices.bodySelection], ...(this.contentEvidenceIds === null ? {} : { evidenceSelection: [...this.contentEvidenceIds] }) };
         try {
           const prepared = await api.aiPrepareAssistance(input);
-          if (generation !== suggestionGeneration || !assistanceIsCurrent?.()) return;
+          if (!this.reviewCurrent(generation)) return;
           this.outboundPreview = prepared; preparedInput = input;
           authorisedEvidence = JSON.parse(JSON.stringify(prepared.preview.evidence));
           this.outboundConnection = displayConnection(this.settings, prepared.preview);
-        } catch (error) { if (generation === suggestionGeneration) this.businessFailure(error); }
+        } catch (error) { if (generation === suggestionGeneration) this.reviewFailure(error); }
         finally { if (generation === suggestionGeneration) this.suggestLoading = false; }
       },
 
@@ -630,7 +647,7 @@ export function createAiStore(deps: {
           this.selectedIds = []; this.outboundPreview = null; preparedInput = null;
         } catch (error) {
           if (requestGeneration === suggestionGeneration) {
-            this.businessFailure(error);
+            this.reviewFailure(error);
             // Main consumes the preview on start. A denied or failed send requires a fresh review.
             this.outboundPreview = null; preparedInput = null;
           }
@@ -650,17 +667,18 @@ export function createAiStore(deps: {
         releaseBusinessProgress?.(); releaseBusinessProgress = null;
         preparedInput = null; clearSuggestions(this);
         if (operationId) {
+          const generation = suggestionGeneration;
           try { await api.aiCancel({ operationId }); }
-          catch (error) { this.businessFailure(error); }
+          catch (error) { if (generation === suggestionGeneration) this.businessFailure(error); }
         }
       },
 
       dispose(): void { void this.cancelAssistance(); },
 
-      canLocateEvidence(id: string): boolean {
+      canLocateEvidence(id: string, index?:number): boolean {
         if (this.businessResult?.purpose !== 'report-analysis' || !assistanceIsCurrent?.() || !locateReportEvidence) return false;
         const evidence = authorisedEvidence.find(item => item.id === id);
-        return !!evidence && !!canLocateReportEvidence?.(evidence, authorisedEvidence);
+        return !!evidence && !!canLocateReportEvidence?.(evidence, authorisedEvidence, index);
       },
       returnToAnalysis() {
         if (this.businessResult?.purpose !== "report-analysis") return;
@@ -668,10 +686,10 @@ export function createAiStore(deps: {
         this.drawerOpen = true;
       },
 
-      locateEvidence(id: string): void {
-        if (!this.canLocateEvidence(id)) return;
+      locateEvidence(id: string, index?:number): void {
+        if (!this.canLocateEvidence(id,index)) return;
         const evidence = authorisedEvidence.find(item => item.id === id)!;
-        locateReportEvidence?.(JSON.parse(JSON.stringify(evidence)), authorisedEvidence);
+        locateReportEvidence?.(JSON.parse(JSON.stringify(evidence)), authorisedEvidence, index);
       },
 
       exportAnalysis(): { filename: string; content: string } | null {

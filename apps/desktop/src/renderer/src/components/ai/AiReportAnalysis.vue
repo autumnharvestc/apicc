@@ -6,12 +6,13 @@ import type { AiEvidence } from '@apicc/core';
 import { aiFactRows, aiFactTitle, aiProgramFacts } from '../../ai/presentation.js';
 import { computed, onMounted, ref } from 'vue';
 import AiFindings from './AiFindings.vue';
-const props = defineProps<{ result: Extract<AiBusinessResultDto, { purpose: 'report-analysis' }>; canLocate?: (id: string) => boolean; location?: 'local' | 'agent' }>();
+const props = defineProps<{ result: Extract<AiBusinessResultDto, { purpose: 'report-analysis' }>; canLocate?: (id: string, index?:number) => boolean; location?: 'local' | 'agent' }>();
 const facts = computed(() => aiProgramFacts(props.result.evidence, props.result.analysis.observedFacts));
 const { t } = useI18n();
 const reportRoot = ref<HTMLElement>();
 onMounted(() => reportRoot.value?.focus({ preventScroll: true }));
-defineEmits<{ locate: [id: string]; export: [] }>();
+const emit = defineEmits<{ locate: [id: string, index?: number]; export: [] }>();
+const locate = (id:string,index?:number) => index===undefined ? emit("locate",id) : emit("locate",id,index);
 const factRows = (evidence: AiEvidence) => aiFactRows(evidence, t);
 const citation = (id: string) => {
   const index = props.result.evidence.findIndex(f => f.id === id);
@@ -27,7 +28,7 @@ const isComparison = (fact: AiEvidence) => fact.kind === 'comparison';
 </script>
 <template>
   <section ref="reportRoot" tabindex="-1" :aria-label="t('ai.drawerTitles.report-analysis')" class="analysis ai-analysis" data-testid="ai-report-analysis">
-    <AiFindings :result="result" :can-locate="canLocate" :location="location" @locate="$emit('locate', $event)" />
+    <AiFindings :result="result" :can-locate="canLocate" :location="location" @locate="locate" />
     <div class="ai-analysis-head">
       <h3>{{ t('ai.conclusion') }}</h3>
       <span class="ai-head-spacer"></span>

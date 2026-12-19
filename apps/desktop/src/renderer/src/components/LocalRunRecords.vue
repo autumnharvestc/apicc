@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReportGuard } from "../ai/reportGuard.js";
 import ModuleStopSummary from "./ModuleStopSummary.vue";
 import { observationLocator } from "../ai/observationLocator.js";
 import { useLaunchMessages } from "../execution/launchMessages.js";
@@ -182,11 +183,12 @@ async function rerun() {
   try { await props.run.rerunEvidence(identity, { root: props.workspace.root, project: { ...props.project } }); if (token === detailGeneration) await refresh(); }
   catch (e) { if (token === detailGeneration) props.reportError(e); }
 }
+const guardReport = useReportGuard([context, runReport, showReport, trusted]);
 function analyze() {
   const displayed = runReport.value, row = selected.value, key = context.value;
   if (!trusted.value || !displayed || !row || !props.ai) return;
   void props.ai.prepareReportAnalysis({ source: source.value, report: { kind: "run", file: row.file }, displayed,
-    isCurrent: () => context.value === key && runReport.value === displayed,
+    isCurrent: guardReport(() => showReport.value && trusted.value && context.value === key && runReport.value === displayed),
     canLocateEvidence: (e, allowed) => !!caseEvidenceIdentity(e, allowed, displayed.cases),
     locateEvidence: (e, allowed) => { const id = caseEvidenceIdentity(e, allowed, displayed.cases); if (id) emit('locate-evidence', id); } });
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ClockCircleOutlined, LineChartOutlined } from "@ant-design/icons-vue";
 import type { StressReportV2 } from "@apicc/core";
@@ -13,6 +13,7 @@ const props = defineProps<{ timeline: StressReportV2["timeline"]; phases: Stress
 const { t, te } = useI18n();
 const code = (value: string) => te(`stressFinal.codes.${value}`) ? t(`stressFinal.codes.${value}`) : te(`stressPresentation.codes.${value}`) ? t(`stressPresentation.codes.${value}`) : value;
 const buckets = computed(() => props.timeline.buckets.slice(0, 120));
+const focused = ref("");
 const extent = computed(() => Math.max(1, ...buckets.value.map(b => b.endOffsetMs)));
 const plot = { left: 58, right: 752, top: 16, bottom: 116 };
 const x = (ms: number) => plot.left + (plot.right - plot.left) * ms / extent.value;
@@ -46,7 +47,7 @@ const charts = computed(() => (["rps", "p95", "peakActiveVus", "peakInFlightRequ
   const hits = buckets.value.map((b, index) => {
     const value = values[index];
     const text = value === null || value === undefined ? t("stress.workbench.notCollected") : `${formatTick(value)} ${unit}`;
-    return { left: x(b.startOffsetMs), width: Math.max(2, x(b.endOffsetMs) - x(b.startOffsetMs)), label: `${b.startOffsetMs}–${b.endOffsetMs} ms · ${sources(b)} · ${text}` };
+    return { left: x(b.startOffsetMs), width: Math.max(2, x(b.endOffsetMs) - x(b.startOffsetMs)), label: `${formatTick(b.startOffsetMs)}–${formatTick(b.endOffsetMs)} ms · ${sources(b)} · ${text}` };
   });
   return { kind, title, max, unit, segments, points, hits };
 }).filter(chart => chart.kind === "rps" || chart.kind === "p95" || chart.points.length > 0));
@@ -95,13 +96,14 @@ const charts = computed(() => (["rps", "p95", "peakActiveVus", "peakInFlightRequ
             </line>
           </g>
           <g class="hit-areas">
-            <rect v-for="(hit,index) in chart.hits" :key="'hit' + index" :x="hit.left" :y="plot.top" :width="hit.width" :height="plot.bottom - plot.top" class="hit">
+            <rect v-for="(hit,index) in chart.hits" :key="'hit' + index" :x="hit.left" :y="plot.top" :width="hit.width" :height="plot.bottom - plot.top" class="hit"
+              :data-ai-bucket="chart.kind==='rps'?index:undefined" :aria-label="hit.label" @focus="focused=hit.label" @blur="focused=''">
               <title>{{ hit.label }}</title>
             </rect>
           </g>
           <path v-for="(segment,index) in chart.segments" :key="index" :d="segment" class="series" />
           <circle v-for="(point,index) in chart.points" :key="index" :cx="point.x" :cy="point.y" r="2.5" class="point">
-            <title>{{ point.start }}–{{ point.end }} ms · {{ formatTick(point.value) }} {{ chart.unit }}</title>
+            <title>{{ formatTick(point.start) }}–{{ formatTick(point.end) }} ms · {{ formatTick(point.value) }} {{ chart.unit }}</title>
           </circle>
           <g class="axis-text">
             <text :x="plot.left" y="140" text-anchor="start">0 ms</text>
@@ -111,8 +113,9 @@ const charts = computed(() => (["rps", "p95", "peakActiveVus", "peakInFlightRequ
         </svg>
       </figure>
     </div>
+    <p v-if="focused" role="status" class="trend-note">{{ focused }}</p>
     <div class="phase-legend">
-      <span v-for="(phase,index) in phases" :key="index">{{ code(phase.phase) }} / {{ phase.stageId ?? '—' }}: {{ phase.startOffsetMs == null ? '—' : formatTick(phase.startOffsetMs) }}–{{ phase.endOffsetMs == null ? '—' : formatTick(phase.endOffsetMs) }} ms</span>
+      <span v-for="(phase,index) in phases" :key="index" :data-ai-phase="index">{{ code(phase.phase) }} / {{ phase.stageId ?? '—' }}: {{ phase.startOffsetMs == null ? '—' : formatTick(phase.startOffsetMs) }}–{{ phase.endOffsetMs == null ? '—' : formatTick(phase.endOffsetMs) }} ms</span>
     </div>
     <details><summary>{{ t('stress.workbench.buckets') }} ({{ buckets.length }})</summary><div class="table-scroll"><table><thead><tr><th>ms</th><th>{{ t('stress.workbench.phase') }}</th><th>{{ t('stress.workbench.httpRps') }}</th><th>p95 ms</th><th>{{ t('stress.workbench.requestFailures') }}</th></tr></thead><tbody><tr v-for="b in buckets" :key="b.startOffsetMs"><td>{{ formatTick(b.startOffsetMs) }}–{{ formatTick(b.endOffsetMs) }}</td><td>{{ sources(b) }}</td><td>{{ b.rps.availability === 'available' ? b.rps.value.toFixed(2) : t('stress.workbench.notCollected') }}</td><td>{{ b.latency.availability === 'available' ? b.latency.value.p95.toFixed(2) : t('stress.workbench.notCollected') }}</td><td>{{ b.requests.failed }}</td></tr></tbody></table></div></details>
     <details><summary>{{ t('stress.workbench.phase') }}</summary><div class="table-scroll" tabindex="0" :aria-label="t('stress.workbench.phase')"><table><thead><tr><th>{{ t('stress.workbench.phase') }}</th><th>ms</th><th>{{ t('stress.workbench.httpRps') }}</th><th>{{ t('stressReportUi.eligibleRequests') }}</th><th>{{t('stressReportUi.failedRequests')}}</th><th>p95 ms</th></tr></thead><tbody><tr v-for="(phase,index) in phases" :key="index"><td>{{ code(phase.phase) }} / {{ phase.stageId ?? '—' }}</td><td>{{ phase.durationMs === null ? '—' : Number(phase.durationMs.toFixed(2)) }}</td><td>{{ phase.rps.availability === 'available' ? phase.rps.value.toFixed(2) : code(phase.rps.reason) }}</td><td>{{ phase.requests.eligibleCompleted }}</td><td>{{phase.requests.failed}}</td><td>{{ phase.latency.availability === 'available' ? phase.latency.value.p95.toFixed(2) : code(phase.latency.reason) }}</td></tr></tbody></table></div></details>
@@ -165,6 +168,8 @@ svg { width: 100%; max-height: 190px; display: block; overflow: visible; }
 .series { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .point { fill: var(--accent); }
 .hit { fill: transparent; }
+.hit:focus { stroke:#4276cf; stroke-width:2; fill:rgba(66,118,207,.15); }
+[data-ai-phase]:focus { outline:2px solid var(--accent, #4276cf); }
 .hit:hover { fill: var(--hover); }
 .phase { stroke: var(--text-subtle); stroke-dasharray: 3 4; opacity: .7; }
 text { font-size: 11px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }

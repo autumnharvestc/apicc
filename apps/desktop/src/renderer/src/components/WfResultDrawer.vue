@@ -1,9 +1,15 @@
 <script lang="ts">
 import type { WorkflowRunResult } from "@apicc/core";
+import type { AiSourceRef, AiReportRef } from "../../../shared/ai/contract.js";
+export type OnlineWorkflowAnalysis = {
+  source: Extract<AiSourceRef, { kind: "online" }>;
+  report: Extract<AiReportRef, { kind: "online" }>;
+};
 type ReportPosition = { expanded: Set<string>; scroll:number; advanced:boolean; limit:number; focus?:number };
 const positions = new WeakMap<object, Map<string,ReportPosition>>();
 </script>
 <script setup lang="ts">
+import { useReportGuard } from "../ai/reportGuard.js";
 import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Drawer as ADrawer } from "ant-design-vue";
@@ -24,6 +30,7 @@ const props = defineProps<{
   open: boolean;
   result: WorkflowRunResult | null;
   projectLocator?: ProjectLocator | null;
+  onlineAnalysis?: OnlineWorkflowAnalysis;
   embedded?: boolean;
   viewScope?: object;
   location?: string;
@@ -35,14 +42,17 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ "after-open":[open:boolean]; close: []; locate: [identity: EvidenceIdentity] }>();
 const { t, te } = useI18n();
+const guardReport = useReportGuard([() => props.result, () => props.open, () => JSON.stringify([props.projectLocator, props.onlineAnalysis])]);
 function analyzeReport() {
   const displayed = props.result, project = props.projectLocator;
-  if (!displayed || !project || !props.ai) return;
-  const key = JSON.stringify(project);
-  void props.ai.prepareReportAnalysis({ source: { kind: 'local', project }, displayed,
-    isCurrent: () => props.result === displayed && props.open && JSON.stringify(props.projectLocator) === key,
+  const target = props.onlineAnalysis ?? (project ? { source: { kind: 'local' as const, project } } : null);
+  if (!displayed || !target || !props.ai || !props.open) return;
+  const key = JSON.stringify([project, props.onlineAnalysis]);
+  const current = guardReport(() => props.result === displayed && props.open && JSON.stringify([props.projectLocator, props.onlineAnalysis]) === key);
+  void props.ai.prepareReportAnalysis({ ...target, displayed, isCurrent: current,
     canLocateEvidence: (evidence, authorised) => !!evidenceStep(evidence) || !!caseEvidenceIdentity(evidence, authorised, workflowCaseRows(displayed)),
     locateEvidence: (evidence, authorised) => {
+      if (!current()) return;
       if (revealEvidence(evidence) && props.ai) { props.ai.drawerOpen = false; return; }
       const identity = caseEvidenceIdentity(evidence, authorised, workflowCaseRows(displayed));
       if (identity) emit('locate', identity);
@@ -202,7 +212,7 @@ function eventText(event:WorkflowTraceEvent) {
           <span class="aw-status" :class="{'aw-fail':report.verdict==='failed','aw-stopped':report.verdict==='aborted'}" data-testid="wf-logical-verdict">
             <CheckOutlined v-if="report.verdict==='passed'"/><CloseOutlined v-else-if="report.verdict==='failed'"/><MinusOutlined v-else/>{{ label(report.verdict) }}
           </span>
-          <button v-if="ai && projectLocator" class="aw-link aw-case" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
+          <button v-if="ai && (onlineAnalysis || projectLocator)" class="aw-link aw-case" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
         </div>
         <div class="aw-meta">
           <span v-if="started" class="aw-row"><ClockCircleOutlined/>{{ started }}</span>

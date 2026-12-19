@@ -134,7 +134,7 @@ const chosen = computed(() => rows.value[selected.value]);
           >
             <td>
               <b v-if="lane.keyFlow" class="phase">{{ phaseLabel(lane.keyFlow, en, r.name) }}</b>
-              <button :title="r.name" :aria-pressed="selected === i" @click="selected = i">
+              <button :title="r.name" :data-ai-scenario="index" :aria-pressed="selected === i" @click="selected = i">
                 <i :style="{ background: color(index) }"></i>{{ r.name }}
               </button>
             </td>

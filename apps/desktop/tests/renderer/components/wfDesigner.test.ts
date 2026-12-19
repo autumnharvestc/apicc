@@ -271,6 +271,33 @@ describe("WfDesigner 装配", () => {
     await vi.waitFor(()=> expect(document.activeElement).toBe(body().querySelector('[data-testid="wf-expand-all"]')));
     previous.unmount();
   });
+  it.each(["local", "agent"] as const)("A12 opens only the online %s workflow archive and expires the previous selection", async kind => {
+    const { i18n } = createI18nInstance();
+    const result = {workflowId:"wf", workflowName:"工作流",verdict:"passed",startedAt:"2026-01-01T00:00:00.000Z",
+      finishedAt:"2026-01-01T00:00:00.001Z", warnings:[], nodeResults:[]} as unknown as WorkflowRunResult;
+    const prepareReportAnalysis = vi.fn();
+    const source = { kind:"online" as const, context:{ serverId:"https://admin.example.test", ownerId:"1", scope:{workspaceId:"2",groupId:"3",projectId:"4"} } };
+    const report = {kind:"online" as const,runId:"8",location:kind==="agent"?{kind,agentId:"5"}:{kind}};
+    const panel = mount(WfResultDrawer,{props:{open:true,result,embedded:true,ai:{ prepareReportAnalysis } as never,
+      onlineAnalysis:{source,report}}, global:{plugins:[i18n]}});
+    await panel.get('[data-testid="ai-analyze-report"]').trigger("click");
+    const request = prepareReportAnalysis.mock.calls[0]![0];
+    expect(request.source).toEqual(source);
+    expect(request.report).toEqual(report);
+    expect(request.isCurrent()).toBe(true);
+    await panel.setProps({onlineAnalysis:{source,report:{...report, runId:"9"}}});
+    expect(request.isCurrent()).toBe(false);
+    await panel.setProps({onlineAnalysis:{source,report}});
+    expect(request.isCurrent()).toBe(false);
+    await panel.setProps({onlineAnalysis:undefined});
+    expect(panel.find('[data-testid="ai-analyze-report"]').exists()).toBe(false);
+    await panel.setProps({onlineAnalysis:{source,report}});
+    await panel.get('[data-testid="ai-analyze-report"]').trigger("click");
+    const reopened = prepareReportAnalysis.mock.calls[1]![0];
+    expect(reopened.isCurrent()).toBe(true);
+    panel.unmount();
+    expect(reopened.isCurrent()).toBe(false);
+  });
   it("summarizes one retried visit and separates protocol facts, skipped steps and failed assertions", async () => {
     const { i18n } = createI18nInstance();
     const row = (attempt: number) => ({ attempt, apiId:"a", caseId:"c", apiName:"回显", caseName:"覆盖路径", durationMs:5, passed:false,

@@ -382,7 +382,8 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <section v-if="stress.comparison" class="comparison" data-testid="stress-comparison">
               <h4>{{ t('stress.workbench.comparison') }}</h4>
               <p v-if="!stress.comparison.directlyComparable" class="comparison-note">{{ t('stress.workbench.notComparable') }}</p>
-              <p class="comparison-note">{{t('stressPresentation.reasons.metadata')}}</p>
+              <p v-if="!stress.comparison.directlyComparable" class="comparison-note">{{t('stressPresentation.reasons.metadata')}}</p>
+              <p v-else class="comparison-note">{{ en ? 'Local reports do not record the executor runtime or resource reservations. Metric differences alone do not establish a performance trend.' : '本地报告未记录执行进程的运行环境和资源预留。仅凭指标差异无法判断性能趋势。' }}</p>
               <p class="comparison-note">{{ [...stress.comparison.mismatches,...stress.comparison.notices].map(comparisonCode).join(' · ') }}</p>
               <div class="comparison-scroll"><table><thead><tr><th>{{ t('stress.metricName') }}</th><th>{{ t('stress.workbench.baseline') }}</th><th>{{ t('stress.workbench.report') }}</th><th>Δ</th><th>Δ %</th></tr></thead><tbody><tr v-for="row in comparisonRows" :key="row.key" :data-metric="row.key"><td>{{comparisonMetric(row.key)}}</td><td>{{ comparisonValue(row.key,row.base) }}</td><td>{{ comparisonValue(row.key,row.candidate) }}</td><td>{{ comparisonValue(row.key,row.absolute) }}</td><td>{{ row.relative === null ? t('stress.workbench.notComputable') : `${value(row.relative * 100)}%` }}</td></tr></tbody></table></div>
             </section>

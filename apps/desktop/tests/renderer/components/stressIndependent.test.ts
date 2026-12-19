@@ -128,6 +128,10 @@ it("shows actual starts, requests and observed trend for a count-limited lane", 
   i18n.global.locale.value = "zh-CN";
   const view = mount(StressReportView, { props: { report }, global: { plugins: [i18n] } });
   const summary = view.get('[data-testid="stress-scene-results"]');
+  const evidence = { kind:"stress-plan", state:"collected", id:"p", purpose:"report-analysis", location:"plan", value:report.plan } as const;
+  expect(view.vm.evidenceTarget(evidence,0)).toBe(summary.get("tbody button").element);
+  expect(view.vm.revealEvidence(evidence,0)).toBe(true);
+  expect(view.vm.evidenceTarget({...evidence,value:{scenarios:[{name:"other"}]}},0)).toBeFalsy();
   expect(summary.get("tbody tr").text()).toContain("峰值 1 VU");
   expect(
     summary

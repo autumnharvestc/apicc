@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReportGuard } from "../ai/reportGuard.js";
 import { computed, ref, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, InputNumber as AInputNumber, Modal as AModal, Select as ASelect } from "ant-design-vue";
@@ -106,6 +107,7 @@ function shareRecord() {
   const owner = DebugHistoryOwnerIdentitySchema.parse(replay.mode === 'free' ? { sourceKind: 'free', project: replay.project, draftId: replay.draftId } : replay.mode === 'case' ? { sourceKind: 'asset', mode: 'case', case: replay.case } : { sourceKind: 'asset', mode: 'request', locator: replay.locator });
   emit('collaboration', { kind: 'debug', historyId: selected.historyId, owner, project: currentProject.value! });
 }
+const guardReport = useReportGuard([record, () => props.open, () => JSON.stringify(currentProject.value)]);
 function analyzeReport() {
   const selected = record.value, project = currentProject.value;
   if (!selected || !project || !props.ai) return;
@@ -120,7 +122,7 @@ function analyzeReport() {
   const key = JSON.stringify(project);
   void props.ai.prepareReportAnalysis({ source: { kind: 'local', project }, displayed: selected.result,
     report: { kind: 'debug', historyId: selected.historyId, owner: owner.data },
-    isCurrent: () => record.value === selected && props.open && JSON.stringify(currentProject.value) === key,
+    isCurrent: guardReport(() => record.value === selected && props.open && JSON.stringify(currentProject.value) === key),
     canLocateEvidence: evidence => {
       const target = debugEvidence(evidence, selected.result);
       return target?.panel === "exchanges" || !!(target && selected.result.outcomes[target.index]?.assertions.length);

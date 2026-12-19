@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReportGuard } from "../ai/reportGuard.js";
 import { recordTime } from "../execution/recordMessages.js";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -16,7 +17,7 @@ import { stressScenarioMessages } from "./stressScenarioMessages.js";
 import StressEndpointView from "./StressEndpointView.vue";
 import StressExecutionSummaryView from './StressExecutionSummaryView.vue';
 import { stressSafetyCodeText } from '@apicc/core/stress/html';
-import { focusReportTarget, stressSection } from "../ai/evidenceNavigation.js";
+import { focusReportTarget, stressRows, stressSection } from "../ai/evidenceNavigation.js";
 import type { AiEvidence } from "@apicc/core";
 
 /**
@@ -31,27 +32,42 @@ const props = defineProps<{ report: DesktopStressReport | StressReportV2 | null;
   reportRef?: import('../../../shared/ai/contract.js').AiReportRef; baselineRef?: import('../../../shared/ai/contract.js').AiReportRef;
   running?: boolean }>();
 const reportRoot = ref<HTMLElement>();
-function evidenceTarget(evidence: AiEvidence) {
+function evidenceTarget(evidence: AiEvidence,index?:number) {
+  if(index!==undefined) {
+    const entry=stressRows(evidence).find(item=>item.index===index);
+    if(!entry || !v2.value)return;
+    const row=entry.value;
+    if(entry.kind==="scenario"){
+      if(v2.value.scenarios?.[index]?.name!==row.name)return;
+    }else{
+      const actual=entry.kind==="phase"?v2.value.phases[index]:v2.value.timeline.buckets[index];
+      if(!actual || actual.startOffsetMs!==row.startOffsetMs || actual.endOffsetMs!==row.endOffsetMs)return;
+      if(entry.kind==="phase" && (v2.value.phases[index]?.stageId!==row.stageId || v2.value.phases[index]?.phase!==row.phase))return;
+    }
+    return reportRoot.value?.querySelector<HTMLElement|SVGElement>('[data-ai-'+entry.kind+'="'+index+'"]');
+  }
   const section = stressSection(evidence);
   const selector = section === "stress-scenario-results" ? '[data-testid="stress-scene-results"],[data-testid="stress-scenario-results"]'
     : '[data-testid="' + section + '"]';
   return section ? reportRoot.value?.querySelector<HTMLElement>(selector) : undefined;
 }
-function revealEvidence(evidence: AiEvidence) {
-  const target = evidenceTarget(evidence);
+function revealEvidence(evidence: AiEvidence,index?:number) {
+  const target = evidenceTarget(evidence,index);
   if (!target) return false;
+  if (target instanceof HTMLButtonElement && target.hasAttribute("data-ai-scenario")) target.click();
   focusReportTarget(target);
   return true;
 }
 defineExpose({ evidenceTarget, revealEvidence });
+const guardReport = useReportGuard([() => props.report, () => JSON.stringify([props.source, props.reportRef, props.baselineRef])]);
 function analyzeReport() {
   const displayed = props.report, source = props.source, report = props.reportRef, baseline = props.baselineRef;
   if (!displayed || !source || !report || !props.ai) return;
   const key = JSON.stringify([source, report, baseline]);
   void props.ai.prepareReportAnalysis({ source, report, baseline, displayed,
-    canLocateEvidence: evidence => !!evidenceTarget(evidence),
-    locateEvidence: evidence => { if (revealEvidence(evidence) && props.ai) props.ai.drawerOpen = false; },
-    isCurrent: () => props.report === displayed && JSON.stringify([props.source, props.reportRef, props.baselineRef]) === key });
+    canLocateEvidence: (evidence,_,index) => !!evidenceTarget(evidence,index),
+    locateEvidence: (evidence,_,index) => { if (revealEvidence(evidence,index) && props.ai) props.ai.drawerOpen = false; },
+    isCurrent: guardReport(() => props.report === displayed && JSON.stringify([props.source, props.reportRef, props.baselineRef]) === key) });
 }
 const { t, te, locale } = useI18n();
 const scenarioTarget = (target: StressTarget) => target.kind === "workflow" ? target.workflowId : target.caseId;
@@ -401,7 +417,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
             <th>{{ scenarioText('share') }}</th>
             <th v-for="key in ['started','passed','failed','aborted']" :key="key">{{ t('stressPresentation.' + key) }}</th>
             <th>{{ scenarioText('p95') }}</th>
-          </tr></thead><tbody><tr v-for="(row,i) in v2.scenarios" :key="row.name">
+          </tr></thead><tbody><tr v-for="(row,i) in v2.scenarios" :key="row.name" :data-ai-scenario="i">
             <td class="business-id">{{ row.name }}</td>
             <td class="business-id">{{ t(v2.plan.scenarios[i]!.target.kind === 'workflow' ? 'stress.workbench.workflow' : 'stress.case') }} · {{ row.targetLabel || scenarioTarget(v2.plan.scenarios[i]!.target) }}</td>
             <td>{{ v2.plan.scenarios[i]!.weight }}</td>
@@ -563,6 +579,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 </template>
 
 <style scoped>
+[data-ai-scenario]:focus { outline: 2px solid var(--accent, #4276cf); outline-offset:-2px; }
 .stress-report {
   display: flex;
   flex-direction: column;

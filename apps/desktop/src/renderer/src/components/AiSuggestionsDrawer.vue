@@ -104,7 +104,7 @@ function downloadAnalysis() {
     <AiOutboundPreview v-else-if="ai.outboundPreview" :preview="ai.outboundPreview.preview" :connection="ai.outboundConnection"
       @exclude="ai.excludeFields($event)" @confirm="ai.confirmAssistance()" />
     <AiAssertionSuggestions v-else-if="ai.businessResult?.purpose === 'assertion-suggestion'" :ai="ai" />
-    <AiReportAnalysis v-else-if="ai.businessResult?.purpose === 'report-analysis'" :result="ai.businessResult" :location="ai.reportLocation" :can-locate="ai.canLocateEvidence" @locate="id=>{emit('evidence',id);ai.locateEvidence(id)}" @export="downloadAnalysis" />
+    <AiReportAnalysis v-else-if="ai.businessResult?.purpose === 'report-analysis'" :result="ai.businessResult" :location="ai.reportLocation" :can-locate="ai.canLocateEvidence" @locate="(id,index)=>{emit('evidence',id);ai.locateEvidence(id,index)}" @export="downloadAnalysis" />
     <div v-else-if="!missingCaseModel && !errorMessage && (!ai.suggestions || ai.suggestions.length === 0)" class="ai-empty" data-testid="ai-suggestions-empty">
       <InboxOutlined class="ai-empty-icon" />
       <p>{{ t("ai.empty") }}</p>

@@ -280,6 +280,48 @@ async function mountSafeDialog(options: {
 }
 
 describe("F7e T10 batch2 connection writes", () => {
+  it("A10 refreshes the connection and secure storage on every opening without showing stale controls", async () => {
+    const { api, ai, read, networkActions } = await mountSafeDialog();
+    expect(expectBody("ai-maintenance").text()).toContain("凭据可用");
+    await expectBody("ai-config-close").trigger("click");
+    const next = read();
+    next.backend = "unavailable";
+    next.connections[0]!.name = "已在另一窗口更新";
+    next.connections[0]!.credentialState = "unavailable";
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const load = vi.spyOn(api, "aiSettingsRead").mockImplementationOnce(async () => { await gate; return next; });
+    ai.configDialogOpen = true;
+    await flushPromises();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(bodyHas("credential-save")).toBe(false);
+    expect(expectBody("ai-config-body").text()).not.toContain("凭据可用");
+    release();
+    await flushPromises();
+    expect((expectBody("connection-name").element as HTMLInputElement).value).toBe("已在另一窗口更新");
+    expect(expectBody("ai-maintenance").text()).toContain("凭据不可用");
+    expect(expectBody("ai-config-body").text()).toContain("安全存储不可用");
+    expect(expectBody("credential-mode").get('option[value="persistent"]').attributes("disabled")).toBeDefined();
+    await expectBody("connection-name").setValue("未保存的改名");
+    await flushPromises();
+    expect((expectBody("connection-name").element as HTMLInputElement).value).toBe("未保存的改名");
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(networkActions).toEqual([]);
+  });
+
+  it("A10 hides cached credentials after a failed opening and restores the form on a successful retry", async () => {
+    const { ai, api } = await mountSafeDialog({ open: false });
+    vi.spyOn(api, "aiSettingsRead").mockRejectedValueOnce(new Error("secure-backend-unavailable"));
+    ai.configDialogOpen = true;
+    await flushPromises();
+    expect(expectBody("ai-save-error").text()).toContain("安全存储不可用");
+    expect(bodyHas("connection-key")).toBe(false);
+    await expectBody("ai-settings-reload").trigger("click");
+    await flushPromises();
+    expect(expectBody("ai-maintenance").text()).toContain("凭据可用");
+    expect(bodyHas("ai-save-error")).toBe(false);
+  });
+
   // Catches a disconnected save button, client-side-only settings, or accidental credential overwrite on rename.
   it("saves a connection rename offline, retaining the bound credential and authoritative revision", async () => {
     const { read, networkActions } = await mountSafeDialog();
@@ -505,8 +547,9 @@ describe("F7e T10 batch6 catalog and connection controls", () => {
     const before = read();
     expect(expectBody("ai-config-body").text()).toContain("供应商模板");
     expect(expectBody("ai-config-body").text()).toContain("示例供应商模板");
-    await expectBody("catalog-reload").trigger("click"); await flushPromises();
     expect(catalogActions.filter(action => action.operation === "reload")).toHaveLength(2);
+    await expectBody("catalog-reload").trigger("click"); await flushPromises();
+    expect(catalogActions.filter(action => action.operation === "reload")).toHaveLength(3);
     expect(read()).toEqual(before);
     expect(networkActions).toEqual([]);
   });
