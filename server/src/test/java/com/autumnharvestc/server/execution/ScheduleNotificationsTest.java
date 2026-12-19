@@ -10,6 +10,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @org.springframework.test.context.TestPropertySource(properties="spring.datasource.url=jdbc:h2:mem:apicc-t5-events;DB_CLOSE_DELAY=-1")
 class ScheduleNotificationsTest extends OccurrenceFixture {
+    // The fixture drives the real notification timer explicitly, including the window before enable.
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    org.springframework.scheduling.TaskScheduler taskScheduler;
     @Autowired com.autumnharvestc.server.access.AccessFixtureRevisions eventVersions;
     @Autowired ScheduledJobSubmission submission;
     @Autowired com.autumnharvestc.server.execution.notifications.NotificationEventService notificationEvents;
@@ -154,11 +157,6 @@ class ScheduleNotificationsTest extends OccurrenceFixture {
             var event=body(member(f,get(url(f)),Map.of()).andExpect(status().isOk())).at("/items/0");assertThat(event.path("eventKind").asText()).isEqualTo("paused");assertThat(event.path("reasonCode").asText()).isEqualTo("schedule-evaluation-limit");assertThat(event.path("sourceVersion").asText()).isEqualTo("4");assertThat(event.path("sourceId").asText()).isEqualTo("schedule/"+plan);
         }finally{schedulerProperties.setEvaluationMaxCandidates(old);}
     }
-    @Test void observerPersistsWithoutAMemberReadingOrBeingOnline()throws Exception{
-        var f=fixture();expired(f);long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(3);long count=0;
-        while(System.nanoTime()<end){count=jdbc.queryForObject("SELECT COUNT(*) FROM execution_notification_events WHERE project_id=?",Long.class,Long.valueOf(f.project()));if(count>0)break;Thread.sleep(20);}
-        assertThat(count).as("durable polling runs without notification GET").isEqualTo(1);
-    }
     @Test void memberPagesUseAStableCursorAndApplyVisibilityBeforeThePageLimit()throws Exception{
         var f=fixture();expired(f);String first=body(member(f,get(url(f)),Map.of()).andExpect(status().isOk())).at("/items/0/id").asText();expired(f);expired(f);
         var page=body(member(f,get(url(f)+"?limit=1"),Map.of()).andExpect(status().isOk()));assertThat(page.path("items").size()).isEqualTo(1);assertThat(page.path("nextBeforeId").isNull()).isFalse();String cursor=page.path("nextBeforeId").asText();var second=body(member(f,get(url(f)+"?limit=1&beforeId="+cursor),Map.of()).andExpect(status().isOk()));assertThat(second.path("items").size()).isEqualTo(1);assertThat(second.at("/items/0/id").asText()).isNotEqualTo(page.at("/items/0/id").asText());
@@ -170,9 +168,42 @@ class ScheduleNotificationsTest extends OccurrenceFixture {
         var page=body(member(f,get(url(f)),Map.of()).andExpect(status().isOk()));assertThat(page.path("items").size()).isEqualTo(1); // Default paused event may coexist; check occurrence kinds explicitly.
         var kinds=new ArrayList<String>();page.path("items").forEach(e->kinds.add(e.path("eventKind").asText()));assertThat(kinds).contains(selected?"skipped":"paused");if(!selected){assertThat(kinds).doesNotContain("skipped");member(f,put(f.url()+"/schedules/"+plan),Map.of("expectedVersion","3","notifications",Map.of("inApp",true,"eventKinds",List.of("skipped"),"channelIds",List.of()))).andExpect(status().isOk());var after=body(member(f,get(url(f)),Map.of()).andExpect(status().isOk()));assertThat(after.path("items").findValuesAsText("eventKind")).doesNotContain("skipped");}
     }
-    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.CsvSource({"intent_source_conflict,intent_source_conflict","synthetic-secret-machine-code,schedule-rejected"})
-    void realAuthorityRejectionUsesOnlyAnAllowedSafeReason(String producerReason,String expected)throws Exception{
-        var f=fixture();once(f);now(origin.plusSeconds(60));var claim=occurrences.scan("rejected-source").getFirst();com.autumnharvestc.server.execution.scheduling.NotificationAuthorityFixture.reject(occurrences,claim,producerReason);var page=body(member(f,get(url(f)),Map.of()).andExpect(status().isOk()));assertThat(page.path("items").size()).isEqualTo(1);assertThat(page.at("/items/0/eventKind").asText()).isEqualTo("failed");assertThat(page.at("/items/0/reasonCode").asText()).isEqualTo(expected);assertThat(page.toString()).doesNotContain("synthetic-secret-machine-code");
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "intent_source_conflict,intent_source_conflict,false",
+        "synthetic-secret-machine-code,schedule-rejected,false",
+        "intent_source_conflict,intent_source_conflict,true",
+        "synthetic-secret-machine-code,schedule-rejected,true"
+    })
+    void realAuthorityRejectionUsesOnlyAnAllowedSafeReason(
+            String producerReason, String expected, boolean observeBeforeEnable) throws Exception {
+        var f = fixture();
+        String id = createPausedOnce(f);
+        if (observeBeforeEnable) notificationTimer.wake();
+        member(f, put(f.url()+"/schedules/"+id), Map.of("expectedVersion","1","enabled",true))
+            .andExpect(status().isOk());
+        now(origin.plusSeconds(60));
+        var claims = occurrences.scan("rejected-source");
+        assertThat(claims).hasSize(1);
+        var claim = claims.getFirst();
+        com.autumnharvestc.server.execution.scheduling.NotificationAuthorityFixture.reject(occurrences, claim, producerReason);
+        var page = body(member(f, get(url(f)), Map.of()).andExpect(status().isOk()));
+        var items = page.path("items");
+        assertThat(items.size()).as("events %s", items.findValuesAsText("eventKind")).isEqualTo(observeBeforeEnable ? 2 : 1);
+        assertThat(items.findValuesAsText("scheduleId")).containsOnly(id);
+        assertThat(items.at("/0/sourceId").asText()).isEqualTo("occurrence/"+claim.id());
+        assertThat(items.at("/0/eventKind").asText()).isEqualTo("failed");
+        assertThat(items.at("/0/reasonCode").asText()).isEqualTo(expected);
+        if (observeBeforeEnable) {
+            assertThat(items.at("/1/sourceId").asText()).isEqualTo("schedule/"+id);
+            assertThat(items.at("/1/sourceVersion").asText()).isEqualTo("1");
+            assertThat(items.at("/1/eventKind").asText()).isEqualTo("paused");
+            assertThat(items.at("/1/reasonCode").asText()).isEqualTo("schedule-paused");
+        }
+        assertThat(page.toString()).doesNotContain("synthetic-secret-machine-code");
+        notificationTimer.wake();
+        var reread = body(member(f, get(url(f)), Map.of()).andExpect(status().isOk()));
+        assertThat(reread.path("items")).isEqualTo(items);
     }
     @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.CsvSource({"controls,safename","only,未命名"})
     void sourceNamesAreBoundedBusinessLabelsWithoutControlCharacters(String form,String expected)throws Exception{

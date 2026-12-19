@@ -37,9 +37,13 @@ abstract class OccurrenceFixture extends ScheduleFixture {
     @org.junit.jupiter.api.BeforeEach void isolateSchedules(){jdbc.update("UPDATE execution_schedules SET enabled=FALSE,next_planned_at_utc=NULL");jdbc.update("UPDATE execution_scheduler_control SET mode='embedded',generation=1,version=1 WHERE id=1");jdbc.update("UPDATE execution_schedule_occurrences SET state='skipped',lease_until_utc=NULL WHERE state IN ('pending','waiting-overlap')");}
     @org.junit.jupiter.api.AfterEach void releaseFixtureSchedules(){jdbc.update("UPDATE execution_schedules SET enabled=FALSE,next_planned_at_utc=NULL");jdbc.update("UPDATE execution_scheduler_control SET mode='embedded',generation=1,version=1 WHERE id=1");}
     void now(Instant value){when(scheduleClock.now()).thenReturn(value);}
-    String once(F f)throws Exception {
+    String createPausedOnce(F f)throws Exception {
         now(origin);var input=save(f);input.put("rule",Map.of("kind","once","atUtc","2035-01-01T00:01:00Z","timeZone","Asia/Shanghai"));
         String id=body(member(f,post(f.url()+"/schedules"),input).andExpect(status().isCreated())).path("id").asText();
+        return id;
+    }
+    String once(F f)throws Exception {
+        String id=createPausedOnce(f);
         member(f,put(f.url()+"/schedules/"+id),Map.of("expectedVersion","1","enabled",true)).andExpect(status().isOk());return id;
     }
     String cron(F f,String misfire,long queue)throws Exception {
@@ -51,6 +55,8 @@ abstract class OccurrenceFixture extends ScheduleFixture {
 
 @org.springframework.test.context.TestPropertySource(properties="spring.datasource.url=jdbc:h2:mem:apicc-f8-occurrence-authority;DB_CLOSE_DELAY=-1")
 class ScheduleOccurrencesTest extends OccurrenceFixture {
+    // Scans here are explicit. A concurrent retention tick can consume the repo spy's pending doAnswer.
+    @MockitoBean org.springframework.scheduling.TaskScheduler taskScheduler;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean ScheduleOccurrenceRepo observedOccurrenceRepo;
     @org.springframework.beans.factory.annotation.Autowired com.autumnharvestc.server.execution.notifications.NotificationOutboxService notificationOutbox;
     @Test void databaseTimeSourceCanObserveAnElapsedLeaseWithinOneRealTransaction(){
