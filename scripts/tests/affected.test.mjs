@@ -46,6 +46,26 @@ test('source-only edit reaches local and online panels and tests through Vue imp
   for (const rule of rules) for (const file of rule.tests) assert.ok(files.includes(file) && isTest(file), file);
 });
 
+test('CI160: governance HTTP, SQL, identity lifecycle and AI cross-process consumers are discoverable', () => {
+  const base = 'server/src/main/java/com/autumnharvestc/server/';
+  const serverTests = 'server/src/test/java/com/autumnharvestc/server/';
+  for (const [change, expected, consumer] of [
+    ['ai/AiGateway', 'ai/AiPolicyApi', 'apps/admin-web/tests/views/AiPolicyView.test.ts'],
+    ['ai-policy.sql', 'ai/AiPolicyApi', 'packages/execution/tests/client/ai-policy.test.ts'],
+    ['auth/EnterpriseAccounts', 'auth/EnterpriseIdentity', serverTests + 'auth/IdentityUpgradeTest.java'],
+    ['admin/AccountTransitionService', 'admin/AccountTransition', serverTests + 'access/AccessAtomicityTest.java'],
+    ['admin/GovernanceDirectory', 'access/PlatformDirectory', 'apps/admin-web/tests/views/UsersView.test.ts'],
+    ['workspace/ProjectMappingService', 'access/ConfidentialDirectory', 'apps/admin-web/tests/views/ProjectAclView.test.ts'],
+    ['execution/notifications/NotificationProbeController', 'execution/NotificationProbe', 'apps/admin-web/tests/views/NotificationChannelsView.test.ts'],
+  ]) {
+    const file = change.endsWith('.sql') ? 'server/src/main/resources/' + change : base + change + '.java';
+    const p = analyze([file]);
+    assert.ok(p.tests[serverTests + expected + 'Test.java'], change);
+    assert.ok(p.tests[consumer], consumer);
+    assert.deepEqual(p.gaps, []);
+  }
+});
+
 test('CI133: quick verification runs the desktop consumers of preflight, report comparability and stop text', () => {
   for (const [file, tests] of [
     [desktop + '/src/main/stressPreflight.ts', ['main/session', 'renderer/App']],

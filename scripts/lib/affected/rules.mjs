@@ -12,6 +12,18 @@ const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 
 const startup = /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:core\/PingController|auth\/AdminBootstrap|workspace\/DefaultWorkspaceSeeder)\.java$/;
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  rule('组织 AI 策略、计量与网关投影', /^server\/src\/main\/(?:resources\/ai-policy\.sql|java\/com\/autumnharvestc\/server\/ai\/(?:AiGateway|AiLedger|AiPolicy|AiPolicyController)\.java)$/,
+    java('ai/AiPolicyApi'), admin('views/AiPolicyView'), execution('client/ai-policy'), desktop('main/ai/runtime')),
+  rule('企业身份、撤权与会话升级', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/auth\/(?:DirectoryDeparture|EnterpriseAccounts|IdentityAuditRecorder|IdentityController|OidcProvider)\.java$/,
+    java('auth/EnterpriseIdentity'), java('auth/IdentityUpgrade'), java('auth/IdentitySession'), java('access/ManagedMembership'), admin('views/LoginView')),
+  rule('账号交接、所有者和审批约束', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/admin\/AccountTransition(?:Controller|Service)\.java$/,
+    java('admin/AccountTransition'), java('access/AccessAtomicity'), admin('views/UsersView')),
+  rule('管理目录与审计续页', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/admin\/(?:GovernanceDirectory|PlatformDirectory)\.java$/,
+    java('access/PlatformDirectory'), admin('views/UsersView')),
+  rule('项目可见性与批量任职', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:workspace\/(?:ProjectMappingService|WorkspaceController|GroupService)|access\/TeamDirectory)\.java$/,
+    java('access/ConfidentialDirectory'), java('access/AdminFollowup'), java('access/TeamDirectory'), admin('views/ProjectAclView'), admin('views/MembersView')),
+  rule('通知渠道试发和投递限制', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/execution\/notifications\/NotificationProbeController\.java$/,
+    java('execution/NotificationProbe'), admin('views/NotificationChannelsView')),
   { ...rule('压测控制消息回执与代理账本', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/execution\/jobs\/(?:RunnerControlService|StressResourceReservations)\.java$/,
     java('execution/RunnerControl'), agent('e2e-server'), agent('ledger-compaction'), agent('recovery')), quickPriority: true },
   { ...rule('服务就绪与首次登录', startup,
