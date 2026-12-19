@@ -60,6 +60,21 @@ test('CI133: quick verification runs the desktop consumers of preflight, report 
   }
 });
 
+test('CI157: Windows packaged source host lifecycle crosses the native and Electron script boundary', () => {
+  for (const source of [
+    'packages/execution/src/source-host/owned-process.cs', 'packages/execution/src/source-host/process.ts', 'packages/execution/src/source-host/tools.ts',
+    'packages/execution/scripts/build-source-host-resources.mjs', desktop + '/scripts/smoke-dir.mjs',
+    desktop + '/scripts/source-host-package-probe.mjs', desktop + '/scripts/source-host-package-probe.d.mts',
+  ]) {
+    const p = analyze([source]);
+    assert.deepEqual(p.gaps, [], source);
+    assert.ok(commands(p).some(cmd => cmd.includes(desktop + '/tests/source-host-package-probe.test.ts')), source);
+    if (source.startsWith('packages/execution')) {
+      assert.ok(commands(p).some(cmd => cmd.includes('packages/execution/tests/sourceHost/process.test.ts')), source);
+    }
+  }
+});
+
 test('CI156: Windows smoke entry points and cleanup select the lifecycle regression tests', () => {
   for (const script of ['dir.mjs', 'credentials.mjs', 'debug-loop.mjs', 'cleanup.mjs', 'cleanup.d.mts']) {
     const p = analyze([desktop + '/scripts/smoke-' + script]);

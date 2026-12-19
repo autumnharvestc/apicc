@@ -66,6 +66,8 @@ const stages = {
     build('apps/runner-agent'), build('apps/admin-web'), build('packages/cli'),
     pnpm('-C', 'apps/desktop', 'gen:icon'),
     pnpm('-C', 'apps/desktop', 'dist:dir'),
+    // The Linux package suite skips the Windows Job and handle failure paths.
+    pnpm('-C', 'apps/desktop', 'exec', 'vitest', 'run', 'tests/source-host-package-probe.test.ts', 'tests/smoke-dir.test.ts', '--maxWorkers=2'),
     pnpm('-C', 'apps/desktop', 'smoke:dir'),
   ],
   deployment: [

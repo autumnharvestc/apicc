@@ -74,9 +74,13 @@ const smokeRoot = createSmokeRoot("apicc-smoke-dir-");
 const temporaryRoot = smokeRoot.path;
 const privateRoots = ["profile", "workspace", "history", "credentials", "user-home"].map((name) => join(temporaryRoot, name));
 for (const root of privateRoots) mkdirSync(root, { recursive: true });
-const sourceHost = spawnSync(exePath, ['-e', packagedSourceHostProbe(resources, privateRoots[3])], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+// Allow for startup (30s), execution (15s), the owned process's cancellation
+// window (9s) and host startup/diagnostics before the outer watchdog intervenes.
+const sourceHost = spawnSync(exePath, ['-e', packagedSourceHostProbe(resources, privateRoots[3])], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
 if (sourceHost.status !== 0 || !sourceHost.stdout.includes('PACKAGED_SOURCE_HOST_READY')) {
-  console.error(`实际打包 source-host/helper 执行失败（exit ${sourceHost.status}）：${sourceHost.stdout}\n${sourceHost.stderr}`); process.exit(1);
+  console.error(`实际打包 source-host/helper 执行失败（${sourceHost.error?.code ?? 'exit ' + sourceHost.status}）：${sourceHost.stdout}\n${sourceHost.stderr}`);
+  console.error(`失败现场临时根保留：${temporaryRoot}`);
+  process.exit(1);
 }
 console.log(sourceHost.stdout.trim());
 ok('实际包 source-host 物理 helper 已收集真实后代，缺工具诊断有限可读');

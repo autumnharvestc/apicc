@@ -40,7 +40,9 @@ test('CI stage plans execute their required observable checks', async () => {
     'linux-test': ['pnpm install --frozen-lockfile', 'pnpm -C packages/plugin-sdk typecheck', 'node --test scripts/tests/affected.test.mjs', 'docker build --pull -f Dockerfile.agent -t apicc-f7b-t11-agent:candidate .', packageTests],
     'linux-server': ['pnpm install --frozen-lockfile', 'node apps/collaboration-runtime/scripts/generate-java-boundary.mjs --check', 'mvn -s server/.mvn/settings.xml -f server/pom.xml test'],
     brand: ['node scripts/check-brand-neutral.mjs --self-check', 'node scripts/check-brand-neutral.mjs --include-untracked'],
-    'windows-package': ['pnpm install --frozen-lockfile', 'pnpm -C apps/desktop dist:dir', 'pnpm -C apps/desktop smoke:dir'],
+    'windows-package': ['pnpm install --frozen-lockfile', 'pnpm -C apps/desktop dist:dir',
+      'pnpm -C apps/desktop exec vitest run tests/source-host-package-probe.test.ts tests/smoke-dir.test.ts --maxWorkers=2',
+      'pnpm -C apps/desktop smoke:dir'],
     deployment: ['docker build --pull -t apicc-server:local .', 'docker build --pull -f Dockerfile.collaboration -t apicc-collaboration:local .', 'docker build --pull -f Dockerfile.agent -t apicc-runner-agent:local .', 'node scripts/smoke-runner-agent.mjs', 'node scripts/smoke-collaboration.mjs'],
   };
   for (const [stage, mustRun] of Object.entries(expected)) {
