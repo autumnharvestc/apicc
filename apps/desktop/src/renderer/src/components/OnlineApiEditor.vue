@@ -34,6 +34,7 @@ const ATypographyText = ATypography.Text;
  * Credential material is supplied by the auth slot and never written into the contract.
  */
 const props = defineProps<{
+  viewModel?: (modelId: string, trigger: HTMLElement) => void;
   actualResponse?: import("./responseContract.js").ActualResponse;
   online: ReturnType<typeof createOnlineStore>;
   api?: Pick<ApiccApi, "debugPickFile"> & Partial<Pick<ApiccApi, "debugSaveProjected">>;
@@ -373,7 +374,7 @@ function switchProtocol(protocol: string) {
             <ParameterBatchEditor :location="location" :bindings="parameterList(location)" :disabled="!writable"
               @apply="batch => applyParameters(location, batch)" />
             <ParameterField v-for="(binding, index) in parameterList(location)" :key="binding.id" :binding="binding" :index="index"
-              :location="location" :models="assets.models" :components="parameterComponents(location)" :read-only="!writable"
+              :location="location" :models="assets.models" :view-model="viewModel" :components="parameterComponents(location)" :read-only="!writable"
               :draft-scope="parameterScope(location, binding.id)" :drafts="controlDrafts"
               @update:value="value => { if (writable) binding.value = value; }"
               @bind="bindParameter(location, index, $event)" @remove="removeParameter(location, index)"
@@ -406,7 +407,7 @@ function switchProtocol(protocol: string) {
           <template #tab><span data-testid="online-tab-body">{{ t(request.protocol === 'websocket' ? 'protocol.message' : request.protocol === 'soap' ? 'protocol.envelope' : 'editor.body') }}</span></template>
           <div class="panel">
             <template v-if="request.protocol === 'http'">
-              <HttpBodyEditor online :request="request" :models="assets.models" :read-only="!writable" :context-key="contextKey" :api="props.api"
+              <HttpBodyEditor online :view-model="viewModel" :request="request" :models="assets.models" :read-only="!writable" :context-key="contextKey" :api="props.api"
                 draft-scope="request.http.body" :drafts="controlDrafts" @update:control-draft="updateControlDraft"
                 @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts"/>
             </template>
@@ -424,12 +425,12 @@ function switchProtocol(protocol: string) {
           </div>
         </a-tab-pane>
       </a-tabs>
-      <ResponseEditor v-if="contractVisible && responses" :key="contextKey" :responses="responses" :assets="assets" :context-key="contextKey" :read-only="!writable"
+      <ResponseEditor :view-model="viewModel" v-if="contractVisible && responses" :key="contextKey" :responses="responses" :assets="assets" :context-key="contextKey" :read-only="!writable"
         :selected-response-id="place.contractFocus?.response" @select-response="openContract" :actual-response="actualResponse"
         draft-scope="responses" :drafts="controlDrafts" @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
       <details v-else-if="responses && !designProject" class="request-extra" data-testid="online-response-contract">
         <summary>{{ t('requestWorkbench.responseContract') }}</summary>
-        <ResponseEditor :key="contextKey" :responses="responses" :assets="assets" :context-key="contextKey" :read-only="!writable"
+        <ResponseEditor :view-model="viewModel" :key="contextKey" :responses="responses" :assets="assets" :context-key="contextKey" :read-only="!writable"
           draft-scope="responses" :drafts="controlDrafts" @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
       </details>
       <OnlineApiDesign v-if="designing && designProject && api" :asset="api" :project="designProject"

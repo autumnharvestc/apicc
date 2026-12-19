@@ -79,7 +79,7 @@ function apply() {
         </button>
       </header>
       <BodyRulesPreview v-if="preview && !readOnly" :result="preview" :replacing="!!schema" :disabled="pending(prefix)" @apply="apply" @cancel="preview = undefined" />
-      <SchemaEditor v-else :key="prefix" :model-value="schema" :models="models" :removable="true" :read-only="readOnly"
+      <SchemaEditor :view-model="viewModel" v-else :key="prefix" :model-value="schema" :models="models" :removable="true" :read-only="readOnly"
         :draft-scope="prefix" :drafts="raw" @update:model-value="update" v-on="forward" />
     </template>
   </section>

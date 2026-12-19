@@ -127,18 +127,18 @@ function error(field: Field) {
       </div>
       <template v-if="current">
         <code>{{ current.path }}</code>
-        <SchemaEditor :key="current.valueKey" :model-value="current.value" :models="models" :read-only="readOnly" :draft-scope="current.valueKey"
+        <SchemaEditor :view-model="viewModel" :key="current.valueKey" :model-value="current.value" :models="models" :read-only="readOnly" :draft-scope="current.valueKey"
           :drafts="raw" @update:model-value="updateValue(current!, $event)" v-on="forward" />
       </template>
     </template>
     <template v-else-if="schema">
       <span>{{ zh ? '保留已有复杂结构，可在下方继续编辑。' : 'Existing complex schema retained. Continue editing below.' }}</span>
-      <SchemaEditor :model-value="schema" :models="models" :read-only="readOnly" :draft-scope="scope" :drafts="raw" removable
+      <SchemaEditor :view-model="viewModel" :model-value="schema" :models="models" :read-only="readOnly" :draft-scope="scope" :drafts="raw" removable
         @update:model-value="update" v-on="forward" />
     </template>
     <details v-if="!preview && xsd===undefined && (structured || !schema)">
       <summary>{{zh?'高级结构':'Advanced schema'}}</summary>
-      <SchemaEditor :model-value="schema" :models="models" :read-only="readOnly" :draft-scope="scope" :drafts="raw"
+      <SchemaEditor :view-model="viewModel" :model-value="schema" :models="models" :read-only="readOnly" :draft-scope="scope" :drafts="raw"
         removable @update:model-value="update" v-on="forward" />
     </details>
   </section>

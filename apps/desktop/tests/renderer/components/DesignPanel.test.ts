@@ -73,6 +73,23 @@ async function clickTeleported(testId: string): Promise<void> {
 }
 
 describe("DesignPanel", () => {
+  it("在设计页选择二进制和分段文件，取消时保留原文件", async () => {
+    const debugPickFile = vi.fn().mockResolvedValueOnce({ path: "docs/a.txt", name: "a.txt", size: 3 }).mockResolvedValueOnce(null);
+    const { wrapper } = await mountDesignPanel({ api: { debugPickFile } });
+    await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
+    await wrapper.get('[data-testid="design-body-kind"]').setValue("binary");
+    for (let i = 0; i < 2; i++) {
+      await wrapper.get('[data-testid="body-binary-pick"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get('[data-testid="body-binary-path"]').element).toHaveProperty("value", "docs/a.txt");
+    }
+    await wrapper.get('[data-testid="design-body-kind"]').setValue("multipart");
+    await wrapper.get('[data-testid="design-body-add-entry"]').trigger("click");
+    await wrapper.get('[data-testid="design-body-entry-kind-0"]').setValue("file");
+    expect(wrapper.get('[data-testid="design-body-entry-pick-0"]').attributes("disabled")).toBeUndefined();
+    expect(debugPickFile).toHaveBeenCalledTimes(2);
+  });
+
   it('captures the current UI language for every native export request', async () => {
     const {wrapper,api,i18n}=await mountDesignPanel();
     const received:unknown[]=[];

@@ -71,7 +71,19 @@ function uploadFailure(message: string) {
 }
 
 export function debugFailureText(message: string, locale: string) {
-  if (locale === "zh-CN" && message === "The request address is invalid for this protocol.") return "请求地址与当前协议不匹配，请检查地址和协议。";
-  if (locale === "zh-CN" && message === "Response is unavailable") return "没有可供断言的响应";
-  return locale === "zh-CN" ? uploadFailure(message) ?? message : message;
+  if (locale !== "zh-CN") return message;
+  switch (message) {
+    case "The request address is invalid for this protocol.": return "请求地址与当前协议不匹配，请检查地址和协议。";
+    case "The request address contains an unresolved variable.": return "请求地址中有未解析的变量，请检查变量名和当前环境。";
+    case "A required path parameter has no value.": return "请填写必填的路径参数。";
+    case "The request path contains a segment that URL normalization would remove.": return "路径含有会被 URL 规范化移除的片段，请检查路径参数。";
+    case "The request base URL is invalid.": return "请求的基础地址无效。";
+    case "The request path is invalid.": return "请求路径无效。";
+    case "The request has unresolved asset dependencies.": return "请求引用的项目资产不可用，请检查引用。";
+    case "The authentication reference is unavailable.": return "请求引用的认证配置不可用。";
+    case "The credential policy is not supported for this request.": return "当前请求不支持该凭据策略。";
+    case "A credential resolved to an unresolved placeholder.": return "凭据中含未解析的占位符。";
+    case "Response is unavailable": return "没有可供断言的响应";
+    default: return uploadFailure(message) ?? message;
+  }
 }

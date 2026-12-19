@@ -26,6 +26,9 @@ const schemaReasons = new Map([
 ]);
 
 export function schemaDiagnosticText(issue: { code: string; message: string }, locale: string): string | undefined {
+  if (issue.code === "FORM_ENCODING_UNSUPPORTED") {
+    return locale.startsWith("zh") ? "仅支持为多部分表单中的文件指定单一、完整的媒体类型，其他编码设置未导入。" : issue.message;
+  }
   if (!issue.code.startsWith("SCHEMA_") || !schemaReasons.has(issue.message)) return undefined;
   return locale.startsWith("zh") ? schemaReasons.get(issue.message) : issue.message;
 }

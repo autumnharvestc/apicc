@@ -54,3 +54,40 @@ it('blocks collisions without overwriting either existing rule',async()=>{
   expect(JSON.stringify(body)).toBe(before);
   expect(w.get('[data-testid=form-issue]').text()).toContain("tag");
 });
+it("previews repair of legacy duplicate IDs and mixed part kinds without discarding values, order or rules",async()=>{
+  const body:FormBody=shallowReactive({kind:"multipart" as const,entries:[
+    {id:"same",name:"qty",kind:"text" as const,value:"001",enabled:true},
+    {id:"same",name:"qty",kind:"file" as const,file:{path:"ref/original.bin"},enabled:false,upload:{maxBytes:12}},
+    {id:"other",name:"qty_file",kind:"text" as const,value:"untouched",enabled:true}],
+    schema:{kind:"object" as const,properties:{qty:{kind:"scalar" as const,type:"integer" as const,minimum:1},qty_file:{kind:"scalar" as const,type:"string" as const}},required:["qty"],additionalProperties:true}});
+  const w=mount(FormBodyEditor,{props:{body,readOnly:false,models:[],scope:"body"},global:{plugins:[createI18nInstance().i18n]}});
+  const before=JSON.stringify(body);
+  const preview=()=>w.get('[data-testid=form-repair-preview]').trigger("click");
+  await preview();
+  expect(w.get('[data-testid=form-repair-changes]').text()).toContain("qty_file_2");
+  await w.get('[data-testid=form-repair-cancel]').trigger("click");
+  expect(JSON.stringify(body)).toBe(before);
+  await preview();await w.setProps({readOnly:true});
+  expect(w.find('[data-testid=form-repair-apply]').exists()).toBe(false);
+  expect(JSON.stringify(body)).toBe(before);
+  await w.setProps({readOnly:false});
+  await preview();await w.get('[data-testid=form-repair-apply]').trigger("click");
+  expect(body.entries.map(e=>e.name)).toEqual(["qty","qty_file_2","qty_file"]);
+  expect(new Set(body.entries.map(e=>e.id)).size).toBe(3);
+  expect(body.entries[1]).toMatchObject({file:{path:"ref/original.bin"},enabled:false,upload:{maxBytes:12}});
+  expect(body.schema).toMatchObject({properties:{qty:{minimum:1},qty_file_2:{type:"string"}},required:["qty"]});
+  expect(w.get('[data-testid=body-field-name]').element.matches(":disabled")).toBe(false);
+});
+it("offers a repair even without a schema, and never merges different upload rules on rename",async()=>{
+  const body:FormBody=shallowReactive({kind:"multipart" as const,entries:[
+    {id:"same",name:"a",kind:"file" as const,file:{path:"file/a"},enabled:true,upload:{maxBytes:2}},
+    {id:"same",name:"b",kind:"file" as const,file:{path:"file/b"},enabled:true,upload:{maxBytes:7}}]});
+  const w=mount(FormBodyEditor,{props:{body,readOnly:false,models:[],scope:"body"},global:{plugins:[createI18nInstance().i18n]}});
+  await w.get('[data-testid=form-repair-preview]').trigger("click");
+  await w.get('[data-testid=form-repair-apply]').trigger("click");
+  expect(body.schema).toBeUndefined();
+  const before=JSON.stringify(body);
+  await w.get('[data-testid=body-field-name]').setValue("b");
+  expect(w.get('[data-testid=form-issue]').text()).toContain("b");
+  expect(JSON.stringify(body)).toBe(before);
+});

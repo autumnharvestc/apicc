@@ -94,17 +94,17 @@ const variablesIssue=computed(()=>{
       <div class="body-schema" v-show="structure" :data-testid="online?'online-body-schema':'body-schema'">
         <label class="media">{{t('design.contentType')}}<input data-testid="body-media-type" :value="body.mediaType" :disabled="readOnly"
           :placeholder="body.kind==='xml'?'application/xml':body.kind==='text'?'text/plain':'application/json'" @change="setMediaType"></label>
-        <XmlRules v-if="body.kind==='xml'" :body="body" :drafts="drafts" :read-only="readOnly" :models="models" :draft-scope="draftScope" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
+        <XmlRules :view-model="viewModel" v-if="body.kind==='xml'" :body="body" :drafts="drafts" :read-only="readOnly" :models="models" :draft-scope="draftScope" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
         <component v-else :is="body.kind==='text'?TextRules:SchemaEditor" :key="body.kind" :model-value="body.schema" :models="models" :read-only="readOnly" removable
           :example-json="body.kind==='json'?body.content:undefined" :view-model="viewModel"
           :draft-scope="draftScope+'.schema'" :drafts="drafts" @update:model-value="setSchema" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
       </div>
     </template>
-    <FormBodyEditor v-else-if="body.kind==='multipart'||body.kind==='urlencoded'" :body="body" :models="models" :read-only="readOnly"
+    <FormBodyEditor :view-model="viewModel" v-else-if="body.kind==='multipart'||body.kind==='urlencoded'" :body="body" :models="models" :read-only="readOnly"
       :online="online" :design="design" :api="api" :scope="draftScope" :drafts="drafts" :context-key="contextKey"
       @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
     <template v-else-if="body.kind==='binary'">
-      <BodyFileField :target="body" :api="api" :read-only="readOnly" :context-key="contextKey"/>
+      <BodyFileField :online="online" :target="body" :api="api" :read-only="readOnly" :context-key="contextKey"/>
       <UploadRules :target="body" :drafts="drafts" :read-only="readOnly" :models="models" :draft-scope="draftScope" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
     </template>
     <template v-else-if="body.kind==='graphql'">
@@ -112,7 +112,7 @@ const variablesIssue=computed(()=>{
       <label>{{t('design.graphqlOperationName')}}<input v-model="body.operationName" :aria-label="t('design.graphqlOperationName')" :disabled="readOnly" :data-testid="design?'design-graphql-operation-name':'body-graphql-operation'"></label>
       <label>{{t('design.graphqlVariables')}}<textarea v-model="body.variables" :aria-label="t('design.graphqlVariables')" :disabled="readOnly" :data-testid="online?'body-variables':'body-graphql-variables'" :aria-invalid="!!variablesIssue" rows="4"></textarea></label>
       <span role="alert" v-if="variablesIssue">{{variablesIssue}}</span>
-      <GraphqlRules :body="body" :drafts="drafts" :read-only="readOnly" :models="models" :draft-scope="draftScope" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
+      <GraphqlRules :view-model="viewModel" :body="body" :drafts="drafts" :read-only="readOnly" :models="models" :draft-scope="draftScope" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
     </template>
   </section>
 </template>

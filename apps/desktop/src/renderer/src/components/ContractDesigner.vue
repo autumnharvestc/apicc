@@ -20,6 +20,7 @@ const props = withDefaults(defineProps<{
   draftScope: string;
   drafts: Record<string, DesignControlDraft>;
   readOnly?: boolean;
+  api?: Pick<import("../../../shared/types.js").ApiccApi, "debugPickFile">;
   viewModel?: (modelId: string, trigger: HTMLElement) => void;
 }>(), { assets: () => ({ models: [], components: [] }), readOnly: false });
 const emit = defineEmits<{
@@ -231,7 +232,7 @@ function authComponents() {
             <h4 class="sub-title">{{ t('editor.body') }}</h4>
             <span class="chip chip-muted">{{ t(`contract.body.${request.body.kind}`) }}</span>
           </header>
-          <HttpBodyEditor design :request="request" :models="assets.models" :read-only="readOnly" :view-model="viewModel"
+          <HttpBodyEditor design :api="props.api" :request="request" :models="assets.models" :read-only="readOnly" :view-model="viewModel"
             :draft-scope="draftScope+'.request.body'" :drafts="drafts" @update:control-draft="forwardControlDraft"
             @clear:control-drafts="clearControlDrafts" @move:control-drafts="forwardMoveControlDrafts" />
         </section>

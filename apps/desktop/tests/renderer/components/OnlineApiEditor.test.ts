@@ -97,6 +97,28 @@ describe("在线接口真实契约编辑", () => {
     expect((f.wrapper.get('[data-testid="schema-enum"]').element as HTMLTextAreaElement).value).toBe('["unclosed');
   });
 
+  it("从在线请求的模型引用定位项目资产", async () => {
+    const f = await fixture();
+    const viewModel = vi.fn();
+    await f.wrapper.setProps({ viewModel });
+    const request = f.online.editorApi!.contract.request;
+    if (request.protocol !== "http") throw new Error("HTTP expected");
+    const modelId = "c0000000-0000-4000-8000-000000000011";
+    request.body = { kind: "json", content: "{}", schema: { kind: "modelRef", modelId } };
+    await f.tab("body");
+    await f.wrapper.get('[data-testid="body-structure"]').trigger("click");
+    const link = f.wrapper.get('[data-testid="schema-view-model"]');
+    await link.trigger("click");
+    expect(viewModel).toHaveBeenCalledWith(modelId, link.element);
+    const ref = { kind: "modelRef", modelId } as const;
+    request.body = { kind: "urlencoded", fields: [{id: crypto.randomUUID(), name:"qty", value:"1", enabled:true}],
+      schema: {kind:"object",properties:{qty:ref},additionalProperties:true,required:["qty"]} };
+    await flushPromises();
+    await f.wrapper.get('[data-testid="parameter-details-form-0"]').trigger("click");
+    await f.wrapper.get('[data-testid="schema-view-model"]').trigger("click");
+    expect(viewModel).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["xml","text"] as const)("按原文应用 %s 示例，可撤回且不覆盖其他正文",async kind=>{
     const f=await fixture();await f.tab("body");await f.choose("body-kind",kind);
     const body=f.online.editorApi!.contract.request;

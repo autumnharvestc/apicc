@@ -27,6 +27,7 @@ const props = defineProps<{
   design: ReturnType<typeof useDesignStore>;
   workspace: ReturnType<typeof useWorkspaceStore>;
   assets?: { models: ModelAsset[]; components: ComponentAsset[] };
+  api?: Pick<import("../../../shared/types.js").ApiccApi, "debugPickFile">;
   viewModel?: (modelId: string, trigger: HTMLElement) => void;
   suggestCases?: (trigger: HTMLElement) => void;
   suggestingCases?: boolean;
@@ -299,7 +300,7 @@ function treeOptions(root: LocalTreeNodeDTO | null, kind: "collection" | "api"):
 
       <div class="panel-content">
         <div v-show="activeView === 'contract'" class="content-view" data-testid="design-contract-view">
-          <ContractDesigner :separate-responses="separateResponses"
+          <ContractDesigner :api="props.api" :separate-responses="separateResponses"
             :key="design.sessionIdentity ?? 'no-session'"
             :editor="editor"
             :assets="assets"

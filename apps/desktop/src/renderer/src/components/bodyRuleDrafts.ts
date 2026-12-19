@@ -1,8 +1,11 @@
+import type { InjectionKey } from "vue";
+import type { ApiccApi } from "../../../shared/types.js";
 import { computed, ref } from "vue";
 import type { ModelAsset } from "@apicc/core/schema";
 import { within, type Drafts } from "./schemaTree.js";
 
-export type RuleControls = { readOnly?: boolean; models?: ModelAsset[]; draftScope?: string; drafts?: Drafts };
+export const bodyFilePickerKey: InjectionKey<Pick<ApiccApi, "debugPickFile">> = Symbol("request-file-picker");
+export type RuleControls = { viewModel?: (id:string, trigger:HTMLElement)=>void; readOnly?: boolean; models?: ModelAsset[]; draftScope?: string; drafts?: Drafts };
 export type RuleEvents = {
   "update:controlDraft": [path: string, value: string, error: string | null];
   "clear:control-drafts": [prefix: string];

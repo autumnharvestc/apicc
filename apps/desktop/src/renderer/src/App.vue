@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bodyFilePickerKey } from "./components/bodyRuleDrafts.js";
 import { privateRevision } from "./execution/privateRevision.js";
 // 组合根（装配约定）：store 工厂每调用一次即新建独立 Pinia 实例、得到互不相通的
 // 状态副本——因此全部 store 只能在此一次性创建，再经 props 向下传递；
@@ -629,6 +630,7 @@ const position = computed(() => {
   positions.set(tab.tabId, { owner, position });
   return position;
 });
+provide(bodyFilePickerKey, apicc);
 provide(workbenchPositionKey, position);
 useLayerFocus(()=>position.value);
 const view = computed<SwitchView>({ get: () => position.value.view, set: value => { position.value.view = value; } });
@@ -4040,7 +4042,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             :tab="settings.active.value" :online="onlineMode" class="panel-view" />
           <OnlineProjectAssets :asset-directory="assetDirectory" @locate-owner="visitAssetOwner" ref="onlineAssetsView" v-else-if="onlineMode && onlineProjectContextAvailable && online.execution.context" class="panel-view" :ai="ai" :online="online" :adapter="onlineProjectAdapter" :local-projects="onlinePublishProjects"
             :view="view" :api-activating="onlineRequestActivating" :materials-open="onlineMaterialsOpen" :assets-open="onlineAssetsOpen" :open-project="openRelatedOnlineProject"
-            @close-materials="onlineMaterialsOpen = false" @close-assets="onlineAssetsOpen = false" @update:view="view = $event"
+            @close-materials="onlineMaterialsOpen = false" @open-assets="onlineAssetsOpen = true" @close-assets="onlineAssetsOpen = false" @update:view="view = $event"
             @create-api="onlineDirectoryRoot && startOnlineDirectoryAction('api', onlineDirectoryRoot)"
             @select-api="path => activateOnlineRequest(path).catch(reportError)"
             :title-path="onlineSavedApiPath"
@@ -4183,7 +4185,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
                 draft-scope="contract.responses" :drafts="design.activeControlDrafts"
                 @update:control-draft="design.setControlDraft" @clear:control-drafts="design.clearControlDrafts" @move:control-drafts="design.moveControlDrafts" />
             </section>
-            <DesignPanel v-else-if="apiSubView==='design'" separate-responses class="panel-view" :editor="editor" :design="design" :workspace="workspace" :assets="assets"
+            <DesignPanel :api="apicc" v-else-if="apiSubView==='design'" separate-responses class="panel-view" :editor="editor" :design="design" :workspace="workspace" :assets="assets"
               :view-model="localProjectTools ? viewProjectModel : undefined" :suggest-cases="onAiSuggest"
               :suggesting-cases="ai.suggestLoading" :report-error="reportError" :read-only="workspace.readOnly" />
           </template>
