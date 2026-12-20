@@ -12,6 +12,11 @@ const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 
 const startup = /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:core\/PingController|auth\/AdminBootstrap|workspace\/DefaultWorkspaceSeeder)\.java$/;
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  rule('管理员引导与会话配置', /^(?:deploy\/(?:\.env\.example|docker-compose\.yml|k8s\/secret\.yaml)|server\/src\/main\/resources\/application\.yml)$/,
+    java('auth/AdminBootstrap'), java('auth/IdentitySession')),
+  rule('身份依赖与启动', /^server\/pom\.xml$/, java('auth/EnterpriseIdentity'), java('auth/AdminBootstrap')),
+  rule('工作区创建权限与清单入口', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/workspace\/Workspace(?:Controller|Service)\.java$/,
+    java('access/AdminFollowup'), admin('views/WorkspacesView')),
   rule('组织 AI 策略、计量与网关投影', /^server\/src\/main\/(?:resources\/ai-policy\.sql|java\/com\/autumnharvestc\/server\/ai\/(?:AiGateway|AiLedger|AiPolicy|AiPolicyController)\.java)$/,
     java('ai/AiPolicyApi'), admin('views/AiPolicyView'), execution('client/ai-policy'), desktop('main/ai/runtime')),
   rule('企业身份、撤权与会话升级', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/auth\/(?:DirectoryDeparture|EnterpriseAccounts|IdentityAuditRecorder|IdentityController|OidcProvider)\.java$/,

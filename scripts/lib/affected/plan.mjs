@@ -60,7 +60,11 @@ function interactionPriorities(root, hosts, reserved) {
   return scores.sort((a,b) => b.count - a.count || a.test.localeCompare(b.test, 'en')).slice(0,2);
 }
 
-export function plan({root, files, changes, extra = [], history = {}, ciFailures = [], partial = [], quick = false, allAffected = false}) {
+const infrastructure = /^(?:pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|Dockerfile.*|server\/pom\.xml|deploy\/)/;
+const deployment = new Set(['server/pom.xml', 'deploy/.env.example', 'deploy/docker-compose.yml',
+  'deploy/k8s/secret.yaml', 'server/src/main/resources/application.yml']);
+
+export function plan({root, files, changes, base, content = {}, reviewedInfrastructure, extra = [], history = {}, ciFailures = [], partial = [], quick = false, allAffected = false}) {
   const present = new Set(files);
   const tests = {};
   const quickPriority = new Set();
@@ -132,53 +136,59 @@ export function plan({root, files, changes, extra = [], history = {}, ciFailures
   const selected = Object.keys(tests).sort();
   const pending = {};
   const deferredPriorities = [];
-  if (!allAffected && exceedsLimit(selected)) {
-    if (!quick) blocked.push('超过定向上限（40 个文件或 12 个 Java 类），可用 -Quick 检查优先项');
-    else {
-      // Keep the full selection in the report. Do not turn a partial check into a reusable baseline.
-      const reserved = new Set([...extra, ...ciFailures, ...quickPriority, ...selected.filter(f => tests[f].some(r => r.startsWith('历史CI')))]);
-      for (const {test, count} of interactionPriorities(root, hosts, reserved)) {
-        tests[test].push('交互优先 · 与变更组件或宿主共用 ' + count + ' 个控件标识');
-      }
-      const rank = file => Math.min(...tests[file].map(reason => {
-        if (/^手工/.test(reason)) return 0;
-        if (reason === 'CI 失败复验') return 0.25;
-        if (quickPriority.has(file)) return 0.5;
-        if (/^历史CI/.test(reason)) return 0.6;
-        if (/^交互优先/.test(reason)) return 0.75;
-        if (/^直接/.test(reason)) return 1;
-        if (/^同名/.test(reason)) return 2;
-        if (/^规则/.test(reason)) return 3;
-        if (/^包级/.test(reason)) return 20;
-        if (/^历史/.test(reason)) return 5;
-        return 1 + reason.split(' → ').length;
-      }));
-      for (const file of deferredTests(selected.sort((a,b) => rank(a) - rank(b)))) {
-        if (reserved.has(file)) deferredPriorities.push(file);
-        pending[file] = tests[file];
-        delete tests[file];
-      }
-      gaps.push(pendingGap(Object.keys(pending).length));
+  if (quick && !allAffected && exceedsLimit(selected)) {
+    // Keep the full selection in the report. Do not turn a partial check into a reusable baseline.
+    const reserved = new Set([...extra, ...ciFailures, ...quickPriority, ...selected.filter(f => tests[f].some(r => r.startsWith('历史CI')))]);
+    for (const {test, count} of interactionPriorities(root, hosts, reserved)) {
+      tests[test].push('交互优先 · 与变更组件或宿主共用 ' + count + ' 个控件标识');
     }
+    const rank = file => Math.min(...tests[file].map(reason => {
+      if (/^手工/.test(reason)) return 0;
+      if (reason === 'CI 失败复验') return 0.25;
+      if (quickPriority.has(file)) return 0.5;
+      if (/^历史CI/.test(reason)) return 0.6;
+      if (/^交互优先/.test(reason)) return 0.75;
+      if (/^直接/.test(reason)) return 1;
+      if (/^同名/.test(reason)) return 2;
+      if (/^规则/.test(reason)) return 3;
+      if (/^包级/.test(reason)) return 20;
+      if (/^历史/.test(reason)) return 5;
+      return 1 + reason.split(' → ').length;
+    }));
+    for (const file of deferredTests(selected.sort((a,b) => rank(a) - rank(b)))) {
+      if (reserved.has(file)) deferredPriorities.push(file);
+      pending[file] = tests[file];
+      delete tests[file];
+    }
+    gaps.push(pendingGap(Object.keys(pending).length));
   }
   const java = Object.keys(tests).filter(f => f.endsWith('.java'));
   if (java.length && java.length === files.filter(f => isTest(f) && f.endsWith('.java')).length) blocked.push('禁止自动运行 Java 全套');
-  if (allAffected && selected.length) {
+  if (selected.length) {
     const workspace = files.filter(f => isTest(f) && f.endsWith('.test.ts'));
     if (workspace.length && workspace.every(f => Object.hasOwn(tests, f))) blocked.push('禁止自动运行全工作区测试');
   }
-  for (const file of changes) {
-    if (/^(?:pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|Dockerfile.*|server\/pom\.xml|deploy\/)/.test(file)) {
-      blocked.push('基础设施变更需单独评估 ' + file);
-    }
-  }
-  return { changes, modules: [...modules].sort(), tests, skipped, pending, deferredPriorities, gaps, blocked, allAffected };
+  const infra = changes.filter(f => deployment.has(f) || (infrastructure.test(f) && !skipped.includes(f))).sort();
+  const reviewDigest = allAffected && !quick && base && infra.length && infra.every(f => deployment.has(f)) &&
+    infra.every(f => present.has(f) && /^[a-f0-9]{64}$/.test(content[f]))
+    ? hash(JSON.stringify([base, infra.map(f => [f, content[f]])])) : undefined;
+  const reviewed = !!reviewDigest && reviewedInfrastructure === reviewDigest;
+  if (reviewedInfrastructure && !reviewed) blocked.push('基础设施复核摘要无效或不适用，请重新核对 -AllAffected -Explain');
+  if (!reviewed) for (const file of infra) blocked.push('基础设施变更需单独评估 ' + file);
+  return { changes, reviewDigest, reviewed, modules: [...modules].sort(), tests, skipped, pending, deferredPriorities, gaps, blocked, allAffected };
 }
 
 export function jobs(p) {
   const result = [];
   const step = (tool, ...args) => result.push({ tool, args });
   const pnpm = (pkg, cmd) => step('pnpm', '-C', pkg, cmd);
+  if (p.reviewed && p.changes.some(f => deployment.has(f) && f !== 'server/pom.xml')) {
+    step('node', 'scripts/lib/affected/deployment.mjs');
+    if (p.changes.some(f => f === 'deploy/.env.example' || f === 'deploy/docker-compose.yml')) {
+      result.push({tool:'docker', args:['compose','--env-file','deploy/.env.example','-f','deploy/docker-compose.yml','config','--quiet'],
+        env:{APICC_SERVER_ENV_FILE:'.env.example'}});
+    }
+  }
   const touched = new Set(p.modules);
   const runtimeChange = p.changes.some(f => /^(packages\/(?:plugin-sdk|core|execution)|apps\/collaboration-runtime)\/(?!tests\/)/.test(f));
   const boundary = runtimeChange || touched.has('server') || p.changes.some(f => /-boundary\.json$/.test(f));

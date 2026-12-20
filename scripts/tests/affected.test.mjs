@@ -128,11 +128,96 @@ test('CI158: terminal progress changes select real delivery, receipt and ledger 
   }
 });
 
+test('CI161: normal overflow schedules every file, Quick still lists omissions and full suites stay blocked', () => {
+  const ui = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 43);
+  const java = files.filter(f => f.endsWith('.java') && isTest(f)).slice(0, 13);
+  const paths = [...ui, ...java];
+  const p = analyze(paths);
+  assert.deepEqual([p.blocked, p.gaps, p.pending], [[], [], {}]);
+  assert.deepEqual(jobs(p), jobs(analyze(paths, {allAffected:true})));
+  assert.ok(Object.keys(analyze(paths, {quick:true}).pending).length);
+  assert.ok(plan({root, files:ui, changes:ui}).blocked.some(b => b.includes('全工作区')));
+  assert.ok(analyze(files.filter(f => f.endsWith('.java') && isTest(f))).blocked.some(b => b.includes('Java 全套')));
+});
+
+test('CI161: failing test batches retain failure, later independent batches run, prerequisites and signals stop', async () => {
+  const {runChecks} = await import('../lib/affected/batches.mjs');
+  const files = ['one', 'two', 'three'].map(name => 'scripts/tests/' + name + '.test.mjs');
+  const checks = [{tool:'pnpm', args:['-C','packages/core','build']},
+    {tool:'node', args:['--test', files[0]]},
+    {tool:'node', args:['scripts/lib/affected/vitest.mjs','apps/desktop', files[1]]},
+    {tool:'mvn', args:['-Dtest=example.First', 'test']},
+    {tool:'node', args:['--test', files[2]]}];
+  const execute = (failures, interrupted) => {
+    const called = [];
+    const failed = runChecks(checks, step => {
+      const i = called.push(step) - 1;
+      if (i === interrupted) return {status:null, signal:'SIGTERM'};
+      return {status:failures.includes(i) ? 1 : 0};
+    });
+    return [failed, called.length];
+  };
+  assert.deepEqual(execute([]), [false, 5]);
+  assert.deepEqual(execute([1,2,3]), [true, 5]);
+  assert.deepEqual(execute([0]), [true, 1]);
+  assert.deepEqual(execute([], 1), [true, 2]);
+  assert.deepEqual(execute([2], 3), [true, 4]);
+  for (const failure of [{error:Error('spawn'), status:null}, {status:2}]) {
+    let attempted = 0;
+    assert.equal(runChecks(checks.slice(1), () => { attempted++; return failure; }), true);
+    assert.equal(attempted, 1);
+  }
+});
+
+test('CI161: deployment review binds to the baseline, exact files and bytes and cannot unblock other infrastructure', () => {
+  const changes = ['server/pom.xml','deploy/.env.example','deploy/docker-compose.yml','deploy/k8s/secret.yaml',
+    'deploy/k8s/README.md','server/src/main/resources/application.yml'];
+  const content = Object.fromEntries(changes.map(f => [f, hash(f)]));
+  const opts = {allAffected:true, content, base:'a'.repeat(40)};
+  const initial = analyze(changes, opts);
+  assert.ok(initial.blocked.length);
+  assert.match(initial.reviewDigest, /^[a-f0-9]{64}$/);
+  const approved = {...opts, reviewedInfrastructure:initial.reviewDigest};
+  const p = analyze(changes, approved);
+  assert.deepEqual([p.blocked,p.gaps], [[],[]]);
+  assert.ok(commands(p).some(c => c.startsWith('docker compose ') && c.endsWith('config --quiet')));
+  assert.ok(commands(p).some(c => c.endsWith('test-compile')));
+  assert.ok(commands(p).some(c => c.includes('EnterpriseIdentityTest')));
+  for (const diff of [{base:'b'.repeat(40)}, {allAffected:false}, {quick:true}, ...['',null,hash('changed')].map(x =>
+    ({content:{...content,'server/pom.xml':x}}))]) {
+    assert.ok(analyze(changes, {...approved, ...diff}).blocked.length);
+  }
+  assert.ok(analyze(changes.slice(1), approved).blocked.length);
+  for (const path of ['deploy/other', 'pnpm-lock.yaml', 'Dockerfile']) {
+    assert.ok(analyze([...changes, path], approved).blocked.some(b => b.includes(path)));
+  }
+});
+
+test('CI161: standalone application settings require review and deployment docs cannot produce a pass', () => {
+  const app = 'server/src/main/resources/application.yml', doc = 'deploy/k8s/README.md', secret = 'deploy/k8s/secret.yaml';
+  const opts = {base:'b'.repeat(40), allAffected:true, content:{[app]:hash(app), [doc]:hash(doc), [secret]:hash(secret)}};
+  for (const path of [app, secret]) {
+    const before = analyze([path], opts);
+    assert.ok(before.blocked.length && before.reviewDigest);
+    const after = analyze([path], {...opts, reviewedInfrastructure:before.reviewDigest});
+    assert.deepEqual(after.blocked, []);
+    assert.ok(commands(after).some(c => c.includes('deployment.mjs')));
+    assert.ok(!commands(after).some(c => c.includes('docker compose')));
+  }
+  const docs = analyze([doc], opts);
+  assert.deepEqual([docs.blocked, docs.gaps, jobs(docs)], [[],[],[]]);
+});
+
+test('CI161: workspace creation policy selects the admin list, including server-only edits', () => {
+  const p = analyze(['server/src/main/java/com/autumnharvestc/server/workspace/WorkspaceController.java']);
+  assert.ok(p.tests['apps/admin-web/tests/views/WorkspacesView.test.ts']);
+  assert.ok(p.tests['server/src/test/java/com/autumnharvestc/server/access/AdminFollowupTest.java']);
+});
+
 test('AllAffected covers every selected path once, with bounded commands and no full-suite fallback', () => {
   const ui = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 43);
   const java = files.filter(f => f.endsWith('.java') && isTest(f)).slice(0, 13);
   const paths = [...ui, ...java];
-  assert.ok(analyze(paths).blocked.length);
   assert.ok(analyze(paths, {quick:true, allAffected:true}).blocked.length);
   const p = analyze(paths, {allAffected:true});
   assert.deepEqual([p.blocked, p.gaps, p.pending], [[], [], {}]);

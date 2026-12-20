@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { snapshot, delta, hash } from './lib/affected/git.mjs';
+import { runChecks, isTestBatch } from './lib/affected/batches.mjs';
 import { plan, jobs, checkJavaReports } from './lib/affected/plan.mjs';
 import { bindCandidate, evidence, feedback, historyKey, indexHistory, loadCiRetests, mergeHistory, saveCiFeedback } from './lib/affected/history.mjs';
 
@@ -11,7 +12,7 @@ const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
 const { values: options } = parseArgs({options:{
   base: {type:'string'}, explain: {type:'boolean'}, fresh: {type:'boolean'}, quick: {type:'boolean'},
-  'all-affected': {type:'boolean'},
+  'all-affected': {type:'boolean'}, 'reviewed-infrastructure': {type:'string'},
   extra: {type:'string', multiple:true}, json: {type:'boolean'},
   feedback: {type:'string'}, 'report-id': {type:'string'}, 'link-source': {type:'string', multiple:true},
 }});
@@ -84,6 +85,8 @@ function clean() {
 }
 function main() {
   const allAffected = !!options['all-affected'];
+  const reviewedInfrastructure = options['reviewed-infrastructure'];
+  if (reviewedInfrastructure && !allAffected) throw Error('-ReviewedInfrastructure 需要 -AllAffected');
   if (allAffected && options.feedback) throw Error('-AllAffected 不能与 -Feedback 同用');
   if (!options.feedback && (options['report-id'] || options['link-source'])) throw Error('反馈参数需要 -Feedback');
   const history = mergeHistory(load(historyPath), {}, {});
@@ -97,7 +100,7 @@ function main() {
   const reusable = prev?.passed && prev.history === historyKey(history, ciFailures) && /^[a-f0-9]{40}$/.test(prev.head)
     && run('git', ['merge-base', '--is-ancestor', prev.head, current.head], true).status === 0;
   const changes = delta(current, prev, reusable);
-  const p = plan({...current, changes, ciFailures, extra: options.extra, quick:options.quick, allAffected, history:indexHistory(history)});
+  const p = plan({...current, changes, ciFailures, reviewedInfrastructure, extra: options.extra, quick:options.quick, allAffected, history:indexHistory(history)});
   const checks = jobs(p);
   const id = randomUUID();
   process.env.APICC_AFFECTED_RUN = id;
@@ -118,6 +121,9 @@ function main() {
   for (const file of Object.keys(p.pending)) log('  待验证', file);
   for (const file of p.deferredPriorities) log('快速核查未覆盖优先项', file);
   for (const gap of p.gaps) log('覆盖缺口', gap);
+  if (p.reviewDigest && options.explain && !p.reviewed) log('单独复核配置后可指定 -ReviewedInfrastructure', p.reviewDigest);
+  if (p.reviewed) log('已核对基础设施摘要', p.reviewDigest);
+  if (Object.keys(p.pending).length) log('请用相同基线 -AllAffected 补齐全部增量');
   for (const message of p.blocked) log('停止', message);
   const print = () => { if (options.json) console.log(JSON.stringify(report)); };
   if (options.explain) {
@@ -129,6 +135,10 @@ function main() {
   const finish = (status, code) => {
     report.status = status;
     report.passed = status === 'passed';
+    report.failedChecks = report.results.flatMap((r, i) => r.code !== 0 || r.signal || r.error ? [i + 1] : []);
+    report.notRunChecks = checks.slice(report.results.length).map((_, i) => report.results.length + i + 1);
+    log('命令', checks.length, '尝试执行', report.results.length, '失败序号', report.failedChecks.join(',') || '无',
+      '未执行序号', report.notRunChecks.join(',') || '无');
     save(output, report);
     save(join(home, 'latest.json'), report);
     log('结果', status, '报告', output);
@@ -140,22 +150,23 @@ function main() {
   // Never fall back to an older success after an interrupted or failed recheck.
   save(baseline, {id, passed:false});
   save(output, report);
-  for (const step of checks) {
-    log('[执行]', step.tool, ...step.args);
+  const batches = checks.filter(isTestBatch).length;
+  let batch = 0;
+  const failed = runChecks(checks, step => {
+    log('[执行]', report.results.length + 1, isTestBatch(step) ? `[测试批次 ${++batch}/${batches}]` : '', step.tool, ...step.args);
     const start = Date.now();
     const result = run(step.tool, step.args, false, step.env);
     report.results.push({...step, code:result.status, ms:Date.now()-start, error:result.error?.message, signal:result.signal});
     save(output, report);
-    if (result.status !== 0) {
-      if (result.error) log(result.error.message);
-      return finish('failed', 1);
-    }
-    if (step.tool === 'mvn') for (const name of checkJavaReports(root, step.args, start)) {
+    if (result.error) log(result.error.message);
+    if (result.status === 0 && step.tool === 'mvn') for (const name of checkJavaReports(root, step.args, start)) {
       const message = '没有本轮成功且实际执行的 Surefire 报告 ' + name;
       log(message);
       report.gaps.push(message);
     }
-  }
+    return result;
+  });
+  if (failed) return finish('failed', 1);
   const after = snapshot(root, options.base, tools());
   if (hash(JSON.stringify(current)) !== hash(JSON.stringify(after))) return finish('changed-during-run', 2);
   if (p.gaps.length) return finish('incomplete', 2);
