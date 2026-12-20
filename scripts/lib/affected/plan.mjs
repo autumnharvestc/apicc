@@ -1,3 +1,4 @@
+import { privateSuites } from './acceptance.mjs';
 import { graph, owner } from './graph.mjs';
 import { hash } from './git.mjs';
 import { posix } from 'node:path';
@@ -189,7 +190,10 @@ export function jobs(p) {
         env:{APICC_SERVER_ENV_FILE:'.env.example'}});
     }
   }
+  const selected = Object.keys(p.tests).sort();
+  const needsServer = selected.some(f => privateSuites.has(f));
   const touched = new Set(p.modules);
+  if (needsServer) touched.add('server');
   const runtimeChange = p.changes.some(f => /^(packages\/(?:plugin-sdk|core|execution)|apps\/collaboration-runtime)\/(?!tests\/)/.test(f));
   const boundary = runtimeChange || touched.has('server') || p.changes.some(f => /-boundary\.json$/.test(f));
   const build = new Set();
@@ -213,13 +217,18 @@ export function jobs(p) {
     }
     if (boundary && pkg === runtime) step('node', 'apps/collaboration-runtime/scripts/generate-java-boundary.mjs', '--check');
   }
-  const selected = Object.keys(p.tests).sort();
   // The real child is forked from dist-electron, outside Vitest's TS loader.
   if (selected.includes(desktop + '/tests/main/online/execution.test.ts')) pnpm(desktop, 'build:electron');
   const mvn = ['-s', 'server/.mvn/settings.xml', '-f', 'server/pom.xml'];
-  if (touched.has('server')) step('mvn', ...mvn, 'test-compile');
+  if (needsServer) step('mvn', ...mvn, `-Dapicc.build.directory=../local/affected/acceptance/${p.id ?? 'preview'}/maven`, '-DskipTests', 'package');
+  else if (touched.has('server')) step('mvn', ...mvn, 'test-compile');
   if (selected.some(f => /(?:gitSsh|f7g-acceptance|SyncCheckFixtureTransportTest)\./.test(f) && !f.startsWith('scripts/'))) {
     step('node', 'scripts/prepare-git-fixture.mjs');
+  }
+  // Keep each worktree's candidate separate from CI and manual acceptance images.
+  const image = 'apicc-runner-agent:affected-' + hash(import.meta.dirname).slice(0, 12);
+  if (needsServer || selected.includes(agent + '/tests/e2e-server.test.ts')) {
+    step('docker', 'build', '-f', 'Dockerfile.agent', '-t', image, '.');
   }
   function testBatch(pkg, tests) {
     if (pkg === 'scripts') step('node', '--test', ...tests);
@@ -229,13 +238,11 @@ export function jobs(p) {
     } else {
       const env = {};
       if (tests.includes('apps/runner-agent/tests/e2e-server.test.ts')) {
-        // Keep each worktree's candidate separate from CI and manual acceptance images.
-        const image = 'apicc-runner-agent:affected-' + hash(import.meta.dirname).slice(0, 12);
-        step('docker', 'build', '-f', 'Dockerfile.agent', '-t', image, '.');
         env.APICC_RUNNER_E2E_IMAGE = image;
         env.APICC_RUNNER_E2E_JAR = '';
         env.APICC_RUNNER_E2E_HOLD_FOR_UI = '0';
       }
+      if (privateSuites.has(tests[0])) env.APICC_AFFECTED_ACCEPTANCE_IMAGE = image;
       if (tests.includes('apps/runner-agent/tests/f7f-acceptance.test.ts')) env.APICC_F7F_JAR = '';
       const args = ['scripts/lib/affected/vitest.mjs', pkg, ...tests];
       if (Object.keys(env).length) result.push({ tool: 'node', args, env });
@@ -243,9 +250,10 @@ export function jobs(p) {
     }
   }
   for (const pkg of dependencies.keys()) {
-    const tests = selected.filter(f => owner(f) === pkg);
+    const tests = selected.filter(f => owner(f) === pkg && !privateSuites.has(f));
     const limit = pkg === 'server' ? javaLimit : fileLimit;
     for (let i = 0; i < tests.length; i += limit) testBatch(pkg, tests.slice(i, i + limit));
+    for (const file of selected) if (owner(file) === pkg && privateSuites.has(file)) testBatch(pkg, [file]);
   }
   return result;
 }

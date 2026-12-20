@@ -137,16 +137,19 @@ describe.runIf(Boolean(process.env.APICC_F7E_ROOT))('F7e same-candidate Java / L
     f.record('real-unapproved-script-refusal', { content: denied.content, targetRequests: scriptBefore, submissions: submitBefore });
     await c.close();
 
+    // Isolate membership refusal from the preceding unapproved script.
+    await f.publish(semanticProject(f.origin, false));
     await f.api('POST', 'auth/register', { username: 'f7e-reader', password: 'f7e-synthetic-password8', displayName: 'F7e synthetic reader' }, '');
     const readerLogin = await f.api('POST', 'auth/login', { username: 'f7e-reader', password: 'f7e-synthetic-password8' }, '');
-    await f.api('PUT', `workspaces/${f.ws}/members/${readerLogin.user.id}`, { role: 'VIEWER' });
+    const current = await f.api('GET', `workspaces/${f.ws}/access-members/${readerLogin.user.id}`);
+    await f.api('PUT', `workspaces/${f.ws}/members/${readerLogin.user.id}`, { role: 'VIEWER', expectedRevision: current.revision });
     const reader = await profile('reader-member', 'f7e-reader', 'f7e-synthetic-password8');
     c = await connect(reader.name, reader.home, reader.token);
     const forbidden = await c.call('prepare-run', input()); expect(forbidden.isError).toBe(true);
+    expect(forbidden.content).toContainEqual(expect.objectContaining({ type: 'text', text: expect.stringContaining('forbidden') }));
     expect(f.targetRequests).toHaveLength(scriptBefore); expect(f.server.faults.memberSubmissions).toHaveLength(submitBefore);
     f.record('real-member-permission-refusal', { content: forbidden.content, targetRequests: scriptBefore, submissions: submitBefore });
     await c.close();
-    await f.publish(semanticProject(f.origin, false));
     f.record('f7e-integration-complete', { at: new Date().toISOString(), realMemberSubmissions: f.server.faults.memberSubmissions, businessRequests: f.targetRequests, identity: f.identity });
   }, 240000);
 });

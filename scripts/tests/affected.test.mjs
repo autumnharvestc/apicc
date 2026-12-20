@@ -193,6 +193,47 @@ test('CI161: deployment review binds to the baseline, exact files and bytes and 
   }
 });
 
+test('CI161: conditional schedule and CLI files get dedicated real server and image batches', async t => {
+  const schedule = 'apps/runner-agent/tests/f7d-acceptance.test.ts', member = 'packages/cli/tests/f7e-acceptance.test.ts';
+  const fixtures = [schedule, member], run = '22222222-1111-4000-8000-999999999999';
+  for (const selected of [[schedule], [member], [...fixtures, 'apps/runner-agent/tests/e2e-server.test.ts', 'packages/cli/tests/e2e.test.ts']]) {
+    const checks = jobs({...analyze(selected), id:run});
+    const images = checks.filter(c => c.tool === 'docker' && c.args[0] === 'build');
+    const jars = checks.filter(c => c.tool === 'mvn' && c.args.includes('-DskipTests') && c.args.includes('package'));
+    assert.equal(images.length, 1);
+    assert.equal(jars.length, 1);
+    assert.ok(jars[0].args.includes(`-Dapicc.build.directory=../local/affected/acceptance/${run}/maven`));
+    for (const file of fixtures.filter(f => selected.includes(f))) {
+      const batches = checks.filter(c => c.args.includes(file));
+      assert.equal(batches.length, 1);
+      assert.deepEqual(batches[0].args.slice(2), [file]);
+      assert.ok(checks.indexOf(images[0]) < checks.indexOf(batches[0]) && checks.indexOf(jars[0]) < checks.indexOf(batches[0]));
+      assert.equal(batches[0].env.APICC_AFFECTED_ACCEPTANCE_IMAGE, images[0].args.at(-2));
+    }
+  }
+  const service = analyze(['apps/runner-agent/tests/ui-service.mjs']);
+  assert.deepEqual(service.gaps, []);
+  assert.ok(service.tests[schedule] && service.tests[member]);
+  const {acceptanceEnv} = await import('../lib/affected/acceptance.mjs');
+  const dir = sandbox(t);
+  const target = join(dir, 'local/affected/acceptance', run, 'maven');
+  mkdirSync(target, {recursive:true});
+  mkdirSync(join(dir, 'server/target'), {recursive:true});
+  writeFileSync(join(dir, 'server/target/apicc-server-stale.jar'), 'wrong');
+  assert.throws(() => acceptanceEnv(dir, schedule, 'image', run));
+  writeFileSync(join(target, 'apicc-server-test.jar'), 'candidate');
+  const first = acceptanceEnv(dir, schedule, 'image', run), second = acceptanceEnv(dir, member, 'image', run);
+  assert.ok(first.APICC_F7D_ROOT && second.APICC_F7E_ROOT);
+  assert.notEqual(first.APICC_F7D_ROOT, second.APICC_F7E_ROOT);
+  assert.equal(first.APICC_F7D_HOLD_FOR_UI, '0');
+  assert.equal(first.APICC_F7D_FINAL_FIX, '1');
+  assert.equal(second.APICC_F7E_HOLD_FOR_UI, '0');
+  assert.equal(second.APICC_F7D_RESUME_ROOT, '');
+  assert.equal(readFileSync(second.APICC_F7E_JAR, 'utf8'), 'candidate');
+  writeFileSync(join(target, 'apicc-server-stale.jar'), 'wrong');
+  assert.throws(() => acceptanceEnv(dir, member, 'image', run));
+});
+
 test('CI161: standalone application settings require review and deployment docs cannot produce a pass', () => {
   const app = 'server/src/main/resources/application.yml', doc = 'deploy/k8s/README.md', secret = 'deploy/k8s/secret.yaml';
   const opts = {base:'b'.repeat(40), allAffected:true, content:{[app]:hash(app), [doc]:hash(doc), [secret]:hash(secret)}};

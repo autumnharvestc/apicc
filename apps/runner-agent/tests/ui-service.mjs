@@ -34,7 +34,9 @@ try {
   const users = [{ username: "t11-owner", password: "t11-password8", role: "SUPERADMIN / OWNER" }];
   for (const [username, role] of [["t11-admin", "ADMIN"], ["t11-editor", "EDITOR"], ["t11-viewer", "VIEWER"]]) {
     const user = await api("POST", "auth/register", { username, password: "t11-password8", displayName: `Synthetic ${role}` }, "");
-    await api("PUT", `workspaces/${ws}/members/${user.id}`, { role }); users.push({ username, password: "t11-password8", role });
+    const current = await api("GET", `workspaces/${ws}/access-members/${user.id}`);
+    await api("PUT", `workspaces/${ws}/members/${user.id}`, { role, expectedRevision: current.revision });
+    users.push({ username, password: "t11-password8", role });
   }
   const agentId = (await api("POST", "agents", { name: "F7b Linux / 独立代理" })).id;
   await api("PUT", `agents/${agentId}/workspace-grants`, { workspaceIds: [ws] });

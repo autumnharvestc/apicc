@@ -101,8 +101,8 @@ function main() {
     && run('git', ['merge-base', '--is-ancestor', prev.head, current.head], true).status === 0;
   const changes = delta(current, prev, reusable);
   const p = plan({...current, changes, ciFailures, reviewedInfrastructure, extra: options.extra, quick:options.quick, allAffected, history:indexHistory(history)});
-  const checks = jobs(p);
   const id = randomUUID();
+  const checks = jobs({...p, id});
   process.env.APICC_AFFECTED_RUN = id;
   const report = { id, head:current.head, base:current.base, branch:current.branch, environment, ...p, checks,
     clean:clean(), digest:hash(JSON.stringify(current.content)),

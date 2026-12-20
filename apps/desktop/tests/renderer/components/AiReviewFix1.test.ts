@@ -93,9 +93,15 @@ it.each(['suite', 'workflow'] as const)('T11 fix1 I2 locates actual Core-project
   mount(AiSuggestionsDrawer, { props: { ai }, global: globalUi() }); await flushPromises();
   await panel.get('[data-testid="ai-analyze-report"]').trigger('click'); await flushPromises(); await ai.confirmAssistance(); await flushPromises();
   const summary = projected.evidence.find(item => item.kind === 'logical-summary')!;
-  expect.soft([...document.body.querySelectorAll('.analysis li button')].some(item => item.textContent === summary.id)).toBe(false);
-  const button = [...document.body.querySelectorAll('.analysis li button')].find(item => item.textContent === evidence.id);
-  expect(button).toBeDefined(); if (button) await new DOMWrapper(button).trigger('click');
+  const rows = [...document.body.querySelectorAll('.analysis .ai-evidence-list > li')];
+  expect(rows).toHaveLength(projected.evidence.length);
+  const summaryIndex = projected.evidence.indexOf(summary), identityIndex = projected.evidence.indexOf(evidence);
+  const summaryRow = rows[summaryIndex]!;
+  expect(summaryRow.textContent).toContain(`逻辑用例统计 · 证据 #${summaryIndex + 1} · 不可定位`);
+  expect(summaryRow.querySelector('button')).toBeNull();
+  const button = rows[identityIndex]!.querySelector('button');
+  expect(button?.textContent).toBe(`执行标识 · 证据 #${identityIndex + 1}`);
+  await new DOMWrapper(button!).trigger('click');
   expect(panel.emitted(kind === 'suite' ? 'locate-evidence' : 'locate')?.at(-1)?.[0]).toMatchObject(identity);
 });
 

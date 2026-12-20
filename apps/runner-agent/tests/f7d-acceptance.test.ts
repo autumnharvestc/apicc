@@ -137,12 +137,19 @@ describe.runIf(Boolean(process.env.APICC_F7D_ROOT))('F7d one serial private cand
       const username='f7d-'+change;
       await f.api('POST','auth/register',{username,password:'f7d-password8',displayName:'F7d '+change+' '+ '长名称'.repeat(3)},'');
       const member=await f.api('POST','auth/login',{username,password:'f7d-password8'},'');const userId=member.user.id;
-      await f.api('PUT',`workspaces/${f.ws}/members/${userId}`,{role:'EDITOR'});
+      const memberPath=`workspaces/${f.ws}/members/${userId}`;
+      const current=await f.api('GET',`workspaces/${f.ws}/access-members/${userId}`);
+      await f.api('PUT',memberPath,{role:'EDITOR',expectedRevision:current.revision});
       let grant=await f.api('GET',f.projectPath+'/schedule-grants');await f.api('PUT',f.projectPath+'/schedule-grants',{expectedVersion:grant.version,userIds:[...grant.userIds,userId]});
       const row=await plan('原主体撤销 / '+change,{execution,auth:member.token,delay:2000});const before=f.targetRequests.length;
       if(change==='disabled')await f.db('UPDATE users SET disabled=TRUE WHERE id='+userId);
-      else if(change==='membership')await f.api('DELETE',`workspaces/${f.ws}/members/${userId}`);
-      else if(change==='project-role')await f.api('PUT',f.projectPath+'/acl',{userId,role:'VIEWER'});
+      else if(change==='membership'){
+        const latest=await f.api('GET',`workspaces/${f.ws}/access-members/${userId}`);
+        await f.api('DELETE',memberPath+'?expectedRevision='+latest.revision);
+      }else if(change==='project-role'){
+        const projectMember=await f.api('GET',f.projectPath+'/access-members/'+userId);
+        await f.api('PUT',f.projectPath+'/acl',{userId,role:'VIEWER',expectedRevision:projectMember.revision});
+      }
       else{grant=await f.api('GET',f.projectPath+'/schedule-grants');await f.api('PUT',f.projectPath+'/schedule-grants',{expectedVersion:grant.version,userIds:grant.userIds.filter((id:string)=>id!==userId)});}
       const final=await until(()=>detail(row.id),value=>!value.enabled&&Boolean(value.pausedReasonCode));
       expect(final.pausedReasonCode).toBe(change==='disabled'?'schedule-subject-unavailable':'schedule-subject-unauthorized');expect(f.targetRequests).toHaveLength(before);expect(await f.db('SELECT COUNT(*) FROM execution_jobs WHERE schedule_id='+row.id)).toBe('0');results.push({change,final,history:await history(row.id)});
@@ -190,14 +197,18 @@ describe.runIf(Boolean(process.env.APICC_F7D_ROOT))('F7d one serial private cand
   }),60000);
 
   it.runIf(process.env.APICC_F7D_FINAL_FIX==='1')('final unified repair real history, outbound reason, safe pause and sealed caps',checked('final-unified-repair',async()=>{
+    const before=f.targetRequests.length, sinkBefore=f.sinkRequests.length;
     const pass=await plan('Final repair passed / 成功通知关闭',{notifications:{inApp:false,eventKinds:[],channelIds:[]}});const passed=await archived(pass.id);
+    expect(f.targetRequests).toHaveLength(before+1);
+    expect(f.sinkRequests).toHaveLength(sinkBefore);
     expect((await history(pass.id)).items[0].execution.verdict).toBe('passed');expect((await f.api('GET',f.projectPath+'/schedules/'+pass.id+'/notification-history')).items).toHaveLength(0);
     const failing=structuredClone(f.initial);failing.collections[0]!.apis[0]!.cases[0]!.assertions=[{id:'controlled-failure',target:'status',op:'eq',expected:'201'}];await f.publish(failing);
     const channel=await f.api('POST',`workspaces/${f.ws}/notification-channels`,{expectedVersion:'0',name:'Final repair real 302 receiver',url:f.sinkOrigin+'/final-events',hmacSecret:'f7d-synthetic-hmac-key-32-bytes',enabled:true});f.setWebhookStatus(302);
     const failed=await plan('Final repair failed / 真实302通知',{notifications:{inApp:true,eventKinds:['failed'],channelIds:[channel.id]}});const failure=await archived(failed.id);
     expect((await history(failed.id)).items[0].execution.verdict).toBe('failed');
     const notification=await until(()=>f.api('GET',f.projectPath+'/schedules/'+failed.id+'/notification-history'),page=>page.items.some((event:any)=>event.deliveries.some((d:any)=>d.reasonCode==='http-terminal')));
-    expect(notification.items[0].deliveries[0]).toMatchObject({state:'failed',reasonCode:'http-terminal',status:302,attempts:1});expect(f.targetRequests).toHaveLength(2);
+    expect(notification.items[0].deliveries[0]).toMatchObject({state:'failed',reasonCode:'http-terminal',status:302,attempts:1});expect(f.targetRequests).toHaveLength(before+2);
+    expect(f.sinkRequests.slice(sinkBefore)).toEqual([expect.objectContaining({eventId:notification.items[0].eventId})]);
     const pause=await plan('Final repair revoked-channel pause',{delay:60000,notifications:{inApp:false,eventKinds:[],channelIds:[channel.id]}});
     await f.api('PUT',`workspaces/${f.ws}/notification-channels/${channel.id}`,{expectedVersion:'1',enabled:false});
     const paused=await f.api('PUT',f.projectPath+'/schedules/'+pause.id,{expectedVersion:pause.version,enabled:false});expect(paused.enabled).toBe(false);expect(paused.notifications.channelIds).toEqual([channel.id]);expect((await history(pause.id)).items).toHaveLength(0);
@@ -212,7 +223,7 @@ describe.runIf(Boolean(process.env.APICC_F7D_ROOT))('F7d one serial private cand
       expect((await history(first.id)).items[0].queueDeadlineUtc).toBe(old.queueDeadlineUtc);expect((await detail(second.id)).policies.queueTimeoutMs).toBe(30000);expect((await detail(second.id)).revision).toBe('1');
       await f.api('POST','jobs/'+old.jobId+'/cancel',{});await f.api('POST','jobs/'+fresh.jobId+'/cancel',{});caps={old,fresh,loweredPolicy:await f.api('GET',`workspaces/${f.ws}/schedule-policy`)};
     }finally{f.server.faults.offline=false;}
-    expect(f.targetRequests).toHaveLength(2);f.record('final-repair-facts',{passed:{plan:pass,...passed,history:await history(pass.id)},failed:{plan:failed,...failure,history:await history(failed.id),notification},paused,caps,targetRequests:f.targetRequests,receiverRequests:f.sinkRequests});
+    expect(f.targetRequests).toHaveLength(before+2);f.record('final-repair-facts',{passed:{plan:pass,...passed,history:await history(pass.id)},failed:{plan:failed,...failure,history:await history(failed.id),notification},paused,caps,targetRequests:f.targetRequests.slice(before),receiverRequests:f.sinkRequests.slice(sinkBefore)});
   }),60000);
 
   it.runIf(Boolean(process.env.APICC_F7D_RESUME_ROOT))('UI context resumes retained identities without replaying prior jobs',checked('UI-resume-history',async()=>{

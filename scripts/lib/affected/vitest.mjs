@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { resolve, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { acceptanceEnv, privateSuites } from './acceptance.mjs';
 import { isTest } from './plan.mjs';
 import AffectedReporter from './reporter.mjs';
 
@@ -9,6 +10,11 @@ if (!files.length || files.length > 40 || !files.every(f => isTest(f) && f.start
   throw Error('需要明确的包内测试文件');
 }
 const root = resolve(import.meta.dirname, '../../..');
+const image = process.env.APICC_AFFECTED_ACCEPTANCE_IMAGE;
+if (image && files.some(f => privateSuites.has(f))) {
+  if (files.length !== 1) throw Error('私有验收文件必须单独执行');
+  Object.assign(process.env, acceptanceEnv(root, files[0], image, process.env.APICC_AFFECTED_RUN));
+}
 const cwd = resolve(root, pkg);
 const require = createRequire(resolve(cwd, 'package.json'));
 process.chdir(cwd);

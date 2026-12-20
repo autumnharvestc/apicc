@@ -278,7 +278,7 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
     const result = await spawnCli(["run-stress", API_PATH(OK_API_ID), "--case", OK_CASE_ID, "--env", "dev", "--concurrency", "2", "--iterations", "8", "--shards", "2", "--connection-mode", "fresh", "--runs-dir", join(root, ".apicc", "runs")], root);
     expect(result.code, result.stderr).toBe(0); expect(soapConnections).toHaveLength(8); expect(new Set(soapConnections).size).toBe(8);
     expect(readLastReport(join(root, ".apicc", "runs"))).toMatchObject({ totalRequests: 8, ok: 8, connectionMode: "fresh" });
-  });
+  }, 20_000); // CLI startup plus two real workers, consistent with the other subprocess cases.
   it("allocates each prepared dataset row exactly once across two real worker processes", async () => {
     const root = await makeWorkspace("allocated"), state = await fileStorage.load(root);
     const project = state.workspace.groups[0]!.projects[0]!, api = project.collections[0]!.apis[0]!;

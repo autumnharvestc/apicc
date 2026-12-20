@@ -7,7 +7,7 @@ import { EventEmitter, getEventListeners } from "node:events";
 import type { ChildProcess, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createDefaultRegistry,
   createProjectSnapshot,
@@ -119,6 +119,8 @@ beforeAll(async () => {
   prevCwd = process.cwd();
   process.chdir(root);
 });
+// A timed-out child may still be unwinding its finally block when Vitest advances.
+afterEach(() => { process.chdir(root); });
 afterAll(() => {
   process.chdir(prevCwd);
   // 临时工作区清理（best effort：单个删除失败不阻塞其余清理，也不致测试失败）。
@@ -311,7 +313,7 @@ describe("run-stress --shards", () => {
       expect(normal).toBe(0); expect(seenPaths.length - before).toBe(2);
     } finally { process.chdir(previous); }
   });
-  it("replays the coordinator plugin in real plan and legacy children without reading child HOME", async () => {
+  it.each(["legacy", "plan"] as const)("replays the coordinator plugin in real %s children without reading child HOME", async (kind) => {
     const isolated = mkdtempSync(join(tmpdir(), "apicc-plugin-child-")); tempRoots.push(isolated);
     const workspaceRoot = join(isolated, "workspace"), home = join(isolated, "home"), childHome = join(isolated, "child-home");
     mkdirSync(workspaceRoot); mkdirSync(join(home, ".apicc"), { recursive: true }); mkdirSync(join(childHome, ".apicc"), { recursive: true });
@@ -327,24 +329,22 @@ describe("run-stress --shards", () => {
     const planFile = join(isolated, "plan.json"); writeFileSync(planFile, JSON.stringify({ formatVersion: 1, maxVus: 2, target: { kind: "case", collectionId: COLLECTION_ID, apiId: API_ID, caseId: CASE_ID }, load: { kind: "constant-vus", vus: 2 }, termination: { maxIterations: 2 } }));
     const previous = process.cwd(); process.chdir(workspaceRoot);
     try {
-      for (const kind of ["legacy", "plan"] as const) {
-        const runsDir = join(isolated, kind), logs: string[] = [], before = seenPaths.length;
-        const args = kind === "legacy" ? ["run-stress", API_PATH, "--case", CASE_ID, "--concurrency", "2", "--iterations", "2"]
-          : ["run-stress-plan", `groups/${GROUP_ID}/projects/${PROJECT_ID}`, "--plan", planFile];
-        const code = await runCli([...args, "--shards", "2", "--runs-dir", runsDir], createDefaultRegistry(), line => logs.push(line), {
-          pluginsHomeDir: home,
-          spawnLocalStressWorker: async (identity, timeout) => spawnLocalStressWorker([fileURLToPath(new URL("../dist/bin.js", import.meta.url)), "stress-plan-worker", "--run-id", identity.runId, "--worker-id", identity.workerId], timeout,
-            { env: { ...process.env, USERPROFILE: childHome, HOME: childHome } }),
-        });
-        expect(code, logs.join("\n")).toBe(1);
-        const files = readdirSync(runsDir).filter(f => f.endsWith(".json")); expect(files).toHaveLength(1);
-        const reportText = readFileSync(join(runsDir, files[0]!), "utf8");
-        expect(reportText).toContain("缺少字段"); expect(reportText).not.toContain("OPERATOR_UNKNOWN");
-        expect(seenPaths.length - before).toBe(2);
-        expect(existsSync(marker)).toBe(false);
-      }
+      const runsDir = join(isolated, kind), logs: string[] = [], before = seenPaths.length;
+      const args = kind === "legacy" ? ["run-stress", API_PATH, "--case", CASE_ID, "--concurrency", "2", "--iterations", "2"]
+        : ["run-stress-plan", `groups/${GROUP_ID}/projects/${PROJECT_ID}`, "--plan", planFile];
+      const code = await runCli([...args, "--shards", "2", "--runs-dir", runsDir], createDefaultRegistry(), line => logs.push(line), {
+        pluginsHomeDir: home,
+        spawnLocalStressWorker: async (identity, timeout) => spawnLocalStressWorker([fileURLToPath(new URL("../dist/bin.js", import.meta.url)), "stress-plan-worker", "--run-id", identity.runId, "--worker-id", identity.workerId], timeout,
+          { env: { ...process.env, USERPROFILE: childHome, HOME: childHome } }),
+      });
+      expect(code, logs.join("\n")).toBe(1);
+      const files = readdirSync(runsDir).filter(f => f.endsWith(".json")); expect(files).toHaveLength(1);
+      const reportText = readFileSync(join(runsDir, files[0]!), "utf8");
+      expect(reportText).toContain("缺少字段"); expect(reportText).not.toContain("OPERATOR_UNKNOWN");
+      expect(seenPaths.length - before).toBe(2);
+      expect(existsSync(marker)).toBe(false);
     } finally { process.chdir(previous); }
-  });
+  }, 20_000); // Each variant starts two native worker processes.
 
   it("preserves plugin_runtime_mismatch from prepare before any VU or HTTP request", async () => {
     let captured = "", prepared = 0;

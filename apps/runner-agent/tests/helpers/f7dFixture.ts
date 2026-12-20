@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type ServerResponse } from 'node:http';
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { encodeContractProjectFiles, type ContractProject } from '@apicc/core';
 import { defaultAgentConfig, runtimeCompatibilityIdForRuntime } from '@apicc/execution/contract';
@@ -19,7 +20,7 @@ export async function f7dFixture(root: string) {
   const record=(name:string,value:unknown)=>writeFileSync(join(root,name+'.json'),JSON.stringify(value,null,2)+'\n');
   const events:unknown[]=[];const evidence=(kind:string,value:unknown)=>{events.push({at:new Date().toISOString(),kind,value});record('observations',events);};
   let database:ChildProcess|undefined,server:Awaited<ReturnType<typeof serverFixture>>|undefined;
-  let container=false,volume=false;const name='apicc-f7d-'+process.pid,volumeName=name+'-ledger';
+  let container=false,volume=false;const name='apicc-f7d-'+randomUUID(),volumeName=name+'-ledger';
   const targetRequests:Array<{path:string;credentialVersion:string;at:string}>=[];
   const sinkRequests:Array<{body:string;eventId:string;at:string}>=[];
   const holds=new Map<string,ServerResponse>();let lostAck=0,webhookStatus=200;
@@ -34,7 +35,9 @@ export async function f7dFixture(root: string) {
   const target=createServer((request,response)=>{request.resume();request.on('end',()=>{const path=request.url!;const authorization=request.headers.authorization;targetRequests.push({path,credentialVersion:authorization==='Bearer f7d-synthetic-secret-v1'?'1':authorization==='Bearer f7d-synthetic-secret-v2'?'2':'unknown',at:new Date().toISOString()});record('target-requests',targetRequests);response.setHeader('content-type','application/json');if(path.startsWith('/hold'))holds.set(path,response);else response.end('{"token":"fixed-token"}');});});
   const sink=createServer(async(request,response)=>{const chunks:Buffer[]=[];for await(const chunk of request)chunks.push(Buffer.from(chunk));sinkRequests.push({body:Buffer.concat(chunks).toString(),eventId:String(request.headers['x-apicc-event-id']),at:new Date().toISOString()});record('webhook-requests',sinkRequests);if(lostAck-->0){response.destroy();return;}response.statusCode=webhookStatus;response.end('f7d-synthetic-hmac-key-32-bytes');});
   let bridge:ReturnType<typeof createServer>|undefined;
-  const javaHome=process.env.JAVA_HOME!;const java=join(javaHome,'bin/java.exe');
+  const javaHome=process.env.JAVA_HOME!;
+  const jdk=(name:string)=>join(javaHome,'bin',name+(process.platform==='win32'?'.exe':''));
+  const java=jdk('java');
   const close=async()=>{
     const errors:string[]=[];const attempt=async(action:()=>unknown)=>{try{await action();}catch(error){errors.push(String(error));}};
     for(const response of holds.values())response.end('{"token":"fixed-token"}');holds.clear();
@@ -60,12 +63,12 @@ export async function f7dFixture(root: string) {
     const jar=process.env.APICC_F7D_JAR!;
     const dbRoot=join(root,'database');mkdirSync(dbRoot,{recursive:true});
     if(resumeRoot)copyFileSync(join(resumeRoot,'database/metadata.mv.db'),join(dbRoot,'metadata.mv.db'));
-    const listing=command(join(javaHome,'bin/jar.exe'),['tf',jar]);const entry=listing.split(/\r?\n/).find(path=>/^BOOT-INF\/lib\/h2-[^/]+\.jar$/.test(path));if(!entry)throw Error('Candidate H2 dependency missing');
-    command(join(javaHome,'bin/jar.exe'),['xf',jar,entry],{cwd:dbRoot});const h2=join(dbRoot,entry);
-    command(join(javaHome,'bin/javac.exe'),['-cp',h2,'-d',dbRoot,join(repo,'apps/runner-agent/tests/helpers/F7dDatabase.java')]);
+    const listing=command(jdk('jar'),['tf',jar]);const entry=listing.split(/\r?\n/).find(path=>/^BOOT-INF\/lib\/h2-[^/]+\.jar$/.test(path));if(!entry)throw Error('Candidate H2 dependency missing');
+    command(jdk('jar'),['xf',jar,entry],{cwd:dbRoot});const h2=join(dbRoot,entry);
+    command(jdk('javac'),['-cp',h2,'-d',dbRoot,join(repo,'apps/runner-agent/tests/helpers/F7dDatabase.java')]);
     const ready=join(dbRoot,'ready.txt');const tcpPort=await freePort();
     const readyGate=process.env.APICC_F7D_READY_FAULT==='1'?join(dbRoot,'ready-release'):undefined;
-    database=spawn(java,['-cp',h2+';'+dbRoot,'F7dDatabase',join(dbRoot,'metadata'),String(tcpPort),ready],{env:{...process.env,...(readyGate?{APICC_F7D_READY_GATE:readyGate}:{})},windowsHide:true,stdio:['ignore','pipe','pipe']});
+    database=spawn(java,['-cp',h2+delimiter+dbRoot,'F7dDatabase',join(dbRoot,'metadata'),String(tcpPort),ready],{env:{...process.env,...(readyGate?{APICC_F7D_READY_GATE:readyGate}:{})},windowsHide:true,stdio:['ignore','pipe','pipe']});
     for(const stream of [database.stdout,database.stderr])stream?.on('data',bytes=>appendFileSync(join(root,'database.log'),bytes));
     const validReady=(text:string)=>{
       const lines=text.trim().split(/\r?\n/);if(lines.length!==2||!lines[0].startsWith(`jdbc:h2:tcp://127.0.0.1:${tcpPort}/`))return false;

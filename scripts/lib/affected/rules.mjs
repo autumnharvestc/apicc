@@ -12,6 +12,10 @@ const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 
 const startup = /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:core\/PingController|auth\/AdminBootstrap|workspace\/DefaultWorkspaceSeeder)\.java$/;
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  rule('成员与项目权限版本的真实调用方', /^(?:apps\/runner-agent\/tests\/ui-service\.mjs|server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:access\/(?:AccessRequests|AccessMutationService|AccessController)|workspace\/(?:Member|ProjectAcl)(?:Controller|Service))\.java)$/,
+    agent('f7d-acceptance'), 'packages/cli/tests/f7e-acceptance.test.ts', agent('fixture-cleanup')),
+  rule('AI 报告证据列表与定位', /^apps\/desktop\/src\/renderer\/src\/(?:ai\/(?:presentation|evidenceNavigation)\.ts|components\/(?:ai\/)?AiReportAnalysis\.vue)$/,
+    panel('AiReviewFix1'), panel('AiFindings')),
   rule('管理员引导与会话配置', /^(?:deploy\/(?:\.env\.example|docker-compose\.yml|k8s\/secret\.yaml)|server\/src\/main\/resources\/application\.yml)$/,
     java('auth/AdminBootstrap'), java('auth/IdentitySession')),
   rule('身份依赖与启动', /^server\/pom\.xml$/, java('auth/EnterpriseIdentity'), java('auth/AdminBootstrap')),
