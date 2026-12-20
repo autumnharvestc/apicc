@@ -36,7 +36,7 @@ const noContent = (): Response => new Response(null, { status: 204 });
 const BASE = "http://127.0.0.1:8080/api/v1";
 const USER = { id: "u-1", username: "alice", displayName: "Alice" };
 const LIST = [
-  { id: "ws-1", name: "团队空间", myRole: "OWNER", createdAt: "2026-09-03T00:00:00Z" },
+  { id: "ws-1", name: "团队空间", myRole: "OWNER", createdAt: "2026-09-03T00:00:00.123Z" },
   { id: "ws-2", name: "访客空间", myRole: "VIEWER", createdAt: "2026-09-04T00:00:00Z" },
 ];
 
@@ -74,11 +74,18 @@ function authOnly(req: CapturedRequest): Response {
 }
 
 /** 已登录装配（handler 可按用例覆写工作区端点行为）；initialize 同 main.ts 装配。 */
-async function mountWorkspaces(workspaceHandler: FetchHandler = () => json(200, LIST)) {
+async function mountWorkspaces(
+  workspaceHandler: FetchHandler = req => req.method === "GET" && req.url === `${BASE}/workspaces` ? json(200, LIST) : authOnly(req),
+  creationHandler: FetchHandler = () => json(200, true),
+) {
   localStorage.clear();
   localStorage.setItem(TOKEN_KEY, "tok-abc123");
   window.history.replaceState(null, "", "/"); // 重置 jsdom URL（跨用例残留会改变初始路由）
-  const stub = fetchStub((req) => (req.url === `${BASE}/me` ? json(200, USER) : workspaceHandler(req)));
+  const stub = fetchStub((req) => {
+    if (req.url === `${BASE}/me`) return json(200, USER);
+    if (req.method === "GET" && req.url === `${BASE}/workspace-creation`) return creationHandler(req);
+    return workspaceHandler(req);
+  });
   const client = createAdminClient({ baseUrl: BASE, fetch: stub.impl });
   const session = createSessionStore({ client, storage: localStorage });
   const workspaces = createWorkspacesStore({ client });
@@ -95,14 +102,23 @@ async function mountWorkspaces(workspaceHandler: FetchHandler = () => json(200, 
 }
 
 describe("WorkspacesView 清单", () => {
-  it("挂载拉取清单：行渲染 name/myRole/createdAt", async () => {
+  it.each(["zh-CN", "en"])("挂载拉取清单：%s 显示当地时间并保留原始时间", async (locale) => {
     const { wrapper, calls } = await mountWorkspaces((req) => (req.method === "GET" && req.url === `${BASE}/workspaces` ? json(200, LIST) : authOnly(req)));
+    await wrapper.get("[data-testid=layout-locale]").setValue(locale);
+    await flushPromises();
     expect(calls.some((c) => c.method === "GET" && c.url === `${BASE}/workspaces`)).toBe(true);
     const rows = wrapper.findAll("tbody tr[data-row-key]");
     expect(rows).toHaveLength(2);
     expect(rows[0]!.text()).toContain("团队空间");
     expect(rows[0]!.text()).toContain("OWNER");
-    expect(rows[0]!.text()).toContain("2026-09-03T00:00:00Z");
+    const raw = LIST[0]!.createdAt;
+    const time = rows[0]!.get(`[title="${raw}"]`);
+    const expected = new Date(raw).toLocaleString(locale, {
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+      second: "2-digit", fractionalSecondDigits: 3, timeZoneName: "short", hourCycle: "h23",
+    });
+    expect(time.text()).toBe(expected);
+    expect(time.text()).not.toContain(raw);
     expect(rows[1]!.text()).toContain("VIEWER");
   });
 
@@ -114,6 +130,36 @@ describe("WorkspacesView 清单", () => {
 });
 
 describe("WorkspacesView 创建（a-modal）", () => {
+  it.each([true, false])("空列表和页头遵循相同的创建权限 %s", async (allowed) => {
+    const { wrapper, calls } = await mountWorkspaces(
+      req => req.url === `${BASE}/workspaces` && req.method === "GET" ? json(200, []) : authOnly(req),
+      () => json(200, allowed),
+    );
+    expect(wrapper.find("[data-testid=ws-create-open]").exists()).toBe(allowed);
+    const create = wrapper.get("[data-testid=workspaces-view] .empty-state").find("button");
+    expect(create.exists()).toBe(allowed);
+    if (allowed) {
+      await create.trigger("click");
+      await flushPromises();
+      expectBody("ws-create-name");
+    }
+    expect(calls.filter(c => c.method !== "GET")).toHaveLength(0);
+  });
+
+  it.each([
+    [200, false, false],
+    [200, LIST, false],
+    [403, { code: "forbidden", message: "无权限" }, false],
+    [404, { code: "not_found" }, false],
+    [404, { code: "not_found", message: "旧服务没有此端点" }, true],
+  ] as const)("创建权限响应 %i %j 与清单分开处理", async (status, payload, allowed) => {
+    const { wrapper, calls } = await mountWorkspaces(undefined, () => json(status, payload));
+    expect(calls.filter(c => c.method === "GET" && c.url === `${BASE}/workspace-creation`)).toHaveLength(1);
+    expect(wrapper.findAll("tbody tr[data-row-key]")).toHaveLength(2);
+    expect(wrapper.find("[data-testid=ws-create-open]").exists()).toBe(allowed);
+    expect(calls.filter(c => c.method !== "GET")).toHaveLength(0);
+  });
+
   it("空名称提交 → 本地校验错误、零请求；填名提交 → POST + 清单刷新 + 关闭", async () => {
     const list = [...LIST];
     const { wrapper, calls } = await mountWorkspaces((req) => {
@@ -151,8 +197,8 @@ describe("WorkspacesView 创建（a-modal）", () => {
     await expectBody("ws-create-name").setValue("长".repeat(65));
     await expectBody("ws-create-submit").trigger("click");
     await flushPromises();
-    expectBody("ws-create-error");
-    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+    expect(expectBody("ws-create-error").text()).toContain("1-64");
+    expect(calls.filter((c) => c.method !== "GET")).toHaveLength(0);
   });
 
   it("创建失败（400）→ api 错误上屏、modal 不关", async () => {
