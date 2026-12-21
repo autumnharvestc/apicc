@@ -275,3 +275,14 @@ describe("adminClient 错误归一（裁定④：同 desktop onlineClient 语义
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });
+
+it("bounds requests when the browser lacks AbortSignal.timeout",async()=>{
+  const descriptor=Object.getOwnPropertyDescriptor(AbortSignal,'timeout')!;
+  Object.defineProperty(AbortSignal,'timeout',{value:undefined,configurable:true});
+  try{
+    const client=createAdminClient({timeoutMs:5,fetch:async(_,init)=>new Promise<Response>((_,reject)=>{
+      init!.signal!.addEventListener('abort',()=>reject(new Error('timed out')));
+    })});
+    await expect(client.request({method:'GET',path:'/test'})).rejects.toMatchObject({status:0,code:'network_error',message:'timed out'});
+  }finally{Object.defineProperty(AbortSignal,'timeout',descriptor);}
+});

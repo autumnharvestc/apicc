@@ -156,6 +156,14 @@ export interface AdminClient {
 /** 默认超时 15s（与桌面端 onlineClient 同裁定）。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+// Edge 100 does not implement AbortSignal.timeout. Bound older browsers too.
+function timeoutSignal(ms:number):AbortSignal{
+  if(typeof AbortSignal.timeout==='function')return AbortSignal.timeout(ms);
+  const controller=new AbortController();
+  setTimeout(()=>controller.abort(),ms);
+  return controller.signal;
+}
+
 export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
   const baseUrl = (deps.baseUrl ?? defaultApiBaseUrl()).replace(/\/+$/, "");
   const doFetch = deps.fetch ?? ((input: string, init?: RequestInit) => globalThis.fetch(input, init));
@@ -225,7 +233,7 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
         credentials: "same-origin",
         headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-        signal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+        signal: timeoutSignal(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
       });
     } catch (e) {
       // 网络层失败（连接拒绝/DNS/超时 abort）统一归一 network_error。
