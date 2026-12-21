@@ -17,6 +17,12 @@ class SharedAuthenticationTest {
     private LoginExchanges store(){return new LoginExchanges(db,new DataSourceTransactionManager(source),new ObjectMapper(),new TokenService());}
     @Test void sharedAcrossInstancesAndRestarts() throws Exception {
         new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(source);
+        for(String transition:java.util.List.of("otp_required","password_change_required")) {
+            assertThatThrownBy(()->node().attempt("web","bob",()->{
+                throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN,transition,"next step");
+            })).isInstanceOf(ApiException.class);
+            assertThat(db.queryForObject("SELECT COUNT(*) FROM auth_attempts",Integer.class)).isZero();
+        }
         for(int i=0;i<5;i++){
             String ip="site"+i;
             assertThatThrownBy(()->node().attempt(ip,"bob",()->{throw new IllegalArgumentException();})).isInstanceOf(IllegalArgumentException.class);

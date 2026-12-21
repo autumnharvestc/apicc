@@ -149,7 +149,10 @@ class EnterpriseIdentityTest {
         mvc.perform(post(auth+"start").header("X-APICC-Web","1").param("provider","unknown"))
                 .andExpect(status().isBadRequest());
         assertThat(body(mvc.perform(get("/api/v1/auth/config")).andReturn()).path("oidcProviders").size()).isEqualTo(2);
-        finish(start(false,null),"ok");
+        var primary=finish(start(false,null),"ok").getResponse().getCookie("apicc_session");
+        long employee=session(primary,200).path("user").path("id").asLong();
+        assertThat(access.resolve(employee,1L,301L).effectiveRole()).contains(Role.EDITOR);
+        assertThat(access.resolve(employee,1L,302L).effectiveRole()).isEmpty();
         for(boolean mixed : List.of(true,false)) {
             var begin=mvc.perform(post(auth+"start").header("X-APICC-Web","1").param("provider","partner"))
                     .andExpect(status().isOk()).andReturn();
@@ -161,6 +164,16 @@ class EnterpriseIdentityTest {
                     .param("state",params.get("state")).param("code","issuer")
                     .cookie(begin.getResponse().getCookie("apicc_oidc"))).andReturn().getResponse();
             assertThat(result.getRedirectedUrl()).endsWith(mixed?"identity=denied":"identity=success");
+            if(!mixed) {
+                var partner=result.getCookie("apicc_session");
+                long contractor=session(partner,200).path("user").path("id").asLong();
+                assertThat(access.resolve(contractor,1L,301L).effectiveRole()).isEmpty();
+                assertThat(access.resolve(contractor,1L,302L).effectiveRole()).contains(Role.VIEWER);
+                sync(administrator(),1,false,List.of(),204);
+                session(primary,401);
+                session(partner,200);
+                assertThat(access.resolve(contractor,1L,302L).effectiveRole()).contains(Role.VIEWER);
+            }
         }
         assertThat(db.queryForList("SELECT DISTINCT user_id FROM external_identity WHERE subject=?",Long.class,subject)).hasSize(2);
     }

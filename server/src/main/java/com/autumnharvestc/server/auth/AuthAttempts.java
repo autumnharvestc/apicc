@@ -27,9 +27,18 @@ public class AuthAttempts {
 
     public <T> T attempt(String remote, String name, Supplier<T> operation) {
         var id=reserve(remote,name);
-        T result=operation.get();
-        db.update("DELETE FROM auth_attempts WHERE reservation=?",id);
-        return result;
+        boolean release=false;
+        try {
+            T result=operation.get();
+            release=true;
+            return result;
+        } catch(ApiException next) {
+            // A valid first factor followed by a mandatory step is not a bad credential.
+            release="otp_required".equals(next.getCode()) || "password_change_required".equals(next.getCode());
+            throw next;
+        } finally {
+            if(release)db.update("DELETE FROM auth_attempts WHERE reservation=?",id);
+        }
     }
 
     void consume(String ip,String account) { reserve(ip,account); }
