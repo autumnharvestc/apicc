@@ -21,7 +21,7 @@ const data = (kind: string) => obj(fact(kind)?.value);
 const traces = computed(() => collected.value.filter(item=>item.kind==="trace-event"));
 const sameVisit=(row:Record<string,unknown>,target:Record<string,unknown>)=>
   !!row.nodeVisitId && row.nodeVisitId===target.nodeVisitId && row.invocationId===target.invocationId;
-const recovered=(row:Record<string,unknown>)=>traces.value.some(f=>{
+const recovered=(row:Record<string,unknown>)=>row.visitRecovered === true || traces.value.some(f=>{
   const event=obj(f.value);
   return sameVisit(event,row) && (event.type==="recovered" || event.type==="node-end" && event.state==="passed");
 });
@@ -29,8 +29,9 @@ const primary = computed(() => collected.value.find(f => ["case-outcome", "debug
   && obj(f.value).passed === false && !obj(f.value).skipped && !recovered(obj(f.value))) ?? fact("debug-failure") ??
   traces.value.find(f => obj(f.value).type==="node-failure" && !recovered(obj(f.value))) ??
   traces.value.find(f => obj(f.value).state==="failed" && !recovered(obj(f.value))) ??
-  fact("stress-verdict") ?? fact("debug-exchange") ?? fact("logical-summary") ?? collected.value[0]);
+  fact("stress-verdict") ?? fact("debug-exchange") ?? fact("logical-summary") ?? collected.value.find(f=>!recovered(obj(f.value))));
 const focus = computed(() => obj(primary.value?.value));
+const broken = computed(() => obj(focus.value.failedExtraction));
 const assertion = computed(() => items(focus.value.assertions).find(a => a.pass === false));
 const visits = computed(()=>traces.value.filter(f=>sameVisit(obj(f.value),focus.value)));
 const failureTrace = computed(()=>visits.value.find(f=>obj(f.value).type==="node-failure")
@@ -95,12 +96,17 @@ const unavailable = computed(() => props.result.evidence.filter(item => item.sta
     <p v-else>{{ t("ai.notCollected") }}</p>
     <p v-if="!stress">{{ tr("逻辑失败 / 总计", "Logical failures / total") }} {{ label(summary.failed) }} / {{ label(summary.total) }}
       · {{ tr("实际发起请求", "Requests started") }} {{ label(data("request-summary").requestStarted) }}</p>
+    <p v-if="broken.index" data-testid="ai-first-extraction">
+      {{tr("首个提取失败项", "First failed extraction")}} #{{broken.index}}<template v-if="broken.name"> · {{broken.name}}</template>
+      <template v-if="broken.code==='EXTRACTION_MISSING'"> · {{tr("未找到必填值","Required value missing")}}</template>
+      <template v-else-if="broken.code==='EXTRACTION_TYPE'"> · {{tr("值类型不符","Unexpected value type")}}</template>
+    </p>
+    <p v-else-if="event?.failureKind==='extraction' || focus.failureKind==='extraction'">{{tr("响应提取失败，先检查响应内容与提取路径，再核对下游变量引用。","Extraction failed. Check the response and extraction path, then inspect downstream variable references.")}}</p>
     <template v-if="event">
       <p>{{ tr("分支", "Branch") }} {{ label(branch) }}
         · {{ tr("尝试", "Attempt") }} {{ label(focus.attempt ?? event.attempt) }} · {{ tr("本次节点访问的重试等待记录", "Recorded retry waits for this node visit") }} {{ visits.length ? retries : t("ai.notCollected") }}</p>
-      <p v-if="event.failureKind==='extraction' || focus.failureKind==='extraction'">{{tr("响应提取失败，先检查响应内容与提取路径，再核对下游变量引用。","Extraction failed. Check the response and extraction path, then inspect downstream variable references.")}}</p>
       <p v-if="skipped">{{tr("同次工作流调用跳过的节点","Skipped nodes in this workflow invocation")}} {{skipped}}</p>
-      <p>{{ tr("请回到节点核对分支条件、响应提取及下游变量。缺少赋值记录时无法判定变量在哪一步中断。", "Inspect the node’s condition, response extraction and downstream variables. Missing assignment records prevent tracing a break in the value chain.") }}</p>
+      <p v-if="!broken.index && event.type==='node-failure' && !event.failureKind && !focus.failureKind">{{ tr("缺少赋值记录，无法确认响应提取或下游变量是否异常。", "Assignment records are missing. Extraction and downstream values cannot be verified.") }}</p>
       <button v-if="failureTrace && failureTrace.id!==primary?.id && canLocate?.(failureTrace.id)" class="ai-btn-ghost" type="button" @click="$emit('locate',failureTrace.id)">{{tr("查看失败节点","Show failed node")}}</button>
     </template>
     <template v-if="stress">

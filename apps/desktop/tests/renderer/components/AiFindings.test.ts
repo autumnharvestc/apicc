@@ -39,6 +39,33 @@ it("A14 distinguishes workflow branch, attempt and missing extraction or propaga
   expect(text).toMatch(/分支.*yes.*尝试.*3/);
   expect(text).toMatch(/提取.*下游/);
 });
+it("labels summary diagnostics and recovery metadata in the visible evidence", () => {
+  const wrapper = mountReport([
+    fact("logical-summary", { failed: 1, total: 2, entryDiagnostics: 0 }),
+    fact("case-outcome", { passed: false, visitRecovered: true }),
+  ]);
+  const text = wrapper.get(".ai-fact-list").text();
+  expect(text).toContain("非请求诊断");
+  expect(text).toContain("节点已恢复");
+  expect(text).not.toMatch(/entryDiagnostics|visitRecovered/);
+  wrapper.unmount();
+});
+
+it("ignores recovered attempts without a trace and still identifies extraction failures outside workflows", () => {
+  const wrapper = mountReport([
+    fact("logical-summary", { failed: 1, total: 2 }),
+    fact("case-outcome", { passed: false, visitRecovered: true, apiName: "已恢复", nodeVisitId: "v1", invocationId: "a" }),
+    fact("case-outcome", { passed: false, apiName: "普通用例", failureKind: "extraction",
+      failedExtraction: { index: 2, name: "orderId", code: "EXTRACTION_TYPE" } }),
+  ]);
+  const text = wrapper.get('[data-testid="ai-findings"]').text();
+  expect(text).not.toContain("已恢复");
+  expect(text).toContain("普通用例");
+  expect(wrapper.get('[data-testid="ai-first-extraction"]').text()).toMatch(/#2.*orderId.*值类型不符/);
+  expect(text).not.toContain("重试等待");
+  wrapper.unmount();
+});
+
 it("A14 correlates a failed attempt with its own branch, extraction failure and retry waits", () => {
   const identity = { nodeVisitId: "visit", invocationId: "call", nodeId: "order" };
   const wrapper = mountReport([

@@ -64,6 +64,7 @@ const identityLabels: Record<string, string> = {
   collectionId: 'ai.sourceFields.collectionId', folderIds: 'ai.sourceFields.folderIds', apiId: 'ai.sourceFields.apiId', caseId: 'ai.sourceFields.caseId', scope: 'ai.sourceFields.scope',
 };
 const labels: Record<string, string> = {
+  entryDiagnostics: 'entryDiagnostics', visitRecovered: 'visitRecovered', failedExtraction: 'failedExtraction', index: 'index', code: 'code',
   total: 'total', passed: 'passed', failed: 'failed', skipped: 'skipped', requestStarted: 'requestStarted', requestCompleted: 'requestCompleted', httpExchanges: 'httpExchanges',
   failureKind: 'failureKind', errorName: 'errorName', error: 'error', warning: 'warning', execution: 'execution', metrics: 'metrics', load: 'load',
   complete: 'complete', reasons: 'reasons', rps: 'rps', latency: 'latency', scriptLatency: 'scriptLatency', iterationLatency: 'iterationLatency',

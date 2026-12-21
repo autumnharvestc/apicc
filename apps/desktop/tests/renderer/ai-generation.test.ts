@@ -15,6 +15,55 @@ const dataset = {formatVersion:1,name:'x',id:crypto.randomUUID(),columns:['units
 const catalog=(task:GenerationTask)=>generationCatalog(source,task,[],dataset);
 const row=(field:string,value:string,kind:'valid'|'negative'|'boundary'='valid')=>({kind,cells:[{field,value}]});
 describe('approved AI edits',()=>{
+ it("uses only the authorized structural repair and accounts for both generations",async()=>{
+   const {runGeneration,generationMessages}=await import("../../src/main/ai/generation.js");
+   const info=catalog({kind:"dataset"}),messages=generationMessages(info);
+   const preview={bytes:128,outputSchema:{},messages} as Parameters<typeof runGeneration>[1];
+   const invoke=async(attempts:number,response:string|Error,badReplies=1)=>{
+     const resolved={purpose:'case-suggestion',budgets:{candidateCount:20,maxInputBytes:4096,repairAttempts:attempts},connection:{},model:{}} as Parameters<typeof runGeneration>[2];
+     const host={run:async(_options:unknown,handler:(session:unknown)=>Promise<unknown>)=>handler({
+       invoke:async(request:{kind:string})=>{
+         calls.push(request.kind);
+         if(response instanceof Error)throw response;
+         return {text:calls.length<=badReplies?response:JSON.stringify({rows:[row("query.page","2")]}),usage:{inputTokens:200,outputTokens:50}};
+       }
+     })} as unknown as Parameters<typeof runGeneration>[3];
+     return runGeneration(info,preview,resolved,host,{signal:new AbortController().signal});
+   };
+   const calls:string[]=[];
+   const bad=JSON.stringify({rows:[row("query.page","90")]});
+   await expect(invoke(1,bad)).resolves.toMatchObject({usage:{inputTokens:400,outputTokens:100},generation:{rows:[row("query.page","2")]}});
+   expect(calls).toEqual(["initial","repair"]);
+   calls.length=0;
+   await expect(invoke(2,bad,2)).resolves.toMatchObject({usage:{inputTokens:600,outputTokens:150}});
+   expect(calls).toEqual(["initial","repair","repair"]);
+   calls.length=0;
+   await expect(invoke(1,bad,2)).rejects.toThrow("business-output-invalid");
+   expect(calls).toEqual(["initial","repair"]);
+   calls.length=0;
+   await expect(invoke(0,bad)).rejects.toThrow("business-output-invalid");
+   expect(calls).toEqual(["initial"]);
+   calls.length=0;
+   await expect(invoke(1,new Error("transport"))).rejects.toThrow("transport");
+   expect(calls).toEqual(["initial"]);
+ });
+ it('maps non-ASCII names to stable columns accepted by the binding renderer',()=>{
+   const c=JSON.parse(JSON.stringify(source));
+   c.request.query=[param("数量"),param("长度")];
+   const catalog=generationCatalog(c,{kind:'dataset'},[]);
+   const fields=catalog.fields.filter(f=>f.id.startsWith("query."));
+   expect(fields).toHaveLength(2);
+   expect(new Set(fields.map(f=>f.column)).size).toBe(2);
+   const rows=[{kind:'valid' as const,cells:fields.map(f=>({field:f.id,value:"2"}))}];
+   const generated={...dataset,...materialize(catalog,rows)};
+   c.request.query.reverse();
+   const binding=generationCatalog(c,{kind:'bind',datasetId:dataset.id},[],generated);
+   for(const f of fields){
+     expect(f.column).toMatch(/^[a-zA-Z_][a-zA-Z0-9_-]*$/);
+     expect(binding.columns).toContain(f.column);
+     expect(binding.fields.find(other=>other.id===f.id)?.column).toBe(f.column);
+   }
+ });
  it('sends structure only and honors exclusions, never uses protected names or arbitrary patches',()=>{
    const info=generationCatalog(source,{kind:'request'},['query','headers']);
    expect(info.fields.map(f=>f.id)).toEqual(['path.id','json.order.qty']);
@@ -89,8 +138,33 @@ it('shows existing values locally, preserves numeric binding when applying anoth
   expect(previousGenerationValue(source,item,'json.order.qty')).toBe('4');
   const bound=applyGeneration(source,item,info,[row('json.order.qty','units')],dataset);
   expect(previousGenerationValue(source,bound,'json.order.qty')).toBeUndefined();
-  const changed=applyGeneration(source,bound,catalog({kind:'request'}),[row('json.order.qty','3')]);
-  expect(changed.dataDriver).toBeUndefined();
+  expect(()=>applyGeneration(source,bound,catalog({kind:'request'}),[row('json.order.qty','3')])).toThrow("ai-generation-bound-field");
+  const changed=applyGeneration(source,bound,catalog({kind:'request'}),[row('query.page','3')]);
+  expect(changed.dataDriver).toEqual(bound.dataDriver);
   if(changed.requestOverride?.protocol!=="http")throw new Error("expected HTTP");
-  expect(JSON.parse((changed.requestOverride.body as {content:string}).content).order.qty).toEqual(3);
+  expect((changed.requestOverride.body as {content:string}).content).toContain('{{units}}');
+  expect(changed.requestOverride.query[0]).toMatchObject({value:'3'});
+});
+
+it('identifies the first bad binding cell without exposing the rejected value or changing the case',()=>{
+  const mapping=catalog({kind:'bind',datasetId:dataset.id}),rows=[row('query.page','units')];
+  const before=JSON.stringify(item);
+  const rejects=(contract:ApiContract,info:typeof mapping,input:typeof rows,data:DatasetAsset,reason:string,line?:number)=>{
+    let error:unknown;
+    try { applyGeneration(contract,item,info,input,data); } catch (e) { error=e; }
+    expect(error).toMatchObject({message:'ai-generation-incompatible-column',reason,column:'units',row:line});
+    expect(JSON.stringify(error)).not.toMatch(/classified|private|secret|unsafe-content|99999/);
+    expect(JSON.stringify(item)).toBe(before);
+  };
+  rejects(source,mapping,rows,{...dataset,columns:['other'],rows:[{other:1}]},'column');
+  for(const [value,reason] of [['private','type'],[1.1,'type'],[null,'type'],[99999,'constraint']] as const){
+    rejects(source,mapping,rows,{...dataset,rows:[{units:1},{units:value}]},reason,2);
+  }
+  rejects(source,mapping,rows,{...dataset,rows:[{units:1},{}]},'missing',2);
+  const c=JSON.parse(JSON.stringify(source));
+  c.request.body.schema.properties.order.properties.qty={kind:'scalar',type:'string'};
+  const info=generationCatalog(c,{kind:'bind',datasetId:dataset.id},[],dataset);
+  for(const value of ['{{private}}','unsafe-content"','unsafe-content\\','unsafe-content\n']){
+    rejects(c,info,[row('json.order.qty','units')],{...dataset,rows:[{units:'ok'},{units:value}]},'unsafe',2);
+  }
 });

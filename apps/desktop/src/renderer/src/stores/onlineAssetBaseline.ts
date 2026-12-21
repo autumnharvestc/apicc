@@ -1,14 +1,35 @@
 import type { ApiAsset, ContractProject } from '@apicc/core';
+import { createReadonlyProjectAssetContext } from '@apicc/core/assets/context';
 import { findProjectSaveApi, sameProjectSaveValue, type ProjectApiTarget } from '@apicc/core/collaboration/project-save';
 
 const clone=<T>(value:T):T=>JSON.parse(JSON.stringify(value));
 
 /** A newly selected asset can be newer than an open API. Existing definitions retain their captured baseline. */
-export function extendOnlineAssetBaseline(baseline:ContractProject,current:ContractProject):ContractProject {
+export function extendOnlineAssetBaseline(baseline:ContractProject,current:ContractProject,draft?:ApiAsset):ContractProject {
   if(baseline.id!==current.id)throw new Error('online-project-unavailable');
-  const missing=<T extends {id:string}>(old:T[],fresh:T[])=>fresh.filter(asset=>!old.some(previous=>previous.id===asset.id));
-  return {...baseline,models:[...baseline.models,...clone(missing(baseline.models,current.models))],
-    components:[...baseline.components,...clone(missing(baseline.components,current.components))]};
+  let candidates: Pick<ContractProject, 'models'|'components'|'datasets'> = current;
+  if (draft) {
+    // In-progress editors can contain temporarily incomplete schemas. Fail closed
+    // by retaining the visible definitions if the graph cannot be read yet.
+    try {
+      candidates = createReadonlyProjectAssetContext({
+        projectId: current.id, assets: [draft], models: current.models, components: current.components,
+        datasets: current.datasets ?? [],
+      }).dependencyClosure(draft.contract.id);
+    } catch { /* Keep the previously visible definitions. */ }
+  }
+  const missing=<T extends {id:string}>(old:T[],fresh:T[])=>{
+    const ids = new Set(old.map(asset=>asset.id));
+    return fresh.filter(asset=>!ids.has(asset.id));
+  };
+  const datasets=missing(baseline.datasets ?? [],candidates.datasets ?? []);
+  const models=missing(baseline.models,candidates.models);
+  const components=missing(baseline.components,candidates.components);
+  if (!datasets.length && !models.length && !components.length) return baseline;
+  return {...baseline,
+    datasets:[...(baseline.datasets ?? []),...clone(datasets)],
+    models:[...baseline.models,...clone(models)],
+    components:[...baseline.components,...clone(components)]};
 }
 
 export function acceptOnlineApiBaseline(baseline:ContractProject,target:ProjectApiTarget,actual:ApiAsset):ContractProject {

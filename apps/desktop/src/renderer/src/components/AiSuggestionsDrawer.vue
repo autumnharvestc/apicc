@@ -114,8 +114,8 @@ function downloadAnalysis() {
     <AiReportAnalysis v-else-if="ai.businessResult?.purpose === 'report-analysis'" :result="ai.businessResult" :location="ai.reportLocation" :can-locate="ai.canLocateEvidence" @locate="(id,index)=>{emit('evidence',id);ai.locateEvidence(id,index)}" @export="downloadAnalysis" />
     <div v-else-if="!missingCaseModel && !errorMessage && (!ai.suggestions || ai.suggestions.length === 0)" class="ai-empty" data-testid="ai-suggestions-empty">
       <InboxOutlined class="ai-empty-icon" />
-      <p>{{ t("ai.empty") }}</p>
-      <a-button v-if="openCaseSettings" data-testid="ai-empty-open-settings" @click="openCaseSettings?.()"><SettingOutlined />{{ t("requestAi.openSettings") }}</a-button>
+      <p>{{ t(ai.businessResult ? "generation.empty" : "ai.empty") }}</p>
+      <a-button v-if="!ai.businessResult && openCaseSettings" data-testid="ai-empty-open-settings" @click="openCaseSettings?.()"><SettingOutlined />{{ t("requestAi.openSettings") }}</a-button>
     </div>
     <div v-else-if="ai.suggestions?.length" class="ai-suggest-list">
       <div

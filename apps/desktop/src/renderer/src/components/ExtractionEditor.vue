@@ -38,7 +38,7 @@ function selector(row: ExtractionDefinition, key: string, value: unknown) {
 }
 function method(row: ExtractionDefinition, value: string) {
   if (props.readOnly) return;
-  if (value === "regex") { Object.assign(row, { method: "regex", pattern: "", group: 0, regexMatch: "first" }); row.selector.match = "first"; }
+  if (value === "regex") { delete row.expectedType; Object.assign(row, { method: "regex", pattern: "", group: 0, regexMatch: "first" }); row.selector.match = "first"; }
   else { for (const key of ["pattern", "flags", "group", "regexMatch"]) delete (row as unknown as Record<string, unknown>)[key]; Object.assign(row, { method: "value" }); }
   validate();
 }
@@ -62,17 +62,17 @@ function remove(index: number) { if (!props.readOnly) { delete errors[props.item
     <p v-if="!items.length" class="empty-note">{{ t('desktopPresentation.empty') }}</p>
     <div v-for="(row,index) in items" :key="row.id" class="extraction-row">
       <label class="field"><span class="field-label">{{ t('testing.variableName') }}</span><input :value="row.name" :disabled="readOnly" data-testid="extraction-name" @input="change(row, 'name', ($event.target as HTMLInputElement).value)" /></label>
-      <label class="field"><span class="field-label">{{ t('case.target') }}</span><select :value="row.selector.target" :disabled="readOnly" @change="selector(row,'target',($event.target as HTMLSelectElement).value)"><option v-for="value in targets" :key="value" :value="value">{{ t(`testPresentation.targets.${value}`) }}</option></select></label>
+      <label class="field"><span class="field-label">{{ t('case.target') }}</span><select data-testid="extraction-target" :value="row.selector.target" :disabled="readOnly" @change="selector(row,'target',($event.target as HTMLSelectElement).value)"><option v-for="value in targets" :key="value" :value="value">{{ t(`testPresentation.targets.${value}`) }}</option></select></label>
       <label v-if="row.selector.target === 'header'" class="field"><span class="field-label">{{ t('case.headerName') }}</span><input :value="row.selector.headerName" :disabled="readOnly" @input="selector(row,'headerName',($event.target as HTMLInputElement).value)" /></label>
       <label v-if="row.selector.target === 'cookie'" class="field"><span class="field-label">{{ t('testing.cookieName') }}</span><input :value="row.selector.cookieName" :disabled="readOnly" @input="selector(row,'cookieName',($event.target as HTMLInputElement).value)" /></label>
       <label v-if="['bodyJson','bodyXml'].includes(row.selector.target)" class="field"><span class="field-label">{{ t('case.path') }}</span><input :value="row.selector.path" :disabled="readOnly" @input="selector(row,'path',($event.target as HTMLInputElement).value)" /></label>
-      <label v-if="row.expectedType" class="field"><span class="field-label">{{ t("generation.range") }}</span>
-        <select :disabled="readOnly" v-model="row.expectedType"><option :value="undefined">—</option>
+      <label v-if="row.method==='value' && row.selector.target==='bodyJson' && row.selector.match!=='all'" class="field"><span class="field-label">{{ t("generation.expectedType") }}</span>
+        <select data-testid="extraction-type" :disabled="readOnly" v-model="row.expectedType" @change="validate"><option :value="undefined">{{t("generation.anyType")}}</option>
           <option v-for="typ in ['string','integer','number','boolean']" :key="typ" :value="typ">{{typ}}</option>
         </select>
       </label>
-      <label class="field"><span class="field-label">{{ t('testing.match') }}</span><select :value="row.selector.match ?? 'first'" :disabled="readOnly || row.method === 'regex'" @change="selector(row,'match',($event.target as HTMLSelectElement).value)"><option value="first">{{ t('testPresentation.first') }}</option><option value="all">{{ t('testPresentation.all') }}</option></select></label>
-      <label class="field"><span class="field-head"><span class="field-label">{{ t('testing.method') }}</span><span class="type-badge">{{ row.method }}</span></span><select :value="row.method" :disabled="readOnly" @change="method(row,($event.target as HTMLSelectElement).value)"><option value="value">{{ t('testPresentation.value') }}</option><option value="regex">{{ t('testPresentation.regex') }}</option></select></label>
+      <label class="field"><span class="field-label">{{ t('testing.match') }}</span><select data-testid="extraction-match" :value="row.selector.match ?? 'first'" :disabled="readOnly || row.method === 'regex'" @change="selector(row,'match',($event.target as HTMLSelectElement).value)"><option value="first">{{ t('testPresentation.first') }}</option><option value="all">{{ t('testPresentation.all') }}</option></select></label>
+      <label class="field"><span class="field-head"><span class="field-label">{{ t('testing.method') }}</span><span class="type-badge">{{ row.method }}</span></span><select data-testid="extraction-method" :value="row.method" :disabled="readOnly" @change="method(row,($event.target as HTMLSelectElement).value)"><option value="value">{{ t('testPresentation.value') }}</option><option value="regex">{{ t('testPresentation.regex') }}</option></select></label>
       <template v-if="row.method === 'regex'">
         <label class="field"><span class="field-label">{{ t('testing.pattern') }}</span><input :value="row.pattern" :disabled="readOnly" @input="regex(row,'pattern',($event.target as HTMLInputElement).value)" /><span v-if="fieldError(row, 'regex')" class="field-error" role="alert">{{ fieldError(row, 'regex') }}</span></label>
         <label class="field"><span class="field-label">{{ t('testing.flags') }}</span><input :value="row.flags" :disabled="readOnly" @input="regex(row,'flags',($event.target as HTMLInputElement).value)" /></label>

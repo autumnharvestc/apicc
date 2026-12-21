@@ -62,12 +62,16 @@ interface AiEvidenceItem<Purpose extends AiContextInput["purpose"]> {
 export type AiEvidence = AiEvidenceItem<"case-suggestion"> | AiEvidenceItem<"assertion-suggestion"> | AiEvidenceItem<"report-analysis">;
 
 /** Selectable safe fields only; values and body text stay in the captured source. */
-export interface AiSafeChoice { id: string; kind: string; location: string; state: AiEvidence["state"]; truncated?: boolean }
+export interface AiSafeChoice { id: string; kind: string; location: string; state: AiEvidence["state"]; truncated?: boolean; visitRecovered?: true }
 export interface AiBodyChoice { location: string; kind: "request" | "response" | "contract-request"; available: true }
 export interface AiContextChoices { source: AiSourceSummary; evidence: readonly AiSafeChoice[]; bodies: readonly AiBodyChoice[] }
 export function inspectAiContextChoices(input: AiContextInput): AiContextChoices {
   const projected = projectAiContext(input);
-  return { source: projected.source, evidence: projected.evidence.map(({ id, kind, location, state, truncated }) => ({ id, kind, location, state, ...(truncated === undefined ? {} : { truncated }) })), bodies: projected.bodyChoices };
+  return { source: projected.source, evidence: projected.evidence.map(({ id, kind, location, state, truncated, value }) => ({
+    id, kind, location, state, ...(truncated === undefined ? {} : { truncated }),
+    ...(kind === "case-outcome" && (value as { visitRecovered?: unknown } | null)?.visitRecovered === true
+      ? { visitRecovered: true as const } : {}),
+  })), bodies: projected.bodyChoices };
 }
 
 export interface AiContextPreview {
@@ -75,6 +79,7 @@ export interface AiContextPreview {
   excludeFields?: readonly string[];
   purpose: AiContextInput["purpose"];
   messages: readonly AiChatMessage[];
+  caseParameterNames?: readonly string[];
   outputSchema: unknown;
   bytes: number;
   evidence: readonly AiEvidence[];
@@ -270,16 +275,47 @@ function projectAiContext(input: AiContextInput) {
   return { evidence, included, omitted, source, view, assertionContext, limit, evidenceSelection, bodyChoices, resource };
 }
 
+// Only reference slots visible in the approved request projection. Never derive
+// candidates from examples, docs, schema property names, auth, or destination hosts.
+function visibleParameters(view: unknown): string[] {
+  const { contract, bodies } = view as {contract:{request:Record<string,unknown>};bodies:Record<string,{text:string}>};
+  const names = new Set<string>();
+  function scan(value:unknown) {
+    if (typeof value !== "string")return;
+    for(const [,name] of value.matchAll(/\{\{\s*([A-Za-z_][A-Za-z0-9_-]{0,63})\s*\}\}/g)) {
+      if (name && !/(?:secret|password|credential|passwd|token|cookie|auth|key|session|signature|private|bearer|__proto__|prototype|constructor)/i.test(name))names.add(name);
+    }
+  }
+  function scanFields(fields:unknown) {
+    if(Array.isArray(fields)) for(const field of fields)if(field?.enabled!==false)scan(field?.value);
+  }
+  for (const section of ["query","pathParams","headers"])scanFields(contract.request[section]);
+  scan(contract.request.path);
+  const body=bodies["contract:request-body"];
+  if(body) {
+    try {
+      const data=JSON.parse(body.text);
+      if(typeof data==="string")scan(data);
+      else {
+        scan(data?.content); scan(data?.query); scan(data?.variables);
+        scanFields(data?.entries); scanFields(data?.fields);
+      }
+    } catch { /* Incomplete previews do not authorize derived inputs. */ }
+  }
+  return [...names].sort();
+}
+
 export function prepareAiContext(input: AiContextInput): AiContextPreview {
   const maxBytes = input.maxContextBytes ?? 131072;
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error("context-budget-invalid");
   const { evidence, included, omitted, source, view, assertionContext, limit, evidenceSelection, resource } = projectAiContext(input);
   const outputSchema = z.toJSONSchema(input.purpose === "case-suggestion" ? AiCaseWireOutputSchema.extend({ cases: AiCaseWireOutputSchema.shape.cases.max(limit!) }) : input.purpose === "assertion-suggestion" ? AiAssertionWireOutputSchema.extend({ assertions: AiAssertionWireOutputSchema.shape.assertions.max(limit!) }) : AiAnalysisOutputSchema);
-  const messages = buildAiBusinessMessages(input.purpose, { purpose: input.purpose, ...(input.purpose==="assertion-suggestion"?{basis:input.basis.kind}:{}), view, evidence, evidenceSelection, operators: assertionContext?.operators, instruction: input.excludeFields?.includes("instruction") ? undefined : safeAiValue(input.instruction), limit });
+  const parameterPolicy = input.purpose === "case-suggestion" ? {caseParameterNames: visibleParameters(view)} : {};
+  const messages = buildAiBusinessMessages(input.purpose, { purpose: input.purpose, ...parameterPolicy, ...(input.purpose==="assertion-suggestion"?{basis:input.basis.kind}:{}), view, evidence, evidenceSelection, operators: assertionContext?.operators, instruction: input.excludeFields?.includes("instruction") ? undefined : safeAiValue(input.instruction), limit });
   const system = messages.filter(message => message.role === "system").map(message => message.content).join("\n");
   const bytes = new TextEncoder().encode(JSON.stringify({ messages, outputSchema, instruction: system })).byteLength;
   if (bytes > maxBytes) throw new Error("context-budget");
-  const preview = { purpose: input.purpose, resource, excludeFields: [...(input.excludeFields ?? [])], messages, outputSchema, bytes, evidence, source, included, omitted, ...(limit === undefined ? {} : { limit }), ...(evidenceSelection ? { evidenceSelection } : {}), ...(assertionContext ? { assertionContext } : {}), redaction: { strategy: "heuristic" as const, limitations: ["启发式脱敏不能保证发现所有用户自定义秘密。"] } };
+  const preview = { purpose: input.purpose, ...parameterPolicy, resource, excludeFields: [...(input.excludeFields ?? [])], messages, outputSchema, bytes, evidence, source, included, omitted, ...(limit === undefined ? {} : { limit }), ...(evidenceSelection ? { evidenceSelection } : {}), ...(assertionContext ? { assertionContext } : {}), redaction: { strategy: "heuristic" as const, limitations: ["启发式脱敏不能保证发现所有用户自定义秘密。"] } };
   const freeze = (value: unknown): void => { if (value && typeof value === "object") { Object.values(value).forEach(freeze); Object.freeze(value); } };
   freeze(preview);
   return preview;

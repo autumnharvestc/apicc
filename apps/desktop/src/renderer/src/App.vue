@@ -3397,7 +3397,8 @@ provide("aiDatasetDraft",async(data:ReturnType<typeof import("../../shared/ai/ge
   const tests=currentTesting.value, owner=position.value;
   if(!navContext.value||navigation.busy.value||view.value!=="test"||tests.dirty||tests.busy||tests.readOnly)return false;
   await navigation.go(-1,{view:"test",pane:"datasets",title:t("testing.datasets")});
-  if(position.value!==owner||currentTesting.value!==tests||view.value!=="test"||tests.dirty||tests.busy||tests.readOnly)return false;
+  const activePane=onlineMode.value ? position.value.onlineTestPane : moduleMemory.test.pane;
+  if(position.value!==owner||currentTesting.value!==tests||view.value!=="test"||activePane!=="datasets"||tests.dirty||tests.busy||tests.readOnly)return false;
   if(!await tests.newDataset(t("generation.newDataset"))||position.value!==owner||!tests.dataset)return false;
   Object.assign(tests.dataset,data);
   return true;

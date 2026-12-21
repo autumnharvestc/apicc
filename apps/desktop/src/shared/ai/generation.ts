@@ -24,6 +24,14 @@ const blocked = /(?:secret|password|credential|passwd|token|cookie|auth|api[-_]?
 function safe(name:string) {
   return /^[\p{L}_][\p{L}\d_-]{0,63}$/u.test(name) && !blocked.test(name);
 }
+// Runtime placeholders use a narrower alphabet than API parameter names.
+// Derive a stable alias from the complete field path, independent of display order.
+function columnFor(id:string,name:string) {
+  if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name))return name;
+  let key=0;
+  for(const c of id) key=(Math.imul(key,31)+c.codePointAt(0)!)>>>0;
+  return "field_"+key.toString(36);
+}
 function fail(code="ai-generation-invalid-field"):never { throw new Error(code); }
 
 // Only a field catalogue crosses the model boundary. IDs, names and value ranges are
@@ -44,7 +52,8 @@ export function generationCatalog(contract:ApiContract,task:GenerationTask,exclu
     }
     if (fields.length>=48) return;
     const type = schema?.kind==="scalar" && schema.type!=="null" ? schema.type : "string";
-    const column = fields.some(f=>f.column===name)?id.replace(/[.$]/g,"_"):name;
+    const preferred=columnFor(id,name);
+    const column = fields.some(f=>f.column===preferred)?columnFor(id,id.replace(/[.$]/g,"_")):preferred;
     if(!safe(column)||fields.some(f=>f.column===column))return;
     const field:GenerationField = {id,type,column,...(responseSource?{responses:[responseSource]}:{})};
     for(const key of ["minimum","maximum","exclusiveMinimum","exclusiveMaximum","multipleOf","minLength","maxLength"] as const) {
@@ -89,7 +98,7 @@ export function generationCatalog(contract:ApiContract,task:GenerationTask,exclu
       }
     }
   }
-  const columns = task.kind==="bind" && dataset?.id===task.datasetId ? dataset.columns.filter(safe).slice(0,64) : [];
+  const columns = task.kind==="bind" && dataset?.id===task.datasetId ? dataset.columns.filter(name=>safe(name)&&/^[A-Za-z0-9_-]+$/.test(name)).slice(0,64) : [];
   if(task.kind==="bind" && (!columns.length||!dataset?.rows.length))fail("ai-generation-dataset-unavailable");
   const available=fields.filter(f=>!ambiguous.has(f.id)&&(!success.length||success.every(item=>f.responses?.includes(item))));
   if(!available.length)fail("ai-generation-no-fields");
@@ -187,9 +196,37 @@ export function previousGenerationValue(contract:ApiContract,item:ApiTestCase,fi
     const param=params.find(p=>p.kind==="inline"&&p.name===name&&p.enabled);
     if(param?.kind==="inline")value=param.value;
   }
+  if(typeof value==="string"&&value.length>0&&!/^(?:true|false|-?\d{1,8}(?:\.\d+)?)$/.test(value))return "•••";
   // Existing free-form text may contain arbitrary private content.
   if(typeof value==="boolean"||typeof value==="number"||
     typeof value==="string"&&/^(?:true|false|-?\d{1,8}(?:\.\d+)?)$/.test(value))return String(value);
+}
+
+// Keep the failure code stable and carry only a catalogue column and its one-based row.
+// Never attach the rejected cell, the request or the conversion error to a UI diagnostic.
+export class GenerationBindingError extends Error {
+  constructor(readonly reason:"column"|"missing"|"type"|"unsafe"|"constraint", readonly column:string, readonly row?:number) {
+    super("ai-generation-incompatible-column");
+  }
+}
+
+function validateBinding(dataset:DatasetAsset, column:string, field:GenerationField) {
+  if(!safe(column))fail();
+  if(!dataset.columns.includes(column))throw new GenerationBindingError("column",column);
+  for(const [index,row] of dataset.rows.entries()){
+    const line=index+1;
+    if(!Object.hasOwn(row,column))throw new GenerationBindingError("missing",column,line);
+    const value=row[column]!;
+    if(typeof value!==(field.type==="integer"?"number":field.type))
+      throw new GenerationBindingError("type",column,line);
+    if(field.id.startsWith("json.")&&typeof value==="string"&&/["\\]/.test(value))
+      throw new GenerationBindingError("unsafe",column,line);
+    let converted;
+    try { converted=convert(field,String(value)); }
+    catch { throw new GenerationBindingError(field.type==="string"?"unsafe":"type",column,line); }
+    if(converted!==value)throw new GenerationBindingError("type",column,line);
+    if(status(field,value)==="negative")throw new GenerationBindingError("constraint",column,line);
+  }
 }
 
 export function applyGeneration(contract:ApiContract,item:ApiTestCase,info:GenerationCatalog,rows:GenerationRow[],dataset?:DatasetAsset):ApiTestCase {
@@ -212,26 +249,20 @@ export function applyGeneration(contract:ApiContract,item:ApiTestCase,info:Gener
     if(result.dataDriver&&(!("kind" in result.dataDriver)||result.dataDriver.datasetId!==dataset.id))fail("ai-generation-replace-driver");
     const prior=result.dataDriver?.bindings??[];
     const bindings=prior.filter(b=>!cells.some(c=>c.field===b.field));
-    for(const cell of cells)bindings.push({column:cell.value,field:cell.field,type:info.fields.find(f=>f.id===cell.field)!.type});
+    for(const cell of cells){
+      const field=info.fields.find(f=>f.id===cell.field)!;
+      validateBinding(dataset,cell.value,field);
+      bindings.push({column:cell.value,field:cell.field,type:field.type});
+    }
     if(bindings.length>48)fail();
     result.dataDriver={kind:"dataset",datasetId:task.datasetId,bindings};
   }
   if(task.kind==="request"&&result.dataDriver&&"kind" in result.dataDriver&&result.dataDriver.bindings?.length){
-    const driver=result.dataDriver;
-    const rest=driver.bindings!.filter(b=>!cells.some(cell=>b.field===cell.field));
-    if(rest.length)driver.bindings=rest;
-    else delete result.dataDriver;
+    if(result.dataDriver.bindings.some(b=>cells.some(cell=>b.field===cell.field)))fail("ai-generation-bound-field");
   }
   const typed=new Map<string,string>();
   for(const {field,value} of cells){
     const f=info.fields.find(f=>f.id===field)!;
-    if(task.kind==="bind"){
-      if(!dataset?.columns.includes(value)||dataset.rows.some(row=>{
-        if(!Object.hasOwn(row,value))return true;
-        const v=row[value]!;
-        return (field.startsWith("json.")&&typeof v==="string"&&/["\\]/.test(v))||typeof v!==(f.type==="integer"?"number":f.type)||convert(f,String(v))!==v||status(f,v)==="negative";
-      }))fail("ai-generation-incompatible-column");
-    }
     const text=task.kind==="bind"?"{{"+value+"}}":value;
     const [part,key,...path]=field.split(".");
     if(!key)fail();

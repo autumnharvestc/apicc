@@ -10,7 +10,7 @@ type SavedOverride = {
 import CaseRequestFields from "./CaseRequestFields.vue";
 import { privateRevision } from "../execution/privateRevision.js";
 import { caseVersion } from "../execution/resultVersion.js";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Modal as AModal, Button as AButton, Input as AInput, Select as ASelect, Tooltip as ATooltip } from "ant-design-vue";
 import { DashboardOutlined, EllipsisOutlined, PlayCircleOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons-vue";
@@ -114,18 +114,24 @@ const selected = computed(() => {
   return list.find((c) => c.id === identity?.caseId && c.scope === identity.scope) ?? list[0] ?? null;
 });
 const diskCaseBlocked = computed(() => !!selected.value && !!session.value?.diskConflicts?.[caseUnit(identityOf(selected.value))]);
+watch(observedBasis, basis=>{ if(!basis)assertionBasis.value="contract" });
 const generationDataset=ref("");
-watch(()=>[contextKey.value,props.datasets?.map(d=>d.id).join(",")],()=>{
-  generationDataset.value=props.datasets?.[0]?.id??"";
-},{immediate:true});
+let generationMounted=true;
+onBeforeUnmount(()=>{generationMounted=false});
+const generationBlocked=computed(()=>!!(props.readOnly||props.refreshingDisk||savingCurrent.value||diskCaseBlocked.value||
+  validationError.value||props.canOperate?.()===false||selected.value&&overrideBuffers.has(overrideKey(identityOf(selected.value)))));
+const bindings=computed(()=>{
+  const driver=selected.value?.dataDriver;
+  return driver&&'kind' in driver ? driver.bindings??[] : [];
+});
 function suggestFields(kind:import("../../../shared/ai/generation.js").GenerationTask["kind"]) {
   const current=selected.value, owner=contextKey.value;
-  if(!current||!props.ai||props.readOnly||diskCaseBlocked.value||validationError.value)return;
+  if(!current||!props.ai||generationBlocked.value)return;
   const datasetId=generationDataset.value||props.datasets?.[0]?.id;
   const getDataset=()=>props.datasets?.find(d=>d.id===datasetId);
   const snapshot=kind==="bind"?JSON.stringify(getDataset()):undefined;
-  const valid=()=>selected.value===current && owner===contextKey.value&&!props.readOnly&&!savingCurrent.value&&!diskCaseBlocked.value
-    &&!validationError.value&&(kind!=="bind" || !!snapshot && snapshot===JSON.stringify(getDataset()));
+  const valid=()=>generationMounted && selected.value===current && owner===contextKey.value&&!generationBlocked.value
+    && (kind!=="bind" || !!snapshot && generationDataset.value===datasetId && snapshot===JSON.stringify(getDataset()));
   if(!valid())return;
   const original=session.value;
   if(!original)return;
@@ -141,6 +147,17 @@ const selectedDatasetId = computed(() => {
   const driver = selected.value?.dataDriver;
   return driver && 'kind' in driver ? driver.datasetId : null;
 });
+watch(()=>[contextKey.value,selected.value?.id,selected.value?.scope,selectedDatasetId.value,props.datasets?.map(d=>d.id).join(",")],()=>{
+  generationDataset.value=selectedDatasetId.value??props.datasets?.[0]?.id??"";
+},{immediate:true});
+function detachBindings(){
+  if(!selected.value||!bindings.value.length||props.readOnly||savingCurrent.value||props.refreshingDisk||diskCaseBlocked.value)return;
+  if(!window.confirm(t("generation.detachConfirm")))return;
+  delete selected.value.dataDriver;
+  inheritDefaultRequest();
+  // A parked template would reference the dataset the user just detached.
+  overrideBuffers.delete(overrideKey(identityOf(selected.value)));
+}
 const selectedRun = computed(() => selected.value && (props.externalCaseRun ?? props.debug?.caseRunFor(props.editor, identityOf(selected.value))));
 function versionOf(item:TestCase, saved=false) {
   const data=item.dataDriver;
@@ -220,7 +237,7 @@ function undoAdoption() {
   if (!props.ai?.canUndo || !batchAvailable()) return;
   const current = selected.value;
   if (!window.confirm(t("aiReview.undoConfirm", { names: props.ai.adoption.map(row => row.name).join(", ") }))) return;
-  if (!props.ai.undoAdoption() || !current || visibleCases.value.includes(current)) return;
+  if (!props.ai.undoAdoption() || !current || visibleCases.value.some(row=>row.id===current.id&&row.scope===current.scope)) return;
   const first = visibleCases.value[0];
   if (first) selectCase(first.id, first.scope);
   else {
@@ -511,7 +528,7 @@ function addAssertion() {
 
 function setTags(value: string) { if (!props.readOnly && selected.value) selected.value.tags = value.split(',').map(item => item.trim()).filter(Boolean); }
 function dataDriver(value: string) {
-  if (props.readOnly || !selected.value) return;
+  if (props.readOnly || !selected.value || bindings.value.length) return;
   if (value === 'none') delete selected.value.dataDriver;
   else if (value === 'file') selected.value.dataDriver = { sourcePath: '', format: 'csv' };
   else selected.value.dataDriver = { kind: 'dataset', datasetId: value };
@@ -730,33 +747,38 @@ function removeOp(kind: "pre" | "post", index: number) {
             <summary><ThunderboltOutlined /> {{ t('generation.open') }}</summary>
             <div>
               <a-button v-for="kind in (['request','extract','dataset'] as const)" :key="kind" :data-testid="'ai-field-'+kind"
-                size="small" :disabled="ai.suggestLoading || savingCurrent || diskCaseBlocked || !!validationError" @click="suggestFields(kind)">{{ t('generation.'+kind) }}</a-button>
+                size="small" :disabled="ai.suggestLoading || generationBlocked" @click="suggestFields(kind)">{{ t('generation.'+kind) }}</a-button>
               <template v-if="datasets?.length">
-                <select :aria-label="t('generation.choose')" data-testid="ai-field-source" :value="generationDataset||datasets[0]?.id" @change="generationDataset=($event.target as HTMLSelectElement).value">
+                <select :aria-label="t('generation.choose')" data-testid="ai-field-source" :disabled="!!bindings.length" :value="generationDataset||datasets[0]?.id" @change="generationDataset=($event.target as HTMLSelectElement).value">
                   <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }}</option>
                 </select>
-                <a-button size="small" data-testid="ai-field-bind" :disabled="ai.suggestLoading || savingCurrent || diskCaseBlocked || !!validationError" @click="suggestFields('bind')">{{t('generation.bind')}}</a-button>
+                <a-button size="small" data-testid="ai-field-bind" :disabled="ai.suggestLoading || generationBlocked" @click="suggestFields('bind')">{{t('generation.bind')}}</a-button>
               </template>
             </div>
           </details>
         </div>
         <div class="group-body case-data-body">
         <label>{{ t(workbench ? 'testPresentation.tags' : 'testing.tags') }}<a-input :title="t('testing.tags')" :value="selected.tags?.join(', ')" :disabled="readOnly" @update:value="value => setTags(value ?? '')" /></label>
-        <label>{{ t('testing.caseData') }}<select :value="!selected.dataDriver ? 'none' : selectedDatasetId ?? 'file'" :disabled="readOnly" @change="dataDriver(($event.target as HTMLSelectElement).value)"><option value="none">{{ t('testing.none') }}</option><option value="file">{{ t('testing.externalFile') }}</option><option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }}</option><option v-if="selectedDatasetId && !datasets?.some(item => item.id === selectedDatasetId)" :value="selectedDatasetId">{{ selectedDatasetId }}</option></select></label>
+        <label>{{ t('testing.caseData') }}<select :value="!selected.dataDriver ? 'none' : selectedDatasetId ?? 'file'" :disabled="readOnly || !!bindings.length" @change="dataDriver(($event.target as HTMLSelectElement).value)"><option value="none">{{ t('testing.none') }}</option><option value="file">{{ t('testing.externalFile') }}</option><option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }}</option><option v-if="selectedDatasetId && !datasets?.some(item => item.id === selectedDatasetId)" :value="selectedDatasetId">{{ selectedDatasetId }}</option></select></label>
+        <section v-if="bindings.length" class="bound-columns" data-testid="case-bindings">
+          <strong>{{t('generation.bind')}}</strong>
+          <span v-for="binding in bindings" :key="binding.field">{{binding.field}} ← {{binding.column}}</span>
+          <a-button size="small" :disabled="readOnly || savingCurrent || refreshingDisk || diskCaseBlocked" @click="detachBindings">{{t('generation.detach')}}</a-button>
+        </section>
         <div v-if="selected.dataDriver && !('kind' in selected.dataDriver)" class="case-data-file"><input :value="selected.dataDriver.sourcePath" :disabled="readOnly" :aria-label="t('testing.externalFile')" @input="fileDriver('sourcePath',($event.target as HTMLInputElement).value)" /><select :value="selected.dataDriver.format" :disabled="readOnly" @change="fileDriver('format',($event.target as HTMLSelectElement).value)"><option>csv</option><option>json</option></select><button type="button" v-if="importDataset" :disabled="readOnly" @click="importDataset">{{t('quality.toDataset')}}</button>
           <span>{{t('quality.fileOnHost')}}</span></div>
         </div>
         </section>
         <details :key="contextKey + selected.id" :open="!workbench || !!selected.requestOverride" class="case-card group-card case-request-override" data-testid="case-request-override">
           <summary class="group-head"><span class="group-title">{{ t("debugLoop.caseRequest") }}</span><span class="group-tail"><span v-if="overrideError" class="status-chip is-fail">{{ t("testWorkbench.fixValidation") }}</span><span class="mode-switch" @click.stop>
-            <button type="button" data-testid="case-request-inherit" :disabled="readOnly || savingCurrent || !selected.requestOverride" :aria-pressed="!selected.requestOverride" @click="inheritDefaultRequest">{{t("quality.inherit")}}</button>
+            <button type="button" data-testid="case-request-inherit" :disabled="readOnly || savingCurrent || !!bindings.length || !selected.requestOverride" :aria-pressed="!selected.requestOverride" @click="inheritDefaultRequest">{{t("quality.inherit")}}</button>
             <button type="button" data-testid="case-request-copy-default" :disabled="readOnly || savingCurrent || !!selected.requestOverride" :aria-pressed="!!selected.requestOverride" @click="customize">{{t("quality.custom")}}</button>
           </span></span></summary>
           <div class="group-body">
           <div class="override-toolbar">
-            <a-button v-if="debug || onlineDraft" size="small" :disabled="readOnly" data-testid="case-apply-debug-draft" @click="applyCurrentDebugDraft">{{ t("debugLoop.applyDebugDraft") }}</a-button>
-            <button type="button" v-if="selected.requestOverride" :disabled="readOnly" data-testid="case-copy-saved" @click="copyDefaultRequest">{{ t('quality.savedRequest') }}</button>
-            <button type="button" v-if="undoRequest" :disabled="readOnly" data-testid="case-undo-request" @click="restoreRequest(undoRequest)">{{t('quality.undo')}}</button>
+            <a-button v-if="debug || onlineDraft" size="small" :disabled="readOnly || savingCurrent || !!bindings.length" data-testid="case-apply-debug-draft" @click="applyCurrentDebugDraft">{{ t("debugLoop.applyDebugDraft") }}</a-button>
+            <button type="button" v-if="selected.requestOverride" :disabled="readOnly || savingCurrent || !!bindings.length" data-testid="case-copy-saved" @click="copyDefaultRequest">{{ t('quality.savedRequest') }}</button>
+            <button type="button" v-if="undoRequest" :disabled="readOnly || savingCurrent || !!bindings.length" data-testid="case-undo-request" @click="restoreRequest(undoRequest)">{{t('quality.undo')}}</button>
           </div>
           <CaseRequestFields :online="!!externalRun" v-if="selected.requestOverride" :key="overrideKey(identityOf(selected))" :request="selected.requestOverride" :original="editor.api?.contract.request" :disabled="readOnly || !!overrideError" />
           <details v-if="selected.requestOverride" :open="!!overrideError"><summary>{{t('quality.rawRequest')}}</summary>
@@ -781,7 +803,7 @@ function removeOp(kind: "pre" | "post", index: number) {
           </label>
         </details>
         </div>
-        <p v-if="ai?.assertionObservation" class="group-note">{{ t('ai.selectedObservationRow', { index: ai.assertionObservation.basis.caseIndex + 1 }) }}</p>
+        <p v-if="observedBasis" class="group-note">{{ t('ai.selectedObservationRow', { index: observedBasis.caseIndex + 1 }) }}</p>
         <div class="group-body">
         <AssertionEditor :key="`${editor.activeKey}:${selected.id}:${selected.scope}:assertions`" :workbench="workbench" :assertions="selected.assertions" :read-only="readOnly" :operators="operators" :results="assertionResults" :can-add="selected.assertions.length < 256" @add="addAssertion" @validity="message => assertionError = message" />
         </div>
@@ -848,6 +870,7 @@ function removeOp(kind: "pre" | "post", index: number) {
 .generation-menu{margin-left:auto;max-width:100%}
 .generation-menu summary{cursor:pointer;color:var(--primary);text-align:right}
 .generation-menu>div{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;padding:8px 0}
+.bound-columns{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;overflow-wrap:anywhere}
 .generation-menu select{max-width:160px;height:26px}
 </style>
 <style scoped src="../styles/editor-controls.css"></style>

@@ -47,14 +47,42 @@ function publicResult(result: AiBusinessResult & { plan?: AiPlanResult }): AiBus
   return { ...common, purpose: result.purpose, analysis: result.analysis, evidence: result.evidence, evidenceSelection: result.evidenceSelection };
 }
 function choicesMetadata(context: CapturedAiSource, input: AiPrepareInput): AiContextChoices {
-  return inspectAiContextChoices({ ...context.business, snapshot: context.snapshot, context: context.snapshot.context, source: context.source, bodySelection: input.bodySelection, currentDraft: context.currentDraft });
+  return inspectAiContextChoices({ ...context.business, snapshot: context.snapshot, context: context.snapshot.context, source: context.source, bodySelection: input.bodySelection, currentDraft: context.currentDraft, excludeFields: input.excludeFields });
 }
-function catalog(metadata: AiContextChoices) {
-  return { metadata: { ...metadata, evidence: metadata.evidence.slice(0, 1000), bodies: metadata.bodies.slice(0, 200) }, totals: { evidence: metadata.evidence.length, bodies: metadata.bodies.length } };
+function rankedEvidence(metadata: AiContextChoices, source: CapturedAiSource["business"]) {
+  if (source.purpose !== "report-analysis") return metadata.evidence;
+  const cases="cases" in source.report ? source.report.cases : undefined;
+  const recovered = new Set(metadata.evidence.filter(item => item.visitRecovered).map(item => item.location));
+  const summaries=new Set(["logical-summary","request-summary","workflow-units","comparison","stress-verdict","stress-completeness"]);
+  const rank=(item:AiContextChoices["evidence"][number])=>{
+    if(item.state!=="collected")return 6;
+    if(summaries.has(item.kind))return 0;
+    const index=/^cases\[(\d+)\]/.exec(item.location)?.[1];
+    const outcome = index !== undefined ? cases?.[Number(index)] : undefined;
+    if(outcome?.passed === false && !outcome.skipped && !recovered.has(`cases[${index}]`)){
+      if(item.kind==="case-outcome")return 1;
+      if(["response-status","execution-identity"].includes(item.kind))return 2;
+    }
+    if(["workflow","suite","stress-metrics","trace-summary","debug-failure"].includes(item.kind))return 2;
+    if(["case-outcome","response-status","debug-outcome"].includes(item.kind))return 3;
+    return item.kind==="trace-event"?5:4;
+  };
+  return metadata.evidence.map(item => ({ item, rank: rank(item) }))
+    .sort((a, b) => a.rank - b.rank).map(entry => entry.item);
+}
+function catalog(metadata: AiContextChoices, source: CapturedAiSource["business"]) {
+  // Keep late failures and workflow summaries selectable, even on large reports.
+  const evidence = rankedEvidence(metadata, source).slice(0, 1000);
+  return { metadata: { ...metadata, evidence, bodies: metadata.bodies.slice(0, 200) }, totals: { evidence: metadata.evidence.length, bodies: metadata.bodies.length } };
 }
 function publicChoices(record: ChoicesRecord): AiChoicesDto {
   const metadata = record.metadata, r = record.resolved;
-  return structuredClone({ choicesId: record.id, source: metadata.source, bodySelection: record.input.bodySelection,
+  // A short report can still overflow its byte budget. Return its ranked fallback
+  // order too, but leave the selection implicit until a real limit is reached.
+  const suggestedEvidenceIds = record.context.business.purpose === "report-analysis"
+    ? metadata.evidence.slice(0, Math.min(r.budgets.evidenceCount, 200)).map(item => item.id)
+    : undefined;
+  return structuredClone({ ...(suggestedEvidenceIds ? {suggestedEvidenceIds} : {}), choicesId: record.id, source: metadata.source, bodySelection: record.input.bodySelection,
     destination: { baseUrl: r.connection.baseUrl, modelProfileId: r.model.id, modelId: r.model.modelId, protocol: r.model.protocol },
     budgets: r.budgets, budgetSources: r.sources, capabilityStatus: r.capabilityStatus, warnings: r.warnings,
     evidence: choicesPage(record, 'evidence', 20), bodies: choicesPage(record, 'bodies', 20) });
@@ -172,7 +200,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         const metadata = choicesMetadata(record.context, input);
         await assertChoicesCurrent(record, new AbortController().signal);
         if (state.choices !== record) throw new Error('ai-choices-unavailable');
-        const changed: ChoicesRecord = { ...record, input, ...catalog(metadata), id: randomUUID(), cursors: {} };
+        const changed: ChoicesRecord = { ...record, input, ...catalog(metadata, record.context.business), id: randomUUID(), cursors: {} };
         state.choices = changed; state.preview = undefined;
         return publicChoices(changed);
       }
@@ -189,7 +217,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         await context.assertCurrent(abort.signal); abort.signal.throwIfAborted();
         await assertSettingsCurrent(settings, abort.signal);
         if (state.closed || state.preparing !== abort) throw new Error('ai-preview-replaced');
-        const record: ChoicesRecord = { id: randomUUID(), input, context, resolved, settings, ...catalog(metadata), cursors: {} };
+        const record: ChoicesRecord = { id: randomUUID(), input, context, resolved, settings, ...catalog(metadata, context.business), cursors: {} };
         state.choices = record;
         return publicChoices(record);
       } catch (error) {
@@ -259,21 +287,24 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         const { document } = await options.personal.host.snapshot();
         const resolved = choice?.resolved ?? resolveAiInvocation({ document, purpose: input.selection.business.purpose, projectKey: context.projectKey, modelProfileId: input.modelProfileId });
         const settings = choice?.settings ?? captureSettings(document.revision, resolved.connection);
-        const base = input.planning ? preparePlan(context, input, resolved) : prepareAiContext({ ...context.business, snapshot: context.snapshot, context: context.snapshot.context, source: context.source,
+        // Validate the same asset/draft/locator used for normal suggestions, without
+        // charging GEN for an unrelated prompt that will never be dispatched.
+        const generated = input.generation
+          ? prepareGeneration(context, input.generation, choicesMetadata(context, input).source, input.excludeFields ?? [], resolved)
+          : undefined;
+        const preview = generated?.preview ?? (input.planning ? preparePlan(context, input, resolved) : prepareAiContext({ ...context.business, snapshot: context.snapshot, context: context.snapshot.context, source: context.source,
           // Coverage is derived from the complete contract and existing requests.
           // Drop it on any partial projection, even if the choices were captured earlier.
           ...(input.contractReview && !input.excludeFields?.length && context.business.purpose === "case-suggestion" && !input.currentDraft
             ? { instruction: input.contractReview } : {}),
           bodySelection: input.bodySelection, excludeFields: input.excludeFields, maxContextBytes: resolved.budgets.maxInputBytes, candidateCount: resolved.budgets.candidateCount, currentDraft: context.currentDraft,
           ...(context.business.purpose === "report-analysis" ? { evidenceSelection: input.evidenceSelection } : {}),
-        });
+        }));
         await context.assertCurrent(abort.signal); abort.signal.throwIfAborted();
         if (state.closed || state.preparing !== abort) throw new Error("ai-preview-replaced");
         if (choice) await assertChoicesCurrent(choice, abort.signal);
         if (choice && state.choices !== choice) throw new Error("ai-preview-replaced");
         if (context.source.kind==="online" && !context.policy) throw new Error("ai-policy-unavailable");
-        const generated=input.generation?prepareGeneration(context,input.generation,base,resolved):undefined;
-        const preview=generated?.preview??base;
         const policy=await context.policy?.(preview,resolved,abort.signal);
         await assertSettingsCurrent(settings, abort.signal);
         abort.signal.throwIfAborted();

@@ -580,3 +580,26 @@ it('prioritizes failed cases in a bounded first preview and leaves explicit choi
   await ai.prepareReportAnalysis({...input,evidenceSelection:['passed']});
   expect(prepared.at(-1)?.evidenceSelection).toEqual(['passed']);
 });
+
+it.each([2, 3])('narrows a ranked preview of %i items after byte rejection without expanding an explicit selection',async total=>{
+  const {ai,api,editor}=await seedAiBusinessFixture();
+  const inspect=api.aiInspectChoices, prepare=api.aiPrepareAssistance, attempts:string[][]=[];
+  api.aiInspectChoices=async input=>{
+    const choices = await inspect(input);
+    return {...choices, evidence:{...choices.evidence,total}, suggestedEvidenceIds:['logic:e1','request:e2']};
+  };
+  api.aiPrepareAssistance=async input=>{
+    attempts.push([...(input.evidenceSelection??[])]);
+    if(input.evidenceSelection?.length!==1)throw new Error('context-budget');
+    return prepare(input);
+  };
+  const loc=editor.locator!;
+  const input={source:{kind:'local' as const,project:{workspaceId:loc.workspaceId,groupId:loc.groupId,projectId:loc.projectId}},report:{kind:'current' as const,expectedReportDigest:'a'.repeat(64)}};
+  await ai.prepareReportAnalysis(input);
+  expect(attempts).toEqual([total === 2 ? [] : ['logic:e1','request:e2'],['logic:e1']]);
+  expect(ai.contentEvidenceIds).toEqual(['logic:e1']);
+  await ai.prepareReportAnalysis({...input,evidenceSelection:['logic:e1','request:e2']});
+  expect(attempts).toHaveLength(3);
+  expect(ai.businessError).toBe("context-budget");
+  expect(ai.outboundPreview).toBeNull();
+});

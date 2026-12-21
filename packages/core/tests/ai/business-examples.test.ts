@@ -13,3 +13,12 @@ it("shows a complete, parseable wire shape for every chat purpose even in JSON o
     if(purpose==="assertion-suggestion")expect(prompt).toContain('"basis":"observation"');
   }
 });
+
+it("preserves numeric HTTP status types in model membership assertions",async()=>{
+  const {decodeAiWireAssertion}=await import("../../src/ai/assertions.js");
+  const input={target:"status" as const,op:"in",expected:'["200","202"]',path:null,headerName:null,cookieName:null,namespaces:null,match:null,optionsJson:null};
+  expect(decodeAiWireAssertion(input).expected).toBe('[200,202]');
+  expect(decodeAiWireAssertion({...input,op:"notIn",expected:'[200,"404"]'}).expected).toBe('[200,404]');
+  expect(()=>decodeAiWireAssertion({...input,expected:'["2XX"]'})).toThrow();
+  expect(decodeAiWireAssertion({...input,target:"header",headerName:"X-Code"}).expected).toBe(input.expected);
+});

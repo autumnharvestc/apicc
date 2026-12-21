@@ -222,7 +222,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       && store.activeWorkspaceId === workspaceId && store.sessions[workspaceId] === session;
     return { workspaceId, isCurrent };
   }
-  return defineStore("online", {
+  const store = defineStore("online", {
     state: () => ({
       /** 服务器档案（url + 昵称，多档案并存）。 */
       profiles: [] as OnlineServerProfile[],
@@ -994,7 +994,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           if (scopeMatches && (!execution.view || execution.projectAccessLost)) return;
           if (captured || scopeMatches && execution.view?.assets.format === "contract-files-v1") {
             if (!scopeMatches || !context || !storedProject || !this.canWriteDirectory(context) || captured && !sameProjectSaveValue(captured.context, context)) return;
-            const project = extendOnlineAssetBaseline(captured?.project ?? storedProject, storedProject);
+            const project = extendOnlineAssetBaseline(captured?.project ?? storedProject, storedProject, parsed.data);
             const destination = locateOnlineApi(project, path.slice(context.scope.projectId.length + 1));
             if (!destination || destination.asset.contract.id !== parsed.data.contract.id) throw new Error("online-project-unavailable");
             const baseline = JSON.parse(buffer.snapshot) as ApiAsset;
@@ -1261,6 +1261,22 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       },
     },
   })(createPinia());
+  // Directory buffers have their own baseline and may outlive many project
+  // updates before their first save. Preserve references from the view the
+  // user actually edited, not the first version received after that edit.
+  watch(() => execution.view, (view, before) => {
+    const context = execution.context;
+    if (!context || !view?.project || !before?.project || view.project.id !== before.project.id || before.problems.length) return;
+    const session = store.sessions[context.scope.workspaceId];
+    if (!session) return;
+    for (const buffer of Object.values(session.buffers)) {
+      const baseline = formalBaselines.get(buffer);
+      if (!buffer.api || !baseline || !sameProjectSaveValue(context, baseline.context) ||
+          baseline.project.id !== before.project.id || BigInt(baseline.version) > BigInt(before.assets.version)) continue;
+      baseline.project = extendOnlineAssetBaseline(baseline.project, before.project, buffer.api);
+    }
+  }, { flush: "sync" });
+  return store;
 }
 
 export type OnlineStore = ReturnType<typeof createOnlineStore>;

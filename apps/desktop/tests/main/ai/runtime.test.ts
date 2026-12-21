@@ -13,7 +13,7 @@ import { IDS, makeWorkspace, persistWorkspace } from "../helpers/contract-assets
 import { aiReportDigest } from "../../../src/shared/ai/reportDigest.js";
 import type { AiPrepareInput } from "../../../src/shared/ai/contract.js";
 import type { RunResult } from "@apicc/core";
-import { createProjectSnapshot } from "@apicc/core";
+import { createProjectSnapshot, findProjectApi, getSourceApiRevision } from "@apicc/core";
 import { planSelection } from "../../../src/shared/ai/plan.js";
 
 import { createOnlineSession } from "../../../src/main/online/session.js";
@@ -65,6 +65,47 @@ it("PLAN-1 binds the exact authorized cases to a single reviewed model request",
   await expect(runtime.start(start, owner)).rejects.toThrow("ai-preview-unavailable");
   await expect(runtime.prepare({ ...request, planning: { ...planning, targets: [targets[0]!, { ...targets[1]!, caseId: "missing" }] } }, owner)).rejects.toThrow();
   expect(transport).toHaveBeenCalledTimes(1);
+});
+it("rejects a mixed plan and generation request and never dispatches a superseded preview", async () => {
+  const { runtime, session, personal, calls } = await setup(), owner = {};
+  const planning = { kind: "workflow" as const, targets: [IDS.deepApi, IDS.secondApi].map((apiId, index) => ({
+    kind: "case" as const, collectionId: index ? IDS.secondCollection : IDS.collectionOne, apiId, caseId: IDS.sharedCase,
+  })) };
+  const plan = { selection: planSelection(selection.source, planning), planning, bodySelection: [], instruction: "create then query" };
+  const generation = { kind: "request" as const };
+  await expect(runtime.prepare({ ...plan, generation }, owner)).rejects.toThrow("ai-generation-purpose");
+  const first = await runtime.prepare(plan, owner);
+  const api = findProjectApi(session.locateProject(selection.source.project)!.project, IDS.sharedApi)!.api;
+  const copy = structuredClone(api) as import("@apicc/core").ApiAsset;
+  const sourceApiRevision = getSourceApiRevision(copy);
+  const contract = copy.contract;
+  if (contract.request.protocol !== "http") throw new Error("requires-http");
+  const field = { kind: "inline" as const, id: randomUUID(), name: "size", enabled: true, required: false,
+    schema: { kind: "scalar" as const, type: "integer" as const }, description: "", value: "9" };
+  contract.request.query.push(field);
+  const currentDraft = { contract, sourceApiRevision, documentation: "omitted-documentation ".repeat(1000) };
+  const request = { selection, generation, bodySelection: [], currentDraft };
+  const preview = await runtime.prepare(request, owner);
+  expect(preview.preview.generation?.fields.map(f => f.id)).toEqual(["query.size"]);
+  await expect(runtime.start({ operationId: randomUUID(), selection: plan.selection, previewId: first.previewId }, owner)).rejects.toThrow("ai-preview-unavailable");
+  await runtime.prepare(plan, owner);
+  await expect(runtime.start({ operationId: randomUUID(), selection, previewId: preview.previewId }, owner)).rejects.toThrow("ai-preview-unavailable");
+  const settings = await personal.repository.read();
+  settings.bindings[0]!.budgets.maxInputBytes = 4096;
+  await personal.repository.write(settings, settings.revision);
+  await expect(runtime.prepare({ selection, bodySelection: [], currentDraft }, owner)).rejects.toThrow("context-budget");
+  const choices = await runtime.inspectChoices({ operation: "capture", input: { selection, generation, currentDraft } }, owner);
+  const draft = await runtime.prepare({ ...request, choicesId: choices.choicesId }, owner);
+  expect(draft.preview.bytes).toBeLessThanOrEqual(4096);
+  expect(draft.preview.source.unsaved).toBe(true);
+  expect(draft.preview.outbound?.content).not.toContain("omitted-documentation");
+  expect(draft.preview.outbound?.content).toContain("query.size");
+  await expect(runtime.prepare({ ...request, choicesId: choices.choicesId, excludeFields: ["unknown-field"] }, owner)).rejects.toThrow("field-selection-unavailable");
+  await expect(runtime.prepare({ ...request, choicesId: choices.choicesId, excludeFields: ["query"] }, owner)).rejects.toThrow("ai-generation-no-fields");
+  await expect(runtime.prepare({ ...request, currentDraft: { ...currentDraft, sourceApiRevision: "outdated" } }, owner)).rejects.toThrow("ai-draft-source-changed");
+  for (let n = 0; n < 45; n++) contract.request.query.push({ ...field, id: randomUUID(), name: "additionalOrderField" + n });
+  await expect(runtime.prepare(request, owner)).rejects.toThrow("ai-generation-budget");
+  expect(calls).toEqual([]);
 });
 it.each(["policy","personal","gateway"] as const)('A07/A10 checks each online preview again during dispatch and result delivery (%s)',async scenario=>{
   const f=await setup(),owner={};
@@ -151,9 +192,10 @@ it("R7 gives a stable missing-model message when the case-suggestion purpose has
   expect(fixture.calls).toEqual([]);
 });
 
-it("final B I4 valid owned report returns metadata before full count or input budget can block choice", async () => {
+it.each([1, 20])("returns ranked report choices before count (%i) or byte budget can block preview", async evidenceCount => {
   const f = await setup(), owner = {};
-  const document = await f.personal.repository.read(); document.bindings.push({ purpose: "report-analysis", modelProfileId: "m", budgets: { evidenceCount: 1, maxInputBytes: 4096 } });
+  const maxInputBytes = evidenceCount === 1 ? 4096 : 6200;
+  const document = await f.personal.repository.read(); document.bindings.push({ purpose: "report-analysis", modelProfileId: "m", budgets: { evidenceCount, maxInputBytes } });
   await f.personal.repository.write(document, document.revision);
   const project = selection.source.project, definitionRevision = createProjectSnapshot(f.session.locateProject(selection.source.project)!.project).definitionRevision;
   const report: RunResult = { collectionId: IDS.collectionOne, collectionName: "selected report", projectId: project.projectId,
@@ -171,6 +213,19 @@ it("final B I4 valid owned report returns metadata before full count or input bu
   const outcome = await f.runtime.inspectChoices({ operation: "capture", input: captureInput }, owner).then(value => ({ value }), error => ({ error }));
   expect(outcome).toMatchObject({ value: { bodySelection: [], evidence: { section: "evidence", total: 7, selectable: 7, returned: 7, omitted: 0 },
     bodies: { section: "bodies", items: [{ location: "cases[0].evidence.response.body", available: true }] } } });
+  if (!("value" in outcome)) throw outcome.error;
+  const choices = outcome.value;
+  expect(choices.suggestedEvidenceIds).toHaveLength(Math.min(evidenceCount, choices.evidence.total));
+  const selected = choices.suggestedEvidenceIds!.slice(0, 1);
+  if (maxInputBytes === 4096) {
+    await expect(f.runtime.prepare({ ...input, choicesId: choices.choicesId, evidenceSelection: selected }, owner)).rejects.toThrow("context-budget");
+    expect(f.calls).toEqual([]);
+    return;
+  }
+  const summary = await f.runtime.prepare({ ...input, choicesId: choices.choicesId, evidenceSelection: selected }, owner);
+  expect(summary.preview.evidence.map(item => item.kind)).toEqual(["logical-summary"]);
+  expect(summary.preview.bytes).toBeLessThanOrEqual(maxInputBytes);
+  expect(summary.preview.evidenceSelection).toEqual({ total: 7, selected: 1, omitted: 6 });
   expect(f.calls).toEqual([]);
 });
 
@@ -182,7 +237,7 @@ async function choicesPrerequisite(f: Awaited<ReturnType<typeof setup>>, owner: 
   expect(outcome).toHaveProperty("value");
   return "value" in outcome ? outcome.value : null;
 }
-async function ownedReportChoicesFixture(rows = 1) {
+async function ownedReportChoicesFixture(rows = 1, onlyLastFailure = false, recovered = false) {
   const f = await setup(), owner = {}, project = selection.source.project;
   const definitionRevision = createProjectSnapshot(f.session.locateProject(project)!.project).definitionRevision;
   const document = await f.personal.repository.read(); document.bindings.push({ purpose: "report-analysis", modelProfileId: "m", budgets: {} }); await f.personal.repository.write(document, document.revision);
@@ -190,6 +245,19 @@ async function ownedReportChoicesFixture(rows = 1) {
     cases: Array.from({ length: rows }, (_, index) => ({ apiId: IDS.sharedApi, apiName: "saved API", caseId: IDS.sharedCase, caseName: "saved blue", row: index, passed: false, durationMs: 1, assertions: [], locator: { ...selection.business.target, caseId: IDS.sharedCase, scope: "blue" },
       evidence: { identity: { projectId: project.projectId, definitionRevision, locator: { ...selection.business.target, caseId: IDS.sharedCase, scope: "blue" } }, state: "collected", scriptDiagnostics: "not-collected", truncated: false,
         response: { status: 503, headers: { text: "", truncated: false }, body: { text: "FINAL_B_PRIVATE_BODY_MUST_STAY_UNSELECTED", truncated: false } } } })) };
+  if (recovered) {
+    const visits = report.cases.slice(0, -1).map((row, index) => {
+      const identity = { invocationId: "first", nodeVisitId: "visit-" + index };
+      Object.assign(row, identity);
+      return { ...identity, type: "recovered" as const };
+    });
+    report.trace = { events: visits, truncated: false, totalEvents: visits.length };
+  }
+  if (onlyLastFailure) {
+    report.passed = rows - 1;
+    report.failed = 1;
+    report.cases.slice(0, -1).forEach(item => { item.passed = true; item.evidence!.response!.status = 200; });
+  }
   await f.sources.rememberReport(owner, f.session.captureDraftWriteContext(), project, report, report);
   const input: AiPrepareInput = { selection: { source: selection.source, editGeneration: 0, business: { purpose: "report-analysis", report: { kind: "current", expectedReportDigest: await aiReportDigest(report) } } }, bodySelection: [] };
   const captured = await f.sources.capture(input, new AbortController().signal, owner);
@@ -199,6 +267,26 @@ async function ownedReportChoicesFixture(rows = 1) {
   expect(outcome).toHaveProperty("value");
   return { ...f, owner, input, report, choices: "value" in outcome ? outcome.value : null };
 }
+it("keeps an unresolved failure ahead of recovered visits when the catalog is cut", async () => {
+  const f = await ownedReportChoicesFixture(260, false, true);
+  const choices = f.choices!;
+  const row = choices.evidence.items.find(item => item.location === "cases[259]");
+  expect(row?.kind).toBe("case-outcome");
+  expect(choices.suggestedEvidenceIds).toContain(row!.id);
+  expect(f.calls).toEqual([]);
+});
+it("ranks the only failing row before catalog truncation and validates the same IDs during preview", async () => {
+  const f = await ownedReportChoicesFixture(260, true);
+  const choices = f.choices!;
+  expect(choices.evidence).toMatchObject({ total: 1043, selectable: 1000, omitted: 43 });
+  const failure = choices.evidence.items.find(item => item.location === "cases[259]")!;
+  expect(failure.kind).toBe("case-outcome");
+  expect(choices.suggestedEvidenceIds).toContain(failure.id);
+  const preview = await f.runtime.prepare({ ...f.input, choicesId: choices.choicesId, evidenceSelection: [...choices.suggestedEvidenceIds!] }, f.owner);
+  expect(preview.preview.evidence.find(item => item.id === failure.id)?.value).toMatchObject({ passed: false });
+  expect(preview.preview.evidence.some(item => item.location === "cases[259].evidence.response.status")).toBe(true);
+  expect(f.calls).toEqual([]);
+});
 it("final B frontier changing body selection rotates choices and keeps final evidence subset honest", async () => {
   const f = await ownedReportChoicesFixture(); if (!f.choices) return;
   const old = f.choices, location = "cases[0].evidence.response.body", before = JSON.stringify(f.report);

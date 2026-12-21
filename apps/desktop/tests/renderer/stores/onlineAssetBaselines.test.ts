@@ -18,6 +18,108 @@ import { applyDirectoryChange, duplicateAsset, type DirectoryChange } from '../.
 
 const context={serverId:'https://control.test/api/v1',ownerId:'7',scope:{workspaceId:'11',groupId:'22',projectId:'33'}};
 const clone=<T,>(value:T):T=>JSON.parse(JSON.stringify(value));
+it('only advances an unchanged API source after accepting an unrelated online update',async()=>{
+  const f=await fixture('adapter');
+  try {
+    const session=f.adapter.editor.sessions[f.adapter.editor.activeKey!]!;
+    const first=session.sourceApiRevision;
+    f.draft().contract.request.path='/pending';
+    await f.remote(p=>{p.name='Independent project change'},true);
+    const accepted=f.online.execution.view!.assets.manifestHash;
+    expect(accepted).not.toBe(first);
+    expect(session.sourceApiRevision).toBe(accepted);
+    expect(f.draft().contract.request.path).toBe('/pending');
+    await f.remote(p=>{p.collections[0]!.apis[0]!.contract.request.path='/changed'},true);
+    expect(f.online.execution.view!.assets.manifestHash).not.toBe(accepted);
+    expect(session.sourceApiRevision).toBe(accepted);
+    expect(f.draft().contract.request.path).toBe('/pending');
+    expect(f.calls.filter(row=>row.method==='PUT')).toHaveLength(0);
+  }finally{await f.close()}
+});
+it('can bind a newly saved dataset to an open case while retaining the old reference baseline',async()=>{
+  const f=await fixture('adapter');
+  try {
+    const id=crypto.randomUUID();
+    await f.remote(p=>(p.datasets??=[]).push({formatVersion:1,id,name:"AI rows",columns:["page"],rows:[{page:2}]}),true);
+    f.draft().cases[0]!.dataDriver={kind:"dataset",datasetId:id};
+    const saveCase=()=>{
+      const item=f.draft().cases[0]!,session=f.adapter.editor.sessions[f.adapter.editor.activeKey!]!;
+      return f.adapter.bridge.caseDraftSave({...f.locator,caseId:item.id,scope:item.scope},item,session.sourceApiRevision,[],[]);
+    };
+    await saveCase();
+    expect(f.current().cases[0]!.dataDriver).toEqual({kind:"dataset",datasetId:id});
+    expect(f.calls.filter(row=>row.method==='PUT')).toHaveLength(1);
+    await f.remote(p=>{p.datasets!.find(d=>d.id===id)!.rows=[{page:4}]},true);
+    f.draft().cases[0]!.name='Preserve my edits';
+    await expect(saveCase()).rejects.toThrow("online-save-feedback");
+    expect(f.online.execution.saveFeedback).toMatchObject({status:'conflict',conflict:{reason:'dependency-changed'}});
+  }finally{await f.close()}
+});
+
+it.each(["selected", "unrelated", "before-selection", "after-independent-save"] as const)("checks a new dataset against the first pending case binding (%s)", async change => {
+  const f = await fixture("adapter");
+  try {
+    const id = crypto.randomUUID(), other = crypto.randomUUID();
+    const original = clone(f.current().cases[0]!);
+    f.draft().documentation = "Unsaved API documentation";
+    await f.remote(p => (p.datasets ??= []).push(...[id, other].map((key, i) =>
+      ({ formatVersion: 1 as const, id: key, name: "Generated " + i, columns: ["page"], rows: [{ page: 2 }] }))), true);
+    const changeRows = (key: string) => f.remote(p => { p.datasets!.find(d => d.id === key)!.rows = [{ page: 4 }]; }, true);
+    if (change === "after-independent-save") {
+      await f.save();
+      expect(f.current().documentation).toBe("Unsaved API documentation");
+    }
+    if (change === "before-selection" || change === "after-independent-save") await changeRows(id);
+    const before = f.calls.filter(call => call.method === "PUT").length;
+    const active = f.draft().cases[0]!;
+    active.name = "My unsaved case";
+    active.dataDriver = { kind: "dataset", datasetId: id };
+    if (change === "selected" || change === "unrelated") await changeRows(change === "selected" ? id : other);
+    const session = f.adapter.editor.sessions[f.adapter.editor.activeKey!]!;
+    const save = f.adapter.bridge.caseDraftSave({ ...f.locator, caseId: active.id, scope: active.scope }, active, session.sourceApiRevision, [], []);
+    if (change === "selected") {
+      await expect(save).rejects.toThrow("online-save-feedback");
+      expect(f.online.execution.saveFeedback).toMatchObject({ status: "conflict", conflict: { reason: "dependency-changed" } });
+      expect(f.current().cases[0]).toEqual(original);
+      expect(f.calls.filter(call => call.method === "PUT")).toHaveLength(0);
+    } else {
+      await save;
+      expect(f.current().cases[0]).toMatchObject({ name: "My unsaved case", dataDriver: { datasetId: id } });
+      expect(f.calls.filter(call => call.method === "PUT")).toHaveLength(before + 1);
+    }
+    expect(f.draft().cases[0]).toMatchObject({ name: "My unsaved case", dataDriver: { datasetId: id } });
+    expect(f.draft().documentation).toBe("Unsaved API documentation");
+  } finally { await f.close(); }
+});
+
+it.each([
+  ["adapter", "model"], ["adapter", "component"],
+  ["directory", "model"], ["directory", "component"],
+] as const)("protects a newly referenced %s %s changed before the first API save", async (route, kind) => {
+  const f = await fixture(route);
+  try {
+    const id = crypto.randomUUID();
+    f.draft().documentation = "Keep pending documentation";
+    const request = f.draft().contract.request;
+    if (request.protocol !== "http") throw Error("HTTP fixture required");
+    if (kind === "model") {
+      await f.remote(p => p.models.push({ formatVersion: 1, id, name: "New model", description: "", schema: { kind: "scalar", type: "string" } }), true);
+      request.body = { kind: "json", content: '"value"', schema: { kind: "modelRef", modelId: id } };
+      await f.remote(p => { p.models.find(m => m.id === id)!.schema = { kind: "scalar", type: "integer" }; }, true);
+    } else {
+      await f.remote(p => p.components.push({ formatVersion: 1, id, name: "New header", description: "", kind: "parameter",
+        definition: { location: "header", name: "X-New", schema: { kind: "scalar", type: "string" }, required: false, description: "" } }), true);
+      request.headers.push({ kind: "componentRef", id: crypto.randomUUID(), componentId: id, expectedKind: "parameter", enabled: true, value: "value" });
+      await f.remote(p => { p.components.find(c => c.id === id)!.name = "Changed header"; }, true);
+    }
+    const draft = clone(f.draft());
+    await f.save().catch(() => {});
+    expect(f.online.execution.saveFeedback).toMatchObject({ status: "conflict", conflict: { reason: "dependency-changed" } });
+    expect(f.draft()).toEqual(draft);
+    expect(f.calls.filter(call => call.method === "PUT")).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
 async function fixture(route:'directory'|'adapter',configure?:(project:ContractProject)=>void){
   let project=ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
   configure?.(project); let revision=1;

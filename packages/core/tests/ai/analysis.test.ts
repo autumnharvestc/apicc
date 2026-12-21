@@ -85,6 +85,41 @@ describe("strict AI analysis output", () => {
   });
 });
 
+it.each(["recovered", "node-end"] as const)("retains %s for an earlier attempt when trace evidence is omitted", type => {
+  const input = reportInput();
+  const report = input.report as RunResult;
+  const identity = { invocationId: "first", nodeVisitId: "visit" };
+  const first = { ...report.cases[0]!, ...identity, passed: false, attempt: 1 };
+  report.cases = [first, { ...first, invocationId: "second" }];
+  report.trace = { events: [
+    { ...identity, type: "attempt-end", attempt: 1, state: "failed" },
+    { ...identity, type, attempt: 2, state: "passed" },
+  ], truncated: false, totalEvents: 2 };
+  const choices = prepareAiContext(input).evidence.filter(e => e.kind === "case-outcome" || e.location === "trace.events[0]");
+  const selected = prepareAiContext({ ...input, evidenceSelection: choices.map(e => e.id) }).evidence;
+  expect(selected.find(e => e.location === "cases[0]")?.value).toMatchObject({ passed: false, visitRecovered: true });
+  expect(selected.find(e => e.location === "cases[1]")?.value).not.toHaveProperty("visitRecovered");
+  expect(selected.find(e => e.kind === "trace-event")?.value).toMatchObject({ visitRecovered: true });
+  expect(selected.some(e => e.location === "trace.events[1]")).toBe(false);
+});
+
+it("includes the first broken extraction on the correct outcome without values or private names",()=>{
+  const input=reportInput();
+  const record=(input.report as RunResult).cases[0]!;
+  record.failureKind="extraction";
+  const text=(text:string)=>({text,truncated:false});
+  const broken={name:text("orderId"),id:text("hidden-id"),selector:text("hidden-path"),value:text("hidden-data"),
+    status:"failed",published:false,code:text("EXTRACTION_MISSING"),message:text("hidden-message"),sensitive:false};
+  record.evidence!.extractions=[{...broken,status:"passed"},{...broken},{...broken,name:text("later")}];
+  const outcome=()=>prepareAiContext(input).evidence.find(e=>e.kind==="case-outcome")?.value;
+  expect(outcome()).toMatchObject({failedExtraction:{name:"orderId",index:2,code:"EXTRACTION_MISSING"}});
+  expect(JSON.stringify(outcome())).not.toMatch(/hidden-|later/);
+  record.evidence!.extractions=[{...broken,sensitive:true},{...broken}];
+  expect(outcome()).toMatchObject({failedExtraction:{index:1}});
+  expect(JSON.stringify(outcome())).not.toContain("orderId");
+  record.evidence!.extractions=[{...broken,name:text("accessToken")}];
+  expect(JSON.stringify(outcome())).not.toContain("accessToken");
+});
 function reportInput(): Extract<AiContextInput, { purpose: "report-analysis" }> {
   const snapshot = createProjectSnapshot(createContractExecutionProject("https://api.example.com"));
   const report: RunResult = {

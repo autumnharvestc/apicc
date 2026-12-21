@@ -126,6 +126,8 @@ export type AiChoicesPageDto = AiChoicesPageBase & (
   | { section: 'bodies'; items: readonly import('@apicc/core').AiBodyChoice[] }
 );
 export interface AiChoicesDto {
+  /** Locally ranked catalogue IDs, never report values. */
+  suggestedEvidenceIds?: readonly string[];
   choicesId: string; source: AiContextPreviewDto['source']; bodySelection: readonly string[];
   destination: AiContextPreviewDto['destination']; budgets: AiContextPreviewDto['budgets']; budgetSources: AiContextPreviewDto['budgetSources'];
   capabilityStatus: AiContextPreviewDto['capabilityStatus']; warnings: readonly string[];

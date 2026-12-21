@@ -72,9 +72,18 @@ export function decodeAiStringEntries(entries: Array<{ name: string; value: stri
 }
 
 export function decodeAiWireAssertion(wire: z.infer<typeof AiWireAssertionSchema>): Assertion {
+  let expected = wire.expected;
+  // The selector returns a numeric status and membership is type-sensitive.
+  // Only convert unambiguous decimal status codes, never arbitrary strings.
+  if (wire.target === "status" && (wire.op === "in" || wire.op === "notIn") && expected !== null) {
+    const codes: unknown = JSON.parse(expected);
+    if (!Array.isArray(codes) || !codes.length || codes.some(code =>
+      !["string","number"].includes(typeof code) || !/^[1-5]\d\d$/.test(String(code)))) throw new Error("assertion-output-invalid");
+    expected = JSON.stringify(codes.map(Number));
+  }
   return AssertionSchema.parse({
     id: nextId(), target: wire.target, op: wire.op,
-    ...(wire.expected === null ? {} : { expected: wire.expected }),
+    ...(expected === null ? {} : { expected }),
     ...(wire.path === null ? {} : { path: wire.path }),
     ...(wire.headerName === null ? {} : { headerName: wire.headerName }),
     ...(wire.cookieName === null ? {} : { cookieName: wire.cookieName }),

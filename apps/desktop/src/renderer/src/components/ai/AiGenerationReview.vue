@@ -3,7 +3,7 @@ import { computed, inject, ref } from "vue";
 import { Button as AButton, Input as AInput } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
 import type { AiStore } from "../../stores/ai.js";
-import type { GenerationResult, GenerationRow, materialize } from "../../../../shared/ai/generation.js";
+import { GenerationBindingError, type GenerationResult, type GenerationRow, type materialize } from "../../../../shared/ai/generation.js";
 const props=defineProps<{ai:AiStore;info:GenerationResult}>();
 const {t}=useI18n();
 const create=inject<(data:ReturnType<typeof materialize>)=>Promise<boolean>>("aiDatasetDraft");
@@ -15,13 +15,17 @@ const chosen=computed(()=>rows.value.map(r=>({...r,cells:r.cells.filter(c=>selec
 function fieldInfo(id:string) {
   const f=props.info.fields.find(f=>f.id===id)!;
   const min=f.minimum??f.minLength,max=f.maximum??f.maxLength;
-  return [...(f.responses??[]),f.type, min!==undefined?'≥ '+min:'',max!==undefined?'≤ '+max:'',f.exclusiveMinimum!==undefined?'> '+f.exclusiveMinimum:'',f.exclusiveMaximum!==undefined?'< '+f.exclusiveMaximum:''].filter(Boolean).join(" · ");
+  return [...(f.responses??[]),t('generation.types.'+f.type),f.multipleOf!==undefined?t('generation.multiple',{n:f.multipleOf}):'', min!==undefined?'≥ '+min:'',max!==undefined?'≤ '+max:'',f.exclusiveMinimum!==undefined?'> '+f.exclusiveMinimum:'',f.exclusiveMaximum!==undefined?'< '+f.exclusiveMaximum:''].filter(Boolean).join(" · ");
 }
 async function apply(){
   if(busy.value)return;
   busy.value=true;error.value="";
   try {if(!await props.ai.adoptGeneration(chosen.value,create))error.value=t("generation.stale")}
-  catch {error.value=t("generation.error")}
+  catch (reason) {
+    if(kind==="bind" && reason instanceof GenerationBindingError){
+      error.value=t("generation.binding."+reason.reason,{column:reason.column,row:reason.row});
+    }else error.value=t(reason instanceof Error&&reason.message==="ai-generation-bound-field"?"generation.bound":"generation.error");
+  }
   finally {busy.value=false}
 }
 </script>
@@ -35,10 +39,15 @@ async function apply(){
         <a-button size="small" :disabled="rows.length===1" @click="rows.splice(index,1)">{{t("generation.remove")}}</a-button>
       </header>
       <div v-for="cell in row.cells" :key="cell.field" class="field-row">
-        <label><input v-if="kind!=='dataset'" v-model="selected" type="checkbox" :value="cell.field" />{{cell.field}}<small>{{fieldInfo(cell.field)}}</small>
-          <small v-if="kind==='request'||kind==='bind'">{{t('generation.current')}} · {{ai.priorGenerationValue(cell.field)??'—'}}</small>
+        <label>
+          <input v-if="kind!=='dataset'" v-model="selected" @change="error=''" type="checkbox" :value="cell.field" />
+          <span class="field-info"><strong>{{cell.field}}</strong>
+            <small>{{fieldInfo(cell.field)}}</small>
+            <small v-if="kind==='dataset'">→ {{ info.fields.find(f=>f.id===cell.field)?.column }}</small>
+            <small v-if="kind==='request'||kind==='bind'">{{t('generation.current')}} · {{ai.priorGenerationValue(cell.field)??'—'}}</small>
+          </span>
         </label>
-        <select v-if="kind==='bind'" v-model="cell.value" :aria-label="cell.field" :disabled="!selected.includes(cell.field)">
+        <select v-if="kind==='bind'" v-model="cell.value" @change="error=''" :aria-label="cell.field" :disabled="!selected.includes(cell.field)">
           <option v-for="column in info.columns" :key="column">{{column}}</option>
         </select>
         <a-input v-else v-model:value="cell.value" :aria-label="cell.field" :disabled="!selected.includes(cell.field)" :maxlength="512" />
@@ -51,9 +60,17 @@ async function apply(){
 <style scoped>
 article{border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:12px}
 header,.field-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.field-row{display:grid;grid-template-columns:1fr 1fr;margin:8px 0}
-label,select{min-width:0;overflow-wrap:anywhere}
-input[type=checkbox]{margin-right:6px}
-small{display:block;color:var(--text-secondary);font-size:12px}
-[role=alert]{color:var(--danger)}
+.field-row{display:grid;grid-template-columns:minmax(0, 1.2fr) minmax(0, 1fr);margin:0;padding:10px 0}
+.field-row + .field-row{border-top:1px solid var(--border)}
+.field-row:first-child{padding-top:0}
+.field-row:last-child{padding-bottom:0}
+label{display:flex;align-items:flex-start;gap:8px;min-width:0}
+input[type=checkbox]{flex:none;accent-color:var(--accent);margin:3px 0 0}
+.field-info{display:grid;min-width:0;gap:2px;overflow-wrap:anywhere;line-height:1.4}
+.field-info strong{font-weight:600}
+.field-row select{width:100%;min-width:0;height:32px;padding:0 8px;font:inherit;border:1px solid var(--border-strong);border-radius:6px;background:var(--control-bg);color:inherit}
+.field-row select:enabled:hover{border-color:var(--accent)}
+.field-row select:disabled{opacity:.55}
+small{color:var(--text-secondary);font-size:12px}
+[role=alert]{margin:0 0 12px;padding:8px 10px;border:1px solid var(--fail-border);border-radius:6px;background:var(--fail-weak);color:var(--fail);line-height:1.6;overflow-wrap:anywhere}
 </style>

@@ -1,12 +1,20 @@
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDefaultRegistry, fileStorage, TestCaseSchema } from "@apicc/core";
 import type { Workspace } from "@apicc/core";
 import { parse as parseYaml } from "yaml";
 import { resolveAiConfig, runCli } from "../src/main.js";
+
+const tempRoot = resolve(tmpdir());
+const ownedDirectories: string[] = [];
+function temporaryRoot(name: string): string {
+  const dir = mkdtempSync(join(tempRoot, "apicc-ai-" + name));
+  ownedDirectories.push(dir);
+  return dir;
+}
 
 let server: Server;
 let serverBase = "";
@@ -61,7 +69,7 @@ beforeAll(async () => {
   envTrio.APICC_AI_BASE_URL = `${serverBase}/v1`;
 
   // 工作区夹具（fileStorage 落盘）：含 design 与既有用例的 POST 接口
-  root = mkdtempSync(join(tmpdir(), "apicc-ai-e2e-"));
+  root = temporaryRoot("e2e-");
   const ws: Workspace = {
     formatVersion: 1, id: "00000000-0000-4000-8000-000000000001", name: "ai-e2e", variables: {},
     groups: [{
@@ -76,13 +84,16 @@ beforeAll(async () => {
               metadata: { name: "orders", description: "# 创建订单\n- qty 必须为正整数", tags: [], version: "1.0.0", status: "published" },
               request: {
                 protocol: "http", method: "POST", baseUrl: "https://api.example.com", path: "/orders",
-                pathParams: [], query: [], headers: [],
-                cookies: [], auth: { kind: "none" }, body: { kind: "json", content: '{"sku":"A1","qty":1}' },
+                pathParams: [], headers: [],
+                query: [{ kind: "inline", id: "30000000-0000-4000-8000-000000000005", name: "qty",
+                  schema: { kind: "scalar", type: "integer" }, required: true, enabled: true,
+                  description: "订购数量", value: "{{qty}}" }],
+                cookies: [], auth: { kind: "none" }, body: { kind: "json", content: '{"sku":"A1"}' },
               },
               responses: [],
             },
             documentation: "# 创建订单\n- qty 必须为正整数",
-            cases: [{ id: "00000000-0000-4000-8000-000000000015", name: "正常创建订单", scope: "base", parameters: {}, preOperations: [], postOperations: [], assertions: [] }],
+            cases: [{ id: "00000000-0000-4000-8000-000000000015", name: "正常创建订单", scope: "base", parameters: { qty: "1" }, preOperations: [], postOperations: [], assertions: [] }],
           }],
         }],
       }],
@@ -95,18 +106,23 @@ beforeAll(async () => {
   process.chdir(root);
 
   // 空 home（无任何 AI 配置）
-  emptyHome = mkdtempSync(join(tmpdir(), "apicc-ai-home-empty-"));
+  emptyHome = temporaryRoot("home-empty-");
   // 带 ~/.apicc/ai.json 的 home
-  fileHome = mkdtempSync(join(tmpdir(), "apicc-ai-home-file-"));
+  fileHome = temporaryRoot("home-file-");
   mkdirSync(join(fileHome, ".apicc"), { recursive: true });
   writeFileSync(join(fileHome, ".apicc", "ai.json"), JSON.stringify({
     baseUrl: `${serverBase}/v1`, apiKey: API_KEY, model: "test-model",
   }));
 });
 
-afterAll(() => {
-  process.chdir(prevCwd);
-  return new Promise<void>((r) => server.close(() => r()));
+afterAll(async () => {
+  if (prevCwd) process.chdir(prevCwd);
+  if (server?.listening) await new Promise<void>((done) => server.close(() => done()));
+  for (const dir of ownedDirectories) {
+    if (dirname(dir) !== tempRoot || !dir.startsWith(join(tempRoot, "apicc-ai-"))) throw new Error("Unsafe fixture cleanup");
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    expect(existsSync(dir)).toBe(false);
+  }
 });
 
 const run = (argv: string[], logs: string[], deps: Parameters<typeof runCli>[3] = {}) =>
@@ -145,14 +161,14 @@ describe("AI 配置解析（裁定⑤：env 三件套优先 → ~/.apicc/ai.json
   });
 
   it("文件字段不完整 → 可读错误", () => {
-    const home = mkdtempSync(join(tmpdir(), "apicc-ai-home-bad-"));
+    const home = temporaryRoot("home-bad-");
     mkdirSync(join(home, ".apicc"), { recursive: true });
     writeFileSync(join(home, ".apicc", "ai.json"), JSON.stringify({ baseUrl: "https://x", apiKey: "k" }));
     expect(() => resolveAiConfig({ env: {}, homeDir: home })).toThrow(/不完整/);
   });
 
   it("文件不是合法 JSON → 可读错误", () => {
-    const home = mkdtempSync(join(tmpdir(), "apicc-ai-home-broken-"));
+    const home = temporaryRoot("home-broken-");
     mkdirSync(join(home, ".apicc"), { recursive: true });
     writeFileSync(join(home, ".apicc", "ai.json"), "{oops");
     expect(() => resolveAiConfig({ env: {}, homeDir: home })).toThrow(/不是合法 JSON/);
@@ -215,6 +231,7 @@ describe("ai suggest-cases 端到端（替身 OpenAI 兼容端点，零真实网
     const doc = parseYaml(yamlText) as { cases: unknown[] };
     expect(doc.cases).toHaveLength(suggestionCases.length);
     for (const c of doc.cases) expect(() => TestCaseSchema.parse(c)).not.toThrow();
+    expect(doc.cases[0]).toMatchObject({ parameters: { qty: "0" } });
     expect((doc.cases[0] as { name: string }).name).toBe("qty 为 0 应被拒绝");
     expect((doc.cases[0] as { assertions: Array<{ id: string }> }).assertions[0]!.id)
       .toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/); // core 顺修②：id 本地回填
@@ -222,6 +239,21 @@ describe("ai suggest-cases 端到端（替身 OpenAI 兼容端点，零真实网
 
     // 裁定⑦：密钥不出现在任何日志输出
     expect(logs.join("\n")).not.toContain(API_KEY);
+  }, 20000);
+
+  it("未引用的字段不能作为用例参数写入 YAML", async () => {
+    const outFile = join(fileHome, "unreferenced.yaml");
+    replyContent = JSON.stringify({ cases: [{
+      ...wireCases[0], parameters: [{name:"sku", value:"missing"}],
+    }] });
+    const logs: string[] = [];
+    const before = capturedRequests.length;
+    await expect(run(["ai", "suggest-cases", apiPath, "--out", outFile], logs, {
+      aiEnv: envTrio, aiHomeDir: emptyHome,
+    })).rejects.toThrow(/business-output-invalid/);
+    expect(capturedRequests.length).toBeGreaterThan(before);
+    expect(existsSync(outFile)).toBe(false);
+    expect(logs.join("\n")).not.toContain("cases:");
   }, 20000);
 
   it("--limit 1 时超量结果拒绝，不截断为成功", async () => {

@@ -85,7 +85,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     return { api: asset };
   }
   const apiBaselines = new Map<string, { project: ContractProject; version: string }>();
-  function captureApi(where: ApiLocator, expected?: string) {
+  function captureApi(where: ApiLocator, draft: ApiAsset | ApiAsset["cases"][number], expected?: string) {
     if (readOnly()) throw new Error("online-project-read-only");
     assertApiScope(where);
     const root = editorRoot(), key = apiSessionKey(root, where);
@@ -93,8 +93,12 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     const target = apiTarget(where);
     const baseline = session ? JSON.parse(session.snapshot) as ApiAsset : findProjectSaveApi(apiBaselines.get(key)?.project ?? confirmed(), target);
     if (!baseline || session && expected && expected !== session.sourceApiRevision) throw new Error("version_conflict");
+    // Saving documentation or a different case must not freeze every newly
+    // available model or dataset before it has ever been selected.
+    const referenced = "contract" in draft ? draft : { ...baseline, cases: [draft] };
+    const current = confirmed();
     return { key, session, target, baseline, version: apiBaselines.get(key)?.version ?? execution.view!.assets.version,
-      project: extendOnlineAssetBaseline(apiBaselines.get(key)?.project ?? confirmed(),confirmed()) };
+      project: extendOnlineAssetBaseline(apiBaselines.get(key)?.project ?? current, current, referenced) };
   }
   const workflowReceipts = new Map<string, { signature: string; workflow: Workflow }>();
   const credentialAction = async (action: "put" | "remove" | "status", ref: import("@apicc/core").SecretRef, value?: string) => {
@@ -295,7 +299,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
         sourceApiRevision: view.assets.manifestHash, sourceProjectRevision: view.assets.manifestHash } satisfies ApiDetail;
     },
     apiSave: async (where, asset, expected, preview) => {
-      const fixed = captureApi(where, expected);
+      const fixed = captureApi(where, asset, expected);
       const submitted = clone(asset);
       const append = preview?.kind === "append-contract-cases";
       let dependencies = fixed.project;
@@ -330,7 +334,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       return { api: clone(actual), sourceApiRevision: saved.assets.manifestHash, sourceProjectRevision: saved.assets.manifestHash };
     },
     caseDraftSave: async (where, value, expected, deletes) => {
-      const fixed = captureApi(where, expected);
+      const fixed = captureApi(where, value, expected);
       const matches = (item: { id: string; scope: string }, target: { caseId: string; scope: string }) => item.id === target.caseId && item.scope === target.scope;
       const baseline = fixed.baseline.cases.find(item => matches(item, where)) ?? null;
       if (value.id !== where.caseId || value.scope !== where.scope) throw new Error("api-not-found");
@@ -468,6 +472,33 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       env.pane = "gvars"; envs.select(null); execution.error = "workbenchPosition.unavailable";
     }
   }
+  // The first save can be later than the update that changes a newly selected
+  // reference. Pin only the dependencies already in the draft, before that view
+  // leaves the editor. Do not adopt, mutate, or overwrite the working API.
+  const stopReferences = watch(() => execution.view, (view, before) => {
+    if (!view?.project || !before?.project || view.project.id !== before.project.id || before.problems.length) return;
+    const root = editorRoot();
+    for (const [key, session] of Object.entries(editor.sessions)) {
+      const baseline = apiBaselines.get(key);
+      if (session.root !== root || !baseline || baseline.project.id !== before.project.id ||
+          BigInt(baseline.version) > BigInt(before.assets.version)) continue;
+      baseline.project = extendOnlineAssetBaseline(baseline.project, before.project, session.api);
+    }
+  }, { flush: "sync" });
+  // Online API revisions use the project manifest. Saving another asset (e.g. a
+  // generated dataset) advances it even when this API's saved source is identical.
+  // Compare the accepted view with the saved editor baseline, never the working copy.
+  const stopRevision = watch(() => execution.view, view => {
+    if (!view?.project || !execution.project || view.problems.length || execution.projectAccessLost) return;
+    const root = editorRoot();
+    for (const session of Object.values(editor.sessions)) {
+      if (session.root !== root || session.sourceApiRevision === view.assets.manifestHash) continue;
+      const asset = findProjectSaveApi(view.project, apiTarget(session.locator));
+      if (!asset || !sameProjectSaveValue(asset, JSON.parse(session.snapshot))) continue;
+      session.sourceApiRevision = view.assets.manifestHash;
+      session.sourceProjectRevision = view.assets.manifestHash;
+    }
+  });
   const stopRebase = watch(() => execution.appliedUpdate, () => {
     if (!execution.project || !execution.view) return;
     const root = editorRoot(), baseline = confirmed(), view = execution.view;
@@ -486,5 +517,5 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     get assetDrafts() { return activeAssetDrafts(); },
     discardAssetDrafts: () => discardProjectAssetDrafts(activeAssetDrafts()),
     locator, editorRoot, apiEntries, readBindingApi, assetSaving, hasAssetDrafts, hasDrafts, stressEditor, evictTab, validatePosition,
-    stop: () => { stop(); stopRebase(); projectAssetDrafts.clear(); } };
+    stop: () => { stop(); stopReferences(); stopRevision(); stopRebase(); projectAssetDrafts.clear(); } };
 }

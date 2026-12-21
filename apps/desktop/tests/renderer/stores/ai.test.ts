@@ -3,7 +3,9 @@
 //
 // T11 preserves native IDs, explicit selection/adoption and zero automatic save/run.
 // All business fixtures now enter the trusted prepare/confirm/start flow.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { DatasetAsset } from "@apicc/core";
+import { generationCatalog, type GenerationRow, type GenerationTask } from "../../../src/shared/ai/generation.js";
 import { createMemoryApi, AI_FIXTURE_SUGGESTIONS } from "../../../src/renderer/src/api/memory.js";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";
 import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";
@@ -76,6 +78,61 @@ async function withConfig(ctx: Awaited<ReturnType<typeof seeded>>) {
   await ctx.ai.init();
   return ctx;
 }
+
+it.each(["bind", "dataset"] as const)("routes %s adoption to exactly one draft without creating a duplicate", async kind => {
+  const { ai, editor, api } = await withConfig(await seeded());
+  const { contract, cases } = editor.api!;
+  const item = cases[0]!;
+  const identity = { caseId: item.id, scope: item.scope };
+  const dataset: DatasetAsset = { formatVersion: 1, id: crypto.randomUUID(), name: "existing", columns: ["page"], rows: [{page: 2}] };
+  const task: GenerationTask = kind === "bind" ? { kind, datasetId: dataset.id } : { kind };
+  Object.assign(contract.request, {query: [{
+    kind: "inline", id: crypto.randomUUID(), name: "page", required: false, description: "", enabled: true, schema: {kind: "scalar", type: "integer", minimum: 1, maximum: 6}, value: "1"
+  }]});
+  await flushPromises();
+  const rows: GenerationRow[] = [{kind: "valid", cells: [{field: "query.page", value: kind === "bind" ? "page" : "2"}]}];
+  const generation = {...generationCatalog(contract, task, [], dataset), rows};
+  const start = api.aiStart;
+  const prepare = api.aiPrepareAssistance;
+  const prepared: AiPrepareInput[] = [];
+  api.aiPrepareAssistance = async input => { prepared.push(input); return prepare(input); };
+  api.aiStart = async input => {
+    const result = await start(input);
+    if (result.purpose !== "case-suggestion") throw new Error("unexpected generation purpose");
+    return {...result, cases: [], explanations: [], generation};
+  };
+  const create = vi.fn(async () => true);
+  const before = JSON.stringify(cases);
+  const preview = async () => {
+    const snapshot = JSON.stringify(dataset);
+    const current = () => kind !== "bind" || snapshot === JSON.stringify(dataset);
+    await ai.fetchSuggestions(undefined, undefined, current, undefined, undefined, {task, identity, getDataset: () => dataset});
+    expect(prepared.at(-1)?.generation).toEqual(task);
+    expect(ai.outboundPreview).toBeTruthy();
+    await ai.confirmAssistance();
+    expect(ai.businessResult).toMatchObject({cases: [], generation});
+  };
+  await preview();
+  if (kind === "bind") {
+    dataset.rows.splice(0, 1, {page: 3});
+    expect(await ai.adoptGeneration(rows, create)).toBe(false);
+    expect(JSON.stringify(cases)).toBe(before);
+    expect(create).not.toHaveBeenCalled();
+    await preview();
+  }
+  expect(create).not.toHaveBeenCalled();
+  expect(JSON.stringify(cases)).toBe(before);
+  expect(await ai.adoptGeneration(rows, create)).toBe(true);
+  if (kind === "bind") {
+    expect(create).not.toHaveBeenCalled();
+    expect(cases[0]?.dataDriver).toMatchObject({datasetId: dataset.id, bindings: [{field: "query.page", column: "page", type: "integer"}]});
+  } else {
+    expect(create).toHaveBeenCalledExactlyOnceWith({columns: ["page"], rows: [{page: 2}]});
+    expect(JSON.stringify(cases)).toBe(before);
+  }
+  expect(await ai.adoptGeneration(rows, create)).toBe(false);
+  expect(create).toHaveBeenCalledTimes(kind === "dataset" ? 1 : 0);
+});
 
 describe("F7e T11 explicit outbound preparation", () => {
   it("keeps unsaved edits out of saved contract suggestions and still uses them in ordinary suggestions", async () => {

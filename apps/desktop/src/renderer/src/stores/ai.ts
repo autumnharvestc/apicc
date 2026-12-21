@@ -33,7 +33,7 @@ function initialReportSelection(preview: AiContextPreviewDto): string[] | undefi
     if (['case-outcome', 'response-status', 'debug-outcome'].includes(item.kind)) return 3;
     return item.kind === 'trace-event' ? 5 : 4;
   };
-  return preview.evidence.slice(0, 1000).sort((a, b) => priority(a) - priority(b)).slice(0, max).map(item => item.id);
+  return [...preview.evidence].sort((a, b) => priority(a) - priority(b)).slice(0, max).map(item => item.id);
 }
 
 function displayConnection(settings: AiSettingsView | null, preview: AiContextPreviewDto): AiDisplayConnection | null {
@@ -551,10 +551,24 @@ export function createAiStore(deps: {
           if (!current()) { this.staleReport(); return; }
           this.contentChoices = choices; this.contentEvidenceIds = input.evidenceSelection ? [...input.evidenceSelection] : null; choiceInput = prepared;
           prepared.choicesId = choices.choicesId;
-          let preview = await api.aiPrepareAssistance(prepared);
+          const suggested = input.evidenceSelection === undefined ? choices.suggestedEvidenceIds : undefined;
+          if (suggested && suggested.length < choices.evidence.total) this.contentEvidenceIds = prepared.evidenceSelection = [...suggested];
+          let preview;
+          for (;;) {
+            try {
+              preview = await api.aiPrepareAssistance({ ...prepared });
+              break;
+            } catch (error) {
+              if (requestGeneration !== suggestionGeneration) return;
+              if (!current()) { this.staleReport(); return; }
+              const ids=prepared.evidenceSelection ?? suggested;
+              if (!suggested || !ids || ids.length<=1 || !(error instanceof Error) || !error.message.endsWith('context-budget')) throw error;
+              this.contentEvidenceIds = prepared.evidenceSelection = ids.slice(0,Math.floor(ids.length/2));
+            }
+          }
           if (requestGeneration !== suggestionGeneration) return;
           if (!current()) { this.staleReport(); return; }
-          const initial = input.evidenceSelection === undefined && initialReportSelection(preview.preview);
+          const initial = prepared.evidenceSelection === undefined && initialReportSelection(preview.preview);
           if (initial) {
             this.contentEvidenceIds = initial;
             preview = await api.aiPrepareAssistance({ ...prepared, evidenceSelection: initial });

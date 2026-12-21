@@ -75,6 +75,31 @@ function deferred<T>() {
 }
 
 describe("CasePanel", () => {
+  it("clears the bound case request and its settings only on confirmation", async () => {
+    const { wrapper, editor, cases } = await mountCasePanel({ workbench: true });
+    const item = editor.api!.cases[0]!;
+    const clear = vi.spyOn(cases, "clearRequestRestoreFields");
+    Object.assign(item, {
+      requestOverride: JSON.parse(JSON.stringify(editor.api!.contract.request)),
+      requestSettingsOverride: { timeoutMs: 750 },
+      dataDriver: { kind:"dataset", datasetId:"rows", bindings:[{ field:"query.page", column:"number", type:"integer" }] },
+    });
+    await flushPromises();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    try {
+      const button = wrapper.get('[data-testid="case-bindings"] button');
+      await button.trigger("click");
+      expect(item.dataDriver).toBeDefined();
+      expect(item.requestSettingsOverride).toBeDefined();
+      expect(item.requestOverride).toBeDefined();
+      expect(clear).not.toHaveBeenCalled();
+      await button.trigger("click");
+      expect(item.dataDriver).toBeUndefined();
+      expect(item.requestOverride).toBeUndefined();
+      expect(item.requestSettingsOverride).toBeUndefined();
+      expect(clear).toHaveBeenCalledWith({caseId:item.id,scope:item.scope});
+    } finally { confirm.mockRestore();clear.mockRestore(); }
+  });
   it("A04 distinguishes a saved selection from other unsaved case changes", async () => {
     const { wrapper, api, editor, apiLocator } = await mountCasePanel({ workbench: true });
     const original = editor.api!.cases[0]!.name;
@@ -288,10 +313,13 @@ describe("CasePanel", () => {
     const { i18n } = createI18nInstance(); i18n.global.locale.value = locale;
     const items: import('@apicc/core').ExtractionDefinition[] = [{ id: 'e', name: 'business-value', selector: { target: 'bodyJson', path: '$', match: 'first' }, method: 'value', required: true, sensitive: false }];
     const panel = mount(ExtractionEditor, { props: { items }, global: { plugins: [i18n] } });
-    const selects = panel.findAll('select');
-    expect(selects[0]!.get('option[value="bodyJson"]').text()).toBe(locale === 'en' ? 'JSON body' : 'JSON 正文');
-    expect(selects[1]!.get('option[value="all"]').text()).toBe(locale === 'en' ? 'All matches' : '全部匹配');
-    await selects[1]!.setValue('all');
+    const match = panel.get('[data-testid="extraction-match"]');
+    await panel.get('[data-testid="extraction-type"]').setValue("integer");
+    expect(items[0]!.expectedType).toBe("integer");
+    expect(panel.get('[data-testid="extraction-target"]').get('option[value="bodyJson"]').text()).toBe(locale === 'en' ? 'JSON body' : 'JSON 正文');
+    expect(match.get('option[value="all"]').text()).toBe(locale === 'en' ? 'All matches' : '全部匹配');
+    await match.setValue('all');
+    expect(items[0]!.expectedType).toBeUndefined();
     expect(items[0]!.selector).toEqual({ target: 'bodyJson', path: '$', match: 'all' });
     expect(items[0]!.name).toBe('business-value');
     const row: Assertion = { id: 'custom', target: 'bodyJson', path: '$', op: 'plugin.custom', expected: 'unchanged' };
@@ -346,8 +374,8 @@ describe("CasePanel", () => {
     const { wrapper, editor, cases, api, apiLocator } = await mountCasePanel();
     await wrapper.get('[data-testid="extraction-add"]').trigger("click");
     const extraction = wrapper.findComponent(ExtractionEditor);
-    const selects = () => extraction.findAll("select");
-    await selects()[2]!.setValue("regex");
+    const method = () => extraction.get('[data-testid="extraction-method"]');
+    await method().setValue("regex");
     const pattern = extraction.findAll("input").find(input => input.element.parentElement?.textContent?.includes("正则模式"));
     if (!pattern) throw new Error("Expected regex pattern field");
     await pattern.setValue("(?=unsupported)");
@@ -355,7 +383,7 @@ describe("CasePanel", () => {
     const defaultValue = extraction.findAll("input").find(input => input.element.parentElement?.textContent?.includes("缺失默认值"));
     if (!defaultValue) throw new Error("Expected default JSON field");
     if (withJsonError) await defaultValue.setValue("{");
-    await selects()[2]!.setValue("value");
+    await method().setValue("value");
     expect(extraction.find('[role="alert"]').exists()).toBe(withJsonError);
     await defaultValue.setValue("false");
     expect(extraction.find('[role="alert"]').exists()).toBe(false);

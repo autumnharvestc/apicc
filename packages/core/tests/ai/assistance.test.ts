@@ -48,6 +48,14 @@ describe("native structured output wire contract", () => {
     const request: AiContextInput = purpose === "case-suggestion" ? base : purpose === "assertion-suggestion" ? { ...base, purpose, basis: { kind: "contract" } } : { ...base, purpose, reportId: "report", report: { collectionId: ids.collection, collectionName: "existing", startedAt: "2026-10-30T00:00:00Z", finishedAt: "2026-10-30T00:00:01Z", total: 0, passed: 0, failed: 0, cases: [] } };
     strictNativeObjects(prepareAiContext(request).outputSchema);
   });
+  it("does not accept inert case parameters as a static request change", () => {
+    const preview = prepareAiContext(input());
+    const candidate = { ...wireCase, parameters:[{name:"unusedOrderCount",value:"5"}], preOperations:[], postOperations:[] };
+    expect(() => parseAiCaseOutput(JSON.stringify({cases:[candidate]}),preview)).toThrow("case-output-invalid");
+    expect(preview.messages[0]!.content).toContain("caseParameterNames");
+    expect(parseAiCaseOutput(JSON.stringify({cases:[{...candidate,parameters:[]}]}),preview).cases).toHaveLength(1);
+  });
+
   it("decodes_formal_case_parameters_operations_and_assertions_with_local_identities", () => {
     const preview = prepareAiContext(input());
     const decoded = parseAiCaseOutput(JSON.stringify({ cases: [wireCase] }), preview);

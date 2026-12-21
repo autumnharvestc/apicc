@@ -121,10 +121,32 @@ export function projectAiReport(input: Extract<AiContextInput, { purpose: "repor
     add("logical-summary", "reportingUnits", reportingUnits(report).summary);
     add("request-summary", "requestFacts", report.requestFacts ?? null, report.requestFacts ? "collected" : "legacy");
     if (!report.requestFacts) omitted.push({ item: "requestFacts", reason: "legacy-not-collected" });
+    // Resolve recovery before evidence selection. The terminal trace event can be outside
+    // the user's selection even if the failed attempt itself is in the report.
+    const visitKey = (invocation: unknown, visit: unknown) => JSON.stringify([invocation, visit]);
+    const recovered = new Set((report.trace?.events ?? [])
+      .filter(event => event.nodeVisitId && (event.type === "recovered" || (event.type === "node-end" && event.state === "passed")))
+      .map(event => visitKey(event.invocationId, event.nodeVisitId)));
     report.cases.forEach((outcome, index) => {
       const fields = ["apiId", "apiName", "caseId", "caseName", "passed", "skipped", "skipReason", "durationMs", "error", "failureKind", "locator", "row", "scope", "nodeId", "workflowId", "entryId", "suiteRow", "invocationId", "parentInvocationId", "invocationPath", "nodeVisitId", "attempt"] as const;
-      const row = Object.fromEntries(fields.filter(key => Object.hasOwn(outcome, key)).map(key => [key, outcome[key as keyof typeof outcome]]));
+      const row: Record<string, unknown> = Object.fromEntries(fields.filter(key => Object.hasOwn(outcome, key)).map(key => [key, outcome[key as keyof typeof outcome]]));
+      if (row.passed === false && row.nodeVisitId && recovered.has(visitKey(row.invocationId, row.nodeVisitId))) {
+        row.visitRecovered = true;
+      }
       row.assertions = outcome.assertions.map(assertion => ({ pass: assertion.pass, code: assertion.code, kind: assertion.kind, message: assertion.message }));
+      // Preserve the first failed assignment even when the model budget excludes the trace.
+      // No extractor values, paths, defaults, patterns, arbitrary diagnostics or private labels.
+      const extractions = outcome.evidence?.state === "collected" ? outcome.evidence.extractions : undefined;
+      const first = extractions?.findIndex(item => item.status === "failed") ?? -1;
+      const broken = extractions?.[first];
+      if (broken && outcome.failureKind === "extraction") {
+        const name = broken.name.text;
+        const allowed = !broken.sensitive && !broken.name.truncated && !broken.name.omitted &&
+          /^[\p{L}_][\p{L}_\d.-]{0,63}$/u.test(name) &&
+          !/(?:secret|password|credential|passwd|token|cookie|auth|key|session|signature|private|bearer|密钥|密码|口令|凭据|令牌)/i.test(name);
+        row.failedExtraction = { index: first + 1, ...(allowed ? { name } : {}),
+          ...(/^EXTRACTION_(?:MISSING|TYPE)$/.test(broken.code.text) ? {code:broken.code.text} : {}) };
+      }
       add("case-outcome", `cases[${index}]`, row);
       executionEvidence(outcome.evidence, `cases[${index}].evidence`);
     });
@@ -133,7 +155,14 @@ export function projectAiReport(input: Extract<AiContextInput, { purpose: "repor
     if (report.workflow) add("workflow", "workflow", report.workflow);
     if (report.trace) {
       add("trace-summary", "trace", { totalEvents: report.trace.totalEvents, truncated: report.trace.truncated });
-      report.trace.events.forEach((event, index) => add("trace-event", `trace.events[${index}]`, event));
+      report.trace.events.forEach((event, index) => {
+        const record: Record<string, unknown> = { ...event };
+        delete record.visitRecovered;
+        if ((event.state === "failed" || event.type === "node-failure") && recovered.has(visitKey(event.invocationId, event.nodeVisitId))) {
+          record.visitRecovered = true;
+        }
+        add("trace-event", `trace.events[${index}]`, record);
+      });
     } else { add("trace-summary", "trace", null, "not-collected"); omitted.push({ item: "trace", reason: "not-collected" }); }
   } else {
     add("stress-verdict", "verdict", report.verdict ?? null);

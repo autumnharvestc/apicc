@@ -24,6 +24,11 @@ export function parseAiCaseOutput(text: string, preview: AiContextPreview): { ca
     if (wire.cases.length > (preview.limit ?? DEFAULT_SUGGEST_LIMIT)) throw new Error("case-output-invalid");
     const knownEvidence = new Set(preview.evidence.map(item => item.id));
     if (wire.cases.some(candidate => candidate.evidenceIds.some(id => !knownEvidence.has(id)))) throw new Error("case-output-invalid");
+    // Explicit scripts may consume parameters themselves and require a separate
+    // trust decision. A declarative case must actually target a request slot.
+    const names = preview.caseParameterNames;
+    if (names && wire.cases.some(candidate => !candidate.preOperations.length && !candidate.postOperations.length &&
+      candidate.parameters.some(parameter => !names.includes(parameter.name)))) throw new Error("case-output-invalid");
     const decoded = wire.cases.map(candidate => ({
       name: candidate.name, scope: candidate.scope, parameters: decodeAiStringEntries(candidate.parameters),
       preOperations: candidate.preOperations.map(operation => ({ ...operation, id: nextCaseId() })),
