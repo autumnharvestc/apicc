@@ -27,6 +27,7 @@ public class AuthService {
     /** bcrypt 强度 ≥10（计划任务 3 约定）。 */
     private static final int BCRYPT_STRENGTH = 10;
 
+    @org.springframework.beans.factory.annotation.Autowired private LocalFactors factors;
     private final UserRepo users;
     private final TokenRepo tokens;
     private final TokenService tokenService;
@@ -124,6 +125,7 @@ public class AuthService {
             if(!Instant.now().isBefore(until)) throw invalid();
             if(!changing) throw new ApiException(HttpStatus.FORBIDDEN,"password_change_required","请先修改临时密码");
         });
+        factors.verify(current.id(),request.otp());
         return current;
     }
 
@@ -167,9 +169,11 @@ public class AuthService {
 
     @Transactional
     public void activate(String code,String replacement) {
-        Long userId=users.lockActivation(tokenService.sha256Hex(code)).orElseThrow(() ->
-                new ApiException(HttpStatus.BAD_REQUEST,"invalid_activation","激活码无效或已过期"));
-        replace(userId,replacement,"activation-used");
+        String hash=tokenService.sha256Hex(code);
+        var activation=users.lockActivation(hash);
+        long userId=activation.orElseGet(()->factors.redeem(hash));
+        if(activation.isPresent())factors.verifyAddress(userId);
+        replace(userId,replacement,activation.isPresent()?"activation-used":"password-recovered");
     }
 
     private void replace(Long userId,String replacement,String action) {

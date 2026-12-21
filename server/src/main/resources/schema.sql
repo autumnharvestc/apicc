@@ -659,3 +659,28 @@ CREATE TABLE IF NOT EXISTS auth_exchanges (
     lookup_hash VARCHAR(64) PRIMARY KEY, payload CLOB NOT NULL, expires_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
 CREATE INDEX IF NOT EXISTS auth_exchange_expiry ON auth_exchanges(expires_at);
+
+
+CREATE TABLE IF NOT EXISTS scim_resources (
+  id VARCHAR(36) PRIMARY KEY, issuer VARCHAR(1024) NOT NULL, kind VARCHAR(6) NOT NULL,
+  external_id VARCHAR(255) NOT NULL, canonical_name VARCHAR(255), display_name VARCHAR(255) NOT NULL,
+  active BOOLEAN NOT NULL, removed BOOLEAN NOT NULL, revision BIGINT NOT NULL,
+  UNIQUE (issuer,kind,external_id), UNIQUE (issuer,kind,canonical_name)
+);
+CREATE TABLE IF NOT EXISTS scim_members (
+  group_id VARCHAR(36) NOT NULL, user_id VARCHAR(36) NOT NULL, PRIMARY KEY (group_id,user_id),
+  FOREIGN KEY (group_id) REFERENCES scim_resources(id), FOREIGN KEY (user_id) REFERENCES scim_resources(id)
+);
+CREATE INDEX IF NOT EXISTS scim_members_by_user ON scim_members(user_id);
+
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS verified_email VARCHAR(254);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS activation_email VARCHAR(254);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_hash VARCHAR(64);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_expires_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_factor BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS uk_recovery_hash ON users(recovery_hash);
+CREATE TABLE IF NOT EXISTS local_factors (
+    user_id BIGINT PRIMARY KEY, secret VARCHAR(256), last_step BIGINT NOT NULL DEFAULT -1,
+    pending VARCHAR(256), session_id VARCHAR(64), expires_at TIMESTAMP WITH TIME ZONE
+);

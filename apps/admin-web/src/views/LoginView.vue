@@ -31,6 +31,7 @@ const router = useRouter();
 const mode = ref<"login" | "register">("login");
 // 注册开关（服务端 auth/config）：关闭时隐藏注册页签（独立部署/非注册模式不显示不可用的功能）
 const allowRegistration = ref(false);
+const recovery=ref(false),otpEnabled=ref(false),challenge=ref(false),otp=ref(""),requesting=ref(false);
 const enterprise=ref(false);
 const enforced=ref(false);
 const redirecting=ref(false);
@@ -44,6 +45,8 @@ async function fetchAllowRegistration() {
     enterprise.value=!!config.oidcEnabled;
     providers.value=config.oidcProviders??[];
     enforced.value=!!config.oidcRequired;
+    recovery.value=!!config.recoveryEnabled;
+    otpEnabled.value=!!config.otpEnabled;
   } catch {
     allowRegistration.value = false; // 探测失败按关闭处理：不显示可能不可用的注册入口
   }
@@ -56,6 +59,24 @@ const registerOk = ref(false);
 if(route.query.identity==="denied" || route.query.identity==="conflict"){
   sessionStorage.removeItem("apicc.oidc.pending");
   formError.value=t(route.query.identity==="conflict"?"identity.conflict":"identity.denied");
+}
+const fragment=new URLSearchParams(window.location.hash.slice(1)).get("activate");
+if(fragment && /^[A-Za-z0-9_-]{32,128}$/.test(fragment)){
+  history.replaceState(history.state,"",window.location.pathname+window.location.search);
+  editPassword.value="activate";password.value=fragment;
+}
+function cancelChallenge(){
+  challenge.value=false;otp.value=password.value=formError.value="";props.session.error=null;
+}
+async function forgot(){
+  if(requesting.value)return;
+  if(!username.value.trim()){formError.value=t("login.usernameRequired");return;}
+  requesting.value=true;cancelChallenge();
+  try{
+    await props.client.request({method:"POST",path:"/auth/forgot",anonymous:true,body:{username:username.value.trim()}});
+    editPassword.value="activate";changed.value=false;
+  }catch{formError.value=t("identity.failed");}
+  finally{requesting.value=false;}
 }
 async function federate() {
   if(redirecting.value)return;
@@ -93,7 +114,9 @@ async function onLogin() {
     formError.value = t("login.passwordRequired");
     return;
   }
-  await props.session.login({ username: username.value.trim(), password: password.value });
+  await props.session.login({ username: username.value.trim(), password: password.value,...(otp.value?{otp:otp.value}:{}) });
+  otp.value="";
+  if(props.session.errorCode==="otp_required"){challenge.value=true;props.session.error=null;return;}
   if(props.session.errorCode==="password_change_required") {
     props.session.error=null;
     editPassword.value="change";
@@ -145,7 +168,7 @@ async function onRegister() {
       <SessionNotice :session="session" />
       <p class="login-sub">{{ t("login.subtitle") }}</p>
       <PasswordForm v-if="editPassword" :client="client" :activation="editPassword==='activate'" :username="username"
-        :old-password="editPassword==='activate'?'':password" @changed="finishPassword" @cancel="editPassword=null;password=''" />
+        :old-password="password" :otp-enabled="otpEnabled" @changed="finishPassword" @cancel="editPassword=null;password=''" />
       <a-tabs v-else v-model:active-key="mode">
         <a-tab-pane key="login">
           <template #tab><span data-testid="login-tab">{{ t("login.tabLogin") }}</span></template>
@@ -175,9 +198,15 @@ async function onRegister() {
                 @press-enter="onLogin"
               />
             </label>
+            <label v-if="challenge" class="auth-field">
+              {{locale.startsWith('zh')?'动态验证码':'Verification code'}}
+              <a-input v-model:value="otp" inputmode="numeric" autocomplete="one-time-code" :maxlength="6" data-testid="login-otp" @press-enter="onLogin" />
+            </label>
+            <a-button v-if="challenge" @click="cancelChallenge">{{t('common.cancel')}}</a-button>
             <a-button type="primary" block :loading="session.submitting" data-testid="login-submit" @click="onLogin">
               {{ t("login.submitLogin") }}
             </a-button>
+            <a-button v-if="recovery" type="link" data-testid="identity-forgot" :loading="requesting" @click="forgot">{{locale.startsWith('zh')?'忘记密码':'Forgot password'}}</a-button>
             <a-button type="link" data-testid="identity-activate" @click="editPassword='activate';formError='';changed=false;password=''">{{t("identity.recovery")}}</a-button>
           </div>
         </a-tab-pane>

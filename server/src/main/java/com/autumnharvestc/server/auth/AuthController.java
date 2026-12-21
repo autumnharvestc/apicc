@@ -36,6 +36,7 @@ public class AuthController {
     @Autowired private WebSessions web;
     @Autowired private EnterpriseIdentity identity;
     @Autowired private EnterpriseAccounts accounts;
+    @Autowired private LocalFactors factors;
     @Autowired private AuthAttempts attempts;
     @Autowired private TokenRepo tokens;
     @Autowired private ApplicationEventPublisher events;
@@ -49,7 +50,7 @@ public class AuthController {
     public Map<String, Object> config() {
         return Map.of("allowRegistration", auth.registrationOpen(),"oidcEnabled",identity.issuer()!=null,
                 "oidcRequired",identity.requireOidc(),"oidcLogout",identity.choices().stream().anyMatch(EnterpriseIdentity.Choice::logout),
-                "oidcProviders",identity.choices());
+                "oidcProviders",identity.choices(),"otpEnabled",factors.enabled(),"recoveryEnabled",factors.mailAvailable());
     }
 
     /** 201 {id, username, displayName}；409 username_taken；403 registration_disabled；400 校验。 */
@@ -89,13 +90,13 @@ public class AuthController {
         return web.view(device,web.cookie(req),UserView.of(user));
     }
 
-    public record Change(@NotBlank String username,@NotBlank String password,@NotBlank String newPassword) {}
+    public record Change(@NotBlank String username,@NotBlank String password,@NotBlank String newPassword,@Pattern(regexp="[0-9]{6}")String otp) {}
     public record Activate(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{32,128}") String code,@NotBlank String newPassword) {}
 
     @PostMapping("/api/v1/auth/password")
     public ResponseEntity<Void> change(@Valid @RequestBody Change input,HttpServletRequest req) {
         return attempts.attempt(req.getRemoteAddr(),input.username(),()-> {
-            auth.change(new LoginRequest(input.username(),input.password()),input.newPassword());
+            auth.change(new LoginRequest(input.username(),input.password(),input.otp()),input.newPassword());
             return ResponseEntity.noContent().build();
         });
     }

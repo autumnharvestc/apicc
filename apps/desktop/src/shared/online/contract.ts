@@ -46,7 +46,7 @@ export const OnlineProjectRoleSchema = z.enum(["OWNER", "ADMIN", "EDITOR", "VIEW
 export const OnlineUserSchema = z.object({ id: z.string(), username: z.string(), displayName: z.string() });
 /** 认证面公开配置（无认证端点 /api/v1/auth/config）：登录对话框按此隐藏注册入口。 */
 export const OnlineAuthConfigSchema = z.object({ allowRegistration: z.boolean(), oidcEnabled:z.boolean().optional(),
-  oidcRequired:z.boolean().optional(),oidcLogout:z.boolean().optional(),
+  oidcRequired:z.boolean().optional(),oidcLogout:z.boolean().optional(),otpEnabled:z.boolean().optional(),recoveryEnabled:z.boolean().optional(),
         oidcProviders:z.array(z.object({id:z.string(),label:z.string()})).optional() });
 export type OnlineAuthConfig = z.infer<typeof OnlineAuthConfigSchema>;
 /** Same new-password policy as Java/BCrypt: preserve text, at least 8 UTF-16 units, at most 72 UTF-8 bytes. */

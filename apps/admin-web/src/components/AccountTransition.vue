@@ -28,6 +28,7 @@ const actions=computed(()=>{
   if(ownerSpaces.value.size)list.push("owner");
   if(props.actor===props.user.id && props.user.role==="SUPERADMIN")list.push("platform");
   if(preview.value?.approvalRequired && !props.user.disabled)list.push("activation","password-reset","workspace-role");
+  if(preview.value?.approvalRequired && !props.user.disabled && props.user.role==="USER")list.push("mfa-reset");
   return list;
 });
 const transfer=computed(()=>action.value==="owner" || action.value==="platform");

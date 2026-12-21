@@ -375,7 +375,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.NetworkProfilesSave]: z.tuple([NetworkProfilesSaveInputSchema]),
   [IpcChannel.NetworkSecretImport]: z.tuple([NetworkSecretImportInputSchema]),
   [IpcChannel.OnlineRegister]: z.tuple([OnlineRegisterInputSchema.strict().extend({ baseUrl: OnlineBaseUrlSchema }).strict()]),
-  [IpcChannel.OnlineLogin]: z.tuple([z.union([z.object({ baseUrl: OnlineBaseUrlSchema, username: z.string(), password: z.string() }).strict(),
+  [IpcChannel.OnlineLogin]: z.tuple([z.union([z.object({ baseUrl: OnlineBaseUrlSchema, username: z.string(), password: z.string(),otp:z.string().regex(/^[0-9]{6}$/).optional() }).strict(),
     z.object({baseUrl:OnlineBaseUrlSchema,method:z.literal("oidc"),provider:z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional()}).strict()])]),
   [IpcChannel.OnlineIdentity]: z.tuple([OnlineIdentitySchema]),
   [IpcChannel.OnlineAuthConfig]: z.tuple([OnlineBaseUrlSchema]),

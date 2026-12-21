@@ -271,12 +271,18 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
         throw Error("identity-session-expired");
       }
       if(!response.ok)throw Error("identity-operation-failed");
+      if(input.action==="enroll"){
+        const value=await response.json() as {secret?:unknown};
+        checkOwner();
+        if(typeof value?.secret!=="string" || !/^[A-Z2-7]{32}$/.test(value.secret))throw Error("identity-operation-failed");
+        return {secret:value.secret};
+      }
       if(input.action==="devices"){
         const rows=await readDevices(response);
         checkOwner();
         return rows;
       }
-      if(input.action==="all" || input.action==="provider"){
+      if(input.action==="all" || input.action==="provider" || input.action==="confirm"){
         invalidate(input.baseUrl);
         if(input.action==="provider"){
           try{
@@ -307,8 +313,9 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
           client.setToken(result.token);
         } finally { if(pending?.controller===controller)pending=undefined; }
       }else {
-        try { result=await client.login({username:input.username,password:input.password}); }
+        try { result=await client.login({username:input.username,password:input.password,...(input.otp?{otp:input.otp}:{})}); }
         catch(error) {
+          if(error && typeof error==="object" && "code" in error && error.code==="otp_required")throw new Error("otp_required");
           if(error && typeof error==="object" && "code" in error && error.code==="password_change_required")
             throw new Error("password_change_required");
           throw error;

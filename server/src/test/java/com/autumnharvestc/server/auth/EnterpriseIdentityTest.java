@@ -32,7 +32,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:enterprise-auth;DB_CLOSE_DELAY=-1",
-        "apicc.server.admin-password=synthetic-root","apicc.identity.require-oidc=true","apicc.identity.emergency-admin=admin",
+        "apicc.server.admin-password=synthetic-root","apicc.identity.require-oidc=true","apicc.scim.enabled=true",
+        "apicc.scim.clients.default.actor=admin","apicc.scim.clients.default.token=synthetic-directory-credential-only-00000000","apicc.identity.emergency-admin=admin",
         "apicc.identity.public-origin=http://127.0.0.1:8080","apicc.identity.client-id=workbench",
         "apicc.identity.client-secret=synthetic-secret","apicc.identity.acr=two-factor","apicc.identity.provision=true",
         "apicc.identity.mappings[0].group=developers","apicc.identity.mappings[0].workspace=1",
@@ -238,6 +239,64 @@ class EnterpriseIdentityTest {
         assertThat(session(next.getCookie("apicc_session"),200).path("user").path("id").asLong()).isEqualTo(uid);
         session(cookie,401);
         assertThat(access.resolve(uid,1L,301L).capabilities()).containsExactly(Capability.HISTORY_READ);
+    }
+    private static final String SCIM="/api/v1/scim/v2/default/";
+    private static final String MEDIA="application/scim+json";
+    private MvcResult writeDirectory(String token,String path,String method,Object input,String etag,int expected) throws Exception {
+        var req=request(org.springframework.http.HttpMethod.valueOf(method),SCIM+path)
+                .header("Authorization",token).contentType(MEDIA).content(json.writeValueAsBytes(input));
+        if(etag!=null)req.header("If-Match",etag);
+        return mvc.perform(req).andExpect(status().is(expected)).andReturn();
+    }
+    private Map<String,Object> patch(String op,String path,Object value) {
+        return Map.of("schemas",List.of("urn:ietf:params:scim:api:messages:2.0:PatchOp"),
+                "Operations",List.of(Map.of("op",op,"path",path,"value",value)));
+    }
+    @Test void directoryCredentialOnlyAppliesToItsBoundSourceAndCannotAccessTheConsole() throws Exception {
+        String header="Bearer synthetic-directory-credential-only-00000000";
+        mvc.perform(get(SCIM+"Users").header("Authorization",header)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/scim/v2/partner/Users").header("Authorization",header)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/admin/users").header("Authorization",header)).andExpect(status().isUnauthorized());
+    }
+    @Test void directoryUsersAndGroupsBindStableSubjectsAndRevokeBeforeReentry() throws Exception {
+        String token=administrator();
+        var claim=Map.of("schemas",List.of("urn:ietf:params:scim:schemas:core:2.0:User"),
+                "externalId",subject,"userName","staff-"+subject,"displayName","Member","active",true);
+        var created=writeDirectory(token,"Users","POST",claim,null,201);
+        String user=body(created).get("id").asText(), path="Users/"+user;
+        String version=created.getResponse().getHeader("ETag");
+        assertThat(body(writeDirectory(token,"Users","POST",claim,null,409)).get("scimType").asText()).isEqualTo("uniqueness");
+        var filtered=mvc.perform(get(SCIM+"Users").param("filter","externalId eq \""+subject+"\"")
+                .header("Authorization",token)).andExpect(status().isOk()).andReturn();
+        assertThat(body(filtered).path("totalResults").asInt()).isEqualTo(1);
+        var renamed=writeDirectory(token,path,"PATCH",patch("replace","displayName","New"),version,200);
+        assertThat(body(renamed).get("displayName").asText()).isEqualTo("New");
+        writeDirectory(token,path,"PATCH",patch("replace","active",false),version,412);
+        version=renamed.getResponse().getHeader("ETag");
+        var group=Map.of("schemas",List.of("urn:ietf:params:scim:schemas:core:2.0:Group"),
+                "externalId","team-"+subject,"displayName","developers","members",List.of(Map.of("value",user)));
+        var createdGroup=writeDirectory(token,"Groups","POST",group,null,201);
+        String groupPath="Groups/"+body(createdGroup).get("id").asText();
+        String groupTag=createdGroup.getResponse().getHeader("ETag");
+        writeDirectory(token,groupPath,"PATCH",patch("add","members",List.of(Map.of("value",user))),groupTag,200);
+        var cookie=finish(start(false,null),"ok").getResponse().getCookie("apicc_session");
+        long uid=session(cookie,200).path("user").path("id").asLong();
+        assertThat(access.resolve(uid,1L,301L).effectiveRole()).contains(Role.EDITOR);
+        var removed=writeDirectory(token,groupPath,"PATCH",patch("remove","members[value eq \""+user+"\"]",List.of()),groupTag,200);
+        assertThat(access.resolve(uid,1L,301L).effectiveRole()).isEmpty();
+        session(cookie,401);
+        writeDirectory(token,groupPath,"DELETE",Map.of(),removed.getResponse().getHeader("ETag"),204);
+        var off=writeDirectory(token,path,"PATCH",patch("replace","active",false),version,200);
+        assertThat(finish(start(false,null),"ok").getResponse().getRedirectedUrl()).endsWith("identity=denied");
+        var on=writeDirectory(token,path,"PATCH",patch("replace","active",true),off.getResponse().getHeader("ETag"),200);
+        var fresh=finish(start(false,null),"ok").getResponse().getCookie("apicc_session");
+        assertThat(session(fresh,200).path("user").path("id").asLong()).isEqualTo(uid);
+        session(cookie,401);
+        localState(token,uid,"disable",204);
+        writeDirectory(token,path,"DELETE",Map.of(),on.getResponse().getHeader("ETag"),204);
+        var restored=writeDirectory(token,"Users","POST",claim,null,201);
+        assertThat(body(restored).get("id").asText()).isEqualTo(user);
+        assertThat(db.queryForObject("SELECT disabled FROM users WHERE id=?",Boolean.class,uid)).isTrue();
     }
     private String administrator() throws Exception {
         return "Bearer "+body(mvc.perform(post("/api/v1/auth/login").contentType("application/json")

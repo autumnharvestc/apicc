@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FactorPanel from "./FactorPanel.vue";
 import { computed, ref, watch, onBeforeUnmount } from "vue";
 import type { OnlineDevices } from "../../../shared/online/identity.js";
 import { useI18n } from "vue-i18n";
@@ -65,6 +66,7 @@ const secretAction=ref<"change"|"activate"|null>(null);
 const replacement=ref("");
 const code=ref("");
 const securityBusy=ref(false);
+const recovery=ref(false),otpEnabled=ref(false),showFactor=ref(false),challenge=ref(false),otp=ref("");
 const devices=ref<OnlineDevices|null>(null);
 const deviceAction=ref<{kind:"all"|"provider"|"revoke";id?:string;label:string}|null>(null);
 const resultMessage=ref("");
@@ -78,6 +80,8 @@ watch(
   async ([open, baseUrl], _previous, onCleanup) => {
     const generation = ++authConfigGeneration;
     enterprise.value=false;
+    recovery.value=otpEnabled.value=challenge.value=showFactor.value=false;
+    otp.value="";
     providers.value=[];
     provider.value="default";
     enforced.value=false;
@@ -100,6 +104,7 @@ watch(
       if (isCurrent()) {
         allowRegistration.value=config.allowRegistration;
         enterprise.value=!!config.oidcEnabled;
+        recovery.value=!!config.recoveryEnabled;otpEnabled.value=!!config.otpEnabled;
         providers.value=config.oidcProviders??[];
         enforced.value=!!config.oidcRequired;
         providerLogout.value=!!config.oidcLogout;
@@ -181,7 +186,13 @@ async function onLogin() {
     return;
   }
   const generation = formGeneration;
-  await props.online.login(username.value.trim(), password.value);
+  if(otp.value)await props.online.login(username.value.trim(),password.value,false,undefined,otp.value);
+  else await props.online.login(username.value.trim(), password.value);
+  if(generation!==formGeneration)return;
+  otp.value="";
+  if(props.online.error?.includes("otp_required")){
+    challenge.value=true;props.online.error=null;return;
+  }
   if(generation===formGeneration && props.online.error?.includes("password_change_required")) {
     props.online.error=null;
     secretAction.value="change";
@@ -211,6 +222,42 @@ async function federate() {
     }
   } finally { if(generation===formGeneration)waiting.value=false; }
 }
+function cancelChallenge(){
+  challenge.value=false;otp.value=password.value=formError.value="";props.online.error=null;
+}
+async function forgot(){
+  const baseUrl=props.online.activeBaseUrl;
+  if(!baseUrl || securityBusy.value)return;
+  if(!username.value.trim()){formError.value=t("online.usernameRequired");return;}
+  const generation=formGeneration;
+  securityBusy.value=true;cancelChallenge();
+  try{
+    await props.apicc.onlineIdentity({action:"forgot",baseUrl,username:username.value.trim()});
+    if(generation===formGeneration)secretAction.value="activate";
+  }catch{if(generation===formGeneration)formError.value=t("identity.failed");}
+  finally{if(generation===formGeneration)securityBusy.value=false;}
+}
+function factorOwner(){
+  const baseUrl=props.online.activeBaseUrl,user=props.online.user;
+  if(!baseUrl || !user)throw Error("online-session-changed");
+  return {baseUrl,userId:user.id};
+}
+async function startFactor(password:string,otp?:string){
+  const response=await props.apicc.onlineIdentity({...factorOwner(),action:"enroll",username:props.online.user!.username,password,otp});
+  if(Array.isArray(response))throw Error("identity-operation-failed");
+  return response.secret;
+}
+async function confirmFactor(code:string){
+  if(props.tabs.tabs.some(tab=>tab.workspaceRef.kind==="online" && props.tabs.projectHasDrafts(tab.tabId))){
+    formError.value=t("identity.drafts");throw Error("drafts");
+  }
+  const generation=formGeneration,owner=props.online.user;
+  await props.apicc.onlineIdentity({...factorOwner(),action:"confirm",code});
+  if(generation===formGeneration && props.online.user===owner)await doLogout();
+}
+async function cancelFactor(){
+  if(props.online.user)await props.apicc.onlineIdentity({...factorOwner(),action:"abandon"});
+}
 async function updatePassword() {
   const action=secretAction.value;
   const baseUrl=props.online.activeBaseUrl;
@@ -223,10 +270,10 @@ async function updatePassword() {
   securityBusy.value=true;
   try {
     await props.apicc.onlineIdentity(action==="change"
-      ?{action,baseUrl,username:username.value.trim(),password:password.value,newPassword:replacement.value}
+      ?{action,baseUrl,username:username.value.trim(),password:password.value,newPassword:replacement.value,...(otp.value?{otp:otp.value}:{})}
       :{action,baseUrl,code:code.value.trim(),newPassword:replacement.value});
     if(generation!==formGeneration)return;
-    code.value=password.value=replacement.value="";
+    otp.value=code.value=password.value=replacement.value="";
     secretAction.value=null;
     resultMessage.value=t("identity.updated");
   }catch{
@@ -254,7 +301,7 @@ async function loadDevices() {
   securityBusy.value=true;
   try{
     const rows=await props.apicc.onlineIdentity({action:"devices",baseUrl,userId});
-    if(generation===formGeneration && props.online.user===owner)devices.value=rows;
+    if(generation===formGeneration && props.online.user===owner && Array.isArray(rows))devices.value=rows;
   }catch(error){await deviceFailure(error,generation,owner);}
   finally{if(generation===formGeneration)securityBusy.value=false;}
 }
@@ -282,7 +329,7 @@ async function confirmDevice() {
   }catch(error){await deviceFailure(error,generation,owner);}
   finally{if(generation===formGeneration)securityBusy.value=false;}
 }
-watch(()=>props.online.user?.id,()=>{devices.value=null;deviceAction.value=null;});
+watch(()=>props.online.user?.id,()=>{devices.value=null;deviceAction.value=null;showFactor.value=false;challenge.value=false;otp.value='';});
 
 async function onRegister() {
   formError.value = "";
@@ -409,9 +456,11 @@ function onLogoutCancel() {
           </section>
         </div>
         <div v-if="devices" class="identity-actions">
+          <a-button v-if="otpEnabled && currentDevice?.method==='password'" data-testid="factor-open" @click="showFactor=true">{{locale.startsWith('zh')?'绑定或更换验证器':'Set up or replace authenticator'}}</a-button>
           <a-button danger :disabled="securityBusy" @click="deviceAction={kind:'all',label:''}">{{t("identity.all")}}</a-button>
           <a-button v-if="currentDevice?.method==='oidc' && (currentDevice.providerLogout??providerLogout)" @click="deviceAction={kind:'provider',label:''}">{{t("identity.provider")}}</a-button>
         </div>
+        <FactorPanel v-if="showFactor" :start="startFactor" :confirm="confirmFactor" :cancel="cancelFactor" @close="showFactor=false"/>
         <div v-if="deviceAction">
           <p>{{t('identity.'+deviceAction.kind+'Help',{target:deviceAction.label})}}</p>
           <a-button danger :disabled="savingOnline || securityBusy" @click="confirmDevice">{{t('identity.'+deviceAction.kind)}}</a-button>
@@ -448,6 +497,7 @@ function onLogoutCancel() {
             <label>{{t("online.username")}}<a-input v-model:value="username" /></label>
             <label>{{t("identity.currentPassword")}}<a-input v-model:value="password" type="password" autocomplete="current-password" /></label>
           </template>
+          <label v-if="secretAction==='change' && otpEnabled">{{locale.startsWith('zh')?'动态验证码（已绑定时填写）':'Verification code (if enabled)'}}<a-input v-model:value="otp" autocomplete="one-time-code" :maxlength="6"/></label>
           <label>{{t("identity.newPassword")}}<a-input v-model:value="replacement" type="password" autocomplete="new-password" /></label>
           <a-button type="primary" html-type="submit" :loading="securityBusy">{{t(secretAction==="activate"?"identity.activate":"identity.change")}}</a-button>
           <a-button :disabled="securityBusy" @click="secretAction=null;code=password=replacement=formError=''">{{t("common.cancel")}}</a-button>
@@ -479,6 +529,11 @@ function onLogoutCancel() {
                   :aria-label="t('online.password')"
                 />
               </label>
+              <label v-if="challenge" class="field">
+                <span>{{locale.startsWith('zh')?'动态验证码':'Verification code'}}</span>
+                <a-input v-model:value="otp" inputmode="numeric" :maxlength="6" autocomplete="one-time-code" data-testid="online-otp"/>
+              </label>
+              <a-button v-if="challenge" @click="cancelChallenge">{{t("common.cancel")}}</a-button>
               <a-button
                 type="primary"
                 block
@@ -490,6 +545,7 @@ function onLogoutCancel() {
               </a-button>
               <div class="identity-actions">
                 <a-button type="link" :disabled="online.submitting" @click="secretAction='change';formError=resultMessage=''">{{t("identity.change")}}</a-button>
+                <a-button v-if="recovery" type="link" :loading="securityBusy" data-testid="online-forgot" @click="forgot">{{locale.startsWith('zh')?'忘记密码':'Forgot password'}}</a-button>
                 <a-button type="link" :disabled="online.submitting" data-testid="online-recover" @click="secretAction='activate';formError=resultMessage=''">{{t("identity.recovery")}}</a-button>
               </div>
               <p v-if="resultMessage" role="status">{{resultMessage}}</p>

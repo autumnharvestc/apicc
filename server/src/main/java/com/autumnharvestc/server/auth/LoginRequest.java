@@ -8,5 +8,7 @@ public record LoginRequest(
         String username,
 
         @NotBlank(message = "不能为空")
-        String password) {
+        String password, @jakarta.validation.constraints.Pattern(regexp="[0-9]{6}") String otp) {
+    public LoginRequest(String username,String password){this(username,password,null);}
+    @Override public String toString(){return "LoginRequest[redacted]";}
 }

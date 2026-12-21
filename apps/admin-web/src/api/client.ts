@@ -99,9 +99,9 @@ export interface AdminClient {
   clearToken(): void;
   /** 运行期接线/覆盖会话失效钩子（组合根先建 client 后建 session store 的装配顺序需要）。 */
   setOnUnauthorized(fn: () => void): void;
-  authConfig(): Promise<{ allowRegistration: boolean; oidcEnabled?: boolean; oidcRequired?: boolean; oidcLogout?: boolean; oidcProviders?: {id:string;label:string}[] }>;
+  authConfig(): Promise<{ allowRegistration: boolean; oidcEnabled?: boolean; oidcRequired?: boolean; oidcLogout?: boolean; otpEnabled?:boolean; recoveryEnabled?:boolean; oidcProviders?: {id:string;label:string}[] }>;
   register(input: AdminRegisterInput): Promise<AdminUser>;
-  login(credentials: { username: string; password: string }): Promise<AdminLoginResult>;
+  login(credentials: { username: string; password: string; otp?:string }): Promise<AdminLoginResult>;
   logout(): Promise<void>;
   me(): Promise<AdminUser>;
   listWorkspaces(): Promise<AdminWorkspaceSummary[]>;
@@ -318,7 +318,7 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
 
     async authConfig() {
       const schema=z.object({allowRegistration:z.boolean(),oidcEnabled:z.boolean().optional(),
-        oidcRequired:z.boolean().optional(),oidcLogout:z.boolean().optional(),
+        oidcRequired:z.boolean().optional(),oidcLogout:z.boolean().optional(),otpEnabled:z.boolean().optional(),recoveryEnabled:z.boolean().optional(),
         oidcProviders:z.array(z.object({id:z.string(),label:z.string()})).optional()});
       return await request({method:"GET",path:"/auth/config",anonymous:true,schema}) as z.infer<typeof schema>;
     },

@@ -65,6 +65,11 @@ record EnterpriseIdentity(URI issuer, URI publicOrigin, URI authorizeUrl, URI to
     EnterpriseIdentity {
         if(mappings==null) mappings=List.of();
         if(providers==null) providers=List.of();
+        if(publicOrigin!=null) {
+            check(publicOrigin);
+            if(!publicOrigin.getPath().isEmpty() || publicOrigin.getQuery()!=null)
+                throw new IllegalArgumentException("管理台地址不能包含路径或查询");
+        }
         if(issuer!=null) {
             if(label==null || label.isBlank())label=issuer.getHost();
             var ids=new HashSet<String>();

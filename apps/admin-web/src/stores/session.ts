@@ -141,7 +141,7 @@ export function createSessionStore(deps: SessionStoreDeps) {
       },
 
       /** 登录：成功 → token 入 localStorage + user 态；失败 → error 上屏且不清旧态。 */
-      async login(input: { username: string; password: string }): Promise<void> {
+      async login(input: { username: string; password: string; otp?:string }): Promise<void> {
         if (this.submitting) return; // 防重复提交（desktop 先例）
         const owner = ++generation;
         const previousStatus = this.status === "authenticating" ? "idle" : this.status;

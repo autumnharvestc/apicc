@@ -5,6 +5,8 @@ import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import ConfirmChange from "../components/ConfirmChange.vue";
 import GovernanceInbox from "../components/GovernanceInbox.vue";
+import FactorPanel from "../components/FactorPanel.vue";
+import {z} from "zod";
 import PasswordForm from "../components/PasswordForm.vue";
 import type { SessionStore } from "../stores/session.js";
 import type { AdminClient } from "../api/client.js";
@@ -21,7 +23,8 @@ const oidc=ref(false);
 const logoutProvider=ref(false);
 const busy=ref(false);
 const failure=ref("");
-const panel=ref<"change"|"link"|null>(null);
+const otpEnabled=ref(false),otp=ref("");
+const panel=ref<"change"|"link"|"factor"|null>(null);
 const password=ref("");
 const current=computed(()=>devices.value.find(item=>item.current));
 const pending=ref<{action:"revoke"|"all"|"provider";id:string;target:string;owner:string|undefined}|null>(null);
@@ -35,6 +38,7 @@ async function load() {
   try {
     devices.value=await props.client.request({method:"GET",path:"/auth/sessions",schema:devicesSchema}) as Devices;
     const config=await props.client.authConfig();
+    otpEnabled.value=!!config.otpEnabled;
     oidc.value=!!config.oidcEnabled;
     providers.value=config.oidcProviders??[];
     mappings.value=[];
@@ -75,14 +79,24 @@ async function confirm() {
   }catch{failure.value=t("identity.failed");}
   finally{busy.value=false;}
 }
+async function startFactor(password:string,otp?:string){
+  const schema=z.object({secret:z.string().regex(/^[A-Z2-7]{32}$/)});
+  return schema.parse(await props.client.request({method:"POST",path:"/auth/mfa/start",schema,
+    body:{username:props.session.user?.username,password,otp}})).secret;
+}
+async function confirmFactor(code:string){
+  await props.client.request({method:"POST",path:"/auth/mfa/confirm",body:{code}});
+  close();
+}
+async function cancelFactor(){await props.client.request({method:"POST",path:"/auth/mfa/cancel"});}
 async function link() {
   if(!password.value || busy.value)return;
   busy.value=true;
   try {
-    const url=await identityRedirect(props.client,"link",{username:props.session.user?.username,password:password.value},providers.value.length>1?provider.value:undefined);
+    const url=await identityRedirect(props.client,"link",{username:props.session.user?.username,password:password.value,...(otp.value?{otp:otp.value}:{})},providers.value.length>1?provider.value:undefined);
     window.location.assign(url);
   }catch{failure.value=t("identity.linkFailed");}
-  finally{password.value="";busy.value=false;}
+  finally{otp.value=password.value="";busy.value=false;}
 }
 </script>
 
@@ -94,12 +108,15 @@ async function link() {
       <div class="actions">
         <Button v-if="current?.method!=='oidc'" :disabled="busy" @click="panel='change'">{{t("identity.change")}}</Button>
         <Button v-if="oidc && current?.method==='password' && session.role!=='SUPERADMIN'" :disabled="busy" @click="panel='link'">{{t("identity.link")}}</Button>
+        <Button v-if="otpEnabled && current?.method==='password'" :disabled="busy" data-testid="factor-open" @click="panel='factor'">{{locale.startsWith('zh')?'绑定或更换验证器':'Set up or replace authenticator'}}</Button>
         <Button danger :disabled="busy" @click="ask('all')">{{t("identity.all")}}</Button>
         <Button v-if="current?.method==='oidc' && (current.providerLogout??logoutProvider)" :disabled="busy" @click="ask('provider')">{{t("identity.provider")}}</Button>
       </div>
-      <PasswordForm v-if="panel==='change'" :username="session.user?.username??''" :client="client" @cancel="panel=null" @changed="close" />
+      <FactorPanel v-if="panel==='factor'" :start="startFactor" :confirm="confirmFactor" :cancel="cancelFactor" @close="panel=null"/>
+      <PasswordForm :otp-enabled="otpEnabled" v-if="panel==='change'" :username="session.user?.username??''" :client="client" @cancel="panel=null" @changed="close" />
       <form v-if="panel==='link'" @submit.prevent="link">
         <p>{{t("identity.linkHelp")}}</p>
+        <InputPassword v-if="otpEnabled" v-model:value="otp" :maxlength="6" :placeholder="locale.startsWith('zh')?'动态验证码（已绑定时填写）':'Verification code (if enabled)'" />
         <label v-if="providers.length>1" style="display:grid;gap:4px;margin-bottom:8px">
               {{ locale.startsWith('zh')?'身份源':'Identity provider' }}
               <select v-model="provider" :disabled="busy" data-testid="identity-source" style="min-width:0;height:32px;border:1px solid #c5cdd8;border-radius:6px;background:inherit;color:inherit">

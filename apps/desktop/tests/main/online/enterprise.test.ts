@@ -61,6 +61,7 @@ it("opens an ephemeral loopback listener, checks state, binds the verifier to th
   const openExternal=async(raw:string)=>{
     const url=new URL(raw);
     if(url.origin!==baseUrl || url.pathname!=="/api/v1/auth/oidc/desktop" || /token|password|verifier/.test(raw))throw Error("invalid redirect");
+    expect(url.searchParams.get("provider")).toBe("partner");
     challenge=url.searchParams.get("challenge")!;
     const port=url.searchParams.get("port");
     local="http://127.0.0.1:"+port+"/callback";
@@ -78,7 +79,7 @@ it("opens an ephemeral loopback listener, checks state, binds the verifier to th
   };
   const deps={openExternal,fetch:wire,tokenStore,createClient:(baseUrl:string)=>createOnlineClient({baseUrl,fetch:wire})};
   const session=createOnlineSession(deps);
-  const result=await session.login({baseUrl,method:"oidc"});
+  const result=await session.login({baseUrl,method:"oidc",provider:"partner"});
   expect(result).toEqual({user,expiresAt:"2027-01-01T00:00:00Z"});
   expect(memory.get(baseUrl)).toBe("synthetic-app-secret");
   await expect(fetch(local)).rejects.toThrow();
@@ -97,4 +98,24 @@ it("cancels a pending sign-in without persisting a credential or keeping the lis
   await expect(session.login({baseUrl,method:"oidc"})).rejects.toThrow("identity-cancelled");
   expect(memory.size).toBe(0);
   await expect(fetch(local)).rejects.toThrow();
+});
+
+it("does not send device credentials on forgot and signs out after confirmed enrollment",async()=>{
+  const seen:{url:string;protected:boolean}[]=[];
+  const wire:typeof fetch=async (url,options)=>{
+    seen.push({url:String(url).split("/auth/")[1],protected:new Headers(options?.headers).has("authorization")});
+    if(String(url).endsWith("/login"))return Response.json({token:"synthetic-token",user,expiresAt:"2027-01-01T00:00:00Z"});
+    if(String(url).endsWith("/mfa/start"))return Response.json({secret:"X".repeat(32)});
+    return new Response(null,{status:204});
+  };
+  const session=createOnlineSession({tokenStore,fetch:wire,createClient:(baseUrl,hooks)=>createOnlineClient({baseUrl,fetch:wire,...hooks})});
+  await session.login({baseUrl,username:user.username,password:"synthetic",otp:"123456"});
+  await session.identity({action:"forgot",baseUrl,username:user.username});
+  const owner={baseUrl,userId:user.id};
+  const result=await session.identity({...owner,action:"enroll",username:user.username,password:"synthetic"});
+  expect(result).toEqual({secret:"X".repeat(32)});
+  await session.identity({...owner,action:"confirm",code:"001122"});
+  expect(seen).toEqual([{url:"login",protected:false},{url:"forgot",protected:false},
+    {url:"mfa/start",protected:true},{url:"mfa/confirm",protected:true}]);
+  expect(memory.has(baseUrl)).toBe(false);
 });

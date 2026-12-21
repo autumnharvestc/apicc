@@ -82,9 +82,16 @@ export async function securityRequest(input:Exclude<OnlineIdentityInput,{action:
   const headers:Record<string,string>={};
   let path:string;
   let body:string|undefined;
-  if(input.action==="change" || input.action==="activate") {
+  if(input.action==="enroll" || input.action==="confirm" || input.action==="abandon") {
+    if(!token)throw Error("online-not-signed-in");
+    headers.Authorization="Bearer "+token;
+    headers["Content-Type"]="application/json";
+    const {action,baseUrl,userId,...data}=input;
+    path="mfa/"+(action==="enroll"?"start":action==="abandon"?"cancel":"confirm");
+    body=JSON.stringify(data);
+  } else if(input.action==="change" || input.action==="activate" || input.action==="forgot") {
     const {action,baseUrl,...data}=input;
-    path=action==="change"?"password":"activate";
+    path=action==="change"?"password":action;
     headers["Content-Type"]="application/json";
     body=JSON.stringify(data);
   } else {

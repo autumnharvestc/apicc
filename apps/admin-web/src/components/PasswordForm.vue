@@ -5,9 +5,10 @@ import { Button, InputPassword } from "ant-design-vue";
 import type { AdminClient } from "../api/client.js";
 import { validNewPassword } from "../api/password.js";
 
-const props=defineProps<{client:AdminClient;username:string;oldPassword?:string;activation?:boolean}>();
+const props=defineProps<{client:AdminClient;username:string;oldPassword?:string;activation?:boolean;otpEnabled?:boolean}>();
 const emit=defineEmits<{changed:[];cancel:[]}>();
-const {t}=useI18n();
+const {t,locale}=useI18n();
+const otp=ref('');
 const current=ref(props.oldPassword??"");
 const replacement=ref("");
 const busy=ref(false);
@@ -22,7 +23,7 @@ async function apply() {
   error.value="";
   try {
     const body=props.activation?{code:current.value.trim(),newPassword:replacement.value}:
-      {username:props.username.trim(),password:current.value,newPassword:replacement.value};
+      {username:props.username.trim(),password:current.value,newPassword:replacement.value,...(otp.value?{otp:otp.value}:{})};
     await props.client.request({method:"POST",path:props.activation?"/auth/activate":"/auth/password",anonymous:true,body});
     current.value="";
     replacement.value="";
@@ -40,6 +41,9 @@ async function apply() {
     <p>{{ t(activation?"identity.recoveryHelp":"identity.changeHelp") }}</p>
     <label>{{ t(activation?"identity.code":"identity.currentPassword") }}
       <InputPassword v-model:value="current" :autocomplete="activation?'one-time-code':'current-password'" :disabled="busy" data-testid="password-current" />
+    </label>
+    <label v-if="!activation && otpEnabled">{{locale.startsWith('zh')?'动态验证码（已绑定时填写）':'Verification code (if enabled)'}}
+      <InputPassword v-model:value="otp" autocomplete="one-time-code" :maxlength="6" />
     </label>
     <label>{{ t("identity.newPassword") }}
       <InputPassword v-model:value="replacement" autocomplete="new-password" :disabled="busy" data-testid="password-new" />

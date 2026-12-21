@@ -38,7 +38,7 @@ public class AccountTransitionService {
         this.access=access;this.responsibilities=responsibilities;this.policy=policy;this.events=events;
     }
 
-    public record Input(@NotBlank @Pattern(regexp="owner|platform|activation|password-reset|workspace-role") String action,
+    public record Input(@NotBlank @Pattern(regexp="owner|platform|activation|mfa-reset|password-reset|workspace-role") String action,
                         @NotBlank String targetId,@NotNull @Positive Long expectedRevision,
                         String workspaceId,String role,String successorId,String approverId) {}
     public record Workspace(String id,String name,List<String> candidates) {}
@@ -118,6 +118,7 @@ public class AccountTransitionService {
                 if(subject.disabled())throw denied();
                 reviewer=EntityIds.parse(input.approverId());
                 admin(reviewer);
+                if(input.action().equals("mfa-reset") && (subject.role()!=PlatformRole.USER || actor.id()==target || reviewer==target))throw denied();
                 if(input.action().equals("workspace-role")) {
                     ws=EntityIds.parse(input.workspaceId());
                     role=input.role();
@@ -208,7 +209,7 @@ public class AccountTransitionService {
 
     private void changeAdministrator(long id,String from,String to) {
         if(db.update("""
-                UPDATE users SET role=?,state_revision=state_revision+1,activation_hash=NULL,activation_expires_at=NULL
+                UPDATE users SET role=?,state_revision=state_revision+1,activation_hash=NULL,activation_expires_at=NULL,activation_email=NULL,recovery_hash=NULL,recovery_factor=FALSE
                 WHERE id=? AND role=? AND disabled=FALSE AND temporary_until IS NULL AND pending_bootstrap=FALSE
                 """,to,id,from)!=1)throw stale();
         tokens.revokeAllByUser(id);
@@ -219,6 +220,7 @@ public class AccountTransitionService {
     public void authorize(SensitiveOperation op) {
         admin(op.actor());
         if(!dualControl(op.actor())) {
+            if(op.action().equals("mfa-reset"))throw new ApiException(HttpStatus.CONFLICT,"approval_required","恢复多因素需要另一名平台管理员批准");
             insert(op,op.actor(),0,"applied");
             audit(op.actor(),op.target(),op.action(),"single-admin");
             return;

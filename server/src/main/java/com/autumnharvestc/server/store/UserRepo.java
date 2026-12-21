@@ -148,7 +148,7 @@ public class UserRepo {
         jdbc.update("UPDATE users SET departed=? WHERE id=?",departed,id);
     }
     public int compareAndSetDisabled(Long id,boolean disabled,long expectedRevision) {
-        return jdbc.update("UPDATE users SET disabled=?,state_revision=state_revision+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=? AND state_revision=?",disabled,id,expectedRevision);
+        return jdbc.update("UPDATE users SET disabled=?,state_revision=state_revision+1,activation_hash=NULL,activation_email=NULL,recovery_hash=NULL,recovery_factor=FALSE,activation_expires_at=NULL WHERE id=? AND state_revision=?",disabled,id,expectedRevision);
     }
     public Optional<UserAccount> lockById(Long id) {
         var rows=jdbc.query("SELECT id,username,password_hash,display_name,role,disabled,created_at FROM users WHERE id=? FOR UPDATE",MAPPER,id);
@@ -157,7 +157,7 @@ public class UserRepo {
 
     public void updatePassword(Long id, String passwordHash) {
         jdbc.update("""
-            UPDATE users SET password_hash=?, temporary_until=NULL, activation_hash=NULL,
+            UPDATE users SET password_hash=?, temporary_until=NULL, activation_hash=NULL,activation_email=NULL,recovery_hash=NULL,recovery_factor=FALSE,
                 activation_expires_at=NULL, pending_bootstrap=FALSE WHERE id=?
             """,passwordHash,id);
     }
@@ -177,14 +177,14 @@ public class UserRepo {
 
     public void provisionBootstrap(String codeHash) {
         jdbc.update("""
-            UPDATE users SET activation_hash=?, activation_expires_at=DATEADD('MINUTE',30,CURRENT_TIMESTAMP)
+            UPDATE users SET activation_hash=?,activation_email=NULL,recovery_hash=NULL,recovery_factor=FALSE, activation_expires_at=DATEADD('MINUTE',30,CURRENT_TIMESTAMP)
             WHERE pending_bootstrap AND NOT disabled AND role='SUPERADMIN'
               AND (activation_hash IS NULL OR activation_hash<>?)
             """,codeHash,codeHash);
     }
 
     public void offerActivation(Long id,String codeHash,java.time.Instant expiresAt) {
-        jdbc.update("UPDATE users SET activation_hash=?, activation_expires_at=? WHERE id=?",
+        jdbc.update("UPDATE users SET activation_hash=?,activation_email=NULL,recovery_hash=NULL,recovery_factor=FALSE, activation_expires_at=? WHERE id=?",
                 codeHash,expiresAt.atOffset(ZoneOffset.UTC),id);
     }
 

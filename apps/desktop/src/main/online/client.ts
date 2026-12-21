@@ -128,7 +128,7 @@ export interface OnlineClient {
   clearToken(): void;
   authConfig(): Promise<{ allowRegistration: boolean }>;
   register(input: OnlineRegisterInput): Promise<OnlineUser>;
-  login(credentials: { username: string; password: string }): Promise<OnlineLoginResult>;
+  login(credentials: { username: string; password: string; otp?:string }): Promise<OnlineLoginResult>;
   logout(): Promise<void>;
   me(): Promise<OnlineUser>;
   listWorkspaces(): Promise<OnlineWorkspaceSummary[]>;

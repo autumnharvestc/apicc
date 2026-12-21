@@ -38,7 +38,7 @@ export type {
 } from "./contract.js";
 
 /** online:login 入参：baseUrl 定位自托管服务端（服务器档案按此字段切换）。 */
-export type OnlineLoginInput = { baseUrl:string; username:string; password:string } | { baseUrl:string; method:"oidc"; provider?:string };
+export type OnlineLoginInput = { baseUrl:string; username:string; password:string; otp?:string } | { baseUrl:string; method:"oidc"; provider?:string };
 /** online:register 入参：register 契约入参 + baseUrl（注册不需要也不建立登录态）。 */
 export type OnlineRegisterChannelInput = OnlineRegisterInput & { baseUrl: string };
 /** online:login 出口：剥掉 token 的 login 结果（expiresAt 供登录态过期展示）。 */

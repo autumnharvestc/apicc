@@ -119,6 +119,23 @@ class EnterpriseAccounts {
         events.publishEvent(new IdentityAudit(caller.id(),user.id(),request.active()?"directory-sync":"directory-departure","directory","success"));
     }
 
+    void directoryLock(UserAccount caller) {
+        lock();
+        requireAdmin(caller);
+    }
+
+    /** SCIM externalId is the immutable OIDC subject. Never match an account by username or mail. */
+    void directoryUser(UserAccount caller,String issuer,String subject,boolean active,Set<String> groups,String display) {
+        var bound=find(issuer,subject).orElse(null);
+        if(bound==null) {
+            String username="id-"+UUID.randomUUID().toString().replace("-","").substring(0,24);
+            var user=users.insert(new UserAccount(null,username,new BCryptPasswordEncoder().encode(UUID.randomUUID().toString()),
+                    display,PlatformRole.USER,false,Instant.now()));
+            db.update("INSERT INTO external_identity(issuer,subject,user_id) VALUES(?,?,?)",issuer,subject,user.id());
+        }
+        sync(caller,new Sync(issuer,subject,bound==null?1:Math.incrementExact(bound.version()),active,groups,display));
+    }
+
     Optional<EnterpriseIdentity> sourceOf(long user) {
         return db.query("SELECT issuer FROM external_identity WHERE user_id=? AND departed=false",
                 (rs,i)->rs.getString(1),user).stream().findFirst().flatMap(config::byIssuer);

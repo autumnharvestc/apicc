@@ -28,6 +28,44 @@ const {t:handoff}=useI18n({messages:transitionMessages});
 const transitionTarget=ref<AdminAccount>();
 const activationTarget=ref<AdminAccount|null>(null);
 const activationResult=ref<(Activation&{username:string})|null>(null);
+const mailAvailable=ref(false),otpAvailable=ref(false),mailSent=ref(false);
+const mailAction=ref<"activation"|"reset">("activation");
+const mailTarget=ref<AdminAccount>();
+const address=ref(""),passwordCheck=ref(""),otpCheck=ref(""),deliveryError=ref("");
+onMounted(async()=>{
+  try{
+    const options=await props.client?.authConfig();
+    mailAvailable.value=!!options?.recoveryEnabled;
+    otpAvailable.value=!!options?.otpEnabled;
+  }catch{mailAvailable.value=false;}
+});
+function clearDelivery(){
+  mailTarget.value=undefined;
+  address.value=passwordCheck.value=otpCheck.value=deliveryError.value="";
+}
+function delivery(record:AdminAccount){
+  clearDelivery();
+  mailSent.value=false;mailAction.value="activation";mailTarget.value=record;
+}
+async function sendMail(){
+  const target=mailTarget.value;
+  if(!props.client || !target || issuing.value)return;
+  const current=props.users.items.find(item=>item.id===target.id);
+  if(!current || current.disabled || current.revision!==target.revision){deliveryError.value=handoff("failed");return;}
+  issuing.value=true;
+  deliveryError.value="";
+  try{
+    const reset=mailAction.value==="reset";
+    await props.client.request({method:"POST",path:"/admin/users/"+encodeURIComponent(target.id)+(reset?"/mfa/recover":"/activation/email"),
+      body:reset?{username:props.session?.user?.username,password:passwordCheck.value,otp:otpCheck.value||undefined}:{email:address.value.trim()}});
+    mailSent.value=true;clearDelivery();
+  }catch(error){
+    const code=(error as {code?:string}).code;
+    deliveryError.value=code==="approval_required"?handoff("requested"):code==="factor_unavailable"?
+      (locale.value.startsWith("zh")?"需要已核验的邮箱、本地账号和已绑定的验证器。":"Requires a verified email and an enrolled local account."):
+      (locale.value.startsWith("zh")?"邮件未发送，请检查凭据或邮件服务。":"Email not sent. Check credentials and mail service.");
+  }finally{issuing.value=false;passwordCheck.value=otpCheck.value="";}
+}
 const issuing=ref(false);
 const issueError=ref("");
 async function issue() {
@@ -286,6 +324,8 @@ async function onReset(): Promise<void> {
             <a-button v-if="client && !record.disabled" size="small" :disabled="issuing" :data-testid="'user-activate-'+record.id"
               :title="handoff('activation')" :aria-label="actionLabel(record.username,handoff('activation'),t('users.quick.issue'))"
               @click="activationTarget={...record} as AdminAccount">{{t("users.quick.issue")}}</a-button>
+            <a-button v-if="mailAvailable && !record.disabled && record.role==='USER'" size="small" :disabled="issuing"
+              :data-testid="'user-mail-'+record.id" @click="delivery({...record} as AdminAccount)">{{locale.startsWith('zh')?'邮件':'Email'}}</a-button>
             <a-button
               size="small"
               :title="t('users.resetPassword')" :aria-label="actionLabel(record.username,t('users.resetPassword'),t('users.quick.reset'))"
@@ -322,6 +362,30 @@ async function onReset(): Promise<void> {
       </template>
     </a-table>
 
+    <p v-if="mailSent" role="status">{{locale.startsWith('zh')?'邮件已发送':'Email sent'}}</p>
+    <a-modal v-if="mailTarget" open :title="mailTarget.username" :footer="null" :closable="!issuing"
+      :keyboard="!issuing" :mask-closable="!issuing" @cancel="clearDelivery">
+      <form style="display:grid;gap:12px" @submit.prevent="sendMail">
+        <select v-if="otpAvailable" v-model="mailAction" :disabled="issuing" style="height:32px" @change="deliveryError=''">
+          <option value="activation">{{locale.startsWith('zh')?'发送激活邮件':'Send activation email'}}</option>
+          <option value="reset">{{handoff('mfa-reset')}}</option>
+        </select>
+        <label v-if="mailAction==='activation'">{{locale.startsWith('zh')?'收件邮箱（激活后用于找回密码）':'Recipient (used for recovery after activation)'}}
+          <a-input v-model:value="address" type="email" required :maxlength="254" :disabled="issuing" data-testid="activation-email"/>
+        </label>
+        <template v-else>
+          <label>{{locale.startsWith('zh')?'管理员当前密码':'Current administrator password'}}
+            <a-input-password v-model:value="passwordCheck" autocomplete="current-password" required :disabled="issuing"/>
+          </label>
+          <label>{{locale.startsWith('zh')?'管理员动态验证码（已绑定时填写）':'Administrator code (if enabled)'}}
+            <a-input v-model:value="otpCheck" :disabled="issuing" autocomplete="one-time-code" :maxlength="6" />
+          </label>
+        </template>
+        <p v-if="deliveryError" role="alert">{{deliveryError}}</p>
+        <div><a-button @click="clearDelivery" :disabled="issuing">{{t('common.cancel')}}</a-button>
+          <a-button type="primary" html-type="submit" data-testid="mail-send" :loading="issuing">{{locale.startsWith('zh')?'发送':'Send'}}</a-button></div>
+      </form>
+    </a-modal>
     <p v-if="issueError" role="alert">{{issueError}}</p>
     <ConfirmChange v-if="activationTarget" test-id="activation-code" :action="t('identity.issue')"
       :prompt="t('identity.issueHelp',{user:activationTarget.username})" @cancel="activationTarget=null" @confirm="issue" />

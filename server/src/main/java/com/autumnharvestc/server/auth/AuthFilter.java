@@ -38,7 +38,7 @@ public class AuthFilter extends OncePerRequestFilter {
 
     private static final Set<String> PUBLIC_PATHS =
             Set.of("/api/v1/ping", "/api/v1/auth/config", "/api/v1/auth/register", "/api/v1/auth/login",
-                    "/api/v1/auth/password", "/api/v1/auth/activate", "/api/v1/auth/web/login",
+                    "/api/v1/auth/password", "/api/v1/auth/forgot", "/api/v1/auth/activate", "/api/v1/auth/web/login",
                     "/api/v1/auth/oidc/start","/api/v1/auth/oidc/config","/api/v1/auth/oidc/callback",
                     "/api/v1/auth/oidc/desktop","/api/v1/auth/oidc/exchange");
 
@@ -48,6 +48,10 @@ public class AuthFilter extends OncePerRequestFilter {
     private final ObjectMapper objectMapper;
     private final WebSessions web;
     private final EnterpriseAccounts identities;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.core.env.Environment environment;
+    private static final java.util.regex.Pattern SCIM=java.util.regex.Pattern.compile(
+            "/api/v1/scim/v2/([a-z][a-z0-9_-]{0,31})/(Users|Groups)(?:/[0-9a-f-]{36})?");
     public static final String ATTR_DEVICE="apicc.device";
 
     public AuthFilter(TokenRepo tokens, UserRepo users, TokenService tokenService, ObjectMapper objectMapper,WebSessions web,EnterpriseAccounts identities) {
@@ -76,6 +80,21 @@ public class AuthFilter extends OncePerRequestFilter {
         if(browser && plainToken!=null && !web.allowed(request)) {
             writeJson(response,403,"browser_request_denied","请从同源 HTTPS 管理页面重试");
             return;
+        }
+        var path=SCIM.matcher(request.getRequestURI());
+        if(!browser && plainToken!=null && path.matches() && environment.getProperty("apicc.scim.enabled",Boolean.class,false)) {
+            // This deployment credential is bound to one exact directory resource path and cannot sign into the console.
+            String prefix="apicc.scim.clients."+path.group(1)+".";
+            String bound=environment.getProperty(prefix+"token","");
+            if(bound.length()>=40 && java.security.MessageDigest.isEqual(
+                    bound.getBytes(java.nio.charset.StandardCharsets.UTF_8),plainToken.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                var principal=users.findByUsername(environment.getProperty(prefix+"actor",""))
+                        .filter(user->!user.disabled() && user.role()==com.autumnharvestc.server.store.PlatformRole.SUPERADMIN);
+                if(principal.isEmpty()){writeUnauthorized(response);return;}
+                request.setAttribute(ATTR_USER,principal.get());
+                chain.doFilter(request,response);
+                return;
+            }
         }
         if (plainToken != null) {
             String tokenHash = tokenService.sha256Hex(plainToken);
