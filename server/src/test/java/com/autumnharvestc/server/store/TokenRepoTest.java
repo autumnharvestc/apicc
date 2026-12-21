@@ -21,6 +21,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Transactional
 class TokenRepoTest {
 
+    @org.springframework.boot.test.context.TestConfiguration
+    static class NoIdentityProviders {
+        @org.springframework.context.annotation.Bean
+        TokenRepo.OidcIssuers issuers() { return issuer -> false; }
+    }
+
     @Autowired
     private TokenRepo repo;
 

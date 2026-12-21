@@ -47,15 +47,13 @@ public class AuthFilter extends OncePerRequestFilter {
     private final TokenService tokenService;
     private final ObjectMapper objectMapper;
     private final WebSessions web;
-    private final EnterpriseAccounts identities;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.core.env.Environment environment;
     private static final java.util.regex.Pattern SCIM=java.util.regex.Pattern.compile(
             "/api/v1/scim/v2/([a-z][a-z0-9_-]{0,31})/(Users|Groups)(?:/[0-9a-f-]{36})?");
     public static final String ATTR_DEVICE="apicc.device";
 
-    public AuthFilter(TokenRepo tokens, UserRepo users, TokenService tokenService, ObjectMapper objectMapper,WebSessions web,EnterpriseAccounts identities) {
-        this.identities=identities;
+    public AuthFilter(TokenRepo tokens, UserRepo users, TokenService tokenService, ObjectMapper objectMapper,WebSessions web) {
         this.web=web;
         this.tokens = tokens;
         this.users = users;
@@ -105,11 +103,6 @@ public class AuthFilter extends OncePerRequestFilter {
             // 只包 DB 查找段：chain 内控制器异常必须继续上抛给全局映射。
             try {
                 token = browser ? tokens.findBrowser(tokenHash) : tokens.findActiveByHash(tokenHash);
-                if(token.isPresent() && "oidc".equals(token.get().method()) && identities.sourceOf(token.get().userId()).isEmpty()) {
-                    tokens.revokeByHash(tokenHash);
-                    writeUnauthorized(response);
-                    return;
-                }
                 if(token.isPresent() && browser) {
                     boolean resume="/api/v1/auth/web/session".equals(request.getRequestURI());
                     if(!resume && !token.get().sessionId().equals(request.getHeader("X-APICC-Session"))) {

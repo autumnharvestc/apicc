@@ -60,7 +60,7 @@ class EnterpriseAccounts {
         var settings=config.byIssuer(issuer).orElseThrow(EnterpriseAccounts::invalid);
         var bound=find(issuer,identity.id()).orElse(null);
         Long requested=linkTokenHash==null?null:tokens.findBrowser(linkTokenHash).orElseThrow(EnterpriseAccounts::invalid).userId();
-        if(bound!=null && bound.departed())throw invalid();
+        if(bound!=null && (bound.departed() || bound.manualHold()))throw invalid();
         if(bound!=null && requested!=null && !requested.equals(bound.userId()))throw conflict();
         UserAccount user;
         if(bound!=null || requested!=null) {
@@ -137,7 +137,7 @@ class EnterpriseAccounts {
     }
 
     Optional<EnterpriseIdentity> sourceOf(long user) {
-        return db.query("SELECT issuer FROM external_identity WHERE user_id=? AND departed=false",
+        return db.query("SELECT issuer FROM external_identity WHERE user_id=? AND departed=false AND manual_hold=false",
                 (rs,i)->rs.getString(1),user).stream().findFirst().flatMap(config::byIssuer);
     }
 

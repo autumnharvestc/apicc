@@ -1,6 +1,10 @@
 package com.autumnharvestc.server.auth;
 
 import com.autumnharvestc.server.access.Capability;
+import com.autumnharvestc.server.store.TokenRepo;
+import org.springframework.context.annotation.Bean;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import com.autumnharvestc.server.core.Role;
 import com.autumnharvestc.server.store.MembershipRepo.DirectoryScope;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -13,7 +17,18 @@ import java.util.*;
 
 @Configuration(proxyBeanMethods=false)
 @EnableConfigurationProperties(EnterpriseIdentity.class)
-class IdentityConfiguration {}
+class IdentityConfiguration {
+    @Bean
+    TokenRepo.OidcIssuers sessionIssuers(EnterpriseIdentity identity) {
+        return identity.trustedIssuers()::contains;
+    }
+
+    // Application runners execute after all configuration binding and database initialization.
+    @Bean @Order(0)
+    ApplicationRunner reconcileOidcSessions(EnterpriseIdentity identity, TokenRepo tokens) {
+        return args -> tokens.revokeUntrustedOidc(identity.trustedIssuers());
+    }
+}
 
 @ConfigurationProperties("apicc.identity")
 record EnterpriseIdentity(URI issuer, URI publicOrigin, URI authorizeUrl, URI tokenUrl, URI jwksUrl, URI logoutUrl,
@@ -31,6 +46,12 @@ record EnterpriseIdentity(URI issuer, URI publicOrigin, URI authorizeUrl, URI to
                     clientId,clientSecret,acr,provision,required,mappings,List.of(),label);
         }
         @Override public String toString() { return "Source["+id+"]"; }
+    }
+    Set<String> trustedIssuers() {
+        var trusted=new HashSet<String>();
+        if(issuer!=null)trusted.add(issuer.toString());
+        for(var provider:providers)trusted.add(provider.issuer().toString());
+        return Set.copyOf(trusted);
     }
     record Choice(String id,String label,boolean logout) {}
     List<Choice> choices() {

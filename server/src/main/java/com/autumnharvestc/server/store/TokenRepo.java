@@ -1,7 +1,17 @@
 package com.autumnharvestc.server.store;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.Ordered;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
@@ -10,6 +20,8 @@ import java.time.OffsetDateTime;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 
 /**
@@ -19,6 +31,7 @@ import java.util.Optional;
 @Repository
 public class TokenRepo {
 
+    private static final Logger log = LoggerFactory.getLogger(TokenRepo.class);
     private final JdbcTemplate jdbc;
     @org.springframework.beans.factory.annotation.Value("${apicc.server.idle-timeout-minutes:60}")
     private int idleMinutes = 60;
@@ -36,11 +49,30 @@ public class TokenRepo {
                       AND u.role='SUPERADMIN' AND u.disabled=FALSE)))
             """;
 
-    public TokenRepo(JdbcTemplate jdbc) {
+    // All readers (HTTP sessions, sharing and AI policy checks) must enforce the same issuer binding.
+    // external_identity.user_id is unique. The join also keeps device lists to a single query.
+    private static final String SESSION_SOURCE = """
+            FROM tokens LEFT JOIN external_identity identity_link
+              ON tokens.auth_method='oidc' AND identity_link.user_id=tokens.user_id
+                 AND NOT identity_link.departed AND NOT identity_link.manual_hold
+            """;
+
+    @FunctionalInterface
+    public interface OidcIssuers { boolean accepts(String issuer); }
+    private final OidcIssuers issuers;
+
+    public TokenRepo(JdbcTemplate jdbc, OidcIssuers issuers) {
         this.jdbc = jdbc;
+        this.issuers = issuers;
     }
 
-    private static final RowMapper<TokenRecord> MAPPER = TokenRepo::mapRow;
+    private boolean trustedSource(ResultSet rs) throws SQLException {
+        if (!"oidc".equals(rs.getString("auth_method"))) return true;
+        String issuer = rs.getString("issuer");
+        return issuer != null && issuers.accepts(issuer);
+    }
+
+    private record Session(TokenRecord token, boolean trusted) {}
 
     /** 登录签发落库（仅存 SHA-256 哈希）。token_hash 为主键，重复签发同哈希即约束冲突。 */
     public void insert(TokenRecord token) {
@@ -65,14 +97,81 @@ public class TokenRepo {
 
     private Optional<TokenRecord> active(String tokenHash,String device) {
         var now=OffsetDateTime.now(ZoneOffset.UTC);
-        List<TokenRecord> rows = jdbc.query("""
-                SELECT token_hash, user_id, expires_at, revoked, created_at, session_id, device_type, auth_method
-                FROM tokens
+        List<Session> rows = jdbc.query("""
+                SELECT token_hash, tokens.user_id, expires_at, revoked, created_at, session_id, device_type, auth_method, identity_link.issuer
+                """ + SESSION_SOURCE + """
                 WHERE token_hash = ? AND device_type = ? AND revoked = FALSE AND expires_at > ?
                   AND COALESCE(last_used_at, created_at) > ?
-                """ + METHOD_ALLOWED, MAPPER, tokenHash, device, now, now.minusMinutes(idleMinutes),
+                """ + METHOD_ALLOWED, (rs,i) -> new Session(mapRow(rs), trustedSource(rs)),
+                tokenHash, device, now, now.minusMinutes(idleMinutes),
                 requireOidc,requireOidc,emergencyAdmin);
-        return rows.stream().findFirst();
+        if (rows.isEmpty()) return Optional.empty();
+        Session session = rows.getFirst();
+        if (!session.trusted()) {
+            rejectSession(tokenHash);
+            return Optional.empty();
+        }
+        return Optional.of(session.token());
+    }
+
+    /** A deployment removing an issuer must invalidate even devices not used during that deployment. */
+    public void revokeUntrustedOidc(Set<String> trusted) {
+        String missing = trusted.isEmpty() ? "" : """
+                 AND NOT EXISTS (SELECT 1 FROM external_identity x WHERE x.user_id=tokens.user_id
+                     AND NOT x.departed AND NOT x.manual_hold AND x.issuer IN (:issuers))
+                """;
+        new NamedParameterJdbcTemplate(jdbc).update("""
+                UPDATE tokens SET revoked=TRUE WHERE auth_method='oidc' AND NOT revoked
+                """ + missing, Map.of("issuers",trusted));
+    }
+
+    private void rejectSession(String tokenHash) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            revokeByHash(tokenHash);
+            return;
+        }
+        boolean readOnly = TransactionSynchronizationManager.isCurrentTransactionReadOnly();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public int getOrder() { return Ordered.HIGHEST_PRECEDENCE; }
+            @Override public void afterCompletion(int status) {
+                if (status == STATUS_UNKNOWN) {
+                    log.error("身份源会话吊销未确认，请核对元数据库状态");
+                    return;
+                }
+                if (status == STATUS_COMMITTED && !readOnly) return;
+                try {
+                    revokeAfterCompletion(tokenHash);
+                } catch (RuntimeException failure) {
+                    // Never replace the caller's failure or log its credential or JDBC parameters.
+                    log.error("身份源会话吊销补偿失败，请核对元数据库状态（{}）",failure.getClass().getSimpleName());
+                }
+            }
+        });
+        // Prevent a second lookup in the same writable transaction from reviving this device.
+        if (!readOnly) revokeByHash(tokenHash);
+    }
+
+    private void revokeAfterCompletion(String tokenHash) {
+        // The original JDBC transaction has ended and released its locks. Its connection is still
+        // bound until Spring cleanup. Start a distinct short transaction on that same connection:
+        // borrowing a second connection here can starve even a healthy single-connection pool.
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            boolean readOnly = connection.isReadOnly();
+            if (readOnly) connection.setReadOnly(false);
+            try {
+                var borrowed = new SingleConnectionDataSource(connection, true);
+                var manager = new JdbcTransactionManager(borrowed);
+                manager.setRollbackOnCommitFailure(true);
+                var independent = new TransactionTemplate(manager);
+                independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                independent.executeWithoutResult(tx ->
+                        new JdbcTemplate(borrowed).update(
+                                "UPDATE tokens SET revoked=TRUE WHERE token_hash=? AND NOT revoked", tokenHash));
+            } finally {
+                if (readOnly) connection.setReadOnly(true);
+            }
+            return null;
+        });
     }
 
     /** Only validated requests advance activity. Never renew absolute expiry. */
@@ -96,11 +195,11 @@ public class TokenRepo {
         return jdbc.query("""
             SELECT session_id, device_type, auth_method, created_at, COALESCE(last_used_at,created_at),
                    expires_at, token_hash=?, NOT revoked AND expires_at>? AND COALESCE(last_used_at,created_at)>?
-            """ + METHOD_ALLOWED + """
-            FROM tokens WHERE user_id=? ORDER BY created_at DESC LIMIT 100
+            """ + METHOD_ALLOWED + ", identity_link.issuer " + SESSION_SOURCE + """
+            WHERE tokens.user_id=? ORDER BY created_at DESC LIMIT 100
             """, (rs,i) -> new Device(rs.getString(1),rs.getString(2),rs.getString(3),
                 rs.getObject(4,OffsetDateTime.class).toInstant(),rs.getObject(5,OffsetDateTime.class).toInstant(),
-                rs.getObject(6,OffsetDateTime.class).toInstant(),rs.getBoolean(7),rs.getBoolean(8),null),
+                rs.getObject(6,OffsetDateTime.class).toInstant(),rs.getBoolean(7),rs.getBoolean(8) && trustedSource(rs),null),
                 currentHash,now,now.minusMinutes(idleMinutes),requireOidc,requireOidc,emergencyAdmin,userId);
     }
 
@@ -118,7 +217,7 @@ public class TokenRepo {
         jdbc.update("UPDATE tokens SET revoked = TRUE WHERE user_id = ? AND revoked = FALSE", userId);
     }
 
-    private static TokenRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
+    private static TokenRecord mapRow(ResultSet rs) throws SQLException {
         return new TokenRecord(
                 rs.getString("token_hash"),
                 rs.getLong("user_id"),

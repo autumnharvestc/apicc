@@ -14,6 +14,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -40,12 +42,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringJUnitConfig(AuthPasswordLifecycleTest.Config.class)
 class AuthPasswordLifecycleTest {
     @Configuration @EnableTransactionManagement(proxyTargetClass = true)
+    @Import({IdentityConfiguration.class, LocalFactors.class})
     static class Config {
+        @Bean TransactionTemplate transactions(DataSourceTransactionManager manager) { return new TransactionTemplate(manager); }
         @Bean DataSource source() { return new DriverManagerDataSource("jdbc:h2:mem:auth-lifecycle-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", ""); }
         @Bean DataSourceTransactionManager transactionManager(DataSource source) { return new DataSourceTransactionManager(source); }
         @Bean JdbcTemplate jdbc(DataSource source) { return new JdbcTemplate(source); }
         @Bean ObservedUsers users(JdbcTemplate jdbc) { return new ObservedUsers(jdbc); }
-        @Bean ObservedTokens tokens(JdbcTemplate jdbc) { return new ObservedTokens(jdbc); }
+        @Bean ObservedTokens tokens(JdbcTemplate jdbc, TokenRepo.OidcIssuers issuers) { return new ObservedTokens(jdbc, issuers); }
         @Bean TokenService tokenService() { return new TokenService(); }
         @Bean AuthService auth(ObservedUsers users, ObservedTokens tokens, TokenService service) { return new AuthService(users, tokens, service, true, 30); }
         @Bean AdminService admin(ObservedUsers users, ObservedTokens tokens) { return new AdminService(users, tokens, mock(MembershipRepo.class), mock(WorkspaceRepo.class), mock(AccessMutationService.class), mock(AccessRepo.class)); }
@@ -62,7 +66,7 @@ class AuthPasswordLifecycleTest {
     static class ObservedTokens extends TokenRepo {
         volatile boolean failAfterRevoke;
         volatile CountDownLatch beforeInsert, continueInsert;
-        ObservedTokens(JdbcTemplate jdbc) { super(jdbc); }
+        ObservedTokens(JdbcTemplate jdbc, OidcIssuers issuers) { super(jdbc, issuers); }
         @Override public void insert(TokenRecord token) {
             var gate = beforeInsert;
             if (gate != null) { beforeInsert = null; gate.countDown(); try { if (!continueInsert.await(10, TimeUnit.SECONDS)) throw new AssertionError("insert harness timeout"); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new AssertionError(e); } }
@@ -78,9 +82,15 @@ class AuthPasswordLifecycleTest {
         users.captured = null; users.resume = null; tokens.failAfterRevoke = false; tokens.beforeInsert = null; tokens.continueInsert = null;
         new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
                 new org.springframework.core.io.ClassPathResource("schema.sql")).execute(jdbc.getDataSource());
-        jdbc.update("DELETE FROM tokens"); jdbc.update("DELETE FROM users");
+        jdbc.update("DELETE FROM local_factors"); jdbc.update("DELETE FROM tokens"); jdbc.update("DELETE FROM users");
         jdbc.update("INSERT INTO users(id,username,password_hash,display_name,role,disabled,created_at) VALUES(1,'synthetic-admin',?,'Admin','SUPERADMIN',FALSE,CURRENT_TIMESTAMP)", encoder.encode("synthetic-admin-password"));
         jdbc.update("INSERT INTO users(id,username,password_hash,display_name,role,disabled,created_at) VALUES(2,'synthetic-user',?,'User','USER',FALSE,CURRENT_TIMESTAMP)", encoder.encode("synthetic-old-password"));
+    }
+    @Test void existingFactorStillRequiresChallengeWhenNoNewEnrollmentIsConfigured() {
+        jdbc.update("INSERT INTO local_factors(user_id,secret) VALUES(2,'synthetic-enrolled')");
+        assertThatThrownBy(() -> auth.login(new LoginRequest("synthetic-user","synthetic-old-password")))
+                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("otp_required"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tokens",Integer.class)).isZero();
     }
     @Test void resetInvalidatesOldSnapshotBeforeIssuance() throws Exception {
         users.captured = new CountDownLatch(1); users.resume = new CountDownLatch(1); var captured = users.captured;
