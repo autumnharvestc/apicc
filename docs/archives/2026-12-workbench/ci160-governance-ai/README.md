@@ -1,5 +1,7 @@
 # CI160 后管理台、身份与 AI
 
+2026-12-21 [原始建议覆盖复查与五批补项](follow-up/README.md)更新完整度判断。下文 68 项的核验范围保留。任务反查、全范围异常查询、规则组装与模型生成的差别等见[独立入口清单](follow-up/requirements.md)。[低优先级需求](../../../backlog.md#governance-ai-low)另行登记。
+
 2026-12-19 立项，2026-12-20 完成本地实施和逐项核验。基线 `4e8f9390`，最后一批实现 `be6ba443`。原审查的优先级保留，分批以此页为准。原有角色、审批、外发复核和运行授权约束继续有效。本轮没有另行确认的视觉样板，基线截图用于复现问题。
 
 [管理台审查 M01–M15](management.md) · [AI 审查 A01–A15](assistance.md) · [逐项需求](requirements.md) · [各模式证据](evidence.md) · [展示规范](../../../ui-presentation-guidelines.md) · [四证](../../../api-workbench-verification.md)

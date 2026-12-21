@@ -8,8 +8,8 @@ import {fileURLToPath} from 'node:url';
 
 const script=fileURLToPath(new URL('../check-requirements.mjs', import.meta.url));
 const header='基线 abc1234\n';
-const scope='| C-1 | 用例 | 本地、代理 | 只有所选行发出请求 |';
-const done='| C-1 | 本地 | 已验 | 版本 abc1234 | 单行用例通过 | 收到 beta 一次 | 无 |';
+const scope='| C-1 | 用例 | 本地、代理 | 单行运行 | 多行数据 | 只有所选行发出请求 |';
+const done='| C-1 | 本地 | 已验 | 版本 abc1234 | 单行用例通过 | 入口=单行运行；边界=两行中选择第二行；收到 beta 一次 | 无 |';
 const agent=done.replace('本地','代理');
 const pending='| C-1 | 代理 | 待验 | abc1234 | 已过 | — | 等待代理连接 |';
 function check(t, items, evidence, ...flags){
@@ -63,4 +63,59 @@ test('a topic may be named cancel but a cancelled check cannot close it',t=>{
   const topic=scope.replace("用例","取消");
   assert.equal(check(t,topic,[done,agent],"freeze-input","--close")[0],0);
   assert.equal(check(t,topic,[done.replace("单行用例通过","取消"),agent],"freeze-input","--close")[0],1);
+});
+
+test('a member lookup cannot close the separate failed-task route',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'apicc-entry-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const run=(...args)=>spawnSync(process.execPath,[script,dir,...args],{encoding:'utf8'});
+  const requirements=header+'| M-1 | M09 | 管理端 | 成员 | 限当前项目 | 查权限 |\n'+
+    '| M-2 | M09 | 管理端 | 失败任务 | 限当前项目 | 查权限 |';
+  const member='| M-1 | 管理端 | 已验 | abc1234 | 权限检查 | 入口=成员；边界=仅项目 A；显示拒绝来源 | — |';
+  const task=member.replace('M-1','M-2').replace('入口=成员','入口=失败任务');
+  const evidence=row=>writeFileSync(join(dir,'evidence.md'),header+member+'\n'+row);
+  const freeze=text=>writeFileSync(join(dir,'requirements.md'),text);
+  freeze(requirements);
+  evidence('| M-2 | 管理端 | 替代实现 | abc1234 | — | — | 仅能到策略设置 |');
+  const init=run('--init');assert.equal(init.status,0,init.stderr);
+  assert.equal(run('--close').status,2);
+  for(const row of [task.replace('失败任务','成员'),task.replace('仅项目 A','待验'),
+    task.replace('边界=仅项目 A；',''),task.replace('；显示拒绝来源',''),task.replace('；显示','；入口=成员；显示')]){
+    evidence(row);
+    assert.equal(run('--close').status,1,row);
+  }
+  evidence(task);assert.equal(run('--close').status,0);
+  for(const changed of [requirements.replace('限当前项目','忽略项目'),requirements.replace('失败任务','成员')]){
+    freeze(changed);assert.equal(run('--close').status,1);
+  }
+});
+
+test('partial, substitute and deferred work need reasons and block closure',t=>{
+  for(const state of ['部分实现','替代实现','主动延期']){
+    const row=pending.replace('待验',state);
+    assert.equal(check(t,scope,[done,row],'--close')[0],2);
+    assert.equal(check(t,scope,[done,row.replace('等待代理连接','—')])[0],1);
+  }
+});
+
+test('the entry and boundary never replace results or one of the four observations',t=>{
+  const details='选择=第二行；收件=beta 一次；定义=两行均保留；历史=增加一条';
+  const four=scope.replace('只有','四证，只有');
+  const rows=[done,agent].map(row=>row.replace('收到 beta 一次',details));
+  assert.equal(check(t,four,rows,'--close')[0],0);
+  assert.equal(check(t,four,[rows[0],rows[1].replace('；历史=增加一条','')],'--close')[0],1);
+  for(const blank of ['；','；待验','主动延期','替代实现']){
+    assert.equal(check(t,scope,[done,agent.replace('收到 beta 一次',blank)],'--close')[0],1,blank);
+  }
+});
+
+test('old frozen scopes remain readable but new ones must identify the entry and boundary',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'apicc-legacy-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const run=(...args)=>spawnSync(process.execPath,[script,dir,...args],{encoding:'utf8'});
+  writeFileSync(join(dir,'requirements.md'),header+'| C-1 | 用例 | 本地、代理 | 只有所选行发出请求 |');
+  writeFileSync(join(dir,'evidence.md'),header+[done,agent].map(row=>row.replace('入口=单行运行；边界=两行中选择第二行；','')).join('\n'));
+  assert.equal(run('--init').status,1);
+  writeFileSync(join(dir,'scope.sha256'),'a17282b18dca06e45a6c8cd07d7abbb8eaa53650bd11ac0f09134f1881e2634a\n',{flag:'wx'});
+  assert.equal(run('--close').status,0);
 });
