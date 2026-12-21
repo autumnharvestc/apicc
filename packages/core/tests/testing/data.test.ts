@@ -24,6 +24,19 @@ function fixture() {
   const locator = { collectionId: ids.collection, folderIds: [ids.outerFolder, ids.innerFolder], apiId: ids.contract, caseId: ids.case, scope: "base" };
   return { project, asset, testCase, locator };
 }
+it("rechecks mapped dataset columns immediately before execution, including shared sources",async()=>{
+  const {project,testCase,locator}=fixture();
+  const driver={kind:"dataset" as const,datasetId,bindings:[{column:"value",type:"integer" as const,field:"query.value"}]};
+  testCase.dataDriver=driver;
+  const dataset={formatVersion:1 as const,id:datasetId,name:"mapped",columns:["value"],rows:[{value:1},{value:2}]};
+  project.datasets=[dataset];
+  const run=()=>prepareTestData(createProjectSnapshot(project),[{locator}],{workspaceRoot:tmpdir()});
+  expect((await run()).sources[0]?.rows.length).toBe(2);
+  for(const rows of [[],[{}],[{value:"1"}],[{value:null}],[{value:1.2}]]) {
+    project.datasets=[{...dataset,rows}];
+    await expect(run()).rejects.toThrow(/绑定/);
+  }
+});
 function runner(seen: ExecutableRequest[]) {
   const registry = createPluginRegistry();
   registry.registerScriptEngine(jsScriptEngine);

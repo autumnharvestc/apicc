@@ -96,6 +96,11 @@ export function evaluateExtractions(definitions: readonly ExtractionDefinition[]
         value = definition.defaultValue!;
         status = "defaulted";
       }
+      const expected = definition.expectedType;
+      if (expected && (expected === "integer" ? !Number.isSafeInteger(value) : typeof value !== expected)) {
+        return { ...base, status:"failed", pass:false, kind:"extraction", code:"EXTRACTION_TYPE",
+          message:"Extracted value does not match the declared type: " + expected };
+      }
       staged.set(definition.name, { value: value!, text: textValue(value!), sensitive: base.sensitive });
       return { ...base, status, pass: true, value, code: status === "defaulted" ? "EXTRACTION_DEFAULTED" : "EXTRACTION_PASSED", message: "Extraction value staged" };
     } catch (error) {

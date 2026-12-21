@@ -17,7 +17,13 @@ export type ID = string;
 export const DataDriverSchema = z.union([z.object({
   sourcePath: z.string(),
   format: z.enum(["csv", "json"]),
-}).strict(), z.object({ kind: z.literal("dataset"), datasetId: z.string().uuid() }).strict()]);
+}).strict(), z.object({
+  kind: z.literal("dataset"), datasetId: z.string().uuid(),
+  bindings: z.array(z.object({
+    column:z.string().min(1).max(128), field:z.string().min(1).max(256),
+    type:z.enum(["string","integer","number","boolean"]),
+  }).strict()).min(1).max(48).optional(),
+}).strict()]);
 export type DataDriver = z.output<typeof DataDriverSchema>;
 
 export const OperationSchema = z.object({

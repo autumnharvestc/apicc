@@ -49,6 +49,26 @@ function fail(code: string, source: string, detail: string, row?: number, column
     message: `数据源 ${source}${row === undefined ? "" : ` 第 ${row} 行`}${column === undefined ? "" : `第 ${column} 列`}: ${detail}` }]);
 }
 
+// Validate every selected case, even when a previous case already prepared the same data source.
+function checkBoundColumns(snapshot: ProjectSnapshot, testCase: DeepReadonly<TestCase>) {
+  const driver=testCase.dataDriver;
+  if(!driver || !("kind" in driver) || !driver.bindings?.length)return;
+  const source=snapshot.project.datasets?.find(item=>item.id===driver.datasetId);
+  if(!source?.rows.length)fail("DATASET_BINDING","dataset","绑定的数据集为空或已删除");
+  for (const {column,type,field} of driver.bindings) {
+    if(!source.columns.includes(column))fail("DATASET_BINDING","dataset","绑定的列已删除");
+    for (const [index,row] of source.rows.entries()) {
+      const v=row[column];
+      const invalid = type==="integer" ? !Number.isSafeInteger(v) : typeof v!==type;
+      if (!Object.hasOwn(row,column)||invalid||(typeof v==="string" && (
+        /[\x00-\x1f\x7f]|\{\{|\}\}/.test(v) || (field.startsWith("json.") && /["\\]/.test(v))
+        || (field.startsWith("path.") && (!v||/[?#/\\%]|^\.{1,2}$/.test(v)))))) {
+        fail("DATASET_BINDING","dataset","绑定列缺失、值不安全或类型不符",index+1,source.columns.indexOf(column)+1);
+      }
+    }
+  }
+}
+
 function selectedCase(snapshot: ProjectSnapshot, locator: CaseExecutionLocator): DeepReadonly<TestCase> {
   const collection = snapshot.project.collections.find((item) => item.id === locator.collectionId);
   if (!collection) fail("DATA_SELECTION_INVALID", "selection", "集合不属于当前快照");
@@ -202,6 +222,7 @@ export async function prepareTestData(snapshot: ProjectSnapshot, selections: rea
   const fileContents = new Map<string, Promise<Buffer>>();
   for (const selection of selections) {
     const testCase = selectedCase(snapshot, selection.locator);
+    checkBoundColumns(snapshot,testCase);
     const key = preparedCaseKey(selection.locator);
     if (selected.has(key)) {
       if (selected.get(key)!.datasetId !== selection.datasetId) fail("DATA_SELECTION_CONFLICT", "selection", "同一用例不能选择多个数据来源");
@@ -271,6 +292,7 @@ export function bindPreparedTestData(snapshot: ProjectSnapshot, value: unknown):
   }
   for (const item of payload.selections) {
     const testCase = selectedCase(snapshot, item.locator);
+    checkBoundColumns(snapshot,testCase);
     if (item.key !== preparedCaseKey(item.locator) || keys.has(item.key)) fail("DATA_PREPARATION_INVALID", "selection", "准备数据选择绑定无效");
     keys.add(item.key);
     if (item.datasetId !== undefined && testCase.dataDriver !== undefined) fail("DATA_DRIVER_CONFLICT", "selection", "外层数据集与用例数据驱动不能同时使用");

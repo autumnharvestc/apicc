@@ -275,7 +275,7 @@ export function prepareAiContext(input: AiContextInput): AiContextPreview {
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error("context-budget-invalid");
   const { evidence, included, omitted, source, view, assertionContext, limit, evidenceSelection, resource } = projectAiContext(input);
   const outputSchema = z.toJSONSchema(input.purpose === "case-suggestion" ? AiCaseWireOutputSchema.extend({ cases: AiCaseWireOutputSchema.shape.cases.max(limit!) }) : input.purpose === "assertion-suggestion" ? AiAssertionWireOutputSchema.extend({ assertions: AiAssertionWireOutputSchema.shape.assertions.max(limit!) }) : AiAnalysisOutputSchema);
-  const messages = buildAiBusinessMessages(input.purpose, { purpose: input.purpose, view, evidence, evidenceSelection, operators: assertionContext?.operators, instruction: input.excludeFields?.includes("instruction") ? undefined : safeAiValue(input.instruction), limit });
+  const messages = buildAiBusinessMessages(input.purpose, { purpose: input.purpose, ...(input.purpose==="assertion-suggestion"?{basis:input.basis.kind}:{}), view, evidence, evidenceSelection, operators: assertionContext?.operators, instruction: input.excludeFields?.includes("instruction") ? undefined : safeAiValue(input.instruction), limit });
   const system = messages.filter(message => message.role === "system").map(message => message.content).join("\n");
   const bytes = new TextEncoder().encode(JSON.stringify({ messages, outputSchema, instruction: system })).byteLength;
   if (bytes > maxBytes) throw new Error("context-budget");

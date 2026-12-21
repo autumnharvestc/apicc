@@ -38,6 +38,7 @@ const ExtractionFields = {
   required: z.boolean().default(true),
   defaultValue: JsonValueSchema.optional(),
   sensitive: z.boolean().default(false),
+  expectedType: z.enum(["string","number","integer","boolean"]).optional(),
 };
 export const ExtractionDefinitionSchema = z.discriminatedUnion("method", [
   z.object({ ...ExtractionFields, method: z.literal("value") }).strict(),
