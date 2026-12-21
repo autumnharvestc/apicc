@@ -22,7 +22,9 @@ import type { SessionStore } from "../stores/session.js";
 const ATabPane = ATabs.TabPane;
 
 const props = defineProps<{ session: SessionStore; client: import("../api/client.js").AdminClient }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const providers=ref<Array<{id:string;label:string}>>([]);
+const provider=ref("default");
 const route = useRoute();
 const router = useRouter();
 
@@ -40,6 +42,7 @@ async function fetchAllowRegistration() {
     const config=await props.client.authConfig();
     allowRegistration.value=config.allowRegistration;
     enterprise.value=!!config.oidcEnabled;
+    providers.value=config.oidcProviders??[];
     enforced.value=!!config.oidcRequired;
   } catch {
     allowRegistration.value = false; // 探测失败按关闭处理：不显示可能不可用的注册入口
@@ -58,7 +61,7 @@ async function federate() {
   if(redirecting.value)return;
   redirecting.value=true;
   password.value="";
-  try { window.location.assign(await identityRedirect(props.client,"start")); }
+  try { window.location.assign(await identityRedirect(props.client,"start",undefined,providers.value.length>1?provider.value:undefined)); }
   catch { redirecting.value=false; formError.value=t("identity.denied"); }
 }
 function finishPassword() {
@@ -147,6 +150,12 @@ async function onRegister() {
         <a-tab-pane key="login">
           <template #tab><span data-testid="login-tab">{{ t("login.tabLogin") }}</span></template>
           <div class="auth-form" data-testid="login-form">
+            <label v-if="providers.length>1" style="display:grid;gap:4px;margin-bottom:8px">
+              {{ locale.startsWith('zh')?'身份源':'Identity provider' }}
+              <select v-model="provider" :disabled="redirecting" data-testid="identity-source" style="min-width:0;height:32px;border:1px solid #c5cdd8;border-radius:6px;background:inherit;color:inherit">
+                <option v-for="entry in providers" :key="entry.id" :value="entry.id">{{entry.label}}</option>
+              </select>
+            </label>
             <a-button v-if="enterprise" block :loading="redirecting" data-testid="identity-login" @click="federate">{{t("identity.login")}}</a-button>
             <p v-if="enforced">{{t("identity.emergency")}}</p>
             <label class="auth-field">

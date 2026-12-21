@@ -47,9 +47,11 @@ public class AuthFilter extends OncePerRequestFilter {
     private final TokenService tokenService;
     private final ObjectMapper objectMapper;
     private final WebSessions web;
+    private final EnterpriseAccounts identities;
     public static final String ATTR_DEVICE="apicc.device";
 
-    public AuthFilter(TokenRepo tokens, UserRepo users, TokenService tokenService, ObjectMapper objectMapper,WebSessions web) {
+    public AuthFilter(TokenRepo tokens, UserRepo users, TokenService tokenService, ObjectMapper objectMapper,WebSessions web,EnterpriseAccounts identities) {
+        this.identities=identities;
         this.web=web;
         this.tokens = tokens;
         this.users = users;
@@ -61,6 +63,7 @@ public class AuthFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
         return !path.startsWith("/api/v1/") || PUBLIC_PATHS.contains(path)
+                || path.matches("/api/v1/auth/oidc/callback/[a-z][a-z0-9_-]{0,31}")
                 || path.equals("/api/v1/runner") || path.startsWith("/api/v1/runner/");
     }
 
@@ -83,6 +86,11 @@ public class AuthFilter extends OncePerRequestFilter {
             // 只包 DB 查找段：chain 内控制器异常必须继续上抛给全局映射。
             try {
                 token = browser ? tokens.findBrowser(tokenHash) : tokens.findActiveByHash(tokenHash);
+                if(token.isPresent() && "oidc".equals(token.get().method()) && identities.sourceOf(token.get().userId()).isEmpty()) {
+                    tokens.revokeByHash(tokenHash);
+                    writeUnauthorized(response);
+                    return;
+                }
                 if(token.isPresent() && browser) {
                     boolean resume="/api/v1/auth/web/session".equals(request.getRequestURI());
                     if(!resume && !token.get().sessionId().equals(request.getHeader("X-APICC-Session"))) {

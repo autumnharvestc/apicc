@@ -2,8 +2,8 @@ import { z } from "zod";
 import type { AdminClient } from "./client.js";
 
 const redirect = z.object({ url: z.string().url() });
-export async function identityRedirect(client: AdminClient, action: "start" | "link" | "logout", body?: unknown) {
-  const result = await client.request({method:"POST",path:"/auth/oidc/"+action,anonymous:action==="start",body,schema:redirect}) as z.infer<typeof redirect>;
+export async function identityRedirect(client: AdminClient, action: "start" | "link" | "logout", body?: unknown, provider?:string) {
+  const result = await client.request({method:"POST",path:"/auth/oidc/"+action,query:provider?{provider}:undefined,anonymous:action==="start",body,schema:redirect}) as z.infer<typeof redirect>;
   const url = new URL(result.url);
   if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1"))) {
     throw new Error("Invalid identity endpoint");
@@ -16,7 +16,7 @@ export const activationSchema = z.object({code:z.string(),expiresAt:z.string()})
 export type Activation = z.infer<typeof activationSchema>;
 export const devicesSchema = z.array(z.object({
   sessionId:z.string(), method:z.string(),device:z.string(),
-  createdAt:z.string(),lastUsedAt:z.string(),expiresAt:z.string(),active:z.boolean(),current:z.boolean(),
+  providerLogout:z.boolean().nullish(),createdAt:z.string(),lastUsedAt:z.string(),expiresAt:z.string(),active:z.boolean(),current:z.boolean(),
 }));
 export type Devices = z.infer<typeof devicesSchema>;
 export const mappingsSchema = z.array(z.object({

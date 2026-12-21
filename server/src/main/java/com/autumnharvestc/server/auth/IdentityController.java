@@ -19,7 +19,7 @@ import java.util.*;
 @RestController
 public class IdentityController {
     private final EnterpriseIdentity config;
-    private final OidcProvider provider;
+    private final Map<String,OidcProvider> providers=new HashMap<>();
     private final EnterpriseAccounts accounts;
     private final WebSessions web;
     private final TokenService secrets;
@@ -36,9 +36,11 @@ public class IdentityController {
     private record Ticket(EnterpriseAccounts.Subject identity,String challenge,String issuer) {}
     private final LoginExchanges exchanges;
 
-    IdentityController(LoginExchanges exchanges,EnterpriseIdentity config,OidcProvider provider,EnterpriseAccounts accounts,WebSessions web,
-                       TokenService secrets,TokenRepo tokens,AuthService auth,AuthAttempts attempts,ApplicationEventPublisher events) {
-        this.exchanges=exchanges; this.config=config; this.provider=provider; this.accounts=accounts; this.web=web; this.secrets=secrets;
+    IdentityController(LoginExchanges exchanges,EnterpriseIdentity config,EnterpriseAccounts accounts,WebSessions web,
+                       TokenService secrets,TokenRepo tokens,AuthService auth,AuthAttempts attempts,ApplicationEventPublisher events) throws Exception {
+        for(var choice:config.choices())
+            providers.put(choice.id(),new OidcProvider(config.source(choice.id()).orElseThrow(),choice.id()));
+        this.exchanges=exchanges; this.config=config; this.accounts=accounts; this.web=web; this.secrets=secrets;
         this.tokens=tokens; this.auth=auth; this.attempts=attempts; this.events=events;
     }
 
@@ -83,11 +85,13 @@ public class IdentityController {
     }
 
     private URI begin(HttpServletRequest req,HttpServletResponse resp,Desktop desktop,String link) {
-        if(config.issuer()==null)throw denied();
+        String source=Optional.ofNullable(req.getParameter("provider")).orElse("default");
+        var selected=config.source(source).orElseThrow(IdentityController::denied);
+        var provider=providers.get(source);
         var state=new State();
         var nonce=new Nonce();
         var verifier=new CodeVerifier();
-        var flow=new Pending(secrets.issue(),nonce.getValue(),verifier.getValue(),desktop,link,config.issuer().toString());
+        var flow=new Pending(secrets.issue(),nonce.getValue(),verifier.getValue(),desktop,link,selected.issuer().toString());
         var url=provider.authorize(state,nonce,verifier);
         exchanges.put("pending",state.getValue(),flow,300);
         resp.setHeader("Cache-Control","no-store");
@@ -96,23 +100,26 @@ public class IdentityController {
         return url;
     }
 
-    @GetMapping(PREFIX+"callback")
-    public ResponseEntity<Void> callback(@RequestParam(required=false)String state,@RequestParam(required=false)String code,
+    @GetMapping({PREFIX+"callback",PREFIX+"callback/{source}"})
+    public ResponseEntity<Void> callback(@PathVariable(required=false)String source,@RequestParam(required=false)String state,@RequestParam(required=false)String code,
             HttpServletRequest req,HttpServletResponse resp) {
         Pending flow=exchanges.take("pending",state,Pending.class);
         Cookie cookie=WebUtils.getCookie(req,BINDING);
-        if(flow==null || !flow.issuer().equals(String.valueOf(config.issuer())) || cookie==null || !cookie.getValue().equals(flow.binding()))
+        var selected=config.source(source);
+        if(flow==null || "default".equals(source) || selected.isEmpty()
+                || !flow.issuer().equals(selected.get().issuer().toString())
+                || (req.getParameter("iss")!=null && !flow.issuer().equals(req.getParameter("iss"))) || cookie==null || !cookie.getValue().equals(flow.binding()))
             return failure(null,false);
         try {
             if(code==null || code.length()>4096 || req.getParameter("error")!=null) throw denied();
-            var identity=provider.validate(code,new Nonce(flow.nonce()),new CodeVerifier(flow.verifier()));
+            var identity=providers.get(source==null?"default":source).validate(code,new Nonce(flow.nonce()),new CodeVerifier(flow.verifier()));
             if(flow.desktop()!=null) {
                 String ticket=secrets.issue();
                 exchanges.put("desktop",ticket,new Ticket(identity,flow.desktop().challenge(),flow.issuer()),60);
                 return redirect(flow.desktop().callback("code="+ticket));
             }
             if(flow.link()!=null && (web.cookie(req)==null || !flow.link().equals(secrets.sha256Hex(web.cookie(req))))) throw denied();
-            web.begin(accounts.login(identity,"web",flow.link()),req,resp);
+            web.begin(accounts.login(flow.issuer(),identity,"web",flow.link()),req,resp);
             return redirect(URI.create("/login?identity=success"));
         } catch(Exception error) {
             return failure(flow.desktop(),error instanceof ApiException api && "identity_conflict".equals(api.getCode()));
@@ -129,19 +136,20 @@ public class IdentityController {
     @PostMapping(PREFIX+"exchange")
     public LoginResponse exchange(@Valid @RequestBody Exchange request,HttpServletResponse resp) {
         Ticket ticket=exchanges.take("desktop",request.code(),Ticket.class);
-        if(ticket==null || !ticket.issuer().equals(String.valueOf(config.issuer()))
+        if(ticket==null || config.byIssuer(ticket.issuer()).isEmpty()
                 || !ticket.challenge().equals(CodeChallenge.compute(CodeChallengeMethod.S256,new CodeVerifier(request.verifier())).getValue()))
             throw denied();
         resp.setHeader("Cache-Control","no-store");
-        return accounts.login(ticket.identity(),"desktop",null);
+        return accounts.login(ticket.issuer(),ticket.identity(),"desktop",null);
     }
 
     @PostMapping(PREFIX+"logout")
     public Map<String,URI> logout(@RequestAttribute(AuthFilter.ATTR_DEVICE)TokenRecord device) {
-        if(config.logoutUrl()==null || !"oidc".equals(device.method()))throw denied();
+        var selected=accounts.sourceOf(device.userId()).orElseThrow(IdentityController::denied);
+        if(selected.logoutUrl()==null || !"oidc".equals(device.method()))throw denied();
         tokens.revokeByHash(device.tokenHash());
         events.publishEvent(new IdentityAudit(device.userId(),device.userId(),"provider-logout","oidc","requested"));
-        return Map.of("url",config.logoutUrl());
+        return Map.of("url",selected.logoutUrl());
     }
 
     @PostMapping("/api/v1/admin/identity/sync")
@@ -151,8 +159,8 @@ public class IdentityController {
     }
 
     @GetMapping("/api/v1/admin/identity/mappings")
-    public List<EnterpriseIdentity.Mapping> mappings(@RequestAttribute(AuthFilter.ATTR_USER)UserAccount user) {
+    public List<EnterpriseIdentity.Mapping> mappings(@RequestParam(required=false)String provider,@RequestAttribute(AuthFilter.ATTR_USER)UserAccount user) {
         accounts.requireAdmin(user);
-        return config.mappings();
+        return config.source(provider).orElseThrow(IdentityController::denied).mappings();
     }
 }

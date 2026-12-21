@@ -10,19 +10,20 @@ import com.nimbusds.oauth2.sdk.pkce.*;
 import com.nimbusds.openid.connect.sdk.*;
 import com.nimbusds.openid.connect.sdk.claims.ACR;
 import com.nimbusds.openid.connect.sdk.validators.IDTokenValidator;
-import org.springframework.stereotype.Component;
 
 import java.net.URI;
 import java.time.Instant;
 import java.util.*;
 
-@Component
 class OidcProvider {
     private final EnterpriseIdentity cfg;
     private final IDTokenValidator validator;
 
-    OidcProvider(EnterpriseIdentity cfg) throws Exception {
+    private final String source;
+
+    OidcProvider(EnterpriseIdentity cfg,String source) throws Exception {
         this.cfg=cfg;
+        this.source=source;
         if(cfg.issuer()==null) {
             validator=null;
             return;
@@ -32,7 +33,7 @@ class OidcProvider {
         validator.setMaxClockSkew(30);
     }
 
-    private URI callback() { return cfg.publicOrigin().resolve("/api/v1/auth/oidc/callback"); }
+    private URI callback() { return cfg.publicOrigin().resolve("/api/v1/auth/oidc/callback"+("default".equals(source)?"":"/"+source)); }
 
     URI authorize(State state,Nonce nonce,CodeVerifier verifier) {
         var builder=new AuthenticationRequest.Builder(new ResponseType(ResponseType.Value.CODE),

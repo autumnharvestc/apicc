@@ -55,6 +55,8 @@ const apiError = computed(() => { const key = onlineSessionErrorKey(props.online
 const mode = ref<"login" | "register">("login");
 // 注册开关（服务端 auth/config）：关闭时隐藏注册页签（独立部署/非注册模式不显示不可用的功能）
 const allowRegistration = ref(false);
+const providers=ref<Array<{id:string;label:string}>>([]);
+const provider=ref("default");
 const enterprise=ref(false);
 const enforced=ref(false);
 const providerLogout=ref(false);
@@ -76,6 +78,8 @@ watch(
   async ([open, baseUrl], _previous, onCleanup) => {
     const generation = ++authConfigGeneration;
     enterprise.value=false;
+    providers.value=[];
+    provider.value="default";
     enforced.value=false;
     providerLogout.value=false;
     let current = true;
@@ -96,6 +100,7 @@ watch(
       if (isCurrent()) {
         allowRegistration.value=config.allowRegistration;
         enterprise.value=!!config.oidcEnabled;
+        providers.value=config.oidcProviders??[];
         enforced.value=!!config.oidcRequired;
         providerLogout.value=!!config.oidcLogout;
       }
@@ -198,7 +203,8 @@ async function federate() {
   password.value="";
   formError.value="";
   try {
-    await props.online.login("","",true);
+    if(providers.value.length>1)await props.online.login("","",true,provider.value);
+    else await props.online.login("","",true);
     if(generation===formGeneration && !props.online.loggedIn) {
       props.online.error=null;
       if(waiting.value) formError.value=t("identity.denied");
@@ -404,7 +410,7 @@ function onLogoutCancel() {
         </div>
         <div v-if="devices" class="identity-actions">
           <a-button danger :disabled="securityBusy" @click="deviceAction={kind:'all',label:''}">{{t("identity.all")}}</a-button>
-          <a-button v-if="providerLogout && currentDevice?.method==='oidc'" @click="deviceAction={kind:'provider',label:''}">{{t("identity.provider")}}</a-button>
+          <a-button v-if="currentDevice?.method==='oidc' && (currentDevice.providerLogout??providerLogout)" @click="deviceAction={kind:'provider',label:''}">{{t("identity.provider")}}</a-button>
         </div>
         <div v-if="deviceAction">
           <p>{{t('identity.'+deviceAction.kind+'Help',{target:deviceAction.label})}}</p>
@@ -450,6 +456,12 @@ function onLogoutCancel() {
           <a-tab-pane key="login">
             <template #tab><span data-testid="online-tab-login">{{ t("online.loginTab") }}</span></template>
             <div class="auth-form" data-testid="online-login-form">
+              <label v-if="providers.length>1" style="display:grid;gap:4px;margin-bottom:8px">
+              {{ locale.startsWith('zh')?'身份源':'Identity provider' }}
+              <select v-model="provider" :disabled="waiting || online.submitting" data-testid="identity-source" style="min-width:0;height:32px;border:1px solid #c5cdd8;border-radius:6px;background:inherit;color:inherit">
+                <option v-for="entry in providers" :key="entry.id" :value="entry.id">{{entry.label}}</option>
+              </select>
+            </label>
               <a-button v-if="enterprise" :loading="waiting" :disabled="online.submitting" data-testid="online-oidc" @click="federate">{{t("identity.login")}}</a-button>
               <a-button v-if="waiting" @click="cancelIdentity">{{t("common.cancel")}}</a-button>
               <p v-if="enforced">{{t("identity.emergency")}}</p>

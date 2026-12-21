@@ -11,3 +11,13 @@
 - `SharedAuthenticationTest` 在同一数据库上轮换限速器、模拟重启和共享状态失效，验证票据过期与并发单次消费。`EnterpriseIdentityTest` 和 `IdentitySessionTest` 覆盖既有登录路径。定向共 11 项通过。实际部署演练另计。
 
 协议核对以 [OAuth 2.0 安全最佳实践](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.4) 的发行方混淆防护和 [PKCE](https://www.rfc-editor.org/rfc/rfc7636.html) 的校验要求为准。
+
+首批版本 `4c0ed1e3`。按 `7fd92339` 复跑增量，报告 `141b38b6-633a-4eea-9c94-3aa8d2d33eeb` 的 12 条命令通过，未执行、失败和缺口均为空。
+
+## IDP-5、IDP-6
+
+原配置为 `default`，可用 `apicc.identity.label` 命名。额外身份源配置在 `apicc.identity.providers[n]` 下，分别提供 id、label、issuer、authorize-url、token-url、jwks-url、client-id、client-secret、acr、provision、mappings 和可选 logout-url。每个来源单独注册精确的回调路径 `/api/v1/auth/oidc/callback/{id}`，默认来源保持无后缀路径。额外来源不继承默认映射、认证强度或客户端凭据。管理台和桌面端从受信配置选源。账号与目录版本用发行方、主体联合定位。同名组不跨来源共享，冲突映射撤销该工作区的目录授权。已有本地账号仅在主动核验后绑定。应用退出仅注销本应用，当前身份源配置注销端点时才显示另行前往身份源的操作。
+
+定向覆盖同一主体、同一邮箱及不同发行方登录，错误回调路径拒绝、同名组映射和原登录回归。跨副本操作见部署记录。
+
+第二批过程验证。管理台选中 36 个文件 593 项通过。原环境 Node 24.21.0 不在产品的受控执行矩阵，且默认 Docker 主机名指向非本机地址，原增量已中止，不能计为通过。使用与 CI 一致的 Node 22.19.0 和 pnpm 11.21.0 对桌面身份框、执行与 IPC 三个文件的 132 项定向复验通过。跨批验收按原基线再跑增量。

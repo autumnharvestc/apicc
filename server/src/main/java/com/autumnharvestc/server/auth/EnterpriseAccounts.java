@@ -46,18 +46,19 @@ class EnterpriseAccounts {
         collaboration.lockGate();
         locks.lockGate();
     }
-    private Optional<Link> find(String subject) {
+    private Optional<Link> find(String issuer,String subject) {
         return db.query("SELECT user_id,source_version,departed,manual_hold FROM external_identity WHERE issuer=? AND subject=? FOR UPDATE",
                 (rs,i)->new Link(rs.getLong(1),rs.getLong(2),rs.getBoolean(3),rs.getBoolean(4)),
-                config.issuer().toString(),subject).stream().findFirst();
+                issuer,subject).stream().findFirst();
     }
     private static ApiException invalid() {return new ApiException(HttpStatus.FORBIDDEN,"identity_denied","此企业身份不可用");}
     private static ApiException conflict() {return new ApiException(HttpStatus.CONFLICT,"identity_conflict","请联系管理员核对身份绑定");}
 
     @Transactional
-    public LoginResponse login(Subject identity,String device,String linkTokenHash) {
+    public LoginResponse login(String issuer,Subject identity,String device,String linkTokenHash) {
         lock();
-        var bound=find(identity.id()).orElse(null);
+        var settings=config.byIssuer(issuer).orElseThrow(EnterpriseAccounts::invalid);
+        var bound=find(issuer,identity.id()).orElse(null);
         Long requested=linkTokenHash==null?null:tokens.findBrowser(linkTokenHash).orElseThrow(EnterpriseAccounts::invalid).userId();
         if(bound!=null && bound.departed())throw invalid();
         if(bound!=null && requested!=null && !requested.equals(bound.userId()))throw conflict();
@@ -68,7 +69,7 @@ class EnterpriseAccounts {
             // binding for a privileged account or elevate one from identity-provider claims.
             if(user.role()!=PlatformRole.USER && (bound==null || requested!=null)) throw invalid();
         } else {
-            if(!config.provision()) throw conflict();
+            if(!settings.provision()) throw conflict();
             // No search by mail, name or display alias. Local password is never returned.
             String username="id-"+UUID.randomUUID().toString().replace("-","").substring(0,24);
             String display=identity.name();
@@ -79,10 +80,10 @@ class EnterpriseAccounts {
         if(bound==null) {
             if(Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM external_identity WHERE user_id=?)",Boolean.class,user.id())))
                 throw conflict();
-            db.update("INSERT INTO external_identity(issuer,subject,user_id) VALUES(?,?,?)",config.issuer().toString(),identity.id(),user.id());
+            db.update("INSERT INTO external_identity(issuer,subject,user_id) VALUES(?,?,?)",issuer,identity.id(),user.id());
             events.publishEvent(new IdentityAudit(user.id(),user.id(),"identity-linked","oidc","success"));
         }
-        if(bound==null || bound.version()==0)access.directoryMemberships(user,user.id(),config.desired(identity.groups()));
+        if(bound==null || bound.version()==0)access.directoryMemberships(user,user.id(),settings.desired(identity.groups()));
         var result=auth.issue(user,device,"oidc");
         events.publishEvent(new IdentityAudit(user.id(),user.id(),"login","oidc","success"));
         return result;
@@ -91,9 +92,9 @@ class EnterpriseAccounts {
     @Transactional
     public void sync(UserAccount caller,Sync request) {
         lock();
-        if(config.issuer()==null || !config.issuer().toString().equals(request.issuer()))throw invalid();
+        var settings=config.byIssuer(request.issuer()).orElseThrow(EnterpriseAccounts::invalid);
         requireAdmin(caller);
-        var link=find(request.subject()).orElseThrow(EnterpriseAccounts::invalid);
+        var link=find(request.issuer(),request.subject()).orElseThrow(EnterpriseAccounts::invalid);
         if(link.version()>=request.version())throw conflict();
         var user=users.lockById(link.userId()).filter(u->u.role()==PlatformRole.USER).orElseThrow(EnterpriseAccounts::invalid);
         if(request.active() && user.disabled() && !link.departed())throw invalid();
@@ -110,12 +111,17 @@ class EnterpriseAccounts {
         }
         if(request.displayName()!=null && !request.displayName().isBlank())
             db.update("UPDATE users SET display_name=? WHERE id=?",request.displayName(),user.id());
-        access.directoryMemberships(caller,user.id(),request.active()?config.desired(request.groups()):Map.of());
+        access.directoryMemberships(caller,user.id(),request.active()?settings.desired(request.groups()):Map.of());
         if(!request.active()) {
             tokens.revokeAllByUser(user.id());
             if(!link.departed()) events.publishEvent(new DirectoryDeparture(user.id()));
         }
         events.publishEvent(new IdentityAudit(caller.id(),user.id(),request.active()?"directory-sync":"directory-departure","directory","success"));
+    }
+
+    Optional<EnterpriseIdentity> sourceOf(long user) {
+        return db.query("SELECT issuer FROM external_identity WHERE user_id=? AND departed=false",
+                (rs,i)->rs.getString(1),user).stream().findFirst().flatMap(config::byIssuer);
     }
 
     void requireAdmin(UserAccount caller) {

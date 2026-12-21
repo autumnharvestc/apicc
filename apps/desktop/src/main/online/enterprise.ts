@@ -14,7 +14,7 @@ function endpoint(raw:string) {
   return url.href.replace(/\/+$/,"");
 }
 
-function receive(baseUrl:string,challenge:string,open:OpenExternal,signal:AbortSignal) {
+function receive(baseUrl:string,challenge:string,open:OpenExternal,signal:AbortSignal,provider?:string) {
   return new Promise<string>((resolve,reject)=>{
     const state=randomBytes(32).toString("base64url");
     const server=createServer({requestTimeout:5000,headersTimeout:5000},(req,res)=>{
@@ -55,18 +55,19 @@ function receive(baseUrl:string,challenge:string,open:OpenExternal,signal:AbortS
       port=address.port;
       const url=new URL(baseUrl+"/api/v1/auth/oidc/desktop");
       url.search=new URLSearchParams({state,challenge,port:String(port)}).toString();
+      if(provider)url.searchParams.set('provider',provider);
       void open(url.href).catch(abort);
     });
   });
 }
 
 /** The browser and renderer never receive the verifier or application credential. */
-export async function enterpriseLogin(base:string,open:OpenExternal,wire:typeof fetch,abort:AbortSignal) {
+export async function enterpriseLogin(base:string,open:OpenExternal,wire:typeof fetch,abort:AbortSignal,provider?:string) {
   const baseUrl=endpoint(base);
   const signal=AbortSignal.any([abort,AbortSignal.timeout(180000)]);
   const verifier=randomBytes(32).toString("base64url");
   const challenge=createHash("sha256").update(verifier).digest("base64url");
-  const code=await receive(baseUrl,challenge,open,signal);
+  const code=await receive(baseUrl,challenge,open,signal,provider);
   signal.throwIfAborted();
   const result=await wire(baseUrl+"/api/v1/auth/oidc/exchange",{
     method:"POST",redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),

@@ -66,6 +66,21 @@ class EnterpriseIdentityTest {
         provider=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         issuer="http://127.0.0.1:"+provider.getAddress().getPort();
         properties.add("apicc.identity.issuer",()->issuer);
+        var name="apicc.identity.providers[0].";
+        properties.add(name+"id",()->"partner");
+        properties.add(name+"label",()->"Partner");
+        properties.add(name+"issuer",()->issuer+"/other");
+        properties.add(name+"authorize-url",()->issuer+"/authorize");
+        properties.add(name+"token-url",()->issuer+"/token");
+        properties.add(name+"jwks-url",()->issuer+"/keys");
+        properties.add(name+"client-id",()->"workbench");
+        properties.add(name+"client-secret",()->"other-secret");
+        properties.add(name+"acr",()->"two-factor");
+        properties.add(name+"provision",()->true);
+        properties.add(name+"mappings[0].group",()->"developers");
+        properties.add(name+"mappings[0].workspace",()->1);
+        properties.add(name+"mappings[0].role",()->"VIEWER");
+        properties.add(name+"mappings[0].projects",()->302);
         properties.add("apicc.identity.authorize-url",()->issuer+"/authorize");
         properties.add("apicc.identity.token-url",()->issuer+"/token");
         properties.add("apicc.identity.jwks-url",()->issuer+"/keys");
@@ -129,6 +144,26 @@ class EnterpriseIdentityTest {
             .andExpect(status().is(http)).andReturn();
         return body(r);
     }
+    @Test void isolatedIssuersUseDistinctCallbacksAndIdentities() throws Exception {
+        mvc.perform(post(auth+"start").header("X-APICC-Web","1").param("provider","unknown"))
+                .andExpect(status().isBadRequest());
+        assertThat(body(mvc.perform(get("/api/v1/auth/config")).andReturn()).path("oidcProviders").size()).isEqualTo(2);
+        finish(start(false,null),"ok");
+        for(boolean mixed : List.of(true,false)) {
+            var begin=mvc.perform(post(auth+"start").header("X-APICC-Web","1").param("provider","partner"))
+                    .andExpect(status().isOk()).andReturn();
+            var params=query(URI.create(body(begin).path("url").asText()).getRawQuery());
+            assertThat(params.get("redirect_uri")).endsWith("/callback/partner");
+            nonce=params.get("nonce");
+            challenge=params.get("code_challenge");
+            var result=mvc.perform(get(auth+(mixed?"callback":"callback/partner"))
+                    .param("state",params.get("state")).param("code","issuer")
+                    .cookie(begin.getResponse().getCookie("apicc_oidc"))).andReturn().getResponse();
+            assertThat(result.getRedirectedUrl()).endsWith(mixed?"identity=denied":"identity=success");
+        }
+        assertThat(db.queryForList("SELECT DISTINCT user_id FROM external_identity WHERE subject=?",Long.class,subject)).hasSize(2);
+    }
+
     @Test void verifiesSignedClaimsRequestAndReplay() throws Exception {
         for(String code:List.of("issuer","audience","expiry","nonce","factor")) {
             var flow=start(false,null);

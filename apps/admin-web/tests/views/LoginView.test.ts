@@ -225,11 +225,12 @@ describe("LoginView 注册流（不建立登录态）", () => {
 describe("credential and device controls", () => {
   it("offers enterprise sign-in and requires a new password after an administrator reset", async () => {
     const { wrapper, calls } = await mountApp(req => {
-      if (req.url.endsWith("/auth/config")) return json(200, {allowRegistration:false,oidcEnabled:true});
+      if (req.url.endsWith("/auth/config")) return json(200, {allowRegistration:false,oidcEnabled:true,oidcProviders:[{id:"default",label:"Main"},{id:"partner",label:"Partner"}]});
       if (req.url.endsWith("/auth/login")) return json(403, {code:"password_change_required",message:"临时密码需要更换"});
       if (req.url.endsWith("/auth/password")) return new Response(null,{status:204});
       return defaultHandler(req);
     });
+    expect(wrapper.get("[data-testid=identity-source]").text()).toContain("Partner");
     expect(wrapper.get("[data-testid=identity-login]").text()).toMatch(/企业|organization/i);
     await fillLogin(wrapper,"alice","temporary-pass");
     await wrapper.get("[data-testid=login-submit]").trigger("click");

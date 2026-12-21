@@ -16,6 +16,6 @@ export const OnlineIdentitySchema=z.discriminatedUnion("action",[
 export type OnlineIdentityInput=z.infer<typeof OnlineIdentitySchema>;
 export const OnlineDevicesSchema=z.array(z.object({
   sessionId:z.string().uuid(),device:z.enum(["web","desktop"]),method:z.enum(["password","oidc","emergency"]),
-  createdAt:z.string(),lastUsedAt:z.string(),expiresAt:z.string(),current:z.boolean(),active:z.boolean(),
+  providerLogout:z.boolean().nullish(),createdAt:z.string(),lastUsedAt:z.string(),expiresAt:z.string(),current:z.boolean(),active:z.boolean(),
 }));
 export type OnlineDevices=z.infer<typeof OnlineDevicesSchema>;

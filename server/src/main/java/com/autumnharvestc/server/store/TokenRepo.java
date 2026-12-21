@@ -85,7 +85,11 @@ public class TokenRepo {
     }
 
     public record Device(String sessionId, String device, String method, Instant createdAt, Instant lastUsedAt,
-                         Instant expiresAt, boolean current, boolean active) {}
+                         Instant expiresAt, boolean current, boolean active,Boolean providerLogout) {
+        public Device withProviderLogout(boolean allowed) {
+            return new Device(sessionId,device,method,createdAt,lastUsedAt,expiresAt,current,active,allowed);
+        }
+    }
 
     public List<Device> devices(long userId,String currentHash) {
         var now=OffsetDateTime.now(ZoneOffset.UTC);
@@ -96,7 +100,7 @@ public class TokenRepo {
             FROM tokens WHERE user_id=? ORDER BY created_at DESC LIMIT 100
             """, (rs,i) -> new Device(rs.getString(1),rs.getString(2),rs.getString(3),
                 rs.getObject(4,OffsetDateTime.class).toInstant(),rs.getObject(5,OffsetDateTime.class).toInstant(),
-                rs.getObject(6,OffsetDateTime.class).toInstant(),rs.getBoolean(7),rs.getBoolean(8)),
+                rs.getObject(6,OffsetDateTime.class).toInstant(),rs.getBoolean(7),rs.getBoolean(8),null),
                 currentHash,now,now.minusMinutes(idleMinutes),requireOidc,requireOidc,emergencyAdmin,userId);
     }
 

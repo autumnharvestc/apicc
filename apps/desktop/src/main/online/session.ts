@@ -302,7 +302,7 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
         const controller=new AbortController();
         pending={owner,controller};
         try {
-          result=await enterpriseLogin(input.baseUrl,deps.openExternal,deps.fetch??fetch,controller.signal);
+          result=await enterpriseLogin(input.baseUrl,deps.openExternal,deps.fetch??fetch,controller.signal,input.provider);
           if(controller.signal.aborted || generation!==authenticationGeneration)throw Error("identity-cancelled");
           client.setToken(result.token);
         } finally { if(pending?.controller===controller)pending=undefined; }

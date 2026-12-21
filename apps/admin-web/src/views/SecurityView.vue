@@ -15,6 +15,8 @@ const {t,te,locale}=useI18n();
 const router=useRouter();
 const devices=ref<Devices>([]);
 const mappings=ref<Mappings>([]);
+const providers=ref<Array<{id:string;label:string}>>([]);
+const provider=ref("default");
 const oidc=ref(false);
 const logoutProvider=ref(false);
 const busy=ref(false);
@@ -34,9 +36,11 @@ async function load() {
     devices.value=await props.client.request({method:"GET",path:"/auth/sessions",schema:devicesSchema}) as Devices;
     const config=await props.client.authConfig();
     oidc.value=!!config.oidcEnabled;
+    providers.value=config.oidcProviders??[];
+    mappings.value=[];
     logoutProvider.value=!!config.oidcLogout;
     if(oidc.value && props.session.role==="SUPERADMIN")
-      mappings.value=await props.client.request({method:"GET",path:"/admin/identity/mappings",schema:mappingsSchema}) as Mappings;
+      mappings.value=await props.client.request({method:"GET",path:"/admin/identity/mappings",query:providers.value.length>1?{provider:provider.value}:undefined,schema:mappingsSchema}) as Mappings;
   }catch{failure.value=t("identity.failed");}
   finally{busy.value=false;}
 }
@@ -75,7 +79,7 @@ async function link() {
   if(!password.value || busy.value)return;
   busy.value=true;
   try {
-    const url=await identityRedirect(props.client,"link",{username:props.session.user?.username,password:password.value});
+    const url=await identityRedirect(props.client,"link",{username:props.session.user?.username,password:password.value},providers.value.length>1?provider.value:undefined);
     window.location.assign(url);
   }catch{failure.value=t("identity.linkFailed");}
   finally{password.value="";busy.value=false;}
@@ -91,11 +95,17 @@ async function link() {
         <Button v-if="current?.method!=='oidc'" :disabled="busy" @click="panel='change'">{{t("identity.change")}}</Button>
         <Button v-if="oidc && current?.method==='password' && session.role!=='SUPERADMIN'" :disabled="busy" @click="panel='link'">{{t("identity.link")}}</Button>
         <Button danger :disabled="busy" @click="ask('all')">{{t("identity.all")}}</Button>
-        <Button v-if="current?.method==='oidc' && logoutProvider" :disabled="busy" @click="ask('provider')">{{t("identity.provider")}}</Button>
+        <Button v-if="current?.method==='oidc' && (current.providerLogout??logoutProvider)" :disabled="busy" @click="ask('provider')">{{t("identity.provider")}}</Button>
       </div>
       <PasswordForm v-if="panel==='change'" :username="session.user?.username??''" :client="client" @cancel="panel=null" @changed="close" />
       <form v-if="panel==='link'" @submit.prevent="link">
         <p>{{t("identity.linkHelp")}}</p>
+        <label v-if="providers.length>1" style="display:grid;gap:4px;margin-bottom:8px">
+              {{ locale.startsWith('zh')?'身份源':'Identity provider' }}
+              <select v-model="provider" :disabled="busy" data-testid="identity-source" style="min-width:0;height:32px;border:1px solid #c5cdd8;border-radius:6px;background:inherit;color:inherit">
+                <option v-for="entry in providers" :key="entry.id" :value="entry.id">{{entry.label}}</option>
+              </select>
+            </label>
         <label>{{t("identity.currentPassword")}}<InputPassword v-model:value="password" autocomplete="current-password" /></label>
         <div class="actions">
           <Button type="primary" html-type="submit" :loading="busy" :disabled="!password">{{t("identity.link")}}</Button>
@@ -120,6 +130,12 @@ async function link() {
     </article>
     <template v-if="oidc && session.role==='SUPERADMIN'">
       <h2>{{t("identity.mappings")}}</h2>
+      <label v-if="providers.length>1" style="display:grid;gap:4px;margin-bottom:8px">
+              {{ locale.startsWith('zh')?'身份源':'Identity provider' }}
+              <select v-model="provider" @change="load" :disabled="busy" data-testid="identity-source" style="min-width:0;height:32px;border:1px solid #c5cdd8;border-radius:6px;background:inherit;color:inherit">
+                <option v-for="entry in providers" :key="entry.id" :value="entry.id">{{entry.label}}</option>
+              </select>
+            </label>
       <p>{{t("identity.restrictions")}}</p>
       <article v-for="mapping in mappings" :key="mapping.workspace+'-'+mapping.group">
         <div><strong>{{mapping.group}}</strong> · {{label("adminRoles",mapping.role)}}

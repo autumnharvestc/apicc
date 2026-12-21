@@ -590,9 +590,10 @@ describe("OnlineLoginDialog 登出前草稿确认（终审 Important 2）", () =
 
 it("offers organization sign-in for a configured profile and shows activation recovery",async()=>{
   const {api,online}=await mountDialog({open:false});
-  api.authConfig=async()=>({allowRegistration:false,oidcEnabled:true,oidcRequired:true});
+  api.authConfig=async()=>({allowRegistration:false,oidcEnabled:true,oidcRequired:true,oidcProviders:[{id:"default",label:"Main"},{id:"partner",label:"Partner"}]});
   online.dialogOpen=true;
   await flushPromises();
+  expect(expectBody("identity-source").text()).toContain("Partner");
   expect(expectBody("online-oidc").text()).toMatch(/企业|organization/i);
   await expectBody("online-recover").trigger("click");
   await flushPromises();

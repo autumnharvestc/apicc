@@ -35,6 +35,7 @@ public class AuthController {
 
     @Autowired private WebSessions web;
     @Autowired private EnterpriseIdentity identity;
+    @Autowired private EnterpriseAccounts accounts;
     @Autowired private AuthAttempts attempts;
     @Autowired private TokenRepo tokens;
     @Autowired private ApplicationEventPublisher events;
@@ -45,9 +46,10 @@ public class AuthController {
 
     /** 认证面公开配置（无认证）：登录页按 registrationOpen 决定是否显示注册入口。 */
     @GetMapping("/api/v1/auth/config")
-    public Map<String, Boolean> config() {
+    public Map<String, Object> config() {
         return Map.of("allowRegistration", auth.registrationOpen(),"oidcEnabled",identity.issuer()!=null,
-                "oidcRequired",identity.requireOidc(),"oidcLogout",identity.logoutUrl()!=null);
+                "oidcRequired",identity.requireOidc(),"oidcLogout",identity.choices().stream().anyMatch(EnterpriseIdentity.Choice::logout),
+                "oidcProviders",identity.choices());
     }
 
     /** 201 {id, username, displayName}；409 username_taken；403 registration_disabled；400 校验。 */
@@ -113,7 +115,10 @@ public class AuthController {
 
     @GetMapping("/api/v1/auth/sessions")
     public java.util.List<TokenRepo.Device> sessions(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device) {
-        return tokens.devices(device.userId(),device.tokenHash());
+        var devices=tokens.devices(device.userId(),device.tokenHash());
+        if(!"oidc".equals(device.method()))return devices;
+        boolean logout=accounts.sourceOf(device.userId()).map(source->source.logoutUrl()!=null).orElse(false);
+        return devices.stream().map(entry->entry.current()?entry.withProviderLogout(logout):entry).toList();
     }
 
     @PostMapping("/api/v1/auth/sessions/{id}/revoke")
