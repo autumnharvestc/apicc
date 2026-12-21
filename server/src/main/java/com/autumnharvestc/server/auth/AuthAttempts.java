@@ -1,38 +1,52 @@
 package com.autumnharvestc.server.auth;
 
 import com.autumnharvestc.server.core.ApiException;
+import com.autumnharvestc.server.core.Hashes;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.util.function.Supplier;
 
-/** Single-node deployment. Reserve before bcrypt to bound concurrent failures. */
+/** Reserve before bcrypt. No database lock during authentication. */
 @Component
 public class AuthAttempts {
-    private final Map<String,Integer> counts=new HashMap<>();
-    private long window=System.nanoTime();
+    private final JdbcTemplate db;
+    private final TransactionTemplate transaction;
+
+    AuthAttempts(JdbcTemplate db, PlatformTransactionManager manager) {
+        this.db=db;
+        this.transaction=new TransactionTemplate(manager);
+        transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
 
     public <T> T attempt(String remote, String name, Supplier<T> operation) {
-        String ip="ip:"+remote;
-        String key="account:"+name;
-        synchronized (counts) {
-            long now=System.nanoTime();
-            if (now-window>=60_000_000_000L) {
-                counts.clear();
-                window=now;
-            }
-            if(counts.size()>=10000 || counts.getOrDefault(key,0)>=5 || counts.getOrDefault(ip,0)>=60)
-                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,"auth_rate_limited","尝试次数过多，请在一分钟后重试");
-            counts.merge(ip,1,Integer::sum);
-            counts.merge(key,1,Integer::sum);
-        }
+        var id=reserve(remote,name);
         T result=operation.get();
-        synchronized (counts) {
-            counts.remove(key);
-            counts.computeIfPresent(ip,(source,total) -> total==1?null:total-1);
-        }
+        db.update("DELETE FROM auth_attempts WHERE reservation=?",id);
         return result;
+    }
+
+    void consume(String ip,String account) { reserve(ip,account); }
+
+    private String reserve(String ip,String name) {
+        String client=Hashes.sha256Hex(ip.getBytes(StandardCharsets.UTF_8));
+        String account=Hashes.sha256Hex(name.getBytes(StandardCharsets.UTF_8));
+        String id=UUID.randomUUID().toString();
+        transaction.executeWithoutResult(status->{
+            db.queryForObject("SELECT gate FROM auth_gates WHERE gate='attempts' FOR UPDATE",String.class);
+            db.update("DELETE FROM auth_attempts WHERE expires_at<=CURRENT_TIMESTAMP");
+            if(db.queryForObject("SELECT COUNT(*) FROM auth_attempts WHERE account_id=?",Integer.class,account)>=5 ||
+                db.queryForObject("SELECT COUNT(*) FROM auth_attempts WHERE client_id=?",Integer.class,client)>=60 ||
+                db.queryForObject("SELECT COUNT(*) FROM auth_attempts",Integer.class)>=10000)
+                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,"auth_rate_limited","尝试次数过多，请在一分钟后重试");
+            db.update("INSERT INTO auth_attempts VALUES(?,?,?,DATEADD(SECOND,60,CURRENT_TIMESTAMP))",id,client,account);
+        });
+        return id;
     }
 }

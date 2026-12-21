@@ -644,3 +644,18 @@ CREATE TABLE IF NOT EXISTS sync_occurrences (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY(workspace_id,project_id,id),UNIQUE(workspace_id,project_id,trigger_key)
 );
+
+-- Shared short-lived authentication reservations and single-use requests.
+CREATE TABLE IF NOT EXISTS auth_gates (gate VARCHAR(16) PRIMARY KEY);
+MERGE INTO auth_gates(gate) KEY(gate) VALUES ('attempts'),('oidc');
+CREATE TABLE IF NOT EXISTS auth_attempts (
+    reservation VARCHAR(36) PRIMARY KEY, client_id VARCHAR(64) NOT NULL,
+    account_id VARCHAR(64) NOT NULL, expires_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+CREATE INDEX IF NOT EXISTS auth_attempt_client ON auth_attempts(client_id);
+CREATE INDEX IF NOT EXISTS auth_attempt_name ON auth_attempts(account_id);
+CREATE INDEX IF NOT EXISTS auth_attempt_expiry ON auth_attempts(expires_at);
+CREATE TABLE IF NOT EXISTS auth_exchanges (
+    lookup_hash VARCHAR(64) PRIMARY KEY, payload CLOB NOT NULL, expires_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+CREATE INDEX IF NOT EXISTS auth_exchange_expiry ON auth_exchanges(expires_at);
