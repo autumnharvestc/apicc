@@ -235,11 +235,9 @@ public class TeamDirectory {
         for(var row:current){
             var id=Long.valueOf(row.id());
             var revision=batch.recipients().get(id);
-            changes.putMember(caller,ws,id,batch.role(),revision,null);
             var modes=batch.modes();
             for(var denied:row.restrictions())modes.put(denied,"deny");
-            changes.updateAccessMember(caller,ws,null,id,new AccessRequests.MemberUpdate(
-                    records.memberRevision(ws,id),"update",null,modes,null));
+            changes.putReviewedTeamMember(caller,ws,id,batch.role(),revision,modes);
         }
     }
 }

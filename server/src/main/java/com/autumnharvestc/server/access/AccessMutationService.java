@@ -68,11 +68,13 @@ public class AccessMutationService {
     private AuthoritySnapshot before(Long ws,Long project,Long userId) {
         var result=new LinkedHashMap<AccessRepo.SubjectProject,Integer>();
         var sync=new LinkedHashMap<AccessRepo.SubjectProject,Boolean>();
-        for(var subject:records.affected(ws,project,userId)){result.put(subject,qualification(subject));sync.put(subject,access.resolve(subject.userId(),subject.workspaceId(),subject.projectId()).capabilities().contains(Capability.SYNC_CHECK));}
+        for(var subject:records.affected(ws,project,userId)){
+            var view=access.resolve(subject.userId(),subject.workspaceId(),subject.projectId());
+            result.put(subject,qualification(view));sync.put(subject,view.capabilities().contains(Capability.SYNC_CHECK));
+        }
         return new AuthoritySnapshot(result,sync);
     }
-    private int qualification(AccessRepo.SubjectProject subject) {
-        var view=access.resolve(subject.userId(),subject.workspaceId(),subject.projectId());
+    private int qualification(ProjectAccessView view) {
         int mask=view.effectiveRole().isPresent()?1:0;
         if(view.capabilities().contains(Capability.HISTORY_READ))mask|=2;
         if(view.capabilities().contains(Capability.PUBLICATION_MANAGE))mask|=4;
@@ -84,9 +86,10 @@ public class AccessMutationService {
         var generations=new LinkedHashSet<List<Long>>();
         var lost=new ArrayList<AccessRepo.SubjectProject>();
         for(var subject:affected){
-            int old=before.ordinary().getOrDefault(subject,0),now=qualification(subject);
+            var view=access.resolve(subject.userId(),subject.workspaceId(),subject.projectId());
+            int old=before.ordinary().getOrDefault(subject,0),now=qualification(view);
             if(forceInvalidation||(old&~now)!=0){records.advanceResponsibilityEpoch(subject.workspaceId(),subject.projectId(),subject.userId());lost.add(subject);}
-            if(forceInvalidation||(before.sync().getOrDefault(subject,false)&&!access.resolve(subject.userId(),subject.workspaceId(),subject.projectId()).capabilities().contains(Capability.SYNC_CHECK)))records.advanceSyncCheckEpoch(subject.workspaceId(),subject.projectId(),subject.userId());
+            if(forceInvalidation||(before.sync().getOrDefault(subject,false)&&!view.capabilities().contains(Capability.SYNC_CHECK)))records.advanceSyncCheckEpoch(subject.workspaceId(),subject.projectId(),subject.userId());
             generations.add(List.of(subject.workspaceId(),subject.projectId()));
         }
         for(var generation:generations)records.advanceProjectRevision(generation.get(0),generation.get(1));
@@ -131,6 +134,22 @@ public class AccessMutationService {
             if(current==null){acl.suspendPositiveOverrides(ws,userId);memberships.insert(ws,userId,role);}
             else memberships.updateRole(ws,userId,role);
         }
+    }
+    /** TeamDirectory has checked each preview. The role and capability patch are one atomic
+     * change. Preserve both audited member revisions and compare authority only across the commit. */
+    void putReviewedTeamMember(UserAccount caller,Long ws,Long userId,Role role,long expected,java.util.Map<String,String> modes) {
+        transaction(()->{
+            prepare(caller,ws,null,userId,false,Authority.WORKSPACE_ADMIN);
+            if(role==Role.OWNER||users.findById(userId).orElseThrow().disabled())throw conflict();
+            var before=before(ws,null,userId);
+            writeMemberRole(caller,ws,userId,role,expected,null);
+            var revision=records.memberRevision(ws,userId);
+            records.audit(caller.id(),ws,null,userId,revision,"member-role-updated");
+            if(records.changeMember(ws,userId,revision)==0)throw conflict();
+            records.patchTeamCapabilities(ws,userId,modes);
+            finish(caller,before,ws,null,userId,false);
+            records.audit(caller.id(),ws,null,userId,records.memberRevision(ws,userId),"member-access-updated");
+        });
     }
     public void putMember(UserAccount caller,Long ws,Long userId,Role role,long expected,JsonNode expectedActor) {
         transaction(()->{

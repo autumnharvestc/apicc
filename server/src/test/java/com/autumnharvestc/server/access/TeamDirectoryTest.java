@@ -122,6 +122,10 @@ class TeamDirectoryTest extends AccessHttpFixture {
         var fresh=json.writeValueAsString(Map.of("template","editor","people",List.of(another)));
         mvc.perform(post(path).header("Authorization",auth).contentType("application/json").content(reviewed(fresh,preview(f,fresh))))
             .andExpect(status().isNoContent());
+        assertThat(db.queryForList("SELECT action FROM access_audit WHERE workspace_id=? AND user_id=? ORDER BY revision",String.class,
+                Long.valueOf(f.workspace()),Long.valueOf(extra.id()))).containsExactly("member-role-updated","member-access-updated");
+        assertThat(db.queryForObject("SELECT revision FROM access_members WHERE workspace_id=? AND user_id=?",Long.class,
+                Long.valueOf(f.workspace()),Long.valueOf(extra.id()))).isEqualTo(2L);
         var result=access.resolve(Long.valueOf(extra.id()),Long.valueOf(f.workspace()),Long.valueOf(f.project()));
         assertThat(result.capabilities()).doesNotContain(Capability.TASK_EXECUTE,Capability.SCRIPT_EDIT,Capability.CREDENTIAL_MANAGE,Capability.SYNC_APPLY);
     }

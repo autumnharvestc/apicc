@@ -62,6 +62,16 @@ beforeAll(() => {
   });
 });
 
+it('distinguishes namesakes in the access sidebar by username and stable identity',async()=>{
+  const base=memberHandler();
+  const {wrapper}=await mountMembers(req=>req.url===BASE+'/workspaces/ws-1/members'
+    ?json(200,MEMBERS.map(m=>({...m,displayName:'张三'}))):base(req));
+  for(const row of MEMBERS.slice(1)){
+    await wrapper.get('[data-testid=members-capabilities-'+row.userId+']').trigger('click');await flushPromises();
+    expect(wrapper.get('.member-initial').text()).toBe('张');
+    expect(wrapper.get('.member-name').text()).toContain('张三 · '+row.username+' · '+row.userId);
+  }
+});
 it('cancelling a role change leaves the open capability draft visible and does not submit',async()=>{
   const {wrapper,calls}=await mountMembers(memberHandler());
 

@@ -70,6 +70,17 @@ public class AccessRepo {
         });
     }
 
+    /** The team transaction owns the mutation gate. Read existing modes once instead of
+     * issuing a failed UPDATE per missing entry before inserting the template. */
+    void patchTeamCapabilities(Long workspaceId,Long userId,java.util.Map<String,String> entries) {
+        var previous=capabilities(workspaceId,0,userId);
+        entries.forEach((code,mode)->{
+            if(!previous.containsKey(code))
+                jdbc.update("INSERT INTO access_member_capabilities VALUES(?,?,?,?,?)",workspaceId,0,userId,code,mode);
+            else if(!mode.equals(previous.get(code)))
+                jdbc.update("UPDATE access_member_capabilities SET mode=? WHERE workspace_id=? AND project_id=? AND user_id=? AND code=?",mode,workspaceId,0,userId,code);
+        });
+    }
     public void patchCapabilities(Long workspaceId, long projectId, Long userId, java.util.Map<String,String> entries) {
         entries.forEach((code, mode) -> {
             int updated = jdbc.update("UPDATE access_member_capabilities SET mode=? WHERE workspace_id=? AND project_id=? AND user_id=? AND code=?", mode, workspaceId, projectId, userId, code);
