@@ -93,6 +93,33 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
       try { await api.onlineScheduling({ operation: 'remove', context, id: row.id, expectedVersion: row.version }); if (current(token, context)) { store.items = store.items.filter(item => item.id !== row.id); if (store.selected?.id === row.id) { store.selected = null; store.history = null; store.notificationHistory = null; store.refreshCandidate = null; } } }
       catch (error) { if (current(token, context)) store.error = error instanceof Error ? error.message : String(error); }
     },
+    async locateOccurrence(target:import('./operationsLocation.js').ScheduleLocation) {
+      const context=store.context&&plain(store.context);
+      if(!context||store.busy)return false;
+      const token=generation,selection=++selectionGeneration;
+      const valid=()=>current(token,context)&&selection===selectionGeneration&&!store.busy;
+      const row=ScheduleViewSchema.parse(await api.onlineScheduling({operation:'detail',context,id:target.id}));
+      if(!valid()||row.id!==target.id||row.version!==target.version||row.projectId!==context.scope.projectId||row.workspaceId!==context.scope.workspaceId)return false;
+      const seen=new Set<string>();
+      let beforeId:string|undefined;
+      do{
+        const page:ScheduleHistoryPage=ScheduleHistoryPageSchema.parse(await api.onlineScheduling({operation:'history',context,id:row.id,limit:100,...(beforeId?{beforeId}:{})}));
+        if(!valid()||page.scheduleId!==row.id||page.projectId!==row.projectId||page.workspaceId!==row.workspaceId)return false;
+        const item=page.items.find(o=>o.id===target.occurrence);
+        if(item){
+          if(item.revision!==target.revision||item.subjectUserId!==target.user)return false;
+          const options=ScheduleOptionsSchema.parse(await api.onlineScheduling({operation:'options',context}));
+          if(!valid())return false;
+          store.clearSelection();store.error='';store.options=options;store.selected=row;
+          store.history={...page,items:[item],nextBeforeId:null,missedWindows:[],nextMissedBeforeId:null};
+          return true;
+        }
+        beforeId=page.nextBeforeId||undefined;
+        if(beforeId&&seen.has(beforeId))return false;
+        if(beforeId)seen.add(beforeId);
+      }while(beforeId);
+      return false;
+    },
     async inspect(id: string) {
       const context = store.context && plain(store.context); if (!context) return;
       store.clearSelection(); const token = generation; const selection = selectionGeneration;
@@ -111,6 +138,7 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
       const token = generation;
       try {
         const result = ScheduleHistoryPageSchema.parse(await api.onlineScheduling({ operation: 'history', context, id: row.id, limit: 25, ...paging }));
+        if(result.scheduleId!==row.id||result.workspaceId!==context.scope.workspaceId||result.projectId!==context.scope.projectId)throw Error('fixed-input-mismatch');
         if (current(token, context) && store.selected?.id === row.id) {
           const prior = store.history;
           store.history = prior && paging.beforeId ? { ...result, items: [...prior.items, ...result.items], missedWindows: prior.missedWindows, nextMissedBeforeId: prior.nextMissedBeforeId } : prior && paging.missedBeforeId ? { ...result, items: prior.items, nextBeforeId: prior.nextBeforeId, missedWindows: [...prior.missedWindows, ...result.missedWindows] } : result;

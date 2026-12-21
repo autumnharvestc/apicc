@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, type Ref } from 'vue';
+import OperationsLocator from '../OperationsLocator.vue';
+import {parseLocation,type ScheduleLocation} from '../../stores/operationsLocation.js';
 import { useWorkbenchPosition } from "../../stores/workbenchPosition.js";
 import { useI18n } from 'vue-i18n';
 import { ScheduleRuleSchema, SchedulePoliciesSchema, RunConfigSchema, type ScheduleRule, type ScheduleUpdate } from '@apicc/execution/contract';
@@ -86,8 +88,24 @@ async function previewRule() {
   if (props.schedules.context === owner && props.schedules.selected?.id === id && props.schedules.previewResult) previewPanel.value?.scrollIntoView?.({block:"nearest"});
 }
 const searchInput = ref<HTMLInputElement>(), historyPanel = ref<HTMLElement>(), riskPanel = ref<HTMLDetailsElement>();
+const linked=ref<ScheduleLocation>(),priorPlan=ref('');
+const locText=(zh:string,en:string)=>locale.value==='en'?en:zh;
+watch(()=>[props.schedules.context,props.schedules.selected?.id],()=>{linked.value=undefined;},{flush:'sync'});
+async function locatePlan(value:string){
+  const context=props.schedules.context;
+  if(!context||editorDirty.value||draftConflict.value||props.schedules.busy)return false;
+  const target=parseLocation(value,context),previous=props.schedules.selected?.id;
+  if(target?.kind!=='schedule'||!await props.schedules.locateOccurrence(target))return false;
+  linked.value=target;priorPlan.value=previous||'';position.value.scheduleId=target.id;
+  resetRisk();await nextTick();historyPanel.value?.focus({preventScroll:true});historyPanel.value?.scrollIntoView?.({block:'nearest'});
+  return true;
+}
+async function closeLocation(){
+  resetRisk();linked.value=undefined;
+  if(priorPlan.value)await inspectSchedule(priorPlan.value);else newSchedule();
+}
 async function openHistory() {
-  await props.schedules.loadHistory(); await nextTick();
+  linked.value=undefined;await props.schedules.loadHistory(); await nextTick();
   historyPanel.value?.scrollIntoView?.({block:"nearest"}); historyPanel.value?.focus({preventScroll:true});
 }
 function showPlanActions() {
@@ -275,7 +293,8 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
 <template>
 <section class="schedules online-surface">
   <div class="schedule-columns">
-    <nav ref="planList" class="schedule-list" @scroll="position.scheduleListScroll = ($event.currentTarget as HTMLElement).scrollTop" :aria-label="t('scheduling.title')"><header class="schedule-toolbar"><input ref="searchInput" v-model="search" data-testid="schedule-search" :aria-label="t('scheduleEditor.search')" :placeholder="t('scheduleEditor.search')" /><button v-if="search" data-testid="schedule-clear-search" @click="clearSearch">{{ t('scheduleEditor.clearSearch') }}</button><select v-model="filter" data-testid="schedule-filter" :aria-label="t('scheduleEditor.filter')"><option value="all">{{ t('scheduleEditor.all') }}</option><option value="enabled">{{ t('scheduling.enabled') }}</option><option value="paused">{{ t('scheduling.paused') }}</option><option value="ended">{{ t('runImprovements.ended') }}</option></select><button class="primary" :disabled="!canManage || schedules.busy" @click="newSchedule">{{ t('scheduleEditor.new') }}</button></header><p v-if="!items.length" class="empty-state">{{ t(search || filter !== 'all' ? 'scheduleEditor.noMatches' : 'scheduleEditor.empty') }}</p><ul><li v-for="item in items" :key="item.id"><button class="plan-row" data-testid="schedule-open" :aria-current="schedules.selected?.id === item.id ? 'true' : undefined" @click="inspectSchedule(item.id)"><strong :title="item.name">{{ item.name }}</strong><span>{{ scheduleState(item) }}</span></button></li></ul><button v-if="schedules.nextBeforeId" data-testid="schedule-list-more" @click="schedules.loadMore()">{{ t('scheduleRun.more') }}</button></nav>
+    <nav ref="planList" class="schedule-list" @scroll="position.scheduleListScroll = ($event.currentTarget as HTMLElement).scrollTop" :aria-label="t('scheduling.title')"><OperationsLocator v-if="schedules.context" :scope="JSON.stringify(schedules.context)" :locate="locatePlan" :disabled="schedules.busy||editorDirty||draftConflict||!!schedules.refreshCandidate"/>
+      <header class="schedule-toolbar"><input ref="searchInput" v-model="search" data-testid="schedule-search" :aria-label="t('scheduleEditor.search')" :placeholder="t('scheduleEditor.search')" /><button v-if="search" data-testid="schedule-clear-search" @click="clearSearch">{{ t('scheduleEditor.clearSearch') }}</button><select v-model="filter" data-testid="schedule-filter" :aria-label="t('scheduleEditor.filter')"><option value="all">{{ t('scheduleEditor.all') }}</option><option value="enabled">{{ t('scheduling.enabled') }}</option><option value="paused">{{ t('scheduling.paused') }}</option><option value="ended">{{ t('runImprovements.ended') }}</option></select><button class="primary" :disabled="!canManage || schedules.busy" @click="newSchedule">{{ t('scheduleEditor.new') }}</button></header><p v-if="!items.length" class="empty-state">{{ t(search || filter !== 'all' ? 'scheduleEditor.noMatches' : 'scheduleEditor.empty') }}</p><ul><li v-for="item in items" :key="item.id"><button class="plan-row" data-testid="schedule-open" :aria-current="schedules.selected?.id === item.id ? 'true' : undefined" @click="inspectSchedule(item.id)"><strong :title="item.name">{{ item.name }}</strong><span>{{ scheduleState(item) }}</span></button></li></ul><button v-if="schedules.nextBeforeId" data-testid="schedule-list-more" @click="schedules.loadMore()">{{ t('scheduleRun.more') }}</button></nav>
     <main class="schedule-detail">
       <header class="plan-heading"><h2>{{ schedules.selected?.name || t(canManage ? 'scheduleEditor.new' : 'scheduling.title') }}</h2><span v-if="schedules.selected" class="plan-state">{{ scheduleState(schedules.selected) }}</span><button v-if="schedules.selected" data-testid="schedule-history-open" @click="openHistory">{{ t('runRecords.planHistory') }}</button></header>
 
@@ -361,6 +380,12 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
         <button v-if="schedules.notificationHistory.nextBeforeId" data-testid="schedule-notification-events-more" @click="schedules.loadNotificationHistory({ beforeId: schedules.notificationHistory.nextBeforeId })">{{ t('scheduleCenter.moreEvents') }}</button>
       </section>
       <section v-if="schedules.history" ref="historyPanel" class="history-scroll" data-testid="schedule-history" role="region" :aria-label="t('scheduleHistory.title')" tabindex="0"><h3>{{ t('scheduleHistory.title') }}</h3><p>{{ t('scheduleHistory.states.' + schedules.history.evaluationStatus) }}<template v-if="schedules.history.pausedReasonCode"> · {{ code(schedules.history.pausedReasonCode) }}</template></p>
+        <div v-if="linked&&schedules.selected" class="linked-recovery" data-testid="schedule-recovery">
+          <strong>{{locText('执行记录','Occurrence')}} #{{linked.occurrence}}</strong>
+          <span>{{locText('原身份','Original identity')}} #{{linked.user}} · {{locText('计划代理','Plan agent')}} #{{schedules.selected.execution.agentId}} · {{locText('调度权限','Schedule access')}} {{canManage?locText('允许','Allowed'):locText('无权限','Denied')}}</span>
+          <button type="button" :disabled="schedules.busy||editorDirty" @click="closeLocation">{{locText('关闭定位','Close location')}}</button>
+          <button v-if="canManage" type="button" @click="showPlanActions">{{locText('核对恢复操作','Review recovery options')}}</button>
+        </div>
         <table><thead><tr><th v-for="column in ['planned','delay','queue','actual','verdict','archive','notification','reason']" :key="column">{{ t('scheduleHistory.' + column) }}</th></tr></thead><tbody><tr v-for="row in schedules.history.items" :key="row.id"><td><time :title="row.plannedAtUtc">{{ time(row.plannedAtUtc) }}</time><p>{{ t('scheduleDetails.version') }} {{ row.revision }}</p></td><td>{{ row.delayMs }} ms</td><td>{{ t('scheduleHistory.states.' + row.state) }}<p><time :title="row.queueDeadlineUtc">{{ time(row.queueDeadlineUtc) }}</time></p></td><td>{{ row.execution.availability === 'available' ? t('onlineExecution.states.' + row.execution.state) : t('scheduleHistory.states.' + row.execution.availability) }}<p>{{ t('onlineExecution.notCollected') }}</p></td><td>{{ row.execution.verdict ? t('onlineExecution.states.' + row.execution.verdict) : t('onlineExecution.notCollected') }}</td><td>{{ row.execution.reportState ? t('onlineExecution.states.' + row.execution.reportState) : t('onlineExecution.notCollected') }}<p>{{ row.execution.released === null ? t('onlineExecution.notCollected') : t(row.execution.released ? 'onlineExecution.states.released' : 'onlineExecution.states.retained') }}</p><button v-if="row.jobId" data-testid="schedule-original-report" @click="emit('report', row)">{{ t('scheduleHistory.originalReport') }}</button></td><td>{{ t('scheduleHistory.notificationIndependent') }}</td><td>{{ code(row.reasonCode) }}<details><summary>{{ t('scheduleHistory.identity') }}</summary><dl><dt>ID</dt><dd>{{ row.id }}</dd><dt>Job</dt><dd>{{ row.jobId ?? t('scheduleHistory.notSubmitted') }}</dd><dt>{{ t('scheduleHistory.executionId') }}</dt><dd>{{ row.executionId ?? t('scheduleHistory.notSubmitted') }}</dd><dt>{{ t('scheduleHistory.observed') }}</dt><dd>{{ time(row.observedAtUtc) }}</dd></dl></details></td></tr></tbody></table>
         <h4>{{ t('scheduleHistory.missed') }}</h4><ul><li v-for="window in schedules.history.missedWindows" :key="window.id"><time :title="window.fromUtc">{{ time(window.fromUtc) }}</time> → <time :title="window.throughUtc">{{ time(window.throughUtc) }}</time> · {{ window.missedCount === null ? t('scheduleHistory.countUnknown') : window.missedCount }} · {{ code(window.reasonCode) }}</li></ul>
         <button v-if="schedules.history.nextBeforeId" data-testid="schedule-history-more" @click="schedules.loadHistory({ beforeId: schedules.history.nextBeforeId })">{{ t('schedulePagination.occurrences') }}</button><button v-if="schedules.history.nextMissedBeforeId" data-testid="schedule-missed-more" @click="schedules.loadHistory({ missedBeforeId: schedules.history.nextMissedBeforeId })">{{ t('schedulePagination.missed') }}</button>
@@ -384,6 +409,8 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
 
 .schedules, .schedule-columns { min-width:0; min-height:0; flex:1; display:flex; }
 .schedule-columns { display:grid; grid-template-columns:minmax(215px,33%) minmax(0,1fr); gap:8px; padding:9px; }
+.linked-recovery{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0}
+.schedule-list .ops-locator{margin-bottom:8px}
 .schedule-list,.schedule-detail { min-width:0; min-height:0; overflow:auto; padding:12px; border:1px solid var(--border); border-radius:7px; background:var(--bg); }
 .schedule-toolbar,.plan-heading,.plan-actions { display:flex;align-items:center; gap:7px; flex-wrap:wrap; }
 .schedule-toolbar input { flex:1; min-width:65px; width:45%; }.schedule-toolbar select { max-width:36%; }

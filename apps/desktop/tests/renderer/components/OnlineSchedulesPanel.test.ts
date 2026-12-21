@@ -995,3 +995,27 @@ it('requires a saved timing rule and fresh consent before enabling', async () =>
     expect(f.view.findAll('[data-testid="schedule-name"]')).toHaveLength(1);
   } finally { f.execution.setVisible(false); }
 });
+
+it.each(['local','agent'] as const)('locates the plan and occurrence from %s without resubmitting or changing the quick selection',async location=>{
+  const f=projectFixture(true,false,'history','final-history-failed');
+  try{
+    f.execution.selectLocation(location==='local'?{kind:'local'}:{kind:'agent',agentId:'5'});
+    await openSchedules(f);
+    const row=scheduleView(),base=f.context.serverId+'#apicc-recovery/1/11/33/schedule/'+row.id+'/';
+    await f.view.get('[data-testid=ops-toggle]').trigger('click');
+    for(const text of [base.replace('control.test','other.test')+row.version+'/12/1/1',base+'992/12/1/1',base+row.version+'/12/1/99']){
+      await f.view.get('[data-testid=ops-location]').setValue(text);
+      await f.view.get('[data-testid=ops-open]').trigger('click');await flushPromises();
+      expect(f.online.schedules.selected).toBeNull();
+    }
+    await f.view.get('[data-testid=ops-location]').setValue(base+row.version+'/12/1/1');
+    await f.view.get('[data-testid=ops-open]').trigger('click');await flushPromises();
+    expect(f.view.get('[data-testid=schedule-recovery]').text()).toContain('执行记录 #12');
+    expect(f.view.get('[data-testid=schedule-recovery]').text()).toContain('计划代理 #5');
+    expect(f.execution.location.kind).toBe(location);
+    expect(f.online.schedules.history?.items.map(item=>item.id)).toEqual(['12']);
+    await f.view.get('[data-testid=schedule-recovery] button').trigger('click');await flushPromises();
+    expect(f.online.schedules.selected).toBeNull();
+    expect(f.calls.some(c=>['update','remove','create','submit'].includes(c.operation))).toBe(false);
+  }finally{f.view.unmount();}
+});

@@ -18,12 +18,14 @@ const schedule={id:'7',workspaceId:'1',projectId:'7',version:'2',revision:'1',en
     preparation:{scope:{workspaceId:'1',groupId:'22',projectId:'7'},manifestHash:'a'.repeat(64),scriptPlanDigest:'c'.repeat(64),scriptRequirements:[],executionProfile:'no-script',dispatchKind:'dedicated-task',requiredCoreBuildId:'b'.repeat(64),requiredCapabilities:['task:workflow'],runtimeCompatibilityId:'compatible'}}};
 const sourceId='10000000-0000-4000-8000-000000000001';
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status});
-function setup(projectId?:string,hold?:Promise<Response>){
+function setup(projectId?:string,hold?:Promise<Response>,deliveries=false){
   localStorage.setItem('apicc.admin.locale','zh-CN');
   const calls:string[]=[];
   const client=createAdminClient({token:'test',fetch:async(url,init)=>{
     const path=new URL(String(url),'https://example.test').pathname;
     calls.push(init?.method+' '+path);
+    if(deliveries&&path.endsWith('/notification-deliveries'))return json({items:[{id:'2',eventId:'1',channelId:'3',version:'4',attempts:1,state:'failed',status:403,deadline:'2035-01-01T00:00:00Z',retryable:true}],nextCursor:null});
+    if(deliveries&&path.endsWith('/notification-deliveries/2/retry'))return json({id:'2',eventId:'1',state:'pending'},202);
     if(path.endsWith('/projects'))return json([{id:'7',name:'演示项目',groupId:'2',createdAt:'2026-12-18'}]);
     if(path.endsWith('/7/schedules'))return hold??json({items:[schedule],nextBeforeId:null});
     if(path.endsWith('/7/schedules/7/history'))return json(failed);
@@ -102,6 +104,24 @@ describe('M12 scoped operations',()=>{
     expect((await api.external()).rows.flatMap(p=>p.grants).map(g=>g.id)).toEqual(['42']);
     expect((await api.changes()).map(r=>r.action)).toEqual(['grant-revoked']);
     expect((await api.synchronization()).rows.flatMap(s=>s.faults).map(f=>f.id)).toEqual([sourceId]);
+  });
+  it('cancels delivery review without a write and queues the original event once',async()=>{
+    const {wrapper,calls}=setup('7',undefined,true);await flushPromises();
+    await wrapper.get('[data-testid=delivery-review]').trigger('click');
+    await wrapper.get('[data-testid=delivery-cancel]').trigger('click');
+    expect(calls.filter(c=>c.startsWith('POST'))).toEqual([]);
+    await wrapper.get('[data-testid=delivery-review]').trigger('click');
+    await wrapper.get('[data-testid=delivery-confirm]').trigger('click');await flushPromises();
+    expect(wrapper.text()).toContain('已重新排队，投递 #2');
+    expect(wrapper.get('[data-testid=delivery-review]').attributes('disabled')).toBeDefined();
+    expect(calls.filter(c=>c.startsWith('POST'))).toHaveLength(1);
+  });
+  it('copies only the server and the exact schedule and occurrence identities',async()=>{
+    const {wrapper}=setup('7');await flushPromises();
+    await wrapper.get('[data-testid=copy-recovery]').trigger('click');await flushPromises();
+    const text=(wrapper.get('.handoff input').element as HTMLInputElement).value;
+    expect(text.endsWith('/api/v1#apicc-recovery/1/1/7/schedule/7/2/12/1/1')).toBe(true);
+    expect(text).not.toMatch(/secret|token|https:\/\/example|hidden-url/);
   });
   it('lists scopes at workspace level without implicitly reading project schedules',async()=>{
     const {wrapper,calls}=setup();

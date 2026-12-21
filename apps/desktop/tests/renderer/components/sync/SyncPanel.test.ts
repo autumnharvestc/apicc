@@ -363,3 +363,31 @@ describe('readable synchronization panel', () => {
     const f = await mountSyncPanel('en'); try { await f.showCandidate('project-a'); f.store.error = 'SYNC_SOURCE_TOO_LARGE'; await f.flush(); expect(f.wrapper.text()).toContain('Source document exceeds the configured byte limit'); } finally { f.unmount(); }
   });
 });
+
+it('locates an online sync failure on the original revision, cancels then starts one reviewed check',async()=>{
+  let checked=0;
+  const failed={formatVersion:1,checkId:id(81),sourceId:source.id,state:'failed',candidateId:null,createdAtMs:1000,completedAtMs:2000,reasonCode:'source-read-failed'};
+  const f=await mountSyncPanel('en',{ transport:input=>{
+    if(input.operation==='checkStatus')return Promise.resolve(failed);
+    if(input.operation==='check'){checked++;return Promise.resolve({formatVersion:1,checkId:failed.checkId});}
+    return undefined;
+  }});
+  try{
+    f.store.activate(onlineScope);await f.store.load();await f.flush();
+    const base='https://control.test/api/v1#apicc-recovery/1/11/33/sync/'+source.id+'/';
+    await f.wrapper.get('[data-testid=ops-toggle]').trigger('click');
+    for(const version of ['2','1']){
+      await f.wrapper.get('[data-testid=ops-location]').setValue(base+version+'/'+failed.checkId);
+      await f.wrapper.get('[data-testid=ops-open]').trigger('click');await f.flush();
+      expect(f.wrapper.find('[data-testid=sync-recovery]').exists()).toBe(version==='1');
+    }
+    await f.wrapper.get('[data-testid=sync-check]').trigger('click');
+    await f.wrapper.get('[data-testid=sync-retry-cancel]').trigger('click');
+    expect(checked).toBe(0);
+    await f.wrapper.get('[data-testid=sync-check]').trigger('click');
+    await f.wrapper.get('[data-testid=sync-retry-confirm]').trigger('click');await f.flush();
+    expect(checked).toBe(1);
+    expect(f.applicationCalls()).toEqual([]);
+    expect(f.scheduleWrites()).toEqual([]);
+  }finally{f.unmount();}
+});

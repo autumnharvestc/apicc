@@ -4,9 +4,10 @@ import {useI18n} from 'vue-i18n';
 import {RouterLink} from 'vue-router';
 import {readableTime} from '../api/agents.js';
 import type {AdminClient} from '../api/client.js';
-import {createOperations,type Operations} from '../api/operations.js';
+import {createOperations,retryDelivery,type Delivery,type Operations} from '../api/operations.js';
 import MemberExecutionAccess from '../components/MemberExecutionAccess.vue';
 import {readExecutionAccess} from '../api/memberExecution.js';
+import CopyRecovery from '../components/CopyRecovery.vue';
 import AgentRecovery from '../components/AgentRecovery.vue';
 import StressCapacityView from '../components/StressCapacityView.vue';
 
@@ -32,12 +33,27 @@ const changes=computed(()=>facts.value.changes?.filter(r=>match(r.action,changeL
 const size=20;
 watch(query,()=>page.value=1);
 watch(()=>[props.client,props.workspaceId,props.projectId],()=>{query.value='';issuesOnly.value=false;page.value=1;});
+const retry=ref<Delivery>(),sending=ref(false),receipt=ref(''),locked=new Set<string>();
+async function confirmRetry(){
+  const item=retry.value,id=generation;
+  if(!props.projectId||!item||sending.value||locked.has(item.id))return;
+  locked.add(item.id);sending.value=true;receipt.value='';
+  try{
+    const result=await retryDelivery(props.client,props.workspaceId,props.projectId,item);
+    if(id===generation)receipt.value=tr('已重新排队，投递 #','Requeued delivery #')+result.id+tr('，事件 #',' · Event #')+result.eventId;
+  }catch{
+    if(id===generation)receipt.value=tr('未确认投递状态，请刷新核对原记录。','Unconfirmed. Refresh to check the original delivery.');
+  }finally{
+    if(id===generation){sending.value=false;retry.value=undefined;}
+  }
+}
 let generation=0;
 function refresh(){
   const id=++generation;
+  locked.clear();sending.value=false;retry.value=undefined;receipt.value='';
   const current=()=>generation===id;
   const api=createOperations(props.client,props.workspaceId,props.projectId,current);
-  const keys:(keyof Operations)[]=props.projectId?['agents','schedules','synchronization','external','changes']:['projects','available'];
+  const keys:(keyof Operations)[]=props.projectId?['agents','schedules','synchronization','external','changes','deliveries']:['projects','available'];
   facts.value={};
   failed.value=[];
   pending.value=keys.length;
@@ -115,7 +131,7 @@ function time(value:number|string){
         <p class="page-sub">{{tr('工作区','Workspace')}} #{{workspaceId}} <template v-if="projectId"> · {{tr('项目','Project')}} #{{projectId}}</template></p>
       </div>
       <div class="buttons">
-        <button type="button" :disabled="!!pending" @click="refresh">{{pending?tr('刷新中…','Refreshing…'):tr('刷新','Refresh')}}</button>
+        <button type="button" :disabled="!!pending||sending" @click="refresh">{{pending?tr('刷新中…','Refreshing…'):tr('刷新','Refresh')}}</button>
         <RouterLink :to="workspace(projectId?'workspace-operations':'workspace-org')">{{projectId?tr('返回工作区总览','Back to workspace'):tr('返回组织管理','Back to organization')}}</RouterLink>
       </div>
     </div>
@@ -175,6 +191,8 @@ function time(value:number|string){
                 <strong>{{occurrenceLabel(item.state,item.execution.verdict)}}</strong> · {{time(item.plannedAtUtc)}} · {{tr('当次身份','Run identity')}} #{{item.subjectUserId}}
                 <span v-if="item.jobId"> · {{tr('作业','Job')}} #{{item.jobId}}</span>
                 <span v-if="item.reasonCode"> · {{scheduleReason(item.reasonCode)}}</span>
+                <CopyRecovery :base="client.baseUrl" :workspace="workspaceId" :project="projectId" kind="schedule"
+                  :parts="[row.id,row.version,item.id,item.revision,item.subjectUserId]" />
                 <MemberExecutionAccess :key="item.subjectUserId" :workspace-id="workspaceId" :project-id="projectId" :user-id="item.subjectUserId"
                   :projects="[{id:projectId,name:tr('当前项目','Current project')+' #'+projectId}]" :read="access" locked />
               </div>
@@ -197,7 +215,9 @@ function time(value:number|string){
               <p>{{tr('当前修订','Current revision')}} {{row.revision}}</p>
               <details v-if="row.faults.length">
                 <summary>{{tr('异常记录','Failure history')}} · {{row.faults.length}}</summary>
-                <p v-for="fault in row.faults" :key="fault.id">{{time(fault.createdAtMs)}} · {{tr('修订','Revision')}} {{fault.revision}} · {{t('syncStatus.states.'+fault.state)}} · {{fault.id}}</p>
+                <div v-for="fault in row.faults" :key="fault.id"><p>{{time(fault.createdAtMs)}} · {{tr('修订','Revision')}} {{fault.revision}} · {{t('syncStatus.states.'+fault.state)}} · {{fault.id}}</p>
+                  <CopyRecovery :base="client.baseUrl" :workspace="workspaceId" :project="projectId" kind="sync" :parts="[row.id,fault.revision,fault.id]" />
+                </div>
               </details>
               <p v-if="row.current">{{tr('当前','Current')}} · {{t('syncStatus.states.'+row.current.state)}}</p>
               <p v-if="!row.attempt">{{tr('尚无检查记录','No check recorded')}}</p>
@@ -224,6 +244,26 @@ function time(value:number|string){
             </template>
           </template>
           <RouterLink :to="project('project-collaboration')">{{tr('核对分享并轮换或撤销授权','Review sharing and rotate or revoke grants')}}</RouterLink>
+        </section>
+        <section>
+          <h3>{{tr('通知投递异常','Delivery failures')}}</h3>
+          <p v-if="!facts.deliveries">{{unavailable('deliveries')}}</p>
+          <p v-else-if="!facts.deliveries.length">{{tr('无异常投递','No delivery failures')}}</p>
+          <article v-for="item in facts.deliveries?.filter(r=>match(r.id,r.eventId,r.channelId))" :key="item.id">
+            <strong>{{tr('投递','Delivery')}} #{{item.id}} · {{tr('事件','Event')}} #{{item.eventId}}</strong>
+            <p>{{tr('渠道','Channel')}} #{{item.channelId}} · {{tr('版本','Version')}} {{item.version}} · {{tr('已尝试','Attempts')}} {{item.attempts}} <span v-if="item.status"> · HTTP {{item.status}}</span></p>
+            <p>{{tr('截止','Deadline')}} {{time(item.deadline)}}</p>
+            <button v-if="item.retryable" :disabled="!!retry||sending||locked.has(item.id)" data-testid="delivery-review" @click="retry=item;receipt=''">{{tr('重试原投递','Retry delivery')}}</button>
+            <small v-else>{{tr('无法安全重试，请核对送达状态、渠道与剩余额度。','Verify delivery, channel and remaining budget before recovery.')}}</small>
+          </article>
+          <div v-if="retry" role="group" @keydown.esc="!sending&&(retry=undefined)">
+            <p>{{tr('将原事件','Resend event')}} #{{retry.eventId}} {{tr('向原渠道','to original channel')}} #{{retry.channelId}} · {{tr('仅发送一次。请先核实未送达，避免重复处理。','Send once. Verify non-delivery to avoid duplicate processing.')}}</p>
+            <div class="buttons">
+              <button :disabled="sending" data-testid="delivery-cancel" @click="retry=undefined">{{tr('取消','Cancel')}}</button>
+              <button :disabled="sending" data-testid="delivery-confirm" @click="confirmRetry">{{tr('确认重试','Confirm retry')}}</button>
+            </div>
+          </div>
+          <p role="status">{{receipt}}</p>
         </section>
         <section>
           <h3>{{tr('最近授权变更','Recent access changes')}}</h3>

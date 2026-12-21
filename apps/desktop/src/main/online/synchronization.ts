@@ -6,13 +6,14 @@ import { SyncSourceSchema, SyncSourceSaveInputSchema, SyncCandidateViewSchema, S
 import { SynchronizationInputSchema, SyncScheduleViewSchema, SyncPolicyViewSchema, type SynchronizationInput } from '../../shared/synchronization.js';
 import type { OnlineSession } from './session.js';
 import { onlineWriteRefusalCodes } from '../sync/writeRefusals.js';
+const staleCheckCodes = ["SYNC_PROJECT_ASSETS_CHANGED", "SYNC_SOURCE_REVISION_CHANGED"];
 const detailErrorCodes = new Set<string>(syncErrorCodeValues);
 
 /** Remote materials and source reads never fall back to the current computer. */
 export async function handleOnlineSynchronization(deps: { session: OnlineSession; fetch?: typeof fetch }, raw: SynchronizationInput): Promise<unknown> {
   const input = SynchronizationInputSchema.parse(raw); if (input.scope.kind !== 'online') throw Error('SYNC_CONTEXT_CHANGED');
   const binding = deps.session.captureExecution(input.scope.context), scope = input.scope.context.scope;
-  const errorCodes = input.operation === 'detail' ? syncErrorCodeValues : input.operation === 'apply' || input.operation === 'rollback' ? onlineWriteRefusalCodes : undefined;
+  const errorCodes = input.operation === 'check' ? staleCheckCodes : input.operation === 'detail' ? syncErrorCodeValues : input.operation === 'apply' || input.operation === 'rollback' ? onlineWriteRefusalCodes : undefined;
   const request = createMemberExecutionRequest(binding, deps.fetch, undefined, errorCodes ? { errorCodes } : undefined), project = `workspaces/${scope.workspaceId}/projects/${scope.projectId}`, path = `${project}/sync`;
   const expected = 'intentId' in input && 'expectedSourceRevision' in input ? { formatVersion: 1 as const, intentId: input.intentId, expectedSourceRevision: input.expectedSourceRevision, expectedAssetVersion: input.expectedAssetVersion } : undefined;
   try {
@@ -20,7 +21,7 @@ export async function handleOnlineSynchronization(deps: { session: OnlineSession
       case 'activate': return null;
       case 'sources': return request('GET', `${path}/sources`, undefined, z.array(SyncSourceSchema));
       case 'saveSource': return request(input.expectedRevision === '0' ? 'POST' : 'PUT', `${path}/sources${input.expectedRevision === '0' ? '' : '/' + input.source.id}`, SyncSourceSaveInputSchema.parse({ formatVersion: 1, intentId: input.intentId, expectedSourceRevision: input.expectedRevision, expectedAssetVersion: input.expectedAssetVersion, source: input.source }), SyncSourceSchema);
-      case 'check': return request('POST', `${path}/sources/${input.sourceId}/checks`, SyncCheckRequestSchema.parse(expected), SyncCheckAcceptedSchema);
+      case 'check': return await request('POST', `${path}/sources/${input.sourceId}/checks`, SyncCheckRequestSchema.parse(expected), SyncCheckAcceptedSchema);
       case 'checks': return request('GET', `${path}/checks?sourceId=${input.sourceId}`, undefined, SyncCheckLookupSchema);
       case 'checkStatus': return request('GET', `${path}/checks/${input.checkId}`, undefined, SyncCheckStatusSchema);
       case 'cancel': return request('POST', `${path}/checks/${input.checkId}/cancel`, {}, SyncCheckStatusSchema);
@@ -46,6 +47,8 @@ export async function handleOnlineSynchronization(deps: { session: OnlineSession
     binding.assertCurrent();
     // Electron preserves Error.message, not arbitrary custom properties. This
     // marker describes a read failure and never classifies a durable write.
+    if (input.operation === 'check' && error instanceof ExecutionHttpError && error.status === 409
+        && staleCheckCodes.includes(error.code ?? '')) throw Error('SYNC_CANDIDATE_STALE');
     if (input.operation === 'detail' && error instanceof ExecutionHttpError && error.status !== 401 && error.status !== 403 && error.code && detailErrorCodes.has(error.code)) throw Error(`SYNC_DETAIL:${error.code}`);
     throw error;
   }

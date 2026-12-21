@@ -144,6 +144,8 @@ export const rules = [
     desktop('main/contract-ipc')), quickPriority: true },
   { ...rule('工作流内存报告与协作发布', /^(?:apps\/desktop\/src\/main\/(?:workflow|workflowArchive|online\/collaboration)|packages\/core\/src\/(?:report\/evidence|workflow\/adapter|collaboration\/shared))\.ts$/,
     desktop('main/online/ipc-online'), desktop('main/ai/workflow-report')), quickPriority: true },
+  rule('代理轮换迁移与退役', /\/execution\/agent\/AgentService\.java$/,java('execution/AgentLifecycleDrill'),java('execution/AgentImpact'),java('execution/AgentManagementApi')),
+  rule('投递恢复与通知回执', /\/notifications\/(?:NotificationOutbox(?:Repo|Service)|DeliveryRecoveryController)\.java$/, java('execution/NotificationDelivery'),java('execution/NotificationProbe'),admin('views/OperationsView')),
   rule('同步检查故障分页', /\/sync\/SyncCheckController\.java$/, java('sync/SyncChecks'), 'apps/admin-web/tests/views/OperationsView.test.ts'),
   { ...rule('同步检查中断边界与进程重启', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/sync\/SyncCheck(?:Worker|Service)\.java$/,
     java('sync/SyncCheckWorkerInterruption'), java('sync/SyncCheckBlockedPulse'), java('sync/SyncCheckCancellation'), java('sync/SyncScheduleLifecycle')), quickPriority: true },

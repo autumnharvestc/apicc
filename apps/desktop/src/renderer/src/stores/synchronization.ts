@@ -52,7 +52,7 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
     catch (error) {
       if (inspectionOperations.has(input.operation) && error instanceof Error && error.message.startsWith(synchronizationErrorPrefix)) {
         const code = error.message.slice(synchronizationErrorPrefix.length);
-        if (detailErrorCodes.has(code)) throw new Error(code);
+        if (detailErrorCodes.has(code) || (input.operation === 'check' && code === 'SYNC_CANDIDATE_STALE')) throw new Error(code);
       }
       throw error;
     }
@@ -187,6 +187,17 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       finally { if (current(token, scope)) store.busy = false; }
     },
     async loadHistory() { if (!store.scope) return; const scope = copy(store.scope), token = generation; const result = SyncHistoryEntrySchema.array().parse(await request({ scope, operation: 'history' })); if (current(token, scope)) store.history = result; },
+    async locateFailure(target:import('./operationsLocation.js').SyncLocation) {
+      if(store.scope?.kind!=='online'||store.busy||store.applying||store.decisions.length)return false;
+      const scope=copy(store.scope),token=generation,preview=previewGeneration,previous=store.sourceId;
+      const valid=()=>previewCurrent(token,preview,scope,previous)&&!store.busy&&!store.applying&&!store.decisions.length;
+      const sources=SyncSourceSchema.array().parse(await request({scope,operation:'sources'}));
+      if(!valid()||!sources.some(row=>row.id===target.id&&row.revision===target.revision))return false;
+      const status=SyncCheckStatusSchema.parse(await request({scope,operation:'checkStatus',checkId:target.check}));
+      if(!valid()||status.sourceId!==target.id||status.checkId!==target.check||!['failed','lost'].includes(status.state))return false;
+      store.sources=sources;store.selectSource(target.id);
+      return true;
+    },
     async refresh() { if (!store.scope) return; clearPreview(); await store.load(); },
     async loadSource() {
       if (store.scope?.kind !== 'online' || !store.sourceId) return; const scope = copy(store.scope), token = generation, preview = previewGeneration, sourceId = store.sourceId, lookupRequest = ++lookupGeneration;
@@ -200,6 +211,8 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
     async check() {
       if (!store.scope || !store.sourceId) return; const scope = copy(store.scope), sourceId = store.sourceId, token = generation;
       const schedule = scope.kind === 'online' && store.schedule?.sourceId === sourceId ? store.schedule : null;
+      const previous=scope.kind==='online'&&store.candidate ? {candidate:store.candidate,decisions:store.decisions,fixedDetails:store.fixedDetails,
+        replacementCandidateId:store.replacementCandidateId,detailChangeId:store.detailChangeId} : undefined;
       clearPreview(); previewCheck = null; store.schedule = schedule; const preview = previewGeneration; store.busy = true;
       const intentId = crypto.randomUUID(); store.localCheckId = scope.kind === 'local' ? intentId : '';
       try { const result = await request({ scope, operation: 'check', sourceId, expectedSourceRevision: store.selectedSource?.revision ?? '0', expectedAssetVersion: inspectionVersion(), intentId }); if (!previewCurrent(token, preview, scope, sourceId)) return;
@@ -210,6 +223,10 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       } catch (error) {
         if (!previewCurrent(token, preview, scope, sourceId)) return;
         store.error = message(error);
+        if(previous && store.error === 'SYNC_CANDIDATE_STALE') {
+          Object.assign(store,previous,{keepConfirmed:false});
+          store.candidate={...previous.candidate,applicable:false,reasonCode:null};
+        }
         if (scope.kind === 'local') store.localCheckOutcome = store.error === 'SYNC_CANCELLED' ? 'cancelled' : 'failed';
       }
       finally { if (previewCurrent(token, preview, scope, sourceId)) { store.busy = false; store.localCheckId = ''; } }
@@ -218,7 +235,9 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
     localCheckOutcome: '' as '' | 'succeeded' | 'failed' | 'cancelled',
     async readCheck(checkId = store.checkStatus?.checkId) {
       if (!checkId || store.scope?.kind !== 'online') return; const scope = copy(store.scope), token = generation, preview = previewGeneration, sourceId = store.sourceId;
-      try { const status = SyncCheckStatusSchema.parse(await request({ scope, operation: 'checkStatus', checkId })); if (!previewCurrent(token, preview, scope, sourceId)) return; store.checkStatus = status;
+      try { const status = SyncCheckStatusSchema.parse(await request({ scope, operation: 'checkStatus', checkId })); if (!previewCurrent(token, preview, scope, sourceId)) return;
+        if(status.sourceId!==sourceId||status.checkId!==checkId)throw Error('SYNC_CANDIDATE_STALE');
+        store.checkStatus = status;
         if (status.candidateId && !store.candidate && (previewCheck === undefined || previewCheck === checkId)) { const candidate = SyncCandidateViewSchema.parse(await request({ scope, operation: 'candidate', candidateId: status.candidateId })); if (previewCurrent(token, preview, scope, sourceId) && !store.candidate && (previewCheck === undefined || previewCheck === checkId)) store.candidate = candidate; }
         const lookupRequest = ++lookupGeneration;
         try {

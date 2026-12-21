@@ -10,6 +10,8 @@ import SyncDiffView from './SyncDiffView.vue';
 import SyncHistory from './SyncHistory.vue';
 import { utcTime, shortIdentity, readableReason, policyFields } from './presentation.js';
 import '../../styles/sync-presentation.css';
+import OperationsLocator from '../OperationsLocator.vue';
+import {parseLocation,type SyncLocation} from '../../stores/operationsLocation.js';
 const props = defineProps<{ store: ReturnType<typeof createSynchronizationStore>; modules?: { id: string; name: string }[]; api?: ApiccApi; contractProjectId?: string; readOnly?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 let actionEpoch = 0;
@@ -39,6 +41,27 @@ onBeforeUnmount(() => { actionEpoch++; props.store.setVisible(false); });
 const sources = computed(() => props.store.sources.filter(s => !search.value || [s.id, s.kind, s.kind === 'url' ? s.url : s.repositoryUrl].join(' ').toLowerCase().includes(search.value.toLowerCase())));
 const can = (capability: string) => props.store.scope?.kind === 'local' ? !props.readOnly : !!props.store.capabilities?.includes(capability);
 const reason = (code: string) => readableReason(code, t, te);
+const trOps=(zh:string,en:string)=>locale.value==='en'?en:zh;
+const linked=ref<SyncLocation>(),priorSource=ref(''),review=ref(false);
+watch(()=>[props.store.scope,props.store.sourceId,props.store.selectedSource?.revision],()=>{
+  linked.value=undefined;review.value=false;
+},{flush:'sync'});
+async function locateFault(value:string){
+  if(props.store.scope?.kind!=='online'||editing.value||savingSource.value)return false;
+  const target=parseLocation(value,props.store.scope.context),previous=props.store.sourceId;
+  if(target?.kind!=='sync'||!await props.store.locateFailure(target))return false;
+  linked.value=target;priorSource.value=previous;search.value='';
+  await nextTick();navigateTo('sync-sources');return true;
+}
+function closeLocation(){
+  linked.value=undefined;review.value=false;
+  if(priorSource.value&&props.store.sources.some(s=>s.id===priorSource.value))props.store.selectSource(priorSource.value);
+}
+function requestCheck(){
+  const status=props.store.checkStatus;
+  if(props.store.scope?.kind==='online'&&(linked.value||status?.state==='failed'||status?.state==='lost'||props.store.candidate))review.value=true;
+  else void props.store.check();
+}
 function clear() { search.value = ''; searchInput.value?.focus(); }
 async function action(operation: () => Promise<unknown>): Promise<boolean> { const owner = actionEpoch; try { await operation(); return owner === actionEpoch; } catch (cause) { if (owner === actionEpoch) props.store.error = cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'string' ? cause.code : cause instanceof Error ? cause.message : 'SYNC_REQUEST_FAILED'; return false; } }
 async function saveSource(source: SyncSource, revision: string) {
@@ -88,6 +111,8 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
         </div>
       </div>
       <div class="sync-context"><details data-testid="sync-context-help"><summary>{{ t('editorActions.help') }}</summary><p>{{ t(store.scope?.kind === 'online' ? 'sync.onlineNote' : 'sync.localNote') }}</p><p v-if="store.scope?.kind === 'local'">{{ t('sync.approvalScope') }}</p></details></div>
+      <OperationsLocator v-if="store.scope?.kind==='online'" :scope="JSON.stringify(store.scope.context)" :locate="locateFault"
+        :disabled="store.busy||store.applying||!!editing||savingSource||!!store.decisions.length"/>
       <div class="sync-toolbar">
         <div class="sync-search"><SearchOutlined class="sync-search-icon" /><input ref="searchInput" v-model="search" data-testid="sync-search" :aria-label="t('sync.search')" :placeholder="t('sync.search')" /></div>
         <button type="button" data-testid="sync-clear" :disabled="!search" @click="clear">{{ t('sync.clear') }}</button>
@@ -108,8 +133,17 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
             <dl class="sync-key-values"><dt>{{ t('sync.sourceId') }}</dt><dd class="sync-mono">{{ store.selectedSource.id }}</dd><dt>{{ t('sync.module') }}</dt><dd>{{ moduleName(store.selectedSource.moduleId) }}</dd></dl>
             <div class="sync-card-actions">
               <button type="button" data-testid="sync-edit-source" :disabled="!can('sync.manage') || savingSource" @click="openSourceEditor('edit', $event)">{{ t('sync.editSource') }}</button>
-              <button type="button" class="is-primary" data-testid="sync-check" :disabled="store.busy || !can('sync.check') || store.policy?.status === 'invalid'" @click="store.check()">{{ t('sync.check') }}</button>
+              <button type="button" class="is-primary" data-testid="sync-check" :disabled="store.busy || !can('sync.check') || store.policy?.status === 'invalid'" @click="requestCheck">{{ t('sync.check') }}</button>
               <button v-if="store.localCheckId || store.checkStatus && ['queued','running','waiting','cancelling'].includes(store.checkStatus.state)" type="button" class="is-danger" @click="action(() => store.cancel())">{{ t('sync.cancel') }}</button>
+            </div>
+            <div v-if="linked" class="sync-card-actions" data-testid="sync-recovery">
+              <span>{{trOps('原失败记录','Failed check')}} {{linked.check}} · {{trOps('修订','Revision')}} {{linked.revision}}</span>
+              <button type="button" :disabled="store.busy||store.applying||!!store.decisions.length" @click="closeLocation">{{trOps('关闭定位','Close location')}}</button>
+            </div>
+            <div v-if="review" class="sync-card-actions">
+              <span>{{trOps('重新检查将替换当前差异，不会应用变更。','Recheck replaces the current diff without applying changes.')}}</span>
+              <button type="button" data-testid="sync-retry-cancel" @click="review=false">{{trOps('取消','Cancel')}}</button>
+              <button type="button" data-testid="sync-retry-confirm" :disabled="store.busy||store.applying||!can('sync.check')||store.policy?.status==='invalid'||!!store.lookup?.current" @click="review=false;store.check()">{{trOps('确认检查','Confirm check')}}</button>
             </div>
             <p v-if="!can('sync.check')" class="sync-note">{{ t('sync.noAccess') }}</p>
           </div>

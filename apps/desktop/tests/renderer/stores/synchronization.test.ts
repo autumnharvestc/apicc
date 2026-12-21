@@ -249,7 +249,7 @@ it('keeps the committed identity if an explicit refresh temporarily cannot find 
   expect(f.applications).toHaveLength(1);
 });
 function onlineCheckFixture() {
-  let phase: 'running' | 'succeeded' | 'failed' = 'running', started = false, rejectStart = false;
+  let phase: 'running' | 'succeeded' | 'failed' = 'running', started = false, rejectStart = '';
   let lookupFailure = false, statusReads = 0, resultCandidateId = id(82), currentCheckId = id(81), checkCreatedAtMs = 1793956009510;
   let heldLookup: (ReturnType<typeof deferred<unknown>> & { entered: ReturnType<typeof deferred<void>> }) | undefined;
   let heldDetail: (ReturnType<typeof deferred<void>> & { entered: ReturnType<typeof deferred<void>> }) | undefined;
@@ -260,7 +260,7 @@ function onlineCheckFixture() {
   const f = fixture(async input => {
     if (input.operation === 'checks') { if (started && lookupFailure) throw Error('SYNC_NETWORK_FAILED'); if (started && heldLookup) { const held = heldLookup; heldLookup = undefined; held.entered.resolve(); return held.promise; } return lookup(); }
     if (input.operation === 'schedule') return scheduleView();
-    if (input.operation === 'check') { if (rejectStart) throw Error('SYNC_BUSY'); started = true; return { formatVersion: 1, checkId: currentCheckId }; }
+    if (input.operation === 'check') { if (rejectStart) throw Error(rejectStart); started = true; return { formatVersion: 1, checkId: currentCheckId }; }
     if (input.operation === 'checkStatus') { statusReads++; return status(); }
     if (input.operation === 'candidate') return view(input.candidateId);
     if (input.operation === 'detail') { if (heldDetail) { heldDetail.entered.resolve(); await heldDetail.promise; } const candidate = view(input.request.candidateId).candidate, change = candidate.changes[0]!; return { ...input.request, entityKind: change.entityKind, entityId: change.entityId, assetPath: change.path, fieldPath: change.fieldPath, kind: 'absent' }; }
@@ -269,7 +269,7 @@ function onlineCheckFixture() {
     return [];
   });
   f.store.activate(onlineScope); f.store.sources = [source]; f.store.selectSource(source.id);
-  return { ...f, status, lookup, background(sameCandidate = false, checkId = id(81), createdAtMs = 1793956009510) { started = true; resultCandidateId = sameCandidate ? id(6) : id(82); currentCheckId = checkId; checkCreatedAtMs = createdAtMs; }, setPhase(value: typeof phase) { phase = value; }, rejectStart() { rejectStart = true; }, holdLookup() { heldLookup = { ...deferred<unknown>(), entered: deferred<void>() }; return heldLookup; }, holdDetail() { heldDetail = { ...deferred<void>(), entered: deferred<void>() }; return heldDetail; }, failLookup() { lookupFailure = true; }, statusReads: () => statusReads };
+  return { ...f, status, lookup, background(sameCandidate = false, checkId = id(81), createdAtMs = 1793956009510) { started = true; resultCandidateId = sameCandidate ? id(6) : id(82); currentCheckId = checkId; checkCreatedAtMs = createdAtMs; }, setPhase(value: typeof phase) { phase = value; }, rejectStart(message='SYNC_BUSY') { rejectStart = message; }, holdLookup() { heldLookup = { ...deferred<unknown>(), entered: deferred<void>() }; return heldLookup; }, holdDetail() { heldDetail = { ...deferred<void>(), entered: deferred<void>() }; return heldDetail; }, failLookup() { lookupFailure = true; }, statusReads: () => statusReads };
 }
 it.each(['poll', 'load', 'loadSource'] as const)('A-P2-01 preserves the fixed preview decisions and details when a background result arrives through %s', async entry => {
   vi.useFakeTimers(); const f = onlineCheckFixture(); f.background();
@@ -352,6 +352,18 @@ it.each(['running', 'succeeded', 'failed'] as const)('I4 reads authoritative lat
   expect(f.store.checkStatus?.state).toBe(phase); expect(f.store.lookup).toEqual(f.lookup());
   expect(f.store.lookup?.latestAttempt?.checkId).toBe(id(81)); expect(f.store.lookup?.latestSuccess?.checkId).toBe(phase === 'succeeded' ? id(81) : id(80));
   if (phase === 'failed') expect(f.store.candidate).toBeNull();
+});
+it('retains an obsolete comparison read-only when a reviewed check sees a changed revision',async()=>{
+  const f=onlineCheckFixture();await f.store.loadSource();
+  const original=f.store.candidate!.candidate;
+  f.store.decide({ changeId: '1'.repeat(64), decision: 'keep-current' });f.store.keepConfirmed=true;
+  f.rejectStart(wrappedReadError('SYNC_CANDIDATE_STALE'));await f.store.check();
+  expect(f.store.error).toBe('SYNC_CANDIDATE_STALE');
+  expect(f.store.candidate?.candidate).toEqual(original);
+  expect(f.store.decisions).toHaveLength(1);
+  expect(f.store.keepConfirmed).toBe(false);
+  expect(f.store.blockReason).toBe('SYNC_CANDIDATE_STALE');
+  expect(f.applications).toHaveLength(0);
 });
 it('I4 keeps the source schedule if manual online admission fails without relabeling old lookup as latest', async () => {
   const f = onlineCheckFixture(); await f.store.loadSource(); const schedule = f.store.schedule; f.rejectStart(); await f.store.check();

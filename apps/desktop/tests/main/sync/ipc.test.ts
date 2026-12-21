@@ -224,13 +224,14 @@ import { handleOnlineSynchronization } from '../../../src/main/online/synchroniz
 import { createOnlineSession } from '../../../src/main/online/session.js';
 import { createOnlineClient } from '../../../src/main/online/client.js';
 import { onlineScope, source as onlineSource, receipt as onlineReceipt, scheduleView, id as fixtureId } from '../../renderer/components/sync/fixtures.js';
-async function remoteFixture(gate?: { promise: Promise<void>; started: () => void }) {
+async function remoteFixture(gate?: { promise: Promise<void>; started: () => void },checkRefusal?: string) {
   const requests: { path: string; method: string; body: unknown }[] = [];
   const checkId = fixtureId(81), status = { formatVersion: 1, checkId, sourceId: onlineSource.id, state: 'waiting', candidateId: null, createdAtMs: 1793980800123, completedAtMs: null, reasonCode: 'source-busy' };
   const fetcher: typeof fetch = async (url, init) => {
     const path = String(url); if (path.endsWith('/auth/login')) return Response.json({ token: 'owned-member', expiresAt: '2027-01-01T00:00:00Z', user: { id: '7', username: 'member', displayName: 'Member', role: 'USER', disabled: false } });
     requests.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (path.endsWith('/sources') && init?.method === 'GET') { gate?.started(); await gate?.promise; return Response.json([onlineSource]); }
+    if (checkRefusal && path.endsWith(`/sources/${onlineSource.id}/checks`)) return Response.json({code:checkRefusal,message:'internal-data'},{status:409});
     if (path.endsWith(`/sources/${onlineSource.id}/checks`)) return Response.json({ formatVersion: 1, checkId }, { status: 202 });
     if (path.endsWith(`/checks/${checkId}`) || path.endsWith(`/checks/${checkId}/cancel`)) return Response.json(status);
     if (path.includes('/operations/')) return Response.json({ code: 'sync_operation_not_found', message: 'not found' }, { status: 404 });
@@ -244,6 +245,12 @@ async function remoteFixture(gate?: { promise: Promise<void>; started: () => voi
   return { requests, session, checkId, status, handle: (input: import('../../../src/shared/synchronization.js').SynchronizationInput) => handleOnlineSynchronization({ session, fetch: fetcher }, input) };
 }
 describe('remote synchronization finite main adapter', () => {
+  it.each(['SYNC_SOURCE_REVISION_CHANGED','SYNC_PROJECT_ASSETS_CHANGED','unknown-private-reason'])('classifies only approved stale admission errors from %s',async code=>{
+    const f=await remoteFixture(undefined,code);
+    await expect(f.handle({scope:onlineScope,operation:'check',sourceId:onlineSource.id,expectedSourceRevision:'1',expectedAssetVersion:'1',intentId:fixtureId(82)}))
+      .rejects.toThrow(code==='unknown-private-reason'?/HTTP 409/:/^SYNC_CANDIDATE_STALE$/);
+    expect(f.requests).toHaveLength(1);
+  });
   it('uses explicit finite schedule authorization and constructs the canonical decisions digest in main', async () => {
     const f = await remoteFixture(), rule = onlineSource.schedule.rule;
     expect(await f.handle({ scope: onlineScope, operation: 'schedule', sourceId: onlineSource.id })).toMatchObject({ nextPlannedAtUtc: null, nextPlannedState: 'not-calculated' });

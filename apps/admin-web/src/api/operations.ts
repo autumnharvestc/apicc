@@ -1,8 +1,22 @@
+import {z} from 'zod';
 import {EntityIdSchema,ScheduleHistoryPageSchema,SchedulePageSchema} from '@apicc/execution/contract';
 import {createAgentsApi} from './agents.js';
 import {AdminApiError,type AdminClient} from './client.js';
 import {accessPath,createCollaborationApi} from './collaboration.js';
 import {createSynchronizationApi} from './synchronization.js';
+
+const DeliverySchema=z.object({
+  id:EntityIdSchema,eventId:EntityIdSchema,channelId:EntityIdSchema,version:EntityIdSchema,attempts:z.number().int().nonnegative(),
+  state:z.enum(['failed','stopped','expired','rejected']),status:z.number().int().nullable(),deadline:z.string(),retryable:z.boolean(),
+}).strict();
+export type Delivery=z.infer<typeof DeliverySchema>;
+const Deliveries=z.object({items:z.array(DeliverySchema),nextCursor:EntityIdSchema.nullable()}).strict();
+export async function retryDelivery(client:AdminClient,workspace:string,project:string,row:Delivery){
+  const schema=z.object({id:z.literal(row.id),eventId:z.literal(row.eventId),state:z.literal('pending')}).strict();
+  const path=accessPath({workspaceId:workspace,projectId:project})+'/notification-deliveries/'+row.id+'/retry';
+  const {eventId,channelId,version,attempts}=row;
+  return schema.parse(await client.request({method:'POST',path,schema,body:{eventId,channelId,version,attempts,confirmed:true}}));
+}
 
 // Follow each server cursor independently. A truncated or cyclic scan is never a clean result.
 export async function collectPages<T>(current:()=>boolean, read:(cursor?:string)=>Promise<{items:T[];nextCursor?:string|null}>,key:(row:T)=>string){
@@ -85,7 +99,7 @@ export function createOperations(client:AdminClient,workspaceId:string,projectId
       });
       const history=new Map(summary.rows.map(r=>[r.id,r]));
       return {missing:summary.missing,rows:plans.map(s=>({
-        id:s.id,name:s.name,owner:s.subjectUserId,agent:s.execution.agentId,paused:s.pausedReasonCode,enabled:s.enabled,history:history.get(s.id)
+        id:s.id,version:s.version,name:s.name,owner:s.subjectUserId,agent:s.execution.agentId,paused:s.pausedReasonCode,enabled:s.enabled,history:history.get(s.id)
       }))};
     },
     async synchronization(){
@@ -114,6 +128,12 @@ export function createOperations(client:AdminClient,workspaceId:string,projectId
         }));
         return {id:pub.id,enabled:pub.enabled,grants};
       });
+    },
+    async deliveries(){
+      const path=accessPath(project())+'/notification-deliveries';
+      return collectPages(current,async before=>Deliveries.parse(await client.request({
+        method:'GET',path,schema:Deliveries,...(before?{query:{before}}:{})
+      })),row=>row.id);
     },
     async changes(){
       const events=await collectPages(current,async cursor=>{

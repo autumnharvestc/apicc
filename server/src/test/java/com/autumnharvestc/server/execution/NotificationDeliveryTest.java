@@ -27,6 +27,61 @@ class NotificationDeliveryTest extends OccurrenceFixture {
     String source(F f,String channel)throws Exception{String plan=once(f);member(f,put(f.url()+"/schedules/"+plan),Map.of("expectedVersion","2","notifications",Map.of("inApp",true,"eventKinds",List.of("expired"),"channelIds",List.of(channel)))).andExpect(status().isOk());now(origin.plusSeconds(60));occurrences.scan("outbox-source");now(origin.plusSeconds(361));occurrences.scan("outbox-expired");return plan;}
     JsonNode notification(F f)throws Exception{var page=body(member(f,get("/api/v1/workspaces/"+f.ws()+"/notifications"),Map.of()).andExpect(status().isOk()));for(var item:page.path("items"))if(item.path("projectId").asText().equals(f.project()))return item;throw new AssertionError("Current project notification missing");}
     @org.junit.jupiter.api.AfterEach void resetOutbound(){outbound.setAllowedWebhookOrigins(List.of());outbound.setAllowHttpOrigins(List.of());outbound.setAllowedWebhookCidrs(List.of());}
+    @Test void realProbeHasSeparateReceiptsNoBlindRetryAndNoDeliveryRecords() throws Exception {
+        now(origin);
+        var drained=new java.util.concurrent.CountDownLatch(1);
+        var count=new java.util.concurrent.atomic.AtomicInteger();
+        var requests=new java.util.concurrent.CopyOnWriteArrayList<String>();
+        try(var endpoint=new WebhookTransportTest.Endpoint("127.0.0.1",e->{
+            requests.add(new String(e.getRequestBody().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
+            var sequence=count.incrementAndGet();
+            if(sequence==3)try{Thread.sleep(1700);}catch(InterruptedException stopped){Thread.currentThread().interrupt();}
+            try {e.sendResponseHeaders(sequence==2?403:204,-1);} finally {e.close();if(sequence==3)drained.countDown();}
+        })){
+            var f=fixture();String channel=channel(f,endpoint.origin("127.0.0.1"));
+            String path="/api/v1/workspaces/"+f.ws()+"/notification-channels/"+channel+"/test";
+            member(f,post(path),Map.of("expectedVersion","1","confirmed",false)).andExpect(status().isBadRequest());
+            assertThat(count).hasValue(0);
+            for(String expected:List.of("acknowledged","rejected","unknown","acknowledged")){
+                var response=body(member(f,post(path),Map.of("expectedVersion","1","confirmed",true)).andExpect(status().isOk()));
+                assertThat(response.path("reason").asText()).as("request %d",count.get()).isEqualTo(expected);
+                if(expected.equals("unknown"))assertThat(drained.await(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(response.toString()).doesNotContain("private","synthetic","hmac","body","url");
+            }
+            assertThat(count).hasValue(4);
+            assertThat(requests).containsOnly("{\"kind\":\"channel-test\"}");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_notification_outbox WHERE channel_id=?",Integer.class,Long.valueOf(channel))).isZero();
+        }
+    }
+    @Test void manualRecoveryRequiresMatchingFailedReceiptAndDoesNotDuplicate() throws Exception {
+        var received=new java.util.concurrent.atomic.AtomicInteger();
+        var eventIds=new ArrayList<String>();
+        try(var endpoint=new WebhookTransportTest.Endpoint("127.0.0.1",e->{
+            eventIds.add(e.getRequestHeaders().getFirst("X-Apicc-Event-Id"));
+            e.sendResponseHeaders(received.incrementAndGet()==1?403:204,-1);e.close();
+        })){
+            var f=fixture();String ch=channel(f,endpoint.origin("127.0.0.1"));source(f,ch);
+            var event=notification(f);assertThat(outbox.deliverOne()).isTrue();
+            var path=f.url()+"/notification-deliveries";
+            var page=body(member(f,get(path),Map.of()).andExpect(status().isOk()));
+            assertThat(page.toString()).doesNotContain("synthetic","private","hmac","body","hash","url");
+            var row=page.at("/items/0");assertThat(row.path("retryable").asBoolean()).isTrue();
+            String retry=path+"/"+row.path("id").asText()+"/retry";
+            var input=new HashMap<String,Object>(Map.of("channelId",ch,"version","1","attempts",1,"eventId",event.path("id").asText(),"confirmed",false));
+            member(f,post(retry),input).andExpect(status().isBadRequest());
+            assertThat(received).hasValue(1);
+            input.put("confirmed",true);input.put("attempts",2);
+            member(f,post(retry),input).andExpect(status().isConflict());
+            input.put("attempts",1);
+            member(f,post(retry),input).andExpect(status().isAccepted());
+            member(f,post(retry),input).andExpect(status().isConflict());
+            assertThat(outbox.deliverOne()).isTrue();
+            member(f,post(retry),input).andExpect(status().isConflict());
+            assertThat(received).hasValue(2);
+            assertThat(eventIds).containsExactly(event.path("id").asText(),event.path("id").asText());
+            assertThat(notification(f).at("/deliveries/0/state").asText()).isEqualTo("acknowledged");
+        }
+    }
     @Test void observedSourceAtomicallyCreatesOneVersionedFixedBodyDelivery()throws Exception{
         try(var endpoint=new WebhookTransportTest.Endpoint("127.0.0.1",e->{e.sendResponseHeaders(204,-1);e.close();})){var f=fixture();String channel=channel(f,endpoint.origin("127.0.0.1"));source(f,channel);var event=notification(f);
             assertThat(event.path("notificationState").asText()).isEqualTo("pending");assertThat(event.path("deliveries").size()).isEqualTo(1);assertThat(event.at("/deliveries/0/channelVersion").asText()).isEqualTo("1");assertThat(endpoint.count).hasValue(0);

@@ -23,12 +23,13 @@ public class NotificationOutboxService {
         for(String id:selected){
             var row=channels.find(ws,Long.parseLong(id),false).orElseThrow(ChannelCipher::unavailable);var limits=channelService.limits(row);
             String encoded;try{encoded=json.writeValueAsString(limits);}catch(Exception ignored){throw new IllegalStateException("Cannot encode notification limits");}
-            boolean full=repo.pending(null,null)>=properties.getMaxPendingDeliveries()||repo.pending(ws,null)>=((Number)((Map<?,?>)policies.effectiveWorkspace(ws).get("effective")).get("maxPendingDeliveries")).longValue()||repo.pending(ws,project)>=((Number)((Map<?,?>)policies.effective(ws,project).get("effective")).get("maxPendingDeliveries")).longValue();
+            boolean full=full(ws,project);
             long delivery=repo.insert(event,ws,project,row.id(),row.version(),body,com.autumnharvestc.server.core.Hashes.sha256Hex(body.getBytes(java.nio.charset.StandardCharsets.UTF_8)),encoded,now.plusMillis(limits.deliveryTtlMs()),now);
             if(full)repo.terminal(delivery,"rejected","notification-capacity",null,now);else if(!row.enabled()||row.deleted())repo.terminal(delivery,"stopped","channel-changed",null,now);else if(body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>limits.maxPayloadBytes())repo.terminal(delivery,"rejected","payload-too-large",null,now);
         }
     }
     public List<NotificationOutboxRepo.DeliveryView> views(long event){return repo.views(event);}
+    boolean full(long ws,long project){return repo.pending(null,null)>=properties.getMaxPendingDeliveries()||repo.pending(ws,null)>=((Number)((Map<?,?>)policies.effectiveWorkspace(ws).get("effective")).get("maxPendingDeliveries")).longValue()||repo.pending(ws,project)>=((Number)((Map<?,?>)policies.effective(ws,project).get("effective")).get("maxPendingDeliveries")).longValue();}
     public String state(long event){var rows=views(event);if(rows.isEmpty())return "in-app";if(rows.stream().anyMatch(r->Set.of("pending","sending").contains(r.state())))return "pending";return rows.stream().allMatch(r->r.state().equals("acknowledged"))?"acknowledged":"failed";}
     private NotificationOutboxRepo.Row claim(){
         return transaction.execute(status->{
@@ -37,6 +38,8 @@ public class NotificationOutboxService {
                 var candidate=repo.find(id,false).orElseThrow();var channel=channels.find(candidate.workspace(),candidate.channel(),true);var row=repo.find(id,true).orElseThrow();
                 if(!Set.of("pending","sending").contains(row.state()))continue;
                 if(!now.isBefore(row.deadline())){repo.terminal(id,"expired","delivery-expired",null,now);continue;}
+                // A manual retry has a single send budget. Never reclaim an uncertain attempt.
+                if(row.state().equals("sending")&&repo.manual(id)){repo.terminal(id,"failed","delivery-exhausted",null,now);continue;}
                 var limits=limits(row.limits());if(row.attempts()>=limits.maxAttempts()){repo.terminal(id,"failed","delivery-exhausted",null,now);continue;}
                 if(channel.isEmpty()||!channel.orElseThrow().enabled()||channel.orElseThrow().deleted()||channel.orElseThrow().version()!=row.version()){repo.terminal(id,"stopped","channel-changed",null,now);continue;}
                 if(row.body()==null||!com.autumnharvestc.server.core.Hashes.sha256Hex(row.body().getBytes(java.nio.charset.StandardCharsets.UTF_8)).equals(row.hash())){repo.terminal(id,"failed","payload-unavailable",null,now);continue;}
@@ -63,7 +66,7 @@ public class NotificationOutboxService {
         if(!now.isBefore(claim.deadline())||result.reasonCode().equals("delivery-expired")){repo.complete(claim,"expired","delivery-expired",result.status(),null,now);return;}
         if(result.acknowledged()){repo.complete(claim,"acknowledged","acknowledged",result.status(),null,now);return;}
         var limits=limits(claim.limits());boolean retry=Set.of("network-error","timeout","transport-busy","http-retryable").contains(result.reasonCode());
-        if(!retry){repo.complete(claim,"failed",result.reasonCode(),result.status(),null,now);return;}
+        if(!retry||repo.manual(claim.id())){repo.complete(claim,"failed",result.reasonCode(),result.status(),null,now);return;}
         if(claim.attempts()>=limits.maxAttempts()){repo.complete(claim,"failed","delivery-exhausted",result.status(),null,now);return;}
         long delay=Math.min(limits.retryMaxMs(),limits.retryMinMs()*(1L<<Math.min(20,claim.attempts()-1)));if(limits.jitterRatio()>0)delay=Math.max(1,Math.round(delay*(1+java.util.concurrent.ThreadLocalRandom.current().nextDouble(-limits.jitterRatio(),limits.jitterRatio()))));
         var next=now.plusMillis(delay);if(result.retryAfter()!=null&&result.retryAfter().isAfter(next))next=result.retryAfter();
