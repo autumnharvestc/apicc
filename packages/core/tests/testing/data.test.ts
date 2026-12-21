@@ -9,6 +9,8 @@ import { CollectionRunner } from "../../src/runner/runner.js";
 import { createPluginRegistry } from "../../src/plugin/registry.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { jsScriptEngine } from "../../src/sandbox/jsEngine.js";
+import type { ApiRequest, InlineParameter } from "../../src/contract/request.js";
+import type { SchemaNode } from "../../src/contract/schemaNode.js";
 import type { ExecutableRequest } from "../../src/plugin/types.js";
 
 const datasetId = "10000000-0000-4000-8000-000000000090";
@@ -25,9 +27,11 @@ function fixture() {
   return { project, asset, testCase, locator };
 }
 it("rechecks mapped dataset columns immediately before execution, including shared sources",async()=>{
-  const {project,testCase,locator}=fixture();
+  const {project,asset,testCase,locator}=fixture();
   const driver={kind:"dataset" as const,datasetId,bindings:[{column:"value",type:"integer" as const,field:"query.value"}]};
   testCase.dataDriver=driver;
+  if(asset.contract.request.protocol!=="http") throw Error("fixture");
+  testCase.requestOverride={...asset.contract.request,query:[parameter("value","value")]};
   const dataset={formatVersion:1 as const,id:datasetId,name:"mapped",columns:["value"],rows:[{value:1},{value:2}]};
   project.datasets=[dataset];
   const run=()=>prepareTestData(createProjectSnapshot(project),[{locator}],{workspaceRoot:tmpdir()});
@@ -35,6 +39,117 @@ it("rechecks mapped dataset columns immediately before execution, including shar
   for(const rows of [[],[{}],[{value:"1"}],[{value:null}],[{value:1.2}]]) {
     project.datasets=[{...dataset,rows}];
     await expect(run()).rejects.toThrow(/绑定/);
+  }
+});
+type Scalar = "number" | "integer" | "boolean" | "string";
+const scalar = (type: Scalar): SchemaNode => ({kind:"scalar",type});
+const object = (properties:Record<string,SchemaNode>):SchemaNode=>({kind:"object",properties,required:[],additionalProperties:false});
+function parameter(name:string,column:string,type:Scalar="integer"):InlineParameter {
+  return {kind:"inline",id:datasetId,enabled:true,description:"",name,required:false,value:"{{"+column+"}}",schema:scalar(type)};
+}
+
+function mappedRequest() {
+  const f=fixture();
+  const req:Extract<ApiRequest,{protocol:"http"}>={
+    protocol:"http",baseUrl:"http://127.0.0.1",method:"POST",path:"/orders/{id}",pathParams:[parameter("id","order")],
+    query:[parameter("page","order")],headers:[parameter("X-Tag","tag","string")],cookies:[],auth:{kind:"none"},
+    body:{kind:"json",schema:object({nested:object({name:scalar("string"), paid:scalar("boolean"), cost:scalar("number")})}),
+      content:'{"nested":{"name":"{{tag}}","paid": {{paid}}, "cost": {{price}}}}'},
+  };
+  const columns=["order","tag","paid","price"];
+  f.project.datasets=[{formatVersion:1,id:datasetId,name:"source",columns,rows:[
+    {order:1,tag:"alpha",paid:false,price:0.5},{order:2,tag:"beta",paid:true,price:9.75}
+  ]}];
+  const bindings:{field:string;column:string;type:Scalar}[]=[
+    {field:"path.id",column:"order",type:"integer"},{field:"query.page",column:"order",type:"integer"},
+    {field:"headers.X-Tag",column:"tag",type:"string"},{field:"json.nested.name",column:"tag",type:"string"},
+    {field:"json.nested.paid",column:"paid",type:"boolean"},{field:"json.nested.cost",column:"price",type:"number"}
+  ];
+  f.testCase.dataDriver={kind:"dataset",datasetId,bindings};
+  f.testCase.requestOverride=req;
+  return {...f,req,bindings};
+}
+
+it("executes each mapped value through its selected path, query, header and typed nested JSON field",async()=>{
+  const {project,locator}=mappedRequest();
+  const snapshot=createProjectSnapshot(project),seen:ExecutableRequest[]=[];
+  const prepared=await prepareTestData(snapshot,[{locator}],{workspaceRoot:tmpdir()});
+  await runner(seen).run({snapshot,credentialBindings,preparedTestData:JSON.parse(JSON.stringify(prepared))},ids.collection);
+  expect(seen).toHaveLength(2);
+  for(const [i,request] of seen.entries()){
+    expect(request.url).toBe("http://127.0.0.1/orders/"+(i+1));
+    expect(request.query).toContainEqual({key:"page",value:String(i+1),enabled:true});
+    expect(request.headers["X-Tag"]).toBe(i?"beta":"alpha");
+    if(request.protocol!=="http"||request.body?.kind!=="json")throw Error("expected JSON");
+    expect(JSON.parse(request.body.content)).toEqual({nested:{name:i?"beta":"alpha",paid:i===1,cost:i?9.75:0.5}});
+  }
+});
+
+it("reports the broken binding at execution lookup without dispatching a stale static request",async()=>{
+  const f=mappedRequest();
+  f.req.query[0]!.value="1";
+  const seen:ExecutableRequest[]=[];
+  const result=await runner(seen).run({snapshot:createProjectSnapshot(f.project),credentialBindings},ids.collection);
+  expect(seen).toEqual([]);
+  expect(result.cases[0]).toMatchObject({failureKind:"config",error:expect.stringContaining("绑定")});
+});
+
+it.each(["urlencoded","multipart"] as const)("requires the unique enabled %s text target, with its original type",async kind=>{
+  const {project,locator,req,bindings}=mappedRequest();
+  bindings.splice(3,3,{field:"form.amount",column:"price",type:"number"});
+  const entry={id:datasetId,name:"amount",value:"{{price}}",enabled:true};
+  const schema=object({amount:scalar("number")});
+  req.body=kind==="urlencoded"?{kind,fields:[entry],schema}:{kind,entries:[{...entry,kind:"text"}],schema};
+  const run=()=>prepareTestData(createProjectSnapshot(project),[{locator}],{workspaceRoot:tmpdir()});
+  expect((await run()).sources[0]?.rows).toHaveLength(2);
+  const fields=req.body.kind==="urlencoded"?req.body.fields:req.body.entries;
+  fields[0]!.enabled=false;
+  await expect(run()).rejects.toThrow(/绑定/);
+  fields[0]!.enabled=true;
+  req.body.schema=object({amount:scalar("string")});
+  await expect(run()).rejects.toThrow(/绑定/);
+  req.body.schema=schema;
+  if(req.body.kind==="urlencoded")req.body.fields.push({...entry});
+  else req.body.entries.push({...entry,kind:"text"});
+  await expect(run()).rejects.toThrow(/绑定/);
+});
+
+it("rejects stale and ambiguous bindings before any repeat dispatch, even when the same source already passed",async()=>{
+  const changes:Record<string,(f:ReturnType<typeof mappedRequest>)=>void>={
+    inherited: f=>{delete f.testCase.requestOverride;},
+    removed:f=>{f.req.query=[];},
+    static:f=>{f.req.query[0]!.value="1";},
+    changed:f=>{f.req.query[0]!.value="{{price}}";},
+    duplicate:f=>{f.req.query.push(parameter("page","price"));},
+    disabled:f=>{f.req.headers[0]!.enabled=false;},
+    caseInsensitive:f=>{f.req.headers.push(parameter("x-TAG","tag","string"));},
+    path:f=>{f.req.path="/orders/{{id}}";},
+    columnSyntax:f=>{
+      f.bindings[1]!.column="不支持";
+      f.req.query[0]!.value="{{不支持}}";
+      const data=f.project.datasets![0]!;
+      data.columns.push("不支持");
+      for(const row of data.rows)row["不支持"]=2;
+    },
+    renamed:f=>{f.req.query=[parameter("index","order")];},
+    retyped:f=>{f.req.query=[parameter("page","order","number")];},
+    unknown:f=>{f.bindings[0]!.field="other.id";},
+    duplicateBinding:f=>{f.bindings.push({...f.bindings[0]!});},
+    bodyRemoved:f=>{f.req.body={kind:"none"};},
+    jsonType:f=>{if(f.req.body.kind==="json")f.req.body.schema=object({nested:object({name:scalar("string"),paid:scalar("string"),cost:scalar("number")})});},
+    jsonString:f=>{if(f.req.body.kind==="json")f.req.body.content=f.req.body.content.replace("{{paid}}",'"{{paid}}"');},
+    jsonNaked:f=>{if(f.req.body.kind==="json")f.req.body.content=f.req.body.content.replace('"{{tag}}"',"{{tag}}");},
+    jsonMissing:f=>{if(f.req.body.kind==="json")f.req.body.content=f.req.body.content.replace("paid","disabled");},
+    jsonDuplicate:f=>{if(f.req.body.kind==="json")f.req.body.content=f.req.body.content.replace('"paid":','"pa\\u0069d":true,"paid":');},
+    jsonChanged:f=>{if(f.req.body.kind==="json")f.req.body.content=f.req.body.content.replace("{{price}}","{{order}}");},
+  };
+  for(const [name,change] of Object.entries(changes)){
+    const f=mappedRequest();
+    f.asset.cases.push({...structuredClone(f.testCase),id:"first"});
+    change(f);
+    const snapshot=createProjectSnapshot(f.project);
+    await expect(prepareTestData(snapshot,[{locator:{...f.locator,caseId:"first"}},{locator:f.locator}],{workspaceRoot:tmpdir()}),name)
+      .rejects.toMatchObject({diagnostics:[{code:"DATASET_BINDING"}]});
   }
 });
 function runner(seen: ExecutableRequest[]) {

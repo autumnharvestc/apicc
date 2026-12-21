@@ -10,6 +10,7 @@ import { JsonValueSchema, type JsonValue } from "../contract/schemaNode.js";
 import { resolveExecutionEnvironment, selectEffectiveCases } from "../domain/executionSelection.js";
 import type { CredentialRequestSelection } from "../credentials/output.js";
 import type { CaseExecutionLocator } from "../runner/caseExecutor.js";
+import { hasBoundTargets } from "./boundRequest.js";
 import { PreparedTestDataSchema, type PreparedCaseSelection, type PreparedDataSource, type PreparedTestData, type TestDataDiagnostic } from "./dataModel.js";
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -49,10 +50,26 @@ function fail(code: string, source: string, detail: string, row?: number, column
     message: `数据源 ${source}${row === undefined ? "" : ` 第 ${row} 行`}${column === undefined ? "" : `第 ${column} 列`}: ${detail}` }]);
 }
 
+// Snapshots are deeply frozen. Cache by exact case and project, never by shared
+// dataset ID, so hot stress-loop reads do not repeatedly parse an unchanged body.
+const checkedRequests = new WeakMap<ProjectSnapshot["project"], WeakSet<DeepReadonly<TestCase>>>();
+function checkBoundRequest(snapshot: ProjectSnapshot, testCase: DeepReadonly<TestCase>) {
+  const driver = testCase.dataDriver;
+  if (!driver || !("kind" in driver) || !driver.bindings?.length) return;
+  const checked = checkedRequests.get(snapshot.project) ?? new WeakSet<DeepReadonly<TestCase>>();
+  if (checked.has(testCase)) return;
+  if (!hasBoundTargets(snapshot, testCase, driver.bindings)) {
+    fail("DATASET_BINDING", "dataset", "绑定的请求字段、类型或模板已变化，请重新绑定或解除绑定");
+  }
+  checked.add(testCase);
+  checkedRequests.set(snapshot.project, checked);
+}
+
 // Validate every selected case, even when a previous case already prepared the same data source.
 function checkBoundColumns(snapshot: ProjectSnapshot, testCase: DeepReadonly<TestCase>) {
   const driver=testCase.dataDriver;
   if(!driver || !("kind" in driver) || !driver.bindings?.length)return;
+  checkBoundRequest(snapshot, testCase);
   const source=snapshot.project.datasets?.find(item=>item.id===driver.datasetId);
   if(!source?.rows.length)fail("DATASET_BINDING","dataset","绑定的数据集为空或已删除");
   for (const {column,type,field} of driver.bindings) {
@@ -311,6 +328,7 @@ export function bindPreparedTestData(snapshot: ProjectSnapshot, value: unknown):
 /** Pure execution lookup: a missing preparation is a configuration failure, never a file read. */
 export function readPreparedCaseData(snapshot: ProjectSnapshot, prepared: PreparedTestData | undefined, locator: CaseExecutionLocator): PreparedDataSource | undefined {
   const testCase = selectedCase(snapshot, locator);
+  checkBoundRequest(snapshot, testCase);
   if (!prepared) {
     if (testCase.dataDriver) fail("DATA_PREPARATION_MISSING", "selection", "数据驱动用例缺少准备数据");
     return undefined;
