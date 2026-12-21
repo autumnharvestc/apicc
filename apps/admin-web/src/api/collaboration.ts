@@ -31,7 +31,7 @@ export type DeploymentView=z.infer<typeof DeploymentSchema>;
 
 export interface AccessScope { workspaceId:string; projectId?:string }
 export interface PolicyScope { workspaceId?:string; projectId?:string }
-export type MetadataQuery = { cursor?:string; limit?:number; object?:string; actor?:string; time?:string };
+export type MetadataQuery = { cursor?:string; limit?:number; object?:string; actor?:string; time?:string; event?:string };
 const e=encodeURIComponent;
 export const accessPath=(s:AccessScope)=>`/workspaces/${e(s.workspaceId)}${s.projectId?`/projects/${e(s.projectId)}`:''}`;
 const policyPath=(s:PolicyScope)=>s.workspaceId?`${accessPath(s as AccessScope)}/collaboration/policy`:'/admin/collaboration/policy';

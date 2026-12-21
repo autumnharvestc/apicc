@@ -17,6 +17,21 @@ class CollaborationAuditTest extends SharedMockFixture {
     @DynamicPropertySource static void properties(DynamicPropertyRegistry properties){properties.add("apicc.collaboration.public-access.port",()->PUBLIC_PORT);properties.add("apicc.collaboration.public-access.base-url",()->"http://127.0.0.1:"+PUBLIC_PORT);}
     @org.springframework.beans.factory.annotation.Autowired com.autumnharvestc.server.execution.agent.AgentRepo agents;
     @org.springframework.beans.factory.annotation.Autowired com.autumnharvestc.server.collaboration.artifacts.CollaborationStorage storage;
+    @Test void eventAndObjectQueryFindOlderRowsAndBindCursor()throws Exception {
+        var f=fixture();long actor=f.owner().account().id(),project=Long.parseLong(f.project());
+        agents.audit(actor,"agent-revoked","project",project,1100L);
+        agents.audit(actor,"agent-revoked","project",project,1101L);
+        for(int i=0;i<6;i++)agents.audit(actor,"ordinary","project",project,1102L+i);
+        var q=get(collaboration(f)+"/audit").param("limit","1").param("actor",String.valueOf(actor))
+            .param("event","agent-revoked").param("object","PROJECT:"+project).param("time","2000-01-01T00:00:00Z/2099-01-01T00:00:00Z")
+            .header("Authorization","Bearer "+f.owner().token());
+        var first=body(mvc.perform(q).andExpect(status().isOk()));
+        assertThat(first.at("/execution/0/action").asText()).isEqualTo("agent-revoked");
+        String cursor=first.path("nextCursor").asText();assertThat(cursor).isNotBlank();
+        mvc.perform(get(collaboration(f)+"/audit").param("cursor",cursor).param("limit","1").param("actor",String.valueOf(actor))
+            .param("event","ordinary").param("object","PROJECT:"+project).param("time","2000-01-01T00:00:00Z/2099-01-01T00:00:00Z")
+            .header("Authorization","Bearer "+f.owner().token())).andExpect(status().isBadRequest());
+    }
     @Test void extremeLegalInstantOverflowIsTheExistingQuery400()throws Exception {
         var f=fixture();
         mvc.perform(get(collaboration(f)+"/audit").param("time","2026-01-01T00:00:00Z/2027-01-01T00:00:00Z").header("Authorization","Bearer "+f.owner().token())).andExpect(status().isOk());

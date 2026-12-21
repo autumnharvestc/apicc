@@ -144,6 +144,7 @@ export const rules = [
     desktop('main/contract-ipc')), quickPriority: true },
   { ...rule('工作流内存报告与协作发布', /^(?:apps\/desktop\/src\/main\/(?:workflow|workflowArchive|online\/collaboration)|packages\/core\/src\/(?:report\/evidence|workflow\/adapter|collaboration\/shared))\.ts$/,
     desktop('main/online/ipc-online'), desktop('main/ai/workflow-report')), quickPriority: true },
+  rule('同步检查故障分页', /\/sync\/SyncCheckController\.java$/, java('sync/SyncChecks'), 'apps/admin-web/tests/views/OperationsView.test.ts'),
   { ...rule('同步检查中断边界与进程重启', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/sync\/SyncCheck(?:Worker|Service)\.java$/,
     java('sync/SyncCheckWorkerInterruption'), java('sync/SyncCheckBlockedPulse'), java('sync/SyncCheckCancellation'), java('sync/SyncScheduleLifecycle')), quickPriority: true },
   { ...rule('工作流发布与执行前的凭据检查', /^(?:apps\/desktop\/src\/main\/(?:workflow|session)|packages\/core\/src\/workflow\/(?:validate|plan))\.ts$/,

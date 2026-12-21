@@ -1,4 +1,4 @@
-import { MemberExecutionSchema, type MemberExecution } from "../api/memberExecution.js";
+import { readExecutionAccess, type MemberExecution } from "../api/memberExecution.js";
 import {z} from "zod";
 import {AdminRoleSchema,AdminAclRoleSchema} from "../api/contract.js";
 import { CollaborationCapabilitySchema } from "@apicc/execution/client/collaboration";
@@ -299,8 +299,7 @@ export function createWorkspacesStore(deps: WorkspacesStoreDeps) {
         }finally{if(memberCurrent(workspaceId,generation,activation))this.memberSubmitting=false}
       },
       async memberExecutionAccess(workspace:string,project:string,user:string):Promise<MemberExecution> {
-        const path = `/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(project)}/execution-access/${encodeURIComponent(user)}`;
-        return MemberExecutionSchema.parse(await client.request({method:"GET",path,schema:MemberExecutionSchema}));
+        return readExecutionAccess(client,workspace,project,user);
       },
       async loadMembers(workspaceId: string, page?:{offset:number;search:string;project?:string}): Promise<{ ok: boolean; forbidden: boolean }> {
         if(memberScope!==null&&memberScope!==workspaceId)memberActivation++;

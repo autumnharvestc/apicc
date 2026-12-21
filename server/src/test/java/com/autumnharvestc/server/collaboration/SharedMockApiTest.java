@@ -33,7 +33,7 @@ class SharedMockApiTest extends SharedMockFixture {
         Process process;JsonNode info;final Path secret;final Path root,phase;
         NodeFixture()throws Exception {
             Path directory=Path.of("").toAbsolutePath();if(directory.endsWith("server"))directory=directory.getParent();root=directory;
-            phase=root.resolve(".superpowers/sdd/2026-11-01-apicc-f7f-collaboration");Files.createDirectories(phase);
+            phase=root.resolve("local/fixtures/shared-mock");Files.createDirectories(phase);
             secret=Files.createTempFile(phase,"task8-synthetic-", ".secret");Files.writeString(secret,"synthetic-t8-private-rpc-0123456789abcdef");
             start(0);
         }

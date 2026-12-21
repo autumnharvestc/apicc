@@ -1,11 +1,25 @@
 import {EntityIdSchema,ScheduleHistoryPageSchema,SchedulePageSchema} from '@apicc/execution/contract';
 import {createAgentsApi} from './agents.js';
-import type {AdminClient} from './client.js';
+import {AdminApiError,type AdminClient} from './client.js';
 import {accessPath,createCollaborationApi} from './collaboration.js';
 import {createSynchronizationApi} from './synchronization.js';
 
-// Load only the selected scope. Limit fan-out and keep source URLs, run inputs and grant links out of the view.
-const limit=5;
+// Follow each server cursor independently. A truncated or cyclic scan is never a clean result.
+export async function collectPages<T>(current:()=>boolean, read:(cursor?:string)=>Promise<{items:T[];nextCursor?:string|null}>,key:(row:T)=>string){
+  const rows=new Map<string,T>();
+  const seen=new Set<string>();
+  let cursor:string|undefined;
+  do{
+    if(!current())throw Error('stale-operations-scope');
+    const page=await read(cursor);
+    for(const row of page.items)rows.set(key(row),row);
+    cursor=page.nextCursor||undefined;
+    if(cursor&&seen.has(cursor))throw Error('repeated-cursor');
+    if(cursor)seen.add(cursor);
+  }while(cursor);
+  return [...rows.values()];
+}
+
 export function createOperations(client:AdminClient,workspaceId:string,projectId:string|undefined,current:()=>boolean){
   const agents=createAgentsApi(client);
   const sharing=createCollaborationApi(client);
@@ -14,64 +28,102 @@ export function createOperations(client:AdminClient,workspaceId:string,projectId
     if(!current())throw Error('stale-operations-scope');
     return {workspaceId:EntityIdSchema.parse(workspaceId),projectId:EntityIdSchema.parse(projectId)};
   }
-  async function sample<T,R>(items:T[],read:(item:T)=>Promise<R>){
-    // Per-row failures leave other rows available. Never continue expanding a superseded scope.
-    const result:R[]=[];
+  async function inspect<T,R>(items:T[],read:(item:T)=>Promise<R>){
+    // Sequential child scans bound fan-out. On authorization loss drop the entire section.
+    const rows:R[]=[];
     let missing=0;
-    for(const item of items.slice(0,limit)){
+    for(const item of items){
       project();
-      try{result.push(await read(item));}catch{missing++;}
+      try{ rows.push(await read(item)); }
+      catch(e){
+        if(e instanceof AdminApiError && [401,403].includes(e.status))throw e;
+        missing++;
+      }
     }
-    return {rows:result,missing,more:items.length>limit};
+    return {rows,missing};
   }
   return {
     projects:()=>client.orgListProjects(EntityIdSchema.parse(workspaceId)),
     available:()=>agents.available(EntityIdSchema.parse(workspaceId)),
     agents:()=>agents.project(project().workspaceId,project().projectId),
     async schedules(){
-      const scope=project();
-      const path=accessPath(scope)+'/schedules';
-      const page=SchedulePageSchema.parse(await client.request({method:'GET',path,query:{limit:String(limit)},schema:SchedulePageSchema}));
-      if(page.items.some(s=>s.workspaceId!==workspaceId||s.projectId!==projectId))throw Error('invalid-plan-scope');
-      const summary=await sample(page.items,async s=>{
-        const data=ScheduleHistoryPageSchema.parse(await client.request({method:'GET',path:path+'/'+s.id+'/history',query:{limit:String(limit)},schema:ScheduleHistoryPageSchema}));
-        if(data.scheduleId!==s.id||data.projectId!==projectId||data.workspaceId!==workspaceId)throw Error('invalid-history-scope');
-        const failures=data.items.filter(item=>['skipped','expired','rejected'].includes(item.state)
-          ||item.execution.verdict && item.execution.verdict!=='passed');
-        return {id:s.id,failures,windows:data.missedWindows,paused:data.pausedReasonCode,status:data.evaluationStatus,
-          more:!!(data.nextBeforeId||data.nextMissedBeforeId)};
+      const path=accessPath(project())+'/schedules';
+      const plans=await collectPages(current,async beforeId=>{
+        const query:Record<string,string>={limit:'100'};
+        if(beforeId)query.beforeId=beforeId;
+        const page=SchedulePageSchema.parse(await client.request({method:'GET',path,query,schema:SchedulePageSchema}));
+        if(page.items.some(s=>s.workspaceId!==workspaceId||s.projectId!==projectId))throw Error('invalid-plan-scope');
+        return {items:page.items,nextCursor:page.nextBeforeId};
+      },s=>s.id);
+      const summary=await inspect(plans,async s=>{
+        type Page=ReturnType<typeof ScheduleHistoryPageSchema.parse>;
+        const failures=new Map<string,Page['items'][number]>(),windows=new Map<string,Page['missedWindows'][number]>();
+        const seen=new Set<string>();
+        let data:Page,beforeId:string|null|undefined,missedBeforeId:string|null|undefined;
+        do{
+          project();
+          const query:Record<string,string>={limit:'100'};
+          if(beforeId)query.beforeId=beforeId;
+          if(missedBeforeId)query.missedBeforeId=missedBeforeId;
+          data=ScheduleHistoryPageSchema.parse(await client.request({method:'GET',path:path+'/'+s.id+'/history',query,schema:ScheduleHistoryPageSchema}));
+          if(data.scheduleId!==s.id||data.projectId!==projectId||data.workspaceId!==workspaceId)throw Error('invalid-history-scope');
+          // Omitting an exhausted cursor returns that stream's first page again.
+          if(beforeId!==null){
+            for(const item of data.items)if(['skipped','expired','rejected'].includes(item.state)
+              ||item.execution.verdict&&item.execution.verdict!=='passed')failures.set(item.id,item);
+            beforeId=data.nextBeforeId;
+          }
+          if(missedBeforeId!==null){
+            for(const item of data.missedWindows)windows.set(item.id,item);
+            missedBeforeId=data.nextMissedBeforeId;
+          }
+          const pair=beforeId+'/'+missedBeforeId;
+          if(seen.has(pair))throw Error('repeated-history-page');
+          seen.add(pair);
+        }while(beforeId||missedBeforeId);
+        return {id:s.id,failures:[...failures.values()],windows:[...windows.values()],paused:data.pausedReasonCode,status:data.evaluationStatus};
       });
-      return {more:!!page.nextBeforeId||summary.more,rows:page.items.slice(0,limit).map(s=>({
-        id:s.id,name:s.name,owner:s.subjectUserId,agent:s.execution.agentId,paused:s.pausedReasonCode,enabled:s.enabled,
-        history:summary.rows.find(r=>r.id===s.id)
+      const history=new Map(summary.rows.map(r=>[r.id,r]));
+      return {missing:summary.missing,rows:plans.map(s=>({
+        id:s.id,name:s.name,owner:s.subjectUserId,agent:s.execution.agentId,paused:s.pausedReasonCode,enabled:s.enabled,history:history.get(s.id)
       }))};
     },
     async synchronization(){
       const scope=project();
       const sources=await sync.sources(scope);
-      return sample(sources,async s=>{
+      return inspect(sources,async s=>{
         const checks=await sync.checks(scope,s.id);
         if(checks.sourceId!==s.id||[checks.current,checks.latestAttempt].some(a=>a&&a.sourceId!==s.id))throw Error('invalid-source-scope');
-        return {id:s.id,kind:s.kind,current:checks.current,attempt:checks.latestAttempt};
+        const faults=await collectPages(current,async before=>{
+          const page=await sync.failures(scope,s.id,before);
+          if(page.sourceId!==s.id)throw Error('invalid-source-scope');
+          return page;
+        },row=>row.id);
+        return {id:s.id,revision:s.revision,kind:s.kind,current:checks.current,attempt:checks.latestAttempt,
+          faults:faults.sort((a,b)=>b.createdAtMs-a.createdAtMs)};
       });
     },
     async external(){
       const scope=project();
-      const page=await sharing.publications(scope,{limit});
-      const summary=await sample(page.items,async pub=>{
-        const data=await sharing.grants(scope,pub.id,{limit});
-        if(data.items.some(g=>g.publicationId!==pub.id))throw Error('invalid-grant-scope');
-        const grants=data.items.filter(g=>g.audience==='external'&&g.state==='active').map(g=>({
+      const publications=await collectPages(current,cursor=>sharing.publications(scope,cursor?{cursor}:{}),pub=>pub.id);
+      return inspect(publications,async pub=>{
+        const data=await collectPages(current,cursor=>sharing.grants(scope,pub.id,cursor?{cursor}:{}),g=>g.id);
+        if(data.some(g=>g.publicationId!==pub.id))throw Error('invalid-grant-scope');
+        const grants=data.filter(g=>g.audience==='external'&&g.state==='active').map(g=>({
           id:g.id,expiry:g.expiresAt,owner:g.responsibleId,download:g.downloadAllowed,purpose:g.purpose
         }));
-        return {id:pub.id,enabled:pub.enabled,grants,more:!!data.nextCursor};
+        return {id:pub.id,enabled:pub.enabled,grants};
       });
-      return {...summary,more:summary.more||!!page.nextCursor||summary.rows.some(s=>s.more)};
     },
     async changes(){
-      const page=await sharing.audit(project(),{limit});
-      return [...page.access,...page.execution,...page.collaboration].filter(row=>/grant|role|access|acl|permission|member|authorization|revoke/i.test(row.action))
-        .sort((a,b)=>b.time.localeCompare(a.time)).slice(0,limit).map(({id,actorId,action,time,objectId})=>({id,actorId,action,time,objectId}));
+      const events=await collectPages(current,async cursor=>{
+        const page=await sharing.audit(project(),cursor?{cursor}:{});
+        const items=(['access','execution','collaboration'] as const).flatMap(domain=>page[domain]
+          .filter(row=>/grant|role|access|acl|permission|member|authorization|revoke/i.test(row.action))
+          .map(({id,actorId,action,time,objectId,objectKind})=>({id,domain,actorId,action,time,objectId,objectKind})));
+        return {items,nextCursor:page.nextCursor};
+      },row=>row.domain+row.id);
+      return events.sort((a,b)=>b.time.localeCompare(a.time));
     }
   };
 }

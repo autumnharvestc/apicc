@@ -5,13 +5,13 @@ import { AdminApiError } from "../api/client.js";
 import type { MemberExecution } from "../api/memberExecution.js";
 
 const props = defineProps<{
-  workspaceId:string; userId:string; projectId:string; revision?:number;
+  workspaceId:string; userId:string; projectId:string; locked?:boolean; revision?:number;
   projects:readonly { id:string; name:string }[];
   read:(workspace:string,project:string,user:string)=>Promise<MemberExecution>;
 }>();
 const {t} = useI18n({useScope:"local", messages:{
   "zh-CN":{
-    title:"项目执行权限", project:"选择项目", reload:"刷新", busy:"正在核对已保存的权限…",
+    current:"当前执行权限",title:"项目执行权限", project:"选择项目", reload:"刷新", busy:"正在核对已保存的权限…",
     denied:"仅同时具有工作区和有效项目管理权的人员可查看。", failure:"无法读取，请刷新后重试。",
     task:"任务执行",schedule:"定时任务",edit:"脚本编辑", yes:"允许",no:"不可编辑",
     grant:"请项目管理员授予调度权限", unavailable:"需先获得执行权限", scheduleLink:"调度授权",
@@ -26,7 +26,7 @@ const {t} = useI18n({useScope:"local", messages:{
     approval:{blocked:"代理禁止脚本",missing:"未批准脚本",versions:"按脚本版本批准，执行时复核",project:"已信任项目脚本"}
   },
   en:{
-    title:"Project execution access",project:"Select project",reload:"Refresh",busy:"Checking saved access…",
+    current:"Current execution access",title:"Project execution access",project:"Select project",reload:"Refresh",busy:"Checking saved access…",
     denied:"Both workspace and effective project administrator access are required.",failure:"Could not load access. Refresh to retry.",
     task:"Tasks",schedule:"Schedules",edit:"Script editing",yes:"Allowed",no:"Editing denied",
     grant:"Ask a project admin for a scheduling grant",unavailable:"Task execution required",scheduleLink:"Scheduling grants",
@@ -71,10 +71,10 @@ const denial=computed(()=>{
 
 <template>
   <details :open="open" class="execution-check" data-testid="member-execution">
-    <summary @click.prevent="open=!open">{{t("title")}}</summary>
+    <summary @click.prevent="open=!open">{{t(locked?"current":"title")}}</summary>
     <template v-if="open">
       <div class="tools">
-        <select v-model="selected" :aria-label="t('project')">
+        <select v-if="!locked" v-model="selected" :aria-label="t('project')">
           <option value="">{{t("project")}}</option>
           <option v-for="item in projects" :key="item.id" :value="item.id">{{item.name}}</option>
         </select>

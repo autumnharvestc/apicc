@@ -21,7 +21,9 @@ public class MetadataQuery {
     private final JdbcTemplate jdbc;private final ObjectMapper json;
     public MetadataQuery(JdbcTemplate jdbc,ObjectMapper json){this.jdbc=jdbc;this.json=json;}
     public Map<String,Object> page(String kind,long ws,long project,PolicyReadView policy,Map<String,String> query,List<Source> sources){
-        if(!Set.of("cursor","limit","object","actor","time").containsAll(query.keySet()))throw invalid();
+        if(!Set.of("cursor","limit","object","actor","time","event").containsAll(query.keySet()))throw invalid();
+        String event=query.get("event");
+        if(event!=null&&(!kind.equals("audit")||!event.matches("[a-zA-Z0-9_.:-]{1,128}")))throw invalid();
         int limit=(int)CollaborationStorage.number(policy,PolicyReadView.Code.DEFAULT_PAGE_SIZE);String object=query.get("object"),actor=query.get("actor"),time=query.get("time");boolean logs=kind.startsWith("mock-logs:");long from=0,to=Long.MAX_VALUE;
         try{
             if(query.containsKey("limit"))limit=Integer.parseInt(query.get("limit"));
@@ -30,7 +32,7 @@ public class MetadataQuery {
             if(object!=null){if(logs){if(object.isEmpty()||object.length()>256)throw invalid();}else{String[] parts=object.split(":",-1);if(parts.length!=2||!parts[0].matches("[A-Z_]+")||Long.parseLong(parts[1])<=0)throw invalid();var kinds=new HashSet<String>(List.of("PROJECT","MEMBER"));for(var value:com.autumnharvestc.server.collaboration.artifacts.StorageTypes.Kind.values())kinds.add(value.name());if(!kinds.contains(parts[0])||parts[0].equals("PROJECT")&&Long.parseLong(parts[1])!=project)throw invalid();}}
             if(time!=null){String[] parts=time.split("/",-1);if(parts.length!=2)throw invalid();from=Instant.parse(parts[0]).toEpochMilli();to=Instant.parse(parts[1]).toEpochMilli();if(from<0||to<from)throw invalid();}
         }catch(IllegalArgumentException|java.time.DateTimeException|ArithmeticException malformed){throw invalid();}
-        var identity=new TreeMap<String,String>();identity.put("limit",String.valueOf(limit));for(String key:List.of("object","actor","time"))if(query.containsKey(key))identity.put(key,query.get(key));
+        var identity=new TreeMap<String,String>();identity.put("limit",String.valueOf(limit));for(String key:List.of("object","actor","time","event"))if(query.containsKey(key))identity.put(key,query.get(key));
         String filter=Hashes.sha256Hex(encode(identity).getBytes(StandardCharsets.UTF_8));Cursor cursor;
         if(query.containsKey("cursor")){
             cursor=cursor(query.get("cursor"));
@@ -46,6 +48,7 @@ public class MetadataQuery {
         var result=new LinkedHashMap<String,Object>();var groups=new ArrayList<List<Map<String,Object>>>();for(var source:sources){var items=new ArrayList<Map<String,Object>>();groups.add(items);result.put(source.domain(),items);}
         int scanned=0,accepted=0;Row last=null;
         for(var row:candidates){if(scanned>=budget||accepted>=limit)break;scanned++;last=row;
+            if(event!=null&&!event.equals(text(row.fields().get("action"))))continue;
             if(row.ms()<from||row.ms()>to)continue;
             if(actor!=null&&!actor.equals(text(row.fields().get(logs?"grantPublicId":"actorId"))))continue;
             if(object!=null&&!object.equals(logs?text(row.fields().get("ruleId")):text(row.fields().get("objectKind"))+":"+text(row.fields().get("objectId"))))continue;

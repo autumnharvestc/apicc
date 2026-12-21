@@ -16,6 +16,18 @@ class SyncChecksTest extends SyncCheckHttpFixture {
         var source=createUrlSource("/fast");checkToCandidate(source);var request=checkBody();if(invalid.equals("source"))request.put("expectedSourceRevision","0");if(invalid.equals("assets"))request.put("expectedAssetVersion","1");if(invalid.equals("shape"))request.put("rawSecret","not-a-field");int calls=sourceHostCalls();
         sourceRequest("POST","/sources/"+source.path("id").asText()+"/checks",editor(),request).andExpect(invalid.equals("shape")?status().isBadRequest():status().isConflict());assertThat(sourceHostCalls()).isEqualTo(calls);
     }
+    @Test void failureHistoryUsesSourceScopedPagesAndDoesNotReturnCheckDetails() throws Exception {
+        var source=createUrlSource("/fast");String id=source.path("id").asText();
+        for(int i=0;i<51;i++)jdbc.update("INSERT INTO sync_checks(workspace_id,project_id,id,source_id,source_revision,subject_user_id,state,details_json) VALUES(?,?,?,?,?,?,'failed',?)",
+            Long.parseLong(f.workspace()),Long.parseLong(f.project()),java.util.UUID.randomUUID().toString(),id,"1",1,"{\"trace\":\"not-public\"}");
+        var first=body(sourceRequest("GET","/checks/failures?sourceId="+id,editor(),null).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk()));
+        assertThat(first.path("items").size()).isEqualTo(50);
+        assertThat(first.toString()).doesNotContain("not-public");
+        var next=body(sourceRequest("GET","/checks/failures?sourceId="+id+"&before="+first.path("nextCursor").asText(),editor(),null).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk()));
+        assertThat(next.path("items").size()).isEqualTo(1);
+        assertThat(first.toString()).doesNotContain(next.at("/items/0/id").asText());
+        assertThat(next.path("nextCursor").isNull()).isTrue();
+    }
     @Test void durableLookupRediscoveriesUseFiniteSummariesAndNoPrivateContent() throws Exception {
         var source=createUrlSource("/fast");var accepted=submit(source,checkBody());var done=awaitCheck(accepted.path("checkId").asText());assertThat(done.path("state").asText()).isEqualTo("succeeded");
         var lookup=body(sourceRequest("GET","/checks?sourceId="+source.path("id").asText(),editor(),null).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk()));

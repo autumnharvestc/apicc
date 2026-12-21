@@ -54,6 +54,14 @@ public class SyncRepo {
     public boolean renew(Dispatch claim,java.time.Instant now,java.time.Instant until){int changed=jdbc.update("UPDATE sync_checks SET lease_until_utc=? WHERE workspace_id=? AND project_id=? AND id=? AND state='running' AND owner_id=? AND ownership_token=? AND lease_until_utc>?",utc(until),Long.parseLong(claim.workspace()),Long.parseLong(claim.project()),claim.check(),claim.owner(),claim.token(),utc(now));if(changed==1)accounting.changed(Long.parseLong(claim.workspace()),Long.parseLong(claim.project()));return changed==1;}
     public void legacyHorizon(long ws,long project,String id,java.time.Instant until){accounting.changed(ws,project);jdbc.update("UPDATE sync_checks SET lease_until_utc=? WHERE workspace_id=? AND project_id=? AND id=? AND owner_id IS NULL",utc(until),ws,project,id);}
     private static java.time.OffsetDateTime utc(java.time.Instant instant){return instant.atOffset(java.time.ZoneOffset.UTC);}
+    public record Fault(String id,String revision,String state,long createdAtMs) {}
+    public List<Fault> failures(long ws,long project,String source,String before){
+        var args=new ArrayList<Object>(List.of(ws,project,source));
+        if(before!=null)args.add(before);
+        return jdbc.query("SELECT id,source_revision,state,created_at FROM sync_checks WHERE workspace_id=? AND project_id=? AND source_id=? AND state IN ('failed','lost')"+
+                (before==null?"":" AND id<?")+" ORDER BY id DESC FETCH FIRST 51 ROWS ONLY",
+                (r,n)->new Fault(r.getString(1),r.getString(2),r.getString(3),r.getTimestamp(4).getTime()),args.toArray());
+    }
     public Optional<Check> check(long ws,long project,String id){return jdbc.query("SELECT id,source_id,subject_user_id,state,details_json,created_at FROM sync_checks WHERE workspace_id=? AND project_id=? AND id=?",(r,n)->new Check(r.getString(1),r.getString(2),r.getLong(3),r.getString(4),decode(r.getString(5)),r.getTimestamp(6).getTime()),ws,project,id).stream().findFirst();}
     public List<Check> recentChecks(long ws,long project,String source,String states){
         String predicate=switch(states){case "active"->" AND state IN ('queued','running','waiting','cancelling')";case "success"->" AND state='succeeded'";default->"";};

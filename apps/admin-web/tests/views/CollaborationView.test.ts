@@ -113,7 +113,7 @@ describe('publication and grant management',()=>{
     await auditView.get('[data-testid=audit-load]').trigger('click');await flushPromises();
     const query=new URL(calls.filter(c=>c.path.includes('/audit?')).at(-1)!.path,'http://admin.test').searchParams;
     expect(query.get('object')).toBe('MEMBER:8');expect(query.get('actor')).toBe('7');
-    expect(query.has('event')).toBe(false);
+    expect(query.get('event')).toBe('grant-revoked');
     await wrapper.setProps({scope:{workspaceId:'1',projectId:'9'}});await flushPromises();
     expect(wrapper.get('#audit').text()).not.toContain('林青');
     expect(wrapper.find('[data-testid=audit-visible]').exists()).toBe(false);
@@ -319,11 +319,41 @@ describe('publication and grant management',()=>{
     await wrapper.get(`[data-testid=${kind}-from]`).setValue(from);await wrapper.get(`[data-testid=${kind}-to]`).setValue(to);await wrapper.get(`[data-testid=${kind}-limit]`).setValue('5');
     await wrapper.get(`[data-testid=${kind==='audit'?'audit-load':'mock-logs-load'}]`).trigger('click');await flushPromises();
     expect(wrapper.find(`[data-testid=${kind}-next]`).exists()).toBe(true);
-    const before=calls.length;await wrapper.get(`[data-testid=${kind}-actor]`).setValue('');
+    const before=calls.length;if(kind==='logs')await wrapper.get(`[data-testid=${kind}-actor]`).setValue('');
     await wrapper.get(`[data-testid=${kind}-next]`).trigger('click');await flushPromises();
     const next=calls.slice(before).at(-1);expect.soft(next?.method).toBe('GET');
     const url=new URL(next?.path??'http://missing','http://admin.test');
     expect.soft(url.searchParams.get('cursor')).toBe('continue');expect.soft(url.searchParams.get('actor')).toBe(actor);expect.soft(url.searchParams.get('object')).toBe(object);expect.soft(url.searchParams.get('limit')).toBe('5');expect(url.searchParams.get('time')).toBe(new Date(from).toISOString()+'/'+new Date(to).toISOString());
+    if(kind==='audit'){
+      await wrapper.get('[data-testid=audit-actor]').setValue('');
+      await wrapper.get('[data-testid=audit-next]').trigger('click');await flushPromises();
+      const params=new URL(calls.at(-1)!.path,'http://admin.test').searchParams;
+      expect(params.has('cursor')).toBe(false);expect(params.has('actor')).toBe(false);
+    }
+  });
+  it('discovers later-only events and exports only the filtered metadata',async()=>{
+    const {wrapper,calls}=await sharingHarness(call=>{
+      if(!call.path.includes('/audit?'))return;
+      const q=new URL(call.path,'http://admin.test').searchParams;
+      const later=q.has('cursor')||q.get('event')==='grant-revoked';
+      return Response.json({...audit,collaboration:later?audit.collaboration:[],nextCursor:later?null:'next'});
+    });
+    await wrapper.get('[data-testid=audit-load]').trigger('click');await flushPromises();
+    await wrapper.get('[data-testid=audit-discover]').trigger('click');await flushPromises();
+    expect(wrapper.get('[data-testid=audit-event]').find('option[value=grant-revoked]').exists()).toBe(true);
+    await wrapper.get('[data-testid=audit-event]').setValue('grant-revoked');
+    const old=URL.createObjectURL,oldClick=HTMLAnchorElement.prototype.click,revoke=URL.revokeObjectURL;
+    let blob:Blob|undefined;
+    try{
+      HTMLAnchorElement.prototype.click=()=>{};
+      URL.createObjectURL=value=>{blob=value as Blob;return 'local-test';};
+      URL.revokeObjectURL=()=>{};
+      await wrapper.get('[data-testid=audit-export]').trigger('click');await flushPromises();
+      expect(calls.at(-1)?.path).toContain('event=grant-revoked');
+      const text=await blob!.text();
+      expect(text).toContain('grant-revoked');
+      expect(text).not.toMatch(/assets-saved|reason|revision|locations/);
+    }finally{URL.createObjectURL=old;URL.revokeObjectURL=revoke;HTMLAnchorElement.prototype.click=oldClick;}
   });
   it('Mock state and three audit provenances are readable with nullable facts and observation limits in English',async()=>{
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/publications?')?Response.json({items:[publication],nextCursor:null}):undefined,'en');

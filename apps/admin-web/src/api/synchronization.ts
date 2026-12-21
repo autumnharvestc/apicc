@@ -26,6 +26,11 @@ export function createSynchronizationApi(client:AdminClient){
     policy:(s:AccessScope)=>read('GET',s),savePolicy:(s:AccessScope,input:unknown)=>read('PUT',s,SyncPolicySaveInputSchema.parse(input)),
     sources:(s:AccessScope)=>request(s,'/sync/sources',z.array(SyncSourceSchema)),
     materials:(s:AccessScope)=>request(s,'/credentials',z.array(CredentialMetadataSchema)),
+    failures:(s:AccessScope,sourceId:string,before?:string)=>request(s,'/sync/checks/failures',z.object({
+      sourceId:z.string().uuid(),nextCursor:z.string().uuid().nullable(),items:z.array(z.object({
+        id:z.string().uuid(),revision:SyncRevisionSchema,state:z.enum(['failed','lost']),createdAtMs:z.number().int().nonnegative()
+      }).strict())
+    }).strict(),before?{sourceId,before}:{sourceId}),
     checks:(s:AccessScope,sourceId:string)=>request(s,'/sync/checks',SyncCheckLookupSchema,{sourceId}),
   };
 }

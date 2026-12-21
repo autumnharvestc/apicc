@@ -493,8 +493,8 @@ async function onAdd(): Promise<void> {
 
     <section v-if="capabilityTarget&&workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]" class="section capability-editor team-side" data-testid="member-capability-editor">
       <div class="section-head">
-        <SafetyCertificateOutlined class="section-icon" aria-hidden="true" />
-        <h3 class="section-title">{{subject?.displayName}} · {{subject?.username}} · {{capabilityTarget}} · {{subject?roleLabel(subject.role):''}}</h3>
+        <span class="member-initial" aria-hidden="true">{{Array.from(subject?.displayName?.trim() || subject?.username || capabilityTarget)[0]?.toUpperCase()}}</span>
+        <h3 class="section-title member-name">{{subject?.displayName}} · {{subject?.username}} · {{capabilityTarget}} · {{subject?roleLabel(subject.role):''}}</h3>
         <span class="pane-count num">{{t('collaboration.currentRevision')}}: {{workspaces.accessMembers[`${workspaceId}//${capabilityTarget}`]?.revision}}</span>
         <button type="button" class="add-reload" @click="workspaces.refreshAccessMember({workspaceId},capabilityTarget)">
           <ReloadOutlined />
@@ -714,4 +714,10 @@ async function onAdd(): Promise<void> {
 .team-side.capability-editor{position:fixed;z-index:850;top:0;right:0;width:min(90vw,880px);height:100dvh;margin:0;overflow:auto;background:var(--bg);padding:20px;box-shadow:-6px 0 24px #14213425}
 .team-side .section-head{position:sticky;top:-20px;z-index:2;background:var(--bg);padding:12px 0;flex-wrap:wrap}
 .team-side :deep(.access-table){overflow-x:auto}
+</style>
+
+<style scoped>
+.member-initial{display:grid;place-items:center;flex:0 0 32px;height:32px;border-radius:50%;background:var(--primary-bg,#eaf1ff);color:var(--primary,#2448a2);font-weight:600}
+.member-name{min-width:0;overflow-wrap:anywhere;flex:1 1 150px}
+.team-side .section-head{flex-wrap:wrap;align-items:center}
 </style>

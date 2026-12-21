@@ -13,6 +13,7 @@ import type {CollaborationPolicy,CollaborationPublicationMetadata,CollaborationG
 import CollaborationPolicyTable from '../components/CollaborationPolicyTable.vue';
 import CollaborationAccessTable from '../components/CollaborationAccessTable.vue';
 import MetadataRange from '../components/MetadataRange.vue';
+import {collectPages} from '../api/operations.js';
 import {localTime, objectKinds, useAuditLabels, useMetadataFilters} from '../composables/metadataFilters.js';
 import type {AdminMember} from '../api/contract.js';
 import {AdminApiError} from '../api/client.js';
@@ -69,7 +70,8 @@ const {classification,objectLabel}=useAuditLabels();
 const auditEvent=ref(''), members=ref<AdminMember[]|null>(null), directoryFailed=ref(false);
 const memberSearch=ref(''),auditDenied=ref(false);
 const auditRows=computed(()=>auditPage.value?[...auditPage.value.access,...auditPage.value.execution,...auditPage.value.collaboration]:[]);
-const events=computed(()=>new Set([...auditRows.value.map(r=>r.action),auditEvent.value].filter(Boolean)));
+const discovered=ref<string[]>([]),discovering=ref(false),exporting=ref(false);
+const events=computed(()=>new Set([...discovered.value,...auditRows.value.map(r=>r.action),auditEvent.value].filter(Boolean)));
 const visibleEvent=(row:{action:string})=>!auditEvent.value||row.action===auditEvent.value;
 const names=computed(()=>new Map(members.value?.map(m=>[m.userId,m.displayName+' · '+m.username+' #'+m.userId])));
 const memberMatches=(id:string)=>actorLabel(id).toLowerCase().includes(memberSearch.value.trim().toLowerCase());
@@ -103,7 +105,7 @@ const auditObjects=computed(()=>{
 });
 function resetAudit(){auditSearch.reset();auditEvent.value='';memberSearch.value='';}
 function clearAudit(denied:boolean){
-  auditDenied.value=denied;auditPage.value=null;members.value=null;directoryFailed.value=false;resetAudit();
+  discovered.value=[];discovering.value=false;exporting.value=false;auditDenied.value=denied;auditPage.value=null;members.value=null;directoryFailed.value=false;resetAudit();
 }
 let auditRead=0,logRead=0;
 const auditBusy=ref(false);
@@ -118,9 +120,44 @@ async function readLogs(cursor?:string){
     if(generation===selectionGeneration&&ticket===logRead){logSearch.accept(query);logsPage.value=page;}
   }catch(e){if(generation===selectionGeneration&&ticket===logRead)failure(e);}
 }
+async function scanAudit(download:boolean){
+  const query=download?auditSearch.query():{};
+  if(!query||auditBusy.value||exporting.value||discovering.value)return;
+  if(download&&auditEvent.value)query.event=auditEvent.value;
+  const id=++auditRead;
+  const busy=download?exporting:discovering;
+  busy.value=true;
+  try{
+    const rows=await collectPages(()=>id===auditRead,async cursor=>{
+      const result=await props.api.audit(props.scope as AccessScope,{...query,cursor});
+      const items=(['access','execution','collaboration'] as const).flatMap(domain=>result[domain]
+        .filter(row=>!query.event||row.action===query.event)
+        .map(({id,action,time,actorId,objectKind,objectId})=>({domain,id,action,time,actorId,objectKind,objectId})));
+      return {items,nextCursor:result.nextCursor};
+    },row=>row.domain+row.id);
+    if(id!==auditRead)return;
+    if(!download){discovered.value=[...new Set(rows.map(row=>row.action))];return;}
+    const url=URL.createObjectURL(new Blob([JSON.stringify(rows)],{type:'application/json'}));
+    const link=document.createElement('a');
+    link.href=url;link.download='audit-metadata.json';link.click();
+    const revoke=URL.revokeObjectURL.bind(URL);setTimeout(()=>revoke(url),1000);
+  }catch(e){
+    if(id!==auditRead)return;
+    if(e instanceof AdminApiError&&[401,403,404].includes(e.status))clearAudit(true);
+    else failure(e);
+  }finally{if(id===auditRead)busy.value=false;}
+}
+function nextAuditCursor(){
+  const query=auditSearch.query(),previous=auditSearch.query('next');
+  if(!query||!previous||previous.event!==(auditEvent.value||undefined)||
+    previous.object!==query.object||previous.actor!==query.actor||previous.limit!==query.limit||previous.time!==query.time)return;
+  return auditPage.value?.nextCursor||undefined;
+}
 async function readAudit(cursor?:string){
   if(auditBusy.value)return;
   const query=auditSearch.query(cursor);if(!query)return;
+  if(!cursor&&auditEvent.value)query.event=auditEvent.value;
+  if(discovering.value||exporting.value)return;
   const ticket=++auditRead;
   auditBusy.value=true;
   try{
@@ -288,7 +325,12 @@ async function reveal(section:string) {
       if(target)await choosePublication(target);
     }
   }
-  if(section==='audit'&&!auditPage.value)await readAudit();
+  if(section==='audit'&&!auditPage.value){
+    const event=route?.query.event,object=route?.query.object;
+    if(typeof event==='string'&&/^[a-zA-Z0-9_.:-]{1,128}$/.test(event))auditEvent.value=event;
+    if(typeof object==='string'&&/^[A-Z_]+:[1-9][0-9]{0,18}$/.test(object))auditFilters.object=object;
+    await readAudit();
+  }
   await nextTick();
   if(ticket!==navigationGeneration||route?.hash!=='#'+section)return;
   const node=document.getElementById(section);
@@ -609,6 +651,8 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
       <p v-if="auditProblem" class="alert" role="alert">{{t('paths.'+auditProblem)}}</p>
       <div class="action-bar">
         <button data-testid="audit-load" :disabled="auditBusy||!auditDenied&&access!==null&&!hasCapability('audit.read')" @click="readAudit()">{{t('collaboration.readAudit')}}</button>
+        <button v-if="auditPage" type="button" data-testid="audit-discover" :disabled="auditBusy||discovering||exporting" @click="scanAudit(false)">{{locale==='en'?'Load all event types':'加载全部事件类型'}}</button>
+        <button v-if="auditPage" type="button" data-testid="audit-export" :disabled="auditBusy||discovering||exporting" @click="scanAudit(true)">{{locale==='en'?'Export filtered metadata':'导出筛选摘要'}}</button>
         <button type="button" @click="resetAudit">{{t('paths.reset')}}</button>
       </div>
       <div v-if="auditPage" data-testid="audit-visible">
@@ -662,7 +706,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
           </div>
         </section>
         <span v-if="auditPage.nextCursor && !auditRows.some(visibleEvent)" role="status">{{ t('collaboration.moreAvailable') }}</span>
-        <button v-if="auditPage.nextCursor" :disabled="auditBusy" data-testid="audit-next" @click="readAudit(auditPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
+        <button v-if="auditPage.nextCursor" :disabled="auditBusy||discovering||exporting" data-testid="audit-next" @click="readAudit(nextAuditCursor())">{{t('collaboration.nextPage')}}</button>
       </div>
       <details v-if="auditPage" class="raw-security-records" data-testid="audit-raw">
         <summary>{{t('collaboration.rawRecords')}}</summary>

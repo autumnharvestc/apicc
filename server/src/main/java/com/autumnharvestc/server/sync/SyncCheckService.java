@@ -42,6 +42,16 @@ public class SyncCheckService {
     }
     public JsonNode read(UserAccount actor,String ws,String project,String id){return tx.execute(status->{sources.requireRead(actor,ws,project);return view(repo.check(Long.parseLong(ws),Long.parseLong(project),id).orElseThrow(()->SyncRepo.missing("sync_check_not_found")));});}
     ObjectNode view(SyncRepo.Check check){var result=json.createObjectNode().put("formatVersion",1).put("checkId",check.id()).put("sourceId",check.source()).put("state",check.state()).put("createdAtMs",check.createdAt());result.set("candidateId",check.details().path("candidateId"));result.set("reasonCode",check.details().path("reasonCode"));result.set("completedAtMs",check.details().has("completedAtMs")?check.details().get("completedAtMs"):json.nullNode());result.put("detailCode",check.details().path("detailCode").isTextual()?check.details().path("detailCode").asText():null);return result;}
+    public JsonNode failures(UserAccount actor,String ws,String project,String sourceId,UUID before){
+        return tx.execute(status->{
+            sources.read(actor,ws,project,sourceId);
+            var rows=repo.failures(Long.parseLong(ws),Long.parseLong(project),sourceId,before==null?null:before.toString());
+            var page=json.createObjectNode().put("sourceId",sourceId);
+            page.set("items",json.valueToTree(rows.subList(0,Math.min(rows.size(),50))));
+            page.put("nextCursor",rows.size()>50?rows.get(49).id():null);
+            return page;
+        });
+    }
     public JsonNode lookup(UserAccount actor,String ws,String project,String sourceId){return tx.execute(status->{sources.read(actor,ws,project,sourceId);long w=Long.parseLong(ws),p=Long.parseLong(project);var result=json.createObjectNode().put("formatVersion",1).put("sourceId",sourceId);for(var entry:Map.of("current","active","latestAttempt","any","latestSuccess","success").entrySet()){var rows=repo.recentChecks(w,p,sourceId,entry.getValue());result.set(entry.getKey(),rows.isEmpty()?json.nullNode():view(rows.getFirst()));}return result;});}
     public JsonNode cancel(UserAccount actor,String ws,String project,String id,JsonNode input){
         var response=tx.execute(status->{accounting.lock(Long.parseLong(ws),Long.parseLong(project));authority.lockGate();agents.requireCapability(actor,ws,project,Capability.SYNC_CHECK);var check=repo.check(Long.parseLong(ws),Long.parseLong(project),id).orElseThrow(()->SyncRepo.missing("sync_check_not_found"));

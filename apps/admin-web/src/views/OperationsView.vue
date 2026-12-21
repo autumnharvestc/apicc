@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import {onBeforeUnmount,ref,shallowRef,watch} from 'vue';
+import {computed,onBeforeUnmount,ref,shallowRef,watch} from 'vue';
 import {useI18n} from 'vue-i18n';
 import {RouterLink} from 'vue-router';
 import {readableTime} from '../api/agents.js';
 import type {AdminClient} from '../api/client.js';
 import {createOperations,type Operations} from '../api/operations.js';
+import MemberExecutionAccess from '../components/MemberExecutionAccess.vue';
+import {readExecutionAccess} from '../api/memberExecution.js';
 import AgentRecovery from '../components/AgentRecovery.vue';
 import StressCapacityView from '../components/StressCapacityView.vue';
 
@@ -14,6 +16,22 @@ const tr=(zh:string,en:string)=>locale.value==='zh-CN'?zh:en;
 const facts=shallowRef<Partial<Operations>>({});
 const failed=ref<(keyof Operations)[]>([]);
 const pending=ref(0);
+const query=ref(''),issuesOnly=ref(false),page=ref(1);
+const access=(ws:string,project:string,user:string)=>readExecutionAccess(props.client,ws,project,user);
+function match(...values:unknown[]){
+  const q=query.value.trim().toLowerCase();
+  return !q||values.some(v=>v!=null&&String(v).toLowerCase().includes(q));
+}
+const schedules=computed(()=>facts.value.schedules?.rows.filter(r=>
+  (!issuesOnly.value||!r.history||r.paused||r.history.paused||r.history.status==='paused'||r.history.failures.length||r.history.windows.length)
+  &&(match(r.name,r.id,r.owner,r.agent,r.paused)||r.history?.failures.some(f=>match(f.id,f.subjectUserId,f.jobId,f.reasonCode)))));
+const sources=computed(()=>facts.value.synchronization?.rows.filter(s=>
+  (!issuesOnly.value||s.faults.length||s.attempt?.state==='failed'||s.attempt?.state==='lost')
+  &&(match(s.id,s.revision,s.kind,s.attempt?.reasonCode)||s.faults.some(f=>match(f.id,f.revision)))));
+const changes=computed(()=>facts.value.changes?.filter(r=>match(r.action,changeLabel(r.action),r.objectId,r.objectKind,r.actorId)));
+const size=20;
+watch(query,()=>page.value=1);
+watch(()=>[props.client,props.workspaceId,props.projectId],()=>{query.value='';issuesOnly.value=false;page.value=1;});
 let generation=0;
 function refresh(){
   const id=++generation;
@@ -123,7 +141,10 @@ function time(value:number|string){
       </section>
     </template>
     <template v-else>
-      <p class="notice">{{tr('仅读取当前项目。定时任务、同步源、发布物及下属记录各取首批最多 5 项，授权事件取本页最近 5 项。空结果只代表本次样本。','Current project only. Samples include up to five schedules, sources, publications and child rows per list, and five recent access events from this page. Empty results apply only to this sample.')}}</p>
+      <div class="buttons notice">
+        <input v-model="query" type="search" :placeholder="tr('搜索名称、编号或事件','Search name, ID or event')" :aria-label="tr('搜索运维记录','Search operations')">
+        <label><input v-model="issuesOnly" type="checkbox"> {{tr('仅显示有异常的计划和来源','Only schedules and sources with issues')}}</label>
+      </div>
       <div class="panels">
         <section>
           <h3>{{tr('代理心跳与容量','Heartbeat and capacity')}}</h3>
@@ -141,21 +162,23 @@ function time(value:number|string){
         <section>
           <h3>{{tr('定时任务与失败','Schedules and failures')}}</h3>
           <p v-if="!facts.schedules">{{unavailable('schedules')}}</p>
-          <p v-else-if="!facts.schedules.rows.length">{{tr('本页没有任务','No schedules on this page')}}</p>
-          <article v-for="row in facts.schedules?.rows" :key="row.id">
+          <p v-else-if="!schedules?.length">{{tr('无匹配计划','No matching schedules')}}</p>
+          <p v-if="facts.schedules">{{tr('匹配计划','Matching schedules')}} {{schedules?.length}} · {{tr('历史读取不全','History incomplete')}} {{facts.schedules.missing}}</p>
+          <article v-for="row in schedules" :key="row.id">
             <strong>{{row.name}} · #{{row.id}} · {{tr('责任人','Owner')}} #{{row.owner}}</strong>
             <p>{{tr('代理','Agent')}} #{{row.agent}} · {{row.enabled?tr('已启用','Enabled'):tr('已停用','Disabled')}}</p>
             <p v-if="row.paused||row.history?.paused||row.history?.status==='paused'">{{tr('已暂停','Paused')}} · {{scheduleReason(row.paused||row.history?.paused)}}</p>
             <p v-if="!row.history">{{tr('无法读取运行历史','Unable to read history')}}</p>
             <template v-else>
-              <p v-if="!row.history.failures.length&&!row.history.windows.length">{{tr('本页未记录失败或错过的窗口','No recorded failures or missed windows on this page')}}</p>
-              <p v-for="item in row.history.failures" :key="item.id">
+              <p v-if="!row.history.failures.length&&!row.history.windows.length">{{tr('未记录失败或错过的窗口','No recorded failures or missed windows')}}</p>
+              <div v-for="item in row.history.failures" class="failure" :key="item.id">
                 <strong>{{occurrenceLabel(item.state,item.execution.verdict)}}</strong> · {{time(item.plannedAtUtc)}} · {{tr('当次身份','Run identity')}} #{{item.subjectUserId}}
                 <span v-if="item.jobId"> · {{tr('作业','Job')}} #{{item.jobId}}</span>
                 <span v-if="item.reasonCode"> · {{scheduleReason(item.reasonCode)}}</span>
-              </p>
+                <MemberExecutionAccess :key="item.subjectUserId" :workspace-id="workspaceId" :project-id="projectId" :user-id="item.subjectUserId"
+                  :projects="[{id:projectId,name:tr('当前项目','Current project')+' #'+projectId}]" :read="access" locked />
+              </div>
               <p v-for="w in row.history.windows" :key="w.id">{{tr('错过窗口','Missed window')}} · {{time(w.fromUtc)}} – {{time(w.throughUtc)}} · {{scheduleReason(w.reasonCode)}}</p>
-              <small v-if="row.history.more">{{tr('客户端中还有早期记录','Older entries are available in the client')}}</small>
             </template>
           </article>
           <p>{{tr('请责任人在客户端的定时任务中按名称和编号定位计划，核对失败记录、身份、执行快照和代理，修复后按原权限重新授权或启用。先确认是否已执行，避免重复请求。','In the desktop client, locate the schedule by name and ID. Have the owner review history, identity, snapshot and agent, then reauthorize or enable as permitted. Check for prior execution to avoid duplicate requests.')}}</p>
@@ -166,10 +189,16 @@ function time(value:number|string){
           <p v-if="!facts.synchronization">{{unavailable('synchronization')}}</p>
           <template v-else>
             <p v-if="facts.synchronization.missing">{{tr('无法读取的来源','Unreadable sources')}} · {{facts.synchronization.missing}}</p>
-            <p v-else-if="!facts.synchronization.rows.length">{{tr('无可见来源','No visible sources')}}</p>
-            <article v-for="row in facts.synchronization.rows" :key="row.id">
+            <p v-else-if="!sources?.length">{{tr('无匹配来源','No matching sources')}}</p>
+            <p>{{tr('匹配来源','Matching sources')}} {{sources?.length}}</p>
+            <article v-for="row in sources" :key="row.id">
               <strong>{{tr('来源','Source')}} · {{row.id}}</strong>
               <RouterLink :to="{...project('project-sync-access'),query:{sourceId:row.id}}">{{t('paths.viewSource')}}</RouterLink>
+              <p>{{tr('当前修订','Current revision')}} {{row.revision}}</p>
+              <details v-if="row.faults.length">
+                <summary>{{tr('异常记录','Failure history')}} · {{row.faults.length}}</summary>
+                <p v-for="fault in row.faults" :key="fault.id">{{time(fault.createdAtMs)}} · {{tr('修订','Revision')}} {{fault.revision}} · {{t('syncStatus.states.'+fault.state)}} · {{fault.id}}</p>
+              </details>
               <p v-if="row.current">{{tr('当前','Current')}} · {{t('syncStatus.states.'+row.current.state)}}</p>
               <p v-if="!row.attempt">{{tr('尚无检查记录','No check recorded')}}</p>
               <template v-else>
@@ -187,21 +216,24 @@ function time(value:number|string){
           <template v-else>
             <p>{{tr('已检查发布物','Publications checked')}} {{facts.external.rows.length}} · {{tr('无法读取','Unreadable')}} {{facts.external.missing}} · {{tr('外部活跃授权','Active external grants')}} {{facts.external.rows.reduce((n,r)=>n+r.grants.length,0)}}</p>
             <template v-for="pub in facts.external.rows" :key="pub.id">
-              <article v-for="grant in pub.grants" :key="grant.id">
+              <article v-for="grant in pub.grants.filter(g=>match(pub.id,g.id,g.owner))" :key="grant.id">
                 <strong>{{tr('发布物','Publication')}} #{{pub.id}} · {{tr('授权','Grant')}} #{{grant.id}}</strong>
                 <p>{{tr('责任人','Owner')}} #{{grant.owner}} · {{grant.purpose==='call'?tr('外部调用','External calls'):tr('外部查看','External views')}} · {{grant.download?tr('允许下载','Download allowed'):tr('禁止下载','Download disabled')}}</p>
                 <p>{{tr('到期','Expires')}} · {{time(grant.expiry)}}</p>
               </article>
             </template>
-            <p v-if="facts.external.more">{{tr('还有未检查的发布物或授权','More publications or grants remain unchecked')}}</p>
           </template>
           <RouterLink :to="project('project-collaboration')">{{tr('核对分享并轮换或撤销授权','Review sharing and rotate or revoke grants')}}</RouterLink>
         </section>
         <section>
           <h3>{{tr('最近授权变更','Recent access changes')}}</h3>
           <p v-if="!facts.changes">{{unavailable('changes')}}</p>
-          <p v-else-if="!facts.changes.length">{{tr('本页无匹配事件','No matching events on this page')}}</p>
-          <p v-for="row in facts.changes" :key="row.action+row.id">{{time(row.time)}} · {{changeLabel(row.action)}} · {{tr('对象','Object')}} {{row.objectId??'—'}} · {{tr('操作人','Actor')}} {{row.actorId??'—'}}</p>
+          <p v-else-if="!changes?.length">{{tr('无匹配事件','No matching events')}}</p>
+          <p v-for="row in changes?.slice(0,size*page)" :key="row.domain+row.id">{{time(row.time)}} · {{changeLabel(row.action)}} · {{tr('对象','Object')}} {{row.objectKind}} {{row.objectId??'—'}} · {{tr('操作人','Actor')}} {{row.actorId??'—'}}
+            <RouterLink :to="{...project('project-collaboration'),hash:'#audit',query:{event:row.action,object:row.objectKind&&row.objectId?row.objectKind+':'+row.objectId:undefined}}"
+              target="_blank" rel="noopener">{{tr('查看审计','View audit')}}</RouterLink>
+          </p>
+          <button v-if="changes && changes.length>page*size" type="button" @click="page++">{{tr('显示更多','Show more')}}</button>
           <RouterLink :to="project('project-collaboration')">{{tr('查看完整审计','Inspect audit details')}}</RouterLink>
         </section>
       </div>
@@ -219,5 +251,6 @@ h3{margin:0 0 8px}
 p{margin:6px 0}
 .notice{margin:0 0 14px}
 .buttons{display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap}
+.failure{border-inline-start:2px solid var(--border,#d8dee7);padding:4px 10px;margin:8px 0}
 summary{cursor:pointer}
 </style>
