@@ -9,11 +9,14 @@ import StressOverlay from "./StressOverlay.vue";
 import StressLoadEditor from "./StressLoadEditor.vue";
 import StressScenarioEditor from "./StressScenarioEditor.vue";
 import AiDraftPlans from "./ai/AiDraftPlans.vue";
+import AiModelPlan from "./ai/AiModelPlan.vue";
 import StressDataAllocation from "./StressDataAllocation.vue";
 import { stressLoadMessages } from "./stressLoadMessages.js";
 
 const props = defineProps<{
   plan: StressPlan;
+  ai?: import("../stores/ai.js").AiStore;
+  project?: import("../../../shared/locations.js").ProjectLocator | null;
   targets?: StressChoice[];
   workflows: { id: string; name: string }[];
   envs: { id: string; name: string }[];
@@ -49,6 +52,22 @@ function confirmMode(){
     applyMode(next);
   } else applyMode(modeChange(props.plan,props.targets));
 }
+const undoModel = ref<{ before: StressPlan; after: string }>();
+function adoptModel(updated: StressPlan) {
+  if (props.disabled || editingInvalid.value) return;
+  const before = copy(props.plan);
+  applyMode(updated);
+  undoModel.value = { before, after: JSON.stringify(props.plan) };
+}
+function restoreModel() {
+  if (!undoModel.value || props.disabled || editingInvalid.value || JSON.stringify(props.plan) !== undoModel.value.after) return;
+  if (undoModel.value.before.maxRps === undefined) delete props.plan.maxRps;
+  applyMode(undoModel.value.before);
+  undoModel.value = undefined;
+}
+watch(() => JSON.stringify(props.plan), current => {
+  if (undoModel.value && current !== undoModel.value.after) undoModel.value = undefined;
+});
 function applyMode(updated:StressPlan) {
   if(props.disabled || editingInvalid.value)return;
   if(!updated.scenarios)delete props.plan.scenarios;
@@ -147,6 +166,11 @@ watch(() => props.plan.load.kind, kind => { if (kind === "stages") expanded.valu
       <p v-if="plan.dataPolicy">{{local('changePolicy')}}</p>
       <template #actions><button data-testid="stress-mode-cancel" @click="switching=undefined">{{local('cancel')}}</button><button class="primary" data-testid="stress-mode-apply" :disabled="disabled" @click="confirmMode">{{local('apply')}}</button></template>
     </StressOverlay>
+    <template v-if="ai?.planContext && targets && !settings && mode !== 'phased' && !mapped && !plan.dataPolicy">
+      <AiModelPlan :ai="ai" :project="project" :plan="plan" :targets="targets" :vu-limit="vuLimit"
+        :disabled="disabled || editingInvalid || !!targetMissing || !!pendingTarget || targets.length < 2" @stress="adoptModel" />
+      <button type="button" v-if="undoModel" data-testid="ai-model-plan-undo" :disabled="disabled || editingInvalid" @click="restoreModel">{{ en ? "Undo AI changes" : "撤销 AI 编排" }}</button>
+    </template>
     <AiDraftPlans v-if="targets && !settings && mode === 'weighted' && !mapped && !plan.dataPolicy"
       :plan="plan" :targets="targets" :disabled="disabled || editingInvalid || !!targetMissing" @stress="applyMode" />
     <StressScenarioEditor v-if="targets" v-show="!settings" :plan="plan" :targets="targets" :disabled="disabled || !!pendingTarget" :locked="unfinished"

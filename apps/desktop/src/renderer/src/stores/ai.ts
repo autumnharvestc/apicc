@@ -303,6 +303,18 @@ export function createAiStore(deps: {
       },
     },
     actions: {
+      planContext(project?: import("../../../shared/locations.js").ProjectLocator | null) {
+        const current = deps.getSource?.();
+        const context = getContext();
+        if (context.readOnly || !context.root || (project && current?.kind === "online")) return;
+        const source = project ? { kind: "local" as const, project } : current?.kind === "online" ? current : null;
+        if (!source) return;
+        return { source, stamp: JSON.stringify([source, context.root, deps.getSourceVersion?.(), this.settings?.revision]) };
+      },
+      planPreview(input: AiPrepareInput) { return api.aiPrepareAssistance(input); },
+      planGenerate(input: import("../../../shared/ai/contract.js").AiStartInput) { return api.aiStart(input); },
+      planCancel(operationId: string) { return api.aiCancel({ operationId }); },
+      planError(error: unknown) { return aiErrorCode(error); },
       async reloadCatalog(): Promise<void> {
         try { this.catalog = await api.aiCatalogReload(); }
         catch (error) { this.settingsFailure(error); }

@@ -1169,7 +1169,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             :case-available="caseAvailable" :case-unavailable="caseUnavailable" :interface-loading="!!pendingApi" :external-stop="stopCase" :external-run="runCase" :external-run-issue="businessRunIssue" :stress-disabled="readOnly || adapter.editor.dirty || execution.running"
             :external-suite-status="suiteStatus" @suite-record="id => action(() => showBusinessRecord(id))"
             :external-suite-preview="suitePreview" :external-suite-run="suiteRun" :suite-environment-id="execution.environmentId" :suggest-cases="ai ? () => ai!.fetchSuggestions() : undefined" @stress="stressCase" />
-          <OnlineStressPanel ref="stressPanel" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @cases="pane='cases'" @workflow="emit('new-workflow')" @record="id => action(() => showBusinessRecord(id))" />
+          <OnlineStressPanel ref="stressPanel" :ai="ai" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @cases="pane='cases'" @workflow="emit('new-workflow')" @record="id => action(() => showBusinessRecord(id))" />
         </TestWorkbench>
         <p v-if="['wf','test'].includes(moduleView) && execution.error && !(moduleView === 'test' && testPage === 'stress' && stressPanel?.displayedError === execution.error)" class="feedback" role="alert">{{ issueText(execution.error) }}</p>
 

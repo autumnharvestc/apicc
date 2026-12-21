@@ -28,6 +28,7 @@ import type { useWfListStore } from "../stores/wfList.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
 import { apiCaseKey, apiLocatorKey, sameProjectLocator, type WfBindIndex } from "../wf/wfBindings.js";
 import AiDraftPlans from "./ai/AiDraftPlans.vue";
+import AiModelPlan from "./ai/AiModelPlan.vue";
 import { workflowChoices } from "../ai/draftPlans.js";
 import {
   applyEdgeAdd,
@@ -1035,6 +1036,8 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
         <div class="wf-actions">
           <div class="wf-group">
             <a-button size="small" data-testid="wf-add-node" :disabled="!editable" @click="openMenu($event)"><PlusOutlined /> {{ t('wf.control.addNode') }}</a-button>
+            <AiModelPlan v-if="ai?.planContext" :ai="ai" :project="externalRun ? undefined : designProjectLocator"
+              :workflow="wf" :targets="sequenceChoices" :disabled="!editable || sequenceChoices.length < 2" @workflow="flow => editable && design.update(flow)" />
             <AiDraftPlans :workflow="wf" :targets="sequenceChoices" :disabled="!editable" @workflow="flow => editable && design.update(flow)" />
             <a-button type="text" size="small" data-testid="wf-undo" :aria-label="t('wf.canvas.undo')" :title="t('wf.canvas.undo')+' (Ctrl+Z)'" :disabled="!editable || !design.past.length" @click="travel()"><UndoOutlined /></a-button>
             <a-button type="text" size="small" data-testid="wf-redo" :aria-label="t('wf.canvas.redo')" :title="t('wf.canvas.redo')+' (Ctrl+Y)'" :disabled="!editable || !design.future.length" @click="travel(true)"><RedoOutlined /></a-button>

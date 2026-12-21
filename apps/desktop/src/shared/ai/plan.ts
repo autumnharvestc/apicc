@@ -1,0 +1,59 @@
+import { z } from "zod";
+import type { AiSelection, AiSourceRef } from "./contract.js";
+
+// Public inputs are references only. In particular, a workflow target may carry
+// user-supplied inputs in a stress plan. Those must never enter this protocol.
+const id = z.string().min(1).max(256);
+const caseTarget = z.object({ kind: z.literal("case"), collectionId: z.string().uuid(), apiId: z.string().uuid(), caseId: id }).strict();
+const flowTarget = z.object({ kind: z.literal("workflow"), workflowId: id }).strict();
+const integer = z.number().int().positive();
+export const PlanLimitsSchema = z.object({
+  maxRps: z.number().positive().max(100000), maxVus: integer.max(1000),
+  seconds: integer.max(604800), iterations: integer.max(100000000),
+}).strict();
+export const PlanningSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("workflow"), targets: z.array(caseTarget).min(2).max(16) }).strict(),
+  z.object({ kind: z.literal("stress"), targets: z.array(z.discriminatedUnion("kind", [caseTarget, flowTarget])).min(2).max(16), limits: PlanLimitsSchema }).strict(),
+]);
+
+// Only positional references and a small declarative vocabulary cross the model
+// boundary. No target IDs, URLs, credentials, scripts, approval or run options.
+const ref = z.string().regex(/^T([1-9]|1[0-6])$/);
+const field = z.string().max(128);
+const certainty = z.enum(["supported", "uncertain"]);
+export const WorkflowDraftSchema = z.object({
+  steps: z.array(z.object({
+    target: ref, source: field, output: field, input: field, when: z.enum(["always", "exists", "equals"]),
+    equals: field, cleanup: z.boolean(), certainty, reason: z.string().min(1).max(300),
+  }).strict()).min(2).max(16),
+}).strict();
+export const StressDraftSchema = z.object({
+  mode: z.enum(["weighted", "independent"]), maxRps: z.number().positive(), certainty,
+  assumption: z.string().min(1).max(500),
+  targets: z.array(z.object({ target: ref, weight: integer.max(100) }).strict()).min(2).max(16),
+  schedules: z.array(z.object({
+    startRate: z.number().nonnegative(), maxVus: integer, iterations: integer, delaySeconds: z.number().int().nonnegative(),
+    stages: z.array(z.object({ seconds: integer, rate: z.number().nonnegative() }).strict()).min(1).max(8),
+  }).strict()).min(1).max(16),
+}).strict();
+
+export type Planning = z.infer<typeof PlanningSchema>;
+export type PlanLimits = z.infer<typeof PlanLimitsSchema>;
+export type WorkflowDraft = z.infer<typeof WorkflowDraftSchema>;
+export type StressDraft = z.infer<typeof StressDraftSchema>;
+export interface PlanFact {
+  ref: string; name: string; method: string; inputs: string[]; outputs: { name: string; required: boolean }[];
+  /** Undefined for a workflow or an external dataset with unresolved cardinality. */
+  calls?: number;
+}
+export type AiPlanResult = { facts: PlanFact[]; draft: WorkflowDraft | StressDraft };
+
+export function planSelection(source: AiSourceRef, planning: Planning): AiSelection {
+  // Existing purpose bindings are per project. For workflow-only traffic use
+  // the project sentinel in the legacy locator, never as an authority or API.
+  const picked = planning.targets.find(item => item.kind === "case");
+  const first = picked?.kind === "case" ? picked : undefined;
+  const project = "00000000-0000-0000-0000-000000000000";
+  return { source, editGeneration: 0, business: { purpose: "case-suggestion",
+    target: { apiId: first?.apiId ?? project, collectionId: first?.collectionId ?? project, folderIds: [] } } };
+}

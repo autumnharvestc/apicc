@@ -11,10 +11,12 @@ import { createAiInvocationHost, resolveAiInvocation, prepareAiContext, inspectA
 import { AiApplicationProtectionSchema } from "@apicc/core/schema";
 import { AiConfigurationError } from "@apicc/core/ai/config";
 import type { CapturedAiSource } from "./sources.js";
+import { preparePlan, runPlan } from "./plan.js";
+import type { AiPlanResult } from "../../shared/ai/plan.js";
 
 type PersonalSettings = { revision: number; generation: number; connection: AiResolvedInvocation["connection"] };
 import { prepareGeneration, runGeneration } from "./generation.js";
-type PreviewRecord = { generation?: ReturnType<typeof prepareGeneration>["info"]; id: string; selection: AiPrepareInput["selection"]; context: CapturedAiSource; preview: AiContextPreview; resolved: AiResolvedInvocation; settings: PersonalSettings; policy?: AiPolicyPlan };
+type PreviewRecord = { planning?: boolean; generation?: ReturnType<typeof prepareGeneration>["info"]; id: string; selection: AiPrepareInput["selection"]; context: CapturedAiSource; preview: AiContextPreview; resolved: AiResolvedInvocation; settings: PersonalSettings; policy?: AiPolicyPlan };
 type ChoicesRecord = { id: string; input: AiPrepareInput; context: CapturedAiSource; resolved: AiResolvedInvocation; settings: PersonalSettings; metadata: AiContextChoices; totals: { evidence: number; bodies: number }; cursors: Partial<Record<'evidence' | 'bodies', { token: string; offset: number; limit: number }>> };
 type OwnerState = { closed: boolean; preparing?: AbortController; preview?: PreviewRecord; choices?: ChoicesRecord; operations: Map<string, AbortController> };
 type Credentials = { value: AiResolvedCredentials; settings: PersonalSettings; record?: PreviewRecord; invalidated?: boolean };
@@ -38,9 +40,9 @@ function publicPreview(record: PreviewRecord): AiContextPreviewDto {
     destination: { baseUrl: r.connection.baseUrl, modelProfileId: r.model.id, modelId: r.model.modelId, protocol: r.model.protocol },
     budgets: r.budgets, budgetSources: r.sources, capabilityStatus: r.capabilityStatus, warnings: r.warnings });
 }
-function publicResult(result: AiBusinessResult): AiBusinessResultDto {
+function publicResult(result: AiBusinessResult & { plan?: AiPlanResult }): AiBusinessResultDto {
   const common = { bindingId: result.source.bindingId, purpose: result.purpose, source: result.source, model: result.model, generatedAt: result.generatedAt, timeZone: result.timeZone, label: result.label, ...(result.usage ? { usage: result.usage } : {}) };
-  if (result.purpose === "case-suggestion") return { ...common, purpose: result.purpose, cases: result.cases, explanations: result.explanations };
+  if (result.purpose === "case-suggestion") return { ...common, purpose: result.purpose, cases: result.cases, explanations: result.explanations, ...(result.plan ? { plan: result.plan } : {}) };
   if (result.purpose === "assertion-suggestion") return { ...common, purpose: result.purpose, assertions: result.assertions, evidence: result.evidence };
   return { ...common, purpose: result.purpose, analysis: result.analysis, evidence: result.evidence, evidenceSelection: result.evidenceSelection };
 }
@@ -175,6 +177,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         return publicChoices(changed);
       }
       const input = AiPrepareSchema.parse({ ...raw.input, bodySelection: [] }), state = stateFor(owner);
+      if (input.planning && input.generation) throw new Error("ai-generation-purpose");
       state.preparing?.abort(); state.preview = undefined; state.choices = undefined;
       const abort = new AbortController(); state.preparing = abort;
       try {
@@ -240,6 +243,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
     },
     async prepare(raw: AiPrepareInput, owner: object): Promise<{ previewId: string; preview: AiContextPreviewDto }> {
       const input = AiPrepareSchema.parse(raw), state = stateFor(owner);
+      if (input.planning && input.generation) throw new Error("ai-generation-purpose");
       state.preparing?.abort(); state.preview = undefined;
       const abort = new AbortController(); state.preparing = abort;
       try {
@@ -255,7 +259,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         const { document } = await options.personal.host.snapshot();
         const resolved = choice?.resolved ?? resolveAiInvocation({ document, purpose: input.selection.business.purpose, projectKey: context.projectKey, modelProfileId: input.modelProfileId });
         const settings = choice?.settings ?? captureSettings(document.revision, resolved.connection);
-        const base = prepareAiContext({ ...context.business, snapshot: context.snapshot, context: context.snapshot.context, source: context.source,
+        const base = input.planning ? preparePlan(context, input, resolved) : prepareAiContext({ ...context.business, snapshot: context.snapshot, context: context.snapshot.context, source: context.source,
           // Coverage is derived from the complete contract and existing requests.
           // Drop it on any partial projection, even if the choices were captured earlier.
           ...(input.contractReview && !input.excludeFields?.length && context.business.purpose === "case-suggestion" && !input.currentDraft
@@ -275,7 +279,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         abort.signal.throwIfAborted();
         if (state.closed || state.preparing!==abort || (choice && state.choices!==choice)) throw new Error("ai-preview-replaced");
         const record: PreviewRecord = { id: randomUUID(), selection: structuredClone(input.selection), context, preview,
-          resolved:policy?.resolved??resolved, policy, settings, generation:generated?.info };
+          resolved:policy?.resolved??resolved, policy, settings, generation:generated?.info, planning: !!input.planning };
         state.preview = record;
         return { previewId: record.id, preview: publicPreview(record) };
       } finally { if (state.preparing === abort) state.preparing = undefined; }
@@ -299,7 +303,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         markers = Object.values(value.headers).flatMap(v => /^Bearer /i.test(v) ? [v, v.slice(7)] : [v]);
         abort.signal.throwIfAborted();
         scope = { value, record, settings:record.settings };
-        const invoke=record.generation ? runGeneration.bind(null,record.generation) : runAiAssistance;
+        const invoke=record.planning ? runPlan : record.generation ? runGeneration.bind(null,record.generation) : runAiAssistance;
         const result = await credentials.run(scope, () => invoke(record.preview, record.resolved, host, { signal: abort.signal,
           onProgress: event => { if (!state.closed && !abort.signal.aborted) options.onProgress?.({ operationId: input.operationId, phase: event.phase, attempt: event.attempt, ...(event.receivedBytes !== undefined ? { receivedBytes: event.receivedBytes } : {}) }, owner); },
         }));

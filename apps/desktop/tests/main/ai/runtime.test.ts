@@ -14,6 +14,7 @@ import { aiReportDigest } from "../../../src/shared/ai/reportDigest.js";
 import type { AiPrepareInput } from "../../../src/shared/ai/contract.js";
 import type { RunResult } from "@apicc/core";
 import { createProjectSnapshot } from "@apicc/core";
+import { planSelection } from "../../../src/shared/ai/plan.js";
 
 import { createOnlineSession } from "../../../src/main/online/session.js";
 import { createOnlineClient } from "../../../src/main/online/client.js";
@@ -42,6 +43,29 @@ export async function setup(transport?: typeof fetch, onProgress?: (event: impor
   const runtime = createDesktopAiRuntime({ personal, sources, onProgress, fetch: transport ?? (async (url, init = {}) => { calls.push({ url: String(url), init }); return response(); }) });
   return { runtime, sources, personal, session, root, privateRoot, calls };
 }
+it("PLAN-1 binds the exact authorized cases to a single reviewed model request", async () => {
+  const model = { steps: ["T1", "T2"].map(target => ({ target, source: "", output: "", input: "", when: "always",
+    equals: "", cleanup: false, certainty: "supported", reason: "requested sequence" })) };
+  const transport = vi.fn(async () => response(JSON.stringify(model)));
+  const {runtime} = await setup(transport), owner = {};
+  const targets = [IDS.deepApi, IDS.secondApi].map((apiId,index) => ({ kind: "case" as const,
+    collectionId: index === 0 ? IDS.collectionOne : IDS.secondCollection, apiId, caseId: IDS.sharedCase }));
+  const planning = { kind: "workflow" as const, targets };
+  const request = { selection: planSelection(selection.source, planning), bodySelection: [], planning, instruction: "顺序检查" };
+  const prepared = await runtime.prepare(request, owner);
+  const payload = prepared.preview.outbound!.content;
+  expect(JSON.parse(payload).purpose).toBe("case-suggestion");
+  expect(payload).toContain("deep API");
+  expect(payload).toContain("second API");
+  for (const secret of [IDS.deepApi, IDS.secondApi, "shared-secret-ref", "shared API", "token header"]) expect(payload).not.toContain(secret);
+  expect(transport).not.toHaveBeenCalled();
+  const start = { operationId: randomUUID(), selection: request.selection, previewId: prepared.previewId };
+  const result = await runtime.start(start, owner);
+  expect(result.plan?.draft).toEqual(model);
+  await expect(runtime.start(start, owner)).rejects.toThrow("ai-preview-unavailable");
+  await expect(runtime.prepare({ ...request, planning: { ...planning, targets: [targets[0]!, { ...targets[1]!, caseId: "missing" }] } }, owner)).rejects.toThrow();
+  expect(transport).toHaveBeenCalledTimes(1);
+});
 it.each(["policy","personal","gateway"] as const)('A07/A10 checks each online preview again during dispatch and result delivery (%s)',async scenario=>{
   const f=await setup(),owner={};
   const project=makeWorkspace().groups[0]!.projects[0]!;

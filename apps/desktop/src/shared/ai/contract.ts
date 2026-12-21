@@ -22,6 +22,7 @@ export interface AiTestConfigInput { baseUrl: string; model: string }
 export interface AiTestConfigResult { ok: true }
 
 import { z } from "zod";
+import { PlanningSchema, type AiPlanResult } from "./plan.js";
 import { AiConnectionSchema, AiConfigDocumentSchema, ApiContractSchema, DebugHistoryOwnerIdentitySchema } from "@apicc/core/schema";
 import type { AiBusinessResult, AiContextPreview, AiResolvedInvocation, AiProgress } from "@apicc/core";
 import { ProjectLocatorSchema } from "../locations.js";
@@ -104,6 +105,7 @@ import { GenerationTaskSchema, type GenerationResult } from "./generation.js";
 export const AiPrepareSchema = z.object({ selection: AiSelectionSchema, bodySelection: z.array(identifier).max(200), instruction: z.string().max(65536).optional(), limit: z.number().int().min(1).max(50).optional(),
   generation: GenerationTaskSchema.optional(),
   contractReview: z.string().min(1).max(4096).optional(),
+  planning: PlanningSchema.optional(),
   choicesId: z.string().uuid().optional(),
   excludeFields: z.array(z.string().min(1).max(32)).max(8).optional(),
   evidenceSelection: z.array(identifier).max(200).optional(), modelProfileId: identifier.optional(),
@@ -112,7 +114,7 @@ export const AiPrepareSchema = z.object({ selection: AiSelectionSchema, bodySele
 export type AiPrepareInput = z.infer<typeof AiPrepareSchema>;
 // B interface/load calibration only: declarations do not implement inspection.
 export const AiChoicesInputSchema = z.discriminatedUnion('operation', [
-  z.object({ operation: z.literal('capture'), input: AiPrepareSchema.omit({ bodySelection: true, evidenceSelection: true, choicesId: true }) }).strict(),
+  z.object({ operation: z.literal('capture'), input: AiPrepareSchema.omit({ bodySelection: true, evidenceSelection: true, choicesId: true, planning: true }) }).strict(),
   z.object({ operation: z.literal('bodies'), choicesId: z.string().uuid(), bodySelection: z.array(identifier).max(200) }).strict(),
 ]);
 export type AiChoicesInput = z.infer<typeof AiChoicesInputSchema>;
@@ -145,5 +147,5 @@ export interface AiContextPreviewDto {
   budgets: AiResolvedInvocation["budgets"]; budgetSources: AiResolvedInvocation["sources"];
   capabilityStatus: AiResolvedInvocation["capabilityStatus"]; warnings: string[];
 }
-export type AiBusinessResultDto = AiBusinessResult & { bindingId: string; generation?: GenerationResult };
+export type AiBusinessResultDto = AiBusinessResult & { bindingId: string; generation?: GenerationResult; plan?: AiPlanResult };
 export interface AiDiscoverResultDto { status: "available" | "unsupported"; models: { id: string }[]; reason?: string }

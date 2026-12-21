@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { readScopedRun, readScopedStressRun } from "../runs.js";
 import { aiReportDigest } from "../../shared/ai/reportDigest.js";
 import type { AiPrepareInput, AiReportRef, AiSourceRef } from "../../shared/ai/contract.js";
+import { planSelection } from "../../shared/ai/plan.js";
 import type { ProjectLocator } from "../../shared/locations.js";
 import type { createSession, DraftWriteContext } from "../session.js";
 import type { OnlineSession } from "../online/session.js";
@@ -150,7 +151,14 @@ export function createDesktopAiSources(options: DesktopAiSourceOptions) {
       business = { purpose: "assertion-suggestion", target: selectedBusiness.target, basis: { kind: "observation", reportId: report.reportId, report: report.report, caseIndex: selectedBusiness.basis.caseIndex }, instruction: input.instruction, limit: input.limit };
     } else business = selectedBusiness.purpose === "case-suggestion" ? { ...selectedBusiness, instruction: input.instruction, limit: input.limit } : { purpose: selectedBusiness.purpose, target: selectedBusiness.target, basis: { kind: "contract" }, instruction: input.instruction, limit: input.limit };
     let currentDraft: CapturedAiSource["currentDraft"];
-    if (business.purpose !== "report-analysis") {
+    if (input.planning && input.generation) throw new Error("ai-generation-purpose");
+    if (input.planning) {
+      // preparePlan resolves every reference against this captured snapshot.
+      // No path via draft overlays, body choices or a different AI purpose.
+      if (!isDeepStrictEqual(selection, planSelection(sourceRef, input.planning)) || input.currentDraft || input.contractReview ||
+          input.choicesId || input.excludeFields || input.bodySelection.length || input.evidenceSelection || input.limit)
+        throw new Error("ai-plan-invalid-selection");
+    } else if (business.purpose !== "report-analysis") {
       const selected = findProjectApi(snapshot.project, business.target.apiId);
       if (!selected || selected.collection.id !== business.target.collectionId || !isDeepStrictEqual(selected.folders.map(f => f.id), business.target.folderIds)) throw new Error("ai-target-unavailable");
       if (input.currentDraft) {

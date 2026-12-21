@@ -352,7 +352,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
             <p v-if="stress.planConflict" role="alert" class="error">{{ t('stressTrust.changed') }}
               <button v-if="!readOnly" :disabled="stress.planDrafts[stress.planDraftKey]?.incomplete" @click="stress.copyConflict()">{{ t('stressTrust.copy') }}</button>
             </p>
-            <StressPlanConfig :pane="pane" @create="$event==='case'?emit('cases'):emit('workflow')" :key="stress.planDraftKey" :plan="stress.plan" :new-plan="!stress.savedPlanId"
+            <StressPlanConfig :pane="pane" :ai="ai" :project="projectLocator" @create="$event==='case'?emit('cases'):emit('workflow')" :key="stress.planDraftKey" :plan="stress.plan" :new-plan="!stress.savedPlanId"
               @editing-invalid="stress.markPlanIncomplete($event)" :targets="activeTargets" :environment-id="projectEnvironmentId"
               :disabled="!!readOnly || stress.running || stress.planDeleting" :workflows="workflows ?? []" :envs="envs"
               @target="editTarget" @environment="editEnvironment" @valid="valid = $event" />

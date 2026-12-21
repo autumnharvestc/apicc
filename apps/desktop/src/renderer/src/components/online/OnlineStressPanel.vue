@@ -21,7 +21,7 @@ import { suiteCaseChoices, testingEnvironments } from '../../../../shared/testin
 import OnlineStressPreview from './OnlineStressPreview.vue';
 import { onlineStressMessages } from './onlineStressMessages.js';
 import { onlineSessionErrorKey } from '../../i18n/index.js';
-const props = defineProps<{ execution: OnlineExecutionStore; readOnly?: boolean; shortcut?: StressTarget }>();
+const props = defineProps<{ ai?: import("../../stores/ai.js").AiStore; execution: OnlineExecutionStore; readOnly?: boolean; shortcut?: StressTarget }>();
 const emit = defineEmits<{ record: [id: string]; cases: []; workflow:[] }>();
 const search = ref("");
 const linkedRecord = ref("");
@@ -356,7 +356,7 @@ async function run() {
           <button data-testid="online-stress-save-as" class="btn-primary" :disabled="!saveReady" @click="action(() => save('copy'))">{{ local("saveAs") }}</button>
         </div>
         <p v-if="writeIssue" role="alert" class="field-error">{{ writeIssue }}</p>
-        <StressPlanConfig :key="selected" online v-show="pane!=='report'" :pane="pane" @create="$event==='case'?emit('cases'):emit('workflow')" :plan="plan" :targets="targets" :disabled="!!readOnly || execution.running" :new-plan="!saved && !baseline && !copy" :vu-limit="vuLimit"
+        <StressPlanConfig :ai="ai" :key="selected" online v-show="pane!=='report'" :pane="pane" @create="$event==='case'?emit('cases'):emit('workflow')" :plan="plan" :targets="targets" :disabled="!!readOnly || execution.running" :new-plan="!saved && !baseline && !copy" :vu-limit="vuLimit"
           :environment-id="execution.environmentId" :workflows="project?.workflows ?? []" :envs="project?.environments ?? []"
           @target="target" @environment="environment" @valid="valid = $event" @editing-invalid="editingInvalid = $event" />
         <template v-if="pane==='report'">
