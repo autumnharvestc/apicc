@@ -59,6 +59,9 @@ public class AgentService {
         requirePlatform(caller);long agent=id(agentId);if(repo.require(agent,true).revoked())throw error(HttpStatus.CONFLICT,"agent_revoked","已撤销身份不能重新登记");
         long ttl=properties.getDeployment().getEnrollmentTtlMs();if(ttl<=0||ttl>9007199254740991L)throw error(HttpStatus.BAD_REQUEST,"validation_failed","登记有效期必须为正安全整数毫秒");
         String plain="enroll_"+tokens.issue();var expires=java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).plusNanos((ttl%1000)*1000000).plusSeconds(ttl/1000);
+        // The agent lock serializes issue and exchange. Only the latest outstanding
+        // enrollment can rotate this identity. Do not invalidate the live identity on issue.
+        jdbc.update("DELETE FROM execution_agent_enrollments WHERE agent_id=? AND used_at IS NULL",agent);
         jdbc.update("INSERT INTO execution_agent_enrollments(token_hash,agent_id,created_by,expires_at) VALUES (?,?,?,?)",tokens.sha256Hex(plain),agent,caller.id(),expires);
         repo.audit(caller.id(),"agent.enrollment-issue","agent",agent,null);return Map.of("agentId",agentId,"enrollmentToken",plain,"expiresAt",expires.toInstant().toString());
     }
