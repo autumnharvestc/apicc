@@ -16,7 +16,26 @@ import { withoutAuthentication } from "../ai/contractDifferences.js";
 type Editor = ReturnType<typeof useEditorStore>;
 type ContractReview = { savedContractRows: ContractRow[]; review?: string; labels?: string[]; validate?: () => Promise<boolean> };
 type RuleSelection = { index: number; keepAssertions: boolean; disableAuth?: boolean };
+import {applyGeneration, previousGenerationValue, materialize, type GenerationRow, type GenerationTask} from "../../../shared/ai/generation.js";
+import type { DatasetAsset } from "@apicc/core";
+type GenerationEntry={task:GenerationTask;identity:{caseId:string;scope:string};getDataset:()=>DatasetAsset|undefined};
 export interface AiDisplayConnection { id: string; name: string; revision: number; providerId?: string }
+// Keep an explicit selection untouched. Only narrow a successfully inspected report.
+function initialReportSelection(preview: AiContextPreviewDto): string[] | undefined {
+  const max = Math.min(preview.budgets?.evidenceCount ?? 200, 200);
+  if (!max || !preview.evidence || preview.evidence.length <= max) return;
+  const summary = new Set(['logical-summary', 'request-summary', 'workflow-units', 'comparison', 'stress-verdict', 'stress-completeness']);
+  const priority = (item: AiContextPreviewDto['evidence'][number]) => {
+    if (item.state !== 'collected') return 6;
+    if (summary.has(item.kind)) return 0;
+    if (item.kind === 'case-outcome' && (item.value as { passed?: boolean } | null)?.passed === false) return 1;
+    if (['workflow', 'suite', 'stress-metrics', 'trace-summary', 'debug-failure'].includes(item.kind)) return 2;
+    if (['case-outcome', 'response-status', 'debug-outcome'].includes(item.kind)) return 3;
+    return item.kind === 'trace-event' ? 5 : 4;
+  };
+  return preview.evidence.slice(0, 1000).sort((a, b) => priority(a) - priority(b)).slice(0, max).map(item => item.id);
+}
+
 function displayConnection(settings: AiSettingsView | null, preview: AiContextPreviewDto): AiDisplayConnection | null {
   const model = settings?.models.find(item => item.id === preview.destination.modelProfileId);
   const connection = settings?.connections.find(item => item.id === model?.connectionId);
@@ -123,6 +142,7 @@ export function createAiStore(deps: {
   let suggestionGeneration = 0;
   let settingsRead: Promise<void> | null = null;
   let suggestionTarget: SuggestionTarget | null = null;
+  let generationEntry:GenerationEntry|undefined;
   let checkedOnlineScripts = false;
   const assertionTarget = () => {
     const identity = suggestionTarget?.caseIdentity;
@@ -181,6 +201,7 @@ export function createAiStore(deps: {
     state.outboundPreview = null;
     state.businessResult = null;
     state.contentChoices = null; choiceInput = null;
+    generationEntry=undefined;
     suggestionTarget = null;
   };
   return defineStore("ai", {
@@ -411,7 +432,7 @@ export function createAiStore(deps: {
       },
 
       /** Prepare the current API through the trusted host; sending requires a separate confirmation. */
-      async fetchSuggestions(caseIdentity?: { caseId: string; scope: string }, basis: Extract<AiPrepareInput['selection']['business'], { purpose: 'assertion-suggestion' }>['basis'] = { kind: 'contract' }, entryIsCurrent: () => boolean = () => true, plan?: ContractReview, draft?: NonNullable<AiPrepareInput["currentDraft"]>): Promise<void> {
+      async fetchSuggestions(caseIdentity?: { caseId: string; scope: string }, basis: Extract<AiPrepareInput['selection']['business'], { purpose: 'assertion-suggestion' }>['basis'] = { kind: 'contract' }, entryIsCurrent: () => boolean = () => true, plan?: ContractReview, draft?: NonNullable<AiPrepareInput["currentDraft"]>, entry?:GenerationEntry): Promise<void> {
         validatedPlan = plan;
         ruleRows = plan ? JSON.parse(JSON.stringify(plan.savedContractRows)) : [];
         this.ruleSelections = {};
@@ -422,6 +443,7 @@ export function createAiStore(deps: {
         }
         const session = target.editor.sessions[target.activeKey]!;
         if (caseIdentity) target.caseIdentity = { ...caseIdentity };
+        if (entry) target.caseIdentity={...entry.identity};
         const { workspaceId, groupId, projectId, collectionId, folderIds, apiId } = target.locator;
         const input: AiPrepareInput = {
           selection: { source: target.source, editGeneration: target.generation,
@@ -430,6 +452,7 @@ export function createAiStore(deps: {
               : { purpose: "case-suggestion", target: { collectionId, folderIds, apiId } } },
           bodySelection: [],
           ...(plan?.review ? { contractReview: plan.review } : {}),
+          ...(entry?{generation:entry.task}:{}),
           // The contract plan uses the host's saved source even when it has zero candidates.
           // Only the separate editor actions explicitly ask to overlay current edits.
           ...(plan ? {} : { currentDraft: draft ?? { sourceApiRevision: session.sourceApiRevision,
@@ -451,6 +474,7 @@ export function createAiStore(deps: {
           if (requestGeneration !== suggestionGeneration) return;
           if (!isCurrent()) { clearSuggestions(this); return; }
           this.contentChoices = choices; this.contentEvidenceIds = null; choiceInput = input;
+          generationEntry=entry;
           input.choicesId = choices.choicesId;
           const prepared = await api.aiPrepareAssistance(input);
           if (requestGeneration !== suggestionGeneration) return;
@@ -515,7 +539,15 @@ export function createAiStore(deps: {
           if (!current()) { this.staleReport(); return; }
           this.contentChoices = choices; this.contentEvidenceIds = input.evidenceSelection ? [...input.evidenceSelection] : null; choiceInput = prepared;
           prepared.choicesId = choices.choicesId;
-          const preview = await api.aiPrepareAssistance(prepared);
+          let preview = await api.aiPrepareAssistance(prepared);
+          if (requestGeneration !== suggestionGeneration) return;
+          if (!current()) { this.staleReport(); return; }
+          const initial = input.evidenceSelection === undefined && initialReportSelection(preview.preview);
+          if (initial) {
+            this.contentEvidenceIds = initial;
+            preview = await api.aiPrepareAssistance({ ...prepared, evidenceSelection: initial });
+            prepared.evidenceSelection = initial;
+          }
           if (requestGeneration !== suggestionGeneration) return;
           if (!current()) { this.staleReport(); return; }
           this.outboundPreview = preview; preparedInput = prepared; assistanceIsCurrent = current; suggestionTarget = null; this.drawerOpen = true;
@@ -744,12 +776,34 @@ export function createAiStore(deps: {
         } finally { checkedOnlineScripts = false; this.checkingScripts = false; }
       },
 
+      priorGenerationValue(field:string) {
+        const editor=currentEditor(),item=assertionTarget();
+        if(!editor.api||!item||!assistanceIsCurrent?.())return;
+        return previousGenerationValue(editor.api.contract,item,field);
+      },
+      async adoptGeneration(rows:GenerationRow[], createDataset?:(data:ReturnType<typeof materialize>)=>Promise<boolean>):Promise<boolean> {
+        const target=suggestionTarget, info=this.businessResult?.generation, editor=currentEditor(), item=assertionTarget();
+        if(!target||!info||!generationEntry||!item||!editor.api||!assistanceIsCurrent?.()
+          ||!samePublicValue(info.task,generationEntry.task)||!targetIsCurrent(target,this.settings?.revision??null))return false;
+        if(info.task.kind==="dataset"){
+          if(!createDataset||!await createDataset(materialize(info,rows)))return false;
+        }else{
+          const draft=applyGeneration(editor.api.contract,item,info,rows,generationEntry.getDataset());
+          const saved=(JSON.parse(editor.snapshot) as {cases:ApiTestCase[]}).cases.find(c=>c.id===item.id&&c.scope===item.scope);
+          const receipt={...adoptionRow(draft,saved),beforeCase:JSON.parse(JSON.stringify(item))};
+          editor.api.cases.splice(editor.api.cases.indexOf(item),1,draft);
+          this.adoptions[target.activeKey]={key:target.activeKey,generation:target.generation,rows:[receipt]};
+        }
+        if(suggestionTarget===target)clearSuggestions(this);
+        return true;
+      },
       undoAdoption(): boolean {
         const editor = currentEditor();
         if (!this.canUndo || !editor.api || !editor.activeKey) return false;
         for (const row of this.adoption) {
           const index = editor.api.cases.findIndex(item => item.id === row.caseId && item.scope === row.scope);
-          if (row.previous) editor.api.cases[index]!.assertions = JSON.parse(JSON.stringify(row.previous));
+          if(row.beforeCase)editor.api.cases.splice(index,1,JSON.parse(JSON.stringify(row.beforeCase)));
+          else if (row.previous) editor.api.cases[index]!.assertions = JSON.parse(JSON.stringify(row.previous));
           else editor.api.cases.splice(index, 1);
         }
         delete this.adoptions[editor.activeKey];

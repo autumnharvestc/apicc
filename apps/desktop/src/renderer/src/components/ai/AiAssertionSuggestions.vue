@@ -37,7 +37,7 @@ function toggleReplacement(id: string) {
         <dt>{{ t('ai.reason') }}</dt><dd>{{ candidate.reason }}</dd>
         <dt>{{ t('ai.evidence') }}</dt><dd><ul class="ai-chip-list"><li v-for="id in candidate.evidenceIds" :key="id"><span class="ai-chip">{{ id }}</span></li></ul></dd>
       </dl>
-      <p v-if="candidate.requiresUserJudgment" role="note" class="ai-note is-warn"><WarningOutlined />{{ t('ai.judgmentRequired') }}</p>
+      <p v-if="candidate.requiresUserJudgment" role="note" class="ai-note is-warn"><WarningOutlined />{{ t(candidate.basis === 'observation' ? 'ai.judgmentRequired' : 'ai.contractJudgment') }}</p>
     </article>
   </section>
 </template>

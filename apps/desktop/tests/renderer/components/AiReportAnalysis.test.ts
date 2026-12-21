@@ -521,6 +521,27 @@ it.each(['stress', 'workflow', 'suite', 'online', 'debug'] as const)('T11 expose
   await flushPromises(); expect(kind === 'debug' ? document.body.textContent : panel.text()).toContain('AI 分析报告');
 });
 
+it('binds a selected online report row to the exact project, run and case before leaving the report',async()=>{
+  const { ai, api, editor }=await seedAiBusinessFixture();
+  const l=editor.locator!, item=editor.api!.cases[0]!;
+  const projectLocator={workspaceId:l.workspaceId,groupId:l.groupId,projectId:l.projectId};
+  const execution=createOnlineExecutionStore(api);
+  execution.activate({serverId:"https://member.example.test/api/v1",ownerId:"7",scope:{workspaceId:"11",groupId:"22",projectId:"33"}});
+  const locator={collectionId:l.collectionId,folderIds:[...l.folderIds],apiId:l.apiId,caseId:item.id,scope:item.scope};
+  const result={collectionId:l.collectionId,collectionName:"report",startedAt:"2026-10-31T01:00:00.000Z",finishedAt:"2026-10-31T01:00:00.001Z",total:1,passed:1,failed:0,
+    cases:[{apiId:l.apiId,apiName:"API",caseId:item.id,caseName:item.name,locator,passed:true,durationMs:1,assertions:[],evidence:{state:"collected",response:{status:200}}}]};
+  execution.localResult={location:{kind:"local"},runId:"owned-online-run",snapshotId:"snap",manifestHash:"a".repeat(64),runtimeCompatibilityId:"runtime",scriptTimeoutMs:3000,output:{kind:"suite",result}} as never;
+  execution.resultSelection={kind:"local",runId:"owned-online-run"};
+  const panel=mount(OnlineExecutionPanel,{props:{execution,ai,projectLocator} as never,global:{plugins:[createI18nInstance().i18n],stubs:{CaseEvidencePanel:true}}});
+  await flushPromises();
+  await panel.get('[data-testid="ai-select-observation"]').trigger('click');
+  expect(ai.assertionObservation?.target).toMatchObject({...projectLocator,...locator});
+  expect(ai.assertionObservation?.basis).toMatchObject({report:{kind:"online",runId:"owned-online-run"},caseIndex:0});
+  expect(ai.assertionObservation?.isCurrent()).toBe(true);
+  execution.activate(null);
+  expect(ai.assertionObservation?.isCurrent()).toBe(false);
+});
+
 // Catches host ownership/staleness failures becoming invisible or retrying real requests to repair proof.
 it.each(['ai-current-report-changed', 'ai-report-unattributable'] as const)('T11 shows a readable %s report refusal without automatic rerun', async code => {
   const { ai, api, editor } = await seedAiBusinessFixture(); const locator = editor.locator!; let starts = 0, runs = 0;
@@ -538,4 +559,24 @@ it('T11 keeps an explicit report evidence selection in the trusted prepare reque
   await (ai.prepareReportAnalysis as (input: unknown) => Promise<void>)({ source: { kind: 'local', project: { workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId } },
     report: { kind: 'current', expectedReportDigest: 'a'.repeat(64) }, displayed: { verdict: 'failed' }, evidenceSelection: ['logic:e1'] });
   expect(prepared[0]?.evidenceSelection).toEqual(['logic:e1']);
+});
+
+it('prioritizes failed cases in a bounded first preview and leaves explicit choices intact', async () => {
+  const { ai, api, editor, prepared } = await seedAiBusinessFixture();
+  const locator = editor.locator!, prepare = api.aiPrepareAssistance;
+  api.aiPrepareAssistance = async input => {
+    const response = await prepare(input);
+    const evidence = ['passed', 'logical-summary', 'failed'].map(id => ({
+      id, kind:id === 'logical-summary' ? id : 'case-outcome', location:id, state:'collected' as const,
+      purpose:'report-analysis' as const, value:{ passed:id !== 'failed' }
+    })).filter(e=>!input.evidenceSelection||input.evidenceSelection.includes(e.id));
+    return {...response, preview:{...response.preview, budgets:{...response.preview.budgets,evidenceCount:2}, evidence}};
+  };
+  const input = { source: { kind: 'local' as const, project: { workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId } },
+    report: { kind: 'current' as const, expectedReportDigest: 'a'.repeat(64) } };
+  await ai.prepareReportAnalysis(input);
+  expect(prepared.at(-1)?.evidenceSelection).toEqual(['logical-summary','failed']);
+  expect(ai.contentEvidenceIds).toEqual(['logical-summary','failed']);
+  await ai.prepareReportAnalysis({...input,evidenceSelection:['passed']});
+  expect(prepared.at(-1)?.evidenceSelection).toEqual(['passed']);
 });

@@ -13,7 +13,8 @@ import { AiConfigurationError } from "@apicc/core/ai/config";
 import type { CapturedAiSource } from "./sources.js";
 
 type PersonalSettings = { revision: number; generation: number; connection: AiResolvedInvocation["connection"] };
-type PreviewRecord = { id: string; selection: AiPrepareInput["selection"]; context: CapturedAiSource; preview: AiContextPreview; resolved: AiResolvedInvocation; settings: PersonalSettings; policy?: AiPolicyPlan };
+import { prepareGeneration, runGeneration } from "./generation.js";
+type PreviewRecord = { generation?: ReturnType<typeof prepareGeneration>["info"]; id: string; selection: AiPrepareInput["selection"]; context: CapturedAiSource; preview: AiContextPreview; resolved: AiResolvedInvocation; settings: PersonalSettings; policy?: AiPolicyPlan };
 type ChoicesRecord = { id: string; input: AiPrepareInput; context: CapturedAiSource; resolved: AiResolvedInvocation; settings: PersonalSettings; metadata: AiContextChoices; totals: { evidence: number; bodies: number }; cursors: Partial<Record<'evidence' | 'bodies', { token: string; offset: number; limit: number }>> };
 type OwnerState = { closed: boolean; preparing?: AbortController; preview?: PreviewRecord; choices?: ChoicesRecord; operations: Map<string, AbortController> };
 type Credentials = { value: AiResolvedCredentials; settings: PersonalSettings; record?: PreviewRecord; invalidated?: boolean };
@@ -29,7 +30,7 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 type AuxiliaryDeadline = "connectionTestTimeoutMs" | "modelDiscoveryTimeoutMs";
 function publicPreview(record: PreviewRecord): AiContextPreviewDto {
   const p = record.preview, r = record.resolved;
-  return structuredClone({ purpose: p.purpose, bytes: p.bytes, source: p.source, evidence: p.evidence, included: p.included, omitted: p.omitted, redaction: p.redaction,
+  return structuredClone({ ...(record.generation?{generation:record.generation}:{}), purpose: p.purpose, bytes: p.bytes, source: p.source, evidence: p.evidence, included: p.included, omitted: p.omitted, redaction: p.redaction,
     outbound: { resource: p.resource, excludeFields: p.excludeFields ?? [], content: p.messages.find(m=>m.role==="user")!.content,
       mode: record.policy?.mode ?? "personal", target: record.policy?.target,
       bodies: p.included.filter(item=>item==="contract:request-body" || p.evidence.some(e=>e.kind==="body"&&e.location===item)) },
@@ -254,7 +255,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         const { document } = await options.personal.host.snapshot();
         const resolved = choice?.resolved ?? resolveAiInvocation({ document, purpose: input.selection.business.purpose, projectKey: context.projectKey, modelProfileId: input.modelProfileId });
         const settings = choice?.settings ?? captureSettings(document.revision, resolved.connection);
-        const preview = prepareAiContext({ ...context.business, snapshot: context.snapshot, context: context.snapshot.context, source: context.source,
+        const base = prepareAiContext({ ...context.business, snapshot: context.snapshot, context: context.snapshot.context, source: context.source,
           // Coverage is derived from the complete contract and existing requests.
           // Drop it on any partial projection, even if the choices were captured earlier.
           ...(input.contractReview && !input.excludeFields?.length && context.business.purpose === "case-suggestion" && !input.currentDraft
@@ -267,12 +268,14 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         if (choice) await assertChoicesCurrent(choice, abort.signal);
         if (choice && state.choices !== choice) throw new Error("ai-preview-replaced");
         if (context.source.kind==="online" && !context.policy) throw new Error("ai-policy-unavailable");
+        const generated=input.generation?prepareGeneration(context,input.generation,base,resolved):undefined;
+        const preview=generated?.preview??base;
         const policy=await context.policy?.(preview,resolved,abort.signal);
         await assertSettingsCurrent(settings, abort.signal);
         abort.signal.throwIfAborted();
         if (state.closed || state.preparing!==abort || (choice && state.choices!==choice)) throw new Error("ai-preview-replaced");
         const record: PreviewRecord = { id: randomUUID(), selection: structuredClone(input.selection), context, preview,
-          resolved:policy?.resolved??resolved, policy, settings };
+          resolved:policy?.resolved??resolved, policy, settings, generation:generated?.info };
         state.preview = record;
         return { previewId: record.id, preview: publicPreview(record) };
       } finally { if (state.preparing === abort) state.preparing = undefined; }
@@ -296,7 +299,8 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         markers = Object.values(value.headers).flatMap(v => /^Bearer /i.test(v) ? [v, v.slice(7)] : [v]);
         abort.signal.throwIfAborted();
         scope = { value, record, settings:record.settings };
-        const result = await credentials.run(scope, () => runAiAssistance(record.preview, record.resolved, host, { signal: abort.signal,
+        const invoke=record.generation ? runGeneration.bind(null,record.generation) : runAiAssistance;
+        const result = await credentials.run(scope, () => invoke(record.preview, record.resolved, host, { signal: abort.signal,
           onProgress: event => { if (!state.closed && !abort.signal.aborted) options.onProgress?.({ operationId: input.operationId, phase: event.phase, attempt: event.attempt, ...(event.receivedBytes !== undefined ? { receivedBytes: event.receivedBytes } : {}) }, owner); },
         }));
         await record.context.assertCurrent(abort.signal);
@@ -304,7 +308,9 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         await assertAuthorized(scope, abort.signal);
         abort.signal.throwIfAborted();
         if (state.closed) throw new Error("ai-owner-closed");
-        return createCredentialOutputSanitizer(markers).redactValue(publicResult(result));
+        const dto=publicResult(result);
+        if(record.generation)dto.generation=(result as Awaited<ReturnType<typeof runGeneration>>).generation;
+        return createCredentialOutputSanitizer(markers).redactValue(dto);
       } catch (error) {
         error=scope?.invalidated ? new Error("ai-configuration-changed") : record.policy?.failure()??error;
         const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : error instanceof Error ? error.message : "ai-operation-failed";

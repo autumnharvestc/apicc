@@ -360,7 +360,12 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       store.invalidatePreview();
       // A case save moves the project revision too. Rebase only if the selected asset has not changed.
       const asset=store.suite??store.dataset;
-      if(!asset||store.diskConflict||store.saveFailure)return;
+      if(store.diskConflict||store.saveFailure)return;
+      if(!asset) {
+        // The next new asset must start from the revision following the case save.
+        if(!store.dirty)store.view=updated;
+        return;
+      }
       const saved=(store.suite?updated.suites:updated.datasets).find(item=>item.id===asset.id);
       if(store.creating ? !!saved : !store.snapshot || !sameDiskValue(saved,JSON.parse(store.snapshot)))return;
       store.view=updated;

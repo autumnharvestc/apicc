@@ -25,7 +25,8 @@ import CaseEvidencePanel from "../CaseEvidencePanel.vue";
 import StressReportView from '../StressReportView.vue';
 import { caseEvidenceIdentity, debugEvidence } from "../../ai/evidenceNavigation.js";
 import { workflowCaseRows } from "@apicc/core/workflow/adapter";
-import type { AiEvidence } from "@apicc/core";
+import type { AiEvidence, CaseOutcome } from "@apicc/core";
+import { observationLocator } from "../../ai/observationLocator.js";
 import { summarizeStressExecution,compareStressExecutions } from '@apicc/execution/client/stressComparison';
 import {renderStressHtml,stressProcessObservationText} from '@apicc/core/stress/html';
 import type {StressReportV2,StressExecutionSummary} from '@apicc/core';
@@ -146,6 +147,19 @@ const analysisReason=computed(()=>{
   if(!props.execution.context)return t("ai.errors.online-ai-source-unavailable");
   return reportIdentity() ? "" : t("ai.errors.ai-report-unattributable");
 });
+function observationAvailable(row:CaseOutcome){
+  return !!props.projectLocator && !!props.execution.context && !!reportIdentity() && !!observationLocator(row)
+    && row.evidence?.state==="collected" && !!row.evidence.response;
+}
+function chooseObservation(row:CaseOutcome,index:number){
+  const context=JSON.stringify(props.execution.context),project=props.projectLocator,report=reportIdentity(),locator=observationLocator(row);
+  if(!props.ai || !project || !report || !locator || !observationAvailable(row))return;
+  const execution=props.execution;
+  props.ai.selectAssertionObservation({target:{...project,...locator,folderIds:[...locator.folderIds]},
+    basis:{kind:"observation",report,caseIndex:index},
+    isCurrent:()=>context===JSON.stringify(execution.context) && !execution.historyRestriction});
+  if(row.evidence?.identity)emit("locate",row.evidence.identity);
+}
 function analyzeReport() {
   if(analysisReason.value || props.ai?.suggestLoading)return;
   const context = props.execution.context, displayed = local.value ?? report.value, key = selectionKey.value;
@@ -412,7 +426,10 @@ const recordedEnvironment = computed(() => {
               <ul class="unit-list"><li v-for="(unit, index) in units!.invocations" :key="'invocation-' + index" class="unit-row" :data-tone="toneOf(unit.verdict)"><span :title="unit.workflowId">{{ t("reportPresentation.workflowKind") }} {{ index+1 }}</span> · {{ label(unit.verdict) }} <span v-if="unit.error" class="unit-error">{{ unit.error }}</span></li>
                 <li v-for="(entry, index) in units!.diagnostics" :key="'diagnostic-' + index" class="unit-row" :data-tone="toneOf(entry.status)"><span :title="entry.entryId">{{ t("reportPresentation.suite") }} {{ index+1 }}</span> · {{ label(entry.status) }} <span v-if="entry.error" class="unit-error">{{ entry.error }}</span></li></ul>
               <ul class="unit-list"><li v-for="(row, index) in output.result.cases" :key="index" class="unit-row" :data-tone="row.passed ? 'pass' : 'fail'">{{ row.apiName }} / {{ row.caseName }} · {{ label(row.passed ? 'passed' : 'failed') }} · <b class="num">{{ duration(row.durationMs) }} ms</b><span v-if="row.error" class="unit-error">{{ row.error }}</span><CaseEvidencePanel v-if="row.evidence" :api-name="row.apiName" :case-name="row.caseName" :evidence="row.evidence" :inspect="inspectEvidence" @locate="emit('locate',$event)" />
-                <button v-else disabled class="exec-button" :title="msg('notRecorded')">{{t('caseEvidence.locate')}} · {{msg("notRecorded")}}</button></li></ul>
+                <button v-else disabled class="exec-button" :title="msg('notRecorded')">{{t('caseEvidence.locate')}} · {{msg("notRecorded")}}</button>
+                <button type="button" v-if="ai" class="exec-button" data-testid="ai-select-observation"
+                  :disabled="!observationAvailable(row)" @click="chooseObservation(row,index)">{{t('ai.selectObservation')}}</button>
+              </li></ul>
             </template>
           </section>
           <section v-if="output.kind !== 'stress'" class="report-block">

@@ -114,6 +114,29 @@ const selected = computed(() => {
   return list.find((c) => c.id === identity?.caseId && c.scope === identity.scope) ?? list[0] ?? null;
 });
 const diskCaseBlocked = computed(() => !!selected.value && !!session.value?.diskConflicts?.[caseUnit(identityOf(selected.value))]);
+const generationDataset=ref("");
+watch(()=>[contextKey.value,props.datasets?.map(d=>d.id).join(",")],()=>{
+  generationDataset.value=props.datasets?.[0]?.id??"";
+},{immediate:true});
+function suggestFields(kind:import("../../../shared/ai/generation.js").GenerationTask["kind"]) {
+  const current=selected.value, owner=contextKey.value;
+  if(!current||!props.ai||props.readOnly||diskCaseBlocked.value||validationError.value)return;
+  const datasetId=generationDataset.value||props.datasets?.[0]?.id;
+  const getDataset=()=>props.datasets?.find(d=>d.id===datasetId);
+  const snapshot=kind==="bind"?JSON.stringify(getDataset()):undefined;
+  const valid=()=>selected.value===current && owner===contextKey.value&&!props.readOnly&&!savingCurrent.value&&!diskCaseBlocked.value
+    &&!validationError.value&&(kind!=="bind" || !!snapshot && snapshot===JSON.stringify(getDataset()));
+  if(!valid())return;
+  const original=session.value;
+  if(!original)return;
+  const contract=JSON.parse(JSON.stringify(original.api.contract));
+  if(current.requestOverride)contract.request=JSON.parse(JSON.stringify(current.requestOverride));
+  void props.ai.fetchSuggestions(undefined,undefined,valid,undefined,{
+    sourceApiRevision:original.sourceApiRevision,contract
+  },{
+    identity:identityOf(current),task:kind==="bind"?{kind,datasetId:datasetId!}:{kind},getDataset,
+  });
+}
 const selectedDatasetId = computed(() => {
   const driver = selected.value?.dataDriver;
   return driver && 'kind' in driver ? driver.datasetId : null;
@@ -616,7 +639,7 @@ function removeOp(kind: "pre" | "post", index: number) {
       <div class="case-editor">
       <section v-if="ai?.adoption?.length" class="ai-adoption" data-testid="ai-adoption">
         <div class="toolbar">
-          <strong>{{ t(ai.adoption[0]?.previous ? "aiReview.assertions" : "aiReview.cases") }}</strong>
+          <strong>{{ t(ai.adoption[0]?.beforeCase ? 'generation.model' : ai.adoption[0]?.previous ? "aiReview.assertions" : "aiReview.cases") }}</strong>
           <a-button size="small" v-if="ai.adoption.length > 1 && batchPending.length" data-testid="ai-save-adopted"
             :aria-label="t('aiReview.saveBatch', { count: batchPending.length })"
             :disabled="savingCurrent || !batchAvailable()" @click="saveAdoption">{{ t(ai.savingAdoption ? "aiReview.saving" : "case.save") }}</a-button>
@@ -702,7 +725,21 @@ function removeOp(kind: "pre" | "post", index: number) {
       </div>
       <template v-if="selected">
         <section class="case-card group-card case-data">
-        <div class="group-head"><h3 class="group-title">{{ t('testPresentation.caseSettings') }}</h3></div>
+        <div class="group-head"><h3 class="group-title">{{ t('testPresentation.caseSettings') }}</h3>
+          <details v-if="ai && !readOnly && editor.api?.contract.request.protocol==='http'" class="generation-menu" data-testid="ai-field-menu">
+            <summary><ThunderboltOutlined /> {{ t('generation.open') }}</summary>
+            <div>
+              <a-button v-for="kind in (['request','extract','dataset'] as const)" :key="kind" :data-testid="'ai-field-'+kind"
+                size="small" :disabled="ai.suggestLoading || savingCurrent || diskCaseBlocked || !!validationError" @click="suggestFields(kind)">{{ t('generation.'+kind) }}</a-button>
+              <template v-if="datasets?.length">
+                <select :aria-label="t('generation.choose')" data-testid="ai-field-source" :value="generationDataset||datasets[0]?.id" @change="generationDataset=($event.target as HTMLSelectElement).value">
+                  <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }}</option>
+                </select>
+                <a-button size="small" data-testid="ai-field-bind" :disabled="ai.suggestLoading || savingCurrent || diskCaseBlocked || !!validationError" @click="suggestFields('bind')">{{t('generation.bind')}}</a-button>
+              </template>
+            </div>
+          </details>
+        </div>
         <div class="group-body case-data-body">
         <label>{{ t(workbench ? 'testPresentation.tags' : 'testing.tags') }}<a-input :title="t('testing.tags')" :value="selected.tags?.join(', ')" :disabled="readOnly" @update:value="value => setTags(value ?? '')" /></label>
         <label>{{ t('testing.caseData') }}<select :value="!selected.dataDriver ? 'none' : selectedDatasetId ?? 'file'" :disabled="readOnly" @change="dataDriver(($event.target as HTMLSelectElement).value)"><option value="none">{{ t('testing.none') }}</option><option value="file">{{ t('testing.externalFile') }}</option><option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }}</option><option v-if="selectedDatasetId && !datasets?.some(item => item.id === selectedDatasetId)" :value="selectedDatasetId">{{ selectedDatasetId }}</option></select></label>
@@ -807,6 +844,12 @@ function removeOp(kind: "pre" | "post", index: number) {
   </section>
 </template>
 
+<style scoped>
+.generation-menu{margin-left:auto;max-width:100%}
+.generation-menu summary{cursor:pointer;color:var(--primary);text-align:right}
+.generation-menu>div{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;padding:8px 0}
+.generation-menu select{max-width:160px;height:26px}
+</style>
 <style scoped src="../styles/editor-controls.css"></style>
 <style scoped>
 .mode-switch{display:inline-flex;border:1px solid var(--border);border-radius:5px;overflow:hidden}

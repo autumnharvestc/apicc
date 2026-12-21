@@ -3393,6 +3393,15 @@ provide<import("./execution/launch.js").OpenLaunchTarget>("openLaunchTarget",asy
   } else if(kind==="workflow") await navigation.go(-1,{view:"wf",id,title:t("nav.wf")});
   else if(kind==="stress" || kind==="suite") await openUsage(kind,id,"launch");
 });
+provide("aiDatasetDraft",async(data:ReturnType<typeof import("../../shared/ai/generation.js").materialize>)=>{
+  const tests=currentTesting.value, owner=position.value;
+  if(!navContext.value||navigation.busy.value||view.value!=="test"||tests.dirty||tests.busy||tests.readOnly)return false;
+  await navigation.go(-1,{view:"test",pane:"datasets",title:t("testing.datasets")});
+  if(position.value!==owner||currentTesting.value!==tests||view.value!=="test"||tests.dirty||tests.busy||tests.readOnly)return false;
+  if(!await tests.newDataset(t("generation.newDataset"))||position.value!==owner||!tests.dataset)return false;
+  Object.assign(tests.dataset,data);
+  return true;
+});
 provide("importTestDataset",async()=>{
   if(!navContext.value || view.value!=="test" || navigation.busy.value)return;
   const owner=position.value;

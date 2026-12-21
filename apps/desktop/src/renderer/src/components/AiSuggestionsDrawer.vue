@@ -11,6 +11,7 @@ import AiCaseImpact from './ai/AiCaseImpact.vue';
 import AiContractChoices from './ai/AiContractChoices.vue';
 import { computed } from 'vue';
 import { aiFactTitle } from '../ai/presentation.js';
+import AiGenerationReview from "./ai/AiGenerationReview.vue";
 import { scriptKey } from '../ai/adoption.js';
 import '../styles/ai-presentation.css';
 
@@ -31,9 +32,11 @@ function reviewScript(event: Event, key: string) {
 }
 const errorMessage = computed(() => {
   const code = props.ai.businessError;
+  if(code==="ai-generation-no-fields")return t("generation.invalid");
   return code ? te(`ai.errors.${code}`) ? t(`ai.errors.${code}`) : te(`aiSettings.errorCodes.${code}`) ? t(`aiSettings.errorCodes.${code}`) : t('ai.operationFailed') : '';
 });
-const adoptable = computed(() => props.ai.businessPurpose !== 'report-analysis' && props.ai.businessResult?.purpose !== 'report-analysis');
+const currentTask=computed(()=>props.ai.outboundPreview?.preview.generation?.task??props.ai.businessResult?.generation?.task);
+const adoptable = computed(() => !currentTask.value && props.ai.businessPurpose !== 'report-analysis' && props.ai.businessResult?.purpose !== 'report-analysis');
 function downloadAnalysis() {
   const file = props.ai.exportAnalysis(); if (!file) return;
   const url = URL.createObjectURL(new Blob([file.content], { type: 'text/plain;charset=utf-8' }));
@@ -49,7 +52,8 @@ function downloadAnalysis() {
   <a-drawer
     :open="ai.drawerOpen"
     :z-index="1200"
-    :title="t(`ai.drawerTitles.${ai.businessPurpose}`)"
+    :root-style="{ zIndex: 1200 }"
+    :title="currentTask?t('generation.'+currentTask.kind):t(`ai.drawerTitles.${ai.businessPurpose}`)"
     width="min(680px, 100vw)"
     data-testid="ai-suggestions-drawer"
     @close="ai.dismissSuggestions()"
@@ -64,7 +68,9 @@ function downloadAnalysis() {
       <a-button data-testid="ai-open-case-settings" @click="openCaseSettings?.()"><SettingOutlined />{{ t("requestAi.openSettings") }}</a-button>
     </div>
     <div v-else-if="errorMessage" class="ai-alert is-fail"><ExclamationCircleOutlined /><p role="alert">{{ errorMessage }}</p></div>
-    <details v-if="ai.contentChoices && !ai.businessOperationId && !ai.businessResult" class="ai-choices" data-testid="ai-content-choices" :open="!ai.outboundPreview">
+    <p v-if="ai.canSelectContentEvidence && ai.contentChoices && ai.outboundPreview && ai.contentEvidenceIds !== null && !ai.businessResult"
+      class="ai-hint" data-testid="ai-preview-count">{{ t('ai.previewCount', { selected: ai.contentEvidenceIds.length, total: ai.contentChoices.evidence.total }) }}</p>
+    <details v-if="!currentTask && ai.contentChoices && !ai.businessOperationId && !ai.businessResult" class="ai-choices" data-testid="ai-content-choices" :open="!ai.outboundPreview">
       <summary>{{ t('ai.contentSelection') }}</summary>
       <p class="ai-hint">{{ t('ai.selectionNotice') }}</p>
       <button v-if="ai.canSelectContentEvidence" type="button" class="ai-btn-ghost" :disabled="ai.suggestLoading" @click="ai.clearContentEvidence()" data-testid="ai-clear-evidence">{{ t('ai.clearEvidence') }}</button>
@@ -103,6 +109,7 @@ function downloadAnalysis() {
     </section>
     <AiOutboundPreview v-else-if="ai.outboundPreview" :preview="ai.outboundPreview.preview" :connection="ai.outboundConnection"
       @exclude="ai.excludeFields($event)" @confirm="ai.confirmAssistance()" />
+    <AiGenerationReview v-else-if="ai.businessResult?.generation" :ai="ai" :info="ai.businessResult.generation" />
     <AiAssertionSuggestions v-else-if="ai.businessResult?.purpose === 'assertion-suggestion'" :ai="ai" />
     <AiReportAnalysis v-else-if="ai.businessResult?.purpose === 'report-analysis'" :result="ai.businessResult" :location="ai.reportLocation" :can-locate="ai.canLocateEvidence" @locate="(id,index)=>{emit('evidence',id);ai.locateEvidence(id,index)}" @export="downloadAnalysis" />
     <div v-else-if="!missingCaseModel && !errorMessage && (!ai.suggestions || ai.suggestions.length === 0)" class="ai-empty" data-testid="ai-suggestions-empty">

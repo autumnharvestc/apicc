@@ -749,3 +749,16 @@ it("refresh after editing a conflict target preserves suite edits and advances o
   vi.spyOn(api,"listTestingAssets").mockResolvedValueOnce(other);
   await store.refreshCases();expect(store.view!.context.revision).toBe(revision);
 });
+
+it("uses the revision after a case save when making the next dataset",async()=>{
+  const {store,api,apiLocator}=await testingCenter();
+  const before=store.view!.context.revision;
+  const detail=await api.apiGet(apiLocator);
+  detail.api.cases[0]!.tags=["selected"];
+  await api.apiSave(apiLocator,detail.api,detail.sourceApiRevision);
+  await store.refreshCases();
+  expect(store.view!.context.revision).not.toBe(before);
+  await store.newDataset("after-edit");await store.save();
+  expect(store.diskConflict).toBeFalsy();
+  expect(store.view!.datasets.some(d=>d.name==="after-edit")).toBe(true);
+});

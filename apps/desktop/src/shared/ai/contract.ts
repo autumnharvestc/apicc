@@ -100,7 +100,9 @@ export const AiSelectionSchema = z.object({
 export type AiSelection = z.infer<typeof AiSelectionSchema>;
 export type AiSourceRef = z.infer<typeof AiSourceRefSchema>;
 export type AiReportRef = z.infer<typeof AiReportRefSchema>;
+import { GenerationTaskSchema, type GenerationResult } from "./generation.js";
 export const AiPrepareSchema = z.object({ selection: AiSelectionSchema, bodySelection: z.array(identifier).max(200), instruction: z.string().max(65536).optional(), limit: z.number().int().min(1).max(50).optional(),
+  generation: GenerationTaskSchema.optional(),
   contractReview: z.string().min(1).max(4096).optional(),
   choicesId: z.string().uuid().optional(),
   excludeFields: z.array(z.string().min(1).max(32)).max(8).optional(),
@@ -133,6 +135,7 @@ export const AiCancelSchema = z.object({ operationId: z.string().uuid() }).stric
 export const AiProbeSchema = z.object({ operationId: z.string().uuid(), modelProfileId: identifier }).strict();
 export const AiDiscoverSchema = z.object({ operationId: z.string().uuid(), connectionId: identifier }).strict();
 export interface AiContextPreviewDto {
+  generation?:import("./generation.js").GenerationCatalog;
   outbound?: { resource: AiContextPreview["resource"]; content: string; excludeFields: readonly string[];
     mode: "personal" | "approved" | "gateway"; target?: string; bodies: readonly string[] };
   purpose: AiContextPreview["purpose"]; bytes: number; source: AiContextPreview["source"];
@@ -142,5 +145,5 @@ export interface AiContextPreviewDto {
   budgets: AiResolvedInvocation["budgets"]; budgetSources: AiResolvedInvocation["sources"];
   capabilityStatus: AiResolvedInvocation["capabilityStatus"]; warnings: string[];
 }
-export type AiBusinessResultDto = AiBusinessResult & { bindingId: string };
+export type AiBusinessResultDto = AiBusinessResult & { bindingId: string; generation?: GenerationResult };
 export interface AiDiscoverResultDto { status: "available" | "unsupported"; models: { id: string }[]; reason?: string }

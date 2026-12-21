@@ -37,16 +37,20 @@ const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field
         <template v-if="preview.outbound?.resource?.api"> / {{ preview.outbound.resource.api }}</template>
         · {{ t(preview.source.unsaved?'ai.unsavedDraft':'ai.savedSource') }}
       </dd>
-      <dt>{{ t('ai.purpose') }}</dt><dd><span class="ai-capsule is-accent">{{ t('ai.purposes.'+preview.purpose) }}</span></dd>
+      <dt>{{ t('ai.purpose') }}</dt><dd><span class="ai-capsule is-accent">{{ t(preview.generation?'generation.'+preview.generation.task.kind:'ai.purposes.'+preview.purpose) }}</span></dd>
       <dt>{{ t('ai.dispatch.body') }}</dt>
       <dd>{{ preview.outbound?.bodies.length?preview.outbound.bodies.map(itemLabel).join(' · '):t('ai.dispatch.noBody') }}</dd>
       <dt>{{ t('ai.estimatedBytes') }}</dt><dd class="ai-num">{{ preview.bytes }} {{ t('ai.bytes') }}</dd>
     </dl>
     <p class="ai-hint">{{ t('ai.heuristicRedaction') }}</p>
     <template v-if="preview.outbound">
-      <fieldset class="ai-exclusions">
+      <dl v-if="preview.generation" class="ai-kv">
+        <dt>{{t('generation.mapping')}}</dt><dd>{{preview.generation.fields.map(f=>f.id).join(' · ')}}</dd>
+        <template v-if="preview.generation.columns.length"><dt>{{t('generation.column')}}</dt><dd>{{preview.generation.columns.join(' · ')}}</dd></template>
+      </dl>
+      <fieldset v-if="preview.generation?.task.kind!=='extract'" class="ai-exclusions">
         <legend>{{ t('ai.dispatch.exclude') }}</legend>
-        <template v-for="field in fields" :key="field">
+        <template v-for="field in preview.generation?fields.slice(0,3):fields" :key="field">
           <label v-if="preview.purpose!=='report-analysis'||!['cases','examples','documentation'].includes(field)">
             <input type="checkbox" :data-testid="'ai-exclude-'+field" :checked="preview.outbound.excludeFields.includes(field)" @change="exclude(field)">
             {{ t('ai.dispatch.fields.'+field) }}

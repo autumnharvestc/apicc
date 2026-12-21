@@ -25,7 +25,7 @@ export async function onlineScriptAccess(api: ApiccApi, source: AiSourceRef) {
 }
 
 type Editor = ReturnType<typeof useEditorStore>;
-export interface AdoptionRow { caseId: string; scope: string; name: string; draft: string; previous?: Assertion[]; saved?: string; failed?: boolean }
+export interface AdoptionRow { caseId: string; scope: string; name: string; draft: string; previous?: Assertion[]; beforeCase?:ApiTestCase; saved?: string; failed?: boolean }
 export interface Adoption { key: string; generation: number; rows: AdoptionRow[] }
 export function adoptionRow(item: ApiTestCase, saved: ApiTestCase | undefined, previous?: Assertion[]): AdoptionRow {
   return { caseId: item.id, scope: item.scope, name: item.name, draft: JSON.stringify(previous ? item.assertions : item),
