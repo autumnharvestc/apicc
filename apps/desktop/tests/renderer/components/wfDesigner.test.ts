@@ -1719,15 +1719,25 @@ describe("WfDesigner 工作流列表", () => {
   it("复制草稿使用独立身份，搜索与改名不影响原件", async () => {
     const ctx = await mountWithItem("orders");
     const id=ctx.created.id;
+    // Both actions persist and reload the list. Wait for this exact action,
+    // not the initial creation that seeded the test.
+    const submit = async (operation: "copy" | "rename") => {
+      const change = vi.spyOn(ctx.wfList, operation);
+      try {
+        await bodyClick("wf-new-create");
+        await vi.waitFor(() => expect(change).toHaveBeenCalledOnce());
+        await change.mock.results[0]!.value;
+      } finally { change.mockRestore(); }
+    };
     await more(ctx,id);
     await bodyClick("wf-copy");
     await portal("wf-new-name").setValue("orders (2)");
-    await bodyClick("wf-new-create");
+    await submit("copy");
     await vi.waitFor(()=>expect(ctx.wfList.items.some(item=>item.id!==id && item.name==="orders (2)")).toBe(true));
     await more(ctx,id);
     await bodyClick("wf-rename");
     await portal("wf-new-name").setValue("payments");
-    await bodyClick("wf-new-create");
+    await submit("rename");
     await vi.waitFor(()=>expect(ctx.wfList.items.find(i=>i.id===id)?.name).toBe("payments"));
     await ctx.wrapper.get('[data-testid="wf-search"]').setValue("payment");
     expect(ctx.wrapper.findAll('[data-testid="wf-list-item"]')).toHaveLength(1);
