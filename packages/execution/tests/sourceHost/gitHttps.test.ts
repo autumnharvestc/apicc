@@ -124,16 +124,26 @@ it("B2b bounds concurrent HTTP requests", async () => {
   } finally { first?.req.destroy(); await adapter.close(); await f.resumeUploads(); }
 });
 
-it.each(["cancel", "deadline"])("B2b closes actual request/socket/listener on %s", async reason => {
+it.each(["cancel", "deadline"])("B2b closes actual request/socket/listener on %s", { timeout: 15000 }, async reason => {
   const f = heldSource.fixture; const controller = new AbortController();
-  const adapter = await createGitHttpAdapter(adapterOptions(f, { signal: controller.signal, deadlineAtMs: Date.now() + (reason === "deadline" ? 500 : 15000) })); await f.pauseUploads(); let active: Awaited<ReturnType<typeof startPausedRpc>> | undefined;
+  let active: Awaited<ReturnType<typeof startPausedRpc>> | undefined;
+  let adapter: Awaited<ReturnType<typeof createGitHttpAdapter>> | undefined;
+  await f.pauseUploads();
   try {
-    const before = (await f.requests()).length; active = await startPausedRpc(adapter.repositoryUrl); await waitForSourceRequest(f, before);
+    // Fixture control may itself cross a Docker boundary. Arm the adapter only
+    // after that I/O, so the deadline acts on the actual paused request.
+    const before = (await f.requests()).length;
+    adapter = await createGitHttpAdapter(adapterOptions(f, { signal: controller.signal, deadlineAtMs: Date.now() + (reason === "deadline" ? 500 : 15000) }));
+    active = await startPausedRpc(adapter.repositoryUrl);
+    await waitForSourceRequest(f, before);
     if (reason === "cancel") controller.abort();
     const closed = await Promise.race([active.closed.then(() => true), new Promise<boolean>(r => setTimeout(() => r(false), 800))]);
     expect({ closed, upstreamSockets: await f.activeHttpSockets() }).toEqual({ closed: true, upstreamSockets: 0 });
     await expect(localRequest(adapter.repositoryUrl + "/info/refs?service=git-upload-pack")).rejects.toMatchObject({ code: "ECONNREFUSED" });
-  } finally { active?.req.destroy(); await adapter.close(); await f.resumeUploads(); }
+  } finally {
+    active?.req.destroy();
+    try { await adapter?.close(); } finally { await f.resumeUploads(); }
+  }
 });
 
 it.each([{ maxHeaderBytes: 1024.5 }, { maxConcurrentRequests: 5 }, { maxRequestBytes: 0 }])("B2b refuses invalid trusted adapter limits %j", async changes => {

@@ -77,8 +77,9 @@ describe("SqliteIndex contract cache", () => {
     source.groups.push(secondGroup);
 
     const workspace = ContractWorkspaceSchema.parse(source);
-    const prospective = await validateProspectiveContractFiles(encodeContractWorkspace(workspace).files);
-    expect(prospective).toEqual({ problems: [], readOnly: false });
+    const { workspace: assembled, ...validation } = await validateProspectiveContractFiles(encodeContractWorkspace(workspace).files);
+    expect(validation).toEqual({ problems: [], readOnly: false });
+    expect(assembled).toEqual(workspace);
 
     const locations = [
       { groupId: firstGroup.id, projectId: firstProject.id, project: firstProject },
@@ -88,7 +89,7 @@ describe("SqliteIndex contract cache", () => {
     const db = join(mkdtempSync(join(tmpdir(), "apicc-scoped-identities-")), "cache.sqlite");
     const index = new SqliteIndex(db);
     try {
-      index.rebuild(workspace);
+      index.rebuild(assembled);
 
       const queries = locations.map(({ groupId, projectId, project }) => {
         const collection = project.collections[0]!;

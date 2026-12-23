@@ -113,7 +113,7 @@ describe("login（裁定 B：成功入 localStorage；失败 error 通道不清�
     const savedToken = ctx.store.token;
     const savedUser = ctx.store.user;
     await ctx.store.login({ username: "alice", password: "password8" });
-    expect(ctx.store.error).toContain("fetch failed");
+    expect(ctx.store.error).toBe("network_error");
     expect(ctx.store.status).toBe("authenticated"); // 旧态完整
     expect(ctx.store.token).toBe(savedToken);
     expect(ctx.store.user).toEqual(savedUser);

@@ -80,6 +80,8 @@ export interface AdminClientDeps {
   fetch?: typeof fetch;
   /** 请求超时毫秒数，默认 15_000（与桌面端同裁定）。 */
   timeoutMs?: number;
+  /** 仅传递有限的故障类型，页面消息由当前语言决定。 */
+  transportMessage?: (kind: "timeout" | "connection") => string;
   /** 初始 token（恢复登录态用）；后续经 setToken/clearToken 管理。 */
   token?: string;
   /** Browser builds use an HttpOnly session. token is then only the public session ID. */
@@ -241,7 +243,8 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
       // 网络层失败（连接拒绝/DNS/超时 abort）统一归一 network_error。
       if(tokenAttached&&epoch===authenticationEpoch)
         console.warn("session",{stage:"request",client:"web",reason:"connection_failed",correlation:globalThis.crypto?.randomUUID?.()??null,serverTime:null});
-      throw new AdminApiError(0, "network_error", timeout?.aborted ? "timed out" : "network_error");
+      const kind = timeout?.aborted ? "timeout" : "connection";
+      throw new AdminApiError(0, "network_error", deps.transportMessage?.(kind) ?? (kind === "timeout" ? "timed out" : "network_error"));
     }
 
     if (!response.ok) {

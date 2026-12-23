@@ -235,7 +235,7 @@ describe("refresh（清单 + loading/error 通道）", () => {
     });
     await store.refresh();
     await store.refresh();
-    expect(store.error).toContain("fetch failed");
+    expect(store.error).toBe("network_error");
     expect(store.list).toEqual(LIST); // 旧清单保留
     expect(store.loading).toBe(false);
   });
@@ -373,7 +373,7 @@ describe("members（任务 4，裁定 D：清单/改角色/移除/添加）", ()
     });
     const out = await store.loadMembers("ws-1");
     expect(out).toEqual({ ok: false, forbidden: false });
-    expect(store.membersError).toContain("fetch failed");
+    expect(store.membersError).toBe("network_error");
     expect(store.error).toBeNull(); // 非 403 不外溢到列表页通道
   });
 

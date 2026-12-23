@@ -90,7 +90,7 @@ const runIdentity = computed<EvidenceIdentity | undefined>(() => {
   if (identity?.projectId === scope.projectId && (identity.locator || identity.workflowId)) return identity;
   if (run.workflowDetail?.workflowId) return {...scope, workflowId:run.workflowDetail.workflowId};
   const single = run.cases.length === 1 ? run.cases[0] : undefined;
-  const locator = single?.locator ?? single?.evidence?.identity.locator;
+  const locator = single?.locator ?? single?.evidence?.identity?.locator;
   if (locator) return {...scope, locator};
 });
 const workflowResult = computed(() => {

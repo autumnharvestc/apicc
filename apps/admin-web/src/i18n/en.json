@@ -1,4 +1,8 @@
 {
+  "transport": {
+    "connection": "Connection failed. Check the network and server address.",
+    "timeout": "Request timed out. Check any submitted changes before trying again."
+  },
   "identity": {
     "title": "Account security",
     "login": "Sign in with your organization",

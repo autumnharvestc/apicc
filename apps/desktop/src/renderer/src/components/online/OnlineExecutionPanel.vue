@@ -95,8 +95,8 @@ const runIdentity = computed<import("@apicc/core").EvidenceIdentity | undefined>
   const projectId = snapshot.contractProjectId;
   if (value.kind === "workflow") return {projectId, definitionRevision:value.result.definitionRevision ?? snapshot.manifestHash, workflowId:value.result.workflowId};
   const single = value.result.cases.length === 1 ? value.result.cases[0] : undefined;
-  const locator = single?.locator ?? single?.evidence?.identity.locator;
-  if (locator) return {projectId, definitionRevision:single?.evidence?.identity.definitionRevision ?? snapshot.manifestHash, locator};
+  const locator = single?.locator ?? single?.evidence?.identity?.locator;
+  if (locator) return {projectId, definitionRevision:single?.evidence?.identity?.definitionRevision ?? snapshot.manifestHash, locator};
 });
 const stressReport=computed(()=>output.value?.kind==='stress'?output.value.result:undefined);
 const stressSummary=computed(()=>summarizeStressExecution({report:stressReport.value,agent:!local.value && props.execution.resultSelection?.kind!=='local'?fullSelected.value?.stressMetadata:undefined,local:local.value?.localStress}));

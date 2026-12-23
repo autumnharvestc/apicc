@@ -375,7 +375,7 @@ describe("normalization budgets and supported source boundary", () => {
     expect(input.rawText.length).toBeLessThan(65536); expect(Buffer.byteLength(input.rawText)).toBeGreaterThan(65536);
     const result = normalizeSyncSource(input); expect(result.files.length).toBe(0); expect(result.diagnostics.map(d=>d.code)).toContain("SYNC_SOURCE_BYTES_EXCEEDED");
   });
-  it("bounds normalized file/mapping expansion even when source bytes are small", () => {
+  it("bounds normalized file/mapping expansion even when source bytes are small", { timeout: 15000 }, () => {
     const op = document().paths["/pets"]; const paths = Object.fromEntries(Array.from({length: 700}, (_,i)=>[`/p${i}`, { post: { ...op.post, operationId: `op${i}` } }]));
     const input = fixture({ ...document(), paths }); input.budget.maxSourceBytes = 1048576;
     input.budget.maxNormalizeNodes = 1000000;

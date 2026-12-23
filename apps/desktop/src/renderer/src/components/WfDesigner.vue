@@ -694,7 +694,7 @@ const variableLinks=computed(()=>{
     const row=step?.rows.at(-1);
     const owner=flow.nodes.find(n=>n.id===item.owner);
     const scope=owner?.kind==="request" && owner.apiId && owner.caseId ? resolveCase(owner.apiId,owner.caseId)?.item.scope : undefined;
-    const source=row?.evidence?.identity.locator;
+    const source=row?.evidence?.identity?.locator;
     const sample=step?.node.state!=="passed" ? undefined : step.node.kind==="assign" ? maskedSample(step.node.facts?.assignments?.find(a=>a.name===item.name)?.value)
       : owner?.kind==="request" && source && scope && source.apiId===owner.apiId && source.caseId===owner.caseId &&
         scope===source.scope && row?.passed && !row.skipped && (row.attempt??1)===(step?.node.attempts?.at(-1)?.attempt??row.attempt??1)

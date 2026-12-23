@@ -161,10 +161,10 @@ function locate(step:Step, row?:CaseOutcome) {
   const {node,flow} = step;
   remember();
   emit("locate", { ...row?.evidence?.identity, projectId:props.projectLocator.projectId,
-    definitionRevision:row?.evidence?.identity.definitionRevision ?? props.result?.definitionRevision ?? "",
+    definitionRevision:row?.evidence?.identity?.definitionRevision ?? props.result?.definitionRevision ?? "",
     invocationId:flow.invocationId, parentInvocationId:flow.parentInvocationId, invocationPath:flow.invocationPath,
     nodeVisitId:node.nodeVisitId, attempt:row?.attempt ?? node.attempt, workflowId:flow.workflowId, nodeId:node.nodeId,
-    locator:row?.locator ?? row?.evidence?.identity.locator, rowIndex:row?.row });
+    locator:row?.locator ?? row?.evidence?.identity?.locator, rowIndex:row?.row });
 }
 function eventStep(event:WorkflowTraceEvent) {
   return event.nodeVisitId && report.value?.visits.get(event.nodeVisitId) ||

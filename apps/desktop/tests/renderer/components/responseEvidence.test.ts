@@ -355,6 +355,21 @@ describe('execution console', () => {
 });
 
 describe('safe run evidence', () => {
+  it('keeps a legacy report readable without inspecting or rerunning an absent identity', async () => {
+    const proof = evidence();
+    Reflect.deleteProperty(proof, 'identity');
+    proof.request!.headers = preview('{"x-marker":"legacy-header"}');
+    const inspect = vi.fn(), rerun = vi.fn();
+    const panel = mount(CaseEvidencePanel, { props: { evidence: proof, inspect, rerun }, global: { plugins: [language()] } });
+    await flushPromises();
+    expect(panel.findAll('.timeline-item').map(block => block.text()).join(' ')).toContain('legacy-header');
+    await panel.setProps({ evidence: { state: 'collected', request: { method: 'GET' }, response: { status: 202 } } as SafeExecutionEvidence });
+    expect(panel.get('.status-badge').text()).toContain('202');
+    expect(panel.get('.method-badge').text()).toBe('GET');
+    expect(inspect).not.toHaveBeenCalled();
+    for (const id of ['locate', 'rerun', 'fingerprint']) expect(panel.find(`[data-testid="evidence-${id}"]`).exists()).toBe(false);
+  });
+
   it('shows real header pairs, query values and selector fields before raw evidence', () => {
     const proof = evidence();
     proof.request!.headers = preview('{"x-marker":"header-A","set-cookie":["safe-a","safe-b"]}');

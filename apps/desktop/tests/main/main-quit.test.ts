@@ -290,7 +290,7 @@ const electronState = vi.hoisted(() => ({
     closeListeners: Array<(event: { preventDefault(): void }) => void>;
     replyFromRenderer(dirty: unknown): void;
     destroy: () => void;
-    webContents: { on: ReturnType<typeof vi.fn>; mainFrame: object };
+    webContents: { on: ReturnType<typeof vi.fn>; mainFrame: object; send: ReturnType<typeof vi.fn>; isLoadingMainFrame: ReturnType<typeof vi.fn> };
     setTitleBarOverlay: ReturnType<typeof vi.fn>;
     windowMessages: Map<number, () => void>;
   }>,
@@ -298,7 +298,7 @@ const electronState = vi.hoisted(() => ({
   messageBoxCalls: 0,
   messageBoxResponse: 0,
   beforeQuitListeners: [] as Array<(event: { preventDefault(): void }) => void>,
-  secondInstance: undefined as undefined | (() => void),
+  secondInstance: undefined as undefined | ((argv?: string[]) => void),
   ready: Promise.resolve(),
   claimLock: vi.fn(() => true),
   ipcHandlers: new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>(),
@@ -312,6 +312,7 @@ vi.mock("electron", () => {
     ipcListeners = new Map<string, Array<(...args: unknown[]) => void>>();
     webContents = {
       on: vi.fn(),
+      isLoadingMainFrame: vi.fn(() => false),
       mainFrame: {},
       send: vi.fn(),
       ipc: {
@@ -365,9 +366,9 @@ vi.mock("electron", () => {
       isReady: () => true,
       requestSingleInstanceLock: electronState.claimLock,
       getPath: () => "/tmp/apicc-main-quit-test-userdata",
-      on: (event: string, listener: (event: { preventDefault(): void }) => void) => {
+      on: (event: string, listener: (event: { preventDefault(): void }, argv?: string[]) => void) => {
         if (event === "before-quit") electronState.beforeQuitListeners.push(listener);
-        if (event === "second-instance") electronState.secondInstance = () => listener({ preventDefault() {} });
+        if (event === "second-instance") electronState.secondInstance = argv => listener({ preventDefault() {} }, argv);
       },
       quit: () => {
         electronState.quitCalls += 1;
@@ -415,7 +416,8 @@ describe("main.ts 单实例启动", () => {
       expect(electronState.windows).toHaveLength(0);
       expect(electronState.secondInstance).toBeTypeOf("function");
       electronState.secondInstance?.();
-      electronState.secondInstance?.();
+      const link = "apicc://member/copy/1/2/3/4/" + "e".repeat(64) + "?server=https%3A%2F%2Fexample.test";
+      electronState.secondInstance?.(["apicc.exe", link]);
       ready();
       await settle();
       expect(electronState.windows).toHaveLength(1);
@@ -423,10 +425,28 @@ describe("main.ts 单实例启动", () => {
         isMinimized: ReturnType<typeof vi.fn>; restore: ReturnType<typeof vi.fn>; focus: ReturnType<typeof vi.fn>;
       };
       expect(window.focus).toHaveBeenCalledTimes(1);
+      const loaded = window.webContents.on.mock.calls.find(([event]) => event === "did-finish-load")?.[1];
+      expect(loaded).toBeTypeOf("function");
+      expect(window.webContents.send).not.toHaveBeenCalledWith(IpcEvent.MemberTarget, link);
+      loaded();
+      loaded();
+      expect(window.webContents.send).toHaveBeenCalledWith(IpcEvent.MemberTarget, link);
       window.isMinimized.mockReturnValueOnce(true);
-      electronState.secondInstance?.();
+      electronState.secondInstance?.(["apicc.exe", "apicc://member/invalid"]);
+      expect(window.webContents.send.mock.calls.filter(([channel]) => channel === IpcEvent.MemberTarget)).toHaveLength(1);
       expect(window.restore).toHaveBeenCalledTimes(1);
       expect(window.focus).toHaveBeenCalledTimes(2);
+      const immediate = link.replace("/4/", "/5/");
+      electronState.secondInstance?.(["apicc.exe", immediate]);
+      expect(window.webContents.send).toHaveBeenCalledWith(IpcEvent.MemberTarget, immediate);
+      const queued = link.replace("/4/", "/6/");
+      window.webContents.isLoadingMainFrame.mockReturnValueOnce(true);
+      electronState.secondInstance?.(["apicc.exe", queued]);
+      expect(window.webContents.send).not.toHaveBeenCalledWith(IpcEvent.MemberTarget, queued);
+      loaded();
+      loaded();
+      expect(window.webContents.send.mock.calls.filter(([channel]) => channel === IpcEvent.MemberTarget))
+        .toEqual([[IpcEvent.MemberTarget, link], [IpcEvent.MemberTarget, immediate], [IpcEvent.MemberTarget, queued]]);
       expect(electronState.windows).toHaveLength(1);
     } finally {
       ready();

@@ -1,4 +1,8 @@
 {
+  "transport": {
+    "connection": "连接失败，请检查网络和服务器地址。",
+    "timeout": "请求超时。若已提交更改，请先核对结果。"
+  },
   "identity": {
     "title": "账号安全",
     "login": "企业统一登录",

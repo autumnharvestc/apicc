@@ -26,7 +26,7 @@ const requestOnly = computed(() => props.mode === "request" || props.mode === "f
 const identity = computed(() => props.evidence?.identity);
 const apiLabel = computed(() => props.apiName || identity.value?.locator?.apiId);
 const caseLabel = computed(() => props.caseName || identity.value?.locator?.caseId);
-const canInspect = computed(() => !!props.inspect && !requestOnly.value);
+const canInspect = computed(() => !!props.inspect && !!identity.value && !requestOnly.value);
 const target = ref<EvidenceTarget | null>(null);
 const error = ref("");
 const busy = ref(false);
@@ -65,16 +65,18 @@ const rerunLabel = computed(() => {
 });
 async function copy() { if (!props.evidence) return; try { await navigator.clipboard.writeText(JSON.stringify(props.evidence, null, 2)); } catch { error.value = t('caseEvidence.copyFailed'); } }
 const fingerprint = computed(() => {
-  const revision = props.evidence?.identity.definitionRevision ?? "";
+  const revision = props.evidence?.identity?.definitionRevision ?? "";
   return revision ? `${revision.slice(0, 12)}${revision.length > 12 ? '…' : ''}` : '—';
 });
 const methodTone = computed(() => `is-${(props.evidence?.request?.method ?? '').toLowerCase()}`);
-const address = computed(() => addressPreview(props.evidence?.request?.url.text ?? ""));
+const address = computed(() => addressPreview(props.evidence?.request?.url?.text ?? ""));
 const payloads = computed(() => {
   const { request, response } = props.evidence ?? {};
+  // Earlier reports can contain only a method or a status, without payload previews.
+  const missing = { text: "", truncated: false, omitted: true };
   return [
-    ...(request ? [{ kind: "request", headers: headerPreview(request.headers), body: request.body }] : []),
-    ...(response ? [{ kind: "response", headers: headerPreview(response.headers), body: response.body }] : []),
+    ...(request ? [{ kind: "request", headers: headerPreview(request.headers ?? missing), body: request.body ?? missing }] : []),
+    ...(response ? [{ kind: "response", headers: headerPreview(response.headers ?? missing), body: response.body ?? missing }] : []),
   ];
 });
 const timingParts = computed(() => {
@@ -85,8 +87,8 @@ const timingParts = computed(() => {
   const parts = text.split('·').map(part => part.trim()).filter(Boolean);
   return parts.length === 3 ? parts : [text];
 });
-const workflowSummary = computed(() => props.workflowRow && props.evidence?.request?.headers.omitted &&
-  props.evidence.request.body.omitted && !props.evidence.truncated && !props.evidence.request.body.text);
+const workflowSummary = computed(() => props.workflowRow && props.evidence?.request?.headers?.omitted &&
+  props.evidence.request.body?.omitted && !props.evidence.truncated && !props.evidence.request.body.text);
 const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
 </script>
 <template>
@@ -96,11 +98,11 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
       <dl class="identity-grid">
         <div v-if="apiLabel"><dt>{{ t('run.api') }}</dt><dd>{{ apiLabel }}</dd></div>
         <div v-if="!requestOnly && caseLabel"><dt>{{ t('run.case') }}</dt><dd>{{ caseLabel }}</dd></div>
-        <div v-if="!requestOnly && evidence.identity.locator?.scope"><dt>{{ t('caseEvidence.scope') }}</dt><dd>{{ label(evidence.identity.locator.scope, 'reportPresentation.scopes') }}</dd></div>
-        <div v-if="!workflowRow && evidence.identity.entryId"><dt>{{ t('caseEvidence.entry') }}</dt><dd>{{ evidence.identity.entryId }}</dd></div>
-        <div v-if="evidence.identity.suiteRow !== undefined" data-testid="evidence-suite-row"><dt>{{ t('caseEvidence.suiteRow') }}</dt><dd>{{ evidence.identity.suiteRow + 1 }}</dd></div>
-        <div v-if="!requestOnly && (workflowRow ? workflowRow.row !== undefined : evidence.identity.rowIndex !== undefined)" data-testid="evidence-row"><dt>{{ t('run.row') }}</dt><dd>{{ (workflowRow?.row ?? evidence.identity.rowIndex!) + 1 }}</dd></div>
-        <div v-if="!workflowRow && evidence.identity.nodeId"><dt>{{ t('caseEvidence.node') }}</dt><dd>{{ evidence.identity.nodeId }}</dd></div>
+        <div v-if="!requestOnly && evidence.identity?.locator?.scope"><dt>{{ t('caseEvidence.scope') }}</dt><dd>{{ label(evidence.identity.locator.scope, 'reportPresentation.scopes') }}</dd></div>
+        <div v-if="!workflowRow && evidence.identity?.entryId"><dt>{{ t('caseEvidence.entry') }}</dt><dd>{{ evidence.identity?.entryId }}</dd></div>
+        <div v-if="evidence.identity?.suiteRow !== undefined" data-testid="evidence-suite-row"><dt>{{ t('caseEvidence.suiteRow') }}</dt><dd>{{ evidence.identity.suiteRow + 1 }}</dd></div>
+        <div v-if="!requestOnly && (workflowRow ? workflowRow.row !== undefined : evidence.identity?.rowIndex !== undefined)" data-testid="evidence-row"><dt>{{ t('run.row') }}</dt><dd>{{ (workflowRow?.row ?? evidence.identity?.rowIndex!) + 1 }}</dd></div>
+        <div v-if="!workflowRow && evidence.identity?.nodeId"><dt>{{ t('caseEvidence.node') }}</dt><dd>{{ evidence.identity?.nodeId }}</dd></div>
       </dl>
       <div v-if="timingParts.length" class="fact-line">
         <span v-for="(part, index) in timingParts" :key="index" class="stat-chip">{{ part }}</span>
@@ -160,7 +162,7 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
         <template v-if="payload.kind === 'request' && evidence.request">
           <div class="fact-line">
             <span v-if="evidence.request.method" class="method-badge" :class="methodTone">{{ evidence.request.method }}</span>
-            <span class="mono">{{ evidence.request.protocol.toUpperCase() }}</span>
+            <span v-if="evidence.request.protocol" class="mono">{{ evidence.request.protocol.toUpperCase() }}</span>
             <span class="mono url">{{ address.url }}</span>
           </div>
           <template v-if="address.query?.length || address.unavailable">
@@ -200,9 +202,9 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
 
       <details class="raw-data">
         <summary>{{ t('responseWorkbench.rawData') }}</summary>
-        <details v-if="evidence.identity.definitionRevision" class="fingerprint" data-testid="evidence-fingerprint">
+        <details v-if="evidence.identity?.definitionRevision" class="fingerprint" data-testid="evidence-fingerprint">
           <summary>{{ t('reportPresentation.fingerprint') }} · {{ fingerprint }}</summary>
-          <p class="mono revision">{{ evidence.identity.definitionRevision }}</p>
+          <p class="mono revision">{{ evidence.identity?.definitionRevision }}</p>
         </details>
         <pre class="mono">{{ rawJson }}</pre>
       </details>

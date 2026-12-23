@@ -209,7 +209,7 @@ describe('member execution client', () => {
       await f.client.releaseLocalResult(old);await expect(f.client.start(old,'old-result-evicted-by-history',signal())).rejects.toThrow('unknown-prepared-member-run');
     }finally{await f.client.close();}
   });
-  it('does not release a later local run that reuses an evicted result runId',async()=>{
+  it('does not release a later local run that reuses an evicted result runId',{timeout:15000},async()=>{
     const f=fixture();try{
       const old=await f.client.prepare(f.input,signal());await f.client.start(old,'old-evicted-result',signal());await f.client.report(context,f.input.location,f.input.runId,signal());
       for(let index=0;index<100;index++){

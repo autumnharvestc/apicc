@@ -254,15 +254,29 @@ describe("adminClient 错误归一（裁定④：同 desktop onlineClient 语义
     }]]);
   });
 
+  it("uses a localized network message without forwarding exception data or changing the error code", async () => {
+    const impl: typeof fetch = async () => { throw new TypeError("private diagnostic"); };
+    let message = "连接失败，请检查网络后重试。";
+    const client = createAdminClient({ baseUrl: BASE, fetch: impl, transportMessage: kind => {
+      expect(kind).toBe("connection");
+      return message;
+    } });
+    await expect(client.me()).rejects.toMatchObject({status:0, code:"network_error", message});
+    message = "Check the connection and try again.";
+    await expect(client.me()).rejects.toMatchObject({status:0, code:"network_error", message});
+  });
+
   it("超时（AbortSignal.timeout 触发 abort）→ network_error", async () => {
     const hanging: typeof fetch = (_input, init) =>
       new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener("abort", () => reject(new Error("The operation was aborted")));
       });
-    const client = createAdminClient({ baseUrl: BASE, fetch: hanging, timeoutMs: 20 });
+    const client = createAdminClient({ baseUrl: BASE, fetch: hanging, timeoutMs: 20,
+      transportMessage: kind => kind === "timeout" ? "请求超时" : "连接失败" });
     const err = await client.me().catch((e) => e);
     expect(err).toBeInstanceOf(AdminApiError);
     expect(err.code).toBe("network_error");
+    expect(err.message).toBe("请求超时");
   });
 
   it("带 token 的请求 401 → 触发会话失效事件一次（并仍拒绝 AdminApiError 401）", async () => {

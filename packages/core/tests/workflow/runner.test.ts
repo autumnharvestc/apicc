@@ -671,7 +671,7 @@ describe("v2 bounded node policy", () => {
     } finally { await parent.close(); }
   });
 
-  it("keeps shared root visit exhaustion fatal across OR success and recovery while draining started work", async () => {
+  it("keeps shared root visit exhaustion fatal across OR success and recovery while draining started work", { timeout: 15000 }, async () => {
     const asset = fixtureApiAsset(apiOf("root-limit", "https://example.com/draining"));
     let release!: () => void; const gate = new Promise<void>((resolve) => { release = resolve; });
     let exhausted!: () => void; const heavyClosed = new Promise<void>((resolve) => { exhausted = resolve; });

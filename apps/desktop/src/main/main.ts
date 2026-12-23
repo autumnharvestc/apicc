@@ -318,7 +318,7 @@ async function startDesktop() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", (_event,args) => {
+  app.on("second-instance", (_event, args = []) => {
     const link=args.find(arg=>parseMemberTarget(arg));
     if(link)pendingMember=link;
     wakeMainWindow();
