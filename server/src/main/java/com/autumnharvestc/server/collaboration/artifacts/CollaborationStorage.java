@@ -3,6 +3,7 @@ package com.autumnharvestc.server.collaboration.artifacts;
 import com.autumnharvestc.server.collaboration.policy.*;
 import com.autumnharvestc.server.core.ApiException;
 import com.autumnharvestc.server.store.IdGeneration;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.sql.*;
@@ -27,7 +28,9 @@ public class CollaborationStorage {
     public CollaborationStorage(JdbcTemplate jdbc,ObjectMapper json,CollaborationTime time,IdGeneration ids,PlatformTransactionManager transactions,
             CollaborationPolicyRepo policyLocks,ObjectProvider<CollaborationPolicyService> policies,ObjectProvider<com.autumnharvestc.server.collaboration.grants.GrantService> grants,ObjectProvider<com.autumnharvestc.server.sync.SyncRetentionService> syncRetention){this.syncRetention=syncRetention;this.jdbc=jdbc;this.json=json;this.time=time;this.ids=ids;this.transactions=new TransactionTemplate(transactions);this.policyLocks=policyLocks;this.policies=policies;this.grants=grants;}
     private record StoredMetadata(long workspace,long project,long objectId,Kind kind,long actorId,String state,String sourceJson,String accessJson,String policyJson,String digest,
-            long createdAtEpochMs,Long expiresAtEpochMs,Long operationDeadline,Long previewId,Long version,String publicationIntentId,String trust,Integer formatVersion) {}
+            long createdAtEpochMs,Long expiresAtEpochMs,Long operationDeadline,Long previewId,Long version,String publicationIntentId,String trust,Integer formatVersion,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String displayTitle,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Integer apiCount) {}
     private record Receipt(long workspace,long project,long objectId,long actorId,String digest,String kind,String state,long retireAtEpochMs) {}
     private record PolicyMetadata(long workspace,long project,long revision,long projectionRevision,String settingsJson) {}
     private record ReferenceMetadata(long targetId,Kind targetKind,OwnerKind ownerKind,long ownerId,Long expiresAt) {}
@@ -36,6 +39,39 @@ public class CollaborationStorage {
     private record GateMetadata(String storedMetadata,long revision,boolean enabled) {}
     private record Charge(long body,long metadata,long reserved) {long actual(){return body+metadata;}}
     private record Ref(long id,long workspace,long project,Kind targetKind,long targetId,OwnerKind ownerKind,long ownerId,Long expiry) {}
+    public record ProjectQuota(long used,long limit,PolicyReadView.Source source) {}
+    public record ProjectUsage(ProjectQuota storage,ProjectQuota previews,ProjectQuota copies,ProjectQuota uploads,
+                               ProjectQuota external,long reserved,long references,long mockLogs,long observedAt) {}
+    private ProjectQuota quota(PolicyReadView policy,PolicyReadView.Code code,long used) {
+        var setting=(PolicyReadView.IntegerSetting)policy.settings().stream().filter(item->item.code()==code).findFirst().orElseThrow();
+        return new ProjectQuota(used,setting.effective(),setting.source());
+    }
+    /** Aggregate current project accounting only. No content, credentials or global activity. */
+    public ProjectUsage projectUsage(long ws,long project,PolicyReadView policy){
+        lockScope(ws,project);
+        var now=time.now().toEpochMilli();
+        var ledger=usage(ws,project);
+        long previews=pending(" AND workspace_id=? AND project_id=?",new Object[]{ws,project},now);
+        long copies=jdbc.queryForObject("SELECT COUNT(*) FROM collaboration_publications WHERE workspace_id=? AND project_id=?",Long.class,ws,project);
+        long uploads=jdbc.queryForObject("SELECT COUNT(*) FROM collaboration_member_uploads WHERE workspace_id=? AND project_id=?",Long.class,ws,project);
+        long external=jdbc.queryForObject("SELECT COUNT(*) FROM collaboration_grants WHERE workspace_id=? AND project_id=? AND audience='external' AND state='active' AND expires_at>?",Long.class,ws,project,now);
+        // Releasing a grant or pending preview ends its protection before a cleanup pass removes the row.
+        long references=jdbc.queryForObject("""
+                SELECT COUNT(*) FROM collaboration_storage_references r
+                WHERE r.workspace_id=? AND r.project_id=? AND (r.expires_at IS NULL OR r.expires_at>?)
+                  AND NOT EXISTS (SELECT 1 FROM collaboration_previews p
+                    WHERE r.owner_kind='CANDIDATE' AND p.id=r.owner_id AND p.workspace_id=r.workspace_id
+                      AND p.project_id=r.project_id AND p.state<>'pending' AND p.terminal_at_epoch_ms<=?)
+                  AND NOT EXISTS (SELECT 1 FROM collaboration_grants g
+                    WHERE r.owner_kind='GRANT' AND g.id=r.owner_id AND g.workspace_id=r.workspace_id
+                      AND g.project_id=r.project_id AND (g.expires_at<=? OR g.ended_at<=?))
+                """,Long.class,ws,project,now,now,now,now);
+        long logs=jdbc.queryForObject("SELECT COUNT(*) FROM collaboration_mock_logs WHERE workspace_id=? AND project_id=?",Long.class,ws,project);
+        return new ProjectUsage(quota(policy,MAX_PROJECT_STORAGE_BYTES,ledger.occupiedBytes()),
+                quota(policy,MAX_PREVIEWS_PER_PROJECT,previews),quota(policy,MAX_PROJECT_VERSIONS,copies),
+                quota(policy,MAX_MEMBER_UPLOAD_RECORDS,uploads),quota(policy,MAX_PROJECT_ACTIVE_GRANTS,external),
+                ledger.reservedAuditBytes(),references,logs,now);
+    }
     public Usage usage(long workspace,long project){
         String scope=workspace==0?"":" WHERE workspace_id=? AND project_id=?";Object[] args=workspace==0?new Object[0]:new Object[]{workspace,project};
         return jdbc.queryForObject("SELECT COALESCE(SUM(body_bytes+metadata_bytes),0),COALESCE(SUM(reserved_bytes),0),COALESCE(SUM(body_bytes),0),COALESCE(SUM(CASE WHEN kind='AUDIT' THEN metadata_bytes ELSE 0 END),0),COALESCE(SUM(CASE WHEN kind='PREVIEW' AND body_bytes>0 THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN kind='ARTIFACT' THEN 1 ELSE 0 END),0),COALESCE(SUM(pending),0) FROM collaboration_storage_objects"+scope,(row,index)->new Usage(row.getLong(1),row.getLong(2),row.getLong(3),row.getLong(4),row.getLong(5),row.getLong(6),row.getLong(7)),args);
@@ -343,7 +379,7 @@ public class CollaborationStorage {
                             jdbc.update("DELETE FROM collaboration_previews WHERE id=?",id);
                             drop(workspace,project,kind,id);
                         }else{
-                            jdbc.update("UPDATE collaboration_previews SET state='expired',body=NULL,source_json=NULL,access_json=NULL,policy_json=NULL,receipt_retire_at_epoch_ms=? WHERE id=?",retire,id);
+                            jdbc.update("UPDATE collaboration_previews SET state='expired',body=NULL,source_json=NULL,access_json=NULL,policy_json=NULL,display_title=NULL,receipt_retire_at_epoch_ms=? WHERE id=?",retire,id);
                             put(workspace,project,kind,id,0,encode(new Receipt(workspace,project,id,((Number)preview.get("actor_id")).longValue(),(String)preview.get("candidate_digest"),(String)preview.get("source_kind"),"expired",retire)),0,0);
                         }
                         audit(null,workspace,project,kind,id,Action.PREVIEW_RECLAIMED,Reason.EXPIRED,null);
@@ -358,11 +394,14 @@ public class CollaborationStorage {
     private long[] scope(Kind kind,long id){String table=kind==Kind.PREVIEW?"collaboration_previews":"collaboration_publications";return jdbc.queryForObject("SELECT workspace_id,project_id FROM "+table+" WHERE id=?",(row,index)->new long[]{row.getLong(1),row.getLong(2)},id);}
     private long[] observe(Kind kind,long id,Long reservation){
         String table=kind==Kind.PREVIEW?"collaboration_previews":"collaboration_publications";
-        String columns=kind==Kind.PREVIEW?"workspace_id,project_id,actor_id,state,source_json,access_json,policy_json,candidate_digest,created_at,expires_at,operation_deadline":"workspace_id,project_id,actor_id,preview_id,version,publication_intent_id,kind,trust,digest,source_json,policy_json,format_version,created_at,revision,enabled";
+        String columns=kind==Kind.PREVIEW
+                ?"workspace_id,project_id,actor_id,state,source_json,access_json,policy_json,candidate_digest,created_at,expires_at,operation_deadline,display_title"
+                :"workspace_id,project_id,actor_id,preview_id,version,publication_intent_id,kind,trust,digest,source_json,policy_json,format_version,created_at,revision,enabled,display_title,api_count";
         var f=jdbc.queryForMap("SELECT "+columns+" FROM "+table+" WHERE id=?",id);long ws=((Number)f.get("workspace_id")).longValue(),project=((Number)f.get("project_id")).longValue();
         long length=jdbc.queryForObject("SELECT OCTET_LENGTH(body) FROM "+table+" WHERE id=?",Long.class,id);long pending=kind==Kind.PREVIEW&&"pending".equals(f.get("state"))?1:0;
         var metadata=new StoredMetadata(ws,project,id,kind,((Number)f.get("actor_id")).longValue(),(String)f.get("state"),(String)f.get("source_json"),(String)f.get("access_json"),(String)f.get("policy_json"),(String)f.get(kind==Kind.PREVIEW?"candidate_digest":"digest"),
-            stamp(f.get("created_at")),kind==Kind.PREVIEW?stamp(f.get("expires_at")):null,kind==Kind.PREVIEW?((Number)f.get("operation_deadline")).longValue():null,kind==Kind.ARTIFACT?((Number)f.get("preview_id")).longValue():null,kind==Kind.ARTIFACT?((Number)f.get("version")).longValue():null,(String)f.get("publication_intent_id"),(String)f.get("trust"),kind==Kind.ARTIFACT?((Number)f.get("format_version")).intValue():null);
+            stamp(f.get("created_at")),kind==Kind.PREVIEW?stamp(f.get("expires_at")):null,kind==Kind.PREVIEW?((Number)f.get("operation_deadline")).longValue():null,kind==Kind.ARTIFACT?((Number)f.get("preview_id")).longValue():null,kind==Kind.ARTIFACT?((Number)f.get("version")).longValue():null,(String)f.get("publication_intent_id"),(String)f.get("trust"),kind==Kind.ARTIFACT?((Number)f.get("format_version")).intValue():null,
+            (String)f.get("display_title"),(Integer)f.get("api_count"));
         String encoded=kind==Kind.ARTIFACT?encode(new GateMetadata(encode(metadata),((Number)f.get("revision")).longValue(),Boolean.TRUE.equals(f.get("enabled")))):encode(metadata);
         put(ws,project,kind,id,length,encoded,pending,reservation==null?charge(ws,project,kind,id).reserved():reservation);return new long[]{ws,project};
     }

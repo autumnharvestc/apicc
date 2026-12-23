@@ -3,12 +3,25 @@ import { createMemberExecutionRequest } from './memberHttp.js';
 import type { MemberExecutionContext, MemberExecutionDependencies } from './memberTypes.js';
 import { PublicArtifactDtoSchema, MemberPublicationInputSchema, PublicationScopeSchema, CompiledMockPlanSchema } from '@apicc/core/collaboration';
 
+export { selectedDefinitionOrigins } from '@apicc/core/collaboration/project-save';
+import { ExecutionSnapshotSchema } from '../contract/assets.js';
+export { ProjectAssetsSchema as PublicationAssetsSchema, ExecutionSnapshotSchema as PublicationSnapshotSchema } from '../contract/assets.js';
+export { publicSections as publicationSections } from '@apicc/core/collaboration/presentation';
+const numericId = z.string().regex(/^[1-9][0-9]{0,18}$/);
+export const PublicationRefSchema = z.object({ publicationId: numericId }).strict();
+export const PublicationOriginSchema = z.object({
+  publicationId: numericId, digest: z.string().regex(/^[a-f0-9]{64}$/),
+  scope: PublicationScopeSchema.nullish(), snapshotId: numericId.nullish(),
+}).strict();
+export function memberPublicationPath(workspaceId: string, projectId: string, publicationId: string) {
+  return `/workspaces/${numericId.parse(workspaceId)}/projects/${numericId.parse(projectId)}/publications/${numericId.parse(publicationId)}`;
+}
 const id = z.string();
 const revision = z.number().int().nonnegative().safe();
 const textOrNull = z.string().nullable();
 const cursor = textOrNull;
 const noInput = z.object({}).strict();
-export const CollaborationCapabilitySchema = z.enum(['script.edit', 'credential.manage', 'task.execute', 'history.read', 'history.publish', 'publication.manage', 'mock.manage', 'audit.read', 'mock.logs.read', 'sync.manage', 'sync.check', 'sync.apply']);
+export const CollaborationCapabilitySchema = z.enum(['script.edit', 'credential.manage', 'material.read', 'attachment.manage', 'task.execute', 'history.read', 'history.publish', 'publication.manage', 'mock.manage', 'audit.read', 'mock.logs.read', 'sync.manage', 'sync.check', 'sync.apply']);
 const role = z.enum(['OWNER', 'ADMIN', 'EDITOR', 'VIEWER']);
 export const ProjectCollaborationAccessSchema = z.object({ accountEnabled: z.boolean(), member: z.boolean(), workspaceRole: role.nullable(), projectOverride: z.enum(['NONE', 'ADMIN', 'EDITOR', 'VIEWER']).nullable(), overrideState: z.string(), effectiveRole: role.nullable(), capabilities: z.array(CollaborationCapabilitySchema), accessRevision: revision, membershipEpoch: revision, responsibilityEpoch: revision, reasonCode: textOrNull }).strict();
 
@@ -45,14 +58,17 @@ export const CollaborationPublicationSchema = z.union([
   z.object({ ...publicationCommon, artifact: PublicArtifactDtoSchema }).strict(),
   z.object({ ...publicationCommon, kind: z.literal('mock'), plan: CompiledMockPlanSchema, planFingerprint: z.string(), activity: activity.optional() }).strict(),
 ]);
-export const CollaborationPublicationMetadataSchema = z.object({ ...publicationCommon, policyRevision: revision }).strict();
-export const CollaborationPublicationsSchema = z.object({ items: z.array(CollaborationPublicationMetadataSchema), nextCursor: cursor }).strict();
+export const CollaborationPublicationMetadataSchema = z.object({ ...publicationCommon, policyRevision: revision,
+  title: z.string().optional(), activeExternalGrants: revision.optional(), apiCount:revision.optional() }).strict();
+export const CollaborationPublicationsSchema = z.object({ items: z.array(CollaborationPublicationMetadataSchema), nextCursor: cursor, matchedApiId:z.string().uuid().optional() }).strict();
 const historySource = z.enum(['server-report','member-history']);
-export const CollaborationHistoryMetadataSchema = z.object({ id, source: historySource, kind: z.string(), trust: z.enum(['server-archive','member-claim']), createdBy: id, createdAt: z.string(), conclusion: textOrNull, state: z.string(), integrity: z.string(), jobId: textOrNull, executionId: textOrNull, agentId: textOrNull, creatorId: textOrNull, snapshotId: textOrNull,
+export const CollaborationHistoryMetadataSchema = z.object({ id, source: historySource, kind: textOrNull, trust: z.enum(['server-archive','member-claim']), createdBy: id, createdAt: z.string(), conclusion: textOrNull, state: z.string(), integrity: z.string(), jobId: textOrNull, executionId: textOrNull, agentId: textOrNull, creatorId: textOrNull, snapshotId: textOrNull,
+  definitionVersion: numericId.optional(), definitionDigest:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   runtime: z.object({ origin: z.enum(['unavailable','start-permit','stress-admission']), runtimeCompatibilityId: textOrNull, executionProfile: textOrNull, policyRevision: textOrNull, coreBuildId: textOrNull, scriptApiId: textOrNull, nodeVersion: textOrNull, v8Version: textOrNull }).strict(),
   conclusionInfo: z.object({ origin: z.enum(['terminal-index','member-claim','not-ended','legacy-unindexed']), reasonCode: z.enum(['not-ended','legacy-unindexed']).nullable(), reason: textOrNull }).strict(),
-}).strict();
-export const CollaborationHistorySchema = z.object({ items: z.array(CollaborationHistoryMetadataSchema), nextCursor: cursor }).strict();
+}).strict().refine(row => row.source === 'server-report' || row.kind !== null,
+  { path: ['kind'], message: 'Member uploads require a report kind' });
+export const CollaborationHistorySchema = z.object({ items: z.array(CollaborationHistoryMetadataSchema), nextCursor: cursor, matchedApiId:z.string().uuid().optional() }).strict();
 export const CollaborationHistoryBodySchema = z.object({ id, source: historySource, artifact: PublicArtifactDtoSchema }).strict();
 export const PublicationOperationSchema = z.object({ publicationIntentId: z.string(), state: z.string(), publicationId: id, candidateDigest: z.string() }).strict();
 export const GrantOperationSchema = z.object({ grantId: id, command: z.enum(['create','rotate']), revision, generation: revision, keyObtained: z.literal(false) }).strict();
@@ -64,7 +80,10 @@ const pageFacts = { nextCursor: cursor, scannedCount: revision, pageLimit: revis
 export const CollaborationAuditSchema = z.object({ access: z.array(z.object({ ...auditBase, reason: textOrNull }).strict()), execution: z.array(z.object({ ...auditBase, agentId: textOrNull, locations: z.array(z.string()).nullable(), locationLabel: z.string(), summary: textOrNull, summaryLabel: z.string(), beforeRevision: textOrNull, afterRevision: textOrNull }).strict()), collaboration: z.array(z.object({ ...auditBase, reason: textOrNull }).strict()), accessDetails: z.object({ state: z.enum(['bounded','disabled','observations-missing']), retentionMs: revision }).strict().optional(), ...pageFacts }).strict();
 export const CollaborationMockLogsSchema = z.object({ items: z.array(z.object({ id, publicationId: id, version: revision, time: z.string(), method: z.string(), routeTemplate: textOrNull, ruleId: textOrNull, status: z.number().int(), durationMs: revision, reason: textOrNull, requestId: textOrNull, grantPublicId: textOrNull }).strict()), ...pageFacts, discarded: revision, state: z.enum(['disabled','bounded','observations-missing']), integrityLabel: z.string(), maxEntries: revision, retentionMs: revision }).strict();
 const pageInput = { limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional() };
-export const CollaborationHistoryQuerySchema = z.object({ source: historySource.optional(), ...pageInput, conclusion: z.enum(['passed','failed','interrupted','cancelled','timed-out','rejected','unknown']).optional() }).strict();
+const related = { version:numericId.optional(), apiId:z.string().uuid().optional() };
+export const CollaborationHistoryQuerySchema = z.object({ source: historySource.optional(), ...pageInput, ...related,
+  job:numericId.optional(), actor:numericId.optional(), since:numericId.optional(), until:numericId.optional(),
+  definition:z.literal('1').optional(), conclusion: z.enum(['passed','failed','interrupted','cancelled','timed-out','rejected','unknown']).optional() }).strict();
 export const CollaborationHistoryRefSchema = z.object({ id, source: historySource }).strict();
 export const CollaborationPreviewInputSchema = z.object({ title: z.string(), includeEvidence: z.boolean(), source: z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('document'), revision: z.string(), manifestHash: z.string(), scope: PublicationScopeSchema }).strict(),
@@ -75,7 +94,7 @@ export const CollaborationPreviewInputSchema = z.object({ title: z.string(), inc
 ]) }).strict();
 export const CollaborationConfirmInputSchema = z.object({ publicationIntentId: z.string(), previewId: id, candidateDigest: z.string(), expectedPolicyRevision: revision.min(1) }).strict();
 export const CollaborationOperationInputSchema = z.object({ kind: z.enum(['publication','grant']), intentId: z.string() }).strict();
-export const CollaborationPublicationsQuerySchema = z.object(pageInput).strict();
+export const CollaborationPublicationsQuerySchema = z.object({...pageInput,...related,summary:z.literal('1').optional(),kind:z.enum(['document','report','debug-history','mock']).optional()}).strict();
 const createGrantFields = z.object({ publicationId: id, operationIntent: z.string(), purpose: z.enum(['view','call']), audience: z.enum(['members','external']), downloadAllowed: z.boolean().optional(), expiresAt: revision.optional(), durationMs: revision.min(60000).optional(), expectedRevision: revision }).strict();
 const exclusiveGrantExpiry = (input: { expiresAt?: number; durationMs?: number }) => input.expiresAt === undefined || input.durationMs === undefined;
 export const CollaborationCreateGrantSchema = createGrantFields.refine(exclusiveGrantExpiry);
@@ -100,12 +119,42 @@ export function createMemberCollaborationClient(deps: Pick<MemberExecutionDepend
     async listGrants(context: MemberExecutionContext, raw: z.input<typeof CollaborationGrantsQuerySchema>, signal?: AbortSignal) { const { publicationId, ...input } = CollaborationGrantsQuerySchema.parse(raw); return request(context, 'GET', `/publications/${encodeURIComponent(publicationId)}/grants` + query(input), undefined, CollaborationGrantsSchema, signal); },
     async readPolicy(context: MemberExecutionContext, input: z.input<typeof noInput> = {}, signal?: AbortSignal) { noInput.parse(input); return request(context, 'GET', '/policy', undefined, CollaborationPolicySchema, signal); },
     async readAccess(context: MemberExecutionContext, input: z.input<typeof noInput> = {}, signal?: AbortSignal) { noInput.parse(input); const bound = captured(context, signal); return bound.request('GET', `${bound.project}/access`, undefined, ProjectCollaborationAccessSchema); },
-    async listHistory(context: MemberExecutionContext, raw: z.input<typeof CollaborationHistoryQuerySchema> = {}, signal?: AbortSignal) { const input = CollaborationHistoryQuerySchema.parse(raw); return request(context, 'GET', '/history' + query(input), undefined, CollaborationHistorySchema, signal); },
+    async listHistory(context: MemberExecutionContext, raw: z.input<typeof CollaborationHistoryQuerySchema> = {}, signal?: AbortSignal) { const input = CollaborationHistoryQuerySchema.parse(raw); const page = await request(context, 'GET', '/history' + query(input), undefined, CollaborationHistorySchema, signal);
+      // Older servers ignored unknown filters. Do not display unrelated rows as an API match.
+      if (input.apiId !== page.matchedApiId) throw new Error('collaboration-source-changed');
+      return page;
+     },
     async readHistory(context: MemberExecutionContext, raw: z.input<typeof CollaborationHistoryRefSchema>, signal?: AbortSignal) { const input = CollaborationHistoryRefSchema.parse(raw); return request(context, 'GET', `/history/${encodeURIComponent(input.id)}` + query({ source: input.source }), undefined, CollaborationHistoryBodySchema, signal); },
     async preview(context: MemberExecutionContext, raw: z.input<typeof CollaborationPreviewInputSchema>, signal?: AbortSignal) { const input = CollaborationPreviewInputSchema.parse(raw); return request(context, 'POST', '/previews', input, CollaborationPreviewSchema, signal); },
+    async cancelPreview(context: MemberExecutionContext, raw: { previewId: string }, signal?: AbortSignal) {
+      const { previewId } = z.object({ previewId: id }).strict().parse(raw);
+      return request(context, 'DELETE', '/previews/' + encodeURIComponent(previewId), undefined, z.undefined(), signal);
+    },
     async commitPublication(context: MemberExecutionContext, raw: z.input<typeof CollaborationConfirmInputSchema>, signal?: AbortSignal) { const input = CollaborationConfirmInputSchema.parse(raw); return request(context, 'POST', '/publications', input, CollaborationPublicationSchema, signal); },
     async queryOperation(context: MemberExecutionContext, raw: z.input<typeof CollaborationOperationInputSchema>, signal?: AbortSignal) { const input = CollaborationOperationInputSchema.parse(raw); return input.kind === 'grant' ? request(context, 'GET', `/grant-operations/${encodeURIComponent(input.intentId)}`, undefined, GrantOperationSchema, signal) : request(context, 'GET', `/operations/${encodeURIComponent(input.intentId)}`, undefined, PublicationOperationSchema, signal); },
-    async listPublications(context: MemberExecutionContext, raw: z.input<typeof CollaborationPublicationsQuerySchema> = {}, signal?: AbortSignal) { const input = CollaborationPublicationsQuerySchema.parse(raw); return request(context, 'GET', '/publications' + query(input), undefined, CollaborationPublicationsSchema, signal); },
+    async readOrigin(context: MemberExecutionContext, raw: z.input<typeof PublicationRefSchema>, signal?: AbortSignal) {
+      const { publicationId } = PublicationRefSchema.parse(raw);
+      const origin = await request(context, 'GET', '/publications/' + publicationId + '/origin', undefined, PublicationOriginSchema, signal);
+      if (origin.publicationId !== publicationId) throw new Error('collaboration-source-changed');
+      if (!origin.snapshotId) return origin;
+      const bound = captured(context, signal);
+      const snapshot = await bound.request('GET', bound.project + '/execution-snapshots/' + origin.snapshotId, undefined, ExecutionSnapshotSchema);
+      const { workspaceId, projectId, groupId } = context.scope;
+      if (snapshot.snapshotId !== origin.snapshotId || snapshot.assets.projectId !== projectId || snapshot.assets.workspaceId !== workspaceId ||
+          snapshot.assets.groupId !== groupId) throw new Error('collaboration-source-changed');
+      return {...origin, definitionVersion:snapshot.assets.version, manifestHash:snapshot.assets.manifestHash};
+    },
+    async readPublication(context: MemberExecutionContext, raw: z.input<typeof PublicationRefSchema>, signal?: AbortSignal) {
+      const { publicationId } = PublicationRefSchema.parse(raw);
+      const publication = await request(context, 'GET', `/publications/${publicationId}`, undefined, CollaborationPublicationSchema, signal);
+      if (publication.id !== publicationId) throw new Error('collaboration-source-changed');
+      return publication;
+    },
+    async listPublications(context: MemberExecutionContext, raw: z.input<typeof CollaborationPublicationsQuerySchema> = {}, signal?: AbortSignal) { const input = CollaborationPublicationsQuerySchema.parse(raw); const page = await request(context, 'GET', '/publications' + query(input), undefined, CollaborationPublicationsSchema, signal);
+      // Older servers ignored unknown filters. Do not display unrelated rows as an API match.
+      if (input.apiId !== page.matchedApiId) throw new Error('collaboration-source-changed');
+      return page;
+     },
     async createGrant(context: MemberExecutionContext, raw: z.input<typeof CollaborationCreateGrantSchema>, signal?: AbortSignal) { const { publicationId, ...body } = CollaborationCreateGrantSchema.parse(raw); return request(context, 'POST', `/publications/${encodeURIComponent(publicationId)}/grants`, body, CollaborationGrantSchema, signal); },
     async rotateGrant(context: MemberExecutionContext, raw: z.input<typeof CollaborationRotateGrantSchema>, signal?: AbortSignal) { const { grantId, ...body } = CollaborationRotateGrantSchema.parse(raw); return request(context, 'POST', `/grants/${encodeURIComponent(grantId)}/rotate`, body, CollaborationGrantSchema, signal); },
     async revokeGrant(context: MemberExecutionContext, raw: z.input<typeof CollaborationRevokeGrantSchema>, signal?: AbortSignal) { const { grantId, ...body } = CollaborationRevokeGrantSchema.parse(raw); return request(context, 'DELETE', `/grants/${encodeURIComponent(grantId)}`, body, z.undefined(), signal); },

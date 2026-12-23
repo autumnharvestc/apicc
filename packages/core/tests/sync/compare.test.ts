@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { WorkflowSchema } from "../../src/workflow/model.js";
 import { buildSyncCandidate } from "../../src/sync/compare.js";
 import { SyncCandidateSchema, SyncChangeSchema, SyncPlanInputSchema, SyncValueSummarySchema } from "../../src/sync/types.js";
 import { syncWireFixture } from "./wireFixtures.js";
@@ -9,6 +10,16 @@ import { resolveSyncCandidate } from "../../src/sync/resolve.js";
 import { presentSyncCandidate } from "../../src/sync/presentation.js";
 
 describe("real three-way source comparison", () => {
+  it("offers fixed mapping targets with human-readable module, method and path", async () => {
+    const fixture = await threeWayFixture();
+    const input = fixture.planInput();
+    input.baselineFiles = [];
+    const candidate = await buildSyncCandidate(input);
+    const api = candidate.mappingTargets?.find(target => target.kind === "api");
+    expect(api?.label).toContain("GET /pets/{id}");
+    expect(api?.label).toContain(fixture.localProject.collections[0]!.name);
+    expect(api?.id).toBe(fixture.localProject.collections[0]!.apis[0]!.contract.id);
+  });
   it("establishes actual target identity, stable child identities and references", async () => {
     const f = await threeWayFixture();
     expect(f.localProject.id).not.toBe(f.remoteProject.id);
@@ -63,6 +74,17 @@ describe("real three-way source comparison", () => {
     expect(SyncPlanInputSchema.safeParse(noDiagnostics).success).toBe(false);
     expect(SyncPlanInputSchema.safeParse(noOwnership).success).toBe(false);
     expect(SyncPlanInputSchema.safeParse({ ...input, otherSourceMappings: [{ ...input.mapping, unknown: true }] }).success).toBe(false);
+  });
+  it("protects the project workflow request when an upstream deletion removes its API", async () => {
+    const f = await threeWayFixture();
+    const api = f.localProject.collections[0]!.apis[0]!;
+    f.localProject.workflows.push(WorkflowSchema.parse({id:"flow",name:"Order",executionVersion:2,
+      nodes:[{kind:"request",id:"request",apiId:api.contract.id,caseId:api.cases[0]!.id}],edges:[]}));
+    f.remoteProject.collections[0]!.apis = [];
+    const candidate = await buildSyncCandidate(f.planInput());
+    expect(candidate.referenceImpacts).toContainEqual(expect.objectContaining({
+      ownerId:f.localProject.id,targetId:api.contract.id,path:"workflows[0].nodes[0].apiId",protected:true,
+    }));
   });
   it("detects true inbound dependency deletion from a local case", async () => {
     const f = await threeWayFixture(); const model = f.localProject.models[0]!;

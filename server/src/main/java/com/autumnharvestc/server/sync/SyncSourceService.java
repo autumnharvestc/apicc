@@ -22,7 +22,8 @@ public class SyncSourceService {
     private final SyncDtos dtos;
     private final JdbcTemplate jdbc;
     private final AgentRepo audit;
-    public SyncSourceService(SyncRepo repo,AgentService agents,ProjectAccessService access,SyncDtos dtos,JdbcTemplate jdbc,AgentRepo audit,SyncStorage accounting){this.accounting=accounting;this.repo=repo;this.agents=agents;this.access=access;this.dtos=dtos;this.jdbc=jdbc;this.audit=audit;}
+    private final org.springframework.beans.factory.ObjectProvider<SyncScheduleService> schedules;
+    public SyncSourceService(SyncRepo repo,AgentService agents,ProjectAccessService access,SyncDtos dtos,JdbcTemplate jdbc,AgentRepo audit,SyncStorage accounting,org.springframework.beans.factory.ObjectProvider<SyncScheduleService> schedules){this.schedules=schedules;this.accounting=accounting;this.repo=repo;this.agents=agents;this.access=access;this.dtos=dtos;this.jdbc=jdbc;this.audit=audit;}
     /** Existing project lock plus the complete current identity/member/ACL authority. */
     public ProjectRecord requireRead(UserAccount actor,String ws,String project){
         var entity=agents.requireProject(actor,ws,project,false);
@@ -44,7 +45,9 @@ public class SyncSourceService {
         String digest=dtos.digest(kind,routeSource,input);var replay=repo.replay(w,p,intent,actor.id(),kind,digest);if(replay.isPresent())return replay.get();
         var previous=repo.source(w,p,id);
         if(routeSource!=null&&previous.isEmpty())throw missing();
-        if(routeSource==null&&previous.isPresent())throw SyncDtos.conflict("SYNC_SOURCE_REVISION_CHANGED");
+        if(previous.isPresent() && previous.get().path("paused").asBoolean()!=source.path("paused").asBoolean())
+            throw SyncDtos.conflict("SYNC_SOURCE_REVISION_CHANGED");
+        if(routeSource==null&&jdbc.queryForObject("SELECT COUNT(*) FROM sync_sources WHERE workspace_id=? AND project_id=? AND id=?",Integer.class,w,p,id)>0)throw SyncDtos.conflict("SYNC_SOURCE_REVISION_CHANGED");
         String expected=input.path("expectedSourceRevision").asText();
         if(!expected.equals(previous.map(value->value.path("revision").asText()).orElse("0"))||!source.path("revision").asText().equals(SyncDtos.next(expected)))throw SyncDtos.conflict("SYNC_SOURCE_REVISION_CHANGED");
         long asset=SyncDtos.assetVersion(input.path("expectedAssetVersion").asText());
@@ -54,6 +57,10 @@ public class SyncSourceService {
         if(previous.isPresent()&&!previous.get().path("moduleId").asText().equals(module))throw SyncDtos.conflict("SYNC_SOURCE_MODULE_CHANGE_UNSUPPORTED");
         var descriptor=descriptor(source);
         if(repo.sources(w,p).stream().anyMatch(value->!value.path("id").asText().equals(id)&&descriptor(value).equals(descriptor)))throw SyncDtos.conflict("SYNC_SOURCE_DUPLICATE");
+        if(previous.isPresent()&&previous.get().path("schedule").path("enabled").asBoolean()){
+            var service=schedules.getObject();
+            service.pause(w,p,id,service.grant(w,p,id).path("generation").asText(),"source-revision-changed");
+        }
         repo.saveSource(w,p,source);repo.operation(w,p,intent,actor.id(),kind,digest,source);audit.audit(actor.id(),"sync.source.save","project",p,null);
         return source;
     }

@@ -38,6 +38,7 @@ export const SyncCronRuleSchema = z.object({
 export const SyncScheduleSchema = z.object({ enabled: z.boolean(), rule: SyncCronRuleSchema }).strict();
 const sourceBase = {
   formatVersion: z.literal(1), id: z.string().uuid(), revision: SyncRevisionSchema, moduleId: z.string().uuid(),
+  alias: z.string().min(1).max(128).optional(), paused: z.boolean().optional(),
   networkProfileRef: materialRef.optional(),
   schedule: SyncScheduleSchema.default((): z.output<typeof SyncScheduleSchema> => ({ enabled: false, rule: { kind: "cron", expression: "0 0 * * * *", timeZone: "UTC", dstOverlap: "first" } })),
 };
@@ -145,6 +146,9 @@ const testImpact = z.object({
 export type SyncTestImpact = z.output<typeof testImpact>;
 export const SyncCandidateSchema = z.object({
   testImpacts: z.array(testImpact).optional(),
+  mappingTargets: z.array(z.object({
+    kind: SyncEntityKindSchema, id: z.string().uuid(), label: z.string(), parentId: z.string().uuid().optional(), componentKind: z.string().optional(),
+  }).strict()).optional(),
   formatVersion: z.literal(1), id: z.string().uuid(), sourceId: z.string().uuid(), stamp: SyncStampSchema, upstream: SyncUpstreamSchema,
   candidateDigest: SyncHashSchema, summary: SyncSummarySchema, diagnostics, changes: z.array(SyncChangeSchema), conflicts: z.array(conflict), referenceImpacts: z.array(referenceImpact),
 }).strict();

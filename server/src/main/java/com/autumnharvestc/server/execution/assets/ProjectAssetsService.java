@@ -14,6 +14,8 @@ import java.nio.charset.StandardCharsets;
 @Service
 @Transactional
 public class ProjectAssetsService {
+    private final ProjectRevisions revisions;
+    ProjectRevisions revisions() { return revisions; }
     private final JdbcTemplate jdbc;
     private final WorkspaceGuard guard;
     private final PermissionService permissions;
@@ -23,6 +25,7 @@ public class ProjectAssetsService {
     private final com.autumnharvestc.server.access.AssetMutationGuard mutations;
     private final org.springframework.transaction.support.TransactionTemplate transactions;
     public ProjectAssetsService(JdbcTemplate jdbc, WorkspaceGuard guard, PermissionService permissions, ProjectRepo projects, FileVersionRepo files,com.autumnharvestc.server.execution.config.ExecutionConfigService configs,com.autumnharvestc.server.access.AssetMutationGuard mutations,org.springframework.transaction.PlatformTransactionManager transactions) {
+        this.revisions = new ProjectRevisions(jdbc);
         this.jdbc = jdbc; this.guard = guard; this.permissions = permissions; this.projects = projects; this.files = files;
         this.configs=configs;
         this.mutations=mutations;this.transactions=new org.springframework.transaction.support.TransactionTemplate(transactions);
@@ -76,15 +79,48 @@ public class ProjectAssetsService {
     }
     /** Joins the owning short transaction; never performs classification or any RPC. */
     public ProjectAssets commitAtomic(UserAccount caller,String ws,String project,AssetDelta delta,com.autumnharvestc.server.access.AssetMutationGuard.Classification classification) {
+        String source=delta.expectedVersion().equals("0") ? "import" : !delta.deletes().isEmpty() ? "delete"
+                : delta.changes().size()>1 ? "batch" : "edit";
+        return commitWithRevision(caller,ws,project,delta,classification,source,null);
+    }
+    public ProjectAssets commitWithRevision(UserAccount caller,String ws,String project,AssetDelta delta,
+            com.autumnharvestc.server.access.AssetMutationGuard.Classification classification,String source,String sourceRef) {
         var current=prepare(caller,ws,project,delta);var entity=current.entity();long expected=version(delta.expectedVersion());
         mutations.requireCommit(caller,entity.workspaceId(),entity.id(),classification);
+        revisions.observe(current.current());
+        if ("restore".equals(source)) revisions.checkpoint(entity.id(),current.current().version(),"恢复前 · "+expected,null,true);
         for (var change : delta.changes()) files.applyProjectAssetFile(entity.workspaceId(), entity.id()+"/"+change.path(), change.content(), Hashes.sha256HexUtf8(change.content()), caller.id());
         for (String deleted : delta.deletes()) files.deleteProjectAssetFile(entity.workspaceId(), entity.id()+"/"+deleted);
         if (expected == Long.MAX_VALUE) throw error(HttpStatus.CONFLICT, "version_exhausted", "项目版本已达到上限");
         jdbc.update("UPDATE projects SET asset_format = ?, contract_project_id = ?, asset_version = asset_version + 1 WHERE id = ?",delta.format(),delta.contractProjectId(),entity.id());
         var after=readLocked(entity);
+        revisions.append(after,caller,source,sourceRef);
         mutations.audit(caller,entity.id(),Long.parseLong(after.version()),classification,current.current().manifestHash(),after.manifestHash());
         return after;
+    }
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    public ProjectAssets restore(UserAccount caller,String ws,String project,String revision,String expected,AssetDelta draft) {
+        var delta=transactions.execute(status->{
+            var entity=authorized(caller,ws,project,true);
+            var now=readLocked(entity);
+            if(!now.version().equals(expected)) throw error(HttpStatus.CONFLICT,"version_conflict","项目已变化，请重新比较");
+            var then=revisions.read(entity.id(),revision);
+            if(!Objects.equals(now.contractProjectId(),then.contractProjectId())) throw error(HttpStatus.CONFLICT,"contract_identity_conflict","项目身份已变化");
+            if(draft!=null) {
+                if(!Objects.equals(expected,draft.expectedVersion()) || !Objects.equals(now.contractProjectId(),draft.contractProjectId())
+                   || !Objects.equals(now.format(),draft.format())) throw error(HttpStatus.CONFLICT,"revision_conflict","恢复对象或版本已变化");
+                return new AssetDelta(now.format(),now.contractProjectId(),expected,draft.changes(),draft.deletes(),now.groupId());
+            }
+            Map<String,String> hashes=new HashMap<>();
+            now.files().forEach(file->hashes.put(file.path(),file.hash()));
+            var changes=new ArrayList<AssetChange>();
+            for(var file:then.files()) if(!file.hash().equals(hashes.remove(file.path()))) changes.add(new AssetChange(file.path(),file.content()));
+            if(changes.isEmpty() && hashes.isEmpty()) throw error(HttpStatus.CONFLICT,"revision_unchanged","内容相同");
+            return new AssetDelta(now.format(),now.contractProjectId(),expected,changes,hashes.keySet().stream().sorted().toList(),now.groupId());
+        });
+        var fixed=transactions.execute(status->prepareAtomic(caller,ws,project,delta));
+        var classification=classifyAtomic(caller,fixed);
+        return transactions.execute(status->commitWithRevision(caller,ws,project,delta,classification,"restore",revision));
     }
     private record Candidate(ProjectRecord entity,ProjectAssets current,com.fasterxml.jackson.databind.JsonNode after,List<String> paths) {}
     private Candidate prepare(UserAccount caller, String ws, String project, AssetDelta delta) {

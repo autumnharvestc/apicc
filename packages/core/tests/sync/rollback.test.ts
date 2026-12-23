@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { WorkflowSchema } from "../../src/workflow/model.js";
+import { SuiteAssetSchema } from "../../src/testing/model.js";
+import { SavedStressPlanSchema } from "../../src/stress/plan.js";
 import { buildSyncRollback } from "../../src/sync/rollback.js";
 import { resolveSyncCandidate } from "../../src/sync/resolve.js";
 import { SyncRollbackInputSchema, type SyncHistoryEntry, type SyncRollbackInput } from "../../src/sync/types.js";
@@ -36,6 +39,66 @@ describe("content-bound conditional rollback", () => {
     expect(plan.rollbackChanges).toEqual([expect.objectContaining({ kind: "api", operation: "update",
       current: expect.stringContaining("GET /pets/{id}"), restored: expect.stringContaining("GET /pets/{id}"),
       fields: expect.arrayContaining(["description"]) })]);
+  });
+  it("S01-2 rejects the old preview and preserves later unrelated files in the rechecked rollback", async () => {
+    const {f,after,input} = await rollbackFixture();
+    const previous = await buildSyncRollback(input);
+    after.name = "Later edit by another member";
+    input.currentFiles = projectFiles(after);
+    input.currentStamp = {...input.currentStamp,definitionRevision:createProjectSnapshot(after).definitionRevision};
+    const refreshed = await buildSyncRollback(input);
+    expect(refreshed.candidateDigest).not.toEqual(previous.candidateDigest);
+    expect(refreshed.before).toEqual(digestProject(after,input.currentFiles));
+    expect(refreshed.writes.map(file => file.path)).toEqual(previous.writes.map(file => file.path));
+    const restored = await applyResolved({...f.planInput,localFiles:input.currentFiles},refreshed);
+    expect(restored).toEqual({...f.localProject,name:after.name});
+    expect(refreshed.after).toEqual(digestProject(restored));
+  });
+  it.each(["workflow", "suite", "stress", "secondary scenario"])("S07 protects a later %s reference when reverting an imported API", async owner => {
+    const { f, after, input } = await rollbackFixture();
+    const collection = after.collections[0]!, api = collection.apis[0]!;
+    f.localProject.collections[0]!.apis = [];
+    input.beforeFiles = projectFiles(f.localProject);
+    input.history.before = digestProject(f.localProject,input.beforeFiles);
+    input.history.beforeStamp = {...input.history.beforeStamp,definitionRevision:input.history.before.definitionRevision};
+    input.history.rollback = {beforeContent:contentReference(input.beforeFiles),afterContent:contentReference(input.afterFiles)};
+    await expect(buildSyncRollback(input)).resolves.toMatchObject({deletions:expect.arrayContaining([expect.stringContaining("/api.yaml")])});
+    const ref = {kind:"case",collectionId:collection.id,apiId:api.contract.id,caseId:api.cases[0]!.id};
+    if (owner === "workflow") after.workflows.push(WorkflowSchema.parse({id:input.history.id,name:"Later flow",executionVersion:2,status:"enabled",
+      nodes:[{kind:"request",id:"step",apiId:ref.apiId,caseId:ref.caseId}],edges:[]}));
+    else if (owner === "suite") after.suites = [SuiteAssetSchema.parse({formatVersion:1,id:input.history.id,name:"Later suite",
+      selection:{kind:"explicit",entries:[{...ref,id:input.history.intentId,folderIds:[]}]}})];
+    else {
+      const target = owner === "stress" ? ref : {kind:"workflow",workflowId:input.history.intentId};
+      after.stressPlans = [SavedStressPlanSchema.parse({formatVersion:1,id:"later",name:"Later plan",updatedAt:100,
+        plan:{formatVersion:1,target,load:{kind:"constant-vus",vus:1},termination:{maxIterations:2},
+          ...(owner === "stress" ? {} : {scenarios:[{target,name:"first",weight:1},{target:ref,name:"second",weight:1}]})}})];
+    }
+    input.currentFiles = projectFiles(after);
+    input.currentStamp = {...input.currentStamp,definitionRevision:createProjectSnapshot(after).definitionRevision};
+    await expect(buildSyncRollback(input)).rejects.toThrow("SYNC_PROTECTED_REFERENCE");
+  });
+  it("S07 refuses overlap and a newly added dependency outside the synchronized files", async () => {
+    const {f,after,input} = await rollbackFixture();
+    const edited = structuredClone(after);
+    edited.collections[0]!.apis[0]!.contract.metadata.description = "later edit to the same file";
+    input.currentFiles = projectFiles(edited);
+    input.currentStamp = {...input.currentStamp,definitionRevision:createProjectSnapshot(edited).definitionRevision};
+    await expect(buildSyncRollback(input)).rejects.toThrow("SYNC_ROLLBACK_CURRENT_CHANGED");
+
+    // The sync introduced just the model. A later API now references it.
+    const modelOnly = structuredClone(after);
+    modelOnly.collections[0]!.apis = [];
+    f.localProject.collections[0]!.apis = []; f.localProject.models = [];
+    input.beforeFiles = projectFiles(f.localProject); input.afterFiles = projectFiles(modelOnly);
+    input.history.before = digestProject(f.localProject,input.beforeFiles);
+    input.history.after = digestProject(modelOnly,input.afterFiles);
+    input.history.beforeStamp = {...input.history.beforeStamp,definitionRevision:input.history.before.definitionRevision};
+    input.history.afterStamp = {...input.history.afterStamp,definitionRevision:input.history.after.definitionRevision};
+    input.history.rollback = {beforeContent:contentReference(input.beforeFiles),afterContent:contentReference(input.afterFiles)};
+    input.currentFiles = projectFiles(after);
+    input.currentStamp = {...input.currentStamp,definitionRevision:createProjectSnapshot(after).definitionRevision};
+    await expect(buildSyncRollback(input)).rejects.toThrow("SYNC_PROTECTED_REFERENCE");
   });
   it("requires strict resolved rollback bodies and current baseline, ownership and budgets", async () => {
     const {input} = await rollbackFixture();

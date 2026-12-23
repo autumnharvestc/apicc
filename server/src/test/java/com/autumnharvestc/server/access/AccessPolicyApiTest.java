@@ -217,6 +217,19 @@ class AccessPolicyApiTest extends AccessHttpFixture {
         assertThat(decision(f).capabilities()).contains(Capability.PUBLICATION_MANAGE);
     }
 
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void legacyExecutionAndCredentialRulesDoNotGrantAttachmentMaintenance(boolean project) throws Exception {
+        Scope f = scope();
+        member(f, "EDITOR", 0).andExpect(status().isOk());
+        long revision = project ? 0 : 1;
+        caps(f, project, revision, Map.of("task.execute", "allow", "credential.manage", "deny")).andExpect(status().isOk());
+        assertThat(decision(f).capabilities()).contains(Capability.TASK_EXECUTE, Capability.MATERIAL_READ)
+                .doesNotContain(Capability.CREDENTIAL_MANAGE, Capability.ATTACHMENT_MANAGE);
+        caps(f, project, revision + 1, Map.of("material.read", "deny", "attachment.manage", "allow")).andExpect(status().isOk());
+        assertThat(decision(f).capabilities()).contains(Capability.TASK_EXECUTE, Capability.ATTACHMENT_MANAGE)
+                .doesNotContain(Capability.CREDENTIAL_MANAGE, Capability.MATERIAL_READ);
+    }
+
     @Test void managementViewIncludesCurrentRoleAndReadableCapabilityRows() throws Exception {
         Scope f = scope(); member(f, "VIEWER", 0).andExpect(status().isOk());
         var view = body(mvc.perform(get(f.projectUrl() + "/access-members/" + f.target().id()).header("Authorization", "Bearer " + f.owner().token()))
@@ -227,11 +240,11 @@ class AccessPolicyApiTest extends AccessHttpFixture {
         view.path("capabilities").forEach(rows::add);
         assertThat(rows).extracting(row -> row.path("code").asText()).doesNotHaveDuplicates()
                 .containsExactlyInAnyOrder("history.read", "history.publish", "script.edit", "credential.manage",
-                        "task.execute", "publication.manage", "mock.manage", "mock.logs.read", "audit.read",
+                        "task.execute", "material.read", "attachment.manage", "publication.manage", "mock.manage", "mock.logs.read", "audit.read",
                         "sync.manage", "sync.check", "sync.apply");
         assertThat(rows).allSatisfy(row -> {
             String code = row.path("code").asText();
-            boolean viewerFloor = java.util.Set.of("history.read", "mock.logs.read", "audit.read").contains(code);
+            boolean viewerFloor = java.util.Set.of("history.read", "mock.logs.read", "audit.read", "material.read").contains(code);
             String source = viewerFloor ? "builtin-role" : "role-floor";
             assertThat(row.path("mode").asText()).isEqualTo("inherit");
             assertThat(row.path("effective").isBoolean()).isTrue();

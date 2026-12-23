@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from 'node:util';
 import { stressPlanProjectionDigest } from '../host/stressPlanProjection.js';
 import { StressPlanSchema } from '@apicc/core/schema';
-import { CredentialError, collectNetworkDependencies, decodeContractProjectFiles, createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, testDataSelectionsForRequests, prepareNetworkRun, selectCredentialRequests, createHttpSession, createUserPluginHostFromSnapshot, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
+import { CredentialError, collectNetworkDependencies, decodeContractProjectFiles, createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, testDataSelectionsForRequests, prepareNetworkRun, createHttpSession, createUserPluginHostFromSnapshot, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
 import { ProjectAssetsSchema, ExecutionSnapshotSchema, ProjectExecutionAgentsSchema, SubmitJobSchema, PolicyConfigSchema, runtimeCompatibilityIdForRuntime, logicalNetworkPath, resolveEffectiveConfig, defaultAgentConfig, type ProjectAssets } from "../contract/index.js";
 import { prepareProjectFiles, invokeExecution, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectRunMaterials, createInputBudget, createExecutionRegistry } from "../host/index.js";
 import { createMemberMaterialsClient } from "./materials.js";
@@ -234,7 +234,7 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
             });
             binding.assertCurrent(); checkAlive();
             if (agent) return result as z.infer<typeof OnlineJobSchema>;
-            return OnlineLocalResultSchema.parse({ location: { kind: "local" }, runId: input.runId, snapshotId: snapshot.snapshotId, manifestHash: snapshot.assets.manifestHash, runtimeCompatibilityId, scriptTimeoutMs: effective.policy.scriptTimeoutMs, ...(localSession ? { debugSessionId: localSession.id } : {}), output: JSON.parse(JSON.stringify(result)) });
+            return OnlineLocalResultSchema.parse({ ...(Object.keys(input.materials.attachmentPaths ?? {}).length ? { attachmentPaths: input.materials.attachmentPaths } : {}), location: { kind: "local" }, runId: input.runId, snapshotId: snapshot.snapshotId, manifestHash: snapshot.assets.manifestHash, runtimeCompatibilityId, scriptTimeoutMs: effective.policy.scriptTimeoutMs, ...(localSession ? { debugSessionId: localSession.id } : {}), output: JSON.parse(JSON.stringify(result)) });
           }).then(result => { if (run) run.result = OnlineLocalResultSchema.parse(result); return result; }, error => {
             if (run) {
               const rawCode = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : error instanceof Error ? error.message.split(":", 1)[0]! : "";

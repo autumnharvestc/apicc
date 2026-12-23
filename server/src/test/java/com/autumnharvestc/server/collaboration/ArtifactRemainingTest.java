@@ -155,6 +155,150 @@ class ArtifactRemainingTest extends ArtifactHttpFixture {
         var f=fixture();item(f,"server-report",f.job());switch(state){case "pending"->jdbc.update("UPDATE execution_jobs SET report_state='pending' WHERE id=?",Long.parseLong(f.job()));case "expired"->jdbc.update("UPDATE execution_jobs SET report_state='expired' WHERE id=?",Long.parseLong(f.job()));case "missing"->jdbc.update("UPDATE execution_jobs SET report_content=NULL WHERE id=?",Long.parseLong(f.job()));case "hash"->jdbc.update("UPDATE execution_jobs SET report_hash=? WHERE id=?","b".repeat(64),Long.parseLong(f.job()));case "unsupported"->jdbc.update("UPDATE execution_jobs SET report_kind='unsupported' WHERE id=?",Long.parseLong(f.job()));}
         var result=mvc.perform(get(collaboration(f)+"/history/"+f.job()).param("source","server-report").header("Authorization","Bearer "+f.owner().token())).andReturn().getResponse();response(result,state.equals("expired")?410:state.equals("unsupported")?422:409,switch(state){case "pending"->"source_report_pending";case "expired"->"source_report_expired";case "missing"->"source_report_missing";case "hash"->"source_digest_mismatch";default->"source_report_unsupported";});
     }
+    @Test void projectUsageReportsLiveCapacityAndDoesNotExposeStoredContentToViewers()throws Exception {
+        var f=fixture();
+        var path=collaboration(f)+"/usage";
+        var actor="Bearer "+f.owner().token();
+        mvc.perform(get(path).header("Authorization","Bearer "+f.viewer().token())).andExpect(status().isForbidden());
+        var initial=body(mvc.perform(get(path).header("Authorization",actor)).andExpect(status().isOk()));
+        var preview=preview(f,f.owner(),member(f,"report"));
+        var during=body(mvc.perform(get(path).header("Authorization",actor)).andExpect(status().isOk()));
+        assertEquals(initial.at("/previews/used").asLong()+1,during.at("/previews/used").asLong());
+        assertTrue(during.at("/previews/limit").asLong()>0);
+        assertTrue(during.at("/storage/used").asLong()>initial.at("/storage/used").asLong());
+        assertFalse(during.has("body"));
+        mvc.perform(delete(collaboration(f)+"/previews/"+preview.path("id").asText()).header("Authorization",actor)).andExpect(status().isNoContent());
+        var cancelled=body(mvc.perform(get(path).header("Authorization",actor)).andExpect(status().isOk()));
+        assertEquals(initial.at("/previews/used"),cancelled.at("/previews/used"));
+        assertEquals(initial.at("/uploads/used"),cancelled.at("/uploads/used"));
+        var current=upload(f,f.owner());
+        var committed=body(mvc.perform(get(path).header("Authorization",actor)).andExpect(status().isOk()));
+        assertEquals(initial.at("/uploads/used").asLong()+1,committed.at("/uploads/used").asLong());
+        assertEquals(initial.at("/copies/used").asLong()+1,committed.at("/copies/used").asLong());
+        var existing=json.createObjectNode().put("title","Existing upload").put("includeEvidence",false);
+        existing.putObject("source").put("kind","member-history").put("uploadId",current.at("/source/uploadId").asText());
+        var pending=preview(f,f.owner(),existing);
+        var referenced=body(mvc.perform(get(path).header("Authorization",actor)).andExpect(status().isOk()));
+        assertEquals(committed.path("references").asLong()+1,referenced.path("references").asLong());
+        mvc.perform(delete(collaboration(f)+"/previews/"+pending.path("id").asText()).header("Authorization",actor)).andExpect(status().isNoContent());
+        var released=body(mvc.perform(get(path).header("Authorization",actor)).andExpect(status().isOk()));
+        assertEquals(committed.path("references"),released.path("references"));
+    }
+    @Test void mockTitleIsChargedPerRetainedCopyAndReleasedFromExpiredPreview()throws Exception {
+        var f=fixture();
+        mockEnabled(f,Map.of("sharedMockAllowed",true));
+        var suffix="对照".repeat(50);
+        var first=preview(f,f.owner(),mock(f).put("title","A"));
+        var firstCopy=confirm(f,f.owner(),first);
+        var second=preview(f,f.owner(),mock(f).put("title","A"+suffix));
+        var secondCopy=confirm(f,f.owner(),second);
+        assertEquals(first.path("plan"),second.path("plan"));
+        long delta=suffix.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        long previewGrowth=metadataBytes("PREVIEW",second)-metadataBytes("PREVIEW",first);
+        long copyGrowth=metadataBytes("ARTIFACT",secondCopy)-metadataBytes("ARTIFACT",firstCopy);
+        artifactTime.advance(600000);
+        storage.cleanup(Long.parseLong(f.workspace()),Long.parseLong(f.project()));
+        long previewId=Long.parseLong(second.path("id").asText());
+        assertAll(
+            ()->assertTrue(previewGrowth>=delta,"Preview charge must include the UTF-8 label"),
+            ()->assertTrue(copyGrowth>=delta,"Publication charge must include the UTF-8 label"),
+            ()->assertNull(jdbc.queryForObject("SELECT display_title FROM collaboration_previews WHERE id=?",String.class,previewId)),
+            ()->assertFalse(jdbc.queryForObject("SELECT metadata_json FROM collaboration_storage_objects WHERE kind='PREVIEW' AND object_id=?",String.class,previewId).contains(suffix)),
+            ()->assertEquals("A"+suffix,jdbc.queryForObject("SELECT display_title FROM collaboration_publications WHERE id=?",String.class,Long.parseLong(secondCopy.path("id").asText()))));
+    }
+    private long metadataBytes(String kind,JsonNode row) {
+        return jdbc.queryForObject("SELECT metadata_bytes FROM collaboration_storage_objects WHERE kind=? AND object_id=?",
+                Long.class,kind,Long.parseLong(row.path("id").asText()));
+    }
+    @Test void mockSummaryCarriesItsPrivateLabelWithoutChangingTheCompiledPlan()throws Exception {
+        var f=fixture();
+        mockEnabled(f,Map.of("sharedMockAllowed",true));
+        var candidate=preview(f,f.owner(),mock(f).put("title","Release rules"));
+        var path=collaboration(f)+"/publications";
+        var published=body(request(f.owner().token(),post(path),confirmation(candidate,UUID.randomUUID().toString())).andExpect(status().isCreated()));
+        assertEquals(candidate.path("plan"),published.path("plan"));
+        assertFalse(published.path("plan").toString().contains("Release rules"));
+        var page=body(mvc.perform(get(path).param("summary","1").header("Authorization","Bearer "+f.owner().token())).andExpect(status().isOk()));
+        assertEquals("Release rules",page.at("/items/0/title").asText());
+    }
+    @Test void publicationSummaryKeepsTitleAndExternalCountBehindExplicitOptIn()throws Exception {
+        var f=fixture();
+        var row=upload(f,f.editor());
+        var path=collaboration(f)+"/publications";
+        var auth="Bearer "+f.owner().token();
+        var old=body(mvc.perform(get(path).header("Authorization",auth)).andExpect(status().isOk()));
+        assertTrue(old.at("/items/0/title").isMissingNode());
+        var page=body(mvc.perform(get(path).param("summary","1").header("Authorization",auth)).andExpect(status().isOk()));
+        assertEquals(row.at("/artifact/title").asText(),page.at("/items/0/title").asText());
+        assertEquals(0,page.at("/items/0/activeExternalGrants").asInt(-1));
+        assertTrue(page.at("/items/0/artifact").isMissingNode());
+        var limited=body(mvc.perform(get(path).param("summary","1").header("Authorization","Bearer "+f.viewer().token())).andExpect(status().isOk()));
+        assertTrue(limited.at("/items/0/activeExternalGrants").isMissingNode());
+    }
+    @Test void versionAndIdentityLimitPublicationAndJobAssociations()throws Exception {
+        var f=fixture();
+        var auth="Bearer "+f.owner().token();
+        var path=collaboration(f);
+        var api=UUID.randomUUID().toString();
+        var other=UUID.randomUUID().toString();
+        var request=documentRequest(f);
+        ((ObjectNode)request.path("source")).putObject("scope").put("kind","apis").putArray("contractIds").add(api);
+        var wanted=confirm(f,f.owner(),preview(f,f.owner(),request)).path("id").asText();
+        ((ObjectNode)request.path("source")).putObject("scope").put("kind","apis").putArray("contractIds").add(other);
+        confirm(f,f.owner(),preview(f,f.owner(),request));
+        var first=body(mvc.perform(get(path+"/publications").param("limit","1").param("version","1")
+                .param("kind","document").param("apiId",api).header("Authorization",auth)).andExpect(status().isOk()));
+        assertTrue(first.path("items").isEmpty());
+        var next=first.path("nextCursor").asText();
+        assertFalse(next.isEmpty());
+        var second=body(mvc.perform(get(path+"/publications").param("limit","1").param("version","1").param("cursor",next)
+                .param("kind","document").param("apiId",api).header("Authorization",auth)).andExpect(status().isOk()));
+        assertEquals(wanted,second.at("/items/0/id").asText());
+        mvc.perform(get(path+"/publications").param("limit","1").param("version","1").param("cursor",next)
+                .param("kind","document").param("apiId",other).header("Authorization",auth)).andExpect(status().isBadRequest());
+        var suite=body(mvc.perform(get(path+"/history").param("version","1").param("apiId",api)
+                .header("Authorization",auth)).andExpect(status().isOk()));
+        assertTrue(suite.path("items").isEmpty());
+        jdbc.update("UPDATE execution_jobs SET debug_api_id=? WHERE id=?",api,Long.valueOf(f.job()));
+        var match=body(mvc.perform(get(path+"/history").param("version","1").param("apiId",api)
+                .header("Authorization",auth)).andExpect(status().isOk()));
+        assertEquals(f.job(),match.at("/items/0/jobId").asText());
+    }
+    @Test void historyFiltersRetainIdentityAcrossMixedPages()throws Exception {
+        var f=fixture();
+        var actor=f.owner().id();
+        var auth="Bearer "+f.owner().token();
+        var path=collaboration(f)+"/history";
+        upload(f,f.editor());
+        upload(f,f.owner());
+        var first=body(mvc.perform(get(path).param("actor",actor).param("limit","1")
+                .header("Authorization",auth)).andExpect(status().isOk()));
+        var cursor=first.path("nextCursor").asText();
+        assertFalse(cursor.isEmpty());
+        var second=body(mvc.perform(get(path).param("actor",actor).param("limit","1").param("cursor",cursor)
+                .header("Authorization",auth)).andExpect(status().isOk()));
+        // Uploads and archived jobs use independent clocks. Check both pages in either order.
+        var rows=List.of(first.at("/items/0"),second.at("/items/0"));
+        assertTrue(rows.stream().allMatch(row -> actor.equals(row.path("createdBy").asText())));
+        assertTrue(rows.stream().anyMatch(row -> f.job().equals(row.path("jobId").asText())));
+        assertTrue(rows.stream().anyMatch(row -> "member-history".equals(row.path("source").asText())));
+        assertEquals("",second.path("nextCursor").asText());
+        mvc.perform(get(path).param("actor",f.editor().id()).param("limit","1").param("cursor",cursor)
+                .header("Authorization",auth)).andExpect(status().isBadRequest());
+        var fixed=body(mvc.perform(get(path).param("actor",actor).param("job",f.job())
+                .param("version","1").param("definition","1").param("source","server-report")
+                .param("since","1").header("Authorization",auth)).andExpect(status().isOk()));
+        assertEquals(1,fixed.path("items").size());
+        assertEquals(f.assets().path("manifestHash").asText(),fixed.at("/items/0/definitionDigest").asText());
+        assertEquals("1",fixed.at("/items/0/definitionVersion").asText());
+        for (var entry:Map.of("version","2","job","999999999","until","1").entrySet()) {
+            var empty=body(mvc.perform(get(path).param(entry.getKey(),entry.getValue())
+                    .header("Authorization",auth)).andExpect(status().isOk()));
+            assertTrue(empty.path("items").isEmpty(),entry.getKey());
+        }
+        mvc.perform(get(path).param("since","2").param("until","1").header("Authorization",auth)).andExpect(status().isBadRequest());
+        mvc.perform(get(path).param("actor","-1").header("Authorization",auth)).andExpect(status().isBadRequest());
+    }
     @Test void remainingHistoryRuntimeAndPrivacy()throws Exception{
         var f=fixtureWithPermit();var initial=history(f,f.owner());assertTrue(jdbc.queryForObject("SELECT permit_id FROM execution_jobs WHERE id=?",Long.class,Long.parseLong(f.job()))>0);var runtime=initial.path("items").get(0).path("runtime");
         var changed=json.createObjectNode().put("protocolVersion",1).put("sessionId","later-session").put("coreBuildId","b".repeat(64)).put("scriptApiId",SCRIPT).put("nodeVersion","22.19.0").put("v8Version","12.4.254.21-node.29").put("runtimeCompatibilityId",RUNTIME);changed.putArray("capabilities").add("task:suite").add("protocol:http").add("script:trusted-core");changed.set("configuration",json.valueToTree(Map.of("configVersion","0","appliedConfigVersion","0","pendingFields",List.of(),"restartRequiredFields",List.of(),"status","applied")));request(f.agentToken(),post("/api/v1/runner/runtime"),changed).andExpect(status().isOk());assertEquals("b".repeat(64),json.readTree(jdbc.queryForObject("SELECT description_json FROM execution_agent_runtime WHERE agent_id=?",String.class,Long.parseLong(f.agent()))).path("coreBuildId").asText(),"current real registration actually changed after fixed permit");

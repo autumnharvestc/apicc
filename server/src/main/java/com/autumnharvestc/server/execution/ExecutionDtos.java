@@ -37,9 +37,11 @@ public final class ExecutionDtos {
     public record CredentialSelection(String refId,String version) {}
     public record CredentialMetadata(String refId,String version,String status) {}
     public record CredentialValue(String refId,String version,String value) {}
-    public record AttachmentWrite(String refId,String expectedVersion,String kind,String contentBase64) {}
+    public record AttachmentWrite(String refId,String expectedVersion,String kind,String contentBase64,String fileName) {}
     public record AttachmentSelection(String refId,String version,String hash) {}
-    public record AttachmentMetadata(String refId,String version,String hash,long size,String kind) {}
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public record AttachmentMetadata(String refId,String version,String hash,long size,String kind,String fileName) {}
+    public record AttachmentBindingsWrite(String expectedVersion,Map<String,AttachmentSelection> attachmentPaths) {}
     public record AttachmentValue(String refId,String version,String hash,long size,String kind,String contentBase64) {}
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     public record MaterialSelection(String projectId,List<CredentialSelection> credentials,List<AttachmentSelection> attachments,Map<String,AttachmentSelection> attachmentPaths) {

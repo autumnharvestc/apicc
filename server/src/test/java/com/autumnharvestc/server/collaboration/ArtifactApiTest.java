@@ -116,6 +116,30 @@ class ArtifactApiTest extends ArtifactHttpFixture {
             ()->assertTrue(candidate.path("artifact").equals(read.path("artifact")),"exact candidate bytes read back"),()->assertEquals(candidate.path("candidateDigest").asText(),read.path("digest").asText()),()->assertEquals(1,publicationCount(f)),()->assertEquals(1,rpc.requests.size(),"confirm/read never reproject"));
         var operation=body(mvc.perform(get(collaboration(f)+"/operations/"+intent).header("Authorization","Bearer "+f.owner().token())).andExpect(status().isOk()));assertEquals(published.path("id").asText(),operation.path("publicationId").asText());assertFalse(operation.has("artifact"));
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void publicationOriginBindsInternalReferencesToTheCurrentReader(boolean document)throws Exception {
+        var f=fixture();
+        var request=document?documentRequest(f):reportRequest(f);
+        var originalId=UUID.randomUUID().toString();
+        if(document) ((com.fasterxml.jackson.databind.node.ObjectNode)request.at("/source/scope"))
+                .put("kind","apis").putArray("contractIds").add(originalId);
+        var published=publish(f,preview(f,f.owner(),request),UUID.randomUUID().toString());
+        var path=collaboration(f)+"/publications/"+published.path("id").asText()+"/origin";
+        var value=body(mvc.perform(get(path).header("Authorization","Bearer "+f.viewer().token())).andExpect(status().isOk()));
+        assertEquals(published.path("id"),value.path("publicationId"));
+        assertEquals(published.path("digest"),value.path("digest"));
+        assertFalse(value.has("artifact"));assertFalse(value.has("claim"));
+        if(document) assertEquals(originalId,value.at("/scope/contractIds/0").asText());
+        else {
+            assertTrue(value.path("snapshotId").asText().matches("[1-9][0-9]*"));
+            capability(f,f.viewer(),"history.read","deny");
+            mvc.perform(get(path).header("Authorization","Bearer "+f.viewer().token())).andExpect(status().isForbidden());
+        }
+        mvc.perform(get(path).header("Authorization","Bearer "+actor().token())).andExpect(status().isForbidden());
+        var other=path.replace("/projects/"+f.project()+"/","/projects/"+f.other()+"/");
+        mvc.perform(get(other).header("Authorization","Bearer "+f.owner().token())).andExpect(status().isNotFound());
+    }
     @Test void publicationEditorWithExplicitPurposeDoesNotNeedPolicyManagerRole()throws Exception {
         var f=fixture();capability(f,f.editor(),"publication.manage","allow");var candidate=preview(f,f.editor(),documentRequest(f));
         request(f.editor().token(),post(collaboration(f)+"/publications"),confirmation(candidate,UUID.randomUUID().toString())).andExpect(status().isCreated());assertEquals(1,publicationCount(f));

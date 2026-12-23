@@ -29,11 +29,60 @@ class SyncRetentionTest extends SyncApplicationHttpFixture {
         var source=createUrlSource("/fast");var patch=json.createObjectNode().put("formatVersion",1).put("intentId",newIntent()).put("expectedRevision","0");patch.set("policy",json.createObjectNode().put("formatVersion",1).put("scope","project").put("revision","1").put("historyMaxEntries",1));sourceRequest("PUT","/policy",f.owner(),patch).andExpect(status().isOk());var first=body(sourceRequest("POST","/applications",editor(),application(checkToCandidate(source))).andExpect(status().isOk()));var accepted=submit(source,checkBody().put("expectedAssetVersion","3"));var check=awaitCheck(accepted.path("checkId").asText());assertThat(check.path("state").asText()).isEqualTo("succeeded");sourceRequest("POST","/applications",editor(),application(candidate(check.path("candidateId").asText()))).andExpect(status().isConflict());assertThat(currentVersion()).isEqualTo("3");assertThat(readOwnOperation(first.path("intentId").asText())).isEqualTo(first);
     }
 
-    @Test void activeRollbackOwnsItsPersistedHistoryUntilItsFinalTransactionSettles() throws Exception {
-        var source=createUrlSource("/fast");var first=body(sourceRequest("POST","/applications",editor(),application(checkToCandidate(source))).andExpect(status().isOk()));var accepted=submit(source,checkBody().put("expectedAssetVersion","3"));var done=awaitCheck(accepted.path("checkId").asText());sourceRequest("POST","/applications",editor(),application(candidate(done.path("candidateId").asText()))).andExpect(status().isOk());
-        var request=json.createObjectNode().put("formatVersion",1).put("intentId",newIntent()).put("sourceId",source.path("id").asText()).put("historyId",first.path("historyId").asText()).put("expectedAssetVersion","4").put("expectedSourceRevision","1");java.nio.file.Files.deleteIfExists(node.directory.resolve("resolve-held"));control("/hold-resolve");var pending=java.util.concurrent.CompletableFuture.supplyAsync(()->{try{return sourceRequest("POST","/rollbacks",editor(),request).andReturn().getResponse().getStatus();}catch(Exception e){throw new java.util.concurrent.CompletionException(e);}});
-        try{awaitNode("resolve-held");jdbc.update("UPDATE sync_history SET created_at=DATEADD('DAY',-31,CURRENT_TIMESTAMP) WHERE project_id=?",Long.parseLong(f.project()));jdbc.update("UPDATE sync_operations SET created_at=DATEADD('DAY',-31,CURRENT_TIMESTAMP) WHERE project_id=?",Long.parseLong(f.project()));retention.cleanup(Long.parseLong(f.workspace()),Long.parseLong(f.project()));assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sync_history WHERE project_id=? AND id=?",Integer.class,Long.parseLong(f.project()),first.path("historyId").asText())).isEqualTo(1);}finally{control("/release-resolve");}
-        assertThat(pending.get(10,java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(200);assertThat(readOwnOperation(first.path("intentId").asText())).isEqualTo(first);assertThat(currentVersion()).isEqualTo("5");
+    @Test void releasingAnUnreachedResolveBarrierDoesNotBlockTheNextOperation() throws Exception {
+        var view=checkToCandidate(createUrlSource("/fast"));
+        control("/hold-resolve");
+        control("/release-resolve");
+        assertThat(application(view).path("decisionsDigest").asText()).hasSize(64);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void activeRollbackOwnsItsPersistedHistoryUntilItsFinalTransactionSettles(boolean competingApply) throws Exception {
+        var source=createUrlSource("/fast");
+        var first=body(sourceRequest("POST","/applications",editor(),application(checkToCandidate(source))).andExpect(status().isOk()));
+        long w=Long.parseLong(f.workspace()),p=Long.parseLong(f.project());
+        String historyId=first.path("historyId").asText();
+        // A newer baseline already present at admission must refuse the rollback before RPC.
+        // To test ownership during the RPC, admit it first, then move the source head.
+        var next=competingApply?submit(source,checkBody().put("expectedAssetVersion","3")):null;
+        var competing=competingApply?application(candidate(awaitCheck(next.path("checkId").asText()).path("candidateId").asText())):null;
+        if(!competingApply)editProjectWithCurrentVersion();
+        var request=json.createObjectNode().put("formatVersion",1).put("intentId",newIntent())
+            .put("sourceId",source.path("id").asText()).put("historyId",historyId)
+            .put("expectedAssetVersion",currentVersion()).put("expectedSourceRevision","1");
+        var preview=body(sourceRequest("POST","/rollbacks/preview",editor(),request).andExpect(status().isOk()));
+        request.put("previewDigest",preview.path("digest").asText());
+        java.nio.file.Files.deleteIfExists(node.directory.resolve("resolve-held"));
+        control("/hold-resolve");
+        var pending=java.util.concurrent.CompletableFuture.supplyAsync(()->{
+            try{return sourceRequest("POST","/rollbacks",editor(),request).andReturn().getResponse();}
+            catch(Exception e){throw new java.util.concurrent.CompletionException(e);}
+        });
+        try {
+            awaitNode("resolve-held");
+            if(competingApply)sourceRequest("POST","/applications",editor(),competing).andExpect(status().isOk());
+            jdbc.update("UPDATE sync_history SET created_at=DATEADD('DAY',-31,CURRENT_TIMESTAMP) WHERE project_id=? AND id=?",p,historyId);
+            jdbc.update("UPDATE sync_operations SET created_at=DATEADD('DAY',-31,CURRENT_TIMESTAMP) WHERE project_id=?",p);
+            retention.cleanup(w,p);
+            var owners=jdbc.queryForObject("SELECT active_owners_json FROM sync_history WHERE project_id=? AND id=?",String.class,p,historyId);
+            assertThat(json.readTree(owners).size()).isEqualTo(1);
+            if(competingApply) {
+                // No source or unexpired receipt owns this history now. Only the active pin keeps it alive.
+                assertThat(jdbc.queryForObject("SELECT reference_count FROM sync_history WHERE project_id=? AND id=?",Integer.class,p,historyId)).isEqualTo(1);
+            }
+        } finally {
+            control("/release-resolve");
+        }
+        var response=pending.get(10,java.util.concurrent.TimeUnit.SECONDS);
+        assertThat(response.getStatus()).isEqualTo(competingApply?409:200);
+        if(competingApply) {
+            assertThat(json.readTree(response.getContentAsByteArray()).path("code").asText()).isEqualTo("SYNC_ROLLBACK_CURRENT_CHANGED");
+            assertThat(applicationMutationCount(request.path("intentId").asText())).isZero();
+        }
+        assertThat(readOwnOperation(first.path("intentId").asText())).isEqualTo(first);
+        assertThat(currentVersion()).isEqualTo(competingApply?"4":"5");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sync_history WHERE project_id=? AND id=?",Integer.class,p,historyId)).isZero();
     }
     @Autowired com.autumnharvestc.server.collaboration.policy.DeploymentPolicyProperties deployment;
     @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(strings={"cancel","failure"})

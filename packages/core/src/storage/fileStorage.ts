@@ -12,7 +12,7 @@ export const fileStorage = {
     return decodeContractWorkspace(root);
   },
 
-  async save(root: string, workspace: Workspace, options: StorageSaveOptions & Pick<SaveOptions, "assertDirectory"> & { preserveUnchanged?: boolean }) {
+  async save(root: string, workspace: Workspace, options: StorageSaveOptions & SaveOptions & { preserveUnchanged?: boolean }) {
     await options.assertDirectory?.();
     const { preserveUnchanged, ...saveOptions } = options;
     let plan = encodeContractWorkspace(workspace);

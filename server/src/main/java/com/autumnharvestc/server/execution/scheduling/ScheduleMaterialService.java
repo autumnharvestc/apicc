@@ -29,7 +29,7 @@ public class ScheduleMaterialService {
             total=add(total,registration.valueBytesUpperBound(),limit);selected.add(registration.selection());
         }
         var mapping=m.attachmentPaths()==null?Map.<String,AttachmentSelection>of():m.attachmentPaths();
-        var available=attachments.list(subject,String.valueOf(ws),String.valueOf(project));refs.clear();
+        var available=attachments.listAuthorized(ws,project);refs.clear();
         for(var attachment:m.attachments()){
             if(attachment==null||!refs.add(attachment.refId()))throw error(BAD_REQUEST,"validation_failed","附件引用不能重复或为空");id(attachment.version());
             var meta=available.stream().filter(a->a.refId().equals(attachment.refId())).findFirst().orElseThrow(()->error(CONFLICT,"attachment_missing","已上传附件不存在"));

@@ -5,6 +5,47 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 class SyncRollbackTest extends SyncApplicationHttpFixture {
+    @Test void expiredHistoryRefusesBothFreshPreviewAndEarlierConfirmationWithoutNewWrites() throws Exception {
+        var receipt=body(sourceRequest("POST","/applications",editor(),application(checkToCandidate(createUrlSource("/fast")))).andExpect(status().isOk()));
+        var request=rollback(receipt);
+        var preview=body(sourceRequest("POST","/rollbacks/preview",editor(),request).andExpect(status().isOk()));
+        var id=receipt.path("historyId").asText();
+        var project=Long.parseLong(f.project());
+        var version=currentVersion();
+        var count=jdbc.queryForObject("SELECT COUNT(*) FROM sync_history WHERE project_id=?",Long.class,project);
+        // Age this fixture's history, preserving its integrity check and the current source pin.
+        var entry=(ObjectNode)json.readTree(jdbc.queryForObject("SELECT history_json FROM sync_history WHERE project_id=? AND id=?",String.class,project,id));
+        entry.remove("integritySha256");
+        entry.put("createdAtMs",System.currentTimeMillis()-31L*86400000L);
+        jdbc.update("UPDATE sync_history SET history_json=? WHERE project_id=? AND id=?",SyncHistoryService.seal(json,"history",entry).toString(),project,id);
+        var rejected=body(sourceRequest("POST","/rollbacks/preview",editor(),request).andExpect(status().isConflict()));
+        assertThat(rejected.path("code").asText()).isEqualTo("sync_history_expired");
+        var stale=body(sourceRequest("POST","/rollbacks",editor(),request.put("previewDigest",preview.path("digest").asText())).andExpect(status().isConflict()));
+        assertThat(stale.path("code").asText()).isEqualTo("sync_history_expired");
+        assertThat(currentVersion()).isEqualTo(version);
+        assertThat(applicationMutationCount(request.path("intentId").asText())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sync_history WHERE project_id=?",Long.class,project)).isEqualTo(count);
+    }
+    @Test void newerUnrelatedEditRequiresFreshPreviewAndSurvivesRollback() throws Exception {
+        var receipt=body(sourceRequest("POST","/applications",editor(),application(checkToCandidate(createUrlSource("/fast")))).andExpect(status().isOk()));
+        var request=rollback(receipt);
+        var stale=body(sourceRequest("POST","/rollbacks/preview",editor(),request).andExpect(status().isOk()));
+        editProjectWithCurrentVersion();
+        String version=currentVersion();
+        request.put("expectedAssetVersion",version);
+        sourceRequest("POST","/rollbacks",editor(),request).andExpect(status().isConflict());
+        sourceRequest("POST","/rollbacks",editor(),request.deepCopy().put("previewDigest",stale.path("digest").asText())).andExpect(status().isConflict());
+        assertThat(applicationMutationCount(request.path("intentId").asText())).isZero();
+        assertThat(currentVersion()).isEqualTo(version);
+        var fresh=body(sourceRequest("POST","/rollbacks/preview",editor(),request).andExpect(status().isOk()));
+        assertThat(fresh.path("stamp").path("assetVersion").asText()).isEqualTo(version);
+        assertThat(fresh.path("digest")).isNotEqualTo(stale.path("digest"));
+        assertThat(fresh.path("historyDigest").asText()).hasSize(64);
+        sourceRequest("POST","/rollbacks",editor(),request.put("previewDigest",fresh.path("digest").asText())).andExpect(status().isOk());
+        var current=assets.get(users.findById(Long.parseLong(editor().id())).orElseThrow(),f.workspace(),f.project());
+        assertThat(current.files().stream().filter(file->file.path().equals("project.yaml")).findFirst().orElseThrow().content()).contains("T9 changed");
+        assertThat(currentVersion()).isEqualTo(Long.toString(Long.parseLong(version)+1));
+    }
     @Test void previewUsesCurrentAssetsWithoutCommittingThenRevalidatesTheFullPlan() throws Exception {
         var receipt=body(sourceRequest("POST","/applications",editor(),application(checkToCandidate(createUrlSource("/fast")))).andExpect(status().isOk()));
         var request=rollback(receipt);

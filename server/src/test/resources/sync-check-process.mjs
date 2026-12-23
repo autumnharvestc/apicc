@@ -18,7 +18,10 @@ const source=createServer((req,res)=>{
   if(req.url.startsWith('/set-revision/')){const [, ,id,revision]=req.url.split('/');revisions.set(id,revision);res.end('set');return;}
   if(req.url==='/fail-classify'){failClassify=true;res.end('armed');return;}
   if(req.url==='/hold-resolve'){holdResolve=true;res.end('armed');return;}
-  if(req.url==='/release-resolve'){releaseResolve?.();releaseResolve=undefined;res.end('released');return;}
+  if(req.url==='/release-resolve'){
+    holdResolve=false; // A rejected request may have returned before reaching the barrier.
+    releaseResolve?.();releaseResolve=undefined;res.end('released');return;
+  }
   if(req.url==='/control') {res.end(JSON.stringify({calls,cache304,...runtime.sourceCapacity()}));return;}
   if(req.url==='/drop-next') {dropNextRead=true;res.end('armed');return;}
   if(req.url.startsWith('/release/')) {const id=req.url.slice(9);blocked.get(id)?.end(rawText);blocked.delete(id);res.end('released');return;}
@@ -52,7 +55,12 @@ async function forward(req,res){
   const operation=parsed?.operation,requestId=parsed?.requestId;
   const preserve=dropNextRead&&operation==='sync-read';if(preserve){dropNextRead=false;lostResponse=res;}
   await appendFile(join(directory,'rpc-trace.jsonl'),JSON.stringify({phase:'received',operation,requestId,bytes:body.length})+'\n');if(failClassify&&operation==='classify-asset-mutation'){failClassify=false;res.writeHead(503);res.end('synthetic classifier unavailable');return;}
-  const pause=holdResolve&&(operation==='sync-resolve'||operation==='sync-rollback');if(pause){holdResolve=false;await writeFile(join(directory,'resolve-held'),'held');await new Promise(done=>{releaseResolve=done;});}
+  if(holdResolve&&(operation==='sync-resolve'||operation==='sync-rollback')){
+    holdResolve=false;
+    const released=new Promise(done=>{releaseResolve=done;});
+    await writeFile(join(directory,'resolve-held'),'held');
+    await released;
+  }
   if(res.destroyed&&!preserve)return;
   const transportError=error=>{void appendFile(join(directory,'rpc-trace.jsonl'),JSON.stringify({phase:'error',operation,requestId,code:error.code})+'\n').catch(failFixture);if(!res.destroyed)res.destroy();};
   const upstream=request(new URL(req.url,runtime.url),{method:req.method,headers:req.headers},reply=>{

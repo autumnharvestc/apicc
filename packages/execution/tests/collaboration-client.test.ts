@@ -35,6 +35,21 @@ function setup(response: unknown, options?: { actor?: string }) {
   const client = createMemberCollaborationClient({ session: { captureExecution: () => ({ serverId: context.serverId, userId: options?.actor ?? '7', token: () => 'synthetic-token', assertCurrent() {} }) }, fetch: async (url, init) => { requests.push({ url: String(url), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined, auth: new Headers(init?.headers).get('authorization') }); return response === undefined ? new Response(null, { status: 204 }) : Response.json(response); } });
   return { client, requests };
 }
+it('C01 reads only the selected member copy over the project-bound transport', async () => {
+  const { client, requests } = setup(publication());
+  expect(typeof client.readPublication).toBe('function');
+  await client.readPublication(context, { publicationId: '41' });
+  expect(requests[0]).toMatchObject({ method: 'GET', url: 'https://control.test/api/v1/workspaces/11/projects/33/collaboration/publications/41' });
+  await expect(client.readPublication(context, { publicationId: '../other' })).rejects.toThrow();
+  expect(requests).toHaveLength(1);
+});
+it('V02 requests private source references for one authenticated publication, never using projected IDs', async () => {
+  const origin = {publicationId:'41', digest:publication().digest, scope:{kind:'apis',contractIds:['original-api']},snapshotId:null};
+  const { client, requests } = setup(origin);
+  expect(await client.readOrigin(context,{publicationId:'41'})).toEqual(origin);
+  expect(requests[0]).toMatchObject({method:'GET',url:'https://control.test/api/v1/workspaces/11/projects/33/collaboration/publications/41/origin'});
+  await expect(client.readOrigin(context,{publicationId:'42'})).rejects.toThrow();
+});
 const cases: { name: string; input: unknown; method: string; path: string; response: () => unknown; body?: unknown }[] = [
   { name: 'readPolicy', input: {}, method: 'GET', path: '/policy', response: policy },
   { name: 'listHistory', input: { source: 'server-report', limit: 50, cursor: 'bound', conclusion: 'unknown' }, method: 'GET', path: '/history?source=server-report&limit=50&cursor=bound&conclusion=unknown', response: () => ({ items: [history()], nextCursor: 'next' }) },
@@ -46,6 +61,7 @@ const cases: { name: string; input: unknown; method: string; path: string; respo
   { name: 'listPublications', input: { limit: 50 }, method: 'GET', path: '/publications?limit=50', response: () => { const { artifact: _artifact, ...metadata } = publication(); return { items: [{ ...metadata, policyRevision: 2 }], nextCursor: null }; } },
   { name: 'createGrant', input: { publicationId: '41', operationIntent: 'grant-1', purpose: 'view', audience: 'external', downloadAllowed: false, expectedRevision: 3 }, method: 'POST', path: '/publications/41/grants', response: grant },
   { name: 'rotateGrant', input: { grantId: '42', operationIntent: 'rotate-1', expectedRevision: 1 }, method: 'POST', path: '/grants/42/rotate', response: grant },
+  { name: 'cancelPreview', input: { previewId: '40' }, method: 'DELETE', path: '/previews/40', response: () => undefined },
   { name: 'revokeGrant', input: { grantId: '42', expectedRevision: 1 }, method: 'DELETE', path: '/grants/42', response: () => undefined },
   { name: 'setMockEnabled', input: { publicationId: '41', enabled: false, expectedRevision: 3 }, method: 'POST', path: '/publications/41/disable', response: publication },
   { name: 'readAudit', input: { limit: 50, cursor: 'bound', object: 'PROJECT:33', actor: '7', time: '2026-11-01T00:00:00Z/2026-11-03T00:00:00Z' }, method: 'GET', path: '/audit?limit=50&cursor=bound&object=PROJECT%3A33&actor=7&time=2026-11-01T00%3A00%3A00Z%2F2026-11-03T00%3A00%3A00Z', response: audit },
@@ -122,7 +138,7 @@ it('accepts a server-supported member report and refuses a document upload befor
 it.each(cases)('$name consumes its actual finite member contract at $path', async test => {
   const response = test.response(), { client, requests } = setup(response);
   expect(await (client as any)[test.name](context, test.input)).toEqual(response);
-  expect(requests).toEqual([{ url: prefix + test.path, method: test.method, body: test.method === 'GET' ? undefined : test.body ?? Object.fromEntries(Object.entries(test.input as object).filter(([key]) => !['publicationId', 'grantId', 'enabled'].includes(key))), auth: 'Bearer synthetic-token' }]);
+  expect(requests).toEqual([{ url: prefix + test.path, method: test.method, body: test.method === 'GET' || test.name === 'cancelPreview' ? undefined : test.body ?? Object.fromEntries(Object.entries(test.input as object).filter(([key]) => !['publicationId', 'grantId', 'enabled'].includes(key))), auth: 'Bearer synthetic-token' }]);
 });
 
 // Legal positive payload first, then one added unknown property must not cross the strict boundary.
@@ -203,4 +219,38 @@ it.each(['missing','private','value-type'])('refuses malformed grant directory c
   if (mutation === 'private') response.constraints.sensitiveRules = ['private'];
   if (mutation === 'value-type') response.constraints.externalSharingAllowed.value = 'true';
   await expect(setup(response).client.listGrants(context, { publicationId: '41' })).rejects.toThrow();
+});
+
+it('C08 binds history identity, interval and definition version to the bounded request', async () => {
+  const query={source:'server-report' as const,job:'40',actor:'7',version:'1',since:'1234',until:'4567',definition:'1' as const};
+  const row={...history(),definitionVersion:'1',definitionDigest:'b'.repeat(64)};
+  const {client,requests}=setup({items:[row],nextCursor:null});
+  expect((await client.listHistory(context, query)).items).toEqual([row]);
+  expect(Object.fromEntries(new URL(requests[0]!.url).searchParams)).toEqual(query);
+  await expect(client.listHistory(context, {...query,actor:'x'})).rejects.toThrow();
+  expect(requests).toHaveLength(1);
+});
+
+it('V02-1 rejects unfiltered legacy responses when an exact API association was requested',async()=>{
+  const query={version:'1',apiId:'e7965f29-d96a-4b63-98a4-a6041484f610'};
+  for (const method of ['listHistory','listPublications'] as const) {
+    await expect(setup({items:[],nextCursor:null}).client[method](context,query)).rejects.toThrow('collaboration-source-changed');
+    expect((await setup({items:[],nextCursor:null,matchedApiId:query.apiId}).client[method](context,query)).items).toEqual([]);
+  }
+});
+
+it('C05 keeps an opted-in publication title and active external grant count without loading a body', async()=>{
+  const {client,requests}=setup({items:[],nextCursor:null});
+  await client.listPublications(context,{summary:'1'});
+  expect(requests[0]!.url).toContain('summary=1');
+});
+
+it('C08 preserves archived job identity when report_kind is null for ordinary runs', async () => {
+  const agent={...history(),source:'server-report',kind:null,state:'archived',jobId:'10',executionId:'11'};
+  const stress={...agent,id:'7',kind:'stress',jobId:'7',executionId:'8'};
+  const rows=[agent,stress];
+  expect((await setup({items:rows,nextCursor:''}).client.listHistory(context)).items).toEqual(rows);
+  for(const bad of [{...agent,source:'member-history'},{...agent,kind:{}}]) {
+    await expect(setup({items:[bad],nextCursor:''}).client.listHistory(context)).rejects.toThrow();
+  }
 });

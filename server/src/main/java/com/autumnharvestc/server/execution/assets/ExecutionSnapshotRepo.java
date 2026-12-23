@@ -30,14 +30,16 @@ public class ExecutionSnapshotRepo {
         var now = OffsetDateTime.now(ZoneOffset.UTC);
         if (ids.appAssigned()) {
             id = ids.nextId();
-            jdbc.update("INSERT INTO execution_snapshots (id,workspace_id,project_id,created_by,created_at,assets_json) VALUES (?,?,?,?,?,?)",
-                id, Long.parseLong(assets.workspaceId()), Long.parseLong(assets.projectId()), userId, now, bytes);
+            jdbc.update("INSERT INTO execution_snapshots (id,workspace_id,project_id,created_by,created_at,assets_json,asset_version,asset_digest) VALUES (?,?,?,?,?,?,?,?)",
+                id, Long.parseLong(assets.workspaceId()), Long.parseLong(assets.projectId()), userId, now, bytes, Long.parseLong(assets.version()), assets.manifestHash());
         } else {
             var keys = new GeneratedKeyHolder();
             jdbc.update(connection -> {
-                PreparedStatement statement = connection.prepareStatement("INSERT INTO execution_snapshots (workspace_id,project_id,created_by,created_at,assets_json) VALUES (?,?,?,?,?)", new String[]{"id"});
+                PreparedStatement statement = connection.prepareStatement("INSERT INTO execution_snapshots (workspace_id,project_id,created_by,created_at,assets_json,asset_version,asset_digest) VALUES (?,?,?,?,?,?,?)", new String[]{"id"});
                 statement.setLong(1, Long.parseLong(assets.workspaceId())); statement.setLong(2, Long.parseLong(assets.projectId()));
-                statement.setLong(3, userId); statement.setObject(4, now); statement.setString(5, bytes); return statement;
+                statement.setLong(3, userId); statement.setObject(4, now); statement.setString(5, bytes);
+                statement.setLong(6, Long.parseLong(assets.version())); statement.setString(7, assets.manifestHash());
+                return statement;
             }, keys);
             id = Objects.requireNonNull(keys.getKey()).longValue();
         }

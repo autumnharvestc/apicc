@@ -42,6 +42,7 @@ public class ProjectCredentialService {
         return new CredentialMetadata(ref,String.valueOf(next),"available");
     }
     public List<CredentialMetadata> list(UserAccount caller,String ws,String project){
+        agents.requireCapability(caller,ws,project,com.autumnharvestc.server.access.Capability.MATERIAL_READ);
         var entity=agents.requireProject(caller,ws,project,false);
         return store.list(entity.workspaceId(),entity.id()).stream().map(row->{
             String status="missing";
@@ -52,6 +53,7 @@ public class ProjectCredentialService {
     public record Registration(String refId,String version,String status) {}
     /** Registration only: does not decrypt or claim that the deployment key can open ciphertext. */
     public List<Registration> registrations(UserAccount caller,String ws,String project){
+        agents.requireCapability(caller,ws,project,com.autumnharvestc.server.access.Capability.MATERIAL_READ);
         var entity=agents.requireProject(caller,ws,project,false);
         return store.list(entity.workspaceId(),entity.id()).stream().filter(r->r.ciphertext()!=null).map(r->new Registration(r.refId(),String.valueOf(r.version()),"registered")).toList();
     }

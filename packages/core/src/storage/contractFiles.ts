@@ -1169,7 +1169,7 @@ async function assembleWorkspace(
 
 export async function validateProspectiveContractFiles(
   files: ReadonlyMap<string, string | Uint8Array>,
-): Promise<{ problems: LoadProblem[]; readOnly: boolean }> {
+): Promise<{ problems: LoadProblem[]; readOnly: boolean; workspace: ContractWorkspace }> {
   const snapshot = new Map<string, { size: number; content: Buffer }>();
   for (const [path, content] of files) {
     const safePath = validateRelativeFilePath(path);
@@ -1178,7 +1178,7 @@ export async function validateProspectiveContractFiles(
     snapshot.set(safePath, { size: bytes.byteLength, content: bytes });
   }
   const state = await assembleWorkspace(".", [], "prospective", snapshot);
-  return { problems: state.problems, readOnly: state.readOnly };
+  return { problems: state.problems, readOnly: state.readOnly, workspace: state.workspace };
 }
 
 export async function decodeContractWorkspace(

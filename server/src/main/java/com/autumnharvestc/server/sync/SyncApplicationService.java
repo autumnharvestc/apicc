@@ -56,17 +56,23 @@ public class SyncApplicationService {
         if(preview){
             var summary=json.createObjectNode().put("digest",plan.path("candidateDigest").asText()).put("sourceId",sourceId)
                 .put("historyId",input.path("historyId").asText());
+            if (!plan.path("stamp").path("definitionRevision").equals(fixed.path("history").path("after").path("definitionRevision"))) {
+                summary.set("historyDigest",fixed.path("history").path("integritySha256"));
+            }
             summary.set("stamp",plan.path("stamp"));
             summary.set("changes",plan.path("rollbackChanges"));
             return summary;
         }
+        if(rollback && !input.has("previewDigest") && (!plan.path("before").equals(fixed.path("history").path("after"))
+                || !plan.path("stamp").path("assetVersion").equals(fixed.path("history").path("afterStamp").path("assetVersion"))))
+            throw SyncDtos.conflict("SYNC_ROLLBACK_CURRENT_CHANGED");
         if(rollback && input.has("previewDigest") && !input.path("previewDigest").equals(plan.path("candidateDigest")))
             throw SyncDtos.conflict("SYNC_ROLLBACK_STAMP_MISMATCH");
         if(!rollback&&!plan.path("decisionsDigest").equals(input.path("decisionsDigest")))throw SyncDtos.conflict("SYNC_CANDIDATE_MISMATCH");
         var changes=new ArrayList<AssetChange>();plan.path("writes").forEach(file->changes.add(new AssetChange(file.path("path").asText(),file.path("content").asText())));var deletes=new ArrayList<String>();plan.path("deletions").forEach(file->deletes.add(file.asText()));
         var delta=new AssetDelta("contract-files-v1",plan.path("stamp").path("projectId").asText(),input.path("expectedAssetVersion").asText(),changes,deletes);
         var prepared=tx.execute(status->{accounting.lock(w,p);authority.lockGate();if(!rollback)requireCurrent(actor,ws,project,input);else requireRollbackCurrent(actor,ws,project,input,fixed,pinOwner);return assets.prepareAtomic(actor,ws,project,delta);});var classification=assets.classifyAtomic(actor,prepared);
-        return tx.execute(status->{accounting.lock(w,p);authority.lockGate();agents.requireCapability(actor,ws,project,com.autumnharvestc.server.access.Capability.SYNC_APPLY);sources.requireRead(actor,ws,project);var replay=repo.replay(w,p,intent,actor.id(),kind,digest);if(replay.isPresent()){SyncHistoryService.verify(json,"receipt",replay.get());return replay.get();}if(!rollback)requireCurrent(actor,ws,project,input);else requireRollbackCurrent(actor,ws,project,input,fixed,pinOwner);if(!RuntimeProtocol.digestJson(policy).equals(RuntimeProtocol.digestJson(policies.requireEffective(w,p))))throw SyncDtos.conflict("sync_policy_changed");var after=assets.commitAtomic(actor,ws,project,delta,classification);
+        return tx.execute(status->{accounting.lock(w,p);authority.lockGate();agents.requireCapability(actor,ws,project,com.autumnharvestc.server.access.Capability.SYNC_APPLY);sources.requireRead(actor,ws,project);var replay=repo.replay(w,p,intent,actor.id(),kind,digest);if(replay.isPresent()){SyncHistoryService.verify(json,"receipt",replay.get());return replay.get();}if(!rollback)requireCurrent(actor,ws,project,input);else requireRollbackCurrent(actor,ws,project,input,fixed,pinOwner);if(!RuntimeProtocol.digestJson(policy).equals(RuntimeProtocol.digestJson(policies.requireEffective(w,p))))throw SyncDtos.conflict("sync_policy_changed");var after=assets.commitWithRevision(actor,ws,project,delta,classification,rollback?"rollback":"sync",String.valueOf(intent));
             var state=repo.sourceState(w,p,sourceId);String mappingRevision=rollback?state.mappingRevision():SyncDtos.next(state.mappingRevision()),baselineRevision=rollback?state.baselineRevision():SyncDtos.next(state.baselineRevision());var mapping=(ObjectNode)plan.path("mapping").deepCopy();mapping.put("revision",mappingRevision);String baseline=artifacts.path("baseline").path("text").asText();if(!rollback)jdbc.update("UPDATE sync_sources SET mapping_revision=?,baseline_revision=?,mapping_json=?,baseline_json=?,baseline_ref_json=?,baseline_bytes=? WHERE workspace_id=? AND project_id=? AND id=?",mappingRevision,baselineRevision,mapping.toString(),baseline,artifacts.path("baseline").path("reference").toString(),(long)baseline.getBytes(java.nio.charset.StandardCharsets.UTF_8).length,w,p,sourceId);
             var afterStamp=(ObjectNode)plan.path("stamp").deepCopy();afterStamp.put("assetVersion",after.version()).put("definitionRevision",plan.path("after").path("definitionRevision").asText()).put("mappingRevision",mappingRevision).put("baselineRevision",baselineRevision);
             String historyId=UUID.randomUUID().toString();long now=System.currentTimeMillis();var actorView=json.createObjectNode().put("id",String.valueOf(actor.id())).put("name",actor.displayName()==null?actor.username():actor.displayName());

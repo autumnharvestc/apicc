@@ -31,6 +31,57 @@ class AccessEntryPointsTest extends ScheduleFixture {
     String accepted(F f,String intent) throws Exception {return body(member(f,post(f.url()+"/jobs"),submission(f,intent)).andExpect(status().isCreated())).path("jobId").asText();}
     long count(String table,String project) {return jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE project_id=?",Long.class,Long.valueOf(project));}
 
+    @Test void credentialEditorsCannotRebaseAStaleSaveDeleteOrCreate() throws Exception {
+        var e=editor();String url=e.owner().url()+"/credentials";
+        var initial=Map.of("expectedVersion","0","value","synthetic-first");
+        member(e.owner(),put(url+"/shared"),initial).andExpect(status().isOk());
+        member(e.member(),get(url),Map.of()).andExpect(jsonPath("$[0].version").value("1"));
+        member(e.member(),put(url+"/shared"),Map.of("expectedVersion","1","value","synthetic-second")).andExpect(jsonPath("$.version").value("2"));
+        member(e.owner(),put(url+"/shared"),initial).andExpect(status().isConflict());
+        member(e.owner(),put(url+"/shared"),Map.of("expectedVersion","1","value","stale")).andExpect(status().isConflict());
+        member(e.owner(),delete(url+"/shared").param("expectedVersion","1"),Map.of()).andExpect(status().isConflict());
+        member(e.owner(),get(url),Map.of()).andExpect(jsonPath("$[0].version").value("2")).andExpect(jsonPath("$[0].value").doesNotExist());
+        member(e.owner(),put(url+"/shared"),Map.of("expectedVersion","2","value","reviewed")).andExpect(jsonPath("$.version").value("3"));
+    }
+
+    @Test void materialPermissionsAndDefaultBindingsAreIndependentOfTaskExecution() throws Exception {
+        var e=editor();var f=e.member();
+        String files=f.url()+"/attachments",bindings=f.url()+"/attachment-bindings";
+        var upload=Map.of("refId","rows","expectedVersion","0","kind","file","fileName","用例.csv","contentBase64","YQ==");
+        capabilities(e,Map.of("task.execute","allow","credential.manage","deny"));
+        member(f,post(files),Map.of("refId","legacy","expectedVersion","0","kind","file","contentBase64","YQ==")).andExpect(status().isForbidden());
+        capabilities(e,Map.of("attachment.manage","allow","task.execute","deny"));
+        var file=body(member(f,post(files),upload).andExpect(status().isCreated()).andExpect(jsonPath("$.fileName").value("用例.csv")));
+        member(f,post(files),upload).andExpect(status().isConflict());
+        var selected=Map.of("refId","rows","version","1","hash",file.path("hash").asText());
+        var task=submission(e.owner(),"fixed-file");
+        task.put("materials",Map.of("projectId",f.project(),"credentials",List.of(),"attachments",List.of(selected),"attachmentPaths",Map.of("cases/rows.csv",selected)));
+        var taskId=body(member(e.owner(),post(f.url()+"/jobs"),task).andExpect(status().isCreated())).path("jobId").asText();
+        var save=Map.of("expectedVersion","0","attachmentPaths",Map.of("cases/rows.csv",selected));
+        member(f,put(bindings),save).andExpect(status().isOk()).andExpect(jsonPath("$.version").value("1"));
+        member(e.owner(),get(bindings),Map.of()).andExpect(status().isOk()).andExpect(jsonPath("$.attachmentPaths['cases/rows.csv'].refId").value("rows"));
+        member(f,put(bindings),save).andExpect(status().isConflict());
+        member(f,put(bindings),Map.of("expectedVersion","1","attachmentPaths",Map.of("../bad.csv",selected))).andExpect(status().isBadRequest());
+        member(e.owner(),post(files),Map.of("refId","rows","expectedVersion","1","kind","file","fileName","new.csv","contentBase64","Yg==")).andExpect(status().isCreated());
+        member(f,delete(files+"/rows").param("expectedVersion","1"),Map.of()).andExpect(status().isConflict());
+        member(f,get(bindings),Map.of()).andExpect(jsonPath("$.attachmentPaths['cases/rows.csv'].version").value("1"));
+        member(e.owner(),get(f.url()+"/attachment-uses").param("jobId",taskId),Map.of())
+            .andExpect(jsonPath("$[0].id").value(taskId)).andExpect(jsonPath("$[0].attachmentPaths['cases/rows.csv'].hash").value(file.path("hash").asText()));
+        member(e.owner(),get(f.url()+"/attachment-uses").param("jobId","9999999"),Map.of()).andExpect(jsonPath("$").isEmpty());
+        member(f,put(bindings),Map.of("expectedVersion","1","attachmentPaths",Map.of())).andExpect(status().isOk());
+        member(f,get(files),Map.of()).andExpect(jsonPath("$[0].version").value("2")).andExpect(jsonPath("$[0].fileName").value("new.csv"));
+        capabilities(e,Map.of("attachment.manage","deny","material.read","deny","task.execute","allow"));
+        member(f,delete(files+"/rows").param("expectedVersion","2"),Map.of()).andExpect(status().isForbidden());
+        member(f,get(files),Map.of()).andExpect(status().isForbidden());
+        member(f,get(f.url()+"/credentials"),Map.of()).andExpect(status().isForbidden());
+        member(f,get(bindings),Map.of()).andExpect(status().isForbidden());
+        member(f,get(f.url()+"/attachment-uses").param("jobId",taskId),Map.of()).andExpect(status().isForbidden());
+        member(f,get(f.url()+"/schedules/material-options"),Map.of()).andExpect(status().isForbidden());
+        member(f,post(f.url()+"/execution-snapshots"),Map.of("expectedVersion","1")).andExpect(status().isCreated());
+        member(e.owner(),delete(files+"/rows").param("expectedVersion","2"),Map.of()).andExpect(status().isNoContent());
+        member(e.owner(),get(files),Map.of()).andExpect(jsonPath("$").isEmpty());
+    }
+
     // Catches a role-only prepare gate; both initial creation and fixed-snapshot material reuse are real routes.
     @ParameterizedTest @ValueSource(strings={"snapshot","snapshot-reuse","local-materials"})
     void taskExecuteDenialCoversPrepare(String route) throws Exception {

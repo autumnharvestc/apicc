@@ -9,6 +9,32 @@ class SyncScheduleRulesTest extends SyncScheduleHttpFixture {
         var request=json.createObjectNode().put("formatVersion",1).put("expectedSourceRevision",source.path("revision").asText()).put("expectedGeneration",generation).put("enabled",true);
         request.set("rule",source.path("schedule").path("rule"));return request;
     }
+    @Test void enabledSourceReportsNextTimeAndPauseStopsLaterAdmissions() throws Exception {
+        var source=enabledHourlySource();
+        var current=body(sourceRequest("GET",scheduleRoute(source),f.owner(),null).andExpect(status().isOk()));
+        assertThat(current.path("nextPlannedAtUtc").asText()).isEqualTo("2026-11-05T01:00:00Z");
+        String path="/sources/"+source.path("id").asText()+"/binding";
+        var impact=body(sourceRequest("GET",path,f.owner(),null).andExpect(status().isOk()));
+        assertThat(impact.path("scheduleEnabled").asBoolean()).isTrue();
+        var change=json.createObjectNode().put("formatVersion",1).put("digest",impact.path("digest").asText()).put("action","pause").putNull("moduleId");
+        sourceRequest("PUT",path,f.owner(),change).andExpect(status().isOk());
+        tickAtSameUtcInstantTwice(source);
+        assertThat(checkCountForTrigger(source)).isZero();
+        assertThat(automaticApplicationCount()).isZero();
+    }
+    @Test void anExpiredGrantCanBeReauthorizedWithoutAnAutomaticAssetWrite() throws Exception {
+        var source=createUrlSource("/fast");
+        var before=currentVersion();
+        var request=scheduleRequest(source,"0").put("validUntilUtc","2026-11-05T00:59:59Z");
+        sourceRequest("PUT",scheduleRoute(source),f.owner(),request).andExpect(status().isOk());
+        tickAtSameUtcInstantTwice(source);
+        assertThat(checkCountForTrigger(source)).isZero();
+        sourceRequest("GET",scheduleRoute(source),f.owner(),null).andExpect(status().isOk()).andExpect(jsonPath("$.pausedReasonCode").value("authorization-expired"));
+        authorize(readSourceAsAdmin(source.path("id").asText()),"1",f.owner());
+        at("2026-11-05T02:00:00Z");driver.tick();awaitOneCompletedCheck(source);
+        assertThat(currentVersion()).isEqualTo(before);
+        assertThat(automaticApplicationCount()).isZero();
+    }
     @Test void previewUsesExplicitUtcIanaDstAndTheActualBudget() throws Exception {
         var source=createUrlSource("/valid");checkToCandidate(source);
         var route="/sources/"+source.path("id").asText()+"/schedule/preview";
@@ -32,6 +58,14 @@ class SyncScheduleRulesTest extends SyncScheduleHttpFixture {
         sourceRequest("PUT",route,f.owner(),request).andExpect(status().isOk())
             .andExpect(jsonPath("$.subjectUserId").value(f.owner().id())).andExpect(jsonPath("$.generation").value("1"))
             .andExpect(jsonPath("$.enabled").value(true)).andExpect(jsonPath("$.sourceRevision").value("2"));
+    }
+    @Test void editingAnEnabledSourceImmediatelyRevokesThePreviousGrant() throws Exception {
+        var source=enabledHourlySource();
+        var request=sourceUpdateBody(source).put("expectedAssetVersion","2");
+        ((com.fasterxml.jackson.databind.node.ObjectNode)request.path("source").path("schedule")).put("enabled",false);
+        sourceRequest("PUT","/sources/"+source.path("id").asText(),f.owner(),request).andExpect(status().isOk());
+        sourceRequest("GET",scheduleRoute(source),f.owner(),null).andExpect(status().isOk())
+            .andExpect(jsonPath("$.enabled").value(false)).andExpect(jsonPath("$.pausedReasonCode").value("source-revision-changed"));
     }
     @Test void rawSourceCannotEstablishAnImplicitBackgroundGrant() throws Exception {
         var source=createUrlSource("/valid");checkToCandidate(source);

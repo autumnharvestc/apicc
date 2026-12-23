@@ -99,7 +99,7 @@ public class ProjectAccessService {
 
     private String floor(Capability capability) {
         return switch (capability) {
-            case HISTORY_READ, MOCK_LOGS_READ, AUDIT_READ -> "VIEWER";
+            case HISTORY_READ, MOCK_LOGS_READ, AUDIT_READ, MATERIAL_READ -> "VIEWER";
             default -> "EDITOR";
         };
     }
@@ -108,7 +108,7 @@ public class ProjectAccessService {
         return switch (role) {
             case VIEWER -> Set.of(Capability.HISTORY_READ);
             case EDITOR -> Set.of(Capability.HISTORY_READ, Capability.HISTORY_PUBLISH, Capability.SCRIPT_EDIT,
-                    Capability.CREDENTIAL_MANAGE, Capability.TASK_EXECUTE, Capability.SYNC_CHECK, Capability.SYNC_APPLY);
+                    Capability.CREDENTIAL_MANAGE, Capability.TASK_EXECUTE, Capability.MATERIAL_READ, Capability.SYNC_CHECK, Capability.SYNC_APPLY);
             case ADMIN, OWNER -> Set.of(Capability.values());
         };
     }

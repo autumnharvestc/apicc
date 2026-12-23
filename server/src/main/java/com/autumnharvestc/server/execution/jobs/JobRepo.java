@@ -117,11 +117,22 @@ public class JobRepo {
             }, agent);
         return handles;
     }
+    static String debugApi(JsonNode target) {
+        if(target==null || !"debug".equals(target.path("kind").asText())) return null;
+        var invocation=target.path("invocation");
+        var api=invocation.at("/locator/apiId").asText("");
+        if(!api.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))return null;
+        return switch(invocation.path("mode").asText()){
+            case "request" -> api;
+            case "case" -> api.equals(invocation.at("/case/apiId").asText()) ? api : null;
+            default -> null;
+        };
+    }
     public void insert(long job,long execution,long ws,long project,long user,long agent,long snapshot,String intent,String intentHash,JobDtos.Submit submission,Object task,Object inputs,String digest,OffsetDateTime expires){
         // Keep the status projection independent of the full submission and claim-time runtime metadata.
         var stress=submission.runConfig().stress();
         boolean trial=stress!=null && stress.path("trial").asBoolean(false);
-        jdbc.update("INSERT INTO execution_jobs(id,execution_id,workspace_id,project_id,submitted_by,agent_id,snapshot_id,intent_id,intent_hash,submission_json,task_json,inputs_json,inputs_digest,queue_expires_at,stress_trial) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",job,execution,ws,project,user,agent,snapshot,intent,intentHash,encode(submission),encode(task),encode(inputs),digest,expires,trial);
+        jdbc.update("INSERT INTO execution_jobs(id,execution_id,workspace_id,project_id,submitted_by,agent_id,snapshot_id,intent_id,intent_hash,submission_json,task_json,inputs_json,inputs_digest,queue_expires_at,stress_trial,debug_api_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",job,execution,ws,project,user,agent,snapshot,intent,intentHash,encode(submission),encode(task),encode(inputs),digest,expires,trial,debugApi(submission.target()));
     }
     public long queuedCount(Long agent,Long project){String sql="SELECT COUNT(*) FROM execution_jobs WHERE state='queued'";var args=new ArrayList<Object>();if(agent!=null){sql+=" AND agent_id=?";args.add(agent);}if(project!=null){sql+=" AND project_id=?";args.add(project);}return count(sql,args.toArray());}
     public long occupied(long agent){return count("SELECT COUNT(*) FROM execution_jobs WHERE agent_id=? AND state IN ('preparing','running') AND execution_released=FALSE",agent);}

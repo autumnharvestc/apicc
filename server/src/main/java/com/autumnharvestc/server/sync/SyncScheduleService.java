@@ -30,7 +30,21 @@ public class SyncScheduleService {
     ObjectNode grant(long ws,long project,String source){return jdbc.query("SELECT schedule_json FROM sync_sources WHERE workspace_id=? AND project_id=? AND id=? AND deleted=FALSE",(r,n)->{try{return r.getString(1)==null?json.createObjectNode().put("generation","0").put("enabled",false):(ObjectNode)json.readTree(r.getString(1));}catch(Exception error){throw new IllegalStateException("Invalid synchronization schedule metadata",error);}},ws,project,source).stream().findFirst().orElseThrow(()->SyncRepo.missing("sync_source_not_found"));}
     void write(long ws,long project,String source,ObjectNode value){storage.changed(ws,project);jdbc.update("UPDATE sync_sources SET schedule_json=? WHERE workspace_id=? AND project_id=? AND id=? AND deleted=FALSE",value.toString(),ws,project,source);}
     public JsonNode read(UserAccount actor,String ws,String project,String source){var current=sources.read(actor,ws,project,source);return view(Long.parseLong(ws),Long.parseLong(project),current,grant(Long.parseLong(ws),Long.parseLong(project),source));}
-    private ObjectNode view(long ws,long project,JsonNode source,ObjectNode grant){var result=json.createObjectNode().put("formatVersion",1).put("sourceId",source.path("id").asText()).put("sourceRevision",source.path("revision").asText()).put("generation",grant.path("generation").asText()).put("enabled",grant.path("enabled").asBoolean()).put("subjectUserId",grant.path("subjectUserId").isTextual()?grant.path("subjectUserId").asText():null).put("pausedReasonCode",grant.path("pausedReasonCode").isTextual()?grant.path("pausedReasonCode").asText():null).putNull("nextPlannedAtUtc").put("nextPlannedState","not-calculated");result.set("rule",source.path("schedule").path("rule"));result.set("lastOccurrence",lastOccurrence(ws,project,source.path("id").asText(),grant.path("generation").asText()));return result;}
+    private ObjectNode view(long ws,long project,JsonNode source,ObjectNode grant){var result=json.createObjectNode().put("formatVersion",1).put("sourceId",source.path("id").asText()).put("sourceRevision",source.path("revision").asText()).put("generation",grant.path("generation").asText()).put("enabled",grant.path("enabled").asBoolean()).put("subjectUserId",grant.path("subjectUserId").isTextual()?grant.path("subjectUserId").asText():null).put("pausedReasonCode",grant.path("pausedReasonCode").isTextual()?grant.path("pausedReasonCode").asText():null).putNull("nextPlannedAtUtc").put("nextPlannedState","not-calculated");result.set("rule",source.path("schedule").path("rule"));
+        if(grant.has("validUntilUtc"))result.set("validUntilUtc",grant.get("validUntilUtc"));
+        if(grant.path("enabled").asBoolean() && source.path("revision").equals(grant.path("sourceRevision"))) {
+            try {
+                var times=rule(source,result.path("rule"),time.now()).candidates();
+                if(!times.isEmpty()){
+                    var next=times.getFirst().plannedAtUtc();
+                    if(!grant.has("validUntilUtc") || java.time.Instant.parse(next).isBefore(java.time.Instant.parse(grant.path("validUntilUtc").asText())))
+                        result.put("nextPlannedAtUtc",next).put("nextPlannedState","calculated");
+                }
+            } catch(com.autumnharvestc.server.core.ApiException invalid) {
+                result.put("nextPlannedState","not-calculated");
+            }
+        }
+        result.set("lastOccurrence",lastOccurrence(ws,project,source.path("id").asText(),grant.path("generation").asText()));return result;}
     private JsonNode lastOccurrence(long ws,long project,String source,String generation){
         return jdbc.query("SELECT id,planned_at_utc,state,check_id,details_json FROM sync_occurrences WHERE workspace_id=? AND project_id=? AND source_id=? AND generation=? ORDER BY planned_at_utc DESC,id DESC FETCH FIRST 1 ROW ONLY",(row,index)->{
             JsonNode details;try{details=json.readTree(row.getString(5));}catch(Exception error){throw new IllegalStateException("Invalid synchronization occurrence metadata",error);}
@@ -41,7 +55,11 @@ public class SyncScheduleService {
     }
     public JsonNode save(UserAccount actor,String ws,String project,String source,JsonNode request){
         long w=Long.parseLong(ws),p=Long.parseLong(project);storage.lock(w,p);authority.lockGate();agents.requireCapability(actor,ws,project,Capability.SYNC_MANAGE);agents.requireCapability(actor,ws,project,Capability.SYNC_CHECK);var current=(ObjectNode)sources.read(actor,ws,project,source).deepCopy();var old=grant(w,p,source);
-        fields(request,"formatVersion","expectedSourceRevision","expectedGeneration","enabled","rule");
+        if(current.path("paused").asBoolean())throw SyncDtos.conflict("SYNC_SOURCE_PAUSED");
+        if(request.has("validUntilUtc")){
+            fields(request,"formatVersion","expectedSourceRevision","expectedGeneration","enabled","rule","validUntilUtc");
+            if(!request.path("enabled").asBoolean() || !ScheduleRuleCalculator.instant(request.path("validUntilUtc").asText()).isAfter(time.now()))throw SyncDtos.invalid();
+        } else fields(request,"formatVersion","expectedSourceRevision","expectedGeneration","enabled","rule");
         if(!request.path("enabled").isBoolean()||!revision(request.path("expectedSourceRevision"))||!revision(request.path("expectedGeneration")))throw SyncDtos.invalid();
         if(!request.path("expectedSourceRevision").equals(current.path("revision")))throw SyncDtos.conflict("SYNC_SOURCE_REVISION_CHANGED");
         if(!request.path("expectedGeneration").equals(old.path("generation")))throw SyncDtos.conflict("SYNC_SCHEDULE_GENERATION_CHANGED");
@@ -49,6 +67,7 @@ public class SyncScheduleService {
         cancelOwned(w,p,source,old.path("generation").asText());
         current.put("revision",SyncDtos.next(current.path("revision").asText()));current.set("schedule",json.createObjectNode().put("enabled",request.path("enabled").asBoolean()).set("rule",request.path("rule")));repo.saveSource(w,p,current);
         var next=json.createObjectNode().put("generation",SyncDtos.next(old.path("generation").asText())).put("sourceRevision",current.path("revision").asText()).put("enabled",request.path("enabled").asBoolean()).put("subjectUserId",String.valueOf(actor.id())).put("syncCheckEpoch",String.valueOf(authority.syncCheckEpoch(w,p,actor.id()))).put("evaluatedThroughUtc",time.now().toString());
+        if(request.has("validUntilUtc"))next.set("validUntilUtc",request.get("validUntilUtc"));
         if(request.path("enabled").asBoolean()){var effective=policies.requireEffective(w,p);next.set("materials",json.valueToTree(materials.capture(w,p,current,effective.path("deploymentLimits").path("maxWireBytes").asLong()-effective.path("deploymentLimits").path("envelopeReserveBytes").asLong())));}else next.set("materials",json.createObjectNode());write(w,p,source,next);return view(w,p,current,next);
     }
     public JsonNode preview(UserAccount actor,String ws,String project,String source,JsonNode input){var current=sources.read(actor,ws,project,source);fields(input,"formatVersion","rule","afterUtc");if(!input.path("afterUtc").isTextual())throw SyncDtos.invalid();return json.valueToTree(rule(current,input.path("rule"),ScheduleRuleCalculator.instant(input.path("afterUtc").asText())));}
@@ -57,7 +76,8 @@ public class SyncScheduleService {
     static void fields(JsonNode input,String... names){if(input==null||!input.isObject()||input.size()!=names.length||!input.path("formatVersion").isIntegralNumber()||!input.path("formatVersion").asText().equals("1"))throw SyncDtos.invalid();for(String name:names)if(!input.has(name))throw SyncDtos.invalid();}
     String invalidReason(long ws,long project,JsonNode source,ObjectNode grant){
         if(!grant.path("enabled").asBoolean())return "cancelled";
-        if(!source.path("schedule").path("enabled").asBoolean()||!source.path("revision").equals(grant.path("sourceRevision")))return "source-revision-changed";
+        if(grant.has("validUntilUtc") && !time.now().isBefore(java.time.Instant.parse(grant.path("validUntilUtc").asText())))return "authorization-expired";
+        if(source.path("paused").asBoolean() || !source.path("schedule").path("enabled").asBoolean()||!source.path("revision").equals(grant.path("sourceRevision")))return "source-revision-changed";
         long subject=Long.parseLong(grant.path("subjectUserId").asText());
         if(!access.resolve(subject,ws,project).capabilities().contains(Capability.SYNC_CHECK)||!String.valueOf(authority.syncCheckEpoch(ws,project,subject)).equals(grant.path("syncCheckEpoch").asText()))return "authorization-changed";
         Map<String,CredentialSelection> selected=json.convertValue(grant.path("materials"),new com.fasterxml.jackson.core.type.TypeReference<Map<String,CredentialSelection>>(){});

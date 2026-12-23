@@ -11,6 +11,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class SyncSourceApiTest extends SyncHttpFixture {
     @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Test void aBoundChangeNeedsAnUnchangedImpactAndRebindingUsesAnEmptyBaseline() throws Exception {
+        var source=sourceBody("git-https").put("alias","Orders");
+        var id=source.path("id").asText();
+        sourceRequest("POST","/sources",f.owner(),write(source)).andExpect(status().isCreated());
+        String path="/sources/"+id+"/binding";
+        var impact=body(sourceRequest("GET",path,f.owner(),null).andExpect(status().isOk()));
+        var change=json.createObjectNode().put("formatVersion",1).put("digest",impact.path("digest").asText()).put("action","pause").putNull("moduleId");
+        sourceRequest("PUT",path,f.owner(),change).andExpect(status().isOk()).andExpect(jsonPath("$.paused").value(true));
+        sourceRequest("PUT",path,f.owner(),change).andExpect(status().isConflict());
+        var paused=body(sourceRequest("GET",path,f.owner(),null).andExpect(status().isOk()));
+        change.put("digest",paused.path("digest").asText()).put("action","move").put("moduleId",secondModule);
+        var moved=body(sourceRequest("PUT",path,f.owner(),change).andExpect(status().isOk()));
+        assertThat(moved.path("moduleId").asText()).isEqualTo(secondModule);
+        assertThat(moved.path("id").asText()).isNotEqualTo(id);
+        assertThat(moved.path("alias").asText()).isEqualTo("Orders");
+        sourceRequest("GET","/sources/"+id,f.owner(),null).andExpect(status().isNotFound());
+        sourceRequest("POST","/sources",f.owner(),write(source)).andExpect(status().isConflict());
+        var archived=body(sourceRequest("GET","/sources/archived",f.owner(),null).andExpect(status().isOk()));
+        assertThat(archived.get(0).path("id").asText()).isEqualTo(id);
+    }
     @Test void sourceCreationHasARealCallableEntry() throws Exception {
         sourceRequest("POST","/sources",f.owner(),write(sourceBody("url"))).andExpect(status().isCreated()).andExpect(jsonPath("$.revision").value("1"));
     }

@@ -173,11 +173,42 @@ export async function compareSyncInput(value: SyncPlanInput): Promise<SyncCompar
   const changes = edits.map(e=>e.change).sort((a,b)=>order(a.changeId,b.changeId));
   const candidateDigest = hash(["apicc-sync-candidate-v1",input]);
   const idHex = `${candidateDigest.slice(0,12)}8${candidateDigest.slice(13,16)}a${candidateDigest.slice(17,32)}`;
-  const candidate = SyncCandidateSchema.parse({ ...(impacts.length ? { testImpacts: impacts } : {}), formatVersion:1,id:`${idHex.slice(0,8)}-${idHex.slice(8,12)}-${idHex.slice(12,16)}-${idHex.slice(16,20)}-${idHex.slice(20)}`,sourceId:input.source.id,stamp:input.stamp,upstream:input.upstream,candidateDigest,
+  const kinds = new Set(changes.filter(change => change.operation === "add").map(change => change.entityKind));
+  const targets = kinds.size ? mappingTargets(local, kinds, input.otherSourceMappings) : [];
+  const candidate = SyncCandidateSchema.parse({ ...(targets.length ? { mappingTargets: targets } : {}), ...(impacts.length ? { testImpacts: impacts } : {}), formatVersion:1,id:`${idHex.slice(0,8)}-${idHex.slice(8,12)}-${idHex.slice(12,16)}-${idHex.slice(16,20)}-${idHex.slice(20)}`,sourceId:input.source.id,stamp:input.stamp,upstream:input.upstream,candidateDigest,
     summary:{added:changes.filter(c=>c.operation === "add").length,updated:changes.filter(c=>c.operation === "update").length,removed:changes.filter(c=>c.operation === "remove").length,conflicts:conflicts.length},diagnostics,changes,conflicts:conflicts.sort((a,b)=>order(a.changeId,b.changeId)),referenceImpacts });
   assertBytes(candidate,input.budget.maxCompareOutputBytes,"SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED");
   return {input,candidate,local,base,remote,edits,compose: select=>compose(select)};
 }
+// Fixed, typed targets from exactly the project compared above. The resolver
+// still verifies ownership, parent, component kind and uniqueness on commit.
+function mappingTargets(project: ContractProject, kinds: Set<SyncEntityKind>, others: SyncIdentityMap[]) {
+  const occupied = new Set(others.flatMap(m => m.entries.filter(e => e.ownership === "source").map(e => e.entityId.toLowerCase())));
+  const labels = new Map<string,string>();
+  type Module = ContractProject["collections"][number];
+  function visit(node: Module | Module["folders"][number], parent: string[]) {
+    const path = [...parent, node.name];
+    for (const { contract } of node.apis) {
+      const { request } = contract;
+      labels.set(contract.id, [...path, contract.metadata.name, [request.protocol === "http" ? request.method : request.protocol, request.path].join(" ")].join(" / "));
+    }
+    for (const folder of node.folders) visit(folder, path);
+  }
+  for (const module of project.collections) visit(module, []);
+  const targets: NonNullable<SyncCandidate["mappingTargets"]> = [];
+  for (const node of syncEntityNodes(project)) {
+    const value = node.value as Record<string,unknown>;
+    const title = [value.status, value.name, value.description].filter(x => typeof x === "string" || typeof x === "number").join(" · ");
+    const label = labels.get(node.id) ?? [node.parentId && labels.get(node.parentId), title || node.field].filter(Boolean).join(" / ");
+    labels.set(node.id, label);
+    if (kinds.has(node.kind) && !occupied.has(node.id.toLowerCase())) {
+      targets.push({ kind: node.kind, id: node.id, label, ...(node.parentId ? { parentId: node.parentId } : {}),
+        ...(node.componentKind ? { componentKind: node.componentKind } : {}) });
+    }
+  }
+  return targets;
+}
+
 function entityArray(b: unknown[],l: unknown[],r: unknown[],map: (b:unknown,l:unknown,r:unknown,id:string)=>unknown): unknown[] {
   const ids = [...new Set([...l,...r,...b].map(v=>idOf(v)!))];
   return ids.flatMap(id=>{
@@ -211,6 +242,28 @@ export function transitionReferences(before: ContractProject,after: ContractProj
   for (const id of removed) for (const ref of snapshot.context.referencesTo(id)) if (!removed.includes(ref.ownerId)) add(ref.ownerId,id,ref.path);
   for (const ref of afterSnapshot.context.diagnostics.filter(d=>d.targetId)) add(ref.ownerId,ref.targetId!,ref.path);
   const apis = projectApis(after);
+  // Suite entries are indexed by the asset snapshot. Workflow requests and
+  // saved stress targets also hold an API id, independently of test cases.
+  // Workflows and plans have free-form ids. The owner is the project that
+  // stores both arrays in project.yaml, with the exact path to each target.
+  const survivingApis = new Set(apis.map(api => api.contract.id));
+  const removedApis = new Set(projectApis(before).map(api => api.contract.id).filter(id => !survivingApis.has(id)));
+  if (removedApis.size) {
+    for (const [i, workflow] of (after.workflows ?? []).entries()) for (const [j, node] of workflow.nodes.entries()) {
+      if (node.kind === "request" && node.apiId && removedApis.has(node.apiId))
+        add(after.id, node.apiId, `workflows[${i}].nodes[${j}].apiId`);
+    }
+    for (const [i, saved] of (after.stressPlans ?? []).entries()) {
+      const { target, scenarios } = saved.plan;
+      if (target.kind === "case" && removedApis.has(target.apiId))
+        add(after.id, target.apiId, `stressPlans[${i}].plan.target.apiId`);
+      // The first scenario is required to match the primary target.
+      for (const [j, scenario] of (scenarios ?? []).entries()) {
+        if (j > 0 && scenario.target.kind === "case" && removedApis.has(scenario.target.apiId))
+          add(after.id, scenario.target.apiId, `stressPlans[${i}].plan.scenarios[${j}].target.apiId`);
+      }
+    }
+  }
   for (const [index,id] of (before.mock?.enabledContractIds ?? []).entries()) if (!apis.some(a=>a.contract.id === id)) add(before.id,id,`mock.enabledContractIds[${index}]`);
   for (const [index,rule] of (before.mock?.rules ?? []).entries()) {
     const api = apis.find(a=>a.contract.id === rule.contractId);

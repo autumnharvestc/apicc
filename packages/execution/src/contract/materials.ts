@@ -9,8 +9,9 @@ export const AttachmentPathsSchema = z.record(ProjectRelativePathSchema, Attachm
 export const MaterialSelectionSchema = z.object({ projectId: EntityIdSchema, credentials: z.array(CredentialSelectionSchema), attachments: z.array(AttachmentSelectionSchema), attachmentPaths: AttachmentPathsSchema.optional() }).strict();
 export const CredentialMetadataSchema = z.object({ refId: MaterialRefSchema, version: EntityIdSchema, status: z.enum(["available", "missing", "unavailable"]) }).strict();
 export const CredentialWriteSchema = z.object({ expectedVersion: AssetVersionSchema, value: z.string() }).strict();
-export const AttachmentWriteSchema = z.object({ refId: MaterialRefSchema, expectedVersion: AssetVersionSchema, kind: z.enum(["file", "network-public"]), contentBase64: z.string() }).strict();
-export const AttachmentMetadataSchema = z.object({ refId: MaterialRefSchema, version: EntityIdSchema, hash: HashSchema, size: z.number().int().nonnegative().safe(), kind: z.enum(["file", "network-public"]) }).strict();
+const fileName = z.string().min(1).max(255).regex(/^[^\\/:\x00-\x1f]+$/).optional();
+export const AttachmentWriteSchema = z.object({ refId: MaterialRefSchema, expectedVersion: AssetVersionSchema, kind: z.enum(["file", "network-public"]), fileName, contentBase64: z.string() }).strict();
+export const AttachmentMetadataSchema = z.object({ refId: MaterialRefSchema, version: EntityIdSchema, hash: HashSchema, size: z.number().int().nonnegative().safe(), kind: z.enum(["file", "network-public"]), fileName }).strict();
 export const ProjectRunMaterialsSchema = z.object({
   snapshotId: EntityIdSchema, scope: ServerProjectScopeSchema,
   credentials: z.array(z.object({ refId: MaterialRefSchema, version: EntityIdSchema, value: z.string() }).strict()),

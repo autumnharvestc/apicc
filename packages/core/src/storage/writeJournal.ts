@@ -39,6 +39,7 @@ export type LoadFaultInjector = (stage: "before-recovery-restore", relativePath?
 export interface SaveOptions {
   expectedRevision: string;
   deletions: readonly string[];
+  revisionSource?: import("./projectRevisions.js").RevisionSource;
   faultInjector?: WriteFaultInjector;
   assertDirectory?: () => Promise<void>;
 }
@@ -585,6 +586,7 @@ export async function commitWritePlan(
   for (const file of await listWorkspaceFiles(base)) {
     prospectiveFiles.set(file.path, await readFile(file.absolute));
   }
+  const originalFiles = new Map(prospectiveFiles);
   const originalBytes = new Map(actions.map(action => [action.path, prospectiveFiles.get(action.path)]));
   for (const action of actions) {
     if (action.action === "delete") prospectiveFiles.delete(action.path);
@@ -704,6 +706,28 @@ export async function commitWritePlan(
     await assertWriteLease();
     await writeStagedFile(base, markerPath(operationId), `${operationId}\n`);
     committed = true;
+    // A completed definition transaction must never roll back because history is unavailable.
+    // A subsequent observation records an unattributed gap instead of inventing a successful edit.
+    try {
+      const {recordProjectRevision}=await import("./projectRevisions.js");
+      const changed = new Set(actions.map(action=>action.path.split("/").slice(0,4).join("/")));
+      const previous=originalFiles.size && actions.some(a=>a.path.startsWith("groups/") && a.path.includes("/projects/"))
+        ? await validateProspectiveContractFiles(originalFiles).catch(()=>undefined) : undefined;
+      const workspaceId=prospective.workspace.id;
+      for (const group of prospective.workspace.groups) for (const project of group.projects) {
+        const path=`groups/${group.id}/projects/${project.id}`;
+        if (!changed.has(path)) continue;
+        const locator={workspaceId,groupId:group.id,projectId:project.id};
+        const prior=previous && !previous.readOnly && previous.workspace.id===workspaceId
+          ? previous.workspace.groups.find(g=>g.id===group.id)?.projects.find(p=>p.id===project.id) : undefined;
+        const source=options.revisionSource?.source ?? (!prior ? "import" :
+          actions.some(action=>action.action==="delete" && action.path.startsWith(path+"/")) ? "delete":"edit");
+        try {
+          if(prior) await recordProjectRevision(base,locator,prior,assertWriteLease);
+          await recordProjectRevision(base,locator,project,assertWriteLease,source,options.revisionSource?.ref);
+        } catch { /* Independent projects can still record their versions. */ }
+      }
+    } catch { /* The definition remains authoritative. */ }
     await assertWriteLease().then(() => rm(operationAbsolute, { recursive: true, force: false })).catch(() => undefined);
     return { revision };
   } catch (error) {

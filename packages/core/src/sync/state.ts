@@ -23,6 +23,7 @@ export interface SyncWorkspaceState {
   formatVersion: 1;
   projectId: string;
   sources: SyncSourceState[];
+  archivedSources?: SyncSource[];
   candidates: StoredSyncCandidate[];
   history: SyncHistoryEntry[];
   operations: { requestDigest: string; receipt: SyncReceipt }[];
@@ -36,6 +37,7 @@ const storedCandidate = z.object({
 }).strict();
 export const SyncWorkspaceStateSchema: z.ZodType<SyncWorkspaceState> = z.object({
   formatVersion: z.literal(1), projectId: z.string().uuid(), sources: z.array(sourceState), candidates: z.array(storedCandidate),
+  archivedSources: z.array(SyncSourceSchema).optional(),
   history: z.array(SyncHistoryEntrySchema), operations: z.array(z.object({ requestDigest: SyncHashSchema, receipt: SyncReceiptSchema }).strict()),
 }).strict();
 

@@ -1,3 +1,4 @@
+export { selectedDefinitionOrigins } from './publicationOrigin.js';
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { z } from "zod";

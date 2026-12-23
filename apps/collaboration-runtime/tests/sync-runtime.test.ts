@@ -353,6 +353,17 @@ it("dispatches a real content-bound rollback without implementing a second merge
   const positive = await buildSyncRollback(input); expect(positive.writes).toHaveLength(1);
   const result = await handleOperation("sync-rollback", input);
   expect(result).toEqual(positive);
+
+  after.name = "independent change";
+  const online = {...input,currentFiles:projectFiles(after),history:{...input.history,
+    beforeStamp:{...input.history.beforeStamp,kind:"online",assetVersion:"1"},
+    afterStamp:{...input.history.afterStamp,kind:"online",assetVersion:"2"}},
+    currentStamp:{...input.currentStamp,kind:"online",assetVersion:"3"}};
+  const updated = await handleOperation("sync-rollback",{kind:"online-commit",input:online});
+  expect(updated).toMatchObject({plan:{
+    stamp:{assetVersion:"3",definitionRevision:createProjectSnapshot(after).definitionRevision},
+    writes:positive.writes, after:digestProject({...f.localProject,name:after.name}),
+  }});
 });
 
 it("default production dispatch reads an approved real source with complete typed private content", async () => {

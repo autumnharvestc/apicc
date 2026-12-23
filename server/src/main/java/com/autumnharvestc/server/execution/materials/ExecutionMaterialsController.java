@@ -12,7 +12,8 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1")
 public class ExecutionMaterialsController {
     private final ProjectCredentialService credentials;private final AttachmentService attachments;private final ExecutionMaterialsService materials;
-    public ExecutionMaterialsController(ProjectCredentialService credentials,AttachmentService attachments,ExecutionMaterialsService materials){this.credentials=credentials;this.attachments=attachments;this.materials=materials;}
+    private final AttachmentBindingsService bindings;
+    public ExecutionMaterialsController(ProjectCredentialService credentials,AttachmentService attachments,ExecutionMaterialsService materials,AttachmentBindingsService bindings){this.credentials=credentials;this.attachments=attachments;this.materials=materials;this.bindings=bindings;}
     @ModelAttribute public void noCache(jakarta.servlet.http.HttpServletResponse response){response.setHeader("Cache-Control","no-store");}
     @PutMapping("/workspaces/{ws}/projects/{project}/credentials/{ref}")
     public CredentialMetadata credential(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,@PathVariable String ws,@PathVariable String project,@PathVariable String ref,@RequestBody JsonNode input){return credentials.put(caller,ws,project,ref,com.autumnharvestc.server.execution.ExecutionDtos.decode(input,CredentialWrite.class));}
@@ -28,6 +29,18 @@ public class ExecutionMaterialsController {
     public AttachmentMetadata attachment(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,@PathVariable String ws,@PathVariable String project,@RequestBody JsonNode input){return attachments.put(caller,ws,project,com.autumnharvestc.server.execution.ExecutionDtos.decode(input,AttachmentWrite.class));}
     @GetMapping("/workspaces/{ws}/projects/{project}/attachments")
     public java.util.List<AttachmentMetadata> attachments(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,@PathVariable String ws,@PathVariable String project){return attachments.list(caller,ws,project);}
+    @GetMapping("/workspaces/{ws}/projects/{project}/attachment-bindings")
+    public AttachmentBindingsService.Bindings defaults(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,@PathVariable String ws,@PathVariable String project){
+        return bindings.read(caller,ws,project);
+    }
+    @PutMapping("/workspaces/{ws}/projects/{project}/attachment-bindings")
+    public AttachmentBindingsService.Bindings saveDefaults(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,@PathVariable String ws,@PathVariable String project,@RequestBody JsonNode input){
+        return bindings.save(caller,ws,project,com.autumnharvestc.server.execution.ExecutionDtos.decode(input,AttachmentBindingsWrite.class));
+    }
+    @GetMapping("/workspaces/{ws}/projects/{project}/attachment-uses")
+    public java.util.List<AttachmentBindingsService.Usage> usage(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,@PathVariable String ws,@PathVariable String project,@RequestParam(required=false) String jobId){
+        return bindings.usage(caller,ws,project,jobId);
+    }
     @DeleteMapping("/workspaces/{ws}/projects/{project}/attachments/{ref}") @ResponseStatus(HttpStatus.NO_CONTENT)
     public void removeAttachment(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,@PathVariable String ws,@PathVariable String project,@PathVariable String ref,@RequestParam String expectedVersion){attachments.remove(caller,ws,project,ref,expectedVersion);}
 }

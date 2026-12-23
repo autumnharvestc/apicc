@@ -31,6 +31,7 @@ public class SyncCheckService {
             agents.requireCapability(actor,ws,project,Capability.SYNC_CHECK);var source=sources.read(actor,ws,project,sourceId);
             dtos.require("checkRequest",input);long w=Long.parseLong(ws),p=Long.parseLong(project);
             String digest=dtos.digest("check",sourceId,input),intent=input.path("intentId").asText();var replay=repo.replay(w,p,intent,actor.id(),"check",digest);if(replay.isPresent())return new Started(replay.get(),false);
+            if(source.path("paused").asBoolean())throw SyncDtos.conflict("SYNC_SOURCE_PAUSED");
             if(!source.path("revision").equals(input.path("expectedSourceRevision")))throw SyncDtos.conflict("SYNC_SOURCE_REVISION_CHANGED");
             if(!assets.get(actor,ws,project).version().equals(input.path("expectedAssetVersion").asText()))throw SyncDtos.conflict("SYNC_PROJECT_ASSETS_CHANGED");
             var details=json.createObjectNode();details.set("request",input);details.put("reasonCode",(String)null);details.put("candidateId",(String)null);
@@ -72,6 +73,7 @@ public class SyncCheckService {
         if(check.details().has("snapshot")){var fixed=json.convertValue(check.details().path("snapshot"),Snapshot.class);requireCurrent(fixed,claim);return prepared(fixed,check);}
         var actor=users.findById(check.actor()).orElseThrow(SyncDtos::denied);agents.requireCapability(actor,ws,project,Capability.SYNC_CHECK);
         var state=repo.sourceState(w,p,check.source());var source=state.source();var effective=policies.requireEffective(w,p);var policy=effective.path("policy");var current=assets.get(actor,ws,project);
+        if(source.path("paused").asBoolean())throw new Invalidated("source-revision-changed");
         var selected=materialService.capture(w,p,source,effective.path("deploymentLimits").path("maxWireBytes").asLong()-effective.path("deploymentLimits").path("envelopeReserveBytes").asLong());
         if(!source.path("revision").equals(check.details().path("request").path("expectedSourceRevision")))throw new Invalidated("source-revision-changed");
         if(!current.version().equals(check.details().path("request").path("expectedAssetVersion").asText()))throw new Invalidated("project-assets-changed");

@@ -1,5 +1,7 @@
 package com.autumnharvestc.server.collaboration.policy;
 
+import com.autumnharvestc.server.collaboration.artifacts.CollaborationStorage.ProjectUsage;
+
 import com.autumnharvestc.server.access.AccessManagementService;
 import com.autumnharvestc.server.access.AccessRepo;
 import com.autumnharvestc.server.access.AccessRequests;
@@ -33,6 +35,10 @@ public class CollaborationPolicyService {
             org.springframework.beans.factory.ObjectProvider<com.autumnharvestc.server.collaboration.grants.GrantService> grants){
         this.authority=authority;this.platformAuthority=platformAuthority;this.policies=policies;this.accessLocks=accessLocks;this.deployment=deployment;this.runtime=runtime;this.json=json;this.storage=storage;
         this.grants=grants;
+    }
+    @Transactional
+    public ProjectUsage usage(UserAccount actor,long workspace,long project) {
+        return storage.projectUsage(workspace,project,readScope(actor,workspace,project));
     }
     @Transactional
     public PolicyReadView read(UserAccount actor,Long workspace,Long project) {return readScope(actor,workspace,project);}
