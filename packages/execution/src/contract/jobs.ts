@@ -8,15 +8,21 @@ import { StressCompiledBindingSchema, validStressTrial } from "./stress.js";
 import { EntityIdSchema, HashSchema, OpaqueIdSchema, ServerProjectScopeSchema, TaskTargetSchema, ScriptRequirementSchema, ExecutionProfileSchema, DispatchKindSchema, checkScriptGrant } from "./task.js";
 
 /** Fixed data-path metadata. Credential values and attachment/report bytes use dedicated APIs. */
-export const FixedMaterialSelectionSchema = MaterialSelectionSchema.superRefine((selection, ctx) => {
+function materialSelection(candidates: boolean) {
+  return MaterialSelectionSchema.superRefine((selection, ctx) => {
   if (selection.credentials.some(ref => ref.version === undefined)) ctx.addIssue({ code: "custom", path: ["credentials"], message: "submitted credentials require fixed versions" });
   for (const key of ["credentials", "attachments"] as const) {
-    if (new Set(selection[key].map(ref => ref.refId)).size !== selection[key].length) ctx.addIssue({ code: "custom", path: [key], message: "duplicate material reference" });
+    const ids = selection[key].map(ref => candidates && key === "attachments" ? ref.refId + ":" + ref.version : ref.refId);
+    if (new Set(ids).size !== ids.length) ctx.addIssue({ code: "custom", path: [key], message: "duplicate material reference" });
   }
   for (const [path, selected] of Object.entries(selection.attachmentPaths ?? {})) {
     if (!selection.attachments.some(ref => ref.refId === selected.refId && ref.version === selected.version && ref.hash === selected.hash)) ctx.addIssue({ code: "custom", path: ["attachmentPaths", path], message: "attachment path must reference an exactly selected attachment" });
   }
-});
+  });
+}
+// Two candidate paths may pin different versions. The final server assignment still requires one per reference.
+export const CandidateMaterialSelectionSchema = materialSelection(true);
+export const FixedMaterialSelectionSchema = materialSelection(false);
 export const JobPreparationSchema = z.object({
   stressBinding: StressCompiledBindingSchema.optional(),
   scope: ServerProjectScopeSchema, manifestHash: HashSchema,

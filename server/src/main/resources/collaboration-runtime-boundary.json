@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "coreBuildIdentity": "b258e29d1f5ec009adc084eafedeefb2ccce7f37d520e12f12cf5c535787c4c4",
+  "coreBuildIdentity": "7d68efe555bb0015bac185eccf524f9799d171965e27ea6d44e59ae7d8682f3e",
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "anyOf": [
@@ -17252,6 +17252,51 @@
       "__schema92": {
         "type": "object",
         "properties": {
+          "rollbackChanges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "$ref": "#/$defs/__schema72"
+                },
+                "operation": {
+                  "type": "string",
+                  "enum": [
+                    "add",
+                    "remove",
+                    "update"
+                  ]
+                },
+                "current": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "restored": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "operation",
+                "current",
+                "restored",
+                "fields"
+              ],
+              "additionalProperties": false
+            }
+          },
           "formatVersion": {
             "type": "number",
             "const": 1

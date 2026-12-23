@@ -26,6 +26,8 @@ import { apiSessionKey } from "../../stores/localIdentity.js";
 import { caseUnit } from "../../stores/editorDiskRefresh.js";
 import WfDesigner from "../WfDesigner.vue";
 import CredentialEditor from "../CredentialEditor.vue";
+import ProjectCredentials from "./ProjectCredentials.vue";
+import { credentialUsage } from "./materialUsage.js";
 import OnlineApiEditor from "../OnlineApiEditor.vue";
 import LinkedCaseDialog from "../LinkedCaseDialog.vue";
 import { jsonCopy, sameDiskValue } from "../../stores/diskDrafts.js";
@@ -114,7 +116,6 @@ async function upload(event: Event) {
   await execution.value.uploadAttachment({ refId, expectedVersion, kind, contentBase64 });
 }
 const execution = computed(() => props.online.execution);
-const materialCredentials = computed(() => execution.value.materialMetadata?.credentials.map(credential => ({ ...credential, status: t(`contract.credentialStatus.${credential.status}`) })));
 function apiAvailable(where: ApiLocator) {
   const latest = execution.value.latestView?.project;
   return !latest || !!findProjectSaveApi(latest, where);
@@ -136,6 +137,9 @@ watch(() => [execution.value.context, execution.value.project], async (_, __, on
   if (active) bindIndex.value = index;
 }, { immediate: true });
 const contextKey = computed(() => JSON.stringify(execution.value.context));
+watch([contextKey, () => props.materialsOpen], () => {
+  if (props.materialsOpen) void action(() => execution.value.reloadMaterials());
+}, { immediate: true });
 const projectConsole = computed(() => {
   const { context, project, submissions, projectAccessLost } = execution.value;
   return context && project && !projectAccessLost ? onlineConsoleRuns(context, project.id, submissions) : null;
@@ -1066,7 +1070,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             <template #auth>
               <section v-if="credentialRef && auth" class="auth">
                 <label class="check"><input type="checkbox" :checked="execution.localOnlyRefIds.includes(credentialRef.id)" :disabled="readOnly" @change="localOnly(($event.target as HTMLInputElement).checked)" /><span>{{ t('onlineExecution.localOnly') }}</span></label>
-                <CredentialEditor :api="adapter.bridge" :locator="adapter.locator()" :auth="auth" :context-key="JSON.stringify([execution.context, execution.localOnlyRefIds])" managed-state="unmanaged" :read-only="readOnly" />
+                <CredentialEditor :api="adapter.bridge" :locator="adapter.locator()" :auth="auth" :usage="credentialUsage(execution.project, credentialRef.id)" :context-key="JSON.stringify([execution.context, execution.localOnlyRefIds])" managed-state="unmanaged" :read-only="readOnly" @changed="action(() => execution.reloadMaterials())" />
               </section>
             </template>
           </OnlineApiEditor>
@@ -1187,12 +1191,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
                 </select></label>
               <label class="field"><span>{{ t('onlineExecution.upload') }}</span><input type="file" :disabled="readOnly || !attachmentRef" @change="action(() => upload($event))" /></label>
             </div>
-            <div v-if="materialCredentials?.length" class="table-scroll">
-              <table>
-                <thead><tr><th>{{ t('onlineExecution.refId') }}</th><th>{{ t('onlineExecution.version') }}</th><th>{{ t('onlineExecution.materialState') }}</th></tr></thead>
-                <tbody><tr v-for="credential in materialCredentials" :key="credential.refId"><td>{{ credential.refId }}</td><td>{{ credential.version }}</td><td>{{ credential.status }}</td></tr></tbody>
-              </table>
-            </div>
+            <ProjectCredentials :key="contextKey" :execution="execution" :adapter="adapter" :read-only="readOnly" @changed="action(() => execution.reloadMaterials())" />
             <div v-if="execution.materialMetadata?.attachments.length" class="table-scroll">
               <table>
                 <thead><tr><th>{{ t('onlineExecution.attachmentRef') }}</th><th>{{ t('onlineExecution.version') }}</th><th>{{ t('onlineExecution.bytes') }}</th></tr></thead>

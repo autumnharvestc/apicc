@@ -80,6 +80,47 @@ async function cleanupResult(action:()=>Promise<void>){
   try{return {value:await action(),error:null};}catch(error){return {value:undefined,error:error instanceof Error?error.message:String(error)};}
 }
 describe('member execution client', () => {
+  it.each(['local','agent'])('excludes unrelated files before preparing and starting %s requests',async location=>{
+    const f=location==='agent'?await agentFixture():fixture();
+    const stale={refId:'expired',version:'1',hash:'a'.repeat(64)};
+    f.input.materials={projectId:'33',credentials:[],attachments:[stale],attachmentPaths:{'old.csv':stale}};
+    try{
+      const ticket=await f.client.prepare(f.input,signal());
+      await f.client.start(ticket,'filtered',signal());
+      const loads=f.requests.filter(row=>row.url.endsWith('/local-materials'));
+      expect(loads).toHaveLength(location==='agent'?1:2);
+      const received=[...loads.map(row=>row.body),...f.requests.filter(row=>row.url.endsWith('/jobs')).map(row=>row.body.materials)];
+      expect(received).toHaveLength(2);
+      for(const selection of received)expect(selection).toEqual({projectId:'33',credentials:[],attachments:[],attachmentPaths:{}});
+    } finally {await f.client.close();}
+  });
+  it('attributes a rejected upload to the selected path without forwarding server details',async()=>{
+    const f=fixture(project=>{
+      const request=project.collections[0]!.apis[0]!.contract.request;
+      if(request.protocol==='http')request.body={kind:'binary',file:{path:'data/upload.bin'},contentType:'application/octet-stream'};
+    },{response:url=>url.endsWith('/local-materials')?Response.json({code:'attachment_version_conflict',message:'private server body'},{status:409}):undefined});
+    const stale={refId:'expired',version:'1',hash:'a'.repeat(64)};
+    f.input.materials={projectId:'33',credentials:[],attachments:[stale],attachmentPaths:{'old.csv':stale,'data/upload.bin':stale}};
+    try {
+      await expect(f.client.prepare(savedCaseInput(f),signal())).rejects.toThrow(/^attachment-unavailable: data\/upload\.bin$/);
+      expect(f.requests.find(row=>row.url.endsWith('/local-materials'))?.body.attachmentPaths).toEqual({'data/upload.bin':stale});
+    } finally {await f.client.close();}
+  });
+  it('selects the required alias when the same reference is bound to another version elsewhere', async () => {
+    const bytes = Buffer.from("fixed");
+    const file = { refId:"data",version:"2",hash:createHash("sha256").update(bytes).digest("hex") };
+    const previous = { ...file, version:"1", hash:"a".repeat(64) };
+    const f = fixture(project => {
+      const request = project.collections[0]!.apis[0]!.contract.request;
+      if(request.protocol==="http") request.body={kind:"binary",file:{path:"live.bin"},contentType:"application/octet-stream"};
+    }, { response:url=>url.endsWith("/local-materials")?Response.json({snapshotId:"66",scope:context.scope,credentials:[],attachments:[{...file,kind:"file",size:bytes.length,contentBase64:bytes.toString("base64")}]}):undefined });
+    f.input.materials = {projectId:"33",credentials:[],attachments:[file,previous],attachmentPaths:{"live.bin":file,"expired.bin":previous}};
+    try {
+      const prepared=await f.client.prepare(savedCaseInput(f), signal());
+      expect(f.requests.find(row=>row.url.endsWith("/local-materials"))?.body).toEqual({projectId:"33",credentials:[],attachments:[file],attachmentPaths:{"live.bin":file}});
+      await f.client.discardPrepared(prepared);
+    } finally { await f.client.close(); }
+  });
   it.each([false,true])('F7f minimum agent receipt/reconciliation retains trusted preparation without task (lost=%s)',async lost=>{
     const f=await agentFixture(lost,defaultPolicyConfig,undefined,true);
     try{
@@ -368,7 +409,7 @@ describe('member execution client', () => {
   });
   it('rejects an undeclared selected case data file before starting a run',async()=>{
     const f=fixture(project=>{project.collections[0]!.apis[0]!.cases[0]!.dataDriver={sourcePath:'missing.csv',format:'csv'};});
-    try{await expect(f.client.prepare(savedCaseInput(f),signal())).rejects.toThrow('Declared input file is unavailable');expect(f.requests.some(row=>row.url.endsWith('/jobs'))).toBe(false);}finally{await f.client.close();}
+    try{await expect(f.client.prepare(savedCaseInput(f),signal())).rejects.toThrow('undeclared-input-file: missing.csv');expect(f.requests.some(row=>row.url.endsWith('/jobs')||row.url.endsWith('/local-materials'))).toBe(false);}finally{await f.client.close();}
   });
   it('rejects upload samples when the snapshot and sample cross the input budget before sending or submitting',async()=>{
     const limit=1024*1024;
@@ -396,7 +437,7 @@ describe('member execution client', () => {
       });
       try{
         const run=f.client.prepare(savedCaseInput(f),signal());
-        if(file.path) await expect(run).rejects.toThrow('Declared input file is unavailable');
+        if(file.path) await expect(run).rejects.toThrow('undeclared-input-file: missing.bin');
         else await f.client.discardPrepared(await run);
         expect(f.requests.some(row=>row.url.endsWith('/jobs'))).toBe(false);
       }finally{await f.client.close();}
@@ -407,13 +448,15 @@ describe('member execution client', () => {
     const target=createServer((_request,response)=>{traffic++;release=()=>response.end('other-run');entered();});
     await new Promise<void>(resolve=>target.listen(0,'127.0.0.1',resolve));const address=target.address();if(!address||typeof address==='string')throw new Error('owned target missing');
     const marker=`discard-${randomUUID()}`,bytes=Buffer.from(marker),hash=createHash('sha256').update(bytes).digest('hex'),ref={refId:'declared-file',version:'1',hash};
-    const f=fixture(project=>{const request=project.collections[0]!.apis[0]!.contract.request;request.baseUrl=`http://127.0.0.1:${address.port}`;request.path='/';request.auth={kind:'none'};if(request.protocol==='http')request.body={kind:'none'};},{response:url=>url.endsWith('/local-materials')?Response.json({snapshotId:'66',scope:context.scope,credentials:[],attachments:[{...ref,kind:'file',size:bytes.length,contentBase64:bytes.toString('base64')}]}):undefined});
-    const input:MemberRunInput={...f.input,materials:{projectId:'33',credentials:[],attachments:[ref],attachmentPaths:{'discard-fixture.txt':ref}}};
+    const f=fixture(project=>{const request=project.collections[0]!.apis[0]!.contract.request;request.baseUrl=`http://127.0.0.1:${address.port}`;request.path='/';request.auth={kind:'none'};if(request.protocol==='http')request.body={kind:'none'};},{response:(url,init)=>url.endsWith('/local-materials')&&JSON.parse(String(init?.body)).attachments.length?Response.json({snapshotId:'66',scope:context.scope,credentials:[],attachments:[{...ref,kind:'file',size:bytes.length,contentBase64:bytes.toString('base64')}]}):undefined});
+    const asset=f.project.collections[0]!.apis[0]!,request=asset.contract.request;
+    if(request.protocol!=='http')throw Error('Expected HTTP fixture');
+    const input:MemberRunInput={...f.input,target:{kind:'debug',invocation:{mode:'request',locator:{workspaceId:'11',groupId:'22',projectId:f.project.id,collectionId:f.project.collections[0]!.id,folderIds:[],apiId:asset.contract.id},request:{...request,body:{kind:'binary',file:{path:'discard-fixture.txt'},contentType:'application/octet-stream'}},parameters:{},fields:[]}},materials:{projectId:'33',credentials:[],attachments:[ref],attachmentPaths:{'discard-fixture.txt':ref}}};
     try{
       const unused=await f.client.prepare(input,signal());expect(traffic).toBe(0);
       const files:string[]=[];for(const entry of await readdir(tmpdir(),{withFileTypes:true})){if(entry.isDirectory()&&entry.name.startsWith('apicc-run-materials-')){const file=join(tmpdir(),entry.name,'discard-fixture.txt');if(await readFile(file,'utf8').catch(()=>null)===marker)files.push(file);}}
       expect(files).toHaveLength(1);
-      const asset=f.project.collections[0]!.apis[0]!,other:MemberRunInput={...f.input,runId:randomUUID(),target:{kind:'debug',invocation:{mode:'request',locator:{workspaceId:'11',groupId:'22',projectId:f.project.id,collectionId:f.project.collections[0]!.id,folderIds:[],apiId:asset.contract.id},request:asset.contract.request,parameters:{},fields:[]}}};
+      const other:MemberRunInput={...f.input,runId:randomUUID(),target:{kind:'debug',invocation:{mode:'request',locator:{workspaceId:'11',groupId:'22',projectId:f.project.id,collectionId:f.project.collections[0]!.id,folderIds:[],apiId:asset.contract.id},request:asset.contract.request,parameters:{},fields:[]}}};
       const running=await f.client.prepare(other,signal());await f.client.start(running,'other-running',signal());await active;
       const controls=f.requests.length;await f.client.discardPrepared(unused);expect(f.requests).toHaveLength(controls);
       await expect(access(files[0]!)).rejects.toMatchObject({code:'ENOENT'});

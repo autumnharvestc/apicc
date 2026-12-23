@@ -254,8 +254,10 @@ it("B3 retains public Git occupancy and lease when private collection cannot be 
 
 it.each(["cancel", "deadline"])("B3 collects an actual active HTTPS read on %s before releasing material", async reason => {
   const f = heldSource.fixture; const r = await gitReaderFixture(f, application); const controller = new AbortController(); const input = r.input();
-  if (reason === "deadline") input.deadlineAtMs = Date.now() + 5000;
   await f.pauseUploads(); const before = (await f.uploads()).length; let settled = false; let started = false;
+  // Start the deadline after fixture preparation. The test must observe an active
+  // HTTPS upload (including Git process startup), not a failure to start in time.
+  if (reason === "deadline") input.deadlineAtMs = Date.now() + 10000;
   const pending = r.read(input, {}, {}, controller.signal).then(value => ({ value, error: undefined }), error => ({ value: undefined, error })); pending.then(() => { settled = true; });
   try {
     while (!settled && Date.now() < input.deadlineAtMs) { if ((await f.uploads()).length > before) { started = true; if (reason === "cancel") controller.abort(); break; } await new Promise(resolve => setTimeout(resolve, 25)); }

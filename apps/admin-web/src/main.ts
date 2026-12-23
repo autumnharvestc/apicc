@@ -50,7 +50,7 @@ const session = createSessionStore({
 // onSessionExpired 闭包引用的 router 在同一同步块内随后赋值，回调只会微任务后触发，无 TDZ。
 const router = createAppRouter({ session, workspaces, users, org, agents, scheduling, client, sessionReady: session.initialize() });
 // 组件内零工厂调用：store 实例经路由 props 下传视图（desktop App.vue 装配先例）。
-const app=createApp(App).use(i18n).use(router);
+const app=createApp(App,{session,client}).use(i18n).use(router);
 app.onUnmount(installAdminPolicyUnloadGuard(client));
 app.onUnmount(session.observeBrowser());
 app.mount("#app");

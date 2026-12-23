@@ -6,7 +6,8 @@ import { fleetApproval, prepareFleet } from "../../shared/online/stressFleet.js"
 import { createHash } from "node:crypto";
 import { createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, testDataSelectionsForRequests, prepareNetworkRun, selectCredentialRequests, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
 import { ProjectAssetsSchema, ExecutionSnapshotSchema, ProjectExecutionAgentsSchema, SubmitJobSchema, PolicyConfigSchema, StressRunConfigSchema, runtimeCompatibilityIdForRuntime, logicalNetworkPath, resolveEffectiveConfig, defaultAgentConfig } from "@apicc/execution/contract";
-import { prepareProjectFiles, assertStressExecutionDeadline, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectedUploadInputs, createInputBudget } from "@apicc/execution/host";
+import { AttachmentPreparationError } from "@apicc/execution/contract";
+import { prepareProjectFiles, assertStressExecutionDeadline, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectRunMaterials, createInputBudget } from "@apicc/execution/host";
 import { createMemberExecutionClient, createMemberMaterialsClient, ExecutionHttpError } from "@apicc/execution/client";
 import { readBuildIdentity } from "@apicc/execution/buildIdentity";
 import { OnlineExecutionInputSchema, OnlineJobSchema, OnlineLocalResultSchema, OnlineReportSchema, type OnlineExecutionInput, type OnlineLocalResult, type OnlineReport } from "../../shared/online/execution.js";
@@ -131,10 +132,12 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
             const materialBinding = { serverId: binding.serverId, userId: binding.userId, scope: input.context.scope, contractScope, snapshotId: snapshot.snapshotId };
             // Request/transport credentials are selected by actual Core preparation, not by an
             // empty or overbroad renderer list. This bundle stages only declared ordinary files.
-            const remoteMaterials = await materialsClient.loadLocal(snapshot.snapshotId, { ...input.materials, credentials: [] }, abort.signal);
+            const { materials, uploads, network: selectedNetwork } = selectRunMaterials(prepared.prepared, input.materials, policy, input.network);
+            input.materials = materials;
+            input.network = selectedNetwork;
+            const remoteMaterials = await materialsClient.loadLocal(snapshot.snapshotId, materials, abort.signal);
             checkAlive();
             binding.assertCurrent();
-            const uploads = selectedUploadInputs(selectCredentialRequests(prepared.prepared.snapshot, prepared.prepared.selections), policy);
             const budget = createInputBudget({ assets: snapshot.assets, materials: remoteMaterials, paths: input.materials.attachmentPaths ?? {}, network: input.network, sampleBytes: uploads.sampleBytes }, policy);
             const projectStore = createOnlineProjectSecretStore(materialBinding, async (_binding, selection) => { binding.assertCurrent(); const result = await materialsClient.loadLocal(snapshot.snapshotId, selection, abort.signal); binding.assertCurrent(); budget.remember(result.credentials); return result; });
             const store = budget.track(createOnlineLocalCredentialStore({ contractScope, projectStore, localStore: input.localOnlyRefIds.length ? getLocalStore() : projectStore, localOnlyRefIds: input.localOnlyRefIds, localScope: localScope(input, contractScope.projectId) }));
@@ -242,7 +245,8 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
             const view = await member.assets(input.context, trusted.signal ?? new AbortController().signal);
             return isBlankOnlineProject(view.assets) ? { ...view, problems: [] } : view;
           } catch (error) {
-            if (error instanceof ExecutionHttpError && [401, 403, 404, 410].includes(error.status)) {
+            if (error instanceof ExecutionHttpError && error.status === 401) throw new Error("online-not-signed-in");
+            if (error instanceof ExecutionHttpError && [403, 404, 410].includes(error.status)) {
               binding.invalidateTree();
               throw new Error("online-project-access-lost");
             }
@@ -367,13 +371,21 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
             else await store.remove(scope, input.ref);
           } else {
             const client = memberMaterials(); const signal = new AbortController().signal;
-            const metadata = (await materialResponse(client.listCredentials(input.context.scope, signal))).find(ref => ref.refId === input.ref.id);
-            if (input.action === "status") return { ok: true, status: metadata?.status ?? "missing" };
-            if (input.action === "put") {
-              if (input.value === undefined) throw new Error("credential-value-required");
-              await materialResponse(client.putCredential(input.context.scope, input.ref.id, { expectedVersion: metadata?.version ?? "0", value: input.value }, signal));
-            } else if (metadata) {
-              await materialResponse(client.removeCredential(input.context.scope, input.ref.id, metadata.version, signal));
+            if (input.action === "status") {
+              const metadata = (await materialResponse(client.listCredentials(input.context.scope, signal))).find(ref => ref.refId === input.ref.id);
+              return { ok: true, status: metadata?.status ?? "missing", version: metadata?.version ?? "0" };
+            }
+            // A write must carry the revision the operator reviewed, including zero for create-only.
+            const { expectedVersion } = input;
+            if (!expectedVersion || input.action === "remove" && expectedVersion === "0") throw new Error("credential-version-required");
+            try {
+              if (input.action === "put") {
+                if (input.value === undefined) throw new Error("credential-value-required");
+                await materialResponse(client.putCredential(input.context.scope, input.ref.id, { expectedVersion, value: input.value }, signal));
+              } else await materialResponse(client.removeCredential(input.context.scope, input.ref.id, expectedVersion, signal));
+            } catch (error) {
+              if (!(error instanceof OnlineApiError) || error.code !== "credential_version_conflict") throw error;
+              return { ok: false, error: { code: "CREDENTIAL_VERSION_CONFLICT", refId: input.ref.id, message: error.code } };
             }
           }
           binding.assertCurrent(); return { ok: true };
@@ -416,6 +428,11 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           return jobs.map(assertJob);
         }
         case "run": {
+          const attachmentRefusal = (error: unknown) => {
+            if (trusted.preparationStatus && error instanceof AttachmentPreparationError)
+              return { kind: "not-submitted", reason: "attachment-unavailable", paths: error.paths };
+            throw error;
+          };
           if (input.target.kind==="stress" && input.target.plan.partition) throw new Error("fleet-incompatible");
           if (input.peerAgentIds) {
             if (input.location.kind!=="agent" || input.target.kind!=="stress" || input.runConfig.stress?.trial ||
@@ -432,9 +449,9 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
             // Seal materials, capabilities, target origins and snapshot for every peer before submitting any task.
             for (const [index,plan] of plans.entries()){
               binding.assertCurrent();
-              await runStress({...input, location:{kind:"agent",agentId:ids[index]!},target:{kind:"stress",plan}},{
+              try { await runStress({...input, location:{kind:"agent",agentId:ids[index]!},target:{kind:"stress",plan}},{
                 snapshot,view,collect: job=>submissions.push({...job,intentId:index ? input.runId+"-"+index : input.runId})
-              });
+              }); } catch (error) { return attachmentRefusal(error); }
             }
             binding.assertCurrent();
             if (submissions.length!==ids.length) throw new Error("fixed-input-mismatch");
@@ -446,7 +463,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
             }
             return jobs;
           }
-          if(input.target.kind==='stress')return runStress(input);
+          if(input.target.kind==='stress')return runStress(input).catch(attachmentRefusal);
           const { operation: _operation, ...memberInput } = input;
           const signal = new AbortController().signal;
           try {
@@ -454,6 +471,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           try { prepared=await member.prepare({...memberInput,target:input.target},signal); }
           catch(error){
             // Only a failure before start is a verified refusal. Preserve uncertainty once dispatch is possible.
+            if (error instanceof AttachmentPreparationError) return attachmentRefusal(error);
             const text=error instanceof ExecutionHttpError ? error.code : error instanceof Error ? error.message : "";
             const reason=text==="runtime-mismatch"&&input.location.kind==="agent"?"agent-incompatible":
               text?.startsWith("runtime-mismatch:")?"runtime-mismatch":
@@ -469,7 +487,10 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           const result = await member.report(input.context,input.location,input.runId,signal);
           if(!('output' in result))throw new Error(result.reasonCode??'local-execution-failed');
           return rememberDebug(input.context, result, input.target.kind==="debug" && "locator" in input.target.invocation ? input.target.invocation.locator : undefined);
-          } catch (error) { throw adaptMemberExecutionError(error); }
+          } catch (error) {
+            if (error instanceof AttachmentPreparationError) return attachmentRefusal(error);
+            throw adaptMemberExecutionError(error);
+          }
         }
       }
     },

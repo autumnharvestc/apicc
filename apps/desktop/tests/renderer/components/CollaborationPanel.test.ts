@@ -119,11 +119,41 @@ it('round1 requires an explicit authoritative refresh after revoke rather than i
   const page = await api.onlineCollaboration({ operation: 'grants', context, input: { publicationId: '41' } }); if (page.stage !== 'grants') throw new Error('fixture'); api.override(input => input.operation === 'grants' ? { ...page, page: { ...page.page, items: [{ ...grant(), state: 'inactive', reason: 'revoked', revision: 2 }] } } : undefined);
   await view.get('[data-testid="refresh-grants"]').trigger('click'); await flushPromises(); expect(store.grants[0]).toMatchObject({ state: 'inactive', reason: 'revoked', revision: 2 });
 });
-it.each(['publication', 'grant'] as const)('offers an explicit last-%s operation query without creating another write', async kind => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context;
-  if (kind === 'publication') { store.preview = server() as any; await store.confirmPublication(); } else { await store.loadPublications(); await store.loadGrants('41'); await store.createGrant('members', 60000, false); }
-  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain(kind === 'grant' ? '42' : '41'); const count = api.calls.length;
-  await view.get(`[data-testid="reconcile-${kind}"]`).trigger('click'); await flushPromises(); expect(api.calls.slice(count)).toEqual([{ operation: `reconcile-${kind}`, context }]); expect(store.result?.stage).toBe(kind === 'grant' ? 'grant-reconciled' : 'publication-reconciled');
+it('C13 invalidates an open confirmation and destroys the temporary key when authentication expires', async () => {
+  const api = port(), store = createCollaborationStore(api);
+  await store.activate(context);
+  await store.loadGrants('41');
+  await store.createGrant('external', 60000, false);
+  expect(store.result).toMatchObject({ stage: 'grant', keyAvailable: true });
+  await store.selectOnline({ title: 'Pending', includeEvidence: false, source: { kind: 'document', revision: '12', manifestHash: 'c'.repeat(64), scope: { kind: 'project' } } });
+  const candidate = store.preview!.candidateId;
+  expect(typeof store.invalidateSessionConfirmations).toBe('function');
+  store.invalidateSessionConfirmations();
+  expect(store.result).toBeNull();
+  expect(store.visible).toBe(false);
+  await expect(store.confirmPublication(candidate)).rejects.toThrow('collaboration-source-changed');
+  expect(api.calls.at(-1)).toEqual({ operation: 'cancel-preview', context });
+});
+it('C13 shows individual queries for unresolved operations only and uses the selected intent', async () => {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } });
+  await store.activate(context);
+  expect(view.find('[data-testid=reconcile-grant]').exists()).toBe(false);
+  expect(view.find('[data-testid=reconcile-publication]').exists()).toBe(false);
+  const pending = [
+    { command: 'publication', intentId: '40000000-0000-4000-8000-000000000003', target: 'b'.repeat(64), startedAt: 1970000000000 },
+    { command: 'create', intentId: '40000000-0000-4000-8000-000000000004', target: '41', startedAt: 1970000000001 },
+    { command: 'rotate', intentId: '40000000-0000-4000-8000-000000000005', target: '42', startedAt: 1970000000002 },
+  ] as const;
+  api.override(input => input.operation === 'activate' ? { stage: 'idle', pending: [...pending] } : undefined);
+  await store.activate(context);
+  expect(view.findAll('[data-testid=reconcile-grant]')).toHaveLength(2);
+  const count = api.calls.length;
+  await view.findAll('[data-testid=reconcile-grant]')[1]!.trigger('click');
+  await flushPromises();
+  expect(api.calls.slice(count)).toEqual([{ operation: 'reconcile-grant', context, input: { intentId: pending[2].intentId } }]);
+  expect(view.findAll('[data-testid=reconcile-grant]')).toHaveLength(1);
+  expect(view.findAll('[data-testid=reconcile-publication]')).toHaveLength(1);
 });
 it('shows the publication operation receipt after a lost return without replaying publication', async () => {
   const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; store.preview = server() as any; const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('Selected safe report');

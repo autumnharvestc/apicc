@@ -189,7 +189,7 @@ describe('readable synchronization panel', () => {
     await f.flush();
     expect(f.store.error).toBe('');
   });
-  it.each([{ same: false, language: 'en' as const }, { same: true, language: 'zh-CN' as const }])('A-P2-01 adopts the latest candidate only on top Refresh and clears old decisions/details ($same, $language)', async ({ same, language }) => {
+  it.each([{ same: false, language: 'en' as const }, { same: true, language: 'zh-CN' as const }])('S03 adopts the latest candidate on Refresh retaining only verified decisions ($same, $language)', async ({ same, language }) => {
     let completed = false;
     const original = candidateView(), next = candidateView();
     original.candidate.stamp = { ...original.candidate.stamp, kind: 'online', assetVersion: '0' }; next.candidate.stamp = { ...next.candidate.stamp, kind: 'online', assetVersion: '0' };
@@ -217,7 +217,7 @@ describe('readable synchronization panel', () => {
       }
       const refresh = f.wrapper.findAll('.sync-toolbar button').find(button => button.text() === (language === 'en' ? 'Refresh' : '刷新'))!;
       await refresh.trigger('click'); await f.flush();
-      expect(f.store.candidate?.candidate.id).toBe(next.candidate.id); expect(f.store.decisions).toEqual([]); expect(f.store.keepConfirmed).toBe(false); expect(f.store.fixedDetails).toEqual({}); expect(f.store.detailChangeId).toBe('');
+      expect(f.store.candidate?.candidate.id).toBe(next.candidate.id); expect(f.store.decisions).toEqual(same ? [{ changeId: '1'.repeat(64), decision: 'keep-current' }] : []); expect(f.store.keepConfirmed).toBe(false); expect(f.store.fixedDetails).toEqual({}); expect(f.store.detailChangeId).toBe('');
       expect(f.wrapper.get('[data-testid="sync-apply"]').attributes('disabled')).toBeDefined(); expect(f.wrapper.text()).not.toContain('A newer check result is available');
     } finally { f.unmount(); }
   });
@@ -297,7 +297,7 @@ describe('readable synchronization panel', () => {
       await f.wrapper.get('[data-testid="sync-network-ca"]').setValue('OWNED CA PEM'); await f.wrapper.get('[data-testid="sync-network-client-cert"]').setValue('OWNED CLIENT CERT'); await f.wrapper.get('[data-testid="sync-network-client-key"]').setValue('OWNED CLIENT KEY');
       if (kind === 'proxy') { await f.wrapper.get('[data-testid="sync-network-proxy-url"]').setValue('https://proxy.test:8443'); await f.wrapper.get('[data-testid="sync-network-proxy-user"]').setValue('proxy-user'); await f.wrapper.get('[data-testid="sync-network-proxy-password"]').setValue('owned-proxy-password'); await f.wrapper.get('[data-testid="sync-network-proxy-ca"]').setValue('OWNED PROXY CA'); }
       await f.wrapper.get('[data-testid="sync-network-save"]').trigger('click'); await f.flush(); expect(puts).toHaveLength(1);
-      const put = puts[0]!; expect(put).toMatchObject({ operation: 'credential', action: 'put', storage: 'project', context: onlineScope.kind === 'online' ? onlineScope.context : null, contractProjectId: '00000000-0000-4000-8000-000000000001', ref: { id: 'owned-network', policy: 'test-auto' } });
+      const put = puts[0]!; expect(put).toMatchObject({ operation: 'credential', action: 'put', expectedVersion: '0', storage: 'project', context: onlineScope.kind === 'online' ? onlineScope.context : null, contractProjectId: '00000000-0000-4000-8000-000000000001', ref: { id: 'owned-network', policy: 'test-auto' } });
       if (put.operation !== 'credential') throw Error('invalid fixture'); const material = SyncNetworkCredentialSchema.parse(JSON.parse(put.value!));
       expect(material.profile).toMatchObject({ kind, name: 'Owned source route', targetTlsBindings: [{ origin: 'https://source.test', tls: { caPems: ['OWNED CA PEM'], clientCertPems: ['OWNED CLIENT CERT'], clientKeyPem: 'OWNED CLIENT KEY' } }] });
       expect(put).not.toHaveProperty('version'); expect(f.wrapper.get('[data-testid="sync-network-client-key"]').element).toHaveProperty('value', ''); expect(f.wrapper.text()).not.toContain('OWNED CLIENT KEY');

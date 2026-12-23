@@ -6,7 +6,7 @@
 // （a-tabs）、已登录态与退出登录。档案管理用例迁移至 ConnectionPanel.test.ts（轨三收口）。
 // antd 适配沿用 components.test.ts 约定：a-modal 传送门渲染到 document.body → body 作用域
 // 查询；a-tabs 页签触发钩子经 #tab slot 的 span。
-import { describe, expect, it, beforeAll, afterEach } from "vitest";
+import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
@@ -153,6 +153,20 @@ async function mountDialog({ open = true, logins = 0 }: { open?: boolean; logins
 }
 
 describe("OnlineLoginDialog", () => {
+  it("连接失败后可直接重试验活，不重复提交密码", async () => {
+    const { online, api } = await mountDialog({open:false});
+    const resume = vi.spyOn(api, "onlineResume").mockResolvedValueOnce({outcome:"retry"})
+      .mockResolvedValue({outcome:"restored",user:{id:"u",username:"alice",displayName:"Alice"}});
+    online.openConnectionAccount(SERVER_A);
+    await flushPromises();
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(expectBody("online-reconnect").text().replace(/\s/g,"")).toContain("重试");
+    await expectBody("online-reconnect").trigger("click"); await flushPromises();
+    expect(online.loggedIn).toBe(true);
+    expect(resume).toHaveBeenCalledTimes(2);
+    expect(bodyHas("online-reconnect")).toBe(false);
+  });
+
   it.each([
     ['reopen', false], ['switch', false], ['reopen', true], ['switch', true],
   ] as const)("G10 registration fields and prior local notice clear on %s (success: %s)", async (change, succeeded) => {

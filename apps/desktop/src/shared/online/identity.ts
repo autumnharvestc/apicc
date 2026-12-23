@@ -12,6 +12,7 @@ export const OnlineIdentitySchema=z.discriminatedUnion("action",[
     password:z.string().min(1),newPassword:OnlineNewPasswordSchema}).strict(),
   z.object({action:z.literal("activate"),baseUrl:OnlineBaseUrlSchema,code:z.string().regex(/^[A-Za-z0-9_-]{32,128}$/),
     newPassword:OnlineNewPasswordSchema}).strict(),
+  owner.extend({action:z.literal("activity")}).strict(),
   owner.extend({action:z.literal("devices")}).strict(),
   owner.extend({action:z.literal("revoke"),sessionId:z.string().uuid()}).strict(),
   owner.extend({action:z.literal("all")}).strict(),
@@ -20,6 +21,7 @@ export const OnlineIdentitySchema=z.discriminatedUnion("action",[
 export type OnlineIdentityInput=z.infer<typeof OnlineIdentitySchema>;
 export const OnlineDevicesSchema=z.array(z.object({
   sessionId:z.string().uuid(),device:z.enum(["web","desktop"]),method:z.enum(["password","oidc","emergency"]),
+  serverTime:z.string().optional(),idleMinutes:z.number().int().positive().optional(),
   providerLogout:z.boolean().nullish(),createdAt:z.string(),lastUsedAt:z.string(),expiresAt:z.string(),current:z.boolean(),active:z.boolean(),
 }));
 export type OnlineDevices=z.infer<typeof OnlineDevicesSchema>;

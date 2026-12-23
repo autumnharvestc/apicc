@@ -3,7 +3,7 @@ import { hash } from '@apicc/core/sync';
 import { createMemberExecutionRequest, ExecutionHttpError } from '@apicc/execution/client';
 import { ProjectCollaborationAccessSchema } from '@apicc/execution/client/collaboration';
 import { SyncSourceSchema, SyncSourceSaveInputSchema, SyncCandidateViewSchema, SyncFixedDetailSchema, SyncReceiptSchema, SyncHistoryEntrySchema, SyncApplicationInputSchema, SyncRollbackRequestSchema, SyncCheckRequestSchema, SyncCheckAcceptedSchema, SyncCheckStatusSchema, SyncCheckLookupSchema, CredentialMetadataSchema, SchedulePreviewSchema, syncErrorCodeValues } from '@apicc/execution/contract';
-import { SynchronizationInputSchema, SyncScheduleViewSchema, SyncPolicyViewSchema, type SynchronizationInput } from '../../shared/synchronization.js';
+import { SyncRollbackPreviewSchema, SyncIntentOutcomeSchema, SynchronizationInputSchema, SyncScheduleViewSchema, SyncPolicyViewSchema, type SynchronizationInput } from '../../shared/synchronization.js';
 import type { OnlineSession } from './session.js';
 import { onlineWriteRefusalCodes } from '../sync/writeRefusals.js';
 const staleCheckCodes = ["SYNC_PROJECT_ASSETS_CHANGED", "SYNC_SOURCE_REVISION_CHANGED"];
@@ -13,7 +13,8 @@ const detailErrorCodes = new Set<string>(syncErrorCodeValues);
 export async function handleOnlineSynchronization(deps: { session: OnlineSession; fetch?: typeof fetch }, raw: SynchronizationInput): Promise<unknown> {
   const input = SynchronizationInputSchema.parse(raw); if (input.scope.kind !== 'online') throw Error('SYNC_CONTEXT_CHANGED');
   const binding = deps.session.captureExecution(input.scope.context), scope = input.scope.context.scope;
-  const errorCodes = input.operation === 'check' ? staleCheckCodes : input.operation === 'detail' ? syncErrorCodeValues : input.operation === 'apply' || input.operation === 'rollback' ? onlineWriteRefusalCodes : undefined;
+  const previewCodes = [...onlineWriteRefusalCodes, 'sync_history_not_found', 'sync_source_not_found', 'sync_history_integrity_mismatch'];
+  const errorCodes = input.operation === 'previewRollback' ? previewCodes : input.operation === 'check' ? staleCheckCodes : input.operation === 'detail' ? syncErrorCodeValues : input.operation === 'apply' || input.operation === 'rollback' ? onlineWriteRefusalCodes : undefined;
   const request = createMemberExecutionRequest(binding, deps.fetch, undefined, errorCodes ? { errorCodes } : undefined), project = `workspaces/${scope.workspaceId}/projects/${scope.projectId}`, path = `${project}/sync`;
   const expected = 'intentId' in input && 'expectedSourceRevision' in input ? { formatVersion: 1 as const, intentId: input.intentId, expectedSourceRevision: input.expectedSourceRevision, expectedAssetVersion: input.expectedAssetVersion } : undefined;
   try {
@@ -32,7 +33,9 @@ export async function handleOnlineSynchronization(deps: { session: OnlineSession
         const body = SyncApplicationInputSchema.parse({ ...expected, sourceId: input.sourceId, candidateId: input.candidateId, candidateDigest: input.candidateDigest, decisions: input.decisions, decisionsDigest: hash(['apicc-sync-decisions-v1', decisions]) });
         return request('POST', `${path}/applications`, body, SyncReceiptSchema);
       }
-      case 'rollback': return request('POST', `${path}/rollbacks`, SyncRollbackRequestSchema.parse({ ...expected, sourceId: input.sourceId, historyId: input.historyId }), SyncReceiptSchema);
+      case 'resolveIntent': return request('POST', `${path}/operations/${input.intentId}/resolve`, {}, SyncIntentOutcomeSchema);
+      case 'previewRollback': return await request('POST', `${path}/rollbacks/preview`, SyncRollbackRequestSchema.parse({ ...expected, sourceId: input.sourceId, historyId: input.historyId }), SyncRollbackPreviewSchema);
+      case 'rollback': return request('POST', `${path}/rollbacks`, SyncRollbackRequestSchema.parse({ ...expected, sourceId: input.sourceId, historyId: input.historyId, previewDigest: input.previewDigest }), SyncReceiptSchema);
       case 'operation': try { return await request('GET', `${path}/operations/${input.intentId}`, undefined, SyncReceiptSchema); } catch (error) { if (error instanceof ExecutionHttpError && error.status === 404) return null; throw error; }
       case 'history': return request('GET', `${path}/history`, undefined, z.array(SyncHistoryEntrySchema));
       case 'schedule': return request('GET', `${path}/sources/${input.sourceId}/schedule`, undefined, SyncScheduleViewSchema);
@@ -47,6 +50,7 @@ export async function handleOnlineSynchronization(deps: { session: OnlineSession
     binding.assertCurrent();
     // Electron preserves Error.message, not arbitrary custom properties. This
     // marker describes a read failure and never classifies a durable write.
+    if (input.operation === 'previewRollback' && error instanceof ExecutionHttpError && error.code && previewCodes.includes(error.code)) throw Error(error.code);
     if (input.operation === 'check' && error instanceof ExecutionHttpError && error.status === 409
         && staleCheckCodes.includes(error.code ?? '')) throw Error('SYNC_CANDIDATE_STALE');
     if (input.operation === 'detail' && error instanceof ExecutionHttpError && error.status !== 401 && error.status !== 403 && error.code && detailErrorCodes.has(error.code)) throw Error(`SYNC_DETAIL:${error.code}`);

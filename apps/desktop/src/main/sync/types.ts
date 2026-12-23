@@ -26,7 +26,8 @@ export interface LocalSync {
   detail(location: LocalSyncLocation, request: SyncFixedDetailRequest): Promise<SyncFixedDetail>;
   candidate(location: LocalSyncLocation, candidateId: string): Promise<SyncCandidateView>;
   apply(location: LocalSyncLocation, candidate: Pick<SyncCandidate, "id" | "candidateDigest">, decisions: SyncDecisions, intentId: string): Promise<SyncReceipt>;
-  rollback(location: LocalSyncLocation, historyId: string, intentId: string): Promise<SyncReceipt>;
+  previewRollback(location: LocalSyncLocation, historyId: string): Promise<import("../../shared/synchronization.js").SyncRollbackPreview>;
+  rollback(location: LocalSyncLocation, historyId: string, intentId: string, previewDigest?: string): Promise<SyncReceipt>;
   operation(location: LocalSyncLocation, intentId: string): Promise<SyncReceipt | null>;
   history(location: LocalSyncLocation): Promise<SyncHistoryEntry[]>;
 }

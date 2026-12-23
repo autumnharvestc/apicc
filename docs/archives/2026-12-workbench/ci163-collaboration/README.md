@@ -1,8 +1,8 @@
 # CI163 后的协作、登录、版本、规范同步与项目资料
 
-2026-12-22 · feature/improve-261213 · 基线 2b341a2275211153745db6c830e973c34282571e · 已归档，待实施
+2026-12-22 · feature/improve-261213 · 基线 2b341a2275211153745db6c830e973c34282571e · 分批实施中，未关闭
 
-[审查问题与基线证据](review.md) · [协作入口与用户路径](collaboration.md) · [验收及会话诊断](acceptance.md) · [逐项需求](requirements.md) · [分模式进度](evidence.md) · [后续评估](../../../backlog.md#ci163-collaboration-low)
+[审查问题与基线证据](review.md) · [协作入口与用户路径](collaboration.md) · [验收及会话诊断](acceptance.md) · [逐项需求](requirements.md) · [分模式进度](evidence.md) · [实施记录](progress.md) · [后续评估](../../../backlog.md#ci163-collaboration-low)
 
 原审查 35 组，含 7 组 P1、24 组 P2 和 4 组 P3。复核增加 A01–A05 与 C12–C14，共 43 组。前五批纳入 39 组，拆为 191 个编号、295 条分模式路径。四组后置方向另存需求池。编号用于核对独立操作，不等同于发现了 191 个缺陷。CI163 通过是用户反馈的基线状态。诊断复现和基线通过用例均不抵扣改进后的验证。
 

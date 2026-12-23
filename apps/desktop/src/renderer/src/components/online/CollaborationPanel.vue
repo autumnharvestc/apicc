@@ -74,10 +74,12 @@ function confirmGrantChange() {
       <dl class="fact-grid">
         <div class="fact"><dt>{{ t('collaboration.target') }}</dt><dd><span class="mono">{{ collaboration.context?.serverId }}</span><span class="fact-sep"> · </span><span class="mono num">{{ targetScope }}</span></dd></div>
       </dl>
-      <div class="card-tools">
-        <button v-for="kind in (['publication', 'grant'] as const)" :key="kind" class="btn-ghost" :disabled="kind === 'grant' && collaboration.grantBusy" :data-testid="'reconcile-' + kind" @click="action(() => collaboration.reconcile(kind))">{{ t('collaboration.reconcile.' + kind) }}</button>
+      <div v-for="item in collaboration.pending" :key="item.intentId" class="card-tools notice notice-warn">
+        <span :title="item.target">{{ t('collaboration.pendingCommand.' + item.command) }} · {{ item.target.slice(0, 12) }}{{ item.target.length > 12 ? '…' : '' }}</span>
+        <time>{{ time(item.startedAt, locale) }}</time>
+        <button v-if="item.command === 'publication'" class="btn-ghost" :disabled="collaboration.busy" data-testid="reconcile-publication" @click="action(() => collaboration.reconcile('publication', item.intentId))">{{ t('collaboration.reconcile.publication') }}</button>
+        <button v-else class="btn-ghost" :disabled="collaboration.grantBusy" data-testid="reconcile-grant" @click="action(() => collaboration.reconcile('grant', item.intentId))">{{ t('collaboration.reconcile.grant') }}</button>
       </div>
-      <p v-if="collaboration.grantPending" role="status" class="notice notice-warn">{{ t('collaboration.producerErrors.collaboration-grant-pending.reason') }} · {{ t('collaboration.producerErrors.collaboration-grant-pending.nextStep') }}</p>
       <p v-if="collaboration.result?.stage === 'publication-reconciled'" class="notice notice-pass">{{ collaboration.result.receipt.state === 'committed' ? t('collaboration.publicationCommitted') : collaboration.result.receipt.state }} · {{ collaboration.result.receipt.publicationId }}</p>
       <p v-if="collaboration.result?.stage === 'published'" class="notice"><span>{{ t('collaboration.kindNames.' + collaboration.result.publication.kind) }}</span><span class="mono"> · {{ collaboration.result.publication.id }}</span><span v-if="'activity' in collaboration.result.publication && collaboration.result.publication.activity"> · {{ t('collaboration.mockActivity') }}: {{ collaboration.result.publication.activity.activeRequests }} · {{ t('collaboration.activityStates.' + collaboration.result.publication.activity.state) }}</span></p>
       <p v-if="collaboration.error === 'collaboration-save-first'" role="alert">{{ t('collaboration.saveFirst') }}</p>

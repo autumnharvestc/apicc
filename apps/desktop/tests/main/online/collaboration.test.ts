@@ -60,14 +60,64 @@ it.each(['create','rotate'] as const)('final I04 rejects concurrent %s before a 
     expect.soft(await duplicate).toEqual(new Error('collaboration-grant-pending'));expect.soft((await pending).stage).toBe('grant');expect(f.requests).toHaveLength(1);
   }finally{f.close();}
 });
-it('final I04 replacement session cannot reconcile an old pending operation but can explicitly create its own',async()=>{
-  const f=await fixture();try{
-    const input={operation:'create-grant',context:f.context,input:{publicationId:'41',purpose:'view',audience:'external',expectedRevision:1}};
-    f.intercept(()=>{throw new TypeError('synthetic lost transport');});await expect(f.host.handle(input,f.owner)).rejects.toThrow('collaboration-grant-pending');const oldIntent=f.requests[0]!.body.operationIntent;
-    await f.online.login({baseUrl:'https://control.test',username:'member',password:'synthetic'});f.online.openWorkspace({workspaceId:'11',name:'Workspace',myRole:'EDITOR'});
-    const count=f.requests.length;await expect(f.host.handle({operation:'reconcile-grant',context:f.context},f.owner)).rejects.toThrow('collaboration-operation-unavailable');expect(f.requests).toHaveLength(count);
-    f.intercept(request=>Response.json(hostGrant(request.body.operationIntent)));expect((await f.host.handle(input,f.owner)).stage).toBe('grant');expect(f.requests.at(-1)!.body.operationIntent).not.toBe(oldIntent);
-  }finally{f.close();}
+it('C13 records multiple distinct grants before POST, reconciles only for the original account after restart and never reloads secrets', async () => {
+  const f = await fixture();
+  try {
+    const { context } = f;
+    const create = { operation: 'create-grant', context, input: { publicationId: '41', purpose: 'view', audience: 'external', expectedRevision: 1 } };
+    const rotate = { operation: 'rotate-grant', context, input: { grantId: '42', expectedRevision: 1 } };
+    f.intercept(() => { throw new TypeError('synthetic lost transport'); });
+    await expect(f.host.handle(create, f.owner)).rejects.toThrow('collaboration-grant-pending');
+    await expect(f.host.handle(rotate, f.owner)).rejects.toThrow('collaboration-grant-pending');
+    const intents = f.requests.filter(r => r.method === 'POST').map(r => r.body.operationIntent);
+    expect(intents).toHaveLength(2);
+    const restart = f.restart();
+    for (const user of ['8', '7']) {
+      f.online.closeWorkspace(context.scope.workspaceId);
+      f.setUser(user);
+      await f.online.login({ baseUrl: 'https://control.test', username: 'member', password: 'synthetic' });
+      f.online.openWorkspace({ workspaceId: '11', name: 'Workspace', myRole: 'EDITOR' });
+      const { pending } = await restart.handle({ operation: 'activate', context: { ...context, ownerId: user } }, {});
+      expect(pending.map((item: any) => item.intentId).sort()).toEqual(user === '7' ? [...intents].sort() : []);
+    }
+    await expect(restart.handle(create, {})).rejects.toThrow('collaboration-grant-pending');
+    await expect(restart.handle(rotate, {})).rejects.toThrow('collaboration-grant-pending');
+    const count = f.requests.length;
+    await expect(restart.handle({ operation: 'reconcile-grant', context, input: { intentId: 'c0000000-0000-4000-8000-000000000000' } }, {})).rejects.toThrow('collaboration-operation-unavailable');
+    expect(f.requests).toHaveLength(count);
+    f.intercept(request => Response.json({ grantId: '42', command: request.url.endsWith(intents[1]) ? 'rotate' : 'create', revision: 2, generation: 2, keyObtained: false }));
+    for (const intentId of [...intents].reverse()) {
+      const value = await restart.handle({ operation: 'reconcile-grant', context, input: { intentId } }, {});
+      expect(value.receipt.keyObtained).toBe(false);
+      expect(f.requests.at(-1)!.url).toContain('/grant-operations/' + intentId);
+    }
+    expect((await f.restart().handle({ operation: 'activate', context }, {})).pending).toEqual([]);
+    expect(f.requests.filter(r => r.method === 'POST')).toHaveLength(2);
+    expect(f.copied).toEqual([]);
+  } finally { f.close(); }
+});
+it.each([408, 503])('C13 keeps the publication across HTTP %i, a missing receipt, restart and repeated preview', async status => {
+  const f = await fixture();
+  try {
+    const context = f.context;
+    const preview = async (host: typeof f.host) => {
+      const local = await host.handle(f.input, f.owner);
+      const server = await host.handle({ operation: 'confirm-upload', context, candidateId: local.candidateId }, f.owner);
+      return { operation: 'confirm-publication', context, candidateId: server.candidateId };
+    };
+    f.intercept(r => r.url.endsWith('/publications') ? Response.json({ code: 'proxy_timeout', message: 'timeout' }, { status })
+      : r.url.includes('/operations/') ? Response.json({ code: 'operation_not_found', message: 'missing' }, { status: 404 }) : undefined);
+    await expect(f.host.handle(await preview(f.host), f.owner)).rejects.toThrow('collaboration-publication-pending');
+    const intentId = f.requests.find(r => r.url.endsWith('/publications'))!.body.publicationIntentId;
+    expect(f.requests.at(-1)!.url).toContain('/operations/' + intentId);
+    const other = f.restart();
+    expect((await other.handle({ operation: 'activate', context }, {})).pending).toMatchObject([{ command: 'publication', intentId }]);
+    await expect(other.handle(await preview(other), f.owner)).rejects.toThrow('collaboration-publication-pending');
+    f.intercept(() => Response.json({ publicationIntentId: intentId, state: 'committed', publicationId: '41', candidateDigest: 'b'.repeat(64) }));
+    expect((await other.handle({ operation: 'reconcile-publication', context, input: { intentId } }, {})).receipt.publicationId).toBe('41');
+    expect(f.requests.filter(r => r.url.endsWith('/publications'))).toHaveLength(1);
+    expect((await f.restart().handle({ operation: 'activate', context }, {})).pending).toEqual([]);
+  } finally { f.close(); }
 });
 it('final I02 selected history retains post-script failure without manufacturing failed request rows',async()=>{
   const f=await fixture();try{
@@ -114,9 +164,9 @@ async function fixture() {
   const nativeReport = runReport(), reportDigest = await aiReportDigest(nativeReport);
   const currentReport = { context: session.captureDraftWriteContext(), project: structuredClone(project), report: nativeReport, digest: reportDigest };
   const onlineResult = { context: structuredClone(context), result: OnlineLocalResultSchema.parse({ location: { kind: 'local' }, runId: '40000000-0000-4000-8000-000000000019', snapshotId: '66', manifestHash: 'a'.repeat(64), runtimeCompatibilityId: 'compatible', scriptTimeoutMs: 3000, output: { kind: 'suite', result: nativeReport } }) };
-  const host = createCollaborationHost({ session: online, localSession: session, fetch: transport, readOnlineResult: (sender: object) => sender === owner ? onlineResult : undefined, readCurrentReport: (sender: object) => sender === owner ? currentReport : undefined, writeClipboard: (text: string) => { copied.push(text); }, readDebugHistory: async (id: string, ownerKey: string) => { reads++; readIds.push(id); const gate = readGate; readGate = undefined; if (gate) { gate.entered(); await gate.wait; } return history.getOwned(id, ownerKey); } });
+  const restart = () => createCollaborationHost({ pendingRoot: join(root, 'private'), session: online, localSession: session, fetch: transport, readOnlineResult: (sender: object) => sender === owner ? onlineResult : undefined, readCurrentReport: (sender: object) => sender === owner ? currentReport : undefined, writeClipboard: (text: string) => { copied.push(text); }, readDebugHistory: async (id: string, ownerKey: string) => { reads++; readIds.push(id); const gate = readGate; readGate = undefined; if (gate) { gate.entered(); await gate.wait; } return history.getOwned(id, ownerKey); } });
   const input = { operation: 'preview-local' as const, context, title: 'Selected debug', source: { kind: 'debug' as const, historyId: record.historyId, owner: debugOwner, project } };
-  return { root, session, online, host, history, owner, context, input, requests, copied, reportDigest, currentReport, onlineResult, readIds, get reads() { return reads; },
+  return { root, session, online, host: restart(), restart, history, owner, context, input, requests, copied, reportDigest, currentReport, onlineResult, readIds, get reads() { return reads; },
     async switchLocalSession() {
       const previous = session.captureDraftWriteContext();
       const alternate = join(root, '.apicc', 'alternate-workspace');
@@ -177,7 +227,7 @@ it.each([['reconcile-grant', 'input'], ['reconcile-publication', 'input'], ['rec
       await f.host.handle({ operation: 'create-grant', context: f.context, input: { publicationId: '41', purpose: 'view', audience: 'external', expectedRevision: 1 } }, f.owner);
     } else {
       const local = await f.host.handle(f.input, f.owner), server = await f.host.handle({ operation: 'confirm-upload', context: f.context, candidateId: local.candidateId }, f.owner); await f.host.handle({ operation: 'confirm-publication', context: f.context, candidateId: server.candidateId }, f.owner);
-      f.intercept(() => Response.json({ publicationIntentId: 'saved', state: 'committed', publicationId: '41', candidateDigest: 'b'.repeat(64) }));
+      f.intercept(() => Response.json({ publicationIntentId: f.requests.find(r => r.url.endsWith('/publications'))!.body.publicationIntentId, state: 'committed', publicationId: '41', candidateDigest: 'b'.repeat(64) }));
     }
     expect((await f.host.handle({ operation, context: f.context }, f.owner)).stage).toBe(operation === 'reconcile-grant' ? 'grant-reconciled' : 'publication-reconciled'); const count = f.requests.length;
     await expect(f.host.handle({ operation, context: f.context, ...(level === 'input' ? { input: { intentId: 'caller-authority' } } : { intentId: 'caller-authority' }) }, f.owner)).rejects.toThrow('collaboration-invalid-input'); expect(f.requests).toHaveLength(count);
@@ -206,7 +256,7 @@ it('opens only the selected owned local record without any upload, private cooki
     const nonSelectedId = (await history.append(debugResult(), { ownerKey: key }))!.historyId;
     await online.login({ baseUrl: 'https://control.test', username: 'member', password: 'synthetic' });
     online.openWorkspace({ workspaceId: '11', name: 'Workspace', myRole: 'EDITOR' });
-    const host = createCollaborationHost({ session: online, localSession: session, fetch: transport,
+    const host = createCollaborationHost({ pendingRoot: join(root, 'private'), session: online, localSession: session, fetch: transport,
       readDebugHistory: (id: string, ownerKey: string) => { if (id === nonSelectedId) unselectedReads++; return history.getOwned(id, ownerKey); } });
     const preview = await host.handle({ operation: 'preview-local', context, title: 'Selected debug result', source: { kind: 'debug', historyId: selectedId, owner, project } }, {});
     const previewText = JSON.stringify(preview);
@@ -261,23 +311,23 @@ it.each(['relogin', 'actor', 'server', 'workspace', 'project', 'local-source'])(
     else if (change === 'project') { context.scope.projectId = '34'; await f.host.handle({ operation: 'activate', context }, f.owner); }
     else if (change === 'workspace') { context.scope.workspaceId = '12'; f.online.openWorkspace({ workspaceId: '12', name: 'Other workspace', myRole: 'EDITOR' }); }
     else {
-      if (change === 'actor') { f.setUser('8'); context.ownerId = '8'; }
+      if (change === 'actor') {
+        f.setUser('8'); context.ownerId = '8';
+        await expect(f.online.login({ baseUrl:'https://control.test', username:'member', password:'synthetic' }))
+          .rejects.toThrow('online-owner-mismatch');
+        // A rejected replacement account is logged out before it can inherit a resident workspace.
+        expect(f.requests.map(item => item.url)).toEqual(['https://control.test/api/v1/auth/logout']);
+        f.online.closeWorkspace(context.scope.workspaceId);
+      }
       if (change === 'server') {
         context.serverId = 'https://other.test/api/v1';
         f.online.closeWorkspace(context.scope.workspaceId);
       }
       await f.online.login({ baseUrl: change === 'server' ? 'https://other.test' : 'https://control.test', username: 'member', password: 'synthetic' });
-      const openWorkspace = () => f.online.openWorkspace({ workspaceId: '11', name: 'Workspace', myRole: 'EDITOR' });
-      if (change === 'actor') {
-        // A second account must not inherit the resident workspace, even with an identical URL and ID.
-        expect(openWorkspace).toThrow('online-workspace-server-conflict');
-        expect(f.requests).toHaveLength(0);
-        f.online.closeWorkspace(context.scope.workspaceId);
-      }
-      openWorkspace();
+      f.online.openWorkspace({ workspaceId: '11', name: 'Workspace', myRole: 'EDITOR' });
     }
     await expect(f.host.handle({ operation: 'confirm-upload', context, candidateId: local.candidateId }, f.owner)).rejects.toThrow('collaboration-source-changed');
-    expect(f.requests).toHaveLength(0);
+    expect(f.requests.map(item => item.url)).toEqual(change === 'actor' ? ['https://control.test/api/v1/auth/logout'] : []);
   } finally { f.close(); }
 });
 it.each(['reselected', 'unknown', 'other-window', 'cancelled', 'expired'])('refuses a %s candidate with no network', async change => {

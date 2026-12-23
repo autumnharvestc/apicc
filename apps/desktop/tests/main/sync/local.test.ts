@@ -8,6 +8,18 @@ import { createLocalSyncAdmission, openLocalSync } from "../../../src/main/sync/
 import { createSession } from "../../../src/main/session.js";
 
 describe("main local synchronization authority and durable transactions", () => {
+  it("previews a bound rollback without writing and rechecks authorization at confirmation", async () => {
+    await withLocalSync(async f => {
+      const result = await f.apply();
+      const saved = await f.state();
+      const preview = await f.client.previewRollback(f.location, result.historyId);
+      expect(preview.changes).toEqual([expect.objectContaining({ kind: "api", operation: "update", current: expect.stringContaining("GET /pets") })]);
+      expect(await f.state()).toEqual(saved);
+      f.changeAuthorization();
+      await expect(f.client.rollback(f.location, result.historyId, f.newIntent(), preview.digest)).rejects.toThrow("SYNC_ROLLBACK_STAMP_MISMATCH");
+      expect(await f.state()).toEqual(saved);
+    });
+  });
   it.each(["project", "host", "retained"])("enforces %s read occupancy using the effective policy limits", kind => {
     const admission = createLocalSyncAdmission(); const first = admission.acquire("owned-project", 1, 2);
     if (kind === "project") expect(() => admission.acquire("owned-project", 1, 2)).toThrow("SYNC_CONCURRENCY_LIMIT");

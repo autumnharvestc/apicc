@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS tokens (
 
 -- Stable, non-secret device identifiers. Pre-upgrade bearer tokens keep their original creation time.
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS session_id VARCHAR(36) DEFAULT RANDOM_UUID() NOT NULL;
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS revocation_reason VARCHAR(32);
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS device_type VARCHAR(16) DEFAULT 'desktop' NOT NULL;
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS auth_method VARCHAR(16) DEFAULT 'password' NOT NULL;

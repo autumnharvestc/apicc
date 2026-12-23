@@ -2535,15 +2535,60 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "rollbackChanges": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "add",
+                "remove",
+                "update"
+              ]
+            },
+            "current": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "restored": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "operation",
+            "current",
+            "restored",
+            "fields"
+          ],
+          "additionalProperties": false
+        }
+      },
       "formatVersion": {
         "type": "number",
         "const": 1
       },
       "candidateDigest": {
-        "$ref": "#/$defs/__schema0"
+        "$ref": "#/$defs/__schema1"
       },
       "decisionsDigest": {
-        "$ref": "#/$defs/__schema0"
+        "$ref": "#/$defs/__schema1"
       },
       "stamp": {
         "oneOf": [
@@ -2551,28 +2596,28 @@
             "type": "object",
             "properties": {
               "formatVersion": {
-                "$ref": "#/$defs/__schema1"
-              },
-              "projectId": {
                 "$ref": "#/$defs/__schema2"
               },
+              "projectId": {
+                "$ref": "#/$defs/__schema3"
+              },
               "definitionRevision": {
-                "$ref": "#/$defs/__schema0"
+                "$ref": "#/$defs/__schema1"
               },
               "sourceRevision": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema4"
               },
               "mappingRevision": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema4"
               },
               "baselineRevision": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema4"
               },
               "authorizationGeneration": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema4"
               },
               "coreBuildId": {
-                "$ref": "#/$defs/__schema0"
+                "$ref": "#/$defs/__schema1"
               },
               "kind": {
                 "type": "string",
@@ -2596,35 +2641,35 @@
             "type": "object",
             "properties": {
               "formatVersion": {
-                "$ref": "#/$defs/__schema1"
-              },
-              "projectId": {
                 "$ref": "#/$defs/__schema2"
               },
+              "projectId": {
+                "$ref": "#/$defs/__schema3"
+              },
               "definitionRevision": {
-                "$ref": "#/$defs/__schema0"
+                "$ref": "#/$defs/__schema1"
               },
               "sourceRevision": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema4"
               },
               "mappingRevision": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema4"
               },
               "baselineRevision": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema4"
               },
               "authorizationGeneration": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema4"
               },
               "coreBuildId": {
-                "$ref": "#/$defs/__schema0"
+                "$ref": "#/$defs/__schema1"
               },
               "kind": {
                 "type": "string",
                 "const": "online"
               },
               "assetVersion": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema4"
               }
             },
             "required": [
@@ -2644,16 +2689,16 @@
         ]
       },
       "writes": {
-        "$ref": "#/$defs/__schema4"
+        "$ref": "#/$defs/__schema5"
       },
       "deletions": {
         "type": "array",
         "items": {
-          "$ref": "#/$defs/__schema5"
+          "$ref": "#/$defs/__schema6"
         }
       },
       "baselineFiles": {
-        "$ref": "#/$defs/__schema4"
+        "$ref": "#/$defs/__schema5"
       },
       "mapping": {
         "type": "object",
@@ -2672,7 +2717,7 @@
             "minLength": 1
           },
           "revision": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema4"
           },
           "algorithm": {
             "type": "string",
@@ -2684,19 +2729,7 @@
               "type": "object",
               "properties": {
                 "entityKind": {
-                  "type": "string",
-                  "enum": [
-                    "module",
-                    "folder",
-                    "api",
-                    "model",
-                    "component",
-                    "parameter",
-                    "response",
-                    "example",
-                    "case",
-                    "schema-property"
-                  ]
+                  "$ref": "#/$defs/__schema0"
                 },
                 "externalKey": {
                   "type": "string",
@@ -2757,10 +2790,10 @@
         "additionalProperties": false
       },
       "before": {
-        "$ref": "#/$defs/__schema6"
+        "$ref": "#/$defs/__schema7"
       },
       "after": {
-        "$ref": "#/$defs/__schema6"
+        "$ref": "#/$defs/__schema7"
       }
     },
     "required": [
@@ -2779,28 +2812,43 @@
     "$defs": {
       "__schema0": {
         "type": "string",
-        "pattern": "^[a-f0-9]{64}$"
+        "enum": [
+          "module",
+          "folder",
+          "api",
+          "model",
+          "component",
+          "parameter",
+          "response",
+          "example",
+          "case",
+          "schema-property"
+        ]
       },
       "__schema1": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "__schema2": {
         "type": "number",
         "const": 1
       },
-      "__schema2": {
+      "__schema3": {
         "type": "string",
         "format": "uuid",
         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
       },
-      "__schema3": {
+      "__schema4": {
         "type": "string",
         "pattern": "^(?:0|[1-9][0-9]*)$"
       },
-      "__schema4": {
+      "__schema5": {
         "type": "array",
         "items": {
           "type": "object",
           "properties": {
             "path": {
-              "$ref": "#/$defs/__schema5"
+              "$ref": "#/$defs/__schema6"
             },
             "content": {
               "type": "string"
@@ -2813,18 +2861,18 @@
           "additionalProperties": false
         }
       },
-      "__schema5": {
+      "__schema6": {
         "type": "string",
         "pattern": "^(?!.*(?:^|\\/)(?:\\.|\\.\\.)(?:\\/|$))[^\\/\\\\:\\u0000-\\u001f]+(?:\\/[^\\/\\\\:\\u0000-\\u001f]+)*$"
       },
-      "__schema6": {
+      "__schema7": {
         "type": "object",
         "properties": {
           "definitionRevision": {
-            "$ref": "#/$defs/__schema0"
+            "$ref": "#/$defs/__schema1"
           },
           "manifestDigest": {
-            "$ref": "#/$defs/__schema0"
+            "$ref": "#/$defs/__schema1"
           }
         },
         "required": [
@@ -7554,6 +7602,10 @@
         "type": "string",
         "format": "uuid",
         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+      },
+      "previewDigest": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
       }
     },
     "required": [

@@ -113,7 +113,7 @@ class EnterpriseAccounts {
             db.update("UPDATE users SET display_name=? WHERE id=?",request.displayName(),user.id());
         access.directoryMemberships(caller,user.id(),request.active()?settings.desired(request.groups()):Map.of());
         if(!request.active()) {
-            tokens.revokeAllByUser(user.id());
+            tokens.revokeAllByUser(user.id(), com.autumnharvestc.server.store.TokenRepo.Revocation.IDENTITY_CHANGED);
             if(!link.departed()) events.publishEvent(new DirectoryDeparture(user.id()));
         }
         events.publishEvent(new IdentityAudit(caller.id(),user.id(),request.active()?"directory-sync":"directory-departure","directory","success"));

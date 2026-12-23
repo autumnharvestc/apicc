@@ -1,7 +1,7 @@
 import { reactive } from 'vue';
 import type { ApiccApi } from '../../../shared/types.js';
 import type { OnlineExecutionContext } from '../../../shared/online/execution.js';
-import type { CollaborationInput, CollaborationResult } from '../../../shared/online/collaboration.js';
+import type { PendingSharingOperation, CollaborationInput, CollaborationResult } from '../../../shared/online/collaboration.js';
 import type { CollaborationHistoryMetadata } from '@apicc/execution/client';
 type HistoryQuery = Extract<CollaborationInput, { operation: 'history' }>['input'];
 type HistoryRef = Extract<CollaborationInput, { operation: 'read-history' }>['input'];
@@ -17,8 +17,9 @@ interface CollaborationState {
   grants: ResultOf<'grants'>['page']['items']; grantsCursor: string | null; selectedPublicationId: string;
   grantRefreshRequired: boolean; grantBusy: boolean; grantPending: boolean;
   grantConstraints: ResultOf<'grants'>['page']['constraints'] | null;
-  activate(context: OnlineExecutionContext): Promise<void>; close(): Promise<void>;
-  reconcile(kind: 'publication' | 'grant'): Promise<void>;
+  activate(context: OnlineExecutionContext): Promise<void>; close(): Promise<void>; invalidateSessionConfirmations(): void;
+  pending: PendingSharingOperation[];
+  reconcile(kind: 'publication' | 'grant', intentId?: string): Promise<void>;
   createGrant(audience: 'members' | 'external', durationMs: number, downloadAllowed: boolean): Promise<void>;
   grantCommand(command: 'copy' | 'rotate' | 'revoke', row: Grant): Promise<void>;
   setMock(publicationId: string, enabled: boolean, expectedRevision: number): Promise<void>;
@@ -46,13 +47,18 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
   // Grant ownership survives selecting another preview, but never a session/context reset.
   const grantStamp = () => ({ generation: grantGeneration, context: JSON.stringify(store.context) });
   const grantCurrent = (value: ReturnType<typeof grantStamp>) => value.generation === grantGeneration && value.context === JSON.stringify(store.context);
-  function clearFrames() { managementGeneration++; grantGeneration++; store.history = []; store.historyCursor = null; store.historyBody = null; store.publications = []; store.publicationsCursor = null; store.grants = []; store.grantsCursor = null; store.grantConstraints = null; store.grantRefreshRequired = false; store.grantBusy = false; store.grantPending = false; store.selectedPublicationId = ''; store.access = null; store.result = null; }
+  function clearFrames() { managementGeneration++; grantGeneration++; store.history = []; store.historyCursor = null; store.historyBody = null; store.publications = []; store.publicationsCursor = null; store.grants = []; store.grantsCursor = null; store.grantConstraints = null; store.grantRefreshRequired = false; store.grantBusy = false; store.pending = []; store.selectedPublicationId = ''; store.access = null; store.result = null; }
   async function owned(input: CollaborationInput, management?: number, operationCurrent?: () => boolean): Promise<CollaborationResult | undefined> {
     const token = stamp();
     const outcome = await (async () => { try { return { ok: true as const, value: await api.onlineCollaboration(input) }; } catch (error) { return { ok: false as const, error }; } })();
     if (!(operationCurrent ? operationCurrent() : current(token)) || management !== undefined && management !== managementGeneration) return;
     if (!outcome.ok) { store.error = errorCode(outcome.error); throw new Error(store.error); }
     return outcome.value;
+  }
+  async function readPending() {
+    const token = grantStamp();
+    const result = await api.onlineCollaboration({ operation: 'pending-operations', context: plain(store.context!) });
+    if (grantCurrent(token) && result.stage === 'idle') store.pending = result.pending ?? [];
   }
   async function confirm(operation: 'confirm-upload' | 'confirm-publication', expectedId?: string) {
     if (!expectedId || expectedId !== store.preview?.candidateId) throw new Error('collaboration-source-changed');
@@ -64,7 +70,10 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       if (operation === 'confirm-upload') store.preview = result as ResultOf<'local' | 'server'>;
       else { store.result = result; store.preview = null; }
     } catch (error) {
-      if (token === generation) { store.preview = null; store.error = errorCode(error); }
+      if (token === generation) {
+        store.preview = null; store.error = errorCode(error);
+        if (store.error === 'collaboration-publication-pending') await readPending();
+      }
       throw new Error(errorCode(error));
     } finally { if (token === generation) store.busy = false; }
   }
@@ -76,7 +85,8 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       const token = stamp();
       store.error = '';
       try {
-      await owned({ operation: 'activate', context: plain(context) });
+      const initial = await owned({ operation: 'activate', context: plain(context) });
+      if (initial?.stage === 'idle' && current(token)) store.pending = initial.pending ?? [];
       if (!current(token)) return;
       const result = await owned({ operation: 'access', context: plain(context), input: {} });
       if (!result || !current(token)) return;
@@ -87,6 +97,13 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       } catch { /* The visible collaboration panel owns finite localized recovery. */ }
     },
     async close() { store.visible = false; await store.cancelPreview(); },
+    invalidateSessionConfirmations() {
+      store.visible = false;
+      if (store.context) void store.cancelPreview().catch(() => {});
+      clearFrames();
+      store.error = '';
+      store.context = null;
+    },
     access: null as Extract<CollaborationResult, { stage: 'access' }>['access'] | null,
     error: '', busy: false, result: null as CollaborationResult | null,
     preview: null as Extract<CollaborationResult, { stage: 'local' | 'server' }> | null,
@@ -97,15 +114,24 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
     grants: [] as Extract<CollaborationResult, { stage: 'grants' }>['page']['items'],
     grantsCursor: null as string | null,
     selectedPublicationId: '',
-    grantRefreshRequired: false, grantBusy: false, grantPending: false,
-    async reconcile(kind: 'publication' | 'grant') {
+    grantRefreshRequired: false, grantBusy: false, pending: [] as PendingSharingOperation[],
+    get grantPending() {
+      return store.pending.some(row => row.command === 'create' && row.target === store.selectedPublicationId
+        || row.command === 'rotate' && store.grants.some(grant => grant.id === row.target));
+    },
+    async reconcile(kind: 'publication' | 'grant', intentId?: string) {
       if (kind === 'grant' && store.grantBusy) return;
       const token = kind === 'grant' ? grantStamp() : stamp();
       const isCurrent = () => kind === 'grant' ? grantCurrent(token) : current(token);
       if (kind === 'grant') store.grantBusy = true;
       try {
-      const result = await owned({ operation: `reconcile-${kind}`, context: plain(store.context!) }, undefined, isCurrent);
-      if (result) { store.result = result; if (kind === 'grant') { store.grantPending = false; store.grantRefreshRequired = true; } }
+      const result = await owned({ operation: `reconcile-${kind}`, context: plain(store.context!),
+        ...(intentId ? { input: { intentId } } : {}) }, undefined, isCurrent);
+      if (result) {
+        store.result = result; store.error = '';
+        store.pending = store.pending.filter(row => row.intentId !== intentId);
+        if (kind === 'grant' && store.selectedPublicationId) store.grantRefreshRequired = true;
+      }
       } finally { if (isCurrent() && kind === 'grant') store.grantBusy = false; }
     },
     async createGrant(audience: 'members' | 'external', durationMs: number, downloadAllowed: boolean) {
@@ -117,7 +143,7 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       const result = await owned({ operation: 'create-grant', context: plain(store.context!), input: { publicationId: publication.id, purpose: publication.kind === 'mock' ? 'call' : 'view', audience, downloadAllowed, expectedRevision: publication.revision, durationMs } }, managementGeneration, () => grantCurrent(token));
       if (!result) return; store.result = result;
       if (store.result.stage === 'grant') store.grants = [store.result.grant, ...store.grants.filter(row => row.id !== (store.result as Extract<CollaborationResult, { stage: 'grant' }>).grant.id)];
-      } catch (error) { if (grantCurrent(token) && errorCode(error) === 'collaboration-grant-pending') store.grantPending = true; throw error; }
+      } catch (error) { if (grantCurrent(token) && errorCode(error) === 'collaboration-grant-pending') await readPending(); throw error; }
       finally { if (grantCurrent(token)) store.grantBusy = false; }
     },
     grantConstraints: null as Extract<CollaborationResult, { stage: 'grants' }>['page']['constraints'] | null,
@@ -133,7 +159,7 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       if (!result) return; store.result = result;
       if (store.result.stage === 'grant') store.grants = store.grants.map(value => value.id === row.id ? (store.result as Extract<CollaborationResult, { stage: 'grant' }>).grant : value);
       else if (store.result.stage === 'revoked') { store.grants = []; store.grantsCursor = null; store.grantConstraints = null; store.grantRefreshRequired = true; }
-      } catch (error) { if (isCurrent() && errorCode(error) === 'collaboration-grant-pending') store.grantPending = true; throw error; }
+      } catch (error) { if (isCurrent() && errorCode(error) === 'collaboration-grant-pending') await readPending(); throw error; }
       finally { if (command !== 'copy' && grantCurrent(grantOwner)) store.grantBusy = false; }
     },
     async setMock(publicationId: string, enabled: boolean, expectedRevision: number) {

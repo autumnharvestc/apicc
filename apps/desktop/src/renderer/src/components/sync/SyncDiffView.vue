@@ -3,7 +3,7 @@ import { computed, reactive } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { CheckCircleOutlined, EditOutlined, ExclamationCircleOutlined, InboxOutlined, MinusCircleOutlined, PlusCircleOutlined, WarningOutlined } from '@ant-design/icons-vue';
 import { presentSyncCandidate, type SyncCandidateView, type SyncFixedDetail, type SyncFixedDetailRequest, type SyncDecisions } from '@apicc/core/sync/shared';
-import { readableReason, shortIdentity } from './presentation.js';
+import { matchesChange, readableReason, shortIdentity } from './presentation.js';
 import { schemaDiagnosticText } from '../../schemaDiagnostic.js';
 const props = defineProps<{ view: SyncCandidateView; decisions: SyncDecisions['entries']; search?: string; details?: Record<string, SyncFixedDetail>; detailChangeId?: string; detailBusy?: string[]; detailErrors?: Record<string, string> }>();
 const emit = defineEmits<{ decide: [entry: SyncDecisions['entries'][number]]; reader: [changeId: string]; detail: [changeId: string, side: SyncFixedDetailRequest['side']] }>();
@@ -35,7 +35,7 @@ const testState = (state: string) => {
 };
 type Change = SyncCandidateView['candidate']['changes'][number];
 const presentation = computed(() => presentSyncCandidate(props.view, locale.value === 'en' ? 'en' : 'zh-CN'));
-const matches = computed(() => props.view.candidate.changes.map((change, index) => ({ change, display: presentation.value.changes[index]! })).filter(row => !props.search || [row.display.name, row.display.field, row.display.baseline, row.display.current, row.display.source, row.change.path].join(' ').toLowerCase().includes(props.search.toLowerCase())));
+const matches = computed(() => props.view.candidate.changes.map((change, index) => ({ change, display: presentation.value.changes[index]! })).filter(row => matchesChange(row.change, row.display, props.search)));
 const sides = ['baseline', 'current', 'source'] as const;
 const sideLabel = (side: typeof sides[number]) => t(side === 'baseline' ? 'sync.baseline' : side === 'current' ? 'sync.current' : 'sync.upstream');
 const absent = (change: Change, side: typeof sides[number]) => change.summaries[side].kind === 'absent';
@@ -55,7 +55,7 @@ const conflictsFor = (changeId: string) => props.view.candidate.conflicts.filter
 const genericDecisionMessage = 'Current and source values require an explicit decision.';
 const detailKey = (changeId: string, side: string) => `${props.view.candidate.id}:${changeId}:${side}`;
 const detailFor = (changeId: string, side: string) => props.details?.[detailKey(changeId, side)];
-const existing = reactive<Record<string, string>>({});
+const existing = reactive<Record<string, string>>(Object.fromEntries(props.decisions.flatMap(entry => entry.decision === 'map-existing' ? [[entry.changeId, entry.existingEntityId]] : [])));
 const selected = (id: string) => props.decisions.find(d => d.changeId === id)?.decision ?? '';
 const decisionLabel = (id: string) => selected(id) === 'take-source' ? t('sync.takeSource') : selected(id) === 'keep-current' ? t('sync.keepCurrent') : selected(id) === 'map-existing' ? t('sync.mapExisting') : '';
 function decide(id: string, decision: string) { if (decision === 'map-existing') emit('decide', { changeId: id, decision, existingEntityId: existing[id] ?? '' }); else if (decision === 'take-source' || decision === 'keep-current') emit('decide', { changeId: id, decision }); }

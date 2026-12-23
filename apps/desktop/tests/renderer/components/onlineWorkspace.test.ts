@@ -577,6 +577,47 @@ describe('online execution readable projection', () => {
       expect(read).not.toHaveBeenCalled();
     } finally { wrapper.unmount(); adapter.stop(); execution.setVisible(false); }
   });
+  it("keeps the revision from the project material list even if personal storage was selected for execution", async () => {
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const ref = { id:"shared-token",policy:"test-auto" as const };
+    project.collections[0]!.apis[0]!.contract.request.auth={kind:"bearer",token:ref};
+    const remote = {project,problems:[],assets:{...EXECUTION_CONTEXT.scope,format:"contract-files-v1" as const,contractProjectId:project.id,version:"1",manifestHash:"a".repeat(64),files:[]}};
+    const api = createMemoryApi(), writes:OnlineExecutionInput[]=[];
+    let version="1";
+    api.onlineExecution=async input=>{
+      if(input.operation==="assets")return remote;
+      if(input.operation==="materials")return {credentials:[{refId:ref.id,version,status:"available"}],attachments:[]};
+      if(input.operation==="credential"){
+        if(input.action==="status")return {ok:true,version,status:"available"};
+        writes.push(input);
+        return {ok:false,error:{code:"CREDENTIAL_VERSION_CONFLICT",refId:ref.id,message:"private"}};
+      }
+      return [];
+    };
+    const online=createOnlineStore({api}), execution=online.execution;
+    const { workspaceId,groupId,projectId }=EXECUTION_CONTEXT.scope;
+    online.activeBaseUrl=EXECUTION_CONTEXT.serverId.replace(/\/api\/v1$/,"");
+    online.loggedIn=true;online.user={id:EXECUTION_CONTEXT.ownerId,username:"owner",displayName:"Owner"};
+    online.activeWorkspaceId=workspaceId;
+    online.sessions[workspaceId]={workspace:{id:workspaceId,name:"Team",myRole:"EDITOR"},projects:[{id:projectId,groupId,name:project.name,myRole:"EDITOR"}],tree:null,buffers:{},activeEditorPath:null};
+    execution.activate(EXECUTION_CONTEXT);execution.setVisible(true);execution.acceptDirectoryView(EXECUTION_CONTEXT,remote);
+    execution.localOnlyRefIds=[ref.id];
+    const adapter=createOnlineProjectAdapter(execution,api,()=>false,()=>true);
+    const confirm=vi.spyOn(window,"confirm").mockReturnValue(true);
+    const wrapper=mount(OnlineProjectAssets,{attachTo:document.body,props:{online,adapter,localProjects:[],materialsOpen:true},global:{plugins:[createI18nInstance().i18n]}});
+    try {
+      await flushPromises();
+      const materials=new DOMWrapper(document.body.querySelector<HTMLElement>(".materials")!);
+      expect(materials.text()).toContain(ref.id);
+      version="2";
+      await materials.get("[data-testid=material-credential-edit]").trigger("click");await flushPromises();
+      expect(materials.text()).toContain("Create user");
+      await materials.get("[data-testid=credential-value]").setValue("synthetic");
+      await materials.get("[data-testid=credential-save]").trigger("click");await flushPromises();
+      expect(writes).toEqual([expect.objectContaining({action:"put",storage:"project",expectedVersion:"1"})]);
+      expect(materials.get("[data-testid=credential-error]").text()).not.toContain("private");
+    }finally{confirm.mockRestore(); wrapper.unmount();adapter.stop();execution.setVisible(false);}
+  });
   it('saves the visible API authentication reference and binds the exact uploaded material from project tools', async () => {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const collection = project.collections[0]!, asset = collection.apis[0]!;
@@ -628,7 +669,8 @@ describe('online execution readable projection', () => {
       const input = materials.get('input[type=file]');
       Object.defineProperty(input.element, 'files', { value: [new File(['abc'], 'qa.txt')] });
       await input.trigger('change');
-      await vi.waitFor(() => expect(materials.text()).toContain(attachment.refId));
+      await vi.waitFor(() => expect(writes[1]?.operation).toBe("attachmentUpload"));
+      expect(materials.text()).toContain(attachment.refId);
       expect(writes[1]).toMatchObject({ operation: 'attachmentUpload', attachment: { refId: attachment.refId, contentBase64: 'YWJj' } });
       expect(materials.get('tbody tr').findAll('td').map(cell => cell.text())).toEqual(['public-data','7','3']);
       await materials.findAll('label input').at(-1)!.setValue('fixtures/qa.txt');

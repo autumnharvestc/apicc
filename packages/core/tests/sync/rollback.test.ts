@@ -33,6 +33,9 @@ describe("content-bound conditional rollback", () => {
     expect(plan.before).toEqual(input.history.after); expect(plan.stamp).toEqual(input.currentStamp);
     expect(plan.baselineFiles).toEqual(input.baselineFiles); expect(plan.mapping).toEqual(input.mapping); expect(input).toEqual(original);
     expect(plan.candidateDigest).not.toBe("0".repeat(64));
+    expect(plan.rollbackChanges).toEqual([expect.objectContaining({ kind: "api", operation: "update",
+      current: expect.stringContaining("GET /pets/{id}"), restored: expect.stringContaining("GET /pets/{id}"),
+      fields: expect.arrayContaining(["description"]) })]);
   });
   it("requires strict resolved rollback bodies and current baseline, ownership and budgets", async () => {
     const {input} = await rollbackFixture();

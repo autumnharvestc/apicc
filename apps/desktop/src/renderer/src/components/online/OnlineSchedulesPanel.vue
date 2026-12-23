@@ -119,6 +119,8 @@ function clearSearch() { search.value = ''; searchInput.value?.focus(); }
 const code = (value: string | null | undefined) => {
   if (value === 'linked-record-unavailable') return t('workbenchPosition.unavailable');
   if (!value) return t('onlineExecution.notCollected');
+  const attachment = value.match(/(?:^|Error: )(?:attachment-version-conflict|undeclared-input-file|attachment-unavailable): (.+)$/);
+  if (attachment) return t('onlineExecution.reasons.attachment-unavailable') + ' ' + attachment[1];
   const safe = value.match(/(?:^|Error: )([a-z][a-z0-9_-]{0,95})$/)?.[1];
   if (!safe) return t('scheduleEditor.requestFailed');
   for (const namespace of ['scheduleCodes', 'onlineExecution.reasons', 'startRejectionLabels']) if (te(namespace + '.' + safe)) return t(namespace + '.' + safe);

@@ -15,6 +15,7 @@ export function port() {
   return { calls, override(handler: NonNullable<typeof override>) { override = handler; }, async onlineCollaboration(input: CollaborationInput): Promise<CollaborationResult> {
     calls.push(CollaborationInputSchema.parse(input)); const supplied = await override?.(input); if (supplied) return supplied;
     switch (input.operation) {
+      case 'pending-operations': return { stage: 'idle', pending: [{ command: 'create', target: '41', intentId: '40000000-0000-4000-8000-000000000123', startedAt: 1970000000000 }] };
       case 'activate': case 'cancel-preview': return { stage: 'idle' };
       case 'preview-local': return local();
       case 'preview-online': case 'confirm-upload': return server();

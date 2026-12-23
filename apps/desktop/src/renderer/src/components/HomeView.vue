@@ -517,6 +517,7 @@ const remoteProfiles = computed(() => {
   const baseUrl = props.retainedOnlineWorkspaceTarget?.baseUrl;
   return baseUrl && !profiles.some((profile) => profile.baseUrl === baseUrl) ? [...profiles, { baseUrl, name: "" }] : profiles;
 });
+const retrySession = computed(() => props.online.activeBaseUrl === selectedBaseUrl.value && props.online.resumeRetry);
 const serverConnected = computed(() => props.online.loggedIn && props.online.activeBaseUrl === selectedBaseUrl.value);
 const serverError = computed(() => {
   if (props.online.activeBaseUrl !== selectedBaseUrl.value || !props.online.error) return null;
@@ -849,15 +850,15 @@ async function onCreateWsConfirm(name: string | null) {
         </template>
         <div v-else class="empty-block" data-testid="home-empty-login">
           <CloudServerOutlined class="empty-icon" aria-hidden="true" />
-          <p class="empty-text">{{ t("home.loginToBrowse") }}</p>
+          <p class="empty-text">{{ t(retrySession ? "online.resumeUnavailable" : "home.loginToBrowse") }}</p>
           <a-button
             v-if="online.profiles.some((profile) => profile.baseUrl === selectedBaseUrl)"
             size="small"
             type="primary"
             data-testid="home-server-login"
-            @click="online.openConnectionAccount(selectedBaseUrl)"
+            @click="retrySession ? online.resume(selectedBaseUrl) : online.openConnectionAccount(selectedBaseUrl)"
           >
-            {{ t("home.connectionLogin") }}
+            {{ t(retrySession ? "online.retrySession" : "home.connectionLogin") }}
           </a-button>
           <a-button v-else size="small" type="primary" data-testid="home-empty-login-action" @click="selectConnections">
             {{ t("home.connections") }}

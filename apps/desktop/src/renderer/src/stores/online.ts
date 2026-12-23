@@ -233,8 +233,10 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       /** 登录结果的服务端过期时间（ISO）；resume 恢复时无存档字段，保持空串。 */
       expiresAt: "",
       loggedIn: false,
+      lockedOwners: {} as Record<string,string>,
       /** resume 验活在途（启动/切档案时 UI 可指示）。 */
       restoring: false,
+      resumeRetry: false,
       /** 提交在途（登录/注册按钮 loading 与防重复提交）。 */
       submitting: false,
       /** api 失败文案（登录/注册/登出/恢复共享一条错误通道；组件上屏）。 */
@@ -266,6 +268,9 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       execution: () => execution,
       schedules: () => schedules,
       /** 激活档案显示名：昵称为空回退 baseUrl（顶栏/对话框统一出口）。 */
+      sessionLocked(state): boolean {
+        return !!(state.activeBaseUrl && state.lockedOwners[state.activeBaseUrl]);
+      },
       activeName(state): string {
         const profile = state.profiles.find((p) => p.baseUrl === state.activeBaseUrl);
         if (!profile) return state.activeBaseUrl ?? "";
@@ -356,7 +361,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         if (session?.ownerId && session.ownerId !== this.user?.id) return null;
         const row = this.projects.find(project => project.id === projectId);
         const parsed = OnlineExecutionContextSchema.safeParse({ serverId: this.activeBaseUrl ? `${this.activeBaseUrl.replace(/\/$/, '')}/api/v1` : '', ownerId: this.user?.id, scope: { workspaceId: this.activeWorkspaceId, groupId: row?.groupId, projectId: row?.id } });
-        return this.loggedIn && parsed.success ? parsed.data : null;
+        return (this.loggedIn || this.sessionLocked) && parsed.success ? parsed.data : null;
       },
       canWriteDirectory(context: OnlineExecutionContext | null): boolean {
         if (!context || JSON.stringify(this.executionContext(context.scope.projectId)) !== JSON.stringify(context)) return false;
@@ -472,12 +477,25 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         writePersisted(storage, { active: this.activeBaseUrl, servers: this.profiles.map((p) => ({ ...p })) });
       },
 
+      expireSession(event:{baseUrl:string;userId:string}): void {
+        if (!this.loggedIn || this.activeBaseUrl !== event.baseUrl || this.user?.id !== event.userId || this.sessionLocked) return;
+        authenticationGeneration++;
+        this.lockedOwners[event.baseUrl] = event.userId;
+        this.loggedIn = this.submitting = this.restoring = this.resumeRetry = false;
+        this.error = null;
+        this.workspaces = [];
+        execution.invalidateStressConfirmation();
+        schedules.invalidatePreview();
+        this.dialogOpen = true;
+      },
+
       /** 本地登录态清空（不动档案）。 */
-      clearLoginState(): void {
-        schedules.clearEditorDrafts();
+      clearLoginState(preserveDrafts = false): void {
+        schedules.clearEditorDrafts(preserveDrafts);
         this.user = null;
         this.expiresAt = "";
         this.loggedIn = false;
+        this.resumeRetry = false;
         this.workspaces = [];
       },
 
@@ -500,28 +518,29 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         if (this.activeBaseUrl) await this.resume(this.activeBaseUrl);
       },
 
-      /**
-       * 恢复登录态（裁定 A 渲染侧入口）：对指定服务器验活存档 token。restored → 静默
-       * 进入登录态；signed-out（无存档/验活失败，main 侧已清档）→ 保持登出态；仅替身
-       * 层面异常（不抛的契约被破坏时）记入 error，不崩。
-       */
+      /** 只接受最后一次目标连接的验活结果。 */
       async resume(baseUrl: string): Promise<void> {
+        if (this.lockedOwners[baseUrl]) return;
         const generation = ++authenticationGeneration;
         this.restoring = true;
         this.submitting = false;
         try {
           const out = await api.onlineResume({ baseUrl });
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
+          this.resumeRetry = false;
           if (out.outcome === "restored") {
             this.user = out.user;
             this.loggedIn = true;
             this.error = null;
           } else {
-            this.clearLoginState();
+            this.clearLoginState(true);
+            this.resumeRetry = out.outcome === "retry";
+            this.error = null;
           }
-        } catch (e) {
+        } catch {
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
-          this.error = e instanceof Error ? e.message : String(e);
+          this.clearLoginState(true);
+          this.resumeRetry = true;
         } finally {
           if (generation === authenticationGeneration) this.restoring = false;
         }
@@ -543,7 +562,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         this.activeBaseUrl = url;
         this.persistProfiles();
         if (switched) {
-          this.clearLoginState();
+          this.clearLoginState(true);
           this.error = null;
           void this.resume(url);
         }
@@ -562,7 +581,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         this.profiles[index] = { baseUrl: url, name: name.trim() };
         if (changed && this.activeBaseUrl === originalBaseUrl) {
           this.activeBaseUrl = url;
-          this.clearLoginState();
+          this.clearLoginState(true);
           this.error = null;
           void this.resume(url);
         }
@@ -587,7 +606,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           if (this.loggedIn) {
             api.onlineLogout().catch(() => undefined);
           }
-          this.clearLoginState();
+          this.clearLoginState(true);
         }
         this.persistProfiles();
       },
@@ -596,7 +615,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       setActive(baseUrl: string): void {
         if (!this.profiles.some((p) => p.baseUrl === baseUrl)) return;
         this.activeBaseUrl = baseUrl;
-        this.clearLoginState();
+        this.clearLoginState(true);
         this.error = null;
         this.persistProfiles();
         void this.resume(baseUrl);
@@ -607,7 +626,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         if (this.activeBaseUrl !== baseUrl) {
           this.setActive(baseUrl);
         } else if (this.loggedIn && /(?:^|Error: )online-not-signed-in(?:['"])?$/.test(this.error ?? "")) {
-          this.clearLoginState();
+          this.clearLoginState(true);
           void this.resume(baseUrl);
         } else if (!this.loggedIn && !this.restoring && !this.submitting) {
           void this.resume(baseUrl);
@@ -626,9 +645,35 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         try {
           const out = await api.onlineLogin(enterprise?{baseUrl,method:"oidc",...(provider?{provider}:{})}:{ baseUrl, username, password,...(otp?{otp}:{}) });
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
+          const owner = this.lockedOwners[baseUrl];
+          if (owner) {
+            if (owner !== out.user.id) throw new Error("online-owner-mismatch");
+            // 只读复核，保持原编辑对象和版本。失权时保留隔离，不自动提交或代替用户放弃。
+            const owned = Object.values(this.sessions).filter(row => row.ownerId === owner && row.baseUrl === baseUrl);
+            if (owned.length) {
+              const accessible = await api.onlineWorkspaceList();
+              for (const session of owned) {
+                const ws = accessible.find(item => item.id === session.workspace.id);
+                if (!ws) throw new Error("online-recheck-denied");
+                const tree = await api.onlineTreeGet(ws.id);
+                if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
+                const previous = session.projects;
+                const changed = previous.some(before => !tree.projects.some(now => now.id === before.id
+                  && now.groupId === before.groupId && now.myRole === before.myRole));
+                if (changed || ws.myRole !== session.workspace.myRole) throw new Error("online-recheck-denied");
+              }
+              if (execution.context && execution.visible && !await execution.checkForUpdates()) {
+                throw new Error("online-recheck-failed");
+              }
+            }
+            if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
+            delete this.lockedOwners[baseUrl];
+          }
           this.user = out.user;
+          this.resumeRetry = false;
           this.expiresAt = out.expiresAt;
           this.loggedIn = true;
+          if (owner) this.dialogOpen = false;
         } catch (e) {
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
           this.error = e instanceof Error ? e.message : String(e);
@@ -672,6 +717,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           if (generation === authenticationGeneration) this.error = e instanceof Error ? e.message : String(e);
         }
         if (generation !== authenticationGeneration) return;
+        this.lockedOwners = {};
         this.sessions = {};
         this.activeWorkspaceId = null;
         this.migrationResult = null;

@@ -291,6 +291,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         const previous = retain(store.context); previous.lastUsed = now(); previous.payloadBytes = undefined;
       }
       generation++; stop(); store.context = context ? plain(context) : null; store.jobs = []; store.olderCursor=""; store.loadingOlder=false; store.hasOlderPage=false; store.view = null; store.project = null; store.agents = null; store.saved = ""; store.directoryDraftConflict = false; store.error = ""; store.localResult = null; store.report = null; store.busy = false; store.running = false; store.connection = "unknown"; store.localOnlyRefIds = []; store.materials = { credentials: [], attachments: [], attachmentPaths: {} };
+      store.materialMetadata = null;
       store.latestView = null; store.projectedDirectoryFiles = []; store.projectedDirectoryDeletes = []; store.updatePreview = null; store.saveFeedback = null;
       store.projectAccessLost = false; store.projectReadIssue = ""; preview = null;
       const cachedProject = projectViews.get(key(context));
@@ -424,7 +425,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         } catch (error) {
           if (current(token, context)) {
             const message = error instanceof Error ? error.message : String(error);
-            if (/(?:^|: )(?:online-project-access-lost|forbidden|unauthorized|online-session-changed|online-project-scope-mismatch)$/.test(message)) {
+            if (/(?:^|: )(?:online-project-access-lost|forbidden|online-project-scope-mismatch)$/.test(message)) {
               loseProjectAccess();
               store.projectReadIssue = "online-project-access-lost";
             } else if (!store.projectAccessLost) {
@@ -606,7 +607,11 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     bindAttachment(path: string, refId: string) {
       const attachment = store.materialMetadata?.attachments.find(item => item.refId === refId); if (!attachment) throw new Error('attachment-unavailable');
       const selected = { refId: attachment.refId, version: attachment.version, hash: attachment.hash };
-      store.materials = { ...store.materials, attachments: [...store.materials.attachments.filter(item => item.refId !== refId), selected], attachmentPaths: { ...store.materials.attachmentPaths, [path]: selected } };
+      store.updateAttachmentPaths({ ...store.materials.attachmentPaths, [path]: selected });
+    },
+    updateAttachmentPaths(attachmentPaths: Record<string,{refId:string;version:string;hash:string}>) {
+      const unique = new Map(Object.values(attachmentPaths).map(item => [JSON.stringify([item.refId, item.version, item.hash]), item]));
+      store.materials = { ...store.materials, attachments: [...unique.values()], attachmentPaths };
     },
     setRefreshMs(value: number) { ClientConfigSchema.shape.statusRefreshMs.max(2147483647).parse(value); store.statusRefreshMs = value; schedule(); },
     setCachePreferences(value: unknown) {
@@ -742,7 +747,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         if(rejection.success){
           refused=true;
           const reason=rejection.data.reason;
-          throw Error(reason);
+          throw Error(rejection.data.paths?.length ? reason + ": " + rejection.data.paths.join(", ") : reason);
         }
         if (location.kind === 'local') { const result = OnlineLocalResultSchema.parse(raw); if (result.runId !== runId) throw new Error('fixed-input-mismatch'); run.result = result; if (result.debugSessionId) { debugSessions.set(sessionKey, result.debugSessionId); cached.debugKeys.add(sessionKey); } }
         else if (peers.length) {

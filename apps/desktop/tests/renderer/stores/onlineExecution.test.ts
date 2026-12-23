@@ -13,6 +13,25 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 function localResult(runId: string): OnlineLocalResult { return { location: { kind: 'local' }, runId, snapshotId: '66', manifestHash: 'a'.repeat(64), runtimeCompatibilityId: 'recorded-local-runtime', scriptTimeoutMs: 3000, output: { kind: 'failure', targetKind: 'workflow', error: 'Safe preparation failure', result: { collectionId: '', collectionName: 'workflow', startedAt: '2026-10-26T16:00:00.000Z', finishedAt: '2026-10-26T16:00:00.001Z', total: 0, passed: 0, failed: 1, cases: [] } } }; }
 function activateRun(store: ReturnType<typeof createOnlineExecutionStore>) { store.activate(context); store.setVisible(true); store.view = { project: null, problems: [], assets: { ...context.scope, format: 'contract-files-v1', contractProjectId: '00000000-0000-4000-8000-000000000018', version: '1', manifestHash: 'a'.repeat(64), files: [] } }; }
 function job(jobId: string, executionId: string): FullOnlineJob { return { jobId, executionId, agentId: '5', state: 'ended', cancelState: 'none', executionReleased: true, reportState: 'archived', task: { protocolVersion: 1, jobId, executionId, scope: context.scope, submittedByUserId: '7', contractProjectId: '00000000-0000-4000-8000-000000000018', snapshotId: '66', manifestHash: 'a'.repeat(64), target: { kind: 'workflow', workflowId }, policyVersion: '0', requiredCoreBuildId: 'b'.repeat(64), scriptPlanDigest: 'c'.repeat(64), executionProfile: 'no-script', runtimeCompatibilityId: 'recorded-agent-runtime', dispatchKind: 'dedicated-task', requiredCapabilities: ['task:workflow'] } }; }
+it("keeps just the fixed versions still bound by paths and reports preflight rejection without adding history", async () => {
+  const store = createOnlineExecutionStore({ onlineExecution: async () => ({kind:"not-submitted",reason:"attachment-unavailable",paths:["used.csv"]}) }, {storage:null});
+  activateRun(store);
+  try {
+    const file = { refId:"old",version:"1",hash:"a".repeat(64) };
+    const next = { refId:"new",version:"2",hash:"b".repeat(64) };
+    store.materialMetadata = { credentials:[], attachments:[file,next].map(row=>({...row,size:1,kind:"file"})) };
+    store.bindAttachment("used.csv","old"); store.bindAttachment("alias.csv","old");
+    store.bindAttachment("used.csv","new");
+    expect(store.materials.attachments).toEqual(expect.arrayContaining([file,next]));
+    store.bindAttachment("alias.csv","new");
+    expect(store.materials.attachments).toEqual([next]);
+    await expect(store.run({kind:"workflow",workflowId})).rejects.toThrow("used.csv");
+    expect(store.submissions).toEqual([]);
+    store.activate({...context,ownerId:"8"});
+    expect(store.materialMetadata).toBeNull();
+    expect(store.materials.attachments).toEqual([]);
+  } finally { store.setVisible(false); }
+});
 it("keeps a running peer stoppable and protects the plan when the primary is done and off page", async () => {
   const first = job("91","101");
   const second = { ...job("92","102"), agentId: "6", state: "running" as const, canCancel: true, executionReleased: false };

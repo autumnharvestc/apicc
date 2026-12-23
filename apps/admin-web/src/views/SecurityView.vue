@@ -141,6 +141,7 @@ async function link() {
         <b v-else-if="!item.active">{{t("identity.inactive")}}</b>
         <p>{{t("identity.created")}} <time :title="item.createdAt">{{date(item.createdAt)}}</time></p>
         <p>{{t("identity.last")}} <time :title="item.lastUsedAt">{{date(item.lastUsedAt)}}</time></p>
+        <p v-if="item.idleMinutes">{{locale.startsWith('zh') ? '闲置上限' : 'Idle limit'}} · {{item.idleMinutes}} {{locale.startsWith('zh') ? '分钟' : 'min'}}</p>
         <p>{{t("identity.expires")}} <time :title="item.expiresAt">{{date(item.expiresAt)}}</time></p>
       </div>
       <Button v-if="item.active && !item.current" danger :disabled="busy" :data-testid="'revoke-'+item.sessionId" @click="ask('revoke',item)">{{t("identity.revoke")}}</Button>

@@ -155,7 +155,7 @@ watch(
 watch(() => [props.online.dialogOpen, props.online.loggedIn, props.online.activeBaseUrl] as const, ([open]) => {
   if (!open || !props.online.hasActiveProfile) return;
   if (props.online.loggedIn) void props.online.refreshWorkspaces();
-  else if (!props.online.restoring) void props.online.resume(props.online.activeBaseUrl!);
+  else if (!props.online.sessionLocked && !props.online.restoring && !props.online.resumeRetry) void props.online.resume(props.online.activeBaseUrl!);
 }, { immediate: true });
 
 /** 工作区角色 → 本地化标签；未知角色按原样保留。 */
@@ -424,7 +424,8 @@ function onLogoutCancel() {
   <a-modal
     v-if="online.dialogOpen"
     :open="online.dialogOpen"
-    :title="t('online.title')"
+    :title="t(online.sessionLocked ? 'online.reauthenticate' : 'online.title')"
+    :z-index="online.sessionLocked ? 5000 : undefined"
     :width="520"
     data-testid="online-dialog"
     @cancel="online.dialogOpen = false"
@@ -452,7 +453,8 @@ function onLogoutCancel() {
             <span v-else-if="!item.active">{{t("identity.inactive")}}</span>
             <a-button v-else danger size="small" @click="deviceAction={kind:'revoke',id:item.sessionId,label:deviceName(item)+' · '+time(item.createdAt)}">{{t("identity.revoke")}}</a-button>
             <div>{{t("identity.last")}} <time :title="item.lastUsedAt">{{time(item.lastUsedAt)}}</time></div>
-            <div>{{t("identity.expires")}} <time :title="item.expiresAt">{{time(item.expiresAt)}}</time></div>
+            <div v-if="item.idleMinutes">{{locale.startsWith('zh') ? '闲置上限' : 'Idle limit'}} · {{item.idleMinutes}} {{locale.startsWith('zh') ? '分钟' : 'min'}}</div>
+        <div>{{t("identity.expires")}} <time :title="item.expiresAt">{{time(item.expiresAt)}}</time></div>
           </section>
         </div>
         <div v-if="devices" class="identity-actions">
@@ -490,6 +492,12 @@ function onLogoutCancel() {
 
       <!-- 未登录：登录 / 注册双模式 -->
       <div v-else-if="online.hasActiveProfile" class="section">
+        <p v-if="online.sessionLocked" role="status" data-testid="session-expired">{{ t("online.resumeOwner") }}</p>
+        <div v-if="online.resumeRetry && !secretAction" role="status" class="ws-row">
+          <span>{{ t("online.resumeUnavailable") }}</span>
+          <a-button data-testid="online-reconnect" :loading="online.restoring" :disabled="online.submitting"
+            @click="online.resume(online.activeBaseUrl!)">{{ t("online.retrySession") }}</a-button>
+        </div>
         <form v-if="secretAction" class="auth-form" data-testid="online-recovery" @submit.prevent="updatePassword">
           <p>{{t(secretAction==="activate"?"identity.recoveryHelp":"identity.changeHelp")}}</p>
           <label v-if="secretAction==='activate'">{{t("identity.code")}}<a-input v-model:value="code" type="password" autocomplete="one-time-code" /></label>
@@ -551,7 +559,7 @@ function onLogoutCancel() {
               <p v-if="resultMessage" role="status">{{resultMessage}}</p>
             </div>
           </a-tab-pane>
-          <a-tab-pane v-if="allowRegistration" key="register">
+          <a-tab-pane v-if="allowRegistration && !online.sessionLocked" key="register">
             <template #tab><span data-testid="online-tab-register">{{ t("online.registerTab") }}</span></template>
             <div class="auth-form" data-testid="online-register-form">
               <label class="field">
@@ -608,12 +616,14 @@ function onLogoutCancel() {
       />
     </div>
     <template #footer>
-      <a-button data-testid="online-close" @click="online.dialogOpen = false">{{ t("common.close") }}</a-button>
+      <a-button v-if="online.sessionLocked" danger :disabled="online.submitting" @click="requestLogout">{{ t("online.logout") }}</a-button>
+      <a-button data-testid="online-close" @click="online.dialogOpen = false">{{ t(online.sessionLocked ? "online.backHome" : "common.close") }}</a-button>
     </template>
   </a-modal>
   <!-- 退出登录草稿确认（终审 Important 2）：a-modal 传送门渲染于 body，列出有草稿的在线签 -->
   <ConfirmDialog
     :open="logoutConfirmOpen"
+    :z-index="online.sessionLocked ? 5010 : undefined"
     :busy="savingOnline" :busy-message="t('localStressDraft.saving')"
       danger :confirm-text="t('online.logout')"
     :title="t('online.logout')"

@@ -193,7 +193,10 @@ onBeforeUnmount(() => {
 });
 const antdThemeConfig = computed(() => createAntdTheme(resolvedTheme.value));
 
-const { t } = useI18n();
+import { observeDeviceActivity, type SessionNotice } from "@apicc/execution/client/sessionActivity";
+const { t, locale: sessionLocale } = useI18n();
+const sessionNotice=ref<SessionNotice>(null);
+let deviceActivity: ReturnType<typeof observeDeviceActivity> | undefined;
 const workspace = useWorkspaceStore(apicc);
 const diskSubmission = guardLocalDiskWrites(apicc, () => workspace.hasPendingDiskRefresh(), () => workspace.observeAfterWrite(), async method => {
   workflowDesign.invalidateResult();
@@ -989,6 +992,13 @@ const homeActiveOnlineProjectId = computed(() => {
   return tab && !isLocalProjectTab(tab) && onlineProjectContextAvailable.value ? tab.projectId : null;
 });
 const onlineDirectoryContext = computed(() => !isHome.value && onlineMode.value ? online.executionContext(homeActiveOnlineProjectId.value) : null);
+const lockOnlineProject = computed(() => online.sessionLocked && !isHome.value && onlineMode.value);
+const stopSessionEvents = apicc.onOnlineExpired?.(event => online.expireSession(event));
+onBeforeUnmount(() => stopSessionEvents?.());
+watch(() => online.dialogOpen, (open) => {
+  if (!open && lockOnlineProject.value) tabs.activateHome();
+});
+watch(lockOnlineProject, locked => { if (locked) online.dialogOpen = true; });
 const onlineProjectAccessLost = computed(() => !!onlineDirectoryContext.value && online.execution.projectAccessLost);
 async function returnToProjectList() {
   const server = homeReturnServer.value ?? online.activeBaseUrl;
@@ -997,7 +1007,7 @@ async function returnToProjectList() {
   if (isHome.value && server) homeView.value?.selectServer(server);
 }
 function checkActiveOnlineProject() {
-  if (onlineDirectoryContext.value) void online.execution.checkForUpdates().catch(reportError);
+  if (!online.sessionLocked && onlineDirectoryContext.value) void online.execution.checkForUpdates().catch(reportError);
 }
 function checkForegroundUpdates() {
   checkActiveOnlineProject();
@@ -2006,6 +2016,21 @@ const synchronization = createSynchronizationStore(apicc, async () => {
   if (syncScope.value?.kind === 'online') { await online.execution.load(); if (online.execution.error) throw Error(online.execution.error); }
   else await refreshLocalProject();
 });
+watch(() => online.sessionLocked, locked => {
+  if (!locked) return;
+  synchronization.invalidateSessionConfirmations();
+  collaboration.invalidateSessionConfirmations();
+}, { flush: "sync" });
+watch(() => [online.loggedIn,online.activeBaseUrl,online.user?.id,onlineMode.value && !isHome.value] as const, ([loggedIn,baseUrl,userId,activeProject],_,cleanup) => {
+  sessionNotice.value=null;
+  if (!loggedIn || !baseUrl || !userId || !activeProject || !window.apicc) return;
+  const tracker = observeDeviceActivity(async active => {
+    const result=await apicc.onlineIdentity({action:active?"activity":"devices",baseUrl,userId});
+    return Array.isArray(result) ? result.find(row=>row.current) : undefined;
+  }, notice => { sessionNotice.value=notice; });
+  deviceActivity=tracker;
+  cleanup(()=>{tracker.dispose();deviceActivity=undefined;});
+}, {immediate:true});
 const syncModules = computed(() => syncScope.value?.kind === 'online' ? (online.execution.project ? displayCollections(online.execution.project) : []).map(collection => ({ id: collection.id, name: collection.name })) : syncScope.value?.kind === 'local' ? (workspace.findProject(syncScope.value.locator)?.children ?? []).flatMap(node => node.kind === 'collection' ? [{ id: node.locator.collectionId, name: node.label }] : []) : []);
 const syncScopeKey = computed(() => JSON.stringify(syncScope.value));
 const projectOnlineTarget = computed(() => {
@@ -3884,7 +3909,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
 <template>
   <!-- autoInsertSpaceInButton=false：两个汉字的按钮不再被 antd 插空格（「登录」而不是「登 录」），与密集型工具的排版一致 -->
   <ConfigProvider :locale="antdLocale" :theme="antdThemeConfig" :auto-insert-space-in-button="false">
-    <a-layout class="app" data-testid="app-root">
+    <a-layout class="app" data-testid="app-root" :inert="lockOnlineProject" :style="lockOnlineProject ? { visibility: 'hidden' } : undefined">
       <TopBar @network-state="trackNetwork" :workspace="workspace" :api="apicc" :online="online" :plugins="plugins" :tabs="tabs" :ai="ai" :report-error="reportError" @open-palette="openPalette">
         <template #navigation>
           <WorkbenchNavigation :active="!isHome && !projectTransitionPending" :entries="navEntries"
@@ -4361,6 +4386,11 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
          显隐由 online store 的 dialogOpen 驱动（TopBar 入口 / 对话框关闭双向读写）。
          计划 C 任务 2：打开在线工作区不再关本地（并存驻留），无需 workspace 注入。
          终审 Important 2：登出前草稿确认需要签表（受影响签聚合 + 逐工作区关签），注入 tabs -->
+    <div v-if="sessionNotice && online.loggedIn" class="device-notice" role="status" data-testid="device-notice">
+      <span>{{ sessionLocale.startsWith("zh") ? ({ idle:"即将因闲置退出登录", absolute:"登录即将到期，请保存修改", unavailable:"暂时无法核对登录期限" })[sessionNotice]
+        : ({ idle:"Session idle timeout approaching", absolute:"Sign-in expires soon. Save your changes.", unavailable:"Session status unavailable" })[sessionNotice] }}</span>
+      <a-button v-if="sessionNotice!=='absolute'" size="small" @click="deviceActivity?.continueSession()">{{ sessionNotice==="idle" ? (sessionLocale.startsWith("zh")?"继续使用":"Stay signed in") : (sessionLocale.startsWith("zh")?"重试":"Retry") }}</a-button>
+    </div>
     <OnlineLoginDialog :online="online" :apicc="apicc" :tabs="tabs" @manage-connections="manageConnections" />
     <!-- 在线推送冲突对话框（任务 3 裁定 C）：online.conflict 驱动 -->
     <OnlineConflictDialog :online="online" />
@@ -4533,4 +4563,13 @@ html, body, #app { height: 100%; margin: 0; }
 .close-review button { border:none; background:none; padding:4px; cursor:pointer; color:var(--primary,#245eda) }
 .close-review button:first-child { flex:1;text-align:left;overflow-wrap:anywhere }
 .close-review button:disabled { opacity:.5;cursor:default }
+</style>
+
+<style scoped>
+.device-notice {
+  position: fixed; right: 18px; bottom: 38px; z-index: 2000;
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+  max-width: calc(100vw - 36px); border-radius: 8px; border: 1px solid var(--border, #ccd5e6);
+  background: var(--surface, #fff); color: var(--text,#172642); box-shadow: 0 4px 16px #18273e1a;
+}
 </style>

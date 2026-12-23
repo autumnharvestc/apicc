@@ -9,5 +9,7 @@ public class SyncApplicationController {
     public SyncApplicationController(SyncApplicationService applications,SyncOperationService operations){this.applications=applications;this.operations=operations;}
     @PostMapping("/applications") public JsonNode apply(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount actor,@PathVariable String ws,@PathVariable String project,@RequestBody JsonNode input){return applications.apply(actor,ws,project,input);}
     @PostMapping("/rollbacks") public JsonNode rollback(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount actor,@PathVariable String ws,@PathVariable String project,@RequestBody JsonNode input){return applications.rollback(actor,ws,project,input);}
+    @PostMapping("/rollbacks/preview") public JsonNode preview(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount actor,@PathVariable String ws,@PathVariable String project,@RequestBody JsonNode input){return applications.preview(actor,ws,project,input);}
+    @PostMapping("/operations/{intent}/resolve") public JsonNode resolve(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount actor,@PathVariable String ws,@PathVariable String project,@PathVariable String intent){return applications.resolve(actor,ws,project,intent);}
     @GetMapping("/operations/{intent}") public JsonNode operation(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount actor,@PathVariable String ws,@PathVariable String project,@PathVariable String intent){return operations.read(actor,ws,project,intent);}
 }

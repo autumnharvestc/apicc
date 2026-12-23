@@ -286,3 +286,22 @@ it("bounds requests when the browser lacks AbortSignal.timeout",async()=>{
     await expect(client.request({method:'GET',path:'/test'})).rejects.toMatchObject({status:0,code:'network_error',message:'timed out'});
   }finally{Object.defineProperty(AbortSignal,'timeout',descriptor);}
 });
+
+it("只采信当前登录代次的身份拒绝，并合并并发认证提示",async()=>{
+  const onUnauthorized=vi.fn();
+  let code="gateway_error";
+  const {impl}=fetchStub(()=>json(401,{code,message:"fixture"}));
+  const client=createAdminClient({baseUrl:BASE,fetch:impl,token:"old",onUnauthorized});
+  await expect(client.me()).rejects.toMatchObject({status:401});
+  expect(onUnauthorized).not.toHaveBeenCalled();
+  code="unauthorized";
+  const late=client.me();
+  client.setToken("current");
+  await expect(late).rejects.toMatchObject({status:401});
+  expect(onUnauthorized).not.toHaveBeenCalled();
+  expect((await Promise.allSettled([client.me(),client.me(),client.me()])).every(row=>row.status==="rejected")).toBe(true);
+  expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  client.setToken("another");
+  await expect(client.me()).rejects.toMatchObject({status:401});
+  expect(onUnauthorized).toHaveBeenCalledTimes(2);
+});

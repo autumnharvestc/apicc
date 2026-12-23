@@ -179,7 +179,7 @@ public class AuthService {
     private void replace(Long userId,String replacement,String action) {
         PasswordPolicy.requireValid(replacement,"newPassword");
         users.updatePassword(userId,passwordEncoder.encode(replacement));
-        tokens.revokeAllByUser(userId);
+        tokens.revokeAllByUser(userId, com.autumnharvestc.server.store.TokenRepo.Revocation.PASSWORD_CHANGED);
         events.publishEvent(new IdentityAudit(userId,userId,action,"password","success"));
     }
 

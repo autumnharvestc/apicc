@@ -73,6 +73,8 @@ async function fixture(extra?: (url: string, init?: RequestInit) => Response | P
     const path = String(url); requests.push({ url: path, method: init?.method ?? "GET", body: init?.body && JSON.parse(String(init.body)) });
     if (path.endsWith("/auth/login")) return Response.json({ token: "member-token", expiresAt: "2027-01-01T00:00:00Z", user: { id: "7", username: "member", displayName: "Member", role: "USER", disabled: false } });
     const custom = await extra?.(path, init); if (custom) return custom;
+    if (path.endsWith("/access")) return Response.json({accountEnabled:true,member:true,workspaceRole:"EDITOR",projectOverride:null,
+      overrideState:"inherited",effectiveRole:"EDITOR",capabilities:["material.read"],accessRevision:1,membershipEpoch:1,responsibilityEpoch:1,reasonCode:null});
     if (path.includes('/jobs/by-intent?')) return Response.json({ code: 'job_not_found' }, { status: 404 });
     if (path.endsWith("/jobs/99")) return Response.json({ jobId: "99", executionId: "100", agentId: "5", state: "ended", cancelState: "none", executionReleased: true, reportState: "pending", task: { protocolVersion: 1, jobId: "99", executionId: "100", scope: context.scope, submittedByUserId: "7", contractProjectId: "00000000-0000-4000-8000-000000000018", snapshotId: "66", manifestHash: "a".repeat(64), target: { kind: "workflow", workflowId: "00000000-0000-4000-8000-000000000091" }, policyVersion: "0", requiredCoreBuildId: "b".repeat(64), scriptPlanDigest: "c".repeat(64), executionProfile: "no-script", runtimeCompatibilityId: "persisted-controlled-runtime", dispatchKind: "dedicated-task", requiredCapabilities: ["task:workflow"] } });
     return Response.json({ code: "unexpected_test_request", message: path }, { status: 400 });
@@ -103,7 +105,17 @@ describe("online execution main boundary", () => {
       : action === "attachmentUpload" ? f.host.handle({ context, operation: action,
           attachment: { refId: "qa-ref", kind: "file", contentBase64: "AQ==", expectedVersion: "2" } })
       : f.host.handle({ context, operation: "credential", action, storage: "project", contractProjectId: assets.contractProjectId,
-          ref: { id: "qa-ref", policy: "test-auto" }, ...(action === "put" ? { value: "private-client-value" } : {}) });
+          expectedVersion:"2", ref: { id: "qa-ref", policy: "test-auto" }, ...(action === "put" ? { value: "private-client-value" } : {}) });
+    if(action==="put" || action==="remove"){
+      const conflict=await call;
+      expect(conflict).toEqual({ok:false,error:{code:"CREDENTIAL_VERSION_CONFLICT",refId:"qa-ref",message:"credential_version_conflict"}});
+      expect(JSON.stringify(conflict)).not.toMatch(/private-|AQ==/);
+      const writes=f.requests.filter(row=>row.method===method && new URL(row.url).pathname.endsWith("/"+route));
+      expect(writes).toHaveLength(1);
+      if(action==="put")expect(writes[0]!.body).toMatchObject({expectedVersion:"2"});
+      else expect(new URL(writes[0]!.url).searchParams.get("expectedVersion")).toBe("2");
+      return;
+    }
     const error = await call.then(() => null, cause => cause as Error);
     expect(error).toMatchObject({ status, code, message: expect.stringContaining(hint) });
     expect(error?.message).toContain("（" + code + "）");
@@ -830,7 +842,7 @@ describe("online execution main boundary", () => {
       const file=input(7);
       if(file.operation!=="run"||file.target.kind!=="debug"||file.target.invocation.mode!=="request"||file.target.invocation.request.protocol!=="http")throw Error("invalid test input");
       file.target.invocation.request={...file.target.invocation.request,body:{kind:"binary",file:{path:"missing.bin"},contentType:"application/octet-stream"}};
-      await expect(f.host.handle(file,{preparationStatus:true})).resolves.toEqual({kind:"not-submitted",reason:"attachment-unavailable"});
+      await expect(f.host.handle(file,{preparationStatus:true})).resolves.toEqual({kind:"not-submitted",reason:"attachment-unavailable",paths:["missing.bin"]});
       expect(requests).toBe(before);
       expect(JSON.stringify(project)).toBe(saved);
     } finally { releaseTarget?.(); await Promise.allSettled([first, second]); clock.mockRestore(); await f.host.close(); target.closeAllConnections(); await new Promise<void>(resolve => target.close(() => resolve())); }
@@ -990,6 +1002,17 @@ describe("online execution main boundary", () => {
     expect(f.requests.filter(row => row.url.endsWith('/execution-snapshots'))).toHaveLength(1);
     expect(f.requests.find(row => row.url.endsWith('/jobs'))?.body).toMatchObject({ materials: { credentials: [{ refId: 'service-token', version: '1' }] }, preparation: { runtimeCompatibilityId } });
   });
+  it("refuses project credential changes without the displayed version", async () => {
+    const f=await fixture(url=>url.endsWith("/assets") ? Response.json(assetsFixture().assets):undefined);
+    try {
+      for(const action of ["put","remove"] as const){
+        await expect(f.host.handle({ context, operation:"credential", action, storage:"project",
+          ref:{id:"service-token",policy:"test-auto"},contractProjectId:assetsFixture().assets.contractProjectId!,
+          ...(action==="put"?{value:"synthetic-only"}:{}) })).rejects.toThrow("credential-version-required");
+      }
+      expect(f.requests.filter(row=>row.url.includes("/credentials"))).toEqual([]);
+    } finally {await f.host.close();}
+  });
   it("writes a project credential only through the explicitly scoped material action and returns no secret value", async () => {
     const values = new Map<string, string>();
     const f = await fixture((url, init) => {
@@ -998,7 +1021,7 @@ describe("online execution main boundary", () => {
       if (url.endsWith("/credentials/service-token") && init?.method === "PUT") { values.set("service-token", JSON.parse(String(init.body)).value); return Response.json({ refId: "service-token", version: "1", status: "available" }); }
       return undefined;
     });
-    const result = await f.host.handle({ context, operation: "credential", action: "put", ref: { id: "service-token", policy: "test-auto" }, storage: "project", contractProjectId: "00000000-0000-4000-8000-000000000018", value: "project-only-value" });
+    const result = await f.host.handle({ context, operation: "credential", action: "put", ref: { id: "service-token", policy: "test-auto" }, storage: "project", contractProjectId: "00000000-0000-4000-8000-000000000018", expectedVersion: "0", value: "project-only-value" });
     expect(result).toEqual({ ok: true }); expect(values.get("service-token")).toBe("project-only-value");
     expect(JSON.stringify(result)).not.toContain("project-only-value");
   });

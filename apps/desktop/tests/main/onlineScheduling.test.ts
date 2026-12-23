@@ -49,6 +49,19 @@ async function fixture(origin='http://127.0.0.1:1'){
   const input:OnlineSchedulePreparationInput={context,expectedVersion:'1',agentId:'5',target:{kind:'workflow',workflowId},runConfig:{jobTimeoutMs:60000},materials:{projectId:'33',attachments:[attachment],attachmentPaths:{'rows.csv':attachment}},credentialBindings:[],localOnlyRefIds:[],network:{revision:'network-1',configuration:{formatVersion:1,profiles:[{id:'proxy',name:'Proxy',kind:'proxy',proxyUrl:'https://proxy.test',username:'user',passwordRef:{id:'proxy-password',policy:'test-auto'},targetTlsBindings:[]}],projectSelection:{kind:'profile',profileId:'proxy'},environmentSelections:[]}}};
   return {session,fetcher,calls,input,identity,project,attachment,revise(change:(project:ContractProject)=>void){version=String(Number(version)+1);change(project);},advance(){version='2';credentialVersion='2';project.collections[0]!.postOperations[0]!.content='throw new Error("CHANGED-MUST-NOT-EXECUTE");';},advanceData(){version='3';project.collections[0]!.apis[0]!.cases[0]!.parameters={row:'changed'};}};
 }
+it.each(['suite','workflow'] as const)('seals only the files used by a scheduled %s and its referenced workflows',async kind=>{
+  const f=await fixture();
+  f.input.target=kind==='suite'?{kind,suiteId,allowDraft:false}:{kind,workflowId};
+  const stale={refId:'expired',version:'1',hash:'f'.repeat(64)};
+  f.input.materials.attachments.push(stale);
+  f.input.materials.attachmentPaths!['unused.bin']=stale;
+  f.input.materials.attachmentPaths!['alias.csv']=f.attachment;
+  const result=await prepareOnlineSchedule({session:f.session,fetch:f.fetcher},f.input);
+  expect(result.execution.materials.attachments).toEqual([f.attachment]);
+  expect(result.execution.materials.attachmentPaths).toEqual({'rows.csv':f.attachment});
+  f.input.materials.attachmentPaths!['rows.csv']=stale;
+  await expect(prepareOnlineSchedule({session:f.session,fetch:f.fetcher},f.input)).rejects.toThrow(/rows\.csv/);
+});
 it('rejects missing workflow inputs during schedule preparation and fixes supplied inputs in the snapshot',async()=>{
   const f=await fixture(); const original=f.project.workflows[0]!;
   f.project.workflows=[{...original,executionVersion:2,inputs:{tenant:{required:true}},outputs:{},limits:{maxConcurrency:4,timeoutMs:300000}}];

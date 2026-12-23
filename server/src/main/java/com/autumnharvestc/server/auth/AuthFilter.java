@@ -120,7 +120,12 @@ public class AuthFilter extends OncePerRequestFilter {
                     return;
                 }
                 user = token.isPresent() ? users.findById(token.get().userId()) : Optional.empty();
-                if(token.isPresent() && user.isPresent() && !user.get().disabled()) tokens.touch(tokenHash);
+                if(token.isPresent() && user.isPresent() && !user.get().disabled()) {
+                    // Background reads, including device status and task lists, must not prolong a session.
+                    if (!Set.of("GET","HEAD","OPTIONS").contains(request.getMethod())) tokens.touch(tokenHash);
+                } else {
+                    tokens.recordRejection(tokenHash,browser);
+                }
             } catch (RuntimeException ex) {
                 writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "internal_error", "服务端内部错误");
                 return;

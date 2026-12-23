@@ -52,6 +52,11 @@ it('audit repair partitions schedule drafts by full project owner and clears the
   online.execution.activate(other); online.execution.setVisible(true); await online.schedules.load(other);
   expect(online.schedules.readEditorDraft(other, '')).toBeNull();
   expect(online.schedules.readEditorDraft(context, '')?.values.name).toBe('My unsaved schedule');
+  online.profiles = [{ baseUrl: 'https://another.test', name: 'Other' }];
+  online.setActive('https://another.test');
+  await Promise.resolve();
+  expect(online.schedules.readEditorDraft(context, '')?.values.name).toBe('My unsaved schedule');
+  expect(online.schedules.readEditorDraft(other, '')).toBeNull();
   online.clearLoginState();
   expect(online.schedules.readEditorDraft(context, '')).toBeNull();
   online.execution.setVisible(false);

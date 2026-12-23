@@ -357,3 +357,28 @@ describe("init / resume / setActive（裁定 A 渲染侧恢复链路）", () => 
 async function flush(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
+
+it("原地重新登录只接受同一服务器、同一主体，不重复弹窗或发送写请求", async () => {
+  const {api,store} = setup();
+  store.addProfile(SERVER_A,"A");
+  await store.login("alice","password8");
+  const id=store.user!.id;
+  store.expireSession({baseUrl:SERVER_B,userId:id});
+  expect(store.loggedIn).toBe(true);
+  store.expireSession({baseUrl:SERVER_A,userId:id});
+  expect(store.dialogOpen).toBe(true);
+  expect(store.sessionLocked).toBe(true);
+  store.dialogOpen=false;
+  store.expireSession({baseUrl:SERVER_A,userId:id});
+  expect(store.dialogOpen).toBe(false);
+  store.openConnectionAccount(SERVER_A);
+  api.onlineLogin=async()=>({expiresAt:"",user:{...USER,id:"other"}});
+  await store.login("other","password8");
+  expect(store.sessionLocked).toBe(true);
+  expect(store.user?.id).toBe(id);
+  api.onlineLogin=async()=>({expiresAt:"",user:{...USER,id}});
+  await store.login("alice","password8");
+  expect(store.sessionLocked).toBe(false);
+  expect(store.loggedIn).toBe(true);
+  expect(store.dialogOpen).toBe(false);
+});

@@ -195,6 +195,7 @@ export type IpcChannelName = (typeof IpcChannel)[keyof typeof IpcChannel];
  */
 export const IpcEvent = {
   AiProgress: "ai:progress",
+  OnlineExpired: "online:expired",
   StressProgress: "stress:progress",
   AppDirtyCheck: "app:dirty-check",
   AppDirtyCheckReply: "app:dirty-check:reply",

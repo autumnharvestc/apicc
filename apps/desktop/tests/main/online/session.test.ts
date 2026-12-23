@@ -1,6 +1,6 @@
 // M3-B 任务 2（裁定 A）：online session resume——token 恢复链路。
 // 重启语义：login 存档 → 新 session 实例（生产 = 应用重启后 main 进程新建）→ resume →
-// GET /me 验活 → 登录态恢复；过期 token（401）/网络错误/无存档 → 清档并保持登出态。
+// GET /me 验活 → 登录态恢复；只有确认的 401 清档，暂时不可达允许重试。
 // login/logout 按 baseUrl 存取凭据（tokenStore 已改造为按 baseUrl 索引）。
 import { describe, expect, it } from "vitest";
 import { createOnlineSession } from "../../../src/main/online/session.js";
@@ -45,12 +45,13 @@ function setup(initial: (req: CapturedRequest) => Response) {
       memory.delete(baseUrl);
     },
   };
+  const expirations: string[] = [];
   const makeSession = () =>
     createOnlineSession({
       createClient: (baseUrl, hooks) => createOnlineClient({ baseUrl, fetch: impl, timeoutMs: 5_000, onUnauthorized: hooks.onUnauthorized }),
-      tokenStore,
+      tokenStore, fetch: impl, onExpired: event => expirations.push(event.userId),
     });
-  return { makeSession, setHandler, calls, saved, cleared, getSaved: (baseUrl: string) => memory.get(baseUrl) ?? null, getClearedCount: () => cleared.length };
+  return { makeSession, expirations, setHandler, calls, saved, cleared, getSaved: (baseUrl: string) => memory.get(baseUrl) ?? null, getClearedCount: () => cleared.length };
 }
 
 const route = (req: CapturedRequest): Response => {
@@ -89,8 +90,8 @@ describe("online session resume（任务 2 裁定 A）", () => {
     const fresh = makeSession();
     const out = await fresh.resume(SERVER_A);
     expect(out).toEqual({ outcome: "signed-out" });
-    // 401 钩子与 resume 失败收口都按捕获的 baseUrl 清档（幂等）：A 的凭据不再被持有
-    expect(cleared.every((b) => b === SERVER_A)).toBe(true);
+    // 401 钩子只清理一次：A 的凭据不再被持有
+    expect(cleared).toEqual([SERVER_A]);
     expect(getSaved(SERVER_A)).toBeNull();
     expect(fresh.current).toBeNull();
     await expect(fresh.me()).rejects.toThrow('online-not-signed-in');
@@ -108,20 +109,41 @@ describe("online session resume（任务 2 裁定 A）", () => {
     expect(getSaved(SERVER_B)).toBeNull(); // B 存档已清
     expect(getSaved(SERVER_A)).toBe("tok-1"); // A 存档仍在
     expect(cleared.every((b) => b === SERVER_B)).toBe(true); // 清档只落在目标 baseUrl
-    // 活动会话 A 也不被 resume 失败破坏：me 仍带 A 的 token
-    expect(await session.me()).toEqual(USER);
+    await expect(session.me()).rejects.toThrow("online-not-signed-in");
+    setHandler(route);
+    expect((await session.resume(SERVER_A)).outcome).toBe("restored");
   });
 
-  it("网络错误（服务端不可达）→ 清档保持登出态，resume 不抛（错误归一为结果对象）", async () => {
+  it.each([
+    ["network", () => { throw new TypeError("fetch failed"); }],
+    ["timeout", () => { throw new DOMException("timeout", "TimeoutError"); }],
+    ["unavailable", () => json(503, { code: "unavailable", message: "offline" })],
+    ["forbidden", () => json(403, { code: "forbidden", message: "no" })],
+    ["invalid", () => json(200, {})],
+    ["proxy", () => new Response("proxy", { status: 401 })],
+  ] as const)("验活 %s 保留凭据，重试前不可调用业务接口", async (_, respond) => {
     const { makeSession, setHandler, cleared } = setup(route);
-    await makeSession().login({ baseUrl: SERVER_A, username: "alice", password: "password8" });
-    setHandler(() => {
-      throw new TypeError("fetch failed");
-    });
-    const fresh = makeSession();
-    await expect(fresh.resume(SERVER_A)).resolves.toEqual({ outcome: "signed-out" });
-    expect(cleared).toEqual([SERVER_A]);
-    expect(fresh.current).toBeNull();
+    const session = makeSession();
+    await session.login({ baseUrl: SERVER_A, username: "alice", password: "password8" });
+    setHandler(respond);
+    await expect(session.resume(SERVER_A)).resolves.toEqual({ outcome: "retry" });
+    expect(cleared).toEqual([]);
+    expect(session.current).toBeNull();
+    setHandler(route);
+    await expect(session.resume(SERVER_A)).resolves.toEqual({ outcome: "restored", user: USER });
+  });
+
+  it("新账号已登录后同服务器旧请求的 401 不撤销新会话", async () => {
+    const { makeSession, setHandler, cleared } = setup(route);
+    const session = makeSession();
+    await session.login({ baseUrl: SERVER_A, username: "alice", password: "password8" });
+    setHandler(() => json(401,{code:"unauthorized", message:"expired"}));
+    const old = session.me();
+    setHandler(route);
+    await session.login({ baseUrl: SERVER_A, username: "alice", password: "password8" });
+    await expect(old).rejects.toMatchObject({status:401});
+    expect(cleared).toEqual([]);
+    expect(await session.me()).toEqual(USER);
   });
 
   it("无存档（该 baseUrl 从未登录）→ signed-out 且不清档（无凭据可清）", async () => {
@@ -145,4 +167,36 @@ describe("online session resume（任务 2 裁定 A）", () => {
     expect(cleared).toEqual([SERVER_B]);
     expect(calls.at(-1)!.url).toBe(`${SERVER_B}/api/v1/auth/logout`);
   });
+});
+
+it("只处理控制端上携带本会话令牌的 401，同批失败只通知一次", async () => {
+  const { makeSession, expirations, cleared, setHandler } = setup(route);
+  const session = makeSession();
+  await session.login({baseUrl:SERVER_A, username:"alice",password:"password8"});
+  const signed = {headers:{Authorization:"Bearer tok-1"}};
+  setHandler(()=>json(401,{code:"unauthorized",message:"expired"}));
+  await session.controlFetch(SERVER_B+"/api/v1/other",signed);
+  await session.controlFetch(SERVER_A+"/api/v1/other");
+  await session.controlFetch(SERVER_A+"/api/v1/other",{headers:{Authorization:"Bearer other"}});
+  expect(expirations).toEqual([]);
+  const requests = [1,2,3].map(() => session.controlFetch(SERVER_A+"/api/v1/projects/1/assets",signed));
+  expect((await Promise.all(requests)).every(res => res.status === 401)).toBe(true);
+  expect(expirations).toEqual([USER.id]);
+  expect(cleared).toEqual([SERVER_A]);
+  expect(session.current).toBeNull();
+});
+
+it("rechecking the tree after reauthentication cannot transfer workspace ownership",async()=>{
+  const {makeSession,setHandler,getSaved}=setup(route);
+  const session=makeSession();
+  const login={baseUrl:SERVER_A, username:"alice",password:"password8"};
+  await session.login(login);
+  session.openWorkspace({workspaceId:"1", name:"ws", myRole:"OWNER"});
+  setHandler(()=>json(401,{code:"unauthorized",message:"expired"}));
+  await session.controlFetch(SERVER_A+"/api/v1/projects/1/assets",{headers:{Authorization:"Bearer tok-1"}});
+  setHandler(route);
+  await session.login(login);
+  setHandler(()=>json(200,{token:"other",expiresAt:"2026-10-03T00:00:00Z",user:{...USER,id:"u-2"}}));
+  await expect(session.login(login)).rejects.toThrow("online-owner-mismatch");
+  expect(getSaved(SERVER_A)).toBe("tok-1");
 });

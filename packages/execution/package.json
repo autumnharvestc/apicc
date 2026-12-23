@@ -8,6 +8,7 @@
     "./contract": { "types": "./dist/contract/index.d.ts", "default": "./dist/contract/index.js" },
     "./client": { "types": "./dist/client/index.d.ts", "default": "./dist/client/index.js" },
     "./client/collaboration": { "types": "./dist/client/collaboration.d.ts", "default": "./dist/client/collaboration.js" },
+    "./client/sessionActivity": { "types": "./dist/client/sessionActivity.d.ts", "default": "./dist/client/sessionActivity.js" },
     "./client/memberTypes": { "types": "./dist/client/memberTypes.d.ts", "default": "./dist/client/memberTypes.js" },
     "./client/stressComparison": { "types": "./dist/client/stressComparison.d.ts", "default": "./dist/client/stressComparison.js" },
     "./buildIdentity": { "types": "./dist/buildIdentity.d.ts", "default": "./dist/buildIdentity.js" }

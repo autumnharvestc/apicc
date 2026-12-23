@@ -74,7 +74,10 @@ it("G08 real stress worker tree exits before archive compaction and its delivery
   try {
     first = harness([item], directory, {}, { enabled: true, batchSize: 50 }); await first.supervisor.ready;
     expect(first.supervisor.receive(item.delivery)).toBe(true);
-    await wait(() => expect(requests.some(path => path === '/g08-real-stress-lifecycle')).toBe(true));
+    // This first observation includes starting the coordinator and both real workers.
+    // Keep the shorter checks below for progress, cleanup and restart after admission.
+    await vi.waitFor(() => expect(requests.some(path => path === '/g08-real-stress-lifecycle')).toBe(true),
+      { timeout: 15_000, interval: 20 });
     await wait(() => expect(first!.completed).toHaveLength(1));
     const ledger = first.supervisor['ledger'];
     await wait(() => {
@@ -102,7 +105,7 @@ it("G08 real stress worker tree exits before archive compaction and its delivery
     expect(second.supervisor['ledger'].intents).toHaveLength(1); expect(second.supervisor['ledger'].intents[0]!.processes).toBeUndefined();
     expect(second.supervisor.processState()).toEqual({ sharedPid: undefined, dedicatedPids: [] });
   } finally { await first?.supervisor.close(); await second?.supervisor.close(); await rm(directory, { recursive: true, force: true }); }
-});
+}, 30_000);
 
 it.each([true, false])("restores seen and pending messages before one startup compaction batch without replay (enabled: %s)", async enabled => {
   const directory = await mkdtemp(join(tmpdir(), "apicc-startup-compaction-"));

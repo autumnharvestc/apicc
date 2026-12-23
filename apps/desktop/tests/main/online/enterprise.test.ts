@@ -20,7 +20,7 @@ function deviceSession(request:()=>Promise<Response>,openExternal=async(_url:str
 }
 
 it("clears device credentials on a protected 401 while preserving unrelated login failures",async()=>{
-  const {session,login}=deviceSession(async()=>new Response(null,{status:401}));
+  const {session,login}=deviceSession(async()=>Response.json({code:"unauthorized"},{status:401}));
   await login();
   await expect(session.identity({action:"change",baseUrl,username:user.username,password:"old",newPassword:"new-secret"})).rejects.toThrow();
   expect(memory.has(baseUrl)).toBe(true);
@@ -118,4 +118,11 @@ it("does not send device credentials on forgot and signs out after confirmed enr
   expect(seen).toEqual([{url:"login",protected:false},{url:"forgot",protected:false},
     {url:"mfa/start",protected:true},{url:"mfa/confirm",protected:true}]);
   expect(memory.has(baseUrl)).toBe(false);
+});
+
+it("retains credentials on intermediary responses during passive device checks",async()=>{
+  const {session,login}=deviceSession(async()=>new Response("<html>proxy</html>",{status:401}));
+  await login();
+  await expect(session.identity({action:"devices",baseUrl,userId:user.id})).rejects.toThrow("identity-operation-failed");
+  expect(memory.has(baseUrl)).toBe(true);
 });

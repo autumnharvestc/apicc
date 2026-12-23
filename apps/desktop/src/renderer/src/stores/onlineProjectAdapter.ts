@@ -101,10 +101,17 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       project: extendOnlineAssetBaseline(apiBaselines.get(key)?.project ?? current, current, referenced) };
   }
   const workflowReceipts = new Map<string, { signature: string; workflow: Workflow }>();
-  const credentialAction = async (action: "put" | "remove" | "status", ref: import("@apicc/core").SecretRef, value?: string) => {
+  const credentialAction = async (action: "put" | "remove" | "status", ref: import("@apicc/core").SecretRef, value?: string, expectedVersion?: string, projectOnly = false) => {
     if (!execution.context) throw new Error("online-project-unavailable");
-    const raw = await api.onlineExecution({ operation: "credential", context: clone(execution.context), action, ref, contractProjectId: project().id, storage: execution.localOnlyRefIds.includes(ref.id) ? "local" : "project", ...(value === undefined ? {} : { value }) });
+    const storage = !projectOnly && execution.localOnlyRefIds.includes(ref.id) ? "local" : "project";
+    if (action !== "status" && (storage === "local") !== (expectedVersion === undefined)) throw new Error("credential-context-changed");
+    const raw = await api.onlineExecution({ operation: "credential", context: clone(execution.context), action, ref, contractProjectId: project().id, storage, expectedVersion, ...(value === undefined ? {} : { value }) });
     return action === "status" ? CredentialStatusResultSchema.parse(raw) : CredentialMutationResultSchema.parse(raw);
+  };
+  const projectCredentials: Pick<ApiccApi, "credentialStatus" | "credentialPut" | "credentialRemove"> = {
+    credentialStatus: async input => CredentialStatusResultSchema.parse(await credentialAction("status", input.ref, undefined, undefined, true)),
+    credentialPut: async input => CredentialMutationResultSchema.parse(await credentialAction("put", input.ref, input.value, input.expectedVersion, true)),
+    credentialRemove: async input => CredentialMutationResultSchema.parse(await credentialAction("remove", input.ref, undefined, input.expectedVersion, true)),
   };
   function testingView(): TestingAssets {
     const applied = project(), latest = execution.latestView?.project;
@@ -377,8 +384,8 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       if(!execution.context || input.root!==editorRoot() || (input.action!=="list"&&readOnly()))throw Error("online-session-changed");
       return api.privateVariables({...input,online:clone(execution.context)});
     },
-    credentialPut: async input => CredentialMutationResultSchema.parse(await credentialAction("put", input.ref, input.value)),
-    credentialRemove: async input => CredentialMutationResultSchema.parse(await credentialAction("remove", input.ref)),
+    credentialPut: async input => CredentialMutationResultSchema.parse(await credentialAction("put", input.ref, input.value, input.expectedVersion)),
+    credentialRemove: async input => CredentialMutationResultSchema.parse(await credentialAction("remove", input.ref, undefined, input.expectedVersion)),
   };
   const bridge = new Proxy({} as ApiccApi, {
     get(target, name: keyof ApiccApi) {
@@ -513,7 +520,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       apiBaselines.set(key, { project: baseline, version: view.assets.version });
     }
   });
-  return { bridge, workspace, envs, testing, workflowDesign, wfList, editor, cases, assets,
+  return { bridge, projectCredentials, workspace, envs, testing, workflowDesign, wfList, editor, cases, assets,
     get assetDrafts() { return activeAssetDrafts(); },
     discardAssetDrafts: () => discardProjectAssetDrafts(activeAssetDrafts()),
     locator, editorRoot, apiEntries, readBindingApi, assetSaving, hasAssetDrafts, hasDrafts, stressEditor, evictTab, validatePosition,

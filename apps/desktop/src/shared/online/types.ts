@@ -50,11 +50,8 @@ export interface OnlineLoginOutput { expiresAt: string; user: OnlineUser }
 export interface OnlineServerProfile { baseUrl: string; name: string }
 /** online:resume 入参：对指定服务器尝试恢复登录态。 */
 export interface OnlineResumeInput { baseUrl: string }
-/**
- * online:resume 出口（任务 2 裁定 A）：restored = token 存档验活通过（登录态恢复，user 为
- * 服务端 /me 结果）；signed-out = 无存档或验活失败（已清档），保持登出态。resume 不抛错。
- */
-export type OnlineResumeOutput = { outcome: "restored"; user: OnlineUser } | { outcome: "signed-out" };
+/** 只有无存档或已确认的认证拒绝才要求重登。连接或协议故障允许重试。 */
+export type OnlineResumeOutput = { outcome: "restored"; user: OnlineUser } | { outcome: "signed-out" } | { outcome: "retry" };
 /** online:files:put 出口：pushed 携带契约 PUT 结果；conflict 原样携带服务端 409 冲突对象。 */
 export type OnlinePushOutcome =
   | { outcome: "pushed"; result: OnlinePutFileResult }

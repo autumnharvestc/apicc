@@ -868,3 +868,15 @@ test('select indicator assets cover sync and editor consumers without a JS impor
   assert.ok(result.tests['apps/desktop/tests/renderer/components/sync/SyncPanel.test.ts']);
   assert.ok(result.tests['apps/desktop/tests/renderer/components/CasePanel.test.ts']);
 });
+
+test('CI163: verify device client exports and the sync write and rollback endpoints', () => {
+  for (const [source, expected] of [
+    ['packages/execution/package.json','packages/execution/tests/client/sessionActivity.test.ts'],
+    ...['Controller','Service'].map(name => ['server/src/main/java/com/autumnharvestc/server/sync/SyncApplication'+name+'.java',
+      'server/src/test/java/com/autumnharvestc/server/sync/SyncRollbackTest.java']),
+  ]) {
+    const p=analyze([source]);
+    assert.deepEqual(p.gaps,[]);
+    assert.ok(p.tests[expected],source);
+  }
+});

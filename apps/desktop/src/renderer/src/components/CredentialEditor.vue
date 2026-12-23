@@ -8,7 +8,9 @@ import type { ProjectLocator } from "../../../shared/locations.js";
 import { projectAssetError } from "../i18n/projectAssetErrors.js";
 
 const props = withDefaults(defineProps<{
-  api: ApiccApi;
+  api: Pick<ApiccApi, "credentialStatus" | "credentialPut" | "credentialRemove">;
+  projectCredential?: { refId: string; status: string; version: string };
+  usage?: string[];
   locator: ProjectLocator;
   auth?: ApiRequest["auth"];
   localReference?: SecretRef;
@@ -25,14 +27,18 @@ const value = ref("");
 const status = ref("");
 const error = ref("");
 const saving = ref(false);
+const expectedVersion = ref<string>();
+const conflict = ref(false);
+const needsStatus = ref(false);
 const mutationFeedback = ref<"" | "saved" | "removed">("");
 /** 凭据值默认掩码；显隐切换只影响本地输入框，不改变凭据内容。 */
 const revealed = ref(false);
 let contextEpoch = 0;
 let statusEpoch = 0;
-const credentialDisabled = computed(() => props.readOnly || saving.value || props.managedState === "managed" || props.managedState === "unknown");
+const credentialDisabled = computed(() => props.readOnly || saving.value || conflict.value || needsStatus.value || props.managedState === "managed" || props.managedState === "unknown");
 
 const refValue = computed<SecretRef | null>(() => {
+  if (props.projectCredential) return { id: props.projectCredential.refId, policy: "test-auto" };
   if(props.localReference)return props.localReference;
   const auth = props.auth;
   if(!auth)return null;
@@ -50,7 +56,7 @@ const contextToken = computed(() => JSON.stringify({
 interface CapturedContext {
   epoch: number;
   token: string;
-  api: ApiccApi;
+  api: typeof props.api;
   locator: ProjectLocator;
   ref: SecretRef | null;
 }
@@ -74,10 +80,17 @@ async function refreshStatus(context: CapturedContext) {
   const operation = ++statusEpoch;
   status.value = "";
   if (!context.ref) return;
+  needsStatus.value = true;
+  error.value = "";
   try {
     const result = await context.api.credentialStatus({ locator: context.locator, ref: context.ref });
     if (!isCurrent(context) || operation !== statusEpoch) return;
-    if (result.ok) status.value = result.status;
+    if (result.ok) {
+      status.value = result.status;
+      expectedVersion.value = result.version;
+      conflict.value = false;
+      needsStatus.value = false;
+    }
     else error.value = projectAssetError(result.error, "credentialStatus", locale.value, t);
   } catch (cause) {
     if (isCurrent(context) && operation === statusEpoch) error.value = projectAssetError(cause, "credentialStatus", locale.value, t);
@@ -92,6 +105,13 @@ watch([contextToken, () => props.api], () => {
   saving.value = false;
   mutationFeedback.value = "";
   revealed.value = false;
+  expectedVersion.value = props.projectCredential?.version;
+  conflict.value = false;
+  needsStatus.value = false;
+  if (props.projectCredential) {
+    status.value = props.projectCredential.status;
+    return;
+  }
   void refreshStatus(captureContext());
 }, { immediate: true });
 watch(() => props.statusRevision, () => {
@@ -100,18 +120,33 @@ watch(() => props.statusRevision, () => {
   void refreshStatus(captureContext());
 });
 onBeforeUnmount(() => { contextEpoch += 1; value.value = ""; });
+defineExpose({ dirty: computed(() => !!value.value), saving });
+
+function rejectConflict() {
+  conflict.value = true;
+  value.value = "";
+  revealed.value = false;
+  error.value = t("onlineMaterials.conflict");
+}
+function approveProjectWrite(id: string, remove: boolean) {
+  const version = expectedVersion.value;
+  if (!version || version === "0") return !remove || !version;
+  return window.confirm(t(remove ? "onlineMaterials.confirmRemove" : "onlineMaterials.confirmReplace", { id, version }));
+}
 
 async function saveCredential() {
   const context = captureContext();
   const submittedValue = value.value;
   if (!context.ref || !submittedValue || credentialDisabled.value) return;
+  if (!approveProjectWrite(context.ref.id, false)) return;
   saving.value = true;
   error.value = "";
   mutationFeedback.value = "";
   try {
-    const result = await context.api.credentialPut({ locator: context.locator, ref: context.ref, value: submittedValue });
+    const result = await context.api.credentialPut({ locator: context.locator, ref: context.ref, value: submittedValue, ...(expectedVersion.value && { expectedVersion: expectedVersion.value }) });
     if (!isCurrent(context)) return;
     if (!result.ok) {
+      if (result.error.code === "CREDENTIAL_VERSION_CONFLICT" && expectedVersion.value) return rejectConflict();
       error.value = projectAssetError(result.error, "credentialSave", locale.value, t);
       return;
     }
@@ -130,13 +165,15 @@ async function saveCredential() {
 async function removeCredential() {
   const context = captureContext();
   if (!context.ref || credentialDisabled.value) return;
+  if (!approveProjectWrite(context.ref.id, true)) return;
   if(props.localReference&&!window.confirm(t("quality.removeSecret",{name:context.ref.id})))return;
   saving.value = true;
   error.value = "";
   mutationFeedback.value = "";
   try {
-    const result = await context.api.credentialRemove({ locator: context.locator, ref: context.ref });
+    const result = await context.api.credentialRemove({ locator: context.locator, ref: context.ref, ...(expectedVersion.value && { expectedVersion: expectedVersion.value }) });
     if (!isCurrent(context)) return;
+    if (!result.ok && result.error.code === "CREDENTIAL_VERSION_CONFLICT" && expectedVersion.value) return rejectConflict();
     if (!result.ok) error.value = projectAssetError(result.error, "credentialRemove", locale.value, t);
     else {
       mutationFeedback.value = "removed";
@@ -159,7 +196,11 @@ async function removeCredential() {
         <p v-if="managedState === 'managed'" role="note" class="credential-note" data-testid="credential-oauth-managed">{{ t('contract.credentialOAuthManaged') }}</p>
         <p v-else-if="managedState === 'unknown'" role="status" class="credential-note" data-testid="credential-oauth-unknown">{{ t('contract.credentialOAuthUnknown') }}</p>
       </div>
-      <p v-if="status" class="credential-state" data-testid="credential-status">{{ t(`contract.credentialStatus.${status}`) }}</p>
+      <p v-if="status" class="credential-state" data-testid="credential-status">{{ t(`contract.credentialStatus.${status}`) }}
+        <span v-if="expectedVersion"> · {{ expectedVersion === "0" ? t("onlineMaterials.create") : t("onlineMaterials.version", { version: expectedVersion }) }}</span>
+      </p>
+      <p v-if="expectedVersion && usage" class="credential-note">{{ t("onlineMaterials.usage") }} · {{ usage.join("、") || t("onlineMaterials.noKnownUse") }}</p>
+      <button v-if="(conflict || needsStatus && error) && !statusOnly" type="button" class="ghost" data-testid="credential-reload" :disabled="saving" @click="refreshStatus(captureContext())">{{ t("onlineMaterials.reload") }}</button>
       <template v-if="manageOpen && !statusOnly">
         <div class="credential-field">
           <label class="field">
@@ -184,7 +225,7 @@ async function removeCredential() {
         <div class="credential-field credential-danger">
           <span class="field-label">{{ t('contract.credentialRemove') }}</span>
           <div class="field-actions">
-            <button type="button" class="danger" data-testid="credential-remove" :disabled="credentialDisabled" @click="removeCredential" :aria-label="t('contract.credentialRemove')">{{ t('common.delete') }}</button>
+            <button type="button" class="danger" data-testid="credential-remove" :disabled="credentialDisabled || !!expectedVersion && status === 'missing'" @click="removeCredential" :aria-label="t('contract.credentialRemove')">{{ t('common.delete') }}</button>
           </div>
           <p class="credential-remove-impact" role="note" data-testid="credential-remove-impact">{{ t('contract.credentialRemoveImpact') }}</p>
         </div>

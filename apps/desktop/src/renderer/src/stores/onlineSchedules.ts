@@ -33,7 +33,7 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
     draftNames(owner: ProjectOwner) { return [...editorDrafts.values()].filter(row => owns(row,owner)).map(row=>String(row.values.name || "")); },
     hasProjectDrafts(owner: ProjectOwner) { return [...editorDrafts.values()].some(row => owns(row, owner)); },
     evictProjectDrafts(owner: ProjectOwner) { for (const [id, row] of editorDrafts) if (owns(row, owner)) editorDrafts.delete(id); },
-    clearEditorDrafts() { editorDrafts.clear(); mutations.clear(); generation++; listSequence++; store.context = null; store.visible = false; store.selected = null; store.options = null; store.busy = false; },
+    clearEditorDrafts(preserveDrafts = false) { if (!preserveDrafts) editorDrafts.clear(); mutations.clear(); generation++; listSequence++; store.context = null; store.visible = false; store.selected = null; store.options = null; store.busy = false; },
     context: null as OnlineExecutionContext | null, visible: false, options: null as ScheduleOptions | null, items: [] as ScheduleView[], selected: null as ScheduleView | null, busy: false, error: '',
     previewResult: null as import('zod').z.infer<typeof SchedulePreviewSchema> | null,
     history: null as ScheduleHistoryPage | null,

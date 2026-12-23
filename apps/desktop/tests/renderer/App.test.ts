@@ -555,6 +555,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       const realPut = failingApi.credentialPut.bind(failingApi);
       const put = vi.spyOn(failingApi, "credentialPut").mockImplementationOnce(async (input) => { await saveGate; return realPut(input); });
       try {
+        await vi.waitFor(() => expect(modal.get('[data-testid="credential-status"]').text()).toBe("凭据未保存"));
         await modal.get('[data-testid="credential-value"]').setValue(token);
         await modal.get('[data-testid="credential-save"]').trigger("click");
         expect(put).toHaveBeenCalledOnce();
@@ -575,6 +576,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       const realRemove = failingApi.credentialRemove.bind(failingApi);
       const remove = vi.spyOn(failingApi, "credentialRemove").mockImplementationOnce(async (input) => { await removeGate; return realRemove(input); });
       try {
+        await vi.waitFor(() => expect(reopened.get('[data-testid="credential-status"]').text()).toBe("凭据可用"));
         await reopened.get('[data-testid="credential-remove"]').trigger("click");
         expect(remove).toHaveBeenCalledOnce();
         await reopened.get(".ant-modal-close").trigger("click");
@@ -593,6 +595,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         await trigger.trigger("click");
         await vi.waitFor(() => expect(expectBody(`asset-component-select-auth-${asset.id}`).attributes("aria-pressed")).toBe("true"));
         const prior = new DOMWrapper(expectBody("local-project-tool").element.closest('[role="dialog"]')!);
+        await vi.waitFor(() => expect(prior.get('[data-testid="credential-status"]').text()).toBe("凭据未保存"));
         await prior.get('[data-testid="credential-value"]').setValue(token);
         await prior.get('[data-testid="credential-save"]').trigger("click");
         expect(latePut).toHaveBeenCalledOnce();

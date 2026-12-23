@@ -52,6 +52,10 @@ export const rules = [
     java('collaboration/PublicOriginBoundary'), 'server/src/test/java/com/autumnharvestc/server/ApiccServerApplicationTests.java'),
   rule('桌面选择框指示图与同步、用例编辑', /^apps\/desktop\/src\/renderer\/src\/styles\/(?:select-arrow\.svg|(?:editor-controls|sync-presentation)\.css)$/,
     panel('sync/SyncPanel'), panel('CasePanel')),
+  rule('执行客户端导出与双端会话活动', /^packages\/execution\/package\.json$/,
+    execution('client/sessionActivity'), desktop('main/online/session'), panel('OnlineLoginDialog')),
+  rule('规范同步应用与回滚回执', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/sync\/SyncApplication(?:Controller|Service)\.java$/,
+    java('sync/SyncRollback'), desktop('main/sync/write-outcomes'), panel('sync/SyncPanel')),
   rule('Core 浏览器入口与在线契约导出', /^packages\/core\/package\.json$/,
     core('contract/schemaEntry'), core('export/openapi'), panel('apiDesignCapture')),
   // Vite loads the renderer entry dynamically. The import graph of the test itself misses this edge.

@@ -6,6 +6,7 @@ import {createAdminI18n} from '../../src/i18n/index.js';
 import CollaborationView from '../../src/views/CollaborationView.vue';
 import {policy,capabilities,deployment,currentAccess,publication,publicationBody,grants,grant,logs,audit} from '../helpers/collaboration.js';
 enableAutoUnmount(afterEach);
+afterEach(() => localStorage.clear());
 it.each([['zh-CN','访问明细','已认证公共查看','成功'],['en','Access observations','Authenticated public view','Succeeded']] as const)('final I01 renders %s bounded access observations within the existing authorized audit feed',async(language,title,viewLabel,success)=>{
   const supplied={...audit,collaboration:[...audit.collaboration,{id:'99',actorId:null,objectKind:'ARTIFACT',objectId:'41',action:'PUBLIC_VIEW',reason:'SUCCESS',revision:null,time:'2026-11-02T00:00:00Z'}],accessDetails:{state:'bounded',retentionMs:604800000}};
   const {wrapper,api}=await sharingHarness(call=>call.path.includes('/audit')?Response.json(supplied):undefined,language);
@@ -20,7 +21,7 @@ async function harness(handler:(call:Call)=>Response|Promise<Response>=()=>Respo
   const client=createAdminClient({token:'member',fetch:async(url,init)=>{const call={path:String(url),method:init?.method??'GET',body:init?.body?JSON.parse(String(init.body)):undefined};calls.push(call);return call.path.endsWith('/access-policy')?Response.json({revision:3,defaults:{'history.publish':'deny'},capabilities}):handler(call);}});const api=createCollaborationApi(client);
   // The independently valid complete producer shape must parse before DOM targets.
   expect(await api.policy(scope)).toMatchObject({revision:2});calls.length=0;
-  const wrapper=mount(CollaborationView,{props:{api,scope},global:{plugins:[i18n]}});await flushPromises();
+  const wrapper=mount(CollaborationView,{props:{api,scope,userId:'7'},global:{plugins:[i18n]}});await flushPromises();
   return {wrapper,calls,api,i18n};
 }
 async function sharingHarness(override?:(call:Call)=>Response|undefined|Promise<Response|undefined>,locale='zh-CN'){
@@ -33,6 +34,49 @@ async function sharingHarness(override?:(call:Call)=>Response|undefined|Promise<
   return h;
 }
 describe('publication and grant management',()=>{
+  it.each([401,408,503] as const)('A01-7 late HTTP %s after leaving a scope preserves only genuinely uncertain requests',async status => {
+    let release!:(value:Response)=>void;
+    const response = new Promise<Response>(resolve=>{release=resolve;});
+    const first = await sharingHarness(call => call.method==='POST' ? response : undefined);
+    await first.wrapper.get('[data-testid=grant-create]').trigger('click');
+    await flushPromises();
+    expect(first.calls.filter(call=>call.method==='POST')).toHaveLength(1);
+    first.wrapper.unmount();
+    release(Response.json({code:status===401?'unauthorized':'upstream_error',message:'session ended'},{status}));
+    await flushPromises();
+    const resumed = await sharingHarness();
+    expect(resumed.wrapper.find('[data-testid=grant-reconcile]').exists()).toBe(status!==401);
+    expect(resumed.calls.filter(call=>call.method==='POST')).toHaveLength(0);
+  });
+  it.each(['create','rotate'] as const)('C13 restores the original %s after a 408 and reload only for that user, without a second POST', async command => {
+    const handler = (call: Call) => call.method === 'POST' ? Response.json({ code: 'timeout', message: 'timeout' }, { status: 408 })
+      : call.path.includes('/grants?') ? Response.json({ ...grants, items: [activeGrant] })
+      : call.path.includes('/grant-operations/') ? Response.json({ grantId: '42', command, revision: 2, generation: 2, keyObtained: false }) : undefined;
+    const first = await sharingHarness(handler);
+    await first.wrapper.get(command === 'create' ? '[data-testid=grant-create]' : '[data-testid=grant-rotate-42]').trigger('click');
+    await flushPromises();
+    if (command === 'rotate') {
+      document.querySelector<HTMLElement>('[data-testid=grant-rotate-confirm]')!.click();
+      await flushPromises();
+    }
+    const intent = first.calls.find(call => call.method === 'POST')!.body.operationIntent;
+    first.wrapper.unmount();
+    const second = await sharingHarness(handler);
+    await second.wrapper.get('[data-testid=grant-create]').trigger('click');
+    await flushPromises();
+    expect(second.calls.filter(c => c.method === 'POST')).toHaveLength(0);
+    await second.wrapper.setProps({ userId: '8' });
+    await flushPromises();
+    expect(second.wrapper.find('[data-testid=grant-reconcile]').exists()).toBe(false);
+    second.wrapper.unmount();
+    const resumed = await sharingHarness(handler);
+    await resumed.wrapper.get('[data-testid=grant-reconcile]').trigger('click');
+    await flushPromises();
+    expect(resumed.calls.some(c => c.path.endsWith('/grant-operations/' + intent))).toBe(true);
+    expect(resumed.wrapper.text()).toContain('对账完成');
+    expect(resumed.wrapper.find('[data-testid=grant-reply]').exists()).toBe(false);
+    expect(resumed.wrapper.find('[data-testid=grant-reconcile]').exists()).toBe(false);
+  });
   it('M11-2 clears the authorized audit page and member choices on a later access refusal',async()=>{
     let denied=false;
     const {wrapper,calls}=await sharingHarness(call=>{

@@ -53,6 +53,7 @@ export interface OnlineWorkspaceState {
 }
 
 export interface OnlineSessionDeps {
+  onExpired?: (event: {baseUrl:string; userId:string}) => void;
   openExternal?: (url:string)=>Promise<void>;
   fetch?: typeof fetch;
   /** client 工厂：baseUrl 定服务端，hooks.onUnauthorized 挂会话失效清理。 */
@@ -108,6 +109,36 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
     if (current?.baseUrl === baseUrl) current = null;
   }
 
+  const lockedOwners = new Map<string,string>();
+  function expire(captured: NonNullable<typeof current>) {
+    if (current !== captured) return;
+    const { baseUrl, userId } = captured;
+    current = null;
+    if ([...sessions.values()].some(ws => ws.baseUrl === baseUrl && ws.ownerId === userId)) lockedOwners.set(baseUrl,userId);
+    for (const entry of sessions.values()) if (entry.baseUrl === baseUrl) {
+      entry.treeCache = null;
+      entry.treeGeneration++;
+    }
+    deps.tokenStore.clear(baseUrl);
+    deps.onExpired?.({ baseUrl, userId });
+  }
+
+  /** 仅控制端且确实附带当前令牌的响应才影响登录。业务目标和旧请求不参与。 */
+  const controlFetch: typeof fetch = async (input, init) => {
+    const captured = current;
+    const generation = authenticationGeneration;
+    const response = await (deps.fetch ?? globalThis.fetch)(input,init);
+    if (captured && current === captured && response.status === 401 && captured.client.token) {
+      const url = String(input instanceof Request ? input.url : input);
+      const auth = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get("Authorization");
+      if (url.startsWith(captured.baseUrl.replace(/\/+$/, "") + "/api/v1/") && auth === "Bearer " + captured.client.token) {
+        const body = await response.clone().json().catch(() => null) as { code?:string } | null;
+        if (generation === authenticationGeneration && (body?.code === "unauthorized" || body?.code === "token_expired")) expire(captured);
+      }
+    }
+    return response;
+  };
+
   function requireClient(): OnlineClient {
     if (!current) throw new Error("online-not-signed-in");
     return current.client;
@@ -132,6 +163,7 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
   }
 
   return {
+    controlFetch,
     /** Only main consumes this capture. Tokens never enter renderer DTOs. */
     captureExecution(context: OnlineExecutionContext) {
       const captured = current;
@@ -267,7 +299,10 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
       const response=await securityRequest(input,deps.fetch??fetch,captured?.client.token);
       checkOwner();
       if("userId" in input && response.status===401){
-        invalidate(input.baseUrl);
+        const body = await response.json().catch(() => null) as {code?:string} | null;
+        checkOwner();
+        if (body?.code !== "unauthorized" && body?.code !== "token_expired") throw Error("identity-operation-failed");
+        if (captured) expire(captured);
         throw Error("identity-session-expired");
       }
       if(!response.ok)throw Error("identity-operation-failed");
@@ -277,7 +312,7 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
         if(typeof value?.secret!=="string" || !/^[A-Z2-7]{32}$/.test(value.secret))throw Error("identity-operation-failed");
         return {secret:value.secret};
       }
-      if(input.action==="devices"){
+      if(input.action==="devices" || input.action==="activity"){
         const rows=await readDevices(response);
         checkOwner();
         return rows;
@@ -301,7 +336,9 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
       cancelIdentity();
       const generation = ++authenticationGeneration;
       // 401 钩子按捕获的 baseUrl 清档（审查重要 1）：不经 current 反查，避免串档。
-      const client = deps.createClient(input.baseUrl, { onUnauthorized: () => { if (generation === authenticationGeneration) invalidate(input.baseUrl); } });
+      const client = deps.createClient(input.baseUrl, { onUnauthorized: () => {
+        if (current?.client === client && generation === authenticationGeneration) expire(current);
+      } });
       let result;
       if("method" in input) {
         if(!deps.openExternal)throw Error("enterprise-login-requires-connected-server");
@@ -322,36 +359,44 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
         }
       }
       if (generation !== authenticationGeneration) throw new Error("online-session-changed");
+      const locked = lockedOwners.get(input.baseUrl);
+      const incompatible = [...sessions.values()].some(ws => ws.baseUrl === input.baseUrl && ws.ownerId && ws.ownerId !== result.user.id);
+      if (incompatible || (locked && locked !== result.user.id)) {
+        await client.logout().catch(() => undefined);
+        throw new Error("online-owner-mismatch");
+      }
+      lockedOwners.delete(input.baseUrl);
       deps.tokenStore.save(input.baseUrl, result.token); // 登录 → 按服务器存档（client 已注入，后续请求自动带头）
       current = { baseUrl: input.baseUrl, client, userId: result.user.id };
       return { expiresAt: result.expiresAt, user: result.user }; // token 不出 main 进程
     },
 
-    /**
-     * 恢复登录态（任务 2 裁定 A）：启动或服务器档案激活时调用。load(baseUrl) 有存档 →
-     * seed client → GET /me 验活：成功 = 建立 current 并返回 restored + 用户；失败
-     * （401/网络错误/协议错误）= 清档（clear(baseUrl)）并保持登出态；无存档 = 直接登出态。
-     * 任何失败都不抛（渲染层拿到可辨别的结果对象，引导重新登录而非裸错误）。
-     * 401 钩子按捕获的 baseUrl 清档（审查重要 1）：验活期 current 仍指旧会话（或 null），
-     * 钩子只清 resume 目标的存档、不摘未归属的 current——修复前会串档清旧会话的有效存档。
-     */
+    /** 切换目标即摘下原身份。验活期间不能借用上一个服务器的客户端。 */
     async resume(baseUrl: string): Promise<OnlineResumeOutput> {
       cancelIdentity();
       const generation = ++authenticationGeneration;
+      current = null;
       const token = deps.tokenStore.load(baseUrl);
       if (token === null) return { outcome: "signed-out" };
-      const client = deps.createClient(baseUrl, { onUnauthorized: () => { if (generation === authenticationGeneration) invalidate(baseUrl); } });
+      let rejected = false;
+      const client = deps.createClient(baseUrl, { onUnauthorized: () => {
+        if (!rejected && generation === authenticationGeneration) {
+          rejected = true;
+          if (current?.client === client) expire(current);
+          else invalidate(baseUrl);
+        }
+      } });
       client.setToken(token);
       try {
         const user = await client.me();
         if (generation !== authenticationGeneration) return { outcome: "signed-out" };
+        if ([...sessions.values()].some(ws => ws.baseUrl === baseUrl && ws.ownerId && ws.ownerId !== user.id))
+          return { outcome: "signed-out" };
         current = { baseUrl, client, userId: user.id };
         return { outcome: "restored", user };
       } catch {
-        // 验活失败（过期/网络/协议）：清档保持登出态（裁定 A 原文语义）。401 路径钩子已按
-        // 同一 baseUrl 清过（幂等），此处收口覆盖不经 401 钩子的网络/协议失败路径。
-        if (generation === authenticationGeneration) invalidate(baseUrl);
-        return { outcome: "signed-out" };
+        // 代理返回的 HTML、断网和服务端故障都不能证明令牌过期。
+        return rejected ? { outcome: "signed-out" } : { outcome: "retry" };
       }
     },
 
@@ -359,6 +404,7 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
       cancelIdentity();
       authenticationGeneration++;
       // 计划 C 任务 1：登出清全表（工作区驻留随登录态失效——token 已不可用，缓存无意义）。
+      lockedOwners.clear();
       sessions.clear();
       activeId = null;
       if (!current) return;

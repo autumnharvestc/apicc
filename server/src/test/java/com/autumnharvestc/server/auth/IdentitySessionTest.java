@@ -68,6 +68,27 @@ class IdentitySessionTest {
                 .andExpect(header().doesNotExist("Set-Cookie"));
     }
 
+    @Test void readsDoNotRenewAndActivityIsBoundToOneDeviceAndAbsoluteExpiry() throws Exception {
+        String account="{\"username\":\"foreground\",\"password\":\"sample-pass\",\"displayName\":\"Foreground\"}";
+        mvc.perform(postJson(auth+"register",account)).andExpect(status().isCreated());
+        String bearer=login(account);
+        login(account);
+        String owned=" user_id=(SELECT id FROM users WHERE username='foreground')";
+        jdbc.update("UPDATE tokens SET last_used_at=DATEADD('MINUTE',-8,CURRENT_TIMESTAMP) WHERE"+owned);
+        var before=body(mvc.perform(get(auth+"sessions").header("Authorization",bearer)).andReturn());
+        assertThat(before.get(0).path("idleMinutes").asInt()).isEqualTo(10);
+        assertThat(before.get(0).hasNonNull("serverTime")).isTrue();
+        String active="SELECT COUNT(*) FROM tokens WHERE last_used_at>DATEADD('MINUTE',-1,CURRENT_TIMESTAMP) AND"+owned;
+        assertThat(jdbc.queryForObject(active,Integer.class)).isZero();
+        var after=body(mvc.perform(post(auth+"activity").header("Authorization",bearer)).andExpect(status().isOk()).andReturn());
+        assertThat(after.size()).isOne();
+        assertThat(after.get(0).path("current").asBoolean()).isTrue();
+        assertThat(jdbc.queryForObject(active,Integer.class)).isOne();
+        jdbc.update("UPDATE tokens SET expires_at=DATEADD('SECOND',-3,CURRENT_TIMESTAMP) WHERE"+owned);
+        mvc.perform(post(auth+"activity").header("Authorization",bearer)).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("unauthorized")).andExpect(jsonPath("$.reason").doesNotExist());
+    }
+
     @Test void onlyOwnDevicesCanBeRevokedAndIdleAndAbsoluteExpiryAreIndependent() throws Exception {
         String account="{\"username\":\"devices\",\"password\":\"sample-pass\",\"displayName\":\"Devices\"}";
         mvc.perform(postJson(auth+"register",account)).andExpect(status().isCreated());

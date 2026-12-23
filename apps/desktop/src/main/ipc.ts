@@ -78,6 +78,7 @@ const refreshBlockingChannels = new Set<IpcChannelName>([
 
 
 export interface OnlineIpcDeps {
+  onExpired?: (event: {baseUrl:string;userId:string}) => void;
   openExternal?: (url:string)=>Promise<void>;
   fetch?: typeof fetch;
   /** client 工厂（生产 = createOnlineClient + globalThis.fetch，测试 = 假 fetch）。 */
@@ -221,7 +222,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
   const online: OnlineSession | null = options.online
     ? createOnlineSession(options.online)
     : null;
-  const onlineExecution = online ? createOnlineExecutionHost({ session: online, plugins: pluginsRuntime, fetch: options.online?.fetch,
+  const onlineExecution = online ? createOnlineExecutionHost({ session: online, plugins: pluginsRuntime, fetch: online.controlFetch,
     debugHistory: options.onlineDebugHistory,
     debugHistoryPreferences: options.debugHistory ? () => options.debugHistory!().getPreferences() : undefined,
     localStore: () => options.credentials?.secretStore ?? createSystemSecretStore({ privateRoot: options.credentials?.credentialPrivateRoot ?? defaultCredentialPrivateRoot() }),
@@ -234,7 +235,8 @@ export function createIpcDeps(options: IpcDepsOptions) {
     try { const digest = await aiReportDigest(displayed); session.assertDraftWriteContext(context); collaborationReports.set(owner, { context: { ...context }, project: structuredClone(project), report: structuredClone(report), digest }); }
     catch { /* Sharing availability never changes an already-completed local execution. */ }
   }
-  const onlineCollaboration = online ? createCollaborationHost({ session: online, localSession: session, fetch: options.online?.fetch,
+  const onlineCollaboration = online ? createCollaborationHost({ session: online, localSession: session, fetch: online.controlFetch,
+    pendingRoot: options.credentials?.credentialPrivateRoot ?? defaultCredentialPrivateRoot(),
     readDebugHistory: (id, key) => requireDebugHistory().getOwned(id, key),
     readCurrentReport: owner => collaborationReports.get(owner),
     readOnlineResult: async (owner, runId) => {
@@ -277,7 +279,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
     if (!synchronization) {
       if (!options.synchronization) throw Error('SYNC_HOST_UNAVAILABLE');
       const providers = createDesktopSyncProviders({ ...options.synchronization, session, credentials });
-      synchronization = createSynchronizationHost({ session, providers, local: (_root, locator, locale) => providers.open(locator, locale), online: input => handleOnlineSynchronization({ session: requireOnline(), fetch: options.online?.fetch }, input) });
+      synchronization = createSynchronizationHost({ session, providers, local: (_root, locator, locale) => providers.open(locator, locale), online: input => handleOnlineSynchronization({ session: requireOnline(), fetch: requireOnline().controlFetch }, input) });
     }
     return synchronization;
   };
@@ -1360,7 +1362,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
         return CollaborationResultSchema.parse(await onlineCollaboration.handle(a[0] as CollaborationInput, owner));
       case IpcChannel.Synchronization: return requireSynchronization().handle(a[0] as SynchronizationInput, owner);
       case IpcChannel.OnlineScheduling:
-        return parseOnlineSchedulingResult(a[0] as OnlineSchedulingInput, await handleOnlineScheduling({ session: requireOnline(), fetch: options.online?.fetch }, a[0] as OnlineSchedulingInput));
+        return parseOnlineSchedulingResult(a[0] as OnlineSchedulingInput, await handleOnlineScheduling({ session: requireOnline(), fetch: requireOnline().controlFetch }, a[0] as OnlineSchedulingInput));
       case IpcChannel.OnlineLogin: {
         return requireOnline().login(a[0] as Parameters<OnlineSession["login"]>[0],owner);
       }

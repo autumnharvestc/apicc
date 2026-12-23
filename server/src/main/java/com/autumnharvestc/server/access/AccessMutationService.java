@@ -243,7 +243,7 @@ public class AccessMutationService {
             if(users.compareAndSetDisabled(userId,disabled,expected)==0)throw conflict();
             if(disabled){
                 if(target.disabled())users.retainManualHold(userId);
-                tokens.revokeAllByUser(userId);
+                tokens.revokeAllByUser(userId, com.autumnharvestc.server.store.TokenRepo.Revocation.ACCOUNT_DISABLED);
                 if(!target.disabled())responsibilities.suspend(userId,null);
             }else if(users.departed(userId)){
                 if(!memberships.workspacesOf(userId,true).isEmpty())
@@ -330,7 +330,7 @@ public class AccessMutationService {
                     } else memberships.updateRole(ws,userId,target.role());
                     memberships.restrict(ws,userId,target);
                 }
-                tokens.revokeAllByUser(userId);
+                tokens.revokeAllByUser(userId, com.autumnharvestc.server.store.TokenRepo.Revocation.IDENTITY_CHANGED);
                 finish(actor,before,ws,null,userId,existing!=null);
                 records.audit(actor.id(),ws,null,userId,records.memberRevision(ws,userId),
                         target==null?"directory-removed":"directory-mapped");

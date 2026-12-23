@@ -130,7 +130,7 @@ class LocalFactors {
         db.update("UPDATE local_factors SET secret=pending,pending=NULL,last_step=?,session_id=NULL,expires_at=NULL WHERE user_id=?",
                 steps.getFirst(),user);
         db.update("UPDATE users SET recovery_hash=NULL,recovery_factor=false,state_revision=state_revision+1 WHERE id=?",user);
-        tokens.revokeAllByUser(user);
+        tokens.revokeAllByUser(user, com.autumnharvestc.server.store.TokenRepo.Revocation.IDENTITY_CHANGED);
         audit(user,user,"mfa-enroll","success");
     }
     void cancel(long user,String session) {

@@ -64,6 +64,35 @@ function setup(handler: (req: CapturedRequest) => Response) {
 }
 
 describe("online:* 频道接线", () => {
+  it.each(['create', 'replace', 'delete'] as const)('refuses stale project credential %s without rebasing the visible version', async action => {
+    const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
+    const contractProjectId = randomUUID();
+    const expectedVersion = action === 'create' ? '0' : '1';
+    const f = setup(req => {
+      if (req.url.endsWith('/auth/login')) return json(200, { token: 'tok', expiresAt: '2099-01-01T00:00:00Z', user: { ...USER, id: '7' } });
+      if (req.url.endsWith('/tree')) return json(200, { workspaceId: '11', rootVersion: 1, files: [], projects: [] });
+      if (req.url.endsWith('/groups')) return json(200, []);
+      if (req.url.endsWith('/assets')) return json(200, { ...context.scope, format: 'contract-files-v1', contractProjectId, version: '1', manifestHash: projectAssetsManifestHash([]), files: [] });
+      if (req.url.endsWith('/credentials')) return json(200, [{ refId: 'owned', version: '2', status: 'available' }]);
+      if (req.url.includes('/credentials/owned')) return json(409, { code: 'credential_version_conflict', message: 'PRIVATE SERVER BODY' });
+      return json(400, { code: 'unexpected_test_request' });
+    });
+    try {
+      await f.deps.handle('online:login', {}, { baseUrl: 'https://control.test', username: 'alice', password: 'password8' });
+      await f.deps.handle('online:workspace:open', {}, { workspaceId: '11', name: 'Workspace', myRole: 'EDITOR' });
+      const input = { operation: 'credential', context, storage: 'project', ref: { id: 'owned', policy: 'test-auto' }, contractProjectId } as const;
+      const result = await f.deps.handle('online:execution', {}, { ...input, action: action === 'delete' ? 'remove' : 'put', expectedVersion, ...(action === 'delete' ? {} : { value: 'next' }) });
+      expect(result).toMatchObject({ ok: false, error: { code: 'CREDENTIAL_VERSION_CONFLICT', refId: 'owned' } });
+      expect(JSON.stringify(result)).not.toContain('PRIVATE SERVER BODY');
+      const calls = f.calls.filter(req => req.url.includes('/credentials'));
+      expect(calls).toHaveLength(1);
+      if (action === 'delete') expect(calls[0]!.url).toMatch(/\/credentials\/owned\?expectedVersion=1$/);
+      else expect(calls[0]!.body).toEqual({ expectedVersion, value: 'next' });
+      await expect(f.deps.handle('online:execution', {}, { ...input, action: 'remove' })).rejects.toThrow();
+      expect(f.calls.filter(req => req.url.includes('/credentials'))).toHaveLength(1);
+      expect(await f.deps.handle('online:execution', {}, { ...input, action: 'status' })).toMatchObject({ ok: true, version: '2', status: 'available' });
+    } finally { await f.deps.stopOnlineExecutions(); }
+  });
   it.each(['current', 'relogin', 'other-window', 'relogin-report', 'other-window-report'])('previews the actual online local execution in its owning window without a filesystem root: %s', async change => {
     const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } }, owner = {}, runId = randomUUID();
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;

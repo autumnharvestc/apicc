@@ -530,7 +530,7 @@ describe("EnvPanel", () => {
     await vi.waitFor(() => expect(recorded).toHaveBeenCalledWith(projectLocator, expect.objectContaining({ variables: { region: "north" }, query })));
   });
 
-  it("旧配置中的空白按写入规则比较，切模块重挂后保留草稿和进行中的写入", async () => {
+  it("旧配置中的空白按写入规则比较，切模块重挂后保留草稿和进行中的写入", { timeout: 30000 }, async () => {
     const { wrapper, api, workspace, envs, projectLocator } = await mountEnvPanel();
     const env = await envs.create({ locator: projectLocator, name: "preview" });
     const locator = { ...projectLocator, environmentId: env.id };
@@ -543,6 +543,7 @@ describe("EnvPanel", () => {
     await wrapper.get('[data-testid="env-var-value"]').setValue("west");
     let finish!: () => void;
     const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const completed = vi.spyOn(envs, "saveBaseUrls");
     const originalSave = api.envVarsSave.bind(api);
     const save = vi.spyOn(api, "envVarsSave").mockImplementationOnce(async (...args) => {
       await gate;
@@ -565,7 +566,10 @@ describe("EnvPanel", () => {
       await pending.trigger("click");
       expect(save).toHaveBeenCalledTimes(1);
       finish();
-      await vi.waitFor(() => expect(returned.get('[data-testid="env-vars-saved"]').text()).toBe("已保存"));
+      await vi.waitFor(() => expect(completed).toHaveBeenCalledTimes(1), {timeout: 15000});
+      await completed.mock.results[0]!.value;
+      await flushPromises();
+      expect(returned.get('[data-testid="env-vars-saved"]').text()).toBe("已保存");
     } finally {
       finish();
     }

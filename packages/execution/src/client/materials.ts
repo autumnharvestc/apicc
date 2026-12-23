@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ExecutionHttpError, type HttpClientOptions } from "./http.js";
+import { AttachmentPreparationError } from "../contract/materials.js";
 import { EntityIdSchema, MaterialRefSchema, AssetVersionSchema, MaterialSelectionSchema, ProjectRunMaterialsSchema, CredentialWriteSchema, CredentialMetadataSchema, AttachmentWriteSchema, AttachmentMetadataSchema, type MaterialSelection, type ServerProjectScope } from "../contract/index.js";
 
 type ProjectRoute = Pick<ServerProjectScope, "workspaceId" | "projectId">;
@@ -41,7 +42,11 @@ export function createMemberMaterialsClient(options: HttpClientOptions) {
     async loadLocal(snapshotId: string, input: MaterialSelection, signal: AbortSignal) {
       const selection = MaterialSelectionSchema.parse(input);
       const fixed = EntityIdSchema.parse(snapshotId);
-      const material = await request("POST", `execution-snapshots/${fixed}/local-materials`, selection, ProjectRunMaterialsSchema, signal);
+      const material = await request("POST", `execution-snapshots/${fixed}/local-materials`, selection, ProjectRunMaterialsSchema, signal).catch(error => {
+        if (error instanceof ExecutionHttpError && ["attachment_missing", "attachment_version_conflict", "attachment_corrupt"].includes(error.code ?? ""))
+          throw new AttachmentPreparationError(Object.keys(selection.attachmentPaths ?? {}));
+        throw error;
+      });
       if (material.snapshotId !== fixed || material.scope.projectId !== selection.projectId) throw new Error("Material snapshot/project identity mismatch");
       return material;
     },

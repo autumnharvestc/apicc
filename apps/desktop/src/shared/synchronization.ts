@@ -11,7 +11,9 @@ export type SynchronizationInput = { scope: SyncScope; locale?: 'zh-CN' | 'en' }
   | { operation: 'detail'; request: SyncFixedDetailRequest }
   | { operation: 'candidate'; candidateId: string }
   | { operation: 'apply'; sourceId: string; candidateId: string; candidateDigest: string; decisions: SyncDecisions; expectedSourceRevision: string; expectedAssetVersion: string; intentId: string }
-  | { operation: 'rollback'; sourceId: string; historyId: string; expectedSourceRevision: string; expectedAssetVersion: string; intentId: string }
+  | { operation: 'resolveIntent'; intentId: string }
+  | { operation: 'previewRollback'; sourceId: string; historyId: string; expectedSourceRevision: string; expectedAssetVersion: string; intentId: string }
+  | { operation: 'rollback'; previewDigest?: string; sourceId: string; historyId: string; expectedSourceRevision: string; expectedAssetVersion: string; intentId: string }
   | { operation: 'operation'; intentId: string }
   | { operation: 'checkStatus'; checkId: string }
   | { operation: 'checks' | 'schedule'; sourceId: string }
@@ -21,10 +23,10 @@ export type SynchronizationInput = { scope: SyncScope; locale?: 'zh-CN' | 'en' }
   | { operation: 'saveSettings'; maxRedirects: number; policy: SyncPolicyValues }
 );
 export interface SyncHostSettings { revision?: string; maxRedirects: number; policy: SyncPolicyValues; git: 'available' | 'missing'; ssh: 'available' | 'missing' }
-export type SynchronizationResult = SyncFixedDetail | SyncSource[] | SyncSource | SyncCandidateView | SyncHistoryEntry[] | SyncReceipt | SyncHostSettings | z.infer<typeof SyncCheckAcceptedSchema> | z.infer<typeof SyncCheckStatusSchema> | z.infer<typeof SyncCheckLookupSchema> | SyncScheduleView | SyncPolicyView | SyncMaterialStatus[] | z.infer<typeof SchedulePreviewSchema> | z.infer<typeof ProjectCollaborationAccessSchema> | null;
+export type SynchronizationResult = SyncRollbackPreview | z.infer<typeof SyncIntentOutcomeSchema> | SyncFixedDetail | SyncSource[] | SyncSource | SyncCandidateView | SyncHistoryEntry[] | SyncReceipt | SyncHostSettings | z.infer<typeof SyncCheckAcceptedSchema> | z.infer<typeof SyncCheckStatusSchema> | z.infer<typeof SyncCheckLookupSchema> | SyncScheduleView | SyncPolicyView | SyncMaterialStatus[] | z.infer<typeof SchedulePreviewSchema> | z.infer<typeof ProjectCollaborationAccessSchema> | null;
 export interface SynchronizationPort { synchronization(input: SynchronizationInput): Promise<unknown> }
 import { z } from 'zod';
-import { SyncSourceSchema, SyncDecisionsSchema, SyncCandidateViewSchema, SyncReceiptSchema, SyncHistoryEntrySchema, SyncPolicyValuesSchema, SyncRevisionSchema, SyncHashSchema, SyncFixedDetailRequestSchema, SyncFixedDetailSchema, SyncCronRuleSchema, SyncPolicySchema, SyncEffectivePolicySchema, SyncDeploymentLimitsSchema } from '@apicc/core/sync/shared';
+import { SyncStampSchema, SyncRollbackChangesSchema, SyncSourceSchema, SyncDecisionsSchema, SyncCandidateViewSchema, SyncReceiptSchema, SyncHistoryEntrySchema, SyncPolicyValuesSchema, SyncRevisionSchema, SyncHashSchema, SyncFixedDetailRequestSchema, SyncFixedDetailSchema, SyncCronRuleSchema, SyncPolicySchema, SyncEffectivePolicySchema, SyncDeploymentLimitsSchema } from '@apicc/core/sync/shared';
 import { SyncCheckAcceptedSchema, SyncCheckStatusSchema, SyncCheckLookupSchema } from '@apicc/execution/contract';
 import { ProjectCollaborationAccessSchema } from '@apicc/execution/client/collaboration';
 import { SchedulePreviewSchema } from '@apicc/execution/contract';
@@ -32,6 +34,11 @@ import { ProjectLocatorSchema } from './locations.js';
 import { OnlineExecutionContextSchema } from './online/execution.js';
 const scope = { locale: z.enum(['zh-CN', 'en']).optional(), scope: z.discriminatedUnion('kind', [z.object({ kind: z.literal('local'), root: z.string().min(1), locator: ProjectLocatorSchema }).strict(), z.object({ kind: z.literal('online'), context: OnlineExecutionContextSchema }).strict()]) };
 const uuid = z.string().uuid(), expected = { expectedSourceRevision: SyncRevisionSchema, expectedAssetVersion: SyncRevisionSchema, intentId: uuid };
+export const SyncRollbackPreviewSchema = z.object({
+  sourceId: uuid, historyId: uuid, digest: SyncHashSchema, stamp: SyncStampSchema, changes: SyncRollbackChangesSchema,
+}).strict();
+export type SyncRollbackPreview = z.infer<typeof SyncRollbackPreviewSchema>;
+export const SyncIntentOutcomeSchema = z.union([SyncReceiptSchema, z.object({ status: z.literal('not-committed'), intentId: uuid, integritySha256: SyncHashSchema }).strict()]);
 export const SynchronizationInputSchema = z.discriminatedUnion('operation', [
   z.object({ ...scope, operation: z.enum(['activate', 'deactivate', 'sources', 'history', 'settings', 'policy', 'materials', 'access']) }).strict(),
   z.object({ ...scope, operation: z.literal('saveSource'), source: SyncSourceSchema, expectedRevision: SyncRevisionSchema, expectedAssetVersion: SyncRevisionSchema, intentId: uuid }).strict(),
@@ -40,7 +47,9 @@ export const SynchronizationInputSchema = z.discriminatedUnion('operation', [
   z.object({ ...scope, operation: z.literal('detail'), request: SyncFixedDetailRequestSchema }).strict(),
   z.object({ ...scope, operation: z.literal('candidate'), candidateId: uuid }).strict(),
   z.object({ ...scope, operation: z.literal('apply'), sourceId: uuid, candidateId: uuid, candidateDigest: SyncHashSchema, decisions: SyncDecisionsSchema, ...expected }).strict(),
-  z.object({ ...scope, operation: z.literal('rollback'), sourceId: uuid, historyId: uuid, ...expected }).strict(),
+  z.object({ ...scope, operation: z.literal('resolveIntent'), intentId: uuid }).strict(),
+  z.object({ ...scope, operation: z.literal('previewRollback'), sourceId: uuid, historyId: uuid, ...expected }).strict(),
+  z.object({ ...scope, operation: z.literal('rollback'), previewDigest: SyncHashSchema.optional(), sourceId: uuid, historyId: uuid, ...expected }).strict(),
   z.object({ ...scope, operation: z.literal('operation'), intentId: uuid }).strict(),
   z.object({ ...scope, operation: z.enum(['checks', 'schedule']), sourceId: uuid }).strict(),
   z.object({ ...scope, operation: z.literal('saveSchedule'), sourceId: uuid, expectedSourceRevision: SyncRevisionSchema, expectedGeneration: SyncRevisionSchema, enabled: z.boolean(), rule: SyncCronRuleSchema }).strict(),
@@ -61,6 +70,8 @@ export function parseSynchronizationResult(input: SynchronizationInput, value: u
     case 'saveSource': return SyncSourceSchema.parse(value);
     case 'history': return z.array(SyncHistoryEntrySchema).parse(value);
     case 'apply': case 'rollback': return SyncReceiptSchema.parse(value);
+    case 'previewRollback': return SyncRollbackPreviewSchema.parse(value);
+    case 'resolveIntent': return SyncIntentOutcomeSchema.parse(value);
     case 'operation': return SyncReceiptSchema.nullable().parse(value);
     case 'detail': return SyncFixedDetailSchema.parse(value);
     case 'candidate': return SyncCandidateViewSchema.parse(value);

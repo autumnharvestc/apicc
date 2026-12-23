@@ -151,6 +151,13 @@ const api: ApiccBridge = {
   onlineLogin: (input) => invoke(IpcChannel.OnlineLogin, input),
   onlineIdentity: input => invoke(IpcChannel.OnlineIdentity,input),
   onlineLogout: () => invoke(IpcChannel.OnlineLogout),
+  onOnlineExpired(listener) {
+    const receive = (_event: unknown, value: {baseUrl:string;userId:string}) => {
+      if (typeof value?.baseUrl === "string" && typeof value.userId === "string") listener({baseUrl:value.baseUrl,userId:value.userId});
+    };
+    ipcRenderer.on(IpcEvent.OnlineExpired, receive);
+    return () => { ipcRenderer.removeListener(IpcEvent.OnlineExpired, receive); };
+  },
   onlineResume: (input) => invoke(IpcChannel.OnlineResume, input),
   onlineMe: () => invoke(IpcChannel.OnlineMe),
   onlineWorkspaceList: () => invoke(IpcChannel.OnlineWorkspaceList),

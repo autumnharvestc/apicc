@@ -77,7 +77,8 @@ export function createSynchronizationHost(deps: {
       case 'detail': result = await client.detail(location, input.request); break;
       case 'candidate': result = await client.candidate(location, input.candidateId); break;
       case 'apply': try { result = await client.apply(location, { id: input.candidateId, candidateDigest: input.candidateDigest }, input.decisions, input.intentId); } catch (error) { throw writeFailure(error, true); } break;
-      case 'rollback': try { result = await client.rollback(location, input.historyId, input.intentId); } catch (error) { throw writeFailure(error, true); } break;
+      case 'previewRollback': result = await client.previewRollback(location, input.historyId); break;
+      case 'rollback': try { result = await client.rollback(location, input.historyId, input.intentId, input.previewDigest); } catch (error) { throw writeFailure(error, true); } break;
       case 'operation': result = await client.operation(location, input.intentId); break;
       case 'history': result = await client.history(location); break;
       default: throw Error('SYNC_OPERATION_UNAVAILABLE');

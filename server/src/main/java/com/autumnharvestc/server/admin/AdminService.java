@@ -104,7 +104,7 @@ public class AdminService {
         events.publishEvent(new SensitiveOperation(caller.id(),targetId,"password-reset",0L,"",0L));
         users.updatePassword(targetId, encoded);
         users.requireChange(targetId);
-        tokens.revokeAllByUser(targetId); // 重置即踢下线
+        tokens.revokeAllByUser(targetId, com.autumnharvestc.server.store.TokenRepo.Revocation.PASSWORD_CHANGED); // 重置即踢下线
         events.publishEvent(new com.autumnharvestc.server.auth.IdentityAudit(caller.id(),targetId,"password-reset","password","success"));
     }
 

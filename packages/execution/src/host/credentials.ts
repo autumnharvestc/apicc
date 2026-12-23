@@ -6,6 +6,9 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { collectNetworkDependencies } from "@apicc/core";
+import { AttachmentPreparationError, logicalNetworkPath, type FixedNetworkInputSchema } from "../contract/index.js";
+import type { z } from "zod";
 
 export interface OnlineMaterialBinding {
   serverId: string; userId: string; scope: ServerProjectScope; contractScope: CredentialScope; snapshotId: string;
@@ -166,6 +169,44 @@ export function selectedUploadInputs(selections: readonly UploadSelection[], lim
     if (!inspected.count) for (const file of files) paths.push(file.path);
   }
   return { paths, sampleBytes };
+}
+
+/** Project bindings are candidates. Only the compiled target may declare files to the material host. */
+export function selectRunMaterials(
+  prepared: PreparedExecution, candidates: Omit<MaterialSelection, "credentials">,
+  policy: { singleAttachmentBytes: number; totalInputBytes: number },
+  network?: z.infer<typeof FixedNetworkInputSchema>,
+) {
+  assertPreparedExecution(prepared);
+  const requests = selectCredentialRequests(prepared.snapshot, prepared.selections);
+  const uploads = selectedUploadInputs(requests, policy);
+  const paths = new Set(uploads.paths);
+  for (const selected of prepared.selections) {
+    const driver = selected.testCase?.dataDriver;
+    if (driver && !("kind" in driver)) paths.add(driver.sourcePath);
+  }
+  if (network) {
+    const { profile, selection, certificatePaths } = collectNetworkDependencies({ ...network, environmentId: prepared.environmentId });
+    for (const certificate of certificatePaths) paths.add(logicalNetworkPath(certificate.path));
+    // The runner maps every certificate in its fixed configuration. Omit inactive profiles there too.
+    if (profile?.kind === "proxy" && !profile.proxyUrl.startsWith("https://")) delete profile.proxyTLS;
+    network = { revision: network.revision, selection, configuration: {
+      formatVersion: 1, environmentSelections: [], profiles: profile ? [profile] : [], projectSelection: selection,
+    } };
+  }
+  const bindings = candidates.attachmentPaths ?? {};
+  const unique = new Map<string, MaterialSelection["attachments"][number]>();
+  const selected: [string, MaterialSelection["attachments"][number]][] = [];
+  for (const path of paths) {
+    const item = Object.hasOwn(bindings, path) ? bindings[path] : undefined;
+    if (!item || /\{\{|\$\{/.test(path) || !candidates.attachments.some(a => a.refId === item.refId && a.version === item.version && a.hash === item.hash))
+      throw new AttachmentPreparationError([path], "undeclared-input-file");
+    const previous = unique.get(item.refId);
+    if (previous && (previous.version !== item.version || previous.hash !== item.hash)) throw new AttachmentPreparationError([path]);
+    unique.set(item.refId, item);
+    selected.push([path, item]);
+  }
+  return { uploads, network, materials: { projectId: candidates.projectId, credentials: [], attachments: [...unique.values()], attachmentPaths: Object.fromEntries(selected) } };
 }
 
 /** Keep this callback alive until every Core consumer has finished with its ordinary files. */

@@ -52,7 +52,7 @@ async function fixture(first: Refusal | null, refreshFails = false) {
 
 // Independent literals from the audited server/Core precommit contract; do not import the implementation list.
 it.each([
-  'source-revision-changed', 'project-assets-changed', 'mapping-revision-changed', 'baseline-revision-changed', 'authorization-changed', 'core-identity-changed', 'candidate-expired',
+  'source-revision-changed', 'project-assets-changed', 'mapping-revision-changed', 'baseline-revision-changed', 'authorization-changed', 'core-identity-changed', 'candidate-expired', 'version_conflict',
   'SYNC_CANDIDATE_MISMATCH', 'SYNC_DECISION_REQUIRED', 'SYNC_DECISION_DUPLICATE', 'SYNC_DECISION_UNKNOWN', 'SYNC_DIAGNOSTICS_BLOCKED',
   'SYNC_PROTECTED_REFERENCE', 'SYNC_PROTECTED_LOCAL_ASSET', 'SYNC_CROSS_SOURCE_OWNERSHIP', 'SYNC_MAPPING_DECISION_INVALID', 'SYNC_MAPPING_DECISION_REQUIRED', 'SYNC_MAPPING_KIND_MISMATCH',
   'SYNC_MAPPING_PARENT_MISMATCH', 'SYNC_MAPPING_PARENT_NOT_SELECTED', 'SYNC_MAPPING_TARGET_ACTIVE', 'SYNC_MAPPING_TARGET_AMBIGUOUS', 'SYNC_MAPPING_TARGET_DUPLICATE', 'SYNC_MAPPING_TARGET_UNAVAILABLE',
@@ -69,7 +69,7 @@ it.each([
   expect(f.store.receipt?.status).toBe('committed');
 });
 
-it.each<Refusal>(['transport-lost', { status: 409, code: 'unreviewed-conflict' }, { status: 500, code: 'project-assets-changed' }, { status: 409, code: 'sync_receipt_integrity_mismatch' }])('A-P2-02 keeps the original unknown intent for %j even after a receipt 404 and a different candidate', async failure => {
+it.each<Refusal>(['transport-lost', { status: 409, code: 'unreviewed-conflict' }, { status: 500, code: 'version_conflict' }, { status: 500, code: 'project-assets-changed' }, { status: 409, code: 'sync_receipt_integrity_mismatch' }])('A-P2-02 keeps the original unknown intent for %j even after a receipt 404 and a different candidate', async failure => {
   const f = await fixture(failure); await f.store.apply(); const intent = f.store.intentId;
   expect(intent).not.toBe(''); expect(f.store.error).toBe('SYNC_OPERATION_UNKNOWN');
   f.select(id(82), '5'.repeat(64)); await f.store.apply();

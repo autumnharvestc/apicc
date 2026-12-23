@@ -16,6 +16,7 @@ export const activationSchema = z.object({code:z.string(),expiresAt:z.string()})
 export type Activation = z.infer<typeof activationSchema>;
 export const devicesSchema = z.array(z.object({
   sessionId:z.string(), method:z.string(),device:z.string(),
+  serverTime:z.string().optional(),idleMinutes:z.number().int().positive().optional(),
   providerLogout:z.boolean().nullish(),createdAt:z.string(),lastUsedAt:z.string(),expiresAt:z.string(),active:z.boolean(),current:z.boolean(),
 }));
 export type Devices = z.infer<typeof devicesSchema>;

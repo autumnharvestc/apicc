@@ -19,3 +19,13 @@ export const ProjectRunMaterialsSchema = z.object({
 export type MaterialSelection = z.infer<typeof MaterialSelectionSchema>;
 export type ProjectRunMaterials = z.infer<typeof ProjectRunMaterialsSchema>;
 export type AttachmentMetadata = z.infer<typeof AttachmentMetadataSchema>;
+
+/** Only project-relative paths may be shown. Never include host paths or server diagnostics. */
+export class AttachmentPreparationError extends Error {
+  readonly paths: string[];
+  constructor(paths: string[], reason = "attachment-unavailable") {
+    const safe = paths.filter(path => ProjectRelativePathSchema.safeParse(path).success).slice(0, 12);
+    super(safe.length ? reason + ": " + safe.join(", ") : reason);
+    this.paths = safe;
+  }
+}

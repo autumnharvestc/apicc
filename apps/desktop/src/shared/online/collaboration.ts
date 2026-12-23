@@ -13,10 +13,17 @@ export const CollaborationLocalSourceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run'), file: z.string().regex(/^[^/\\]+\.json$/), project: ProjectLocatorSchema }).strict(),
   z.object({ kind: z.literal('online-local'), runId: z.string().uuid() }).strict(),
 ]);
+export const PendingSharingOperationSchema = z.object({
+  command: z.enum(['publication', 'create', 'rotate']), intentId: z.string().uuid(),
+  target: z.string().min(1).max(128), startedAt: z.number().int().nonnegative(),
+}).strict();
+export type PendingSharingOperation = z.infer<typeof PendingSharingOperationSchema>;
+const reconciliation = z.object({ intentId: z.string().uuid().optional() }).strict().optional();
 const context = { context: OnlineExecutionContextSchema };
 export type CollaborationLocalSource = z.infer<typeof CollaborationLocalSourceSchema>;
 const candidate = { ...context, candidateId: z.string().uuid() };
 export const CollaborationInputSchema = z.discriminatedUnion('operation', [
+  z.object({ operation: z.literal('pending-operations'), ...context }).strict(),
   z.object({ operation: z.literal('activate'), ...context }).strict(),
   z.object({ operation: z.literal('cancel-preview'), ...context }).strict(),
   z.object({ operation: z.literal('preview-local'), ...context, title: z.string(), source: CollaborationLocalSourceSchema }).strict(),
@@ -34,15 +41,15 @@ export const CollaborationInputSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('revoke-grant'), ...context, input: CollaborationRevokeGrantSchema }).strict(),
   z.object({ operation: z.literal('preview-online'), ...context, input: CollaborationPreviewInputSchema.extend({ source: z.discriminatedUnion('kind', [CollaborationPreviewInputSchema.shape.source.options[0], CollaborationPreviewInputSchema.shape.source.options[1], CollaborationPreviewInputSchema.shape.source.options[2], CollaborationPreviewInputSchema.shape.source.options[3]]) }).strict() }).strict(),
   z.object({ operation: z.literal('copy-grant'), ...context, input: z.object({ grantId: z.string() }).strict() }).strict(),
-  z.object({ operation: z.literal('reconcile-publication'), ...context, input: z.object({}).strict().optional() }).strict(),
-  z.object({ operation: z.literal('reconcile-grant'), ...context, input: z.object({}).strict().optional() }).strict(),
+  z.object({ operation: z.literal('reconcile-publication'), ...context, input: reconciliation }).strict(),
+  z.object({ operation: z.literal('reconcile-grant'), ...context, input: reconciliation }).strict(),
   z.object({ operation: z.literal('set-mock'), ...context, input: CollaborationMockEnabledSchema }).strict(),
 ]);
 export type CollaborationInput = z.infer<typeof CollaborationInputSchema>;
 export const COLLABORATION_LOCAL_LIMITS = { source: 'product-hard-ceiling', maxSourceBytes: 67108864, maxArtifactBytes: 33554432, maxFieldBytes: 65536, evidenceIncluded: false, serverPolicyKnown: false } as const;
 export const CollaborationLocalLimitsSchema = z.object({ source: z.literal('product-hard-ceiling'), maxSourceBytes: z.literal(67108864), maxArtifactBytes: z.literal(33554432), maxFieldBytes: z.literal(65536), evidenceIncluded: z.literal(false), serverPolicyKnown: z.literal(false) }).strict();
 export const CollaborationResultSchema = z.discriminatedUnion('stage', [
-  z.object({ stage: z.literal('idle') }).strict(),
+  z.object({ stage: z.literal('idle'), pending: z.array(PendingSharingOperationSchema).optional() }).strict(),
   z.object({ stage: z.literal('local'), candidateId: z.string().uuid(), artifact: PublicArtifactDtoSchema, expiresAt: z.string(), artifactBytes: z.number().int().nonnegative(), uploadBytes: z.number().int().nonnegative(), localLimits: CollaborationLocalLimitsSchema, source: z.object({ kind: z.enum(['local-debug','local-current','local-run','local-stress','online-local']), location: z.literal('local'), selectionCount: z.literal(1), project: z.union([ProjectLocatorSchema, OnlineExecutionContextSchema.shape.scope]) }).strict() }).strict(),
   z.object({ stage: z.literal('server'), candidateId: z.string().uuid(), preview: CollaborationPreviewSchema }).strict(),
   z.object({ stage: z.literal('published'), publication: CollaborationPublicationSchema }).strict(),

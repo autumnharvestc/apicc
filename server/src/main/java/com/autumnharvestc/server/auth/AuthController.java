@@ -114,6 +114,11 @@ public class AuthController {
         });
     }
 
+    @PostMapping("/api/v1/auth/activity")
+    public java.util.List<TokenRepo.Device> activity(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device) {
+        return tokens.devices(device.userId(),device.tokenHash()).stream().filter(TokenRepo.Device::current).toList();
+    }
+
     @GetMapping("/api/v1/auth/sessions")
     public java.util.List<TokenRepo.Device> sessions(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device) {
         var devices=tokens.devices(device.userId(),device.tokenHash());

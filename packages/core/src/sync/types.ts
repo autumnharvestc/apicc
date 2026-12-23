@@ -161,7 +161,12 @@ export const SyncDecisionsSchema = z.object({
   ])),
 }).strict();
 const digestSummary = z.object({ definitionRevision: SyncHashSchema, manifestDigest: SyncHashSchema }).strict();
+export const SyncRollbackChangesSchema = z.array(z.object({
+  kind: SyncEntityKindSchema, operation: z.enum(["add", "remove", "update"]),
+  current: z.string().nullable(), restored: z.string().nullable(), fields: z.array(z.string()),
+}).strict());
 export const SyncResolvedPlanSchema = z.object({
+  rollbackChanges: SyncRollbackChangesSchema.optional(),
   formatVersion: z.literal(1), candidateDigest: SyncHashSchema, decisionsDigest: SyncHashSchema, stamp: SyncStampSchema,
   writes: files, deletions: z.array(SyncRelativePathSchema), baselineFiles: files, mapping: SyncIdentityMapSchema, before: digestSummary, after: digestSummary,
 }).strict();

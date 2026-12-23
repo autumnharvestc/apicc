@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import {usePendingGrants} from '../composables/pendingGrants.js';
 import {useDraftRevision} from '../composables/draftRevision.js';
 import RevisionNotice from '../components/RevisionNotice.vue';
 import AccessGuard from '../components/AccessGuard.vue';
 import ConfirmChange from "../components/ConfirmChange.vue";
 import {projectAccess, projectRights} from '../composables/projectRights.js';
 import {routeLocationKey,routerKey} from 'vue-router';
-import {inject,nextTick,ref,shallowRef,watch,computed,reactive,onBeforeUnmount} from 'vue';
+import {inject,nextTick,ref,shallowRef,watch,computed,onBeforeUnmount} from 'vue';
 import {useI18n} from 'vue-i18n';
 import {ExclamationCircleOutlined} from '@ant-design/icons-vue';
 import type {CollaborationApi,PolicyScope,AccessScope,AccessPolicy,CapabilityMode,DeploymentView} from '../api/collaboration.js';
@@ -21,7 +22,7 @@ import {accessPath} from '../api/collaboration.js';
 import PolicyChanges from '../components/PolicyChanges.vue';
 import PolicyLink from '../components/PolicyLink.vue';
 import {usePolicyTarget} from '../composables/policyTarget.js';
-const incoming=defineProps<{api:CollaborationApi;scope:PolicyScope}>();
+const incoming=defineProps<{api:CollaborationApi;scope:PolicyScope;userId?:string}>();
 let scopeGeneration=0;const staleScope=Symbol('stale collaboration scope');
 const props={get scope(){return incoming.scope;},api:new Proxy(incoming.api,{get(target,key){const method=Reflect.get(target,key);return async(...args:unknown[])=>{const generation=scopeGeneration;try{const value=await method(...args);if(generation!==scopeGeneration)throw staleScope;return value;}catch(e){if(generation!==scopeGeneration)throw staleScope;throw e;}};}})};
 onBeforeUnmount(()=>{scopeGeneration++;selectionGeneration++;oneTime.value=null;});
@@ -53,10 +54,12 @@ const duration=ref(120000);const audience=ref<'members'|'external'>('external');
 const durationEdited=ref(false);const currentConstraints=ref<NonNullable<typeof grantPage.value>['constraints']|null>(null);
 const oneTime=ref<CollaborationGrant|null>(null);
 let selectionGeneration=0;
-const pendingIntents=reactive<Record<string,string>>({});const reconciled=ref(false);
-function selectionKey(){return `${props.scope.workspaceId}/${props.scope.projectId}/${selected.value?.id}`;}
+const { pending: pendingIntents, unavailable: journalUnavailable, begin, finish } = usePendingGrants(incoming);
+const pendingSelected = computed(() => selected.value && pendingIntents.value[selected.value.id]);
+const reconciled = ref<{ publication: string; grant: string; revision: number } | null>(null);
+const submitting = ref('');
 async function loadPublications(cursor?:string){try{access.value=context?.value??await props.api.access(props.scope as AccessScope);if(access.value.effectiveRole===null){publications.value=null;errorCode.value='content_unreadable';return;}publications.value=await props.api.publications(props.scope as AccessScope,{limit:pageSize.value,...(cursor?{cursor}:{})});}catch(e){failure(e);}}
-async function choosePublication(row:CollaborationPublicationMetadata){const generation=++selectionGeneration;if(selected.value?.id!==row.id)durationEdited.value=false;selected.value=row;oneTime.value=null;grantPage.value=null;currentConstraints.value=null;logsPage.value=null;publicationDetails.value=null;reconciled.value=false;refreshNeeded.value=false;if(!mayGrantSelected.value)return;try{const page=await props.api.grants(props.scope as AccessScope,row.id,{limit:pageSize.value});if(generation!==selectionGeneration)return;grantPage.value=page;currentConstraints.value=page.constraints;if(!durationEdited.value)duration.value=page.constraints.defaultShareDurationMs.value;}catch(e){if(generation===selectionGeneration)failure(e);}}
+async function choosePublication(row:CollaborationPublicationMetadata){const generation=++selectionGeneration;if(selected.value?.id!==row.id)durationEdited.value=false;selected.value=row;oneTime.value=null;grantPage.value=null;currentConstraints.value=null;logsPage.value=null;publicationDetails.value=null;reconciled.value=null;refreshNeeded.value=false;if(!mayGrantSelected.value)return;try{const page=await props.api.grants(props.scope as AccessScope,row.id,{limit:pageSize.value});if(generation!==selectionGeneration)return;grantPage.value=page;currentConstraints.value=page.constraints;if(!durationEdited.value)duration.value=page.constraints.defaultShareDurationMs.value;}catch(e){if(generation===selectionGeneration)failure(e);}}
 async function nextGrants(cursor:string){const generation=selectionGeneration;try{const page=await props.api.grants(props.scope as AccessScope,selected.value!.id,{limit:pageSize.value,cursor});if(generation!==selectionGeneration)return;grantPage.value=page;currentConstraints.value=page.constraints;}catch(e){if(generation===selectionGeneration)failure(e);}}
 async function refreshGrants(){const generation=selectionGeneration,row=selected.value!;try{const value=await props.api.publication(props.scope as AccessScope,row.id);if(generation!==selectionGeneration)return;await choosePublication({...row,revision:value.revision,enabled:value.enabled});}catch(e){if(generation===selectionGeneration)failure(e);}}
 const refreshNeeded=ref(false);
@@ -185,22 +188,71 @@ function codeLabel(code:string|null){if(code===null)return t('collaboration.notC
 function coded(prefix:string,code:string){const key=`${prefix}${code}`;return te(key)?t(key):`${t('collaboration.unknown')} (${code})`;}
 function time(value:string|number){return localTime(value,locale.value);}
 async function createGrant(){
-  if(pendingIntents[selectionKey()]||!currentConstraints.value)return;
+  if (pendingSelected.value || !currentConstraints.value) return;
   if(!Number.isSafeInteger(duration.value)||duration.value<60000||duration.value>currentConstraints.value!.maxShareDurationMs.value){errorCode.value='invalid_duration';return;}
   if(audience.value==='external'&&!currentConstraints.value!.externalSharingAllowed.value){errorCode.value='external_not_allowed';return;}
   if(download.value&&!currentConstraints.value!.externalDownloadAllowed.value){errorCode.value='download_not_allowed';return;}
-  const key=selectionKey(),generation=selectionGeneration,intent=crypto.randomUUID();pendingIntents[key]=intent;
-  try{const reply=await props.api.createGrant(props.scope as AccessScope,selected.value!.id,{purpose:selected.value!.kind==='mock'?'call':'view',audience:audience.value,durationMs:duration.value,downloadAllowed:download.value,expectedRevision:selected.value!.revision,operationIntent:intent});if(generation!==selectionGeneration)return;delete pendingIntents[key];oneTime.value=reply;grantPage.value=null;refreshNeeded.value=true;}catch(e){if(typeof e==='object'&&e!==null&&'status'in e&&Number(e.status)>=400&&Number(e.status)<500)delete pendingIntents[key];if(generation===selectionGeneration)failure(e);}
+  await changeGrant();
 }
-async function rotateGrant(row:CollaborationGrant){if(pendingIntents[selectionKey()])return;const key=selectionKey(),generation=selectionGeneration,intent=crypto.randomUUID();pendingIntents[key]=intent;try{const reply=await props.api.rotateGrant(props.scope as AccessScope,row.id,{expectedRevision:row.revision,operationIntent:intent});if(generation!==selectionGeneration)return;delete pendingIntents[key];oneTime.value=reply;grantPage.value=null;refreshNeeded.value=true;}catch(e){if(typeof e==='object'&&e!==null&&'status'in e&&Number(e.status)>=400&&Number(e.status)<500)delete pendingIntents[key];if(generation===selectionGeneration)failure(e);}}
-async function reconcileGrant(){const key=selectionKey(),intent=pendingIntents[key],generation=selectionGeneration;if(!intent)return;try{await props.api.grantOperation(props.scope as AccessScope,intent);if(generation!==selectionGeneration)return;delete pendingIntents[key];oneTime.value=null;reconciled.value=true;refreshNeeded.value=true;error.value='';errorCode.value='';}catch(e){if(generation===selectionGeneration)failure(e);}}
+async function changeGrant(row?: CollaborationGrant) {
+  const publication = selected.value;
+  if (!publication || submitting.value || !mayGrantSelected.value) return;
+  const generation = selectionGeneration;
+  const draft = { audience: audience.value, durationMs: duration.value, downloadAllowed: download.value };
+  const entry = await begin(publication.id, row?.id, () => generation === selectionGeneration && mayGrantSelected.value);
+  if (!entry) return;
+  if (generation !== selectionGeneration || !mayGrantSelected.value) { finish(entry); return; }
+  submitting.value = entry.intent;
+  oneTime.value = null;
+  reconciled.value = null;
+  try {
+    // The page proxy suppresses errors after unmount. Keep the original rejection for the
+    // durable intent, while the generation check prevents restoring stale page content.
+    const reply = row
+      ? await incoming.api.rotateGrant(props.scope as AccessScope, row.id, { expectedRevision: row.revision, operationIntent: entry.intent })
+      : await incoming.api.createGrant(props.scope as AccessScope, publication.id, {
+          purpose: publication.kind === 'mock' ? 'call' : 'view', ...draft, expectedRevision: publication.revision, operationIntent: entry.intent,
+        });
+    if (generation !== selectionGeneration) return;
+    finish(entry);
+    oneTime.value = reply;
+    grantPage.value = null;
+    refreshNeeded.value = true;
+  } catch (e) {
+    if (e instanceof AdminApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.code !== 'session_changed') finish(entry);
+    if (generation === selectionGeneration) failure(e);
+  } finally {
+    if (submitting.value === entry.intent) submitting.value = '';
+  }
+}
+async function reconcileGrant(publication: string) {
+  const entry = pendingIntents.value[publication], generation = selectionGeneration;
+  if (!entry || submitting.value) return;
+  submitting.value = entry.intent;
+  try {
+    const receipt = await props.api.grantOperation(props.scope as AccessScope, entry.intent);
+    if (generation !== selectionGeneration) return;
+    if (entry.grant ? receipt.command !== 'rotate' || receipt.grantId !== entry.grant : receipt.command !== 'create') return;
+    finish(entry);
+    if (selected.value?.id === publication) {
+      oneTime.value = null;
+      refreshNeeded.value = true;
+    }
+    reconciled.value = { publication, grant: receipt.grantId, revision: receipt.revision };
+    error.value = ''; errorCode.value = '';
+  } catch (e) {
+    if (generation === selectionGeneration) failure(e);
+  } finally {
+    if (submitting.value === entry.intent) submitting.value = '';
+  }
+}
 type GrantAction = 'rotate' | 'revoke';
 const grantTarget = shallowRef<{ action: GrantAction; row: CollaborationGrant } | null>(null);
 const revoking = ref(false);
 watch([grantPage, selected], () => { grantTarget.value = null; }, { flush: "sync" });
 
 function askGrantChange(action: GrantAction, row: CollaborationGrant) {
-  if (revoking.value || (action === 'rotate' && pendingIntents[selectionKey()])) return;
+  if (revoking.value || (action === 'rotate' && pendingSelected.value)) return;
   grantTarget.value = { action, row: { ...row } };
 }
 
@@ -210,7 +262,7 @@ async function confirmGrantChange() {
   if (!target || revoking.value) return;
   const { action, row } = target;
   if (!selected.value || !grantPage.value?.items.some(item => item.id === row.id && item.revision === row.revision)) return;
-  if (action === 'rotate') return rotateGrant(row);
+  if (action === 'rotate') return changeGrant(row);
   const generation = selectionGeneration;
   revoking.value = true;
   try {
@@ -234,7 +286,7 @@ const mayShare=computed(()=>!context?.value || projectRights(context.value).sect
 // The server uses mock.manage for call grants and publication.manage for view grants.
 const mayGrantSelected = computed(() => !context?.value || (selected.value?.kind === 'mock'
   ? context.value.capabilities.includes('mock.manage') : mayShare.value));
-const scopeKey=()=>JSON.stringify(props.scope);
+const scopeKey=()=>JSON.stringify([incoming.userId, props.scope]);
 watch(scopeKey,()=>{
   auditRead++;logRead++;auditBusy.value=false;
   clearAudit(false);logSearch.reset();
@@ -243,7 +295,7 @@ const sections = computed(() => context?.value?projectRights(context.value).sect
   ...(policy.value ? ['policy'] : []), 'sharing',
   ...(selected.value?.kind === 'mock' ? ['mock'] : []), 'audit',
 ]);
-watch(scopeKey,()=>{scopeGeneration++;selectionGeneration++;savingPolicy.value=false;savingAccess.value=false;policy.value=null;draft.value={};accessPolicy.value=null;accessDraft.value={};deployment.value=null;access.value=null;publications.value=null;selected.value=null;grantPage.value=null;currentConstraints.value=null;oneTime.value=null;logsPage.value=null;auditPage.value=null;publicationDetails.value=null;error.value='';errorCode.value='';durationEdited.value=false;},{flush:'sync'});
+watch(scopeKey,()=>{scopeGeneration++;selectionGeneration++;reconciled.value=null;submitting.value='';savingPolicy.value=false;savingAccess.value=false;policy.value=null;draft.value={};accessPolicy.value=null;accessDraft.value={};deployment.value=null;access.value=null;publications.value=null;selected.value=null;grantPage.value=null;currentConstraints.value=null;oneTime.value=null;logsPage.value=null;auditPage.value=null;publicationDetails.value=null;error.value='';errorCode.value='';durationEdited.value=false;},{flush:'sync'});
 watch(scopeKey,async()=>{if(!props.scope.workspaceId){try{deployment.value=await props.api.deployment();}catch(e){failure(e);}}},{immediate:true});
 function display(value:unknown){return value===null||value===''?t('collaboration.unconfigured'):typeof value==='boolean'?t(value?'collaboration.on':'collaboration.off'):String(value);}
 function deploymentValue(code:string){const d=deployment.value!;const values:Record<string,unknown>={'runtime.enabled':d.runtime.enabled,'runtime.endpoint':d.runtime.endpointConfigured,'runtime.authentication':d.runtime.secretConfigured,'runtime.expectedProtocolVersion':d.runtime.expectedProtocolVersion,'runtime.privateNetwork':t('collaboration.notCollected'),'public.enabled':d.publicAccess.enabled,'public.bindAddress':d.publicAccess.bindAddress,'public.port':d.publicAccess.port,'public.baseUrl':d.publicAccess.baseUrl,'public.managementBaseUrl':d.publicAccess.managementBaseUrl};return code in values?display(values[code]):t('collaboration.notCollected');}
@@ -449,6 +501,15 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
       </div>
       <p class="hint">{{t('collaboration.clientEditing')}}</p>
       <p v-if="mockOnly && publications && selected?.kind!=='mock' && !publications.items.some(r=>r.kind==='mock')" id="mock" tabindex="-1" role="status">{{ t(publications.nextCursor?'scope.moreMock':'scope.mockEmpty') }}</p>
+      <p v-if="journalUnavailable" role="alert">{{ t('collaboration.journalUnavailable') }}</p>
+      <div v-for="entry in pendingIntents" :key="entry.intent" class="action-bar">
+        <template v-if="submitting !== entry.intent">
+          <span>{{ t('collaboration.uncertainGrant') }} · {{ t('collaboration.copyNumber', { id: entry.publication }) }} · {{ t(entry.grant ? 'collaboration.rotate' : 'collaboration.createGrant') }} {{ entry.grant }}</span>
+          <time>{{ time(entry.startedAt) }}</time>
+          <button data-testid="grant-reconcile" :disabled="!!submitting" @click="reconcileGrant(entry.publication)">{{ t('collaboration.reconcile') }}</button>
+        </template>
+      </div>
+      <p v-if="reconciled" class="notice" role="status">{{ t('collaboration.grantReconciled') }} · {{ t('collaboration.copyNumber', { id: reconciled.publication }) }} · {{ t('collaboration.authorization') }} {{ reconciled.grant }} · {{ t('collaboration.currentRevision') }} {{ reconciled.revision }}</p>
       <ul class="publication-list">
         <li v-for="row in publications?.items.filter(r=>!mockOnly||r.kind==='mock')" :key="row.id" :class="{ 'is-selected': selected?.id === row.id }">
           <button class="publication-pick" :data-testid="`publication-select-${row.id}`" @click="choosePublication(row)">v{{row.version}} · {{codeLabel(row.kind)}} · {{codeLabel(row.trust)}}</button>
@@ -477,7 +538,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
           @cancel="grantTarget = null" @confirm="confirmGrantChange" />
         <h4 data-testid="selected-publication">v{{selected.version}} · {{t('collaboration.currentRevision')}} {{selected.revision}}</h4>
         <p class="hint">{{t('collaboration.revokeHint')}}</p>
-        <p v-if="refreshNeeded||pendingIntents[selectionKey()]" class="notice" role="status">{{t('collaboration.directoryRefreshNeeded')}}</p>
+        <p v-if="refreshNeeded||pendingSelected" class="notice" role="status">{{t('collaboration.directoryRefreshNeeded')}}</p>
 
         <div class="table-scroll">
           <table>
@@ -502,7 +563,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
                 <td class="num">{{time(row.expiresAt)}}</td>
                 <td class="num">{{row.revision}} · {{t('collaboration.generation')}} {{row.generation}}</td>
                 <td class="row-actions">
-                  <button :data-testid="`grant-rotate-${row.id}`" :disabled="revoking || !!pendingIntents[selectionKey()]" @click="askGrantChange('rotate', row)">{{t('collaboration.rotate')}}</button>
+                  <button :data-testid="`grant-rotate-${row.id}`" :disabled="revoking || !!submitting || !!pendingSelected || journalUnavailable || !userId" @click="askGrantChange('rotate', row)">{{t('collaboration.rotate')}}</button>
                   <button class="danger-action" :data-testid="`grant-revoke-${row.id}`" :disabled="revoking" @click="askGrantChange('revoke', row)">{{t('collaboration.revoke')}}</button>
                 </td>
               </tr>
@@ -530,14 +591,11 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
             <span class="field-label">{{t('collaboration.download')}}</span>
           </label>
           <div class="row-actions">
-            <button data-testid="grant-create" @click="createGrant">{{t('collaboration.createGrant')}}</button>
+            <button data-testid="grant-create" :disabled="!!submitting || !!pendingSelected || journalUnavailable || !userId" @click="createGrant">{{t('collaboration.createGrant')}}</button>
             <button data-testid="grants-refresh" @click="refreshGrants">{{t('collaboration.reload')}}</button>
-            <button data-testid="grant-reconcile" :disabled="!pendingIntents[selectionKey()]" @click="reconcileGrant">{{t('collaboration.reconcile')}}</button>
+
           </div>
         </div>
-        <p v-if="pendingIntents[selectionKey()]" class="notice" role="status">{{t('collaboration.uncertainGrant')}}</p>
-        <p v-if="reconciled" class="notice" role="status">{{t('collaboration.grantReconciled')}}</p>
-
         <div v-if="oneTime" class="one-time" data-testid="grant-reply">
           <p class="one-time-note">{{t(oneTime.key?'collaboration.onceOnly':'collaboration.secretUnavailable')}}</p>
           <output v-if="oneTime.key" class="secret">{{oneTime.key}}</output>

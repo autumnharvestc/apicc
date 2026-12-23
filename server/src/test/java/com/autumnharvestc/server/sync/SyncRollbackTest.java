@@ -5,6 +5,29 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 class SyncRollbackTest extends SyncApplicationHttpFixture {
+    @Test void previewUsesCurrentAssetsWithoutCommittingThenRevalidatesTheFullPlan() throws Exception {
+        var receipt=body(sourceRequest("POST","/applications",editor(),application(checkToCandidate(createUrlSource("/fast")))).andExpect(status().isOk()));
+        var request=rollback(receipt);
+        var preview=body(sourceRequest("POST","/rollbacks/preview",editor(),request.deepCopy().put("expectedAssetVersion","1")).andExpect(status().isOk()));
+        assertThat(preview.path("stamp").path("assetVersion").asText()).isEqualTo("3");
+        assertThat(preview.path("changes").toString()).contains("GET").contains("remove").doesNotContain("contentType");
+        assertThat(applicationMutationCount(request.path("intentId").asText())).isZero();
+        assertThat(currentVersion()).isEqualTo("3");
+        sourceRequest("POST","/rollbacks",editor(),request.deepCopy().put("previewDigest","0".repeat(64))).andExpect(status().isConflict());
+        assertThat(applicationMutationCount(request.path("intentId").asText())).isZero();
+        sourceRequest("POST","/rollbacks",editor(),request.put("previewDigest",preview.path("digest").asText())).andExpect(status().isOk());
+        assertThat(currentVersion()).isEqualTo("4");
+    }
+    @Test void closingAnUnknownIntentFencesALateCommitAndPreservesAnAlreadyCommittedReceipt() throws Exception {
+        var input=application(checkToCandidate(createUrlSource("/fast")));
+        var path="/operations/"+input.path("intentId").asText()+"/resolve";
+        assertThat(body(sourceRequest("POST",path,editor(),json.createObjectNode()).andExpect(status().isOk())).path("status").asText()).isEqualTo("not-committed");
+        sourceRequest("POST","/applications",editor(),input).andExpect(status().isConflict());
+        assertThat(currentVersion()).isEqualTo("2");
+        var newInput=input.deepCopy().put("intentId",newIntent());
+        var committed=body(sourceRequest("POST","/applications",editor(),newInput).andExpect(status().isOk()));
+        assertThat(body(sourceRequest("POST","/operations/"+newInput.path("intentId").asText()+"/resolve",editor(),json.createObjectNode()).andExpect(status().isOk()))).isEqualTo(committed);
+    }
     ObjectNode rollback(JsonNode receipt){return json.createObjectNode().put("formatVersion",1).put("intentId",newIntent()).put("sourceId",receipt.path("sourceId").asText()).put("historyId",receipt.path("historyId").asText()).put("expectedAssetVersion",currentVersion()).put("expectedSourceRevision","1");}
     @Test void savedHistoryReopensAndCoreRollsBackAsANewAssetVersionWithoutRewindingBaseline() throws Exception {
         var candidate=checkToCandidate(createUrlSource("/fast"));var before=assets.get(users.findById(Long.parseLong(editor().id())).orElseThrow(),f.workspace(),f.project()).files().stream().map(file->file.path()+"\n"+file.content()).sorted().toList();

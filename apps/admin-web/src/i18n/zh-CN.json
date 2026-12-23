@@ -311,6 +311,7 @@
     "mockObjectEnabled":"对象开关：已启用","mockObjectDisabled":"对象开关：已停用","mockDirectorySource":"来源：发布目录元数据","mockReplySource":"来源：本次操作回执元数据","disableMock":"停用共享 Mock","enableMockNow":"启用共享 Mock",
     "policyTitle":"协作权限与策略",
     "sections":{"policy":"协作权限与策略","sharing":"发布与分享","mock":"共享 Mock","audit":"审计"},
+    "copyNumber": "副本 #{id}", "journalUnavailable": "无法保存待查操作，请先检查浏览器的存储权限和可用空间。",
     "reconcile":"查询授权结果","uncertainGrant":"操作尚未确定，不能重复创建；请对账原操作。","grantReconciled":"对账完成。秘密不可再次取得，请重新加载目录后明确轮换。",
     "denials":{"content_unreadable":"不可读内容：管理目录可恢复权限，但不授予内容访问。","logs_not_allowed":"当前没有 Mock 日志读取权限；调用授权不授予日志权限。","audit_not_allowed":"当前没有独立的审计读取权限。"},
     "mockTitle":"共享 Mock 与调用观测","mockReadinessHint":"对象启用只代表该版本开关；不证明运行服务就绪，不承诺吞吐。停用可能排空已准入请求。","activeRequests":"当前已准入请求数","logFilters":"当前版本 Mock 日志筛选","ruleId":"规则 ID","grantPublicId":"非秘密授权公开 ID（不是成员或 IP）","from":"开始 ISO 时刻（含时区，闭区间）","to":"结束 ISO 时刻（含时区，闭区间）","pageLimit":"本页条数（有限分页）","scanned":"已扫描","discarded":"本次查询清理丢弃条数","logMax":"每版本留存上限","retention":"保留期","time":"时刻（毫秒 / UTC）","route":"方法 / 路由模板","httpStatus":"HTTP 观测","noHttpResponse":"未观察到 HTTP 响应","requestId":"请求 ID","nextPage":"下一页","auditTitle":"审计","auditHint":"三域均为管理记录：权限管理、执行管理、协作管理。访问明细不保证完整；策略设 0 时关闭明细，不能据空列表断言没有访问。管理记录与命中日志分别保留。","auditFilters":"管理审计筛选","auditObject":"对象 KIND:正整数 ID","memberActor":"操作者成员 ID","readAudit":"查看审计记录","action":"管理动作","details":"说明 / 业务位置","agent":"原记录代理 ID","noChangedLocations":"已采集，位置列表为空（无变更位置）","beforeAfter":"展开原前后指纹","before":"变更前","after":"变更后","rawRecords":"原始安全记录（高级详情，默认折叠）",

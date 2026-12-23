@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ContractProjectSchema, JsonValueSchema, DebugResultSchema, DebugOutcomeSchema, StressReportV2Schema } from "@apicc/core/schema";
 import type { SecretStore, UserPluginHost } from "@apicc/core";
-import { EntityIdSchema, ServerProjectScopeSchema, TaskTargetSchema, RunConfigSchema, FixedMaterialSelectionSchema, FixedNetworkInputSchema, ConfigVersionSchema, ProjectAssetsSchema, TaskEnvelopeV1Schema, StressExecutionMetadataSchema, RuntimeRegistrationSchema, StressProcessObservationSchema, StressCapacityWaitSchema, processObservationFitsBudget } from "../contract/index.js";
+import { EntityIdSchema, ServerProjectScopeSchema, TaskTargetSchema, RunConfigSchema, CandidateMaterialSelectionSchema, FixedNetworkInputSchema, ConfigVersionSchema, ProjectAssetsSchema, TaskEnvelopeV1Schema, StressExecutionMetadataSchema, RuntimeRegistrationSchema, StressProcessObservationSchema, StressCapacityWaitSchema, processObservationFitsBudget } from "../contract/index.js";
 import type { InvocationOutput } from "../host/invoke.js";
 export const OnlineExecutionContextSchema = z.object({ serverId: z.string().url(), ownerId: EntityIdSchema, scope: ServerProjectScopeSchema }).strict();
 export type OnlineExecutionContext = z.infer<typeof OnlineExecutionContextSchema>;
@@ -79,7 +79,7 @@ export const OnlineLocalResultSchema = z.object({ location: z.object({ kind: z.l
 });
 export type OnlineLocalResult = z.infer<typeof OnlineLocalResultSchema>;
 
-export const MemberRunInputSchema = z.object({ context: OnlineExecutionContextSchema, runId: z.string().uuid(), location: ExecutionLocationSchema, target: z.discriminatedUnion('kind', [TaskTargetSchema.options[1], TaskTargetSchema.options[2], TaskTargetSchema.options[3]]), expectedVersion: ConfigVersionSchema, environmentId: z.string().uuid().optional(), debugSessionId: z.string().min(1).optional(), runConfig: RunConfigSchema, materials: FixedMaterialSelectionSchema, localOnlyRefIds: z.array(z.string()), network: FixedNetworkInputSchema.optional() }).strict();
+export const MemberRunInputSchema = z.object({ context: OnlineExecutionContextSchema, runId: z.string().uuid(), location: ExecutionLocationSchema, target: z.discriminatedUnion('kind', [TaskTargetSchema.options[1], TaskTargetSchema.options[2], TaskTargetSchema.options[3]]), expectedVersion: ConfigVersionSchema, environmentId: z.string().uuid().optional(), debugSessionId: z.string().min(1).optional(), runConfig: RunConfigSchema, materials: CandidateMaterialSelectionSchema, localOnlyRefIds: z.array(z.string()), network: FixedNetworkInputSchema.optional() }).strict();
 export type MemberRunInput = z.infer<typeof MemberRunInputSchema>;
 export type MemberExecutionContext = OnlineExecutionContext;
 export interface MemberSession { captureExecution(context: MemberExecutionContext): { serverId: string; userId: string; token(): string | Promise<string>; assertCurrent(): void } }

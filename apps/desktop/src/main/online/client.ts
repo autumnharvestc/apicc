@@ -163,6 +163,8 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
   const baseUrl = deps.baseUrl.replace(/\/+$/, "");
   const doFetch = deps.fetch ?? ((input: string, init?: RequestInit) => globalThis.fetch(input, init));
   let token: string | undefined = deps.token;
+  let authenticationEpoch = 0;
+  let rejectedEpoch = -1;
 
   /** path 逐段编码拼 URL（`/` 分隔相对路径，段内中文/空格/特殊字符安全）。 */
   function encodePath(path: string): string {
@@ -188,6 +190,7 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
     for (const [key, value] of Object.entries(opts.query ?? {})) url.searchParams.set(key, value);
     const headers: Record<string, string> = {};
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    const epoch = authenticationEpoch;
     const tokenAttached = token !== undefined;
     if (tokenAttached) headers["Authorization"] = `Bearer ${token}`;
 
@@ -218,7 +221,11 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
       }
       const parsed = OnlineErrorSchema.safeParse(body);
       if (!parsed.success) throw new OnlineProtocolError(`错误响应缺少 { code, message }（HTTP ${response.status}）`, response.status);
-      if (response.status === 401 && tokenAttached) deps.onUnauthorized?.();
+      if (response.status === 401 && tokenAttached && epoch === authenticationEpoch && epoch !== rejectedEpoch
+          && (parsed.data.code === "unauthorized" || parsed.data.code === "token_expired")) {
+        rejectedEpoch = epoch;
+        deps.onUnauthorized?.();
+      }
       throw new OnlineApiError(response.status, parsed.data.code, parsed.data.message);
     }
 
@@ -250,9 +257,11 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
       return token;
     },
     setToken(next: string) {
+      authenticationEpoch++;
       token = next;
     },
     clearToken() {
+      authenticationEpoch++;
       token = undefined;
     },
 
@@ -267,6 +276,7 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
 
     async login(credentials) {
       const result = (await request({ method: "POST", path: "/api/v1/auth/login", body: credentials, schema: OnlineLoginResultSchema })) as OnlineLoginResult;
+      authenticationEpoch++;
       token = result.token; // 登录成功即持 token（会话串联：后续请求自动带头）
       return result;
     },
@@ -274,6 +284,7 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
     async logout() {
       requireToken();
       await request({ method: "POST", path: "/api/v1/auth/logout" });
+      authenticationEpoch++;
       token = undefined; // 服务端已吊销，本地同步清除
     },
 

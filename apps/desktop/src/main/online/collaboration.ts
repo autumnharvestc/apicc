@@ -8,27 +8,57 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createMemberCollaborationClient, ExecutionHttpError, CollaborationPreviewInputSchema, CollaborationGrantMetadataSchema, type CollaborationPreview } from '@apicc/execution/client';
 import type { DraftWriteContext } from '../session.js';
 import type { OnlineExecutionContext, OnlineLocalResult } from '../../shared/online/execution.js';
-import { CollaborationInputSchema, COLLABORATION_LOCAL_LIMITS } from '../../shared/online/collaboration.js';
+import { sharingJournal } from './pendingSharing.js';
+import { type PendingSharingOperation, CollaborationInputSchema, COLLABORATION_LOCAL_LIMITS } from '../../shared/online/collaboration.js';
 import type { ProjectLocator } from '../../shared/locations.js';
 import { readScopedRun, readScopedStressRun } from '../runs.js';
 
 type OwnedLocalResult = { context: OnlineExecutionContext; result: OnlineLocalResult };
-export function createCollaborationHost(deps: { session: OnlineSession; localSession: ReturnType<typeof createSession>; fetch?: typeof fetch; readOnlineResult?(owner: object, runId: string): OwnedLocalResult | undefined | Promise<OwnedLocalResult | undefined>; readCurrentReport?(owner: object): { context: DraftWriteContext; project: ProjectLocator; report: RunResult; digest: string } | undefined; writeClipboard?(text: string): void | Promise<void>; readDebugHistory(id: string, ownerKey: string): Promise<DebugHistoryReadResult> }) {
+export function createCollaborationHost(deps: { pendingRoot: string; session: OnlineSession; localSession: ReturnType<typeof createSession>; fetch?: typeof fetch; readOnlineResult?(owner: object, runId: string): OwnedLocalResult | undefined | Promise<OwnedLocalResult | undefined>; readCurrentReport?(owner: object): { context: DraftWriteContext; project: ProjectLocator; report: RunResult; digest: string } | undefined; writeClipboard?(text: string): void | Promise<void>; readDebugHistory(id: string, ownerKey: string): Promise<DebugHistoryReadResult> }) {
   const client = createMemberCollaborationClient(deps);
   type Candidate = { candidateId: string; title: string; artifact: PublicArtifactDto; preview?: CollaborationPreview; publicationIntentId: string;
     context: OnlineExecutionContext; binding: ReturnType<OnlineSession['captureExecution']>; localContext?: DraftWriteContext; generation: number; expiresAt: number; digest: string; readCurrent?: () => Promise<unknown>; attempted?: boolean };
   const candidates = new WeakMap<object, Candidate>();
   const generations = new WeakMap<object, number>();
-  type Operation = { intentId: string; context: OnlineExecutionContext; binding: ReturnType<OnlineSession['captureExecution']>; pending?: boolean };
+  type Operation = { entry: PendingSharingOperation; context: OnlineExecutionContext; binding: ReturnType<OnlineSession['captureExecution']> };
   const grantOperations = new WeakMap<object, Operation>(), publicationOperations = new WeakMap<object, Operation>();
   const grantSecrets = new WeakMap<object, { grants: Map<string, { key?: string; grant: ReturnType<typeof CollaborationGrantMetadataSchema.parse> }>; binding: ReturnType<OnlineSession['captureExecution']>; context: OnlineExecutionContext }>();
   const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
   const changed = () => new Error('collaboration-source-changed');
-  function operationFor(map: WeakMap<object, Operation>, owner: object, context: OnlineExecutionContext) {
-    const value = map.get(owner);
-    if (!value || JSON.stringify(value.context) !== JSON.stringify(context)) throw new Error('collaboration-operation-unavailable');
-    try { value.binding.assertCurrent(); } catch { throw new Error('collaboration-operation-unavailable'); }
-    return value;
+  function lookup(owner: object, context: OnlineExecutionContext, kind: 'grant' | 'publication', intentId?: string) {
+    deps.session.captureExecution(context).assertCurrent();
+    const matches = sharingJournal(deps.pendingRoot, context).list()
+      .filter(row => (row.command === 'publication') === (kind === 'publication') && (!intentId || row.intentId === intentId));
+    if (matches.length === 1) return matches[0]!;
+    // Legacy callers without a selector may check a known success in the same live session only.
+    const last = (kind === 'grant' ? grantOperations : publicationOperations).get(owner);
+    if (!intentId && !matches.length && last && JSON.stringify(last.context) === JSON.stringify(context)) {
+      try { last.binding.assertCurrent(); return last.entry; } catch { /* No previous-session fallback. */ }
+    }
+    throw new Error('collaboration-operation-unavailable');
+  }
+  async function reconcile(context: OnlineExecutionContext, entry: PendingSharingOperation) {
+    const kind = entry.command === 'publication' ? 'publication' : 'grant';
+    try {
+      const receipt = await client.queryOperation(context, { kind, intentId: entry.intentId });
+      if ('grantId' in receipt) {
+        if (entry.command !== receipt.command || entry.command === 'rotate' && entry.target !== receipt.grantId) throw changed();
+      } else if (receipt.state !== 'committed' || receipt.publicationIntentId !== entry.intentId || receipt.candidateDigest !== entry.target) throw changed();
+      sharingJournal(deps.pendingRoot, context).finish(entry);
+      return { stage: kind === 'publication' ? 'publication-reconciled' : 'grant-reconciled', receipt };
+    } catch (error) {
+      if (error instanceof ExecutionHttpError && [401, 403].includes(error.status)) throw error;
+      throw new Error(kind === 'publication' ? 'collaboration-publication-pending' : 'collaboration-grant-pending');
+    }
+  }
+  function checkWrite(error: unknown, operation: Operation) {
+    if (error instanceof ExecutionHttpError && error.status >= 400 && error.status !== 408 && error.status < 500) {
+      sharingJournal(deps.pendingRoot, operation.context).finish(operation.entry);
+      throw error;
+    }
+    if (error instanceof Error && error.message === 'collaboration-source-changed') throw error;
+    try { operation.binding.assertCurrent(); } catch { throw changed(); }
+    return reconcile(operation.context, operation.entry);
   }
   async function candidateFor(input: any, owner: object) {
     const candidate = candidates.get(owner);
@@ -69,14 +99,9 @@ export function createCollaborationHost(deps: { session: OnlineSession; localSes
       candidates.set(owner, { candidateId, title: input.input.title, artifact: 'artifact' in preview ? preview.artifact : undefined!, preview, publicationIntentId: randomUUID(), context: structuredClone(input.context), binding, generation, expiresAt: Date.parse(preview.expiresAt), digest: preview.candidateDigest });
       return { stage: 'server', candidateId, preview };
     }
-    if (input.operation === 'reconcile-publication') {
-      return { stage: 'publication-reconciled', receipt: await client.queryOperation(input.context, { kind: 'publication', intentId: operationFor(publicationOperations, owner, input.context).intentId }) };
-    }
-    if (input.operation === 'reconcile-grant') {
-      const operation = operationFor(grantOperations, owner, input.context);
-      const receipt = await client.queryOperation(input.context, { kind: 'grant', intentId: operation.intentId });
-      operation.pending = false;
-      return { stage: 'grant-reconciled', receipt };
+    if (input.operation === 'reconcile-publication' || input.operation === 'reconcile-grant') {
+      const kind = input.operation === 'reconcile-publication' ? 'publication' : 'grant';
+      return reconcile(input.context, lookup(owner, input.context, kind, input.input?.intentId));
     }
     if (input.operation === 'copy-grant') {
       const secret = grantSecrets.get(owner);
@@ -91,34 +116,28 @@ export function createCollaborationHost(deps: { session: OnlineSession; localSes
     if (input.operation === 'revoke-grant') { await client.revokeGrant(input.context, input.input); grantSecrets.delete(owner); return { stage: 'revoked' }; }
     if (input.operation === 'create-grant' || input.operation === 'rotate-grant') {
       const operationIntent = randomUUID(), binding = deps.session.captureExecution(input.context), generation = generations.get(owner);
-      const previous = grantOperations.get(owner);
-      if (previous?.pending) {
-        let current = true;
-        try { previous.binding.assertCurrent(); } catch { current = false; }
-        if (current) throw new Error('collaboration-grant-pending');
-        grantOperations.delete(owner);
-      }
-      const operation = { intentId: operationIntent, context: structuredClone(input.context), binding, pending: true };
+      const entry: PendingSharingOperation = { intentId: operationIntent, startedAt: Date.now(), ...(input.operation === 'create-grant'
+        ? { command: 'create', target: input.input.publicationId } : { command: 'rotate', target: input.input.grantId }) };
+      const operation = { entry, context: structuredClone(input.context), binding };
+      sharingJournal(deps.pendingRoot, input.context).begin(entry);
       grantOperations.set(owner, operation);
       try {
         const result = input.operation === 'create-grant' ? await client.createGrant(input.context, { ...input.input, operationIntent }) : await client.rotateGrant(input.context, { ...input.input, operationIntent });
         const { key, ...metadata } = result, grant = CollaborationGrantMetadataSchema.parse(metadata);
         if (generation !== generations.get(owner)) throw changed();
-        operation.pending = false;
+        binding.assertCurrent();
+        sharingJournal(deps.pendingRoot, input.context).finish(entry);
         grantSecrets.set(owner, { grants: new Map([[grant.id, { key, grant }]]), binding, context: structuredClone(input.context) });
         return { stage: 'grant', grant, keyAvailable: !!key };
       } catch (error) {
-        if (error instanceof ExecutionHttpError && error.status !== 408 && error.status < 500) { operation.pending = false; throw error; }
-        if (error instanceof Error && error.message === 'collaboration-source-changed') throw error;
-        try { binding.assertCurrent(); } catch { throw changed(); }
-        try {
-          const receipt = await client.queryOperation(input.context, { kind: 'grant', intentId: operationIntent });
-          operation.pending = false;
-          return { stage: 'grant-reconciled', receipt };
-        } catch { throw new Error('collaboration-grant-pending'); }
+        return checkWrite(error, operation);
       }
     }
-    if (input.operation === 'activate') { generations.set(owner, (generations.get(owner) ?? 0) + 1); grantSecrets.delete(owner); return { stage: 'idle' }; }
+    if (input.operation === 'activate' || input.operation === 'pending-operations') {
+      deps.session.captureExecution(input.context).assertCurrent();
+      if (input.operation === 'activate') { generations.set(owner, (generations.get(owner) ?? 0) + 1); grantSecrets.delete(owner); }
+      return { stage: 'idle', pending: sharingJournal(deps.pendingRoot, input.context).list() };
+    }
     if (input.operation === 'cancel-preview') { clearOwner(owner); return { stage: 'idle' }; }
     if (input.operation === 'confirm-upload') {
       const local = await candidateFor(input, owner);
@@ -135,14 +154,18 @@ export function createCollaborationHost(deps: { session: OnlineSession; localSes
       if (!preview) throw new Error('collaboration-server-confirmation-required');
       if (candidate.attempted) throw new Error('collaboration-operation-already-attempted');
       candidate.attempted = true;
-      publicationOperations.set(owner, { intentId: candidate.publicationIntentId, context: structuredClone(input.context), binding: candidate.binding });
+      const entry: PendingSharingOperation = { command: 'publication', intentId: candidate.publicationIntentId, target: preview.candidateDigest, startedAt: Date.now() };
+      const operation = { entry, context: structuredClone(input.context), binding: candidate.binding };
+      sharingJournal(deps.pendingRoot, input.context).begin(entry);
+      publicationOperations.set(owner, operation);
       try {
         const publication = await client.commitPublication(input.context, { publicationIntentId: candidate.publicationIntentId, previewId: preview.id, candidateDigest: preview.candidateDigest, expectedPolicyRevision: preview.expectedPolicyRevision });
+        if (candidate.generation !== generations.get(owner)) throw changed();
+        candidate.binding.assertCurrent();
+        sharingJournal(deps.pendingRoot, input.context).finish(entry);
         return { stage: 'published', publication };
       } catch (error) {
-        if (error instanceof ExecutionHttpError) throw error;
-        const receipt = await client.queryOperation(input.context, { kind: 'publication', intentId: candidate.publicationIntentId });
-        return { stage: 'publication-reconciled', receipt };
+        return checkWrite(error, operation);
       }
     }
     if (input.operation !== 'preview-local') return { stage: 'pending' };

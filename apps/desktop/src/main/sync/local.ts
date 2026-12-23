@@ -157,7 +157,21 @@ export async function openLocalSync(directory: string, deps: LocalSyncDependenci
     }).reverse();
     await commit(location, loaded, files, plan.deletions.map(path => prefix + path)); return result;
   }
+  async function prepareRollback(location: LocalSyncLocation, loaded: LoadedSync, historyId: string) {
+      const history = loaded.state.history.find(h => h.id === historyId); if (!history) throw new Error("SYNC_HISTORY_NOT_FOUND");
+      integrity(history, "apicc-local-sync-history-v1", "SYNC_HISTORY_INTEGRITY_MISMATCH");
+      if (history.createdAtMs < now() - policy.historyRetentionDays * 86400000) throw new Error("SYNC_HISTORY_EXPIRED");
+      const entry = source(loaded, history.sourceId), currentStamp = stamp(loaded, entry);
+      if (currentStamp.sourceRevision !== history.afterStamp.sourceRevision || currentStamp.mappingRevision !== history.afterStamp.mappingRevision || currentStamp.baselineRevision !== history.afterStamp.baselineRevision) throw new Error("SYNC_ROLLBACK_CURRENT_CHANGED");
+      const [beforeFiles, afterFiles, baselineFiles] = await Promise.all([history.rollback.beforeContent, history.rollback.afterContent, entry.baselineContent!].map(ref => readSyncContent(root, location, ref, limits)));
+      const plan = await buildSyncRollback({ history, currentFiles: encodeSyncProject(loaded.project), currentStamp, beforeFiles: beforeFiles!, afterFiles: afterFiles!, mapping: entry.mapping, baselineFiles: baselineFiles!, otherSourceMappings: loaded.state.sources.filter(s => s.source.id !== entry.source.id).map(s => s.mapping), budget: compareBudget });
+      return { history, entry, plan };
+  }
   const api: LocalSync = {
+    previewRollback(location, historyId) { return run(location, false, async loaded => {
+      const { plan, history } = await prepareRollback(location, loaded, historyId);
+      return { sourceId: history.sourceId, historyId, stamp: plan.stamp, digest: plan.candidateDigest, changes: plan.rollbackChanges! };
+    }); },
     sources(location) { return run(location, false, loaded => loaded.state.sources.map(s => s.source)); },
     saveSource(location, input, expectedRevision) { return run(location, true, async loaded => {
       const next = SyncSourceSchema.parse(input), existing = loaded.state.sources.find(s => s.source.id === next.id);
@@ -225,15 +239,10 @@ export async function openLocalSync(directory: string, deps: LocalSyncDependenci
       const plan = await resolveSyncCandidate({ candidate: record.candidate, decisions, planInput: await planInput(location, loaded, record) });
       return persistOperation(location, loaded, source(loaded, record.candidate.sourceId), plan, record.candidate.upstream, intentId, requestDigest, "apply");
     }); },
-    rollback(location, historyId, intentId) { return run(location, true, async loaded => {
+    rollback(location, historyId, intentId, previewDigest) { return run(location, true, async loaded => {
       const requestDigest = hash(["apicc-local-sync-rollback-v1", location.projectId, historyId]), prior = receipt(loaded, intentId, requestDigest); if (prior) return prior;
-      const history = loaded.state.history.find(h => h.id === historyId); if (!history) throw new Error("SYNC_HISTORY_NOT_FOUND");
-      integrity(history, "apicc-local-sync-history-v1", "SYNC_HISTORY_INTEGRITY_MISMATCH");
-      if (history.createdAtMs < now() - policy.historyRetentionDays * 86400000) throw new Error("SYNC_HISTORY_EXPIRED");
-      const entry = source(loaded, history.sourceId), currentStamp = stamp(loaded, entry);
-      if (currentStamp.sourceRevision !== history.afterStamp.sourceRevision || currentStamp.mappingRevision !== history.afterStamp.mappingRevision || currentStamp.baselineRevision !== history.afterStamp.baselineRevision) throw new Error("SYNC_ROLLBACK_CURRENT_CHANGED");
-      const [beforeFiles, afterFiles, baselineFiles] = await Promise.all([history.rollback.beforeContent, history.rollback.afterContent, entry.baselineContent!].map(ref => readSyncContent(root, location, ref, limits)));
-      const plan = await buildSyncRollback({ history, currentFiles: encodeSyncProject(loaded.project), currentStamp, beforeFiles: beforeFiles!, afterFiles: afterFiles!, mapping: entry.mapping, baselineFiles: baselineFiles!, otherSourceMappings: loaded.state.sources.filter(s => s.source.id !== entry.source.id).map(s => s.mapping), budget: compareBudget });
+      const { history, entry, plan } = await prepareRollback(location, loaded, historyId);
+      if (previewDigest && plan.candidateDigest !== previewDigest) throw new Error("SYNC_ROLLBACK_STAMP_MISMATCH");
       return persistOperation(location, loaded, entry, plan, history.upstream, intentId, requestDigest, "rollback");
     }); },
     operation(location, intentId) { return run(location, false, loaded => receipt(loaded, intentId)); },

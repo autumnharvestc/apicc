@@ -121,13 +121,13 @@ public class TokenRepo {
                      AND NOT x.departed AND NOT x.manual_hold AND x.issuer IN (:issuers))
                 """;
         new NamedParameterJdbcTemplate(jdbc).update("""
-                UPDATE tokens SET revoked=TRUE WHERE auth_method='oidc' AND NOT revoked
+                UPDATE tokens SET revoked=TRUE,revocation_reason='identity_changed' WHERE auth_method='oidc' AND NOT revoked
                 """ + missing, Map.of("issuers",trusted));
     }
 
     private void rejectSession(String tokenHash) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            revokeByHash(tokenHash);
+            revokeByHash(tokenHash,"identity_changed");
             return;
         }
         boolean readOnly = TransactionSynchronizationManager.isCurrentTransactionReadOnly();
@@ -148,7 +148,7 @@ public class TokenRepo {
             }
         });
         // Prevent a second lookup in the same writable transaction from reviving this device.
-        if (!readOnly) revokeByHash(tokenHash);
+        if (!readOnly) revokeByHash(tokenHash,"identity_changed");
     }
 
     private void revokeAfterCompletion(String tokenHash) {
@@ -166,7 +166,7 @@ public class TokenRepo {
                 independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
                 independent.executeWithoutResult(tx ->
                         new JdbcTemplate(borrowed).update(
-                                "UPDATE tokens SET revoked=TRUE WHERE token_hash=? AND NOT revoked", tokenHash));
+                                "UPDATE tokens SET revoked=TRUE,revocation_reason='identity_changed' WHERE token_hash=? AND NOT revoked", tokenHash));
             } finally {
                 if (readOnly) connection.setReadOnly(true);
             }
@@ -184,9 +184,9 @@ public class TokenRepo {
     }
 
     public record Device(String sessionId, String device, String method, Instant createdAt, Instant lastUsedAt,
-                         Instant expiresAt, boolean current, boolean active,Boolean providerLogout) {
+                         Instant expiresAt, boolean current, boolean active,Boolean providerLogout,int idleMinutes,Instant serverTime) {
         public Device withProviderLogout(boolean allowed) {
-            return new Device(sessionId,device,method,createdAt,lastUsedAt,expiresAt,current,active,allowed);
+            return new Device(sessionId,device,method,createdAt,lastUsedAt,expiresAt,current,active,allowed,idleMinutes,serverTime);
         }
     }
 
@@ -196,11 +196,11 @@ public class TokenRepo {
             SELECT session_id, device_type, auth_method, created_at, COALESCE(last_used_at,created_at),
                    expires_at, token_hash=?, NOT revoked AND expires_at>? AND COALESCE(last_used_at,created_at)>?
             """ + METHOD_ALLOWED + ", identity_link.issuer " + SESSION_SOURCE + """
-            WHERE tokens.user_id=? ORDER BY created_at DESC LIMIT 100
+            WHERE tokens.user_id=? ORDER BY (token_hash=?) DESC, created_at DESC LIMIT 100
             """, (rs,i) -> new Device(rs.getString(1),rs.getString(2),rs.getString(3),
                 rs.getObject(4,OffsetDateTime.class).toInstant(),rs.getObject(5,OffsetDateTime.class).toInstant(),
-                rs.getObject(6,OffsetDateTime.class).toInstant(),rs.getBoolean(7),rs.getBoolean(8) && trustedSource(rs),null),
-                currentHash,now,now.minusMinutes(idleMinutes),requireOidc,requireOidc,emergencyAdmin,userId);
+                rs.getObject(6,OffsetDateTime.class).toInstant(),rs.getBoolean(7),rs.getBoolean(8) && trustedSource(rs),null,idleMinutes,now.toInstant()),
+                currentHash,now,now.minusMinutes(idleMinutes),requireOidc,requireOidc,emergencyAdmin,userId,currentHash);
     }
 
     public boolean revokeDevice(long userId,String sessionId) {
@@ -209,12 +209,41 @@ public class TokenRepo {
 
     /** 登出吊销：幂等（无行受影响不报错）。 */
     public void revokeByHash(String tokenHash) {
-        jdbc.update("UPDATE tokens SET revoked = TRUE WHERE token_hash = ?", tokenHash);
+        revokeByHash(tokenHash,"revoked");
+    }
+
+    private void revokeByHash(String hash,String reason) {
+        jdbc.update("UPDATE tokens SET revoked=TRUE,revocation_reason=? WHERE token_hash=? AND NOT revoked",reason,hash);
     }
 
     /** 停用账号时吊销其全部有效令牌（规格§2：停用=拒绝登录+吊销令牌）。 */
     public void revokeAllByUser(Long userId) {
-        jdbc.update("UPDATE tokens SET revoked = TRUE WHERE user_id = ? AND revoked = FALSE", userId);
+        revokeAllByUser(userId, Revocation.REVOKED);
+    }
+
+    public enum Revocation { REVOKED, ACCOUNT_DISABLED, PASSWORD_CHANGED, IDENTITY_CHANGED }
+    public void revokeAllByUser(Long userId, Revocation reason) {
+        jdbc.update("UPDATE tokens SET revoked=TRUE,revocation_reason=? WHERE user_id=? AND NOT revoked",
+                reason.name().toLowerCase(java.util.Locale.ROOT),userId);
+    }
+
+    /** Only for the controlled server log. Do not return the classification to an unauthenticated client. */
+    public void recordRejection(String hash,boolean browser) {
+        var now=OffsetDateTime.now(ZoneOffset.UTC);
+        String device=browser?"web":"desktop";
+        var category=jdbc.query("""
+            SELECT CASE WHEN u.disabled THEN 'account_disabled'
+              WHEN t.revoked THEN COALESCE(t.revocation_reason,'revoked')
+              WHEN t.expires_at<=? THEN 'absolute_expiry'
+              WHEN COALESCE(t.last_used_at,t.created_at)<=? THEN 'idle_expiry'
+              ELSE 'identity_changed' END
+            FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=? AND t.device_type=?
+            """, (rs,i)->rs.getString(1),now,now.minusMinutes(idleMinutes),hash,device);
+        if (category.isEmpty()) return;
+        String reason=category.getFirst();
+        if (!Set.of("account_disabled","revoked","absolute_expiry","idle_expiry","identity_changed","password_changed").contains(reason)) reason="revoked";
+        log.info("session stage=authenticate client={} reason={} correlation={} serverTime={}",
+                device,reason,java.util.UUID.randomUUID(),now);
     }
 
     private static TokenRecord mapRow(ResultSet rs) throws SQLException {

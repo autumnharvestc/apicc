@@ -124,9 +124,13 @@ describe("online session 工作区会话表（计划 C 任务 1）", () => {
     expect((await session.getTreeView("ws-1",true)).projects).toEqual([]);
     expect((await session.getTreeView("ws-1")).projects).toEqual([]);
     expect(treeCalls(calls)).toBe(2);
-    await session.login({baseUrl:SERVER,username:"second-account",password:"password8"});
-    await expect(session.getTreeView("ws-1")).rejects.toThrow("online-workspace-server-conflict");
-    expect(()=>session.activateWorkspace("ws-1")).toThrow("online-workspace-server-conflict");
+    await expect(session.login({baseUrl:SERVER,username:"second-account",password:"password8"}))
+      .rejects.toThrow("online-owner-mismatch");
+    expect(calls.at(-1)?.url).toBe(SERVER+"/api/v1/auth/logout");
+    expect(calls.at(-1)?.headers.Authorization).toBe("Bearer tok-2");
+    await session.getTreeView("ws-1",true);
+    expect(calls.at(-1)?.headers.Authorization).toBe("Bearer tok-1");
+    expect(treeCalls(calls)).toBe(3);
   });
 
   it("双工作区驻留：open 第二个工作区不清第一个——树缓存按工作区隔离，activate 来回切换各自命中缓存", async () => {

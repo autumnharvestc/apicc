@@ -169,6 +169,7 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
   const doFetch = deps.fetch ?? ((input: string, init?: RequestInit) => globalThis.fetch(input, init));
   let token: string | undefined = deps.token;
   let authenticationEpoch = 0;
+  let rejectedEpoch = -1;
   let loginSequence = 0;
   let csrfToken: string | undefined;
   const webSchema = z.object({
@@ -250,7 +251,11 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
       }
       const parsed = AdminErrorSchema.safeParse(body);
       if (!parsed.success) throw new AdminProtocolError(`错误响应缺少 { code, message }（HTTP ${response.status}）`, response.status);
-      if (response.status === 401 && tokenAttached && epoch === authenticationEpoch && requestToken === token) onUnauthorized?.();
+      if (response.status === 401 && tokenAttached && epoch === authenticationEpoch && requestToken === token
+          && rejectedEpoch !== epoch && (parsed.data.code === "unauthorized" || parsed.data.code === "token_expired")) {
+        rejectedEpoch = epoch;
+        onUnauthorized?.();
+      }
       throw new AdminApiError(response.status, parsed.data.code, parsed.data.message);
     }
 

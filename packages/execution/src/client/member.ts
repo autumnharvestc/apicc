@@ -6,7 +6,7 @@ import { stressPlanProjectionDigest } from '../host/stressPlanProjection.js';
 import { StressPlanSchema } from '@apicc/core/schema';
 import { CredentialError, collectNetworkDependencies, decodeContractProjectFiles, createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, testDataSelectionsForRequests, prepareNetworkRun, selectCredentialRequests, createHttpSession, createUserPluginHostFromSnapshot, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
 import { ProjectAssetsSchema, ExecutionSnapshotSchema, ProjectExecutionAgentsSchema, SubmitJobSchema, PolicyConfigSchema, runtimeCompatibilityIdForRuntime, logicalNetworkPath, resolveEffectiveConfig, defaultAgentConfig, type ProjectAssets } from "../contract/index.js";
-import { prepareProjectFiles, invokeExecution, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectedUploadInputs, createInputBudget, createExecutionRegistry } from "../host/index.js";
+import { prepareProjectFiles, invokeExecution, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectRunMaterials, createInputBudget, createExecutionRegistry } from "../host/index.js";
 import { createMemberMaterialsClient } from "./materials.js";
 import { ExecutionHttpError } from "./http.js";
 import { readBuildIdentity } from "@apicc/execution/buildIdentity";
@@ -159,10 +159,12 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
             const materialBinding = { serverId: binding.serverId, userId: binding.userId, scope: input.context.scope, contractScope, snapshotId: snapshot.snapshotId };
             // Request/transport credentials are selected by actual Core preparation, not by an
             // empty or overbroad renderer list. This bundle stages only declared ordinary files.
-            const remoteMaterials = await materialsClient.loadLocal(snapshot.snapshotId, { ...input.materials, credentials: [] }, abort.signal);
+            const { materials, uploads, network: selectedNetwork } = selectRunMaterials(prepared.prepared, input.materials, policy, input.network);
+            input.materials = materials;
+            input.network = selectedNetwork;
+            const remoteMaterials = await materialsClient.loadLocal(snapshot.snapshotId, materials, abort.signal);
             checkAlive();
             binding.assertCurrent();
-            const uploads = selectedUploadInputs(selectCredentialRequests(prepared.prepared.snapshot, prepared.prepared.selections), policy);
             const budget = createInputBudget({ assets: snapshot.assets, materials: remoteMaterials, paths: input.materials.attachmentPaths ?? {}, network: input.network, sampleBytes: uploads.sampleBytes }, policy);
             const projectStore = createOnlineProjectSecretStore(materialBinding, async (_binding, selection) => { binding.assertCurrent(); const result = await materialsClient.loadLocal(snapshot.snapshotId, selection, abort.signal); binding.assertCurrent(); budget.remember(result.credentials); return result; });
             const store = budget.track(createMemberLocalCredentialStore({ contractScope, projectStore, localStore: input.localOnlyRefIds.length ? getLocalStore() : projectStore, localOnlyRefIds: input.localOnlyRefIds, localScope: memberLocalScope(input.context, contractScope.projectId) }));

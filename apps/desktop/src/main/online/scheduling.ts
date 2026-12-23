@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
 import {collectCredentialRefsForRequests,selectCredentialRequests,collectNetworkDependencies,compileWorkflowPlan,validateWorkflowRunOptions,type CompiledWorkflowPlan} from '@apicc/core';
-import {prepareProjectFiles,selectedUploadInputs,type PreparedProjectFiles} from '@apicc/execution/host';
+import {prepareProjectFiles,selectRunMaterials,type PreparedProjectFiles} from '@apicc/execution/host';
 import {readBuildIdentity} from '@apicc/execution/buildIdentity';
 import {ConfigVersionSchema,EntityIdSchema,TaskTargetSchema,RunConfigSchema,AttachmentSelectionSchema,AttachmentPathsSchema,ScheduleCredentialBindingSchema,ScheduleExecutionSchema,ScheduleMaterialOptionsSchema,ExecutionSnapshotSchema,ProjectExecutionAgentsSchema,FixedNetworkInputSchema,resolveEffectiveConfig,logicalNetworkPath,type ScheduleExecution} from '@apicc/execution/contract';
 import { OnlineSchedulePreparationInputSchema as InputSchema, type OnlineSchedulePreparation, type OnlineSchedulePreparationInput } from '../../shared/online/scheduling.js';
@@ -115,15 +115,11 @@ export async function prepareOnlineSchedule(deps:{session:OnlineSession;fetch?:t
   const network=input.network?collectNetworkDependencies({configuration:input.network.configuration,selection:input.network.selection,environmentId:prepared.prepared.environmentId}):undefined;
   refs.push(...(network?.secretNeeds.map(n=>n.ref)??[]));
   const unique=new Map<string,{id:string;policy:string}>();for(const ref of refs){if(ref.policy!=='test-auto')throw new Error('credential-policy-unsupported');unique.set(ref.id,ref);}
-  const declared=input.materials.attachmentPaths??{};
-  const requirePath=(path:string)=>{const ref=declared[path];if(!ref||!input.materials.attachments.some(a=>isDeepStrictEqual(a,ref)))throw new Error('undeclared-input-file');};
-  const uploads=selectedUploadInputs(selections,agent.policy);
-  for(const path of uploads.paths)requirePath(path);
-  for(const selected of prepared.prepared.selections){const driver=selected.testCase?.dataDriver;if(driver&&!('kind'in driver))requirePath(driver.sourcePath);}
-  // All saved network paths must be logical declarations, even in an inactive profile.
-  if(input.network)for(const profile of input.network.configuration.profiles){for(const tls of [...profile.targetTlsBindings.map(b=>b.tls),...(profile.kind==='proxy'&&profile.proxyTLS?[profile.proxyTLS]:[])])for(const encoded of [...tls.caCertificatePaths??[],...tls.clientCertificatePaths??[]])requirePath(logicalNetworkPath(encoded));}
-  for(const a of input.materials.attachments)if(!metadata.attachments.some(m=>m.refId===a.refId&&m.version===a.version&&m.hash===a.hash))throw new Error('attachment-version-conflict');
-  for(const selected of Object.values(declared))if(!input.materials.attachments.some(a=>isDeepStrictEqual(a,selected)))throw new Error('undeclared-input-file');
+  const selectedFiles=selectRunMaterials(prepared.prepared,input.materials,agent.policy,input.network);
+  input.materials=selectedFiles.materials;
+  input.network=selectedFiles.network;
+  for(const [path,a] of Object.entries(selectedFiles.materials.attachmentPaths))
+    if(!metadata.attachments.some(m=>m.refId===a.refId&&m.version===a.version&&m.hash===a.hash))throw new Error('attachment-version-conflict: '+path);
   const overrides=new Map(input.credentialBindings.map(b=>[b.refId,b]));if(overrides.size!==input.credentialBindings.length||[...overrides.keys()].some(id=>!unique.has(id)))throw new Error('credential-binding-outside-dependencies');
   const credentials=[...unique.keys()].sort().map(refId=>{const m=metadata.credentials.find(m=>m.refId===refId);if(!m)throw new Error('credential-missing');const selected=overrides.get(refId)??{refId,mode:'current-at-trigger' as const};if(selected.mode==='fixed-version'&&selected.version!==m.version)throw new Error('credential-version-conflict');return selected;});
   const execution=ScheduleExecutionSchema.parse({agentId:agent.id,snapshotId:snapshot.snapshotId,target:input.target,...(input.environmentId?{environmentId:input.environmentId}:{}),runConfig:input.runConfig,materials:{...input.materials,credentials},preparation:{scope:input.context.scope,manifestHash:snapshot.assets.manifestHash,scriptPlanDigest:prepared.scriptPlanDigest,...(hasScripts?{scriptGrantVersion:agent.scriptGrant.version}:{}),scriptRequirements:prepared.scriptRequirements,executionProfile:hasScripts?'trusted-core-script':'no-script',dispatchKind:'dedicated-task',requiredCoreBuildId:identity.coreBuildId,requiredCapabilities:prepared.prepared.requiredCapabilities,runtimeCompatibilityId:agent.runtime.runtimeCompatibilityId},...(input.network?{network:input.network}:{})});

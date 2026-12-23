@@ -3,13 +3,16 @@ import { SecretRefSchema } from "@apicc/core/schema";
 import { z } from "zod";
 import { ProjectLocatorSchema } from "./locations.js";
 
+const credentialVersion = z.string().regex(/^(0|[1-9]\d*)$/);
 export const CredentialPutInputSchema = z.object({
+  expectedVersion: credentialVersion.optional(),
   locator: ProjectLocatorSchema,
   ref: SecretRefSchema,
   value: z.string(),
 }).strict();
 
 export const CredentialRefInputSchema = z.object({
+  expectedVersion: credentialVersion.optional(),
   locator: ProjectLocatorSchema,
   ref: SecretRefSchema,
 }).strict();
@@ -39,7 +42,7 @@ export const CredentialMutationResultSchema = z.discriminatedUnion("ok", [
 ]);
 
 export const CredentialStatusResultSchema = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(true), status: z.enum(["available", "missing", "unavailable"]) }).strict(),
+  z.object({ ok: z.literal(true), status: z.enum(["available", "missing", "unavailable"]), version: credentialVersion.optional() }).strict(),
   z.object({ ok: z.literal(false), error: CredentialFailureSchema }).strict(),
 ]);
 
