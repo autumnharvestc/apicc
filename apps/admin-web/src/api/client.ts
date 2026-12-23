@@ -228,17 +228,20 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     } else if (tokenAttached) headers["Authorization"] = `Bearer ${requestToken}`;
 
     let response: Response;
+    let timeout: AbortSignal | undefined;
     try {
       response = await doFetch(url, {
         method: opts.method,
         credentials: "same-origin",
         headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-        signal: timeoutSignal(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+        signal: (timeout = timeoutSignal(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS)),
       });
     } catch (e) {
       // 网络层失败（连接拒绝/DNS/超时 abort）统一归一 network_error。
-      throw new AdminApiError(0, "network_error", e instanceof Error ? e.message : String(e));
+      if(tokenAttached&&epoch===authenticationEpoch)
+        console.warn("session",{stage:"request",client:"web",reason:"connection_failed",correlation:globalThis.crypto?.randomUUID?.()??null,serverTime:null});
+      throw new AdminApiError(0, "network_error", timeout?.aborted ? "timed out" : "network_error");
     }
 
     if (!response.ok) {

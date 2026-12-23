@@ -72,7 +72,13 @@ class AuthPasswordLifecycleTest {
             if (gate != null) { beforeInsert = null; gate.countDown(); try { if (!continueInsert.await(10, TimeUnit.SECONDS)) throw new AssertionError("insert harness timeout"); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new AssertionError(e); } }
             super.insert(token);
         }
-        @Override public void revokeAllByUser(Long id) { super.revokeAllByUser(id); if (failAfterRevoke) throw new IllegalStateException("synthetic revoke failure"); }
+        @Override public void revokeAllByUser(Long id, Revocation reason) {
+            super.revokeAllByUser(id, reason);
+            if (failAfterRevoke) {
+                assertThat(reason).isEqualTo(Revocation.PASSWORD_CHANGED);
+                throw new IllegalStateException("synthetic revoke failure");
+            }
+        }
     }
     @Autowired JdbcTemplate jdbc; @Autowired ObservedUsers users; @Autowired ObservedTokens tokens;
     @Autowired TokenService tokenService; @Autowired AuthService auth; @Autowired AdminService admin;

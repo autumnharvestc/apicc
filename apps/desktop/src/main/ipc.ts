@@ -82,7 +82,7 @@ export interface OnlineIpcDeps {
   openExternal?: (url:string)=>Promise<void>;
   fetch?: typeof fetch;
   /** client 工厂（生产 = createOnlineClient + globalThis.fetch，测试 = 假 fetch）。 */
-  createClient: (baseUrl: string, hooks: { onUnauthorized: () => void }) => OnlineClient;
+  createClient: (baseUrl: string, hooks: { onUnauthorized: () => void; onActivity?:(at:string,sent:number)=>void }) => OnlineClient;
   /** token 安全存储（生产 = userData 目录 + electron safeStorage）。 */
   tokenStore: TokenStore;
 }

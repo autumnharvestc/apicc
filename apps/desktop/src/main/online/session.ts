@@ -57,7 +57,7 @@ export interface OnlineSessionDeps {
   openExternal?: (url:string)=>Promise<void>;
   fetch?: typeof fetch;
   /** client 工厂：baseUrl 定服务端，hooks.onUnauthorized 挂会话失效清理。 */
-  createClient: (baseUrl: string, hooks: { onUnauthorized: () => void }) => OnlineClient;
+  createClient: (baseUrl: string, hooks: { onUnauthorized: () => void; onActivity?:(at:string,sent:number)=>void }) => OnlineClient;
   tokenStore: TokenStore;
 }
 
@@ -71,7 +71,8 @@ interface OnlineWorkspaceSession {
 }
 
 export function createOnlineSession(deps: OnlineSessionDeps) {
-  let current: { baseUrl: string; client: OnlineClient; userId: string } | null = null;
+  type ActiveIdentity={baseUrl:string;client:OnlineClient;userId:string};
+  let current: ActiveIdentity | null = null;
   let authenticationGeneration = 0;
   let pending: {owner:unknown; controller:AbortController}|undefined;
   function cancelIdentity(owner?:unknown) {
@@ -109,9 +110,27 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
     if (current?.baseUrl === baseUrl) current = null;
   }
 
+  // A server acknowledgement can cover the next coalesced foreground tick.
+  // Never infer renewal from typing, a GET, or the local wall clock.
+  type Device = Awaited<ReturnType<typeof readDevices>>[number];
+  const clocks=new WeakMap<OnlineClient,{device:Device;at?:string;received?:number}>();
+  function rememberWrite(client:OnlineClient,at:string|null,sent:number) {
+    const clock=clocks.get(client);
+    if(current?.client!==client||!clock?.device.serverTime||!at||
+       !(Date.parse(at)>Date.parse(clock.at??clock.device.serverTime))||
+       Date.parse(at)>=Date.parse(clock.device.expiresAt))return;
+    clock.at=at;clock.received=sent;
+  }
+
   const lockedOwners = new Map<string,string>();
+  let replacing=0;
+  let deferredRejection:ActiveIdentity|undefined;
   function expire(captured: NonNullable<typeof current>) {
     if (current !== captured) return;
+    if (replacing===authenticationGeneration) {
+      deferredRejection=captured;
+      return;
+    }
     const { baseUrl, userId } = captured;
     current = null;
     if ([...sessions.values()].some(ws => ws.baseUrl === baseUrl && ws.ownerId === userId)) lockedOwners.set(baseUrl,userId);
@@ -127,13 +146,20 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
   const controlFetch: typeof fetch = async (input, init) => {
     const captured = current;
     const generation = authenticationGeneration;
+    const sent=performance.now();
     const response = await (deps.fetch ?? globalThis.fetch)(input,init);
-    if (captured && current === captured && response.status === 401 && captured.client.token) {
+    if (captured && current === captured && (response.status === 401||response.ok) && captured.client.token) {
       const url = String(input instanceof Request ? input.url : input);
       const auth = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get("Authorization");
       if (url.startsWith(captured.baseUrl.replace(/\/+$/, "") + "/api/v1/") && auth === "Bearer " + captured.client.token) {
+        if(response.ok) {
+          const method=init?.method??(input instanceof Request?input.method:"GET");
+          if(!["GET","HEAD","OPTIONS"].includes(method.toUpperCase())&&generation===authenticationGeneration)
+            rememberWrite(captured.client,response.headers.get("X-Apicc-Activity-At"),sent);
+          return response;
+        }
         const body = await response.clone().json().catch(() => null) as { code?:string } | null;
-        if (generation === authenticationGeneration && (body?.code === "unauthorized" || body?.code === "token_expired")) expire(captured);
+        if (body?.code === "unauthorized" || body?.code === "token_expired") expire(captured);
       }
     }
     return response;
@@ -296,6 +322,19 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
         if("userId" in input && (current!==captured || generation!==authenticationGeneration))
           throw Error("online-session-changed");
       };
+      if(input.action==="activity"&&captured){
+        const clock=clocks.get(captured.client);
+        if(clock?.at&&clock.received!==undefined&&clock.device.idleMinutes){
+          const elapsed=performance.now()-clock.received;
+          const instant=Date.parse(clock.at)+elapsed;
+          if(elapsed>=0&&elapsed<Math.min(300000,clock.device.idleMinutes*20000)
+            && instant<Date.parse(clock.device.expiresAt)){
+            const device={...clock.device,lastUsedAt:clock.at,serverTime:new Date(instant).toISOString()};
+            clocks.set(captured.client,{device});
+            return [device];
+          }
+        }
+      }
       const response=await securityRequest(input,deps.fetch??fetch,captured?.client.token);
       checkOwner();
       if("userId" in input && response.status===401){
@@ -315,6 +354,8 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
       if(input.action==="devices" || input.action==="activity"){
         const rows=await readDevices(response);
         checkOwner();
+        const device=rows.find(row=>row.current&&row.active);
+        if(captured&&device)clocks.set(captured.client,{device});
         return rows;
       }
       if(input.action==="all" || input.action==="provider" || input.action==="confirm"){
@@ -335,9 +376,11 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
     async login(input: OnlineLoginInput,owner?:unknown): Promise<OnlineLoginOutput> {
       cancelIdentity();
       const generation = ++authenticationGeneration;
+      replacing=generation;
+      try {
       // 401 钩子按捕获的 baseUrl 清档（审查重要 1）：不经 current 反查，避免串档。
-      const client = deps.createClient(input.baseUrl, { onUnauthorized: () => {
-        if (current?.client === client && generation === authenticationGeneration) expire(current);
+      const client = deps.createClient(input.baseUrl, { onActivity:(at,sent)=>rememberWrite(client,at,sent), onUnauthorized: () => {
+        if (current?.client === client) expire(current);
       } });
       let result;
       if("method" in input) {
@@ -369,6 +412,14 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
       deps.tokenStore.save(input.baseUrl, result.token); // 登录 → 按服务器存档（client 已注入，后续请求自动带头）
       current = { baseUrl: input.baseUrl, client, userId: result.user.id };
       return { expiresAt: result.expiresAt, user: result.user }; // token 不出 main 进程
+      } finally {
+        if(replacing===generation) {
+          replacing=0;
+          const rejected=deferredRejection;
+          deferredRejection=undefined;
+          if(rejected)expire(rejected);
+        }
+      }
     },
 
     /** 切换目标即摘下原身份。验活期间不能借用上一个服务器的客户端。 */
@@ -379,8 +430,8 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
       const token = deps.tokenStore.load(baseUrl);
       if (token === null) return { outcome: "signed-out" };
       let rejected = false;
-      const client = deps.createClient(baseUrl, { onUnauthorized: () => {
-        if (!rejected && generation === authenticationGeneration) {
+      const client = deps.createClient(baseUrl, { onActivity:(at,sent)=>rememberWrite(client,at,sent), onUnauthorized: () => {
+        if (!rejected && (current?.client === client || generation === authenticationGeneration)) {
           rejected = true;
           if (current?.client === client) expire(current);
           else invalidate(baseUrl);
@@ -394,7 +445,12 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
           return { outcome: "signed-out" };
         current = { baseUrl, client, userId: user.id };
         return { outcome: "restored", user };
-      } catch {
+      } catch (error) {
+        if (!rejected&&generation===authenticationGeneration) {
+          const status=(error as {status?:number}|null)?.status;
+          const reason=status===0?"connection_failed":status&&status>=500?"service_unavailable":"invalid_response";
+          console.warn("session",{stage:"resume",client:"desktop",reason,correlation:crypto.randomUUID(),serverTime:null});
+        }
         // 代理返回的 HTML、断网和服务端故障都不能证明令牌过期。
         return rejected ? { outcome: "signed-out" } : { outcome: "retry" };
       }
@@ -409,11 +465,13 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
       activeId = null;
       if (!current) return;
       const { baseUrl, client } = current;
-      invalidate(baseUrl); // 先摘本地态再吊销；吊销失败（网络断等）不阻断本地登出——本地态已清，token 留服务端 30 天自然过期
+      invalidate(baseUrl); // 先摘本地态再吊销；吊销失败（网络断等）不阻断本地登出——本地态已清，服务端按该会话策略失效
       try {
         await client.logout();
       } catch (e) {
-        console.warn(`在线登出请求失败（本地登录态已清除）: ${e instanceof Error ? e.message : String(e)}`);
+        const status=(e as {status?:number}|null)?.status;
+        const reason=status===0?"connection_failed":status&&status>=500?"service_unavailable":"invalid_response";
+        console.warn("session",{stage:"logout",client:"desktop",reason,correlation:crypto.randomUUID(),serverTime:null});
       }
     },
 

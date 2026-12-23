@@ -68,6 +68,26 @@ class IdentitySessionTest {
                 .andExpect(header().doesNotExist("Set-Cookie"));
     }
 
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void rejectionDetailStaysInControlledLogs(org.springframework.boot.test.system.CapturedOutput logs) throws Exception {
+        String account="{\"username\":\"logsample\",\"password\":\"sample-pass\",\"displayName\":\"Log sample\"}";
+        mvc.perform(postJson(auth+"register",account)).andExpect(status().isCreated());
+        String bearer=login(account);
+        String owned=" WHERE user_id=(SELECT id FROM users WHERE username='logsample')";
+        for(String reason:java.util.List.of("idle_expiry","absolute_expiry","revoked","password_changed","account_disabled","identity_changed")) {
+            jdbc.update("UPDATE tokens SET last_used_at=CURRENT_TIMESTAMP,expires_at=DATEADD('DAY',1,CURRENT_TIMESTAMP),revoked=FALSE,revocation_reason=NULL"+owned);
+            if(reason.equals("idle_expiry"))jdbc.update("UPDATE tokens SET last_used_at=DATEADD('HOUR',-1,CURRENT_TIMESTAMP)"+owned);
+            else if(reason.equals("absolute_expiry"))jdbc.update("UPDATE tokens SET expires_at=DATEADD('MINUTE',-1,CURRENT_TIMESTAMP)"+owned);
+            else jdbc.update("UPDATE tokens SET revoked=TRUE,revocation_reason=?"+owned,reason);
+            String response=mvc.perform(get(auth+"sessions").header("Authorization",bearer))
+                .andExpect(status().isUnauthorized()).andReturn().getResponse().getContentAsString();
+            assertThat(response).doesNotContain(reason,"logsample",bearer);
+            assertThat(logs.getOut().lines().filter(s->s.contains("session stage=authenticate")).reduce((a,b)->b).orElse(""))
+                .contains("client=desktop reason="+reason+" correlation=","serverTime=").doesNotContain(bearer.substring(7),"logsample","sample-pass");
+        }
+    }
+
     @Test void readsDoNotRenewAndActivityIsBoundToOneDeviceAndAbsoluteExpiry() throws Exception {
         String account="{\"username\":\"foreground\",\"password\":\"sample-pass\",\"displayName\":\"Foreground\"}";
         mvc.perform(postJson(auth+"register",account)).andExpect(status().isCreated());
@@ -80,7 +100,7 @@ class IdentitySessionTest {
         assertThat(before.get(0).hasNonNull("serverTime")).isTrue();
         String active="SELECT COUNT(*) FROM tokens WHERE last_used_at>DATEADD('MINUTE',-1,CURRENT_TIMESTAMP) AND"+owned;
         assertThat(jdbc.queryForObject(active,Integer.class)).isZero();
-        var after=body(mvc.perform(post(auth+"activity").header("Authorization",bearer)).andExpect(status().isOk()).andReturn());
+        var after=body(mvc.perform(post(auth+"activity").header("Authorization",bearer)).andExpect(status().isOk()).andExpect(header().exists("X-Apicc-Activity-At")).andReturn());
         assertThat(after.size()).isOne();
         assertThat(after.get(0).path("current").asBoolean()).isTrue();
         assertThat(jdbc.queryForObject(active,Integer.class)).isOne();

@@ -1,7 +1,7 @@
 // M4-A 任务 1：adminClient 测试——注入假 fetch 钉住请求拼装（方法/路径/JSON 体/Authorization 头/
 // 查询串）与错误归一（HTTP 按 status+{code,message}；body 非 JSON → protocol_error；
 // 网络层 → network_error；401 → 会话失效回调，登录自身 401 不触发——裁定④同 desktop 语义）。
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
 import { createAdminClient, AdminApiError, AdminProtocolError } from "../../src/api/client.js";
 import { createAgentsApi } from "../../src/api/agents.js";
 
@@ -235,14 +235,23 @@ describe("adminClient 错误归一（裁定④：同 desktop onlineClient 语义
   });
 
   it("网络层异常 → network_error（status=0）", async () => {
+    const diagnostic=vi.spyOn(console,"warn").mockImplementation(()=>{});
+    onTestFinished(()=>{diagnostic.mockRestore()});
     const { impl } = fetchStub(() => {
-      throw new TypeError("fetch failed");
+      throw new TypeError("https://synthetic.invalid/secret");
     });
     const client = createAdminClient({ baseUrl: BASE, fetch: impl });
     const err = await client.me().catch((e) => e);
     expect(err).toBeInstanceOf(AdminApiError);
     expect(err.status).toBe(0);
+    expect(err.message).toBe("network_error");
     expect(err.code).toBe("network_error");
+    expect(diagnostic.mock.calls).toEqual([]);
+    const signedIn=createAdminClient({baseUrl:BASE,fetch:impl,token:"synthetic-only"});
+    await expect(signedIn.me()).rejects.toMatchObject({status:0,code:"network_error"});
+    expect(diagnostic.mock.calls).toEqual([["session",{
+      stage:"request",client:"web",reason:"connection_failed",correlation:expect.any(String),serverTime:null,
+    }]]);
   });
 
   it("超时（AbortSignal.timeout 触发 abort）→ network_error", async () => {

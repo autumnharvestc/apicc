@@ -67,6 +67,10 @@ export class OnlineApiError extends Error {
 
 /** Only known member categories cross the desktop boundary; never upstream text. */
 const memberErrorMessages: Readonly<Record<string, string>> = {
+  attachment_version_conflict: "附件版本已变化 / Attachment changed（attachment_version_conflict）",
+  attachment_bindings_conflict: "默认路径已变化 / Default bindings changed（attachment_bindings_conflict）",
+  attachment_size_limit: "附件超过大小限制 / Attachment exceeds size limit（attachment_size_limit）",
+  attachment_missing: "附件不可用 / Attachment unavailable（attachment_missing）",
   forbidden: "权限不足 / Permission denied（forbidden）", unauthorized: "当前登录授权失效，请重新登录 / Authorization expired; sign in again（unauthorized）",
   script_approval_required: "保存脚本需要批准 / Saved scripts require approval（script_approval_required）", script_permission_denied: "没有保存脚本执行权限 / Saved-script execution permission denied（script_permission_denied）",
   script_grant_changed: "保存脚本批准版本已改变 / Saved-script approval changed（script_grant_changed）", material_version_conflict: "固定材料版本已变化 / Captured material version changed（material_version_conflict）",
@@ -119,6 +123,7 @@ export interface OnlineClientDeps {
   token?: string;
   /** 会话失效事件：带 token 的请求 401 时触发（登录 401 不触发）。 */
   onUnauthorized?: () => void;
+  onActivity?: (at:string,sent:number)=>void;
 }
 
 export interface OnlineClient {
@@ -185,7 +190,7 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
     try {
       url = new URL(`${baseUrl}${opts.path}`);
     } catch (e) {
-      throw new OnlineApiError(0, "network_error", e instanceof Error ? e.message : String(e));
+      throw new OnlineApiError(0, "network_error", "network_error");
     }
     for (const [key, value] of Object.entries(opts.query ?? {})) url.searchParams.set(key, value);
     const headers: Record<string, string> = {};
@@ -195,18 +200,24 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
     if (tokenAttached) headers["Authorization"] = `Bearer ${token}`;
 
     let response: Response;
+    const sent=performance.now();
+    let timeout: AbortSignal | undefined;
     try {
       response = await doFetch(url.toString(), {
         method: opts.method,
         headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-        signal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+        signal: (timeout = AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS)),
       });
     } catch (e) {
       // 网络层失败（连接拒绝/DNS/超时 abort）统一归一 network_error（简报裁定 ③）。
-      throw new OnlineApiError(0, "network_error", e instanceof Error ? e.message : String(e));
+      throw new OnlineApiError(0, "network_error", timeout?.aborted ? "timed out" : "network_error");
     }
 
+    if(response.ok&&tokenAttached&&epoch===authenticationEpoch&&!["GET","HEAD","OPTIONS"].includes(opts.method)){
+      const at=response.headers.get("X-Apicc-Activity-At");
+      if(at)deps.onActivity?.(at,sent);
+    }
     if (!response.ok) {
       const text = await response.text();
       let body: unknown = undefined;

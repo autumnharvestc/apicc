@@ -122,7 +122,10 @@ public class AuthFilter extends OncePerRequestFilter {
                 user = token.isPresent() ? users.findById(token.get().userId()) : Optional.empty();
                 if(token.isPresent() && user.isPresent() && !user.get().disabled()) {
                     // Background reads, including device status and task lists, must not prolong a session.
-                    if (!Set.of("GET","HEAD","OPTIONS").contains(request.getMethod())) tokens.touch(tokenHash);
+                    if (!Set.of("GET","HEAD","OPTIONS").contains(request.getMethod())) {
+                        var touched=tokens.touch(tokenHash);
+                        if(touched!=null)response.setHeader("X-Apicc-Activity-At",touched.toString());
+                    }
                 } else {
                     tokens.recordRejection(tokenHash,browser);
                 }

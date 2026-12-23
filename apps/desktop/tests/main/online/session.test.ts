@@ -2,7 +2,7 @@
 // 重启语义：login 存档 → 新 session 实例（生产 = 应用重启后 main 进程新建）→ resume →
 // GET /me 验活 → 登录态恢复；只有确认的 401 清档，暂时不可达允许重试。
 // login/logout 按 baseUrl 存取凭据（tokenStore 已改造为按 baseUrl 索引）。
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
 import { createOnlineSession } from "../../../src/main/online/session.js";
 import { createOnlineClient } from "../../../src/main/online/client.js";
 import type { TokenStore } from "../../../src/main/online/tokenStore.js";
@@ -126,7 +126,12 @@ describe("online session resume（任务 2 裁定 A）", () => {
     const session = makeSession();
     await session.login({ baseUrl: SERVER_A, username: "alice", password: "password8" });
     setHandler(respond);
+    const diagnostic=vi.spyOn(console,"warn").mockImplementation(()=>{});
+    onTestFinished(()=>{diagnostic.mockRestore()});
     await expect(session.resume(SERVER_A)).resolves.toEqual({ outcome: "retry" });
+    if(_==="network")expect(diagnostic.mock.calls).toEqual([["session",{
+      stage:"resume",client:"desktop",reason:"connection_failed",correlation:expect.any(String),serverTime:null,
+    }]]);
     expect(cleared).toEqual([]);
     expect(session.current).toBeNull();
     setHandler(route);
@@ -199,4 +204,57 @@ it("rechecking the tree after reauthentication cannot transfer workspace ownersh
   setHandler(()=>json(200,{token:"other",expiresAt:"2026-10-03T00:00:00Z",user:{...USER,id:"u-2"}}));
   await expect(session.login(login)).rejects.toThrow("online-owner-mismatch");
   expect(getSaved(SERVER_A)).toBe("tok-1");
+});
+
+it("coalesces only a confirmed activity receipt for this bearer and server", async () => {
+  const {makeSession,calls,setHandler}=setup(route);
+  const session=makeSession();
+  await session.login({baseUrl:SERVER_A,username:"alice",password:"password8"});
+  const identity={userId:USER.id,baseUrl:SERVER_A};
+  const device={current:true,active:true,device:"desktop",method:"password",sessionId:crypto.randomUUID(),
+    createdAt:"2026-11-12T00:00:00Z",lastUsedAt:"2026-11-12T00:00:00Z",idleMinutes:1,
+    expiresAt:"2026-11-13T00:00:00Z",serverTime:"2026-11-12T00:00:15Z"};
+  const receipt="2026-11-12T00:00:20Z";
+  setHandler(req=>req.url.endsWith("/assets")?new Response(null,{status:204,headers:{"X-Apicc-Activity-At":receipt}}):json(200,[device]));
+  await session.identity({...identity,action:"devices"});
+  const signed={method:"PUT",headers:{Authorization:"Bearer tok-1"}};
+  await session.controlFetch(SERVER_B+"/api/v1/assets",signed);
+  await session.identity({...identity,action:"activity"});
+  await session.controlFetch(SERVER_A+"/api/v1/assets",signed);
+  expect(await session.identity({...identity,action:"activity"})).toMatchObject([{lastUsedAt:receipt}]);
+  expect(calls.filter(x=>x.url.endsWith("/activity"))).toHaveLength(1);
+  await session.identity({...identity,action:"devices"});
+  const now=vi.spyOn(performance,"now");
+  try {
+    now.mockReturnValue(10);
+    const late=session.controlFetch(SERVER_A+"/api/v1/assets",signed);
+    now.mockReturnValue(70_010);
+    await late;
+    await session.identity({...identity,action:"activity"});
+    expect(calls.filter(x=>x.url.endsWith("/activity"))).toHaveLength(2);
+  } finally {now.mockRestore();}
+});
+it("retains real 401 handling on the current client after rejecting a different owner",async()=>{
+  const {makeSession,setHandler,expirations}=setup(route);
+  const session=makeSession();
+  const login={baseUrl:SERVER_A,username:"alice",password:"password8"};
+  await session.login(login);
+  session.openWorkspace({workspaceId:"1",name:"team",myRole:"EDITOR"});
+  setHandler(()=>json(200,{token:"second",expiresAt:"2026-10-03T00:00:00Z",user:{...USER,id:"u-2"}}));
+  await expect(session.login(login)).rejects.toThrow("online-owner-mismatch");
+  setHandler(()=>json(401,{code:"unauthorized",message:"expired"}));
+  await expect(session.getTreeView("1",true)).rejects.toThrow();
+  expect(expirations).toEqual([USER.id]);
+});
+
+it("never logs the failed logout response, server, account or token",async()=>{
+  const {makeSession,setHandler}=setup(route);
+  const session=makeSession();
+  await session.login({baseUrl:SERVER_A,username:"alice",password:"password8"});
+  setHandler(()=>json(503,{code:"unavailable",message:"synthetic-sensitive-content"}));
+  const warning=vi.spyOn(console,"warn").mockImplementation(()=>{});
+  onTestFinished(()=>{warning.mockRestore()});
+  await session.logout();
+  expect(session.current).toBeNull();
+  expect(warning.mock.calls).toEqual([["session",{stage:"logout",client:"desktop",reason:"service_unavailable",correlation:expect.any(String),serverTime:null}]]);
 });

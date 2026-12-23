@@ -287,11 +287,12 @@ describe("onlineClient 错误归一", () => {
 
   it("网络层异常 → network_error", async () => {
     const { impl } = fetchStub(() => {
-      throw new TypeError("fetch failed");
+      throw new TypeError("https://synthetic.invalid/secret");
     });
     const client = createOnlineClient({ baseUrl: BASE, fetch: impl });
     const err = await client.me().catch((e) => e);
     expect(err).toBeInstanceOf(OnlineApiError);
+    expect(err.message).toBe("network_error");
     expect(err.code).toBe("network_error");
   });
 

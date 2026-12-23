@@ -102,6 +102,7 @@ class AdminServiceTest {
         assertThat(captor.getValue().id()).as("insert 前待生成（null）").isNull();
         assertThat(created.id()).isEqualTo(7L);
         verify(tokens, never()).revokeAllByUser(any());
+        verify(tokens, never()).revokeAllByUser(any(), any());
     }
 
     /** 真实服务必须在写仓储前拒绝现任 OWNER 降级；三个允许的载荷角色均受保护。 */

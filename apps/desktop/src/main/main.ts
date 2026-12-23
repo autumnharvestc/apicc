@@ -219,8 +219,8 @@ async function startDesktop() {
       }
     },
     openExternal: (url:string)=>shell.openExternal(url),
-    createClient: (baseUrl: string, hooks: { onUnauthorized: () => void }) =>
-      createOnlineClient({ baseUrl, fetch: globalThis.fetch, timeoutMs: 15_000, onUnauthorized: hooks.onUnauthorized }),
+    createClient: (baseUrl: string, hooks: { onUnauthorized: () => void; onActivity?:(at:string,sent:number)=>void }) =>
+      createOnlineClient({ baseUrl, fetch: globalThis.fetch, timeoutMs: 15_000, onUnauthorized: hooks.onUnauthorized, onActivity:hooks.onActivity }),
     tokenStore: createTokenStore({ dir: app.getPath("userData"), storage: safeStorage }),
   };
   // Personal to this desktop device. CLI uses its own root/backend; no ref sharing.

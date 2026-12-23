@@ -175,12 +175,13 @@ public class TokenRepo {
     }
 
     /** Only validated requests advance activity. Never renew absolute expiry. */
-    public void touch(String tokenHash) {
+    public Instant touch(String tokenHash) {
         var now=OffsetDateTime.now(ZoneOffset.UTC);
-        jdbc.update("""
+        int updated=jdbc.update("""
             UPDATE tokens SET last_used_at=? WHERE token_hash=? AND NOT revoked AND expires_at>?
               AND COALESCE(last_used_at,created_at)>? AND COALESCE(last_used_at,created_at)<?
             """, now,tokenHash,now,now.minusMinutes(idleMinutes),now.minusSeconds(10));
+        return updated==1?now.toInstant():null;
     }
 
     public record Device(String sessionId, String device, String method, Instant createdAt, Instant lastUsedAt,
