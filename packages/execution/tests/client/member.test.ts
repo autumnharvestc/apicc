@@ -199,7 +199,8 @@ describe('member execution client', () => {
       expect(owner.requests.filter(row=>row.url.endsWith('/cancel'))).toHaveLength(0);expect(owner.counts()).toEqual({submissions:1,verifications:0});
     }finally{target.release();await owner.client.close();await foreign.client.close();await target.close();}
   });
-  it('releases a known settled result after the existing history policy already evicted its run',async()=>{
+  // Keep the real 100-run eviction boundary in both cases, including on slower hosts.
+  it('releases a known settled result after the existing history policy already evicted its run',{timeout:15000},async()=>{
     const f=fixture();try{
       const old=await f.client.prepare(f.input,signal());await f.client.start(old,'old-result-evicted-by-history',signal());await f.client.report(context,f.input.location,f.input.runId,signal());
       for(let index=0;index<100;index++){

@@ -286,7 +286,8 @@ describe("CLI 端到端", () => {
     expect(logs.join("\n")).toContain("报告已生成");
   });
 
-  it("import --yes 导入 OpenAPI 样例退出码 0，重开工作区断言项目存在；重复导入同名并存（轨一同名放开）", async () => {
+  // Two cold CLI starts plus on-disk reloads and a final write can exceed the unit-test watchdog.
+  it("import --yes 导入 OpenAPI 样例退出码 0，重开工作区断言项目存在；重复导入同名并存（轨一同名放开）", { timeout: 15000 }, async () => {
     const sampleRoot = mkdtempSync(join(tmpdir(), "apicc-e2e-import-source-"));
     const importRoot = mkdtempSync(join(tmpdir(), "apicc-e2e-import-workspace-"));
     const sample = join(sampleRoot, "openapi-sample.yaml");
