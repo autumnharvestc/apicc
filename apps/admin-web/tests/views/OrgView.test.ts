@@ -490,9 +490,13 @@ it.each([
   expect(wrapper.find('[data-testid="sync-policy-link"]').exists()).toBe(edit);
 });
 
-it('shows only independent audit and log routes, including the non-admin project override',async()=>{
+it('C03 exposes a readable sharing directory to project viewers without granting policy actions',async()=>{
+ const {wrapper}=await mountOrg(orgHandler({detail:DETAIL_VIEWER,access:{...currentAccess,effectiveRole:'VIEWER',workspaceRole:'VIEWER',capabilities:['history.read']}}));
+ expect(wrapper.findAll('[data-testid^="org-project-collaboration-"]').map(b=>b.attributes('data-testid')?.split('-').pop())).toEqual(['sharing']);
+});
+it('shows readable copies alongside independent audit and log routes, including the non-admin project override',async()=>{
  const {wrapper}=await mountOrg(orgHandler({detail:DETAIL_VIEWER,access:{...currentAccess,effectiveRole:'VIEWER',workspaceRole:'VIEWER',capabilities:['audit.read','mock.logs.read']}}));
- expect(wrapper.findAll('[data-testid^="org-project-collaboration-"]').map(b=>b.attributes('data-testid')?.split('-').pop())).toEqual(['mock','audit']);
+ expect(wrapper.findAll('[data-testid^="org-project-collaboration-"]').map(b=>b.attributes('data-testid')?.split('-').pop())).toEqual(['sharing','mock','audit']);
  expect(wrapper.find('[data-testid^="org-project-schedule-grants-"]').exists()).toBe(false);
 });
 

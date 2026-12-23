@@ -5,6 +5,15 @@ import {AccessPolicySchema} from '../../src/api/collaboration.js';
 enableAutoUnmount(afterEach);
 const savedPolicy=()=>({...policyFixture(),saved:{formatVersion:1,scope:'project',revision:'8',gitDeadlineMs:30000},effective:{...policyFixture().effective!,savedRevision:'8',policy:{...policyFixture().effective!.policy,gitDeadlineMs:30000},sources:{...policyFixture().effective!.sources,gitDeadlineMs:'project',maxAttempts:'default'}}});
 describe('sync policy semantics and authority',()=>{
+  it('S09 keeps edits and effective policy together with technical budgets collapsed',async()=>{
+    const h=await mountSyncPolicyView();
+    const row=h.row('Git 检查总期限');
+    expect(row.findAll('td')[0]!.find('input').exists()).toBe(true);
+    expect(row.findAll('td')[1]!.text()).toContain('60 秒');
+    expect(row.get('details').attributes('open')).toBeUndefined();
+    expect(row.get('details').text()).toContain('工作区');
+    expect(h.wrapper.get('details.limits').attributes('open')).toBeUndefined();
+  });
   it('M05-1 previews explicit overrides and inheritance for the selected synchronization scope',async()=>{
     const h=await mountSyncPolicyView();
     await h.wrapper.get('[data-testid=sync-input-gitDeadlineMs]').setValue('30');

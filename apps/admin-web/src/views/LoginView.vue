@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import SessionNotice from '../components/SessionNotice.vue';
 import PasswordForm from "../components/PasswordForm.vue";
+import { rememberMemberTarget, consumeMemberTarget } from '../router/memberPublication.js';
 import { identityRedirect } from "../api/identity.js";
 import { validNewPassword } from '../api/password.js';
 /**
@@ -57,6 +58,7 @@ const displayName = ref("");
 const formError = ref("");
 const registerOk = ref(false);
 if(route.query.identity==="denied" || route.query.identity==="conflict"){
+  consumeMemberTarget();
   sessionStorage.removeItem("apicc.oidc.pending");
   formError.value=t(route.query.identity==="conflict"?"identity.conflict":"identity.denied");
 }
@@ -82,8 +84,10 @@ async function federate() {
   if(redirecting.value)return;
   redirecting.value=true;
   password.value="";
-  try { window.location.assign(await identityRedirect(props.client,"start",undefined,providers.value.length>1?provider.value:undefined)); }
-  catch { redirecting.value=false; formError.value=t("identity.denied"); }
+  try {
+    rememberMemberTarget(redirectTarget());
+    window.location.assign(await identityRedirect(props.client,"start",undefined,providers.value.length>1?provider.value:undefined)); }
+  catch { consumeMemberTarget(); redirecting.value=false; formError.value=t("identity.denied"); }
 }
 function finishPassword() {
   password.value="";
@@ -125,6 +129,7 @@ async function onLogin() {
   if(props.session.errorCode==="auth_rate_limited") props.session.error=t("identity.throttled");
   if (props.session.isAuthenticated) {
     password.value = ""; // 登录成功清密码输入，不在表单残留凭据（desktop 同）
+    consumeMemberTarget();
     await router.push(redirectTarget());
   }
 }

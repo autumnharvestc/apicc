@@ -12,7 +12,7 @@ export function projectRights(a?: Access | null) {
   const has = (code:string) => !!a?.capabilities.some(x => x === code);
   const sections = [
     ...(manage ? ['policy'] : []),
-    ...(content && has('publication.manage') ? ['sharing'] : []),
+    ...(content ? ['sharing'] : []),
     ...(content && (has('mock.manage') || has('mock.logs.read') || has('publication.manage')) ? ['mock'] : []),
     ...(content && has('audit.read') ? ['audit'] : []),
   ];

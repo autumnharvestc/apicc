@@ -331,12 +331,16 @@ public class GrantService {
         result.put("id",String.valueOf(grant.id()));result.put("publicationId",String.valueOf(grant.publication()));result.put("version",grant.version());
         result.put("purpose",grant.purpose());result.put("audience",grant.audience());result.put("responsibleId",String.valueOf(grant.responsible()));
         result.put("responsibilityEpoch",grant.responsibilityEpoch());result.put("generation",grant.generation());result.put("expiresAt",grant.expiresAt());
-        result.put("downloadAllowed",grant.downloadAllowed());result.put("revision",grant.revision());result.put("state",grant.state());
+        result.put("downloadAllowed",grant.downloadAllowed());result.put("revision",grant.revision());
+        // A read may precede expiration cleanup. Preserve the stored revision for CAS and existing end reasons.
+        boolean expired=grant.state().equals("active") && time.now().toEpochMilli()>=grant.expiresAt();
+        result.put("state",expired?"inactive":grant.state());
         result.put("operationIntent",grant.operationIntent());
         if(grant.publicId()!=null){result.put("publicId",grant.publicId());String origin=publicSettings.getBaseUrl().replaceAll("/$","");result.put(grant.purpose().equals("view")?"publicUrl":"baseUrl",origin+(grant.purpose().equals("view")?"/s/":"/mock/")+grant.publicId());}
         else result.put("memberPath","/api/v1/workspaces/"+grant.workspace()+"/projects/"+grant.project()+"/collaboration/publications/"+grant.publication());
-        if(key!=null)result.put("key",key);
-        if(grant.reason()!=null)result.put("reason",grant.reason());
+        if(key!=null && !expired)result.put("key",key);
+        if(expired)result.put("reason","expired");
+        else if(grant.reason()!=null)result.put("reason",grant.reason());
         return result;
     }
     private String random(int size){byte[] bytes=new byte[size];random.nextBytes(bytes);return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);}

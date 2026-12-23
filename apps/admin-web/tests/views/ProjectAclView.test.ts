@@ -200,6 +200,20 @@ async function mountAcl(handler: FetchHandler = aclHandler()) {
 }
 
 describe("ProjectAclView 项目选择（裁定 A/C）", () => {
+  it("separates attachment maintenance, material metadata, credentials and task execution", async () => {
+    const handler = aclHandler(), row = member("u-2");
+    const capabilities = [...row.capabilities, ...["material.read", "attachment.manage"].map(code => ({ ...row.capabilities[0], code }))];
+    const { wrapper, calls } = await mountAcl(req => req.url.endsWith("/access-members/u-2") ? json(200, { ...row, capabilities }) : handler(req));
+    antdSelect(wrapper, "acl-project-select").vm.$emit("update:value", "p-2"); await flushPromises();
+    await wrapper.get("[data-testid=acl-capabilities-u-2]").trigger("click"); await flushPromises();
+    for (const [code, title, mode] of [["material.read","查看材料元数据","allow"],["attachment.manage","维护项目附件","deny"],["credential.manage","管理凭据","deny"],["task.execute","执行任务","allow"]] as const) {
+      const input = wrapper.get('[data-testid="capability-input-' + code + '"]');
+      expect(input.attributes("aria-label")).toBe(title);
+      await input.setValue(mode);
+    }
+    await wrapper.get("[data-testid=capability-save]").trigger("click"); await flushPromises();
+    expect(calls.find(call => call.method === "PUT")?.body).toMatchObject({ capabilities: { "task.execute":"allow", "credential.manage":"deny", "material.read":"allow", "attachment.manage":"deny" } });
+  });
   it('I8 pending ACL actions remain in a local scroll table with full long-name access',async()=>{
     const name='非常长的项目名称 / Long project name '.repeat(12);const handler=pendingHandler();const {wrapper}=await mountAcl(req=>req.url.endsWith('/access-projects')?json(200,[{id:'p-1',name,contentReadable:false}]):handler(req));
     expect(wrapper.text()).toContain('待重新确认');expect(wrapper.get('[data-testid=acl-confirm-inheritance-u-2]').text()).toContain('确认恢复继承');

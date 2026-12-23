@@ -1,4 +1,5 @@
-import {afterEach,describe,expect,it} from 'vitest';
+import { safeDocument } from "../../../../packages/core/tests/collaboration/fixtures.js";
+import {afterEach,describe,expect,it,vi} from 'vitest';
 import {mount,flushPromises,enableAutoUnmount} from '@vue/test-utils';
 import {createAdminClient} from '../../src/api/client.js';
 import {createCollaborationApi,type PolicyScope} from '../../src/api/collaboration.js';
@@ -16,24 +17,89 @@ it.each([['zh-CN','访问明细','已认证公共查看','成功'],['en','Access
 });
 const activeGrant={...grant,state:'active',reason:undefined};
 type Call={path:string;method:string;body:any};
-async function harness(handler:(call:Call)=>Response|Promise<Response>=()=>Response.json(policy),locale='zh-CN',scope:PolicyScope={workspaceId:'1',projectId:'2'}){
+async function harness(handler:(call:Call)=>Response|Promise<Response>=()=>Response.json(policy),locale='zh-CN',scope:PolicyScope={workspaceId:'1',projectId:'2'},attached=false){
   localStorage.setItem('apicc.admin.locale',locale);const {i18n}=createAdminI18n();const calls:Call[]=[];
   const client=createAdminClient({token:'member',fetch:async(url,init)=>{const call={path:String(url),method:init?.method??'GET',body:init?.body?JSON.parse(String(init.body)):undefined};calls.push(call);return call.path.endsWith('/access-policy')?Response.json({revision:3,defaults:{'history.publish':'deny'},capabilities}):handler(call);}});const api=createCollaborationApi(client);
   // The independently valid complete producer shape must parse before DOM targets.
   expect(await api.policy(scope)).toMatchObject({revision:2});calls.length=0;
-  const wrapper=mount(CollaborationView,{props:{api,scope,userId:'7'},global:{plugins:[i18n]}});await flushPromises();
+  const wrapper=mount(CollaborationView,{...(attached?{attachTo:document.body}:{}),props:{api,scope,userId:'7'},global:{plugins:[i18n]}});await flushPromises();
   return {wrapper,calls,api,i18n};
 }
-async function sharingHarness(override?:(call:Call)=>Response|undefined|Promise<Response|undefined>,locale='zh-CN'){
+async function sharingHarness(override?:(call:Call)=>Response|undefined|Promise<Response|undefined>,locale='zh-CN',attached=false){
   const sharingPolicy={...policy,settings:policy.settings.map(row=>row.code==='externalSharingAllowed'?{...row,local:true,effective:true}:row)};
-  const h=await harness(async call=>(await override?.(call))??Response.json(call.path.endsWith('/collaboration/policy')?sharingPolicy:call.path.endsWith('/access')?currentAccess:call.path.includes('/mock-logs')?logs:call.path.includes('/audit')?audit:call.path.includes('/grants?')?grants:call.path.includes('/publications?')?{items:[{...publication,enabled:true}],nextCursor:'publications-next'}:publicationBody),locale);
+  const h=await harness(async call=>(await override?.(call))??Response.json(call.path.endsWith('/collaboration/policy')?sharingPolicy:call.path.endsWith('/access')?currentAccess:call.path.includes('/mock-logs')?logs:call.path.includes('/audit')?audit:call.path.includes('/grants?')?grants:call.path.includes('/publications?')?{items:[{...publication,enabled:true}],nextCursor:'publications-next'}:publicationBody),locale,undefined,attached);
   await h.wrapper.get('[data-testid=publications-load]').trigger('click');await flushPromises();
   expect(h.wrapper.text()).toContain('v2');
   await h.wrapper.get('[data-testid=publication-select-41]').trigger('click');await flushPromises();
-  expect(h.wrapper.find('[data-testid=grant-42]').exists()).toBe(true);
+  expect(h.wrapper.find('[data-testid=publication-select-41]').exists()).toBe(true);
   return h;
 }
 describe('publication and grant management',()=>{
+  it('C14 reissues only after accepting new responsibility and discards approval when the audience changes',async()=>{
+    const departed={...grant,reason:'responsibility_changed',responsibleId:'98'};
+    const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/grants?')?Response.json({...grants,items:[departed]}):call.method==='POST'?Response.json({...activeGrant,id:'77',key:'synthetic-new-key'}):undefined,'en');
+    const create=()=>wrapper.get('[data-testid=grant-create]');
+    const accept=()=>wrapper.get('[data-testid=confirm-responsibility]');
+    await create().trigger('click');await flushPromises();
+    expect(calls.filter(row=>row.method==='POST')).toHaveLength(0);
+    expect(wrapper.text()).toContain('Old keys stay inactive');
+    await accept().setValue(true);await wrapper.get('[data-testid=grant-audience]').setValue('external');
+    expect((accept().element as HTMLInputElement).checked).toBe(false);
+    expect(create().attributes('disabled')).toBeDefined();
+    await accept().setValue(true);await create().trigger('click');await flushPromises();
+    expect(calls.filter(row=>row.method==='POST')).toHaveLength(1);
+    expect(calls.find(row=>row.method==='POST')?.path).toMatch(/publications\/41\/grants$/);
+  });
+  it('C14 displays live remaining quotas and active references and hides stale balances after a failed refresh', async()=>{
+    const count={used:2,limit:10,source:'project'};let fail=false;
+    const {wrapper}=await harness(call=>call.path.endsWith('/usage')?fail?Response.json({code:'forbidden',message:'Denied'},{status:403}):Response.json({
+      storage:{used:99,limit:120,source:'workspace'},previews:count,copies:count,uploads:count,external:count,
+      references:3,mockLogs:6,reserved:12,observedAt:1798000000000
+    }):Response.json(call.path.endsWith('/access')?currentAccess:policy),'en');
+    await wrapper.get('[data-testid=usage-refresh]').trigger('click');await flushPromises();
+    expect(wrapper.get('[data-testid=usage-storage]').text()).toContain('21 B');
+    expect(wrapper.get('[data-testid=usage-previews]').text()).toContain('8');
+    expect(wrapper.text()).toContain('Active references 3');
+    fail=true;await wrapper.get('[data-testid=usage-refresh]').trigger('click');await flushPromises();
+    expect(wrapper.find('[data-testid=usage-storage]').exists()).toBe(false);
+    expect(wrapper.text()).toContain('Usage unavailable');
+  });
+  it('C10 Escape returns focus to the chosen publication and preserves its filter', async()=>{
+    const {wrapper,calls}=await sharingHarness(undefined,'en',true);
+    try{
+      await wrapper.get('[data-testid=filter-kind]').setValue('mock');await flushPromises();
+      await wrapper.get('[data-testid=publication-select-41]').trigger('click');await flushPromises();
+      await wrapper.get('[data-testid=grant-duration]').trigger('keydown',{key:'Escape'});await flushPromises();
+      expect(wrapper.find('[data-testid=selected-publication]').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.get('[data-testid=publication-select-41]').element);
+      expect((wrapper.get('[data-testid=filter-kind]').element as HTMLSelectElement).value).toBe('mock');
+      expect(calls.filter(c=>c.method!=='GET')).toHaveLength(0);
+    }finally{wrapper.unmount();}
+  });
+  it('C04 rechecks the revoked row and external totals and refuses inactive rotation', async()=>{
+    let revoked=false;
+    const {wrapper,calls}=await sharingHarness(call=>{
+      if(call.method==='DELETE'){revoked=true;return new Response(null,{status:204});}
+      if(call.path.includes('/publications?'))return Response.json({items:[{...publication,activeExternalGrants:revoked?0:1}],nextCursor:null});
+      if(call.path.includes('/grants?'))return Response.json({...grants,items:[revoked?{...grant,reason:'revoked',revision:3}:activeGrant]});
+    },'en');
+    await wrapper.get('[data-testid=grant-revoke-42]').trigger('click');await flushPromises();
+    document.querySelector<HTMLElement>('[data-testid=grant-revoke-confirm]')!.click();await flushPromises();
+    expect(wrapper.text()).toContain('Active external grants: 0');
+    expect(wrapper.get('[data-testid=grant-rotate-42]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid=grant-revoke-42]').attributes('disabled')).toBeDefined();
+    expect(calls.filter(c=>c.method!=='GET')).toHaveLength(1);
+  });
+  it('C05 summaries show active grants and requery the selected publication kind',async()=>{
+    const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/publications?') ? Response.json({
+      items:call.path.includes('kind=report')?[]:[{...publication,title:'June release',activeExternalGrants:2}],nextCursor:null
+    }):undefined,'en');
+    expect(wrapper.text()).toContain('June release');expect(wrapper.text()).toContain('Active external grants: 2');
+    await wrapper.get('[data-testid=filter-kind]').setValue('report');await flushPromises();
+    expect(calls.at(-1)?.path).toContain('kind=report');
+    expect(wrapper.text()).toContain('No matching copies');
+    expect(wrapper.find('[data-testid=selected-publication]').exists()).toBe(false);
+  });
   it.each([401,408,503] as const)('A01-7 late HTTP %s after leaving a scope preserves only genuinely uncertain requests',async status => {
     let release!:(value:Response)=>void;
     const response = new Promise<Response>(resolve=>{release=resolve;});
@@ -211,12 +277,17 @@ describe('publication and grant management',()=>{
   it.each([true,false])('I4 initial Mock enabled=%s shows saved state and an explicit next action',async(enabled)=>{
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/publications?')?Response.json({items:[{...publication,enabled}],nextCursor:null}):undefined);
     expect(wrapper.get('[data-testid=selected-publication]').text()).toContain('v2');expect.soft(wrapper.text()).toContain(enabled?'对象开关：已启用':'对象开关：已停用');expect.soft(wrapper.text()).toContain('来源：发布目录元数据');
+    expect((wrapper.get('[data-testid=grant-create]').element as HTMLButtonElement).disabled).toBe(!enabled);
     expect.soft(wrapper.get('[data-testid=mock-enable]').text()).toBe(enabled?'停用共享 Mock':'启用共享 Mock');expect.soft(wrapper.text()).toContain('未采集');expect(calls.filter(call=>call.method!=='GET')).toHaveLength(0);
   });
   it.each([['grant_revision_conflict','revision conflict'],['collaboration_grant_limit','grant quota'],['grant_inactive','inactive'],['grant_publication_disabled','publication is disabled']] as const)('I5 known %s has a readable English reason and safe next step',async(code,reason)=>{
-    const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/publications?')&&code==='grant_publication_disabled'?Response.json({items:[publication],nextCursor:null}):call.path.includes('/grants?')?Response.json({...grants,items:[activeGrant]}):call.method==='POST'?Response.json({code,message:'授权操作不满足当前条件'},{status:409}):undefined,'en');
+    const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/grants?')?Response.json({...grants,items:[activeGrant]}):call.method==='POST'?Response.json({code,message:'授权操作不满足当前条件'},{status:409}):undefined,'en');
     expect(wrapper.find('[data-testid=grant-42]').exists()).toBe(true);await wrapper.get(`[data-testid=${code==='grant_revision_conflict'||code==='grant_inactive'?'grant-rotate-42':'grant-create'}]`).trigger('click');await flushPromises();
     if(code==='grant_revision_conflict'||code==='grant_inactive'){document.querySelector<HTMLElement>('[data-testid=grant-rotate-confirm]')!.click();await flushPromises();}
+    if (code==='grant_publication_disabled') {
+      expect((wrapper.get('[data-testid=grant-create]').element as HTMLButtonElement).disabled).toBe(true);
+      expect(wrapper.get('[data-testid=mock-enable]').text()).toContain('Enable');
+    }
     expect.soft(wrapper.get('[role=alert]').text()).toContain(reason);expect.soft(wrapper.get('[role=alert]').text()).toMatch(/Reload|adjust|administrator|new grant/);expect.soft(wrapper.get('[role=alert]').text()).toContain(code);expect(calls.filter(call=>call.method==='POST')).toHaveLength(1);
   });
   it.each(['next','logs','mock','revoke','refresh'] as const)('late %s response stays bound to its original publication selection',async(command)=>{
@@ -235,6 +306,13 @@ describe('publication and grant management',()=>{
       if(call.path.includes('/publications/41/grants?'))return Response.json({...grants,nextCursor:'A-next'});
     });
     await wrapper.get(`[data-testid=${{next:'grants-next',logs:'mock-logs-load',mock:'mock-enable',revoke:'grant-revoke-42',refresh:'grants-refresh'}[command]}]`).trigger('click');await flushPromises();
+    if (command === 'mock') {
+      expect(calls.some(call => call.path.endsWith('/41/disable'))).toBe(false);
+      document.querySelector<HTMLButtonElement>('[data-testid=mock-switch-cancel]')!.click(); await flushPromises();
+      expect(calls.some(call => call.path.endsWith('/41/disable'))).toBe(false);
+      await wrapper.get('[data-testid=mock-enable]').trigger('click'); await flushPromises();
+      document.querySelector<HTMLButtonElement>('[data-testid=mock-switch-confirm]')!.click(); await flushPromises();
+    }
     if (command === 'revoke') {
       await flushPromises();
       document.querySelector<HTMLElement>('[data-testid="grant-revoke-cancel"]')!.click();
@@ -263,6 +341,15 @@ describe('publication and grant management',()=>{
     await wrapper.get('[data-testid=publication-select-43]').trigger('click');await flushPromises();expect(wrapper.get('[data-testid=selected-publication]').text()).toContain('v3');
     expect.soft(wrapper.find('[data-testid=mock-enable]').exists()).toBe(false);expect.soft(wrapper.find('[data-testid=mock-logs-load]').exists()).toBe(false);expect.soft(wrapper.text()).not.toContain('对象启用只代表');
   });
+  it('C09 changing a Mock selection invalidates the confirmation without updating either publication', async () => {
+    const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/publications?') ? Response.json({
+      items:[publication,{...publication,id:'43',version:3}], nextCursor:null}) : undefined);
+    await wrapper.get('[data-testid=mock-enable]').trigger('click'); await flushPromises();
+    expect(document.querySelector('[data-testid=mock-switch-confirm]')).not.toBeNull();
+    await wrapper.get('[data-testid=publication-select-43]').trigger('click'); await flushPromises();
+    expect(document.querySelector('[data-testid=mock-switch-confirm]')).toBeNull();
+    expect(calls.filter(c=>c.method!=='GET')).toHaveLength(0);
+  });
   it('a late prior-publication log error cannot replace the current selection error',async()=>{
     let release!:(response:Response)=>void;const gate=new Promise<Response>(resolve=>{release=resolve;});
     const {wrapper}=await sharingHarness(call=>call.path.includes('/publications?')?Response.json({items:[{...publication,enabled:true},{...publication,id:'43',version:3,enabled:true}],nextCursor:null}):call.path.includes('/publications/43/grants?')?Response.json({...grants,items:[]}):call.path.includes('/publications/41/mock-logs')?gate:call.path.includes('/publications/43/mock-logs')?Response.json({code:'B_current_error',message:'B current error'},{status:500}):undefined);
@@ -275,12 +362,12 @@ describe('publication and grant management',()=>{
   });
   it('Mock caller without mock.manage cannot toggle an otherwise visible publication',async()=>{
     const {wrapper,calls}=await sharingHarness(call=>call.path.endsWith('/access')?Response.json({...currentAccess,capabilities:currentAccess.capabilities.filter(code=>code!=='mock.manage')}):undefined);
-    expect(wrapper.find('[data-testid=grant-42]').exists()).toBe(true);await wrapper.get('[data-testid=mock-enable]').trigger('click');await flushPromises();
+    expect(wrapper.find('[data-testid=grant-create]').exists()).toBe(false);await wrapper.get('[data-testid=mock-enable]').trigger('click');await flushPromises();
     expect.soft((wrapper.get('[data-testid=mock-enable]').element as HTMLButtonElement).disabled).toBe(true);expect(calls.filter(c=>c.method==='POST')).toHaveLength(0);
   });
   it('a late grants directory cannot replace the currently selected publication directory',async()=>{
     let release!:(value:Response)=>void;const gate=new Promise<Response>(resolve=>{release=resolve;});let delayed=false;
-    const {wrapper}=await sharingHarness(call=>call.path.includes('/publications?')?Response.json({items:[publication,{...publication,id:'43',version:3}],nextCursor:null}):call.path.includes('/publications/41/grants?')&&delayed?gate:call.path.includes('/publications/43/grants?')?Response.json({...grants,items:[{...grant,id:'44'}]}):undefined);
+    const {wrapper}=await sharingHarness(call=>call.path.includes('/publications?')?Response.json({items:[publication,{...publication,id:'43',version:3}],nextCursor:null}):call.path.includes('/publications/41/grants?')&&delayed?gate:call.path.includes('/publications/43/grants?')?Response.json({...grants,items:[{...grant,id:'44',publicationId:'43'}]}):undefined);
     delayed=true;await wrapper.get('[data-testid=publication-select-41]').trigger('click');await flushPromises();await wrapper.get('[data-testid=publication-select-43]').trigger('click');await flushPromises();expect(wrapper.find('[data-testid=grant-44]').exists()).toBe(true);
     release(Response.json(grants));await flushPromises();expect(wrapper.find('[data-testid=grant-44]').exists()).toBe(true);
   });
@@ -402,6 +489,8 @@ describe('publication and grant management',()=>{
   it('Mock state and three audit provenances are readable with nullable facts and observation limits in English',async()=>{
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/publications?')?Response.json({items:[publication],nextCursor:null}):undefined,'en');
     await wrapper.get('[data-testid=mock-enable]').trigger('click');await flushPromises();
+    expect(calls.some(c=>c.path.endsWith('/enable'))).toBe(false);
+    document.querySelector<HTMLButtonElement>('[data-testid=mock-switch-confirm]')!.click(); await flushPromises();
     expect(calls.find(c=>c.path.endsWith('/enable'))?.body).toEqual({expectedRevision:3});
     await wrapper.get('[data-testid=mock-logs-load]').trigger('click');await wrapper.get('[data-testid=audit-load]').trigger('click');await flushPromises();
     expect(wrapper.get('[data-testid=logs-loaded]').text()).toBe('1');expect(wrapper.get('[data-testid=audit-loaded]').text()).toBe('3');
@@ -415,21 +504,23 @@ describe('publication and grant management',()=>{
   });
   it.each([59999,180001])('keeps invalid requested duration %s visible and sends no create',async(value)=>{
     const {wrapper,calls}=await sharingHarness(call=>call.method==='POST'?Response.json({...activeGrant,key:'secret'}):undefined);
+    await wrapper.get('[data-testid=grant-unit]').setValue('1');
     await wrapper.get('[data-testid=grant-duration]').setValue(String(value));await wrapper.get('[data-testid=grant-create]').trigger('click');await flushPromises();
     expect.soft(calls.filter(c=>c.method==='POST')).toHaveLength(0);expect.soft((wrapper.get('[data-testid=grant-duration]').element as HTMLInputElement).value).toBe(String(value));expect(wrapper.text()).toContain('期限必须');
   });
   it.each(['external','download'] as const)('honors the current %s policy constraint without changing the chosen draft',async(kind)=>{
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/grants?')?Response.json({...grants,constraints:{...grants.constraints,externalSharingAllowed:{value:kind!=='external',source:'workspace'}}}):call.method==='POST'?Response.json({...activeGrant,key:'secret'}):undefined);
-    if(kind==='download')await wrapper.get('[data-testid=grant-download]').setValue(true);
-    await wrapper.get('[data-testid=grant-create]').trigger('click');await flushPromises();
-    expect.soft(calls.filter(c=>c.method==='POST')).toHaveLength(0);expect(wrapper.text()).toContain(kind==='external'?'分享未获':'下载未获');
+    expect(wrapper.get('[data-testid=grant-audience] option[value=external]').attributes('disabled') !== undefined).toBe(kind==='external');
+    expect(wrapper.find('[data-testid=grant-download]').exists()).toBe(false); // Mock grants are for calls only.
+    expect(calls.filter(c=>c.method==='POST')).toHaveLength(0);
   });
   it('CAS refresh reads current publication and changed constraints while retaining the edited duration',async()=>{
-    let refreshed=false;const {wrapper,calls}=await sharingHarness(call=>call.method==='POST'?Response.json({code:'publication_revision_conflict',message:'opaque'},{status:409}):call.path.includes('/grants?')&&refreshed?Response.json({...grants,constraints:{...grants.constraints,defaultShareDurationMs:{value:60000,source:'workspace'},maxShareDurationMs:{value:90000,source:'upper-ceiling'}}}):undefined);
-    await wrapper.get('[data-testid=grant-duration]').setValue('150000');await wrapper.get('[data-testid=grant-create]').trigger('click');await flushPromises();refreshed=true;
+    let refreshed=false;const {wrapper,calls}=await sharingHarness(call=>
+      call.path.endsWith('/publications/41') ? Response.json({...publicationBody,enabled:true,revision:4}) : call.method==='POST'?Response.json({code:'publication_revision_conflict',message:'opaque'},{status:409}):call.path.includes('/grants?')&&refreshed?Response.json({...grants,constraints:{...grants.constraints,defaultShareDurationMs:{value:60000,source:'workspace'},maxShareDurationMs:{value:90000,source:'upper-ceiling'}}}):undefined);
+    await wrapper.get('[data-testid=grant-duration]').setValue('2.5');await wrapper.get('[data-testid=grant-create]').trigger('click');await flushPromises();refreshed=true;
     const before=calls.length;await wrapper.get('[data-testid=grants-refresh]').trigger('click');await flushPromises();
     expect.soft(calls.slice(before).map(c=>c.path)).toEqual(['/api/v1/workspaces/1/projects/2/collaboration/publications/41','/api/v1/workspaces/1/projects/2/collaboration/publications/41/grants?limit=50']);
-    expect.soft((wrapper.get('[data-testid=grant-duration]').element as HTMLInputElement).value).toBe('150000');
+    expect.soft((wrapper.get('[data-testid=grant-duration]').element as HTMLInputElement).value).toBe('2.5');
     expect.soft(calls.filter(c=>c.method==='POST')).toHaveLength(1);
     await wrapper.get('[data-testid=grant-create]').trigger('click');await flushPromises();
     expect.soft(calls.filter(c=>c.method==='POST')).toHaveLength(1);expect(wrapper.text()).toContain('期限必须');
@@ -442,10 +533,14 @@ describe('publication and grant management',()=>{
   });
   it.each(['create','rotate','revoke'] as const)('%s uses displayed CAS and shows a secret only for an actual one-time reply',async(command)=>{
     const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/grants?')&&command==='rotate'?Response.json({...grants,items:[activeGrant]}):call.method==='DELETE'?new Response(null,{status:204}):call.method==='POST'?Response.json({...activeGrant,key:'one-time-secret'}):undefined);
-    if(command==='create')await wrapper.get('[data-testid=grant-duration]').setValue('60000');
+    if(command==='create'){
+      await wrapper.get('[data-testid=grant-audience]').setValue('external');
+      await wrapper.get('[data-testid=grant-duration]').setValue('1');
+    }
     await wrapper.get(`[data-testid=${command==='create'?'grant-create':`grant-${command}-42`}]`).trigger('click');await flushPromises();
     if (command !== 'create') {
       const confirm = () => document.querySelector<HTMLElement>('[data-testid=grant-'+command+'-confirm]');
+      expect(confirm()?.closest('[role=dialog]')?.querySelector('.prompt')?.textContent).toContain('UTC');
       expect(calls.filter(call => call.method !== 'GET')).toHaveLength(0);
       document.querySelector<HTMLElement>('[data-testid=grant-'+command+'-cancel]')!.click();
       await flushPromises(); expect(confirm()).toBeNull();
@@ -542,4 +637,82 @@ describe('collaboration readable policy table',()=>{
     const {wrapper}=await harness();expect(wrapper.findAll('[data-testid^=collaboration-setting-]')).toHaveLength(5);
     expect(wrapper.get('[data-testid=collaboration-input-rpcConnectTimeoutMs]').attributes('disabled')).toBeDefined();
   });
+});
+
+it('C01 reviews the selected fixed copy, copies its member URL without a grant and confirms external sharing', async () => {
+  const { policyRevision, ...base } = publication;
+  const copy = { ...base, enabled: true, kind: 'document', source: { ...base.source, kind:'document' }, artifact: safeDocument() };
+  const writeText = vi.fn(async () => {});
+  const saved = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
+  try {
+    const {wrapper,calls} = await sharingHarness(call => {
+      if (call.path.includes('/publications?')) return Response.json({items:[{...publication,enabled:true,kind:'document',source:copy.source}],nextCursor:null});
+      if (call.path.endsWith('/publications/41')) return Response.json(copy);
+    });
+    expect(wrapper.text()).toContain('公开示例');
+    for(let i=0;i<2;i++) { await wrapper.get('[data-testid=copy-member]').trigger('click'); await flushPromises(); }
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(writeText).toHaveBeenCalledWith(location.origin + '/workspaces/1/projects/2/publications/41');
+    expect(wrapper.find('[data-testid=grant-duration]').exists()).toBe(false);
+    await wrapper.get('[data-testid=grant-audience]').setValue('external');
+    expect(wrapper.get('[data-testid=grant-download]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid=grant-create]').attributes('disabled')).toBeDefined();
+    expect(calls.filter(c=>c.method==='POST')).toHaveLength(0);
+    await wrapper.get('[data-testid=confirm-content]').setValue(true);
+    expect(wrapper.get('[data-testid=grant-create]').attributes('disabled')).toBeUndefined();
+  } finally { if(saved) Object.defineProperty(navigator,'clipboard',saved); else Reflect.deleteProperty(navigator,'clipboard'); }
+});
+
+it('C07 clears management when the selected copy leaves the page, supports previous on an empty next page', async()=>{
+ const {wrapper,calls}=await sharingHarness(call=>call.path.includes('cursor=publications-next')?Response.json({items:[],nextCursor:null}):undefined);
+ await wrapper.get('[data-testid=publications-next]').trigger('click');await flushPromises();
+ expect(wrapper.find('[data-testid=grant-create]').exists()).toBe(false);
+ await wrapper.get('[data-testid=publications-prev]').trigger('click');await flushPromises();
+ expect(wrapper.find('[data-testid=publication-select-41]').exists()).toBe(true);
+ expect(calls.at(-1)!.path).not.toContain('cursor=');
+});
+it('C07 reads the previous grant page on the same publication, rejecting mismatched grant owners', async()=>{
+ const {wrapper,calls}=await sharingHarness(call=>call.path.includes('/grants?')?Response.json({...grants,items:call.path.includes('cursor=')?[{...grant,publicationId:'99'}]:grants.items,nextCursor:'next-grants'}):undefined);
+ await wrapper.get('[data-testid=grants-next]').trigger('click');await flushPromises();
+ expect(wrapper.find('[data-testid=grant-42]').exists()).toBe(false);
+ await wrapper.get('[data-testid=grants-prev]').trigger('click');await flushPromises();
+ expect(wrapper.find('[data-testid=grant-42]').exists()).toBe(true);
+ expect(calls.at(-1)!.path).toContain('/publications/41/grants?');
+});
+
+it('C05 C06 shares a Mock call for one hour and explicitly copies the address and header, clearing on refresh',async()=>{
+  const writeText = vi.fn(async()=>{});
+  const saved = Object.getOwnPropertyDescriptor(navigator,'clipboard');
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
+  try {
+    const {wrapper,calls} = await sharingHarness(call=>call.method==='POST'?Response.json({...activeGrant,audience:'members',key:'one-time-secret',baseUrl:'https://mock.test/base'}):call.path.includes('/grants?')?Response.json({...grants,constraints:{...grants.constraints,maxShareDurationMs:{value:7200000,source:'workspace'}}}):undefined);
+    await wrapper.get('[data-testid=grant-unit]').setValue('3600000');
+    await wrapper.get('[data-testid=grant-duration]').setValue('1');
+    await wrapper.get('[data-testid=grant-create]').trigger('click');await flushPromises();
+    expect(calls.find(call=>call.method==='POST')?.body).toMatchObject({durationMs:3600000,audience:'members',purpose:'call',downloadAllowed:false});
+    await wrapper.get('[data-testid=copy-grant]').trigger('click');await flushPromises();
+    expect(writeText).toHaveBeenCalledWith('https://mock.test/base\nX-Apicc-Mock-Key: one-time-secret');
+    expect(wrapper.text()).toContain('登录');
+    await wrapper.get('[data-testid=grants-refresh]').trigger('click');await flushPromises();
+    expect(wrapper.find('[data-testid=copy-grant]').exists()).toBe(false);
+  } finally { if(saved)Object.defineProperty(navigator,'clipboard',saved);else Reflect.deleteProperty(navigator,'clipboard'); }
+});
+
+it('C03 refreshes the effective grant policy after rejection without resending',async()=>{
+  let disabled=false;
+  const {wrapper,calls}=await sharingHarness(call=>{
+    if(call.method==='POST'){
+      disabled=true;
+      return Response.json({code:'grant_policy_disabled',message:'disabled'},{status:403});
+    }
+    if(disabled && call.path.includes('/grants?'))return Response.json({...grants,constraints:{
+      ...grants.constraints,externalSharingAllowed:{value:false,source:'project'}
+    }});
+  });
+  await wrapper.get('[data-testid=grant-audience]').setValue('external');
+  await wrapper.get('[data-testid=grant-create]').trigger('click');await flushPromises();
+  expect(calls.filter(call=>call.method==='POST')).toHaveLength(1);
+  expect(wrapper.get('[data-testid=grant-audience] option[value=external]').attributes('disabled')).toBeDefined();
+  expect(wrapper.find('[data-testid=grant-create]:enabled').exists()).toBe(false);
 });

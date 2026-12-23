@@ -82,11 +82,11 @@ onBeforeUnmount(() => editor.value.leave());
     </div>
 
     <template v-if="view">
-      <div class="limits">
-        <span class="limit-note">{{ t('sync.deploymentReadOnly') }}</span>
+      <details class="limits">
+        <summary class="limit-note">{{ t('sync.deploymentReadOnly') }}</summary>
         <span class="limit-item">{{ t('sync.wire') }}: <b class="num">{{ view.deploymentLimits.maxWireBytes / 1048576 }} MiB</b></span>
         <span class="limit-item">{{ t('sync.reserve') }}: <b class="num">{{ view.deploymentLimits.envelopeReserveBytes / 1048576 }} MiB</b></span>
-      </div>
+      </details>
       <p v-if="!changes.length" class="hint">{{ t('sync.nextCheck') }}</p>
       <div v-if="view.status === 'invalid'" class="alert" role="alert">
         <ExclamationCircleOutlined class="alert-icon" />

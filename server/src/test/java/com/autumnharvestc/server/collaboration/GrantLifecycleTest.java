@@ -342,6 +342,27 @@ class GrantLifecycleTest extends GrantHttpFixture {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM collaboration_storage_references WHERE owner_kind='GRANT' AND owner_id=?",Long.class,grant.path("id").asLong())).isZero();
         defaults();inactive(read(grant,grant.path("key").asText()),"policy_changed");
     }
+    @Test void managementShowsExpirationWithoutPublicReadOrGrantMutation()throws Exception {
+        var f=fixture();
+        var publication=fixedDocument(f);
+        long expiry=artifactTime.now().toEpochMilli()+60000;
+        var grant=createGrant(f,publication,grantCommand("view","external").put("expiresAt",expiry));
+        var path=collaboration(f)+"/grants/"+grant.path("id").asText();
+        var directory=collaboration(f)+"/publications/"+publication.path("id").asText()+"/grants";
+        artifactTime.advance(59999);
+        request(f.owner().token(),get(path),Map.of()).andExpect(status().isOk())
+            .andExpect(jsonPath("$.state").value("active"));
+        artifactTime.advance(1);
+        var entry=body(request(f.owner().token(),get(path),Map.of()).andExpect(status().isOk()));
+        var row=body(request(f.owner().token(),get(directory),Map.of()).andExpect(status().isOk())).path("items").get(0);
+        for(var result:List.of(entry,row)){
+            assertThat(result.path("id")).isEqualTo(grant.path("id"));
+            assertThat(result.path("state").asText()).isEqualTo("inactive");
+            assertThat(result.path("reason").asText()).isEqualTo("expired");
+            assertThat(result.path("revision").asInt()).isEqualTo(1);
+        }
+        assertThat(jdbc.queryForObject("SELECT state FROM collaboration_grants WHERE id=?",String.class,grant.path("id").asLong())).isEqualTo("active");
+    }
     @ParameterizedTest @ValueSource(strings={"delete","cleanup"})
     void expiredUnreadGrantDoesNotBreakPolicyAfterNormalArtifactRemoval(String removal)throws Exception {
         var f=fixture();var publication=fixedDocument(f);long expiry=artifactTime.now().toEpochMilli()+60000;

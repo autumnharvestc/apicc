@@ -28,6 +28,8 @@ import { createSchedulingStore, type SchedulingStore } from '../stores/schedulin
 import SchedulePolicyView from '../views/SchedulePolicyView.vue';
 import NotificationChannelsView from '../views/NotificationChannelsView.vue';
 import ProjectScheduleGrantsView from '../views/ProjectScheduleGrantsView.vue';
+import MemberPublicationView from '../views/MemberPublicationView.vue';
+import { consumeMemberTarget } from './memberPublication.js';
 import CollaborationView from '../views/CollaborationView.vue';
 import {createCollaborationApi} from '../api/collaboration.js';
 import OperationsView from '../views/OperationsView.vue';
@@ -61,6 +63,14 @@ export function createAppRoutes(deps: AppRouterDeps): RouteRecordRaw[] {
   const scheduling=deps.scheduling??createSchedulingStore({client:deps.client});
   const collaboration=createCollaborationApi(deps.client);
   return [
+    {
+      path: '/workspaces/:id/projects/:projectId/publications/:publicationId',
+      name: 'member-publication', component: MemberPublicationView, meta: {requiresAuth: true},
+      props: route => ({
+        api: collaboration, scope: {workspaceId: String(route.params.id), projectId: String(route.params.projectId)},
+        publicationId: String(route.params.publicationId), userId: deps.session.user?.id,
+      }),
+    },
     { path: "/login", name: "login", component: LoginView, props: { session: deps.session, client: deps.client } },
     {
       // 父路由不具名（任务 3 审查次要 3 顺修）：无名父路由 + 空 path 子路由组合无 vue-router
@@ -113,7 +123,11 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     // 会以默认 USER 误判。initialize 自吞错误恒 resolve（失败已清档/跳转），此处无需 try。
     await deps.sessionReady;
     if (to.name === "login" && to.query.identity === "success" && deps.session.isAuthenticated) {
-      return { name: "workspaces", replace: true };
+      const target = consumeMemberTarget();
+      return target ? { path: target, replace: true } : { name: "workspaces", replace: true };
+    }
+    if (to.name === 'member-publication' && (to.hash || Object.keys(to.query).length)) {
+      return {path: to.path, replace: true};
     }
     if (to.meta.requiresAuth === true && !deps.session.token) {
       return { name: "login", query: { redirect: to.fullPath } };

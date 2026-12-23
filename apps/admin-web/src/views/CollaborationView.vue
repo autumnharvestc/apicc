@@ -2,6 +2,11 @@
 import {usePendingGrants} from '../composables/pendingGrants.js';
 import {useDraftRevision} from '../composables/draftRevision.js';
 import RevisionNotice from '../components/RevisionNotice.vue';
+import PublicationOrigin from '../components/PublicationOrigin.vue';
+import PublicationContent from '../components/PublicationContent.vue';
+import { memberPublicationPath } from '@apicc/execution/client/collaboration';
+import SharingUsage from '../components/SharingUsage.vue';
+import SharingRisks from '../components/SharingRisks.vue';
 import AccessGuard from '../components/AccessGuard.vue';
 import ConfirmChange from "../components/ConfirmChange.vue";
 import {projectAccess, projectRights} from '../composables/projectRights.js';
@@ -50,7 +55,18 @@ const access=ref<Awaited<ReturnType<CollaborationApi['access']>>|null>(null);
 const publications=ref<Awaited<ReturnType<CollaborationApi['publications']>>|null>(null);
 const selected=ref<CollaborationPublicationMetadata|null>(null);
 const grantPage=ref<Awaited<ReturnType<CollaborationApi['grants']>>|null>(null);
-const duration=ref(120000);const audience=ref<'members'|'external'>('external');const download=ref(false);
+const duration=ref(120000);const audience=ref<'members'|'external'>('members');const download=ref(false);
+const units = { days:86400000, hours:3600000, minutes:60000, ms:1 };
+const unit = ref<number>(units.days);
+const displayedDuration = computed({
+  get: () => duration.value / unit.value,
+  set: (number: number) => { duration.value = Number(number) * unit.value; durationEdited.value = true; },
+});
+function setDefaultDuration(value: number) {
+  if (durationEdited.value) return;
+  unit.value = Object.values(units).find(factor => value % factor === 0) ?? 1;
+  duration.value = value;
+}
 const durationEdited=ref(false);const currentConstraints=ref<NonNullable<typeof grantPage.value>['constraints']|null>(null);
 const oneTime=ref<CollaborationGrant|null>(null);
 let selectionGeneration=0;
@@ -58,11 +74,153 @@ const { pending: pendingIntents, unavailable: journalUnavailable, begin, finish 
 const pendingSelected = computed(() => selected.value && pendingIntents.value[selected.value.id]);
 const reconciled = ref<{ publication: string; grant: string; revision: number } | null>(null);
 const submitting = ref('');
-async function loadPublications(cursor?:string){try{access.value=context?.value??await props.api.access(props.scope as AccessScope);if(access.value.effectiveRole===null){publications.value=null;errorCode.value='content_unreadable';return;}publications.value=await props.api.publications(props.scope as AccessScope,{limit:pageSize.value,...(cursor?{cursor}:{})});}catch(e){failure(e);}}
-async function choosePublication(row:CollaborationPublicationMetadata){const generation=++selectionGeneration;if(selected.value?.id!==row.id)durationEdited.value=false;selected.value=row;oneTime.value=null;grantPage.value=null;currentConstraints.value=null;logsPage.value=null;publicationDetails.value=null;reconciled.value=null;refreshNeeded.value=false;if(!mayGrantSelected.value)return;try{const page=await props.api.grants(props.scope as AccessScope,row.id,{limit:pageSize.value});if(generation!==selectionGeneration)return;grantPage.value=page;currentConstraints.value=page.constraints;if(!durationEdited.value)duration.value=page.constraints.defaultShareDurationMs.value;}catch(e){if(generation===selectionGeneration)failure(e);}}
-async function nextGrants(cursor:string){const generation=selectionGeneration;try{const page=await props.api.grants(props.scope as AccessScope,selected.value!.id,{limit:pageSize.value,cursor});if(generation!==selectionGeneration)return;grantPage.value=page;currentConstraints.value=page.constraints;}catch(e){if(generation===selectionGeneration)failure(e);}}
+const kindFilter = ref<CollaborationPublicationMetadata['kind'] | ''>('');
+const publicationStack = ref<(string | undefined)[]>([]);
+const grantStack = ref<(string | undefined)[]>([]);
+const publicationState = ref('unread'), grantState = ref('unread');
+let publicationCursor: string | undefined, grantCursor: string | undefined;
+let publicationRead = 0, grantsRead = 0;
+function clearSelection() {
+  ++selectionGeneration; ++grantsRead;
+  selected.value = null; publicationDetails.value = null; oneTime.value = null; grantPage.value = null;
+  currentConstraints.value = null; logsPage.value = null; reconciled.value = null;
+  grantStack.value = []; grantCursor = undefined; grantState.value = 'unread';
+}
+async function loadPublications(cursor?: string, back = false) {
+  const current = ++publicationRead;
+  publicationState.value = 'loading';
+  try {
+    const permissions = context?.value ?? await props.api.access(props.scope as AccessScope);
+    if (current !== publicationRead) return;
+    access.value = permissions;
+    if (permissions.effectiveRole === null) {
+      clearSelection(); publications.value = null; publicationState.value = 'denied'; errorCode.value = 'content_unreadable'; return;
+    }
+    const page = await props.api.publications(props.scope as AccessScope, {limit:pageSize.value, ...(kindFilter.value ? {kind:kindFilter.value} : {}), ...(cursor ? {cursor} : {})});
+    if (current !== publicationRead) return;
+    if (back) publicationStack.value.pop();
+    else if (cursor && cursor !== publicationCursor) publicationStack.value.push(publicationCursor);
+    else if (!cursor) publicationStack.value = [];
+    publicationCursor = cursor;
+    const related = page.items.find(item => item.id === selected.value?.id);
+    if (!related || related.revision !== selected.value?.revision || related.digest !== selected.value.digest) clearSelection();
+    publications.value = page; publicationState.value = 'loaded';
+  } catch (e) {
+    if (current !== publicationRead) return;
+    clearSelection(); publications.value = null;
+    publicationState.value = (e as {status?:number})?.status === 403 ? 'denied' : 'failed';
+    failure(e);
+  }
+}
+const confirmedContent = ref(false);
+const memberFeedback = ref('');
+const copyFeedback = ref('');
+watch(oneTime, () => { copyFeedback.value = ''; });
+async function copyGrant() {
+  const grant = oneTime.value;
+  if (!grant?.key || grant.state !== 'active' || grant.expiresAt <= Date.now() || grant.publicationId !== selected.value?.id) return;
+  const text = grant.purpose === 'call' && grant.baseUrl ? grant.baseUrl + '\nX-Apicc-Mock-Key: ' + grant.key
+    : grant.publicUrl ? grant.publicUrl + '#key=' + encodeURIComponent(grant.key) : '';
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (grant === oneTime.value) copyFeedback.value = 'linkTools.copied';
+  } catch { if (grant === oneTime.value) copyFeedback.value = 'copyFailed'; }
+}
+const isMock = computed(() => selected.value?.kind === 'mock');
+const departedOwner = ref(false);
+const acceptsResponsibility = ref(false);
+watch(() => selected.value?.id, () => { departedOwner.value = false; }, {flush:'sync'});
+watch(grantPage, page => {
+  if (page?.items.some(row => row.reason === 'responsibility_changed')) departedOwner.value = true;
+}, {flush:'sync'});
+watch([grantPage, selected, audience, duration, download], () => { acceptsResponsibility.value = false; }, {flush:'sync'});
+const canIssue = computed(() =>
+  (audience.value !== 'external' || currentConstraints.value?.externalSharingAllowed.value === true)
+  && (!download.value || currentConstraints.value?.externalDownloadAllowed.value === true)
+  && (!departedOwner.value || acceptsResponsibility.value) && grantState.value === 'loaded' && publicationState.value === 'loaded' && !!selected.value && mayGrantSelected.value && (isMock.value
+  ? selected.value.enabled : audience.value === 'external' && !!publicationDetails.value && confirmedContent.value));
+watch(audience, () => { confirmedContent.value = false; download.value = false; });
+let publicationTrigger: HTMLElement | null = null;
+async function backToCopies() {
+  if (grantTarget.value || mockTarget.value || !selected.value) return;
+  const trigger = publicationTrigger;
+  clearSelection();
+  await nextTick();
+  if (trigger?.isConnected) trigger.focus();
+}
+async function choosePublication(row: CollaborationPublicationMetadata, event?: Event) {
+  publicationTrigger = event?.currentTarget as HTMLElement | null;
+  const generation = ++selectionGeneration;
+  if (selected.value?.id !== row.id) {
+    durationEdited.value = false;
+    audience.value = 'members';
+    download.value = false;
+  }
+  grantStack.value = []; grantCursor = undefined; grantState.value = 'unread';
+  selected.value = row;
+  oneTime.value = null; grantPage.value = null; currentConstraints.value = null;
+  logsPage.value = null; publicationDetails.value = null; reconciled.value = null;
+  refreshNeeded.value = false; confirmedContent.value = false; memberFeedback.value = '';
+  try {
+    if (row.kind !== 'mock') {
+      const copy = await props.api.publication(props.scope as AccessScope, row.id);
+      if (generation !== selectionGeneration) return;
+      if (copy.id !== row.id || copy.digest !== row.digest || copy.kind !== row.kind || !('artifact' in copy)) {
+        errorCode.value = 'publication_revision_conflict'; return;
+      }
+      publicationDetails.value = copy;
+    }
+    if (!mayGrantSelected.value) return;
+    await nextGrants();
+  } catch(e) { if (generation === selectionGeneration) failure(e); }
+}
+async function copyMember() {
+  const generation = selectionGeneration, copy = publicationDetails.value;
+  if (!copy || !('artifact' in copy) || !props.scope.workspaceId || !props.scope.projectId) return;
+  memberFeedback.value = '';
+  try {
+    const path = memberPublicationPath(props.scope.workspaceId, props.scope.projectId, copy.id);
+    const fresh = await props.api.publication(props.scope as AccessScope, copy.id);
+    if (generation !== selectionGeneration || fresh.id !== copy.id || fresh.digest !== copy.digest) return;
+    await navigator.clipboard.writeText(location.origin + path);
+    if (generation === selectionGeneration) memberFeedback.value = 'copiedMember';
+  } catch(e) {
+    if (generation !== selectionGeneration) return;
+    if ((e as {status?:number})?.status) { publicationDetails.value = null; confirmedContent.value = false; failure(e); }
+    else memberFeedback.value = 'copyFailed';
+  }
+}
+async function nextGrants(cursor?: string, back = false) {
+  const row = selected.value;
+  if (!row || !mayGrantSelected.value) return;
+  const generation = selectionGeneration, read = ++grantsRead;
+  grantState.value = 'loading';
+  try {
+    const page = await props.api.grants(props.scope as AccessScope, row.id, {limit:pageSize.value, ...(cursor ? {cursor} : {})});
+    if (generation !== selectionGeneration || read !== grantsRead) return;
+    if (back) grantStack.value.pop();
+    else if (cursor && cursor !== grantCursor) grantStack.value.push(grantCursor);
+    else if (!cursor) grantStack.value = [];
+    grantCursor = cursor;
+    grantPage.value = {...page, items:page.items.filter(item => item.publicationId === row.id)};
+    currentConstraints.value = page.constraints;
+    setDefaultDuration(page.constraints.defaultShareDurationMs.value);
+    grantState.value = 'loaded'; refreshNeeded.value = false;
+  } catch(e) {
+    if (generation !== selectionGeneration || read !== grantsRead) return;
+    grantPage.value = null; currentConstraints.value = null;
+    grantState.value = (e as {status?:number})?.status === 403 ? 'denied' : 'failed';
+    failure(e);
+  }
+}
 async function refreshGrants(){const generation=selectionGeneration,row=selected.value!;try{const value=await props.api.publication(props.scope as AccessScope,row.id);if(generation!==selectionGeneration)return;await choosePublication({...row,revision:value.revision,enabled:value.enabled});}catch(e){if(generation===selectionGeneration)failure(e);}}
 const refreshNeeded=ref(false);
+async function refreshAfterWrite(generation: number) {
+  if (selected.value?.activeExternalGrants === undefined || publicationState.value === 'loading') return;
+  await loadPublications(publicationCursor);
+  if (generation === selectionGeneration) await nextGrants(grantCursor);
+}
 const logsPage=ref<Awaited<ReturnType<CollaborationApi['mockLogs']>>|null>(null);
 const auditPage=ref<Awaited<ReturnType<CollaborationApi['audit']>>|null>(null);
 const publicationDetails=shallowRef<Awaited<ReturnType<CollaborationApi['publication']>>|null>(null);
@@ -181,17 +339,31 @@ async function readAudit(cursor?:string){
   }
   finally{if(ticket===auditRead)auditBusy.value=false;}
 }
-async function setMock(){if(!hasCapability('mock.manage'))return;const generation=selectionGeneration,row=selected.value!;try{const value=await props.api.setMockEnabled(props.scope as AccessScope,row.id,!row.enabled,row.revision);if(generation!==selectionGeneration)return;publicationDetails.value=value;selected.value={...row,enabled:value.enabled,revision:value.revision};}catch(e){if(generation===selectionGeneration)failure(e);}}
+const mockTarget = shallowRef<CollaborationPublicationMetadata | null>(null);
+watch([selected, () => hasCapability('mock.manage')], () => { mockTarget.value = null; }, { flush:'sync' });
+async function setMock() {
+  const row = mockTarget.value, generation = selectionGeneration;
+  mockTarget.value = null;
+  if (!row || row.kind !== 'mock' || row !== selected.value || !hasCapability('mock.manage')) return;
+  try {
+    const value = await props.api.setMockEnabled(props.scope as AccessScope, row.id, !row.enabled, row.revision);
+    if (generation !== selectionGeneration || value.id !== row.id) return;
+    publicationDetails.value = value;
+    selected.value = { ...row, enabled:value.enabled, revision:value.revision };
+    if (publications.value) publications.value.items = publications.value.items.map(item => item.id === row.id ? selected.value! : item);
+  } catch (e) { if (generation === selectionGeneration) failure(e); }
+}
 function escapedLocation(value:string){return value.replaceAll('\\','\\\\').replaceAll('\r','\\r').replaceAll('\n','\\n');}
 function codeLabel(code:string|null){if(code===null)return t('collaboration.notCollected');const key=`collaboration.states.${code}`;return te(key)?t(key):`${t('collaboration.unknown')} (${code})`;}
 /** 动态码标签：键缺失时回退「未知代码 (code)」，不把点分键路径渲染到页面（与本视图其它回退同口径）。 */
 function coded(prefix:string,code:string){const key=`${prefix}${code}`;return te(key)?t(key):`${t('collaboration.unknown')} (${code})`;}
 function time(value:string|number){return localTime(value,locale.value);}
 async function createGrant(){
-  if (pendingSelected.value || !currentConstraints.value) return;
+  if (!canIssue.value || pendingSelected.value || !currentConstraints.value) return;
   if(!Number.isSafeInteger(duration.value)||duration.value<60000||duration.value>currentConstraints.value!.maxShareDurationMs.value){errorCode.value='invalid_duration';return;}
   if(audience.value==='external'&&!currentConstraints.value!.externalSharingAllowed.value){errorCode.value='external_not_allowed';return;}
   if(download.value&&!currentConstraints.value!.externalDownloadAllowed.value){errorCode.value='download_not_allowed';return;}
+  confirmedContent.value = false; acceptsResponsibility.value = false;
   await changeGrant();
 }
 async function changeGrant(row?: CollaborationGrant) {
@@ -218,9 +390,19 @@ async function changeGrant(row?: CollaborationGrant) {
     oneTime.value = reply;
     grantPage.value = null;
     refreshNeeded.value = true;
+    await refreshAfterWrite(generation);
   } catch (e) {
     if (e instanceof AdminApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.code !== 'session_changed') finish(entry);
-    if (generation === selectionGeneration) failure(e);
+    if (generation === selectionGeneration) {
+      failure(e);
+      if (e instanceof AdminApiError && (e.status === 403 || e.code === 'grant_publication_disabled')) {
+        confirmedContent.value = false;
+        download.value = false;
+        currentConstraints.value = null;
+        if (e.code === 'grant_publication_disabled') await refreshGrants();
+        else await nextGrants(grantCursor);
+      }
+    }
   } finally {
     if (submitting.value === entry.intent) submitting.value = '';
   }
@@ -251,8 +433,11 @@ const grantTarget = shallowRef<{ action: GrantAction; row: CollaborationGrant } 
 const revoking = ref(false);
 watch([grantPage, selected], () => { grantTarget.value = null; }, { flush: "sync" });
 
+function canRotate(row: CollaborationGrant) {
+  return row.state === 'active' && row.expiresAt > Date.now() && !row.memberPath && (row.audience === 'external' || row.purpose === 'call');
+}
 function askGrantChange(action: GrantAction, row: CollaborationGrant) {
-  if (revoking.value || (action === 'rotate' && pendingSelected.value)) return;
+  if (revoking.value || (action === 'rotate' ? pendingSelected.value || !canRotate(row) : row.reason === 'revoked')) return;
   grantTarget.value = { action, row: { ...row } };
 }
 
@@ -262,7 +447,8 @@ async function confirmGrantChange() {
   if (!target || revoking.value) return;
   const { action, row } = target;
   if (!selected.value || !grantPage.value?.items.some(item => item.id === row.id && item.revision === row.revision)) return;
-  if (action === 'rotate') return changeGrant(row);
+  if (!mayGrantSelected.value || row.reason === 'revoked') return;
+  if (action === 'rotate') return canRotate(row) ? changeGrant(row) : undefined;
   const generation = selectionGeneration;
   revoking.value = true;
   try {
@@ -271,6 +457,7 @@ async function confirmGrantChange() {
     oneTime.value = null;
     grantPage.value = null;
     refreshNeeded.value = true;
+    await refreshAfterWrite(generation);
   } catch (e) {
     if (generation === selectionGeneration) failure(e);
   } finally {
@@ -284,10 +471,12 @@ const context=inject(projectAccess,null);
 const managed=computed(()=>!context?.value || projectRights(context.value).manage);
 const mayShare=computed(()=>!context?.value || projectRights(context.value).sections.includes('sharing'));
 // The server uses mock.manage for call grants and publication.manage for view grants.
-const mayGrantSelected = computed(() => !context?.value || (selected.value?.kind === 'mock'
-  ? context.value.capabilities.includes('mock.manage') : mayShare.value));
+const mayGrantSelected = computed(() => hasCapability(isMock.value ? 'mock.manage' : 'publication.manage'));
 const scopeKey=()=>JSON.stringify([incoming.userId, props.scope]);
 watch(scopeKey,()=>{
+  kindFilter.value = '';
+  ++publicationRead; publicationCursor = undefined; publicationStack.value = []; publicationState.value = 'unread';
+  clearSelection();
   auditRead++;logRead++;auditBusy.value=false;
   clearAudit(false);logSearch.reset();
 },{flush:'sync'});
@@ -411,6 +600,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
       <span class="target">{{target}}</span>
     </header>
 
+    <SharingRisks v-if="scope.workspaceId && !scope.projectId" :key="scopeKey()" :api="api" :workspace-id="scope.workspaceId" />
     <nav v-if="scope.projectId" class="section-nav" :aria-label="t('collaboration.title')">
       <a v-for="section in sections" :key="section" :href="'#'+section" :aria-current="route?.hash==='#'+section?'location':undefined" @click="navigate($event,section)">{{t('collaboration.sections.'+section)}}</a>
     </nav>
@@ -436,6 +626,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
         <span class="pill">{{t('collaboration.currentRevision')}}: {{policy.revision}}</span>
         <span class="pill">{{t('collaboration.projectionRevision')}}: {{policy.projectionRevision}}</span>
       </div>
+      <SharingUsage v-if="scope.workspaceId && scope.projectId && managed" :key="scopeKey() + ':' + policy.identity.effectiveDigest" :api="api" :workspace-id="scope.workspaceId" :project-id="scope.projectId"/>
       <RevisionNotice v-if="stalePolicy" kind="policy" @rebase="confirmPolicy" @discard="draft={}"/>
       <CollaborationPolicyTable :policy="policy" :draft="draft" />
       <PolicyChanges :scope="scope" :changes="changes" kind="collaboration" :busy="savingPolicy" @cancel="draft={}"/>
@@ -494,9 +685,13 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
       </details>
     </section>
 
-    <section v-if="scope.projectId && (sections.includes('sharing')||sections.includes('mock'))" id="sharing" tabindex="-1" class="section" data-testid="collaboration-sharing">
+    <section v-if="scope.projectId && (sections.includes('sharing')||sections.includes('mock'))" id="sharing" tabindex="-1" class="section" data-testid="collaboration-sharing" @keydown.esc="backToCopies">
       <div class="section-head">
         <h3 class="section-title">{{t('collaboration.sharingTitle')}}</h3>
+        <select v-if="!mockOnly" v-model="kindFilter" data-testid="filter-kind" :aria-label="t('collaboration.copyFacts.kind')" @change="loadPublications()">
+          <option value="">{{ t('collaboration.copyFacts.all') }}</option>
+          <option v-for="kind in ['document','report','debug-history','mock']" :key="kind" :value="kind">{{ codeLabel(kind) }}</option>
+        </select>
         <button data-testid="publications-load" @click="loadPublications()">{{t('collaboration.loadPublications')}}</button>
       </div>
       <p class="hint">{{t('collaboration.clientEditing')}}</p>
@@ -510,10 +705,14 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
         </template>
       </div>
       <p v-if="reconciled" class="notice" role="status">{{ t('collaboration.grantReconciled') }} · {{ t('collaboration.copyNumber', { id: reconciled.publication }) }} · {{ t('collaboration.authorization') }} {{ reconciled.grant }} · {{ t('collaboration.currentRevision') }} {{ reconciled.revision }}</p>
+      <p v-if="!publications?.items.length" role="status">{{ t(kindFilter && publicationState === 'loaded' ? 'collaboration.copyFacts.empty' : 'collaboration.directory.' + publicationState) }}</p>
       <ul class="publication-list">
         <li v-for="row in publications?.items.filter(r=>!mockOnly||r.kind==='mock')" :key="row.id" :class="{ 'is-selected': selected?.id === row.id }">
-          <button class="publication-pick" :data-testid="`publication-select-${row.id}`" @click="choosePublication(row)">v{{row.version}} · {{codeLabel(row.kind)}} · {{codeLabel(row.trust)}}</button>
+          <button class="publication-pick" :data-testid="`publication-select-${row.id}`" @click="choosePublication(row, $event)"><template v-if="row.title">{{row.title}} · </template>v{{row.version}} · {{codeLabel(row.kind)}} · {{codeLabel(row.trust)}}</button>
           <span class="publication-time num">{{time(row.createdAt)}}</span>
+          <span>{{ t('collaboration.copyFacts.by',{id:row.createdBy}) }} · {{ t('collaboration.copyFacts.source',{revision:row.source.revision}) }}</span>
+          <span v-if="row.apiCount !== undefined">{{ t('collaboration.copyFacts.apis',{count:row.apiCount}) }}</span>
+          <span v-if="row.activeExternalGrants !== undefined">{{ t('collaboration.copyFacts.grants',{count:row.activeExternalGrants}) }}</span>
           <details class="publication-details">
             <summary>{{t('collaboration.identity')}} {{row.digest.slice(0,12)}}…</summary>
             <code class="digest">{{row.digest}}</code>
@@ -527,14 +726,24 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
         </li>
       </ul>
       <span v-if="publications?.nextCursor && !publications.items.length" role="status">{{ t('collaboration.moreAvailable') }}</span>
+      <button v-if="publicationStack.length" data-testid="publications-prev" @click="loadPublications(publicationStack.at(-1), true)">{{ t('collaboration.directory.back') }}</button>
       <button v-if="publications?.nextCursor" data-testid="publications-next" @click="loadPublications(publications.nextCursor)">{{t('collaboration.nextPage')}}</button>
 
       <div v-if="selected" class="selected-panel">
+        <button data-testid="back-to-copies" @click="backToCopies">{{ t('collaboration.copyFacts.back') }}</button>
+        <template v-if="publicationDetails && 'artifact' in publicationDetails">
+          <p>{{ t(selected.kind === 'document' ? 'collaboration.reader.version' : 'collaboration.copyFacts.report', { id:selected.id, version:selected.version, revision:selected.source.revision }) }}</p>
+          <PublicationOrigin :api="api" :scope="scope" :copy="publicationDetails" />
+          <PublicationContent :key="selected.id" :artifact="publicationDetails.artifact" />
+          <button data-testid="copy-member" @click="copyMember">{{ t('collaboration.copyMember') }}</button>
+          <span v-if="memberFeedback" role="status">{{ t('collaboration.' + memberFeedback) }}</span>
+        </template>
         <template v-if="mayGrantSelected">
         <ConfirmChange v-if="grantTarget" :test-id="'grant-' + grantTarget.action"
           :action="t(grantTarget.action === 'rotate' ? 'collaboration.confirmRotate' : 'collaboration.confirmRevoke')"
           :prompt="t(grantTarget.action === 'rotate' ? 'collaboration.rotatePrompt' : 'collaboration.revokePrompt',
-            { publication: selected.id, grant: grantTarget.row.id })"
+            { publication: selected.id, grant: grantTarget.row.id }) + ' ' + t('collaboration.revokeDetails',
+            { user: grantTarget.row.responsibleId, time: time(grantTarget.row.expiresAt) })"
           @cancel="grantTarget = null" @confirm="confirmGrantChange" />
         <h4 data-testid="selected-publication">v{{selected.version}} · {{t('collaboration.currentRevision')}} {{selected.revision}}</h4>
         <p class="hint">{{t('collaboration.revokeHint')}}</p>
@@ -563,41 +772,58 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
                 <td class="num">{{time(row.expiresAt)}}</td>
                 <td class="num">{{row.revision}} · {{t('collaboration.generation')}} {{row.generation}}</td>
                 <td class="row-actions">
-                  <button :data-testid="`grant-rotate-${row.id}`" :disabled="revoking || !!submitting || !!pendingSelected || journalUnavailable || !userId" @click="askGrantChange('rotate', row)">{{t('collaboration.rotate')}}</button>
-                  <button class="danger-action" :data-testid="`grant-revoke-${row.id}`" :disabled="revoking" @click="askGrantChange('revoke', row)">{{t('collaboration.revoke')}}</button>
+                  <button :data-testid="`grant-rotate-${row.id}`" :disabled="!canRotate(row) || revoking || !!submitting || !!pendingSelected || journalUnavailable || !userId" @click="askGrantChange('rotate', row)">{{t('collaboration.rotate')}}</button>
+                  <button class="danger-action" :data-testid="`grant-revoke-${row.id}`" :disabled="revoking || row.reason === 'revoked'" @click="askGrantChange('revoke', row)">{{t('collaboration.revoke')}}</button>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
         <span v-if="grantPage?.nextCursor && !grantPage.items.length" role="status">{{ t('collaboration.moreAvailable') }}</span>
+        <p v-if="!grantPage?.items.length && !refreshNeeded" role="status">{{ t('collaboration.directory.' + grantState) }}</p>
+        <button v-if="grantStack.length" data-testid="grants-prev" @click="nextGrants(grantStack.at(-1), true)">{{ t('collaboration.directory.back') }}</button>
         <button v-if="grantPage?.nextCursor" data-testid="grants-next" @click="nextGrants(grantPage.nextCursor)">{{t('collaboration.nextPage')}}</button>
-        <p v-if="grantPage" class="hint">{{t('collaboration.durationHint')}} 60000–{{grantPage.constraints.maxShareDurationMs.value}} {{t('collaboration.units.milliseconds')}} · {{coded('collaboration.sources.',grantPage.constraints.maxShareDurationMs.source)}}</p>
+        <p v-if="grantPage && (isMock || audience === 'external')" class="hint">{{t('collaboration.durationHint')}} 60000–{{grantPage.constraints.maxShareDurationMs.value}} {{t('collaboration.units.milliseconds')}} · {{coded('collaboration.sources.',grantPage.constraints.maxShareDurationMs.source)}}</p>
 
         <div class="grant-form">
-          <label class="field">
+          <label v-if="isMock || audience === 'external'" class="field">
             <span class="field-label">{{t('collaboration.duration')}}</span>
-            <input type="number" v-model.number="duration" min="60000" data-testid="grant-duration" @input="durationEdited=true"/>
+            <input type="number" step="any" v-model.number="displayedDuration" :min="60000 / unit" data-testid="grant-duration"/>
+            <select v-model.number="unit" :aria-label="t('collaboration.linkTools.unit')" data-testid="grant-unit">
+              <option v-for="(factor, code) in units" :key="code" :value="factor">{{ t('collaboration.linkTools.' + code) }}</option>
+            </select>
           </label>
           <label class="field">
             <span class="field-label">{{t('collaboration.audience')}}</span>
             <select v-model="audience" data-testid="grant-audience">
               <option value="members">{{codeLabel('members')}}</option>
-              <option value="external">{{codeLabel('external')}}</option>
+              <option value="external" :disabled="!currentConstraints?.externalSharingAllowed.value">{{codeLabel('external')}}</option>
             </select>
           </label>
-          <label class="field check">
-            <input type="checkbox" v-model="download" data-testid="grant-download"/>
+          <p v-if="!isMock && audience === 'members'">{{ t('collaboration.memberHint') }}</p>
+          <label v-if="!isMock && audience === 'external'" class="field check">
+            <input type="checkbox" v-model="confirmedContent" :disabled="!publicationDetails" data-testid="confirm-content"/>
+            <span class="field-label">{{ t('collaboration.confirmContent', { id: selected.id }) }}</span>
+          </label>
+          <label v-if="!isMock && audience === 'external'" class="field check">
+            <input type="checkbox" v-model="download" :disabled="!currentConstraints?.externalDownloadAllowed.value"  data-testid="grant-download"/>
             <span class="field-label">{{t('collaboration.download')}}</span>
           </label>
+          <label v-if="departedOwner && (isMock || audience === 'external')" class="field check">
+            <input type="checkbox" v-model="acceptsResponsibility" data-testid="confirm-responsibility"/>
+            <span>{{ t('collaboration.acceptResponsibility', { user: incoming.userId, id: selected.id }) }}</span>
+          </label>
           <div class="row-actions">
-            <button data-testid="grant-create" :disabled="!!submitting || !!pendingSelected || journalUnavailable || !userId" @click="createGrant">{{t('collaboration.createGrant')}}</button>
+            <button v-if="isMock || audience === 'external'" data-testid="grant-create" :disabled="!canIssue || !!submitting || !!pendingSelected || journalUnavailable || !userId" @click="createGrant">{{t('collaboration.createGrant')}}</button>
             <button data-testid="grants-refresh" @click="refreshGrants">{{t('collaboration.reload')}}</button>
 
           </div>
         </div>
         <div v-if="oneTime" class="one-time" data-testid="grant-reply">
           <p class="one-time-note">{{t(oneTime.key?'collaboration.onceOnly':'collaboration.secretUnavailable')}}</p>
+          <p v-if="oneTime.audience === 'members' && oneTime.purpose === 'call'">{{ t('collaboration.linkTools.identity') }}</p>
+          <button v-if="oneTime.key && (oneTime.baseUrl || oneTime.publicUrl)" data-testid="copy-grant" @click="copyGrant">{{ t('collaboration.linkTools.copy') }}</button>
+          <span v-if="copyFeedback" role="status">{{ t('collaboration.' + copyFeedback) }}</span>
           <output v-if="oneTime.key" class="secret">{{oneTime.key}}</output>
           <p class="num">{{oneTime.publicUrl??oneTime.baseUrl??oneTime.memberPath}}</p>
           <p class="num">{{t('collaboration.expiry')}}: {{time(oneTime.expiresAt)}}</p>
@@ -610,7 +836,12 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
           <p class="hint">{{t('collaboration.mockReadinessHint')}}</p>
           <p v-if="publicationDetails&&'activity' in publicationDetails&&publicationDetails.activity">{{t('collaboration.mockActivity.'+publicationDetails.activity.state)}} · {{t('collaboration.activeRequests')}}: {{publicationDetails.activity.activeRequests}}</p>
           <p v-else class="muted">{{t('collaboration.notCollected')}}</p>
-          <button data-testid="mock-enable" :disabled="!hasCapability('mock.manage')" @click="setMock">{{t(selected.enabled?'collaboration.disableMock':'collaboration.enableMockNow')}}</button>
+          <ConfirmChange v-if="mockTarget" test-id="mock-switch"
+            :action="t(mockTarget.enabled ? 'collaboration.disableMock' : 'collaboration.enableMockNow')"
+            :prompt="t(mockTarget.enabled ? 'collaboration.mockReview.disable' : 'collaboration.mockReview.enable',
+              { id:mockTarget.id, version:mockTarget.version, policy:mockTarget.policyRevision })"
+            @cancel="mockTarget = null" @confirm="setMock" />
+          <button data-testid="mock-enable" :disabled="!hasCapability('mock.manage')" @click="mockTarget = selected">{{t(selected.enabled?'collaboration.disableMock':'collaboration.enableMockNow')}}</button>
           <fieldset class="filters">
             <legend>{{t('collaboration.logFilters')}}</legend>
             <label class="field"><span class="field-label">{{t('collaboration.ruleId')}}</span><input v-model="logFilters.object" data-testid="logs-object"/></label>

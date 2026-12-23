@@ -37,40 +37,20 @@ function rowState(key: SyncPolicyField) {
       <thead>
         <tr>
           <th scope="col">{{ t('sync.parameter') }}</th>
-          <th scope="col">{{ t('sync.default') }}</th>
-          <th scope="col">{{ t('sync.saved') }}</th>
-          <th scope="col">{{ t('sync.parent') }}</th>
-          <th scope="col">{{ t('sync.effective') }}</th>
-          <th scope="col">{{ t('sync.source') }}</th>
-          <th scope="col">{{ t('sync.range') }}</th>
-          <th scope="col">{{ t('sync.ceiling') }}</th>
           <th v-if="editable" scope="col">
             <span class="draft-head">
               {{ t('sync.draft') }}
               <span v-if="locked" class="pill pill-warn"><LockOutlined /> {{ t('sync.locked') }}</span>
             </span>
           </th>
+          <th scope="col">{{ t('sync.effective') }}</th>
+          <th scope="col">{{ t('sync.saved') }}</th>
+          <th scope="col">{{ t('sync.source') }} / {{ t('sync.range') }}</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="key in fields" :key="key" :data-testid="`sync-row-${key}`" :class="rowState(key)">
           <th scope="row" :title="t(`sync.fields.${key}`)">{{ t(`sync.fields.${key}`) }}</th>
-          <td class="num">{{ value(key, defaultSyncPolicyValues[key]) }}</td>
-          <td>
-            <template v-if="view.saved[key] !== undefined">
-              <span class="pill pill-accent">{{ t('sync.explicit') }}</span>
-              <span class="num">{{ value(key, view.saved[key]) }}</span>
-            </template>
-            <span v-else class="pill">{{ t('sync.inherit') }}</span>
-          </td>
-          <td class="num">{{ view.inherited === null ? t('sync.notApplicable') : value(key, view.inherited[key]) }}</td>
-          <td class="num strong">{{ view.effective ? value(key, view.effective.policy[key]) : t('sync.noEffective') }}</td>
-          <td>
-            <span v-if="view.effective" class="pill" :class="sourceClass(key)">{{ t(`sync.sources.${view.effective.sources[key]}`) }}</span>
-            <span v-else class="pill pill-warn">{{ t('sync.invalidState') }}</span>
-          </td>
-          <td class="num muted">{{ range(key) }}</td>
-          <td class="num muted">{{ view.deploymentCeilings[key] === undefined ? t('sync.notConfigured') : value(key, view.deploymentCeilings[key]) }}</td>
           <td v-if="editable">
             <div class="draft-cell">
               <label class="draft-input">
@@ -99,6 +79,22 @@ function rowState(key: SyncPolicyField) {
               <span v-if="reset.includes(key)" class="pill pill-warn">{{ t('sync.pendingReset') }}</span>
             </div>
           </td>
+          <td class="num strong">{{ view.effective ? value(key, view.effective.policy[key]) : t('sync.noEffective') }}</td>
+          <td>
+            <template v-if="view.saved[key] !== undefined">
+              <span class="pill pill-accent">{{ t('sync.explicit') }}</span>
+              <span class="num">{{ value(key, view.saved[key]) }}</span>
+            </template>
+            <span v-else class="pill">{{ t('sync.inherit') }}</span>
+          </td>
+          <td>
+            <details>
+              <summary :class="sourceClass(key)">{{ view.effective ? t(`sync.sources.${view.effective.sources[key]}`) : t('sync.invalidState') }} · {{ range(key) }}</summary>
+              <div>{{ t('sync.default') }} · {{ value(key, defaultSyncPolicyValues[key]) }}</div>
+              <div>{{ t('sync.parent') }} · {{ view.inherited === null ? t('sync.notApplicable') : value(key, view.inherited[key]) }}</div>
+              <div>{{ t('sync.ceiling') }} · {{ view.deploymentCeilings[key] === undefined ? t('sync.notConfigured') : value(key, view.deploymentCeilings[key]) }}</div>
+            </details>
+          </td>
         </tr>
       </tbody>
     </table>
@@ -109,7 +105,7 @@ function rowState(key: SyncPolicyField) {
 
 <style scoped>
 .fields-scroll { max-width: 100%; max-height: min(65vh, 620px); overflow: auto; }
-.fields { width: 100%; min-width: 1160px; }
+.fields { width: 100%; min-width: 760px; }
 .fields th,
 .fields td {
   box-sizing: border-box;
@@ -162,7 +158,7 @@ function rowState(key: SyncPolicyField) {
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   background: var(--bg);
-  opacity: 0;
+  opacity: 1;
   transition: opacity var(--dur-fast) var(--ease-std), background-color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std);
 }
 .fields tbody tr:hover .row-action,
