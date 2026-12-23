@@ -25,8 +25,10 @@ class SharedMockApiTest extends SharedMockFixture {
     @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods=false)
     static class RealRuntime {
         @Bean NodeFixture nodeFixture()throws Exception{return new NodeFixture();}
-        @Bean @Primary CollaborationRuntimeClient realMockClient(NodeFixture node,RuntimeProtocol protocol,ObjectMapper json)throws Exception {
-            var properties=new RuntimeProperties();properties.setEnabled(true);properties.setBaseUrl(node.info.path("rpc").asText());properties.setSecretFile(node.secret.toString());return new CollaborationRuntimeClient(properties,protocol,json);
+        @Bean @Primary CollaborationRuntimeClient realMockClient(NodeFixture node,RuntimeProtocol protocol,ObjectMapper json,RuntimeProperties configured)throws Exception {
+            var properties=new RuntimeProperties();properties.setEnabled(true);properties.setBaseUrl(node.info.path("rpc").asText());properties.setSecretFile(node.secret.toString());
+            properties.setCallTimeoutMs(configured.getCallTimeoutMs());
+            return new CollaborationRuntimeClient(properties,protocol,json);
         }
     }
     static class NodeFixture implements AutoCloseable {

@@ -31,3 +31,46 @@ export async function gitReaderFixture(f: GitSourceFixture, application: Awaited
   const read = (value: SourceReadInput, optionChanges: Partial<SourceHostOptions> = {}, materialChanges: Partial<SourceMaterialLease> = {}, signal?: AbortSignal) => application.api.createSourceHost({ ...options, ...optionChanges }).readSource(value, { leaseId: "owned-material-lease", httpHeaders: [{ name: "Authorization", value: "Basic b3duZWQ6c3ludGhldGlj" }], tls: { caPem: f.caPem }, ssh: { privateKeyPath: f.privateKeyPath, knownHostsPath: f.knownHostsPath, passphrase: f.passphrase }, ...materialChanges, release: async () => { const exists = directories.length ? await access(directories.at(-1)!).then(() => true, () => false) : false; releases.push({ exists, retained }); released++; await materialChanges.release?.(); } }, signal);
   return { options, input, read, prepared, directories, releases, released: () => released, retained: () => retained, captures: () => captures, sshCaptures: () => sshCaptures, contentsDelivered: () => content };
 }
+
+// The fixture appends to its upload log *before* blocking git-upload-pack.
+// Read that log after the deadline instead of racing Docker polling against expiry.
+export async function withPausedUpload(
+  f: GitSourceFixture,
+  reader: Awaited<ReturnType<typeof gitReaderFixture>>,
+  kind: "git-ssh" | "git-https",
+  reason: "cancel" | "deadline",
+  verify: (observed: { started: boolean; code: unknown }) => void | Promise<void>,
+) {
+  const controller = new AbortController();
+  await f.pauseUploads();
+  try {
+    const before = (await f.uploads()).length;
+    const input = reader.input(kind);
+    if (reason === "deadline") input.deadlineAtMs = Date.now() + 10_000;
+    let settled = false;
+    const pending = reader.read(input, {}, {}, controller.signal)
+      .then(() => undefined, error => error?.code)
+      .finally(() => { settled = true; });
+    try {
+      let started = false;
+      if (reason === "cancel") {
+        while (!settled && Date.now() < input.deadlineAtMs) {
+          if ((await f.uploads()).length > before) {
+            started = true;
+            controller.abort();
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+      }
+      const code = await pending;
+      if (reason === "deadline") started = (await f.uploads()).length > before;
+      await verify({ started, code });
+    } finally {
+      controller.abort();
+      await pending;
+    }
+  } finally {
+    await f.resumeUploads();
+  }
+}

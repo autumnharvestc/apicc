@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { GitSourceFixture } from "./git-fixture.mjs";
 import { createGitHttpAdapter, type GitHttpAdapterOptions } from "../../src/source-host/gitCredentials.js";
 import { installGitApplication, holdGitSource, observeOwnedPeerReset } from "./git-application.js";
-import { gitReaderFixture, prepareGitFixtureNetwork } from "./git-reader-fixture.js";
+import { withPausedUpload, gitReaderFixture, prepareGitFixtureNetwork } from "./git-reader-fixture.js";
 
 const fixedCommit = "f9fbd710b4a0772621ad5c76fb5393938a67b8e2";
 const fixedBlob = "f77ca262872d149b637048a2aa365bc8794cd8db";
@@ -262,22 +262,15 @@ it("B3 retains public Git occupancy and lease when private collection cannot be 
   finally { for (const directory of r.directories) await rm(directory, { recursive: true, force: true }); }
 }, 30000);
 
-it.each(["cancel", "deadline"])("B3 collects an actual active HTTPS read on %s before releasing material", async reason => {
-  const f = heldSource.fixture; const r = await gitReaderFixture(f, application); const controller = new AbortController(); const input = r.input();
-  await f.pauseUploads(); const before = (await f.uploads()).length; let settled = false; let started = false;
-  // Start the deadline after fixture preparation. The test must observe an active
-  // HTTPS upload (including Git process startup), not a failure to start in time.
-  if (reason === "deadline") input.deadlineAtMs = Date.now() + 10000;
-  const pending = r.read(input, {}, {}, controller.signal).then(value => ({ value, error: undefined }), error => ({ value: undefined, error })); pending.then(() => { settled = true; });
-  try {
-    while (!settled && Date.now() < input.deadlineAtMs) { if ((await f.uploads()).length > before) { started = true; if (reason === "cancel") controller.abort(); break; } await new Promise(resolve => setTimeout(resolve, 25)); }
-    if (!started && !settled) controller.abort();
-    const outcome = await pending;
-    expect({ started, code: outcome.error?.code, released: r.released(), retained: r.retained() }).toEqual({ started: true, code: reason === "cancel" ? "SYNC_CANCELLED" : "SYNC_DEADLINE", released: 1, retained: 0 });
+it.each(["cancel", "deadline"] as const)("B3 collects an actual active HTTPS read on %s before releasing material", async reason => {
+  const f = heldSource.fixture;
+  const r = await gitReaderFixture(f, application);
+  await withPausedUpload(f, r, "git-https", reason, async ({ started, code }) => {
+    expect({ started, code, released: r.released(), retained: r.retained() }).toEqual({ started: true, code: reason === "cancel" ? "SYNC_CANCELLED" : "SYNC_DEADLINE", released: 1, retained: 0 });
     expect(r.releases).toEqual([{ exists: false, retained: 0 }]);
     for (let i = 0; i < 30 && await f.activeHttpSockets(); i++) await new Promise(resolve => setTimeout(resolve, 10));
     expect(await f.activeHttpSockets()).toBe(0);
-  } finally { controller.abort(); await f.resumeUploads(); await pending; }
+  });
 }, 45000);
 
 it.each(["path", "budget"])("B3 rejects invalid public %s input before capture and releases once", async scenario => {

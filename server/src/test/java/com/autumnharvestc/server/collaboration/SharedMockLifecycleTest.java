@@ -20,7 +20,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT)
-@TestPropertySource(properties={"spring.datasource.url=jdbc:h2:mem:apicc-t8-lifecycle;DB_CLOSE_DELAY=-1", "server.address=127.0.0.1", "apicc.collaboration.policy.defaults.external-sharing-allowed=true", "apicc.collaboration.policy.defaults.shared-mock-allowed=true", "apicc.collaboration.public-access.enabled=true"})
+// Preparing the 4 MiB publication is separate from the slow-response deadline.
+// This budget is for ordinary RPCs. The test sets a separate project deadline below.
+@TestPropertySource(properties={"apicc.collaboration.runtime.call-timeout-ms=30000", "spring.datasource.url=jdbc:h2:mem:apicc-t8-lifecycle;DB_CLOSE_DELAY=-1", "server.address=127.0.0.1", "apicc.collaboration.policy.defaults.external-sharing-allowed=true", "apicc.collaboration.policy.defaults.shared-mock-allowed=true", "apicc.collaboration.public-access.enabled=true"})
 @Import(SharedMockApiTest.RealRuntime.class)
 class SharedMockLifecycleTest extends SharedMockFixture {
     static final int PUBLIC_PORT=port();
@@ -49,13 +51,18 @@ class SharedMockLifecycleTest extends SharedMockFixture {
             deploymentDefaults(java.util.Map.of("maxMockResponseBytes",8*1024*1024,"maxArtifactBytes",32*1024*1024));
             var f=fixture();var smallGrant=grant(f,mock(f));assertThat(call(smallGrant,"/items/item-7").statusCode()).isEqualTo(200);
             var files=new java.util.ArrayList<java.util.Map<String,String>>();for(var file:node.info.path("large"))files.add(java.util.Map.of("path",file.path("path").asText(),"content",file.path("content").asText().replace("x".repeat(1600),"x".repeat(4*1024*1024))));
-            var saved=save(f.owner(),f.workspace(),f.project(),"2",files);policy(f,false,java.util.Map.of("mockInFlight",1,"mockCallTimeoutMs",15000));
+            // Leave headroom to serialize 4 MiB before backpressure, while keeping
+            // the project deadline shorter than the runtime's 35 s mock RPC cap.
+            int mockDeadlineMs=30_000;
+            var saved=save(f.owner(),f.workspace(),f.project(),"2",files);policy(f,false,java.util.Map.of("mockInFlight",1,"mockCallTimeoutMs",mockDeadlineMs));
             var preview=body(request(f.owner().token(),post(collaboration(f)+"/previews"),java.util.Map.of("title","Finite backpressure response","includeEvidence",false,"source",java.util.Map.of("kind","mock","revision",saved.path("version").asText(),"manifestHash",saved.path("manifestHash").asText(),"scope",java.util.Map.of("kind","project")))).andExpect(status().isCreated()));
             var publication=body(request(f.owner().token(),post(collaboration(f)+"/publications"),java.util.Map.of("publicationIntentId",java.util.UUID.randomUUID().toString(),"previewId",preview.path("id").asText(),"candidateDigest",preview.path("candidateDigest").asText(),"expectedPolicyRevision",preview.path("expectedPolicyRevision").asLong())).andExpect(status().isCreated()));
             publication=body(request(f.owner().token(),post(collaboration(f)+"/publications/"+publication.path("id").asText()+"/enable"),java.util.Map.of("expectedRevision",1)).andExpect(status().isOk()));
             var grant=grant(f,publication);long publicationId=publication.path("id").asLong();int before=node.records(http,json).path("calls").size();
             try(var socket=new Socket()){
-                socket.setReceiveBufferSize(1024);socket.connect(new InetSocketAddress("127.0.0.1",PUBLIC_PORT));socket.setSoTimeout(16000);
+                socket.setReceiveBufferSize(1024);socket.connect(new InetSocketAddress("127.0.0.1",PUBLIC_PORT));socket.setSoTimeout(mockDeadlineMs+1_000);
+                long startedAt=System.nanoTime();
+                long observationEnd=startedAt+TimeUnit.MILLISECONDS.toNanos(mockDeadlineMs+3_000);
                 socket.getOutputStream().write(("GET /mock/"+grant.path("publicId").asText()+"/items/item-7 HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Apicc-Mock-Key: "+grant.path("key").asText()+"\r\nX-Business: present\r\n\r\n").getBytes(StandardCharsets.US_ASCII));socket.getOutputStream().flush();
                 var head=new StringBuilder();while(!head.toString().endsWith("\r\n\r\n")){int next=socket.getInputStream().read();assertThat(next).as("real response head reached").isNotNegative();head.append((char)next);assertThat(head.length()).isLessThan(8192);}assertThat(head.toString()).startsWith("HTTP/1.1 200 ");
                 assertThat(node.records(http,json).path("calls").get(before).path("ruleId").asText()).isEqualTo("10000000-0000-4000-8000-000000000015");
@@ -63,8 +70,21 @@ class SharedMockLifecycleTest extends SharedMockFixture {
                 Object exchange=active.stream().filter(value->((com.sun.net.httpserver.HttpExchange)value).getRequestURI().getPath().contains(grant.path("publicId").asText())).findFirst().orElseThrow();
                 var collected=(CountDownLatch)ownedField(exchange,"collected");@SuppressWarnings("unchecked") var worker=(java.util.concurrent.atomic.AtomicReference<Thread>)ownedField(exchange,"worker");
                 assertThat(collected.getCount()).as("actual response is waiting on transport, not Node/read-body").isEqualTo(1);assertThat(mockLimits.active(publicationId)).isEqualTo(1);assertThat(call(grant,"/missing").statusCode()).isEqualTo(429);
-                boolean premature=false;long observationEnd=System.nanoTime()+TimeUnit.SECONDS.toNanos(18);
-                while(System.nanoTime()<observationEnd){if(collected.getCount()>0&&(mockLimits.active(publicationId)==0||worker.get()==null||!active.contains(exchange))){premature=true;break;}if(collected.getCount()==0&&worker.get()==null&&!active.contains(exchange))break;Thread.sleep(2);}
+                boolean premature=false;
+                while(System.nanoTime()<observationEnd){
+                    // Observe each owner before the one-way latch, so a normal
+                    // collection between reads cannot look like early release.
+                    boolean slotReleased=mockLimits.active(publicationId)==0;
+                    boolean workerReleased=worker.get()==null;
+                    boolean exchangeReleased=!active.contains(exchange);
+                    if(collected.getCount()>0){
+                        if(slotReleased||workerReleased||exchangeReleased){premature=true;break;}
+                    }else if(slotReleased&&workerReleased&&exchangeReleased) break;
+                    Thread.sleep(2);
+                }
+                long elapsedMs=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-startedAt);
+                assertThat(elapsedMs).as("project deadline measured from sending the request, including response preparation")
+                    .isBetween((long)mockDeadlineMs-250,mockDeadlineMs+3_000L);
                 boolean releasedEarly=premature;
                 org.junit.jupiter.api.Assertions.assertAll(()->assertThat(releasedEarly).as("gateway ownership cannot end while response transport is uncollected").isFalse(),()->assertThat(collected.getCount()).as("deadline causes actual transport collection without client close/read").isZero(),()->assertThat(mockLimits.active(publicationId)).isZero(),()->assertThat(worker.get()).isNull(),()->assertThat(active).doesNotContain(exchange));
             }

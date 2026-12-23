@@ -4,7 +4,7 @@ import { join, isAbsolute } from "node:path";
 import { createServer, type Socket } from "node:net";
 import { userInfo } from "node:os";
 import { installGitApplication, holdGitSource, observeOwnedPeerReset } from "./git-application.js";
-import { gitReaderFixture } from "./git-reader-fixture.js";
+import { withPausedUpload, gitReaderFixture } from "./git-reader-fixture.js";
 import type { SourceMaterialLease } from "../../src/source-host/types.js";
 
 let application: Awaited<ReturnType<typeof installGitApplication>>;
@@ -95,13 +95,13 @@ it("C ignores inherited Git SSH commands and configuration", async () => {
   finally { for (const name of names) { if (previous[name] === undefined) delete process.env[name]; else process.env[name] = previous[name]; } }
 }, 30000);
 
-it.each(["cancel", "deadline"])("C collects actual Git/SSH descendants and private copies on %s", async reason => {
-  const f = held.fixture; const r = await gitReaderFixture(f, application); const controller = new AbortController(); const input = r.input("git-ssh"); if (reason === "deadline") input.deadlineAtMs = Date.now() + 5000;
-  await f.pauseUploads(); const before = (await f.uploads()).length; let settled = false; let started = false;
-  const pending = r.read(input, {}, {}, controller.signal).then(value => ({ value, error: undefined }), error => ({ value: undefined, error })); pending.then(() => { settled = true; });
-  try { while (!settled && Date.now() < input.deadlineAtMs) { if ((await f.uploads()).length > before) { started = true; if (reason === "cancel") controller.abort(); break; } await new Promise(resolve => setTimeout(resolve, 25)); } if (!started && !settled) controller.abort(); const outcome = await pending;
-    expect({ started, code: outcome.error?.code, released: r.released(), retained: r.retained() }).toEqual({ started: true, code: reason === "cancel" ? "SYNC_CANCELLED" : "SYNC_DEADLINE", released: 1, retained: 0 }); expect(r.releases).toEqual([{ exists: false, retained: 0 }]);
-  } finally { controller.abort(); await f.resumeUploads(); await pending; }
+it.each(["cancel", "deadline"] as const)("C collects actual Git/SSH descendants and private copies on %s", async reason => {
+  const f = held.fixture;
+  const r = await gitReaderFixture(f, application);
+  await withPausedUpload(f, r, "git-ssh", reason, async ({ started, code }) => {
+    expect({ started, code, released: r.released(), retained: r.retained() }).toEqual({ started: true, code: reason === "cancel" ? "SYNC_CANCELLED" : "SYNC_DEADLINE", released: 1, retained: 0 });
+    expect(r.releases).toEqual([{ exists: false, retained: 0 }]);
+  });
 }, 45000);
 
 it("C applies the connection budget to a real stalled SSH banner exchange", async () => {
